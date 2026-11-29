@@ -106,9 +106,19 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       data: { theme: 'light', returnTo: '/setup' }, headers: { origin: 'https://example.test' }
     });
     assert.equal(refusedTheme.status, 403);
-    const icon = await request('/brand/favicon.svg', { authenticated: false });
+    const icon = await request('/brand/favicon.svg?v=2', { authenticated: false });
     assert.equal(icon.status, 200);
     assert.match(icon.headers.get('content-type'), /image\/svg/);
+    assert.match(await icon.text(), /viewBox="0 0 32 32"/);
+    for (const name of ['logo-mark', 'logo-reverse']) {
+      const mark = await request('/brand/' + name + '.svg?v=2', { authenticated: false });
+      assert.equal(mark.status, 200);
+      const svg = await mark.text();
+      assert.match(svg, /viewBox="0 0 70 64"/);
+      assert.equal((svg.match(/<path /g) ?? []).length, 3);
+      assert.match(svg, /fill-rule="evenodd"/);
+      assert.doesNotMatch(svg, /mask=|clip-path=|<mask/);
+    }
 
     const setup = await request('/setup', {
       data: { setupToken, password: administrator, locale: 'ja', timeZone: 'Asia/Tokyo', displayCurrency: 'JPY' }
