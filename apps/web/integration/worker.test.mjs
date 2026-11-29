@@ -105,6 +105,18 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(cookies.get('finopsdeck_session'));
     assert.match(await (await request('/', { headers: { 'accept-language': 'de' } })).text(), /<html lang="ja">/);
 
+    const passkeys = await request('/settings/passkeys');
+    assert.equal(passkeys.status, 200);
+    const challenge = await request('/settings/passkeys/ceremony', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ step: 'options', password: administrator, label: 'Worker integration passkey' })
+    });
+    assert.equal(challenge.status, 200);
+    const options = await challenge.json();
+    assert.equal(options.rp.id, '127.0.0.1');
+    assert.equal(options.authenticatorSelection.userVerification, 'required');
+    assert.match(options.challenge, /^[A-Za-z0-9_-]{43}$/);
+
     const crossOrigin = await request('/settings?/save', {
       data: { locale: 'fr', timeZone: 'UTC', displayCurrency: 'USD' },
       headers: { origin: 'https://example.test' }

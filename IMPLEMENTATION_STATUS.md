@@ -3,7 +3,7 @@
 ## Available in this build
 
 - SvelteKit on Cloudflare Workers and local Wrangler preview, with D1, Cron, and Queues.
-- Single-administrator setup, login, sessions, rate limiting, and AES-GCM provider credential storage.
+- Single-administrator setup, passkey enrollment and sign-in, access-key recovery, rate limiting, and AES-GCM provider credential storage.
 - Locale negotiation, persistence, ten translated locales, independent time zone and display currency settings, and translation CI.
 - Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and connection-failure alerts.
 - Eleven external Provider adapters with 25 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
@@ -13,7 +13,7 @@
 ## Remaining release work
 
 - Live verification against external provider accounts. No external provider is marked live verified. The 50 Provider and 100 metric targets remain open.
-- Passkey enrollment and recovery, external OAuth and MCP collection, and inbound MCP OAuth consent and client interoperability.
+- Passkey testing on physical authenticators, external OAuth and MCP collection, and inbound MCP OAuth consent and client interoperability.
 - Historical project allocations, FX rate ingestion and display conversion, broader pricing and forecasting, quota and balance rules, and delivery through external notification channels.
 - Full load testing on Cloudflare Free, verification of one-click provisioning, and a complete restore rehearsal.
 

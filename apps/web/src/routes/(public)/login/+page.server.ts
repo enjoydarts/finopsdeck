@@ -1,12 +1,14 @@
 import { readForm } from '$lib/server/forms';
+import { hasPasskey } from '$lib/server/passkeys';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { canAttemptLogin, findAdmin, startSession } from '$lib/server/auth';
 import { sameToken } from '../../../../../../packages/core/src/security.ts';
 
-export const load: PageServerLoad = ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   if (locals.authenticated) redirect(303, '/');
   if (!locals.setupComplete) redirect(303, '/setup');
+  return { passkeyAvailable: await hasPasskey(locals.env.DB, url.origin) };
 };
 
 export const actions: Actions = {

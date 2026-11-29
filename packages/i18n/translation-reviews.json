@@ -1,16 +1,16 @@
 {
   "core": {
-    "revision": "518582f04996df2a7eb7c1117bbd27a127ed55e7214e193454327e823674a8b1",
+    "revision": "b4d8412a8b431450b1c36fad3ceffec20a4e0356e04dc06879d166d899a5501a",
     "locales": [
-      "ja",
-      "zh-CN",
-      "zh-TW",
-      "es",
-      "it",
-      "fr",
       "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
       "ko",
-      "pt"
+      "pt",
+      "zh-CN",
+      "zh-TW"
     ]
   },
   "provider/anthropic": {

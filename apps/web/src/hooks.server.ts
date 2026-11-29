@@ -5,7 +5,7 @@ import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
 import { findAdmin, hasReadToken, hasSession, localeCookie, sessionCookie } from '$lib/server/auth';
 
-const publicRoutes = new Set(['/setup', '/login', '/language']);
+const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/language']);
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { url, request, cookies, locals } = event;

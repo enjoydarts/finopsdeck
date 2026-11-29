@@ -49,6 +49,11 @@
   </form>
 </section>
 
+<section class="panel form-panel" aria-labelledby="passkeys-heading">
+  <h2 id="passkeys-heading">{t(locale, 'passkeys.title')}</h2>
+  <a class="button button-secondary" href="/settings/passkeys">{t(locale, 'passkeys.title')}</a>
+</section>
+
 <section class="panel form-panel" aria-labelledby="tokens-heading">
   <h2 id="tokens-heading">{t(locale, 'settings.tokens')}</h2>
   <p class="page-description">{t(locale, 'settings.tokensDescription')}</p>

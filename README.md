@@ -30,6 +30,8 @@ Use **Projects** to assign a percentage of a connection's reported costs to a pr
 
 Use **Settings** to change the language, time zone, or display currency independently. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
 
+Enroll a passkey from **Settings → Passkeys**. Keep your administrator access key for recovery and for confirming changes to passkeys.
+
 To connect an API or MCP client, create an expiring read-only access token in **Settings**. Save it when it is shown and send it in the `Authorization: Bearer` header. REST endpoints are under `/api/v1` and the MCP endpoint is `/mcp`. See [API and MCP usage](docs/api.md).
 
 ## Deploy to your Cloudflare account
