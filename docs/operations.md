@@ -25,6 +25,14 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 
 The initial queue budget reserves twelve operations per collection, including possible retries. The reservation limit is 6,000 operations per UTC day. All instances sharing the same Cloudflare account also share the account's Cloudflare quotas. The [implementation status](../IMPLEMENTATION_STATUS.md) records the scope of performance verification.
 
+## Connection alerts
+
+Open **Alerts → Notification channels** to configure a Slack or Discord incoming webhook. Enable a destination to receive new connection-failure alerts. URLs are encrypted before storage, and `Queue test notification` requests an example delivery. A test is limited to one per five minutes per channel.
+
+Cron processes up to three queued deliveries per tick. A transient failure is retried at intervals of five, fifteen and sixty minutes, for at most four attempts. An invalid webhook disables its destination until you replace the URL. Disabling, replacing, or removing a destination cancels its queued deliveries. An HTTP request already in flight can still complete. Retries can send a duplicate when a response is lost.
+
+See the official [Slack incoming webhooks guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) and [Discord webhook reference](https://docs.discord.com/developers/resources/webhook#execute-webhook).
+
 ## Backups and upgrades
 
 Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.

@@ -1,0 +1,160 @@
+import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { formatDateTime, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
+import { findProvider } from '../../../../../packages/providers/src/catalog.ts';
+import {
+  channelKinds, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
+} from '../../../../../packages/notifications/src/index.ts';
+
+type DeliveryState = 'pending' | 'sent' | 'failed' | 'unconfirmed';
+type NotificationEnv = Pick<Env, 'DB' | 'DATA_ENCRYPTION_KEY_V1'>;
+
+interface ChannelSummary {
+  kind: ChannelKind;
+  revision: string;
+  enabled: number;
+  blocked: number;
+  latest: DeliveryState | null;
+}
+
+export async function notificationChannels(db: D1Database) {
+  const { results } = await db.prepare(`
+    SELECT kind, revision, enabled, blocked,
+      (SELECT state FROM notification_outbox WHERE channel = n.kind ORDER BY id DESC LIMIT 1) AS latest
+    FROM notification_channels n
+  `).all<ChannelSummary>();
+  return channelKinds.map((kind) => results.find((row) => row.kind === kind) ??
+    { kind, revision: '', enabled: 0, blocked: 0, latest: null });
+}
+
+// Connection IDs are generated UUIDs. This namespace is distinct from every provider credential AAD.
+function webhookContext(kind: ChannelKind) {
+  return 'notification-channel:' + kind;
+}
+
+export async function saveNotificationChannel(
+  env: NotificationEnv, kind: ChannelKind, revision: string, endpoint: string, enabled: boolean
+): Promise<'saved' | 'invalid' | 'conflict'> {
+  if ((!revision || endpoint) && !validWebhook(kind, endpoint)) return 'invalid';
+
+  const db = env.DB;
+  const replacement = endpoint
+    ? await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(kind), { endpoint })
+    : null;
+  const nextRevision = crypto.randomUUID();
+  if (!revision) {
+    const { meta } = await db.prepare(`
+      INSERT INTO notification_channels (kind, revision, encrypted, enabled) VALUES (?, ?, ?, ?)
+      ON CONFLICT(kind) DO NOTHING
+    `).bind(kind, nextRevision, replacement, Number(enabled)).run();
+    return meta.changes ? 'saved' : 'conflict';
+  }
+  const { meta } = await db.prepare(`
+    UPDATE notification_channels SET
+      revision = CASE WHEN enabled <> ?1 OR ?2 IS NOT NULL THEN ?3 ELSE revision END,
+      encrypted = COALESCE(?2, encrypted), enabled = ?1,
+      blocked = CASE WHEN ?2 IS NOT NULL THEN 0 ELSE blocked END
+    WHERE kind = ?4 AND revision = ?5 AND (blocked = 0 OR ?2 IS NOT NULL OR ?1 = 0)
+  `).bind(Number(enabled), replacement, nextRevision, kind, revision).run();
+  return meta.changes ? 'saved' : 'conflict';
+}
+
+export async function removeNotificationChannel(db: D1Database, kind: ChannelKind, revision: string) {
+  const { meta } = await db.prepare('DELETE FROM notification_channels WHERE kind = ? AND revision = ?')
+    .bind(kind, revision).run();
+  return Boolean(meta.changes);
+}
+
+export async function queueNotificationTest(db: D1Database, kind: ChannelKind, revision: string, now = Date.now()) {
+  const { meta } = await db.prepare(`
+    INSERT INTO notification_outbox (channel, locale, time_zone, due_at)
+    SELECT n.kind, a.locale, a.time_zone, ? FROM notification_channels n CROSS JOIN admin a
+    WHERE a.id = 1 AND n.kind = ? AND n.revision = ? AND n.enabled = 1
+      AND (n.last_test_at IS NULL OR n.last_test_at <= ?)
+    ON CONFLICT DO NOTHING
+  `).bind(now, kind, revision, now - 300_000).run();
+  if (meta.changes) return 'queued';
+  const current = await db.prepare('SELECT 1 FROM notification_channels WHERE kind = ? AND revision = ? AND enabled = 1')
+    .bind(kind, revision).first();
+  return current ? 'rate-limited' : 'conflict';
+}
+
+interface ClaimedDelivery {
+  kind: ChannelKind;
+  revision: string;
+  encrypted: string;
+  locale: Locale;
+  providerId: string | null;
+  observedAt: string | null;
+  origin: string;
+  timeZone: string;
+}
+
+function deliveryMessage(job: ClaimedDelivery): string {
+  if (!job.observedAt) return t(job.locale, 'notifications.testMessage');
+  const provider = job.providerId ? findProvider(job.providerId) : undefined;
+  const service = provider?.synthetic ? t(job.locale, 'connections.synthetic') : provider?.name ?? t(job.locale, 'common.unknown');
+  return [
+    t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'alerts.connectionFailed'),
+    service, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + '/alerts'
+  ].join('\n');
+}
+
+const maxAttempts = 4;
+const backoff = [300_000, 900_000, 3_600_000];
+
+export async function drainNotificationOutbox(
+  env: NotificationEnv, limit: 1 | 3, request: typeof fetch = fetch, clock = Date.now
+) {
+  const db = env.DB;
+  const { results } = await db.prepare(`
+    SELECT id, attempts FROM notification_outbox WHERE state = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT ?
+  `).bind(clock(), limit).all<{ id: number; attempts: number }>();
+  for (const { id, attempts } of results) {
+    if (attempts >= maxAttempts) {
+      // A worker stopped after reserving the final attempt. Its HTTP result is unknown.
+      await db.prepare(`
+        UPDATE notification_outbox SET state = 'unconfirmed', lease_token = NULL
+        WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts >= ?
+      `).bind(id, clock(), maxAttempts).run();
+      continue;
+    }
+    const token = crypto.randomUUID();
+    const now = clock();
+    const claim = await db.prepare(`
+      UPDATE notification_outbox SET attempts = attempts + 1, lease_token = ?, due_at = ?
+      WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts = ? RETURNING attempts
+    `).bind(token, now + 60_000, id, now, attempts).first<{ attempts: number }>();
+    if (!claim) continue;
+    const job = await db.prepare(`
+      SELECT n.kind, n.revision, n.encrypted, o.locale, c.provider_id AS providerId,
+        a.created_at AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
+      FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
+      JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
+      LEFT JOIN connections c ON c.id = a.connection_id
+      WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
+    `).bind(id, token).first<ClaimedDelivery>();
+    if (!job) continue;
+    let result: DeliveryResult;
+    try {
+      const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
+      result = await deliverWebhook(job.kind, endpoint, deliveryMessage(job), request);
+    } catch {
+      result = 'retry';
+    }
+
+    if (result === 'rejected') {
+      // The revision change also cancels queued deliveries for this invalid credential.
+      await db.prepare(`
+        UPDATE notification_channels SET blocked = 1, enabled = 0, revision = ?
+        WHERE kind = ? AND revision = ? AND EXISTS (SELECT 1 FROM notification_outbox WHERE id = ? AND lease_token = ?)
+      `).bind(crypto.randomUUID(), job.kind, job.revision, id, token).run();
+    } else {
+      const retry = result === 'retry' && claim.attempts < maxAttempts;
+      const state = retry ? 'pending' : result === 'sent' ? 'sent' : 'failed';
+      const due = retry ? clock() + backoff[claim.attempts - 1] : 0;
+      await db.prepare(`
+        UPDATE notification_outbox SET state = ?, due_at = ?, lease_token = NULL WHERE id = ? AND lease_token = ?
+      `).bind(state, due, id, token).run();
+    }
+  }
+}

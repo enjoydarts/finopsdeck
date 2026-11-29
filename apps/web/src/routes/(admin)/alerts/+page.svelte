@@ -19,6 +19,7 @@
     <h1>{t(locale, 'alerts.title')}</h1>
     <p class="page-description">{t(locale, 'alerts.description')}</p>
   </div>
+  <a class="button button-secondary" href="/alerts/channels">{t(locale, 'notifications.title')}</a>
 </header>
 
 <FormFeedback {locale} feedback={form} />

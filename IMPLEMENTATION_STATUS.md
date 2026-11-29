@@ -5,7 +5,7 @@
 - SvelteKit on Cloudflare Workers and local Wrangler preview, with D1, Cron, and Queues.
 - Single-administrator setup, passkey enrollment and sign-in, access-key recovery, rate limiting, and AES-GCM provider credential storage.
 - Locale negotiation, persistence, ten translated locales, independent time zone and display currency settings, and translation CI.
-- Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and connection-failure alerts.
+- Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and optional Slack and Discord delivery for connection-failure alerts.
 - Fifteen external Provider adapters with 33 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
 - Current project cost attribution with exact basis-point assignments, per-observation currency and period, and an unallocated remainder. Pricing utilities for dated FX rates and forecasting are tested separately.
 - Read-only REST and stateless Streamable HTTP MCP with expiring, revocable tokens. JSON and CSV observation exports.
@@ -14,7 +14,7 @@
 
 - Live verification against external provider accounts. No external provider is marked live verified. The 50 Provider and 100 metric targets remain open.
 - Passkey testing on physical authenticators, external OAuth and MCP collection, and inbound MCP OAuth consent and client interoperability.
-- Historical project allocations, FX rate ingestion and display conversion, broader pricing and forecasting, quota and balance rules, and delivery through external notification channels.
+- Historical project allocations, FX rate ingestion and display conversion, broader pricing and forecasting, quota and balance rules, additional notification channels, and live webhook delivery verification.
 - Full load testing on Cloudflare Free, verification of one-click provisioning, and a complete restore rehearsal.
 
 The synthetic fixture contains a small predefined observation set. All other adapters use the documented official read interfaces.

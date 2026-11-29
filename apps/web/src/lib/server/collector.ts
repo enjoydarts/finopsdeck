@@ -1,5 +1,6 @@
 import { collectProvider, findProvider, ProviderError, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { drainNotificationOutbox } from './notifications.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -68,6 +69,8 @@ export async function runScheduler(env: Env): Promise<void> {
     env.DB.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 20)').bind(now),
     env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600)
   ]);
+  // Leave room for collection queue failures and lease releases in a busy cron invocation.
+  await drainNotificationOutbox(env, results.length >= 9 ? 1 : 3);
 }
 
 function persistMetric(
