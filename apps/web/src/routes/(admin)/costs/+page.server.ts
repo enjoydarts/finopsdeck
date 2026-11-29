@@ -1,4 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { dashboard } from '$lib/server/data';
+import { loadMeasurements } from '$lib/server/measurements';
 
-export const load: PageServerLoad = ({ locals }) => dashboard(locals.env.DB);
+export const load: PageServerLoad = ({ locals, url }) =>
+  loadMeasurements(locals.env.DB, locals.settings.timeZone, url.searchParams, 'costs');

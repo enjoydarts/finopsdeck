@@ -6,4 +6,4 @@
 </script>
 
 <MeasurementPage section="usage" locale={data.locale} timeZone={data.settings.timeZone}
-  metrics={data.metrics} history={data.history} />
+  rows={data.rows} invalidRange={data.invalidRange} />

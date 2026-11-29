@@ -57,7 +57,7 @@ interface MetricQuery {
   connectionId?: string;
   kinds?: readonly string[];
   metricId?: string;
-  window?: { from: string; to: string };
+  window?: { from?: string; to?: string };
   history?: boolean;
   limit: number;
   offset?: number;
@@ -71,9 +71,13 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
     conditions.push('m.connection_id = ?');
     args.push(options.connectionId);
   }
-  if (options.window) {
-    conditions.push('m.observed_at >= ? AND m.observed_at < ?');
-    args.push(options.window.from, options.window.to);
+  if (options.window?.from) {
+    conditions.push('m.observed_at >= ?');
+    args.push(options.window.from);
+  }
+  if (options.window?.to) {
+    conditions.push('m.observed_at < ?');
+    args.push(options.window.to);
   }
   if (options.metricId) {
     conditions.push('m.metric_id = ?');

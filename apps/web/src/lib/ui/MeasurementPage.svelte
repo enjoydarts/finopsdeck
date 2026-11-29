@@ -5,12 +5,12 @@
   import Observations from './Observations.svelte';
   import type { Measurement } from './measurements';
 
-  let { section, locale, timeZone, metrics, history }: {
+  let { section, locale, timeZone, rows, invalidRange }: {
     section: 'usage' | 'costs';
     locale: Locale;
     timeZone: string;
-    metrics: Measurement[];
-    history: Measurement[];
+    rows: Measurement[];
+    invalidRange: boolean;
   } = $props();
 
   const dates = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -23,21 +23,6 @@
   let title = $derived(t(locale, isCost ? 'costs.title' : 'usage.title'));
   let description = $derived(t(locale, isCost ? 'costs.description' : 'usage.description'));
 
-  let rows = $derived.by(() => {
-    const dataset = filtered && history.length ? history : metrics;
-    const formatter = new Intl.DateTimeFormat('en', {
-      calendar: 'iso8601', numberingSystem: 'latn', timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
-    });
-
-    return dataset.filter((row) => {
-      if ((row.kind === 'cost') !== isCost) return false;
-      if (!filtered) return true;
-
-      const parts = formatter.formatToParts(new Date(row.observedAt));
-      const date = ['year', 'month', 'day'].map((part) => parts.find(({ type }) => type === part)?.value).join('-');
-      return (!from || date >= from) && (!to || date <= to);
-    });
-  });
 </script>
 
 <svelte:head>
@@ -72,6 +57,10 @@
     <a class="button button-secondary" href={route}>{t(locale, 'common.clear')}</a>
   {/if}
 </form>
+
+{#if invalidRange}
+  <p class="panel-note" role="alert">{t(locale, 'error.invalidForm')}</p>
+{/if}
 
 {#if isCost}
   <ObservationChart {locale} {timeZone} {rows} />
