@@ -1,0 +1,8 @@
+{
+  "name": "Vercel",
+  "description": "Montant facturé à l’organisation pour la veille en UTC, frais non attribués compris.",
+  "permissions": "Utilisez un jeton avec le rôle OrgViewer pour une organisation comprenant des équipes Enterprise.",
+  "apiKey": "Jeton d’accès",
+  "organizationId": "Identifiant de l’organisation",
+  "daily_billed_cost": "Coût journalier facturé"
+}

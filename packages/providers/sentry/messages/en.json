@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "Attachment bytes accepted or rate limited for one project during the previous UTC day.",
+  "permissions": "Use a token limited to org:read with access to the selected project.",
+  "apiKey": "Access token",
+  "organization": "Organization ID or slug",
+  "projectId": "Project ID",
+  "accepted_attachment_bytes": "Accepted attachment data",
+  "rate_limited_attachment_bytes": "Rate-limited attachment data"
+}

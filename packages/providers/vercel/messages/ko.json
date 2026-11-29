@@ -1,0 +1,8 @@
+{
+  "name": "Vercel",
+  "description": "어느 팀에도 배분되지 않은 금액을 포함한 조직 전체의 전날(UTC) 청구액입니다.",
+  "permissions": "Enterprise 팀이 있는 조직에서 OrgViewer 역할의 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "organizationId": "조직 ID",
+  "daily_billed_cost": "일일 청구액"
+}

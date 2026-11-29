@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "전날(UTC) 한 프로젝트에서 수락했거나 요청 속도 제한으로 거부한 첨부 파일의 바이트 수입니다.",
+  "permissions": "선택한 프로젝트에 접근할 수 있고 org:read 권한만 있는 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "organization": "조직 ID 또는 슬러그",
+  "projectId": "프로젝트 ID",
+  "accepted_attachment_bytes": "수락된 첨부 파일 데이터",
+  "rate_limited_attachment_bytes": "속도 제한으로 거부된 첨부 파일 데이터"
+}

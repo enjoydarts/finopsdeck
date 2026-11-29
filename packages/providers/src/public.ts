@@ -4,6 +4,8 @@ import openai from '../openai/messages/index.ts'
 import anthropic from '../anthropic/messages/index.ts'
 import twilio from '../twilio/messages/index.ts'
 import sendgrid from '../sendgrid/messages/index.ts'
+import sentry from '../sentry/messages/index.ts'
+import vercel from '../vercel/messages/index.ts'
 import neon from '../neon/messages/index.ts'
 import github from '../github/messages/index.ts'
 import mailgun from '../mailgun/messages/index.ts'
@@ -22,7 +24,7 @@ export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','k
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
-  cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun
+  cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry
 }))
 
 function localKey(id: string, key: string) {

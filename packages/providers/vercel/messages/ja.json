@@ -1,0 +1,8 @@
+{
+  "name": "Vercel",
+  "description": "前日（UTC）の組織全体の請求額。チームに割り当てられていない料金も含みます。",
+  "permissions": "Enterprise チームを含む組織で、OrgViewer ロールのトークンを使います。",
+  "apiKey": "アクセストークン",
+  "organizationId": "組織 ID",
+  "daily_billed_cost": "1 日の請求額"
+}

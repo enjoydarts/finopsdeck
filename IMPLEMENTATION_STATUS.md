@@ -7,7 +7,7 @@
 - Concept C branding, responsive navigation, and system/light/dark theme selection.
 - Locale negotiation, persistence, ten translated locales, independent time zone and display currency settings, and translation CI.
 - Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and optional Slack and Discord delivery for connection-failure alerts.
-- Fifteen external Provider adapters with 33 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
+- Seventeen external Provider adapters with 36 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
 - Current project cost attribution with exact basis-point assignments, per-observation currency and period, and an unallocated remainder. Entered reference rates provide dated display equivalents. The forecasting utility is tested separately.
 - Read-only REST and stateless Streamable HTTP MCP with expiring, revocable tokens. JSON and CSV observation exports.
 

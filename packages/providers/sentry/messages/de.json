@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "Datenmenge der angenommenen und durch Ratenbegrenzung abgewiesenen Anhänge eines Projekts am vorherigen UTC-Tag.",
+  "permissions": "Verwenden Sie ein auf org:read beschränktes Token mit Zugriff auf das ausgewählte Projekt.",
+  "apiKey": "Zugriffstoken",
+  "organization": "Organisations-ID oder Kurzname",
+  "projectId": "Projekt-ID",
+  "accepted_attachment_bytes": "Angenommene Anhangsdaten",
+  "rate_limited_attachment_bytes": "Durch Ratenbegrenzung abgewiesene Anhangsdaten"
+}

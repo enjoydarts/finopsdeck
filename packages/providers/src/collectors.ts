@@ -114,7 +114,7 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     return {
       metricId:metric.id, kind:metric.kind, unit:metric.unit, value:decimal(rawValue, metric.unit !== 'money'),
       resourceId, observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
-      coverage:resourceId === 'account' || manifest.id === 'github' ? 'account' : 'resource', completeness:'complete', ...details
+      coverage:resourceId === 'account' || resourceId.startsWith('organization/') ? 'account' : 'resource', completeness:'complete', ...details
     }
   })
 }

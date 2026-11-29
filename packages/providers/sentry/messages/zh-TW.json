@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "前一個 UTC 日內，所選專案接受或因觸發速率限制而遭拒的附件位元組數。",
+  "permissions": "請使用僅具 org:read 權限且可存取所選專案的權杖。",
+  "apiKey": "存取權杖",
+  "organization": "組織 ID 或代稱",
+  "projectId": "專案 ID",
+  "accepted_attachment_bytes": "已接受的附件資料量",
+  "rate_limited_attachment_bytes": "受速率限制的附件資料量"
+}

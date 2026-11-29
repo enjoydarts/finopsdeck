@@ -1,0 +1,8 @@
+{
+  "name": "Vercel",
+  "description": "Organization-wide billed charges for the previous UTC day, including unallocated charges.",
+  "permissions": "Use a token with the OrgViewer role for an organization with Enterprise teams.",
+  "apiKey": "Access token",
+  "organizationId": "Organization ID",
+  "daily_billed_cost": "Daily billed cost"
+}

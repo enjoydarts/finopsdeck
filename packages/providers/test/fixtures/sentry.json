@@ -1,0 +1,8 @@
+{
+  "start":"2026-11-28T00:00:00Z","end":"2026-11-29T00:00:00Z",
+  "intervals":["2026-11-28T00:00:00Z"],
+  "groups":[
+    {"by":{"outcome":"accepted","category":"attachment"},"totals":{"sum(quantity)":9007199254740993},"series":{"sum(quantity)":[9007199254740993]}},
+    {"by":{"outcome":"rate_limited","category":"attachment"},"totals":{"sum(quantity)":0},"series":{"sum(quantity)":[0]}}
+  ]
+}

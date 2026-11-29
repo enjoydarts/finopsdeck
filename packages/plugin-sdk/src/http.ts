@@ -1,11 +1,12 @@
 import { ProviderError, type Manifest } from './types.ts'
 import { previousUtcDay } from './time.ts'
-import { parseLosslessJson } from './validation.ts'
+import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
+  readonly responseFormat?: 'jsonl'
   readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end'
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
@@ -21,6 +22,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
+  if (manifest.id === 'sentry' && !/^[1-9]\d{0,19}$/.test(credentials.projectId!)) throw new ProviderError('invalid_credentials')
   if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'cloudflare' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.databaseId!)) throw new ProviderError('invalid_credentials')
   if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
@@ -28,14 +30,15 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
 }
 
-async function readJson(response: Response, signal: AbortSignal): Promise<unknown> {
+async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized')
     if (response.status === 429) throw new ProviderError('rate_limited')
     throw new ProviderError('upstream_error')
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  if (!media || !(media === 'application/json' || media.endsWith('+json')) || !response.body) throw new ProviderError('invalid_response')
+  const isExpectedMedia = format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
+  if (!isExpectedMedia || !response.body) throw new ProviderError('invalid_response')
   if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
   const reader = response.body.getReader()
   const cancelRead = () => { void reader.cancel().catch(() => {}) }
@@ -52,7 +55,13 @@ async function readJson(response: Response, signal: AbortSignal): Promise<unknow
       if (length > maxResponseBytes) throw new ProviderError('response_too_large')
       body += decoder.decode(part.value, {stream:true})
     }
-    return parseLosslessJson(body + decoder.decode())
+    body += decoder.decode()
+    if (format === 'jsonl') {
+      // Expose report rows only after the entire bounded stream has arrived and parsed.
+      const lines = body.trimEnd().split(/\r?\n/)
+      return {rows:lines.map(line => object(parseLosslessJson(line)))}
+    }
+    return parseLosslessJson(body)
   } catch (error) {
     if (error instanceof ProviderError) throw error
     throw new ProviderError('invalid_response')
@@ -81,6 +90,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     if (endpoint.window === 'previous_utc_day_unix') {
       url.searchParams.set('start_time',String(Date.parse(periodStart) / 1000))
       url.searchParams.set('end_time',String(Date.parse(periodEnd) / 1000))
+    } else if (endpoint.window === 'previous_utc_day_start_end') {
+      url.searchParams.set('start',periodStart)
+      url.searchParams.set('end',periodEnd)
     } else if (endpoint.window === 'previous_utc_day_parts') {
       const day = new Date(periodStart)
       url.searchParams.set('year',String(day.getUTCFullYear()))
@@ -99,7 +111,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   return {
     async get(): Promise<unknown> {
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
-      const headers: Record<string,string> = { accept:'application/json' }
+      const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
@@ -127,7 +139,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       try {
         return await Promise.race([timeout, (async () => {
           response = await fetcher(url, {method:'GET', headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-          return await readJson(response,controller.signal)
+          return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])
       } catch (error) {
         if (controller.signal.aborted) throw new ProviderError('timeout')

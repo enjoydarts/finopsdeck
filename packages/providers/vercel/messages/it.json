@@ -1,0 +1,8 @@
+{
+  "name": "Vercel",
+  "description": "Importo fatturato all’organizzazione per il giorno precedente in UTC, inclusi gli addebiti non assegnati.",
+  "permissions": "Usa un token con il ruolo OrgViewer per un’organizzazione con team Enterprise.",
+  "apiKey": "Token di accesso",
+  "organizationId": "ID organizzazione",
+  "daily_billed_cost": "Costo giornaliero fatturato"
+}

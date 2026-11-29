@@ -46,6 +46,19 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['d1_storage','bytes','gauge']]
   }),
   manifest({
+    id:'vercel', name:'Vercel', category:'platform', docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+    origin:'https://api.vercel.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['OrgViewer'],
+    fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true}, apiKey],
+    metrics:[['daily_billed_cost','money','cost']]
+  }),
+  manifest({
+    id:'sentry', name:'Sentry', category:'developer_tools', docsUrl:'https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/',
+    origin:'https://sentry.io', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['org:read'],
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},
+      {id:'projectId',kind:'text',labelKey:'projectId',required:true}, apiKey],
+    metrics:[['accepted_attachment_bytes','bytes','period_total'],['rate_limited_attachment_bytes','bytes','period_total']]
+  }),
+  manifest({
     id:'neon', name:'Neon', category:'database', docsUrl:'https://neon.com/docs/guides/consumption-metrics',
     origin:'https://console.neon.tech', capabilities:['usage'], auth:'api_key', risk:'broad', minIntervalSeconds:900,
     fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true},

@@ -236,5 +236,33 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/sentry": {
+    "revision": "1f144b53415e4b1e1a5905d7fb372a8f75c5f8c732bc6effe50fbad1a4a90165",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/vercel": {
+    "revision": "6f9564cc77e257268e0ae025babe3a5a670fb8789a182fea1de7172d6fa1ce0e",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

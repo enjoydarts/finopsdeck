@@ -53,7 +53,8 @@ export async function collectProvider(id: string, credentials: Record<string,str
   let resourceId = 'account'
   if (credentials.databaseId) resourceId = (id === 'cloudflare' ? 'd1/' : 'redis/') + credentials.databaseId
   if (id === 'github') resourceId = 'organization/' + credentials.organization!.toLowerCase()
-  if (id === 'neon') resourceId = 'project/' + credentials.projectId
+  if (id === 'vercel') resourceId = 'organization/' + credentials.organizationId
+  if (id === 'neon' || id === 'sentry') resourceId = 'project/' + credentials.projectId
   const page = await plugin.collect({now,resourceId,http}, 'snapshot')
   return page.observations
 }

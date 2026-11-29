@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "前日（UTC）に対象プロジェクトで受け付けた添付ファイルのデータ量と、レート制限で拒否したデータ量。",
+  "permissions": "対象プロジェクトにアクセスでき、権限を org:read に限定したトークンを使います。",
+  "apiKey": "アクセストークン",
+  "organization": "組織 ID またはスラッグ",
+  "projectId": "プロジェクト ID",
+  "accepted_attachment_bytes": "受け付けた添付ファイルのデータ量",
+  "rate_limited_attachment_bytes": "レート制限で拒否された添付ファイルのデータ量"
+}

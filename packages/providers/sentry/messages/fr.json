@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "Volume des pièces jointes acceptées ou rejetées pour dépassement de débit dans un projet, la veille en UTC.",
+  "permissions": "Utilisez un jeton limité à org:read ayant accès au projet sélectionné.",
+  "apiKey": "Jeton d’accès",
+  "organization": "Identifiant ou nom court de l’organisation",
+  "projectId": "Identifiant du projet",
+  "accepted_attachment_bytes": "Volume des pièces jointes acceptées",
+  "rate_limited_attachment_bytes": "Volume des pièces jointes rejetées pour dépassement de débit"
+}

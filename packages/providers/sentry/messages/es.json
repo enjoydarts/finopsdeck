@@ -1,0 +1,10 @@
+{
+  "name": "Sentry",
+  "description": "Bytes de adjuntos aceptados o rechazados por límites de frecuencia en un proyecto el día anterior en UTC.",
+  "permissions": "Usa un token limitado a org:read con acceso al proyecto seleccionado.",
+  "apiKey": "Token de acceso",
+  "organization": "ID o identificador corto de la organización",
+  "projectId": "ID del proyecto",
+  "accepted_attachment_bytes": "Datos adjuntos aceptados",
+  "rate_limited_attachment_bytes": "Datos adjuntos limitados por frecuencia"
+}
