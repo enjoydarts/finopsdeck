@@ -1,0 +1,9 @@
+{
+  "name": "Cloudflare",
+  "description": "Spazio in byte di un database D1.",
+  "permissions": "Limita il token a D1 Metadata Read per l’account selezionato.",
+  "accountId": "ID account",
+  "databaseId": "ID del database D1",
+  "apiKey": "Token API",
+  "d1_storage": "Spazio del database D1"
+}

@@ -1,0 +1,24 @@
+# Read-only API and MCP
+
+Create an access token in Settings to read data from another client. Pass it in the `Authorization: Bearer` header. Tokens are shown once, expire on the selected date, and can be revoked in Settings.
+
+## REST
+
+- `GET /api/v1/providers`
+- `GET /api/v1/connections`
+- `GET /api/v1/connections/{id}`
+- `GET /api/v1/usage`
+- `GET /api/v1/quotas`
+- `GET /api/v1/costs`
+- `GET /api/v1/balances`
+- `GET /api/v1/alerts`
+- `GET /api/v1/exports?format=csv`
+- `GET /api/v1/exports?format=json`
+
+List requests accept a `limit` from 1 to 100 and the `meta.nextCursor` value from the previous response. Observation requests can select a connection with `connectionId` and a UTC date range with `from` and `to`. The end is exclusive. Exports contain up to 1,000 retained observations. JSON reports truncation in `meta.truncated`. CSV reports it in the `X-FinOpsDeck-Truncated` response header. Monetary values use decimal strings and ISO currency codes.
+
+## MCP
+
+Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_alerts`, `get_cost_history`, and `get_connection_health`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
+
+Client-managed static bearer tokens are supported in this cut. OAuth registration and consent, and compatibility with clients that require them, are tracked in the [implementation status](../IMPLEMENTATION_STATUS.md).

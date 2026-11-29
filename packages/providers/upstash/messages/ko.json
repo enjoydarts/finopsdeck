@@ -1,0 +1,11 @@
+{
+  "description": "Redis 데이터베이스 하나의 오늘 명령, 읽기 및 쓰기 횟수입니다.",
+  "permissions": "Upstash에서 직접 만든 계정의 읽기 전용 Developer API 키를 사용하세요.",
+  "apiKey": "API 키",
+  "databaseId": "Redis 데이터베이스 ID",
+  "email": "계정 이메일",
+  "daily_commands": "오늘 명령 수",
+  "daily_reads": "오늘 읽기 요청 수",
+  "daily_writes": "오늘 쓰기 요청 수",
+  "name": "Upstash"
+}

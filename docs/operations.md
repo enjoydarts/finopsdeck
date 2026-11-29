@@ -1,0 +1,34 @@
+# Operations
+
+## Local Worker
+
+The commands in the [README](../README.md) use Wrangler's local D1 and Queue emulators. State lives under `apps/web/.wrangler/state`. Use the same working directory and state when running the local migration and preview commands. During preview you can exercise Cron using `curl http://127.0.0.1:8787/cdn-cgi/local/scheduled`. The real Cloudflare schedule runs every five minutes.
+
+`pnpm setup:local` creates the two runtime secrets and an administrator access key for local setup. It preserves existing files. The initial setup page accepts the token only until one administrator has registered. Use Settings for language, time zone, currency, and read-only client tokens.
+
+## Deploy your instance
+
+1. Run `pnpm install --frozen-lockfile` and authenticate Wrangler with your Cloudflare account.
+2. Provision a D1 database and Queue with Wrangler. Open `apps/web/wrangler.jsonc` and replace the database ID, database name, and Queue names in both producer and consumer bindings. Pick a Worker name unique to your account.
+3. Set a Cloudflare Workers custom domain in Wrangler. Use a hostname in an active zone you manage and keep the same hostname for setup and subsequent use.
+4. Create a local secrets JSON file with the `SETUP_TOKEN` and `DATA_ENCRYPTION_KEY_V1` keys. Generate a distinct value for each key with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Protect the file and keep it outside Git.
+5. Run the following from the repository root, using your own secrets path.
+
+   ```sh
+   pnpm --filter @finopsdeck/web exec wrangler d1 migrations apply DB --remote
+   pnpm build
+   pnpm --filter @finopsdeck/web exec wrangler deploy --dry-run
+   pnpm --filter @finopsdeck/web exec wrangler deploy --secrets-file /path/to/private-secrets.json
+   ```
+
+6. Check `/healthz` for `{"ok":true}`. Open the configured hostname and use the setup token and a separately generated administrator access key to register. Verify the synthetic connection before connecting an external provider.
+
+The initial queue budget reserves twelve operations per collection, including possible retries. The reservation limit is 6,000 operations per UTC day. All instances sharing the same Cloudflare account also share the account's Cloudflare quotas. The [implementation status](../IMPLEMENTATION_STATUS.md) records the scope of performance verification.
+
+## Backups and upgrades
+
+Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.
+
+Test upgrades and restoration against a separate D1 database. Apply migrations against the intended database before serving the matching Worker build. Check the schema, then exercise setup or sign-in, connection details, and collection. Cloudflare's Worker code rollback operates separately from database rollback.
+
+See [D1 imports and exports](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).

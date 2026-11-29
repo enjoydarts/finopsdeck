@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { collectProvider, findProvider, providerCatalog, providerLocales, providerText, validateProviderTranslations } from '../src/index.ts'
+import { createProviderHttp, decimal, maxResponseBytes, parseLosslessJson, validateManifests } from '../../plugin-sdk/src/index.ts'
+
+const asOf = '2026-11-29T15:00:00.000Z'
+const credentials = {apiKey:'fixture-test-key'}
+const upstashCredentials = {...credentials,databaseId:'db-test',email:'sample@example.invalid'}
+function reply(body: string, status = 200, headers: Record<string,string> = {}): Response {
+  return new Response(body, {status, headers:{'content-type':'application/json', ...headers}})
+}
+async function collectFixture(id: string) {
+  const body = await readFile(new URL('./fixtures/' + id + '.json', import.meta.url),'utf8')
+  return collectProvider(id, id === 'upstash' ? upstashCredentials : credentials, asOf, async () => reply(body))
+}
+const failure = (code: string) => ({name:'ProviderError', code, message:code})
+test('manifest constraints, registry keys, locales and namespace boundaries', () => {
+  validateManifests(providerCatalog)
+  validateProviderTranslations()
+  assert.equal(findProvider('constructor'), undefined)
+  assert.throws(() => validateManifests([...providerCatalog,providerCatalog[0]!]),failure('invalid_manifest'))
+  const manifest = findProvider('deepseek')!
+  const broken = structuredClone(manifest)
+  Reflect.set(broken.metrics[0]!, 'unit', 'dollars')
+  assert.throws(() => validateManifests([broken]),failure('invalid_manifest'))
+  for (const p of providerCatalog) {
+    for (const loc of providerLocales) {
+      for (const key of ['name','description','permissions', ...p.fields.map(f => f.labelKey), ...p.metrics.map(m => m.id)]) {
+        assert.notEqual(providerText(loc,p.id,key), key)
+      }
+    }
+  }
+  assert.equal(providerText('unknown','resend','description'),providerText('en','resend','description'))
+  assert.equal(providerText('en','resend','deepseek.total_balance'),'deepseek.total_balance')
+})
+test('synthetic fixture never performs network I/O and has distinct provenance', async () => {
+  const rows = await collectProvider('fixture',{},asOf,()=> { throw Error('unexpected network request') })
+  assert.equal(rows[0]?.source, 'fixture')
+  assert.equal(rows[0]?.quality, 'manual')
+  assert.equal(rows[0]?.value, '42.5')
+  await assert.rejects(collectProvider('unknown',{},asOf), failure('unknown_provider'))
+  await assert.rejects(collectProvider('fixture',{},'2026-02-30T00:00:00Z'),failure('invalid_timestamp'))
+})
+test('DeepSeek preserves exact balances by currency', async () => {
+  const rows = await collectFixture('deepseek')
+  assert.equal(rows.length,6)
+  assert.equal(rows[0]?.currency,'USD')
+  assert.equal(rows[0]?.value,'9007199254740993.000001')
+  assert.equal(rows[3]?.currency,'CNY')
+  assert.equal(rows[3]?.value,'3.25')
+})
+test('OpenRouter reads exact numeric literals and subtracts at the source scale', async () => {
+  const rows = await collectFixture('openrouter')
+  assert.equal(rows[2]?.value, '0.000000000000000001')
+  const deficit = await collectProvider('openrouter',credentials,asOf,async()=>reply('{"data":{"total_credits":0.1,"total_usage":2e-1}}'))
+  assert.equal(deficit[2]?.value,'-0.1')
+})
+test('Resend rolling quota, calendar month and uncapped daily quota', async () => {
+  const rows = await collectFixture('resend')
+  assert.equal(rows.length,3)
+  assert.equal(rows[0]?.metricId,'resend.daily_emails')
+  assert.equal(rows[0]?.resetAt,'2026-12-01T17:33:03.000Z')
+  assert.equal(rows[0]?.periodStart, undefined)
+  assert.equal(rows[1]?.periodStart,'2026-11-01T00:00:00.000Z')
+  assert.equal(rows[1]?.periodEnd,'2026-12-01T00:00:00.000Z')
+  assert.equal(rows[2]?.value,'5000')
+})
+test('Upstash scopes data to the selected Redis database and preserves large counts', async () => {
+  const rows = await collectFixture('upstash')
+  assert.equal(rows[0]?.value,'9007199254740993')
+  assert.equal(rows[0]?.resourceId,'redis/db-test')
+  assert.equal(rows[0]?.coverage,'resource')
+})
+test('DigitalOcean uses the upstream data month and retains credit signs', async () => {
+  const rows = await collectFixture('digitalocean')
+  assert.equal(rows[0]?.value,'-2.03')
+  assert.equal(rows[0]?.providerUpdatedAt,'2026-10-31T23:55:00.000Z')
+  assert.equal(rows[1]?.periodStart,'2026-10-01T00:00:00.000Z')
+  assert.equal(rows[1]?.periodEnd,'2026-11-01T00:00:00.000Z')
+})
+test('ElevenLabs reports the supplied subscription reset',async () => {
+  const rows = await collectFixture('elevenlabs')
+  assert.deepEqual(rows.map(row=>row.value), ['99','1000'])
+  assert.equal(rows[0]?.resetAt,new Date(1796083200000).toISOString())
+})
+test('only fixed GET URLs receive each credential, redirects disabled', async () => {
+  const routes: Record<string,[string, string, string]> = {
+    deepseek:['https://api.deepseek.com/user/balance','authorization','Bearer fixture-test-key'],
+    openrouter:['https://openrouter.ai/api/v1/credits','authorization','Bearer fixture-test-key'],
+    resend:['https://api.resend.com/usage','authorization','Bearer fixture-test-key'],
+    upstash:['https://api.upstash.com/v2/redis/stats/db-test?period=1h','authorization','Basic ' + btoa('sample@example.invalid:fixture-test-key')],
+    digitalocean:['https://api.digitalocean.com/v2/customers/my/balance','authorization','Bearer fixture-test-key'],
+    elevenlabs:['https://api.elevenlabs.io/v1/user/subscription','xi-api-key','fixture-test-key']
+  }
+  for (const [id,[url,header,expected]] of Object.entries(routes)) {
+    let calls = 0
+    const fetcher: typeof fetch = async(input, init) => {
+      calls++
+      assert.equal(String(input),url)
+      assert.equal(init?.method,'GET')
+      assert.equal(init?.redirect,'manual')
+      assert.equal(new Headers(init?.headers).get(header),expected)
+      return reply('private upstream text', 403)
+    }
+    await assert.rejects(collectProvider(id,id === 'upstash' ? upstashCredentials : credentials,asOf,fetcher), failure('unauthorized'))
+    assert.equal(calls,1)
+  }
+})
+test('invalid fields, path segments and off-origin request plans fail before network', async () => {
+  for (const args of [{...credentials, url:'https://wrong.invalid'}, {}, {apiKey:'bad\nheader'}]) {
+    await assert.rejects(collectProvider('deepseek',args as Record<string,string>,asOf), failure('invalid_credentials'))
+  }
+  for (const databaseId of ['..', '/secret', 'x?y', '%2e', 'x#']) {
+    await assert.rejects(collectProvider('upstash', {...upstashCredentials,databaseId},asOf), failure('invalid_credentials'))
+  }
+  assert.throws(()=>createProviderHttp(findProvider('deepseek')!, {path:'//elsewhere.invalid',auth:'bearer'},credentials,fetch), failure('invalid_manifest'))
+})
+test('timeout applies to fetch and to a stalled body', async () => {
+  const endpoint = {path:'/user/balance',auth:'bearer'} as const
+  const never: typeof fetch = () => new Promise(() => {})
+  const stalled: typeof fetch = async () => new Response(new ReadableStream({start(){}}),{headers:{'content-type':'application/json'}})
+  for (const fetcher of [never,stalled]) {
+    const http = createProviderHttp(findProvider('deepseek')!,endpoint,credentials,fetcher,20)
+    await assert.rejects(http.get(),failure('timeout'))
+    await assert.rejects(http.get(),failure('upstream_error'))
+  }
+})
+test('non-success bodies, schema drift, unsafe exponents and malformed output are redacted',async () => {
+  for (const [response,code] of [
+    [reply('{"message":"private"}',401), 'unauthorized'],
+    [reply('{"message":"private"}',429), 'rate_limited'],
+    [reply('{"message":"private"}',500), 'upstream_error'],
+    [reply('',302,{location:'https://elsewhere.invalid'}), 'upstream_error'],
+    [reply('[]'), 'invalid_response'],
+    [reply('{"data":{}}'), 'invalid_response'],
+    [reply('{"error":{"message":"private"}}'), 'invalid_response'],
+    [reply('{invalid}'), 'invalid_response'],
+    [reply('{"data":{"total_credits":1e10000,"total_usage":1}}'), 'invalid_response'],
+    [reply('private',200,{'content-type':'text/html'}), 'invalid_response'],
+    [reply(' '.repeat(maxResponseBytes+1)), 'response_too_large'],
+    [reply('{}',200,{'content-length':String(maxResponseBytes+1)}), 'response_too_large']
+  ] as const) {
+    await assert.rejects(collectProvider('openrouter',credentials,asOf,async()=>response),failure(code))
+  }
+  await assert.rejects(collectProvider('openrouter',credentials,asOf,async()=>{ throw Error('private network error') }),failure('upstream_error'))
+})
+test('decimal normalizes exponents without floating point conversion', () => {
+  assert.equal(decimal(parseLosslessJson('9.007199254740993000001e15')), '9007199254740993.000001')
+  assert.equal(decimal(parseLosslessJson('1.23e-6')), '0.00000123')
+  assert.equal(decimal('-0.0'), '0')
+  assert.throws(()=>decimal('0.1',true),failure('invalid_response'))
+})
+
+test('SDK discovery and validation read the bound context and reject unsupported cursors', async () => {
+  const {findPlugin} = await import('../src/index.ts')
+  const plugin = findPlugin('digitalocean')!
+  const ctx = {now:asOf, resourceId:'account', http:{get:async () => ({account_balance:'1'})}}
+  assert.deepEqual(await plugin.validate(ctx), {ok:true})
+  assert.deepEqual(await plugin.discover(ctx), {capabilities:['balance'],resources:[{id:'account',coverage:'account'}]})
+  await assert.rejects(plugin.collect(ctx,'snapshot','unknown'), failure('unsupported_cursor'))
+  await assert.rejects(plugin.discover(ctx,'unknown'),failure('unsupported_cursor'))
+  await assert.rejects(plugin.collect(ctx,'other'), failure('invalid_manifest'))
+})
+test('declarative selectors permit only static own-property paths', async () => {
+  const {readDecimalFields} = await import('../../plugin-sdk/src/index.ts')
+  const row = {record:{amount:'1.01'}}
+  assert.deepEqual(readDecimalFields(row,[{id:'amount',path:['record','amount']}]), [['amount','1.01']])
+  assert.throws(()=>readDecimalFields(row,[{id:'x',path:['constructor']}]),failure('invalid_manifest'))
+  assert.throws(()=>readDecimalFields(row,[{id:'x',path:['missing']}]),failure('invalid_response'))
+})

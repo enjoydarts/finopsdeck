@@ -1,0 +1,10 @@
+{
+  "description": "Account email usage and limits over 24 hours and the calendar month.",
+  "permissions": "Resend requires a full-access API key to read team usage.",
+  "apiKey": "API key",
+  "daily_emails": "Emails in 24 hours",
+  "daily_limit": "24-hour email limit",
+  "monthly_emails": "Emails this month",
+  "monthly_limit": "Monthly email limit",
+  "name": "Resend"
+}

@@ -1,0 +1,8 @@
+{
+  "description": "アカウント残高と当月の累計利用料金を USD で表示します。",
+  "permissions": "billing:read 権限の個人アクセストークンを使います。",
+  "apiKey": "アクセストークン",
+  "account_balance": "アカウント残高",
+  "month_to_date_usage": "当月の累計利用料金",
+  "name": "DigitalOcean"
+}

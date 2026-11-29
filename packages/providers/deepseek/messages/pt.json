@@ -1,0 +1,9 @@
+{
+  "description": "Saldos disponíveis, concedidos e recarregados por moeda.",
+  "permissions": "A chave também permite inferência paga. O FinOpsDeck apenas lê o saldo.",
+  "apiKey": "Chave de API",
+  "total_balance": "Saldo disponível",
+  "granted_balance": "Saldo concedido",
+  "topped_up_balance": "Saldo recarregado",
+  "name": "DeepSeek"
+}

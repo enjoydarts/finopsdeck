@@ -1,0 +1,9 @@
+{
+  "description": "以美元查看账户购买、已用和剩余的额度。",
+  "permissions": "需要可管理 API 密钥的管理密钥。",
+  "apiKey": "管理密钥",
+  "credits_purchased": "已购额度",
+  "credits_used": "已用额度",
+  "remaining_credits": "剩余额度",
+  "name": "OpenRouter"
+}

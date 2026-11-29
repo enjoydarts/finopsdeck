@@ -1,0 +1,9 @@
+{
+  "description": "依幣別查看可用餘額、贈金及儲值餘額。",
+  "permissions": "此金鑰也能執行付費推論。FinOpsDeck 僅讀取餘額。",
+  "apiKey": "API 金鑰",
+  "total_balance": "可用餘額",
+  "granted_balance": "贈金餘額",
+  "topped_up_balance": "儲值餘額",
+  "name": "DeepSeek"
+}

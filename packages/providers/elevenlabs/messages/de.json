@@ -1,0 +1,8 @@
+{
+  "description": "Genutzte Zeichen und Limit im aktuellen Abonnementzeitraum.",
+  "permissions": "Den API-Schlüssel auf das Lesen von Benutzerdaten beschränken.",
+  "apiKey": "API-Schlüssel",
+  "characters_used": "Genutzte Zeichen",
+  "character_limit": "Zeichenlimit",
+  "name": "ElevenLabs"
+}

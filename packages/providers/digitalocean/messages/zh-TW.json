@@ -1,0 +1,8 @@
+{
+  "description": "以美元查看帳戶餘額及本月累計費用。",
+  "permissions": "使用具備 billing:read 權限的個人存取權杖。",
+  "apiKey": "存取權杖",
+  "account_balance": "帳戶餘額",
+  "month_to_date_usage": "本月累計費用",
+  "name": "DigitalOcean"
+}

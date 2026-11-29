@@ -1,0 +1,6 @@
+{
+  "name": "Demo mit synthetischen Daten",
+  "description": "Fester Beispielsaldo zum Erkunden der Übersicht.",
+  "permissions": "Verwendet lokale Beispieldaten ohne Zugangsdaten.",
+  "sample_balance": "Beispielsaldo (synthetisch)"
+}

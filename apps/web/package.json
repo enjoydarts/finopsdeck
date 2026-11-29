@@ -1,0 +1,31 @@
+{
+  "name": "@finopsdeck/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --host 127.0.0.1",
+    "build": "vite build",
+    "types": "wrangler types --include-main-module false --env-file .dev.vars.example",
+    "check": "wrangler types --include-main-module false --env-file .dev.vars.example && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "preview": "wrangler dev --local --ip 127.0.0.1",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local"
+  },
+  "devDependencies": {
+    "@sveltejs/adapter-cloudflare": "9.0.0",
+    "@sveltejs/kit": "3.4.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "svelte": "5.59.1",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "vite": "8.3.8",
+    "wrangler": "4.169.1",
+    "@types/node": "26.6.6",
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/vite": "4.3.5"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

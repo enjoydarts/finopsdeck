@@ -1,0 +1,8 @@
+{
+  "description": "Kontostand und bisherige Monatskosten in USD.",
+  "permissions": "Ein persönliches Zugriffstoken mit billing:read verwenden.",
+  "apiKey": "Zugriffstoken",
+  "account_balance": "Kontostand",
+  "month_to_date_usage": "Bisherige Monatskosten",
+  "name": "DigitalOcean"
+}

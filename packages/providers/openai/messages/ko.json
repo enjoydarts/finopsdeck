@@ -1,0 +1,7 @@
+{
+  "name": "OpenAI",
+  "description": "이전 UTC 일자의 조직 전체 비용입니다.",
+  "permissions": "조직 비용을 조회할 수 있는 관리자 API 키가 필요합니다.",
+  "apiKey": "관리자 API 키",
+  "daily_cost": "이전 UTC 일자의 비용"
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Saldo disponible, promocional y recargado por moneda.",
+  "permissions": "La clave también permite inferencia de pago. FinOpsDeck solo consulta el saldo.",
+  "apiKey": "Clave de API",
+  "total_balance": "Saldo disponible",
+  "granted_balance": "Saldo promocional",
+  "topped_up_balance": "Saldo recargado",
+  "name": "DeepSeek"
+}

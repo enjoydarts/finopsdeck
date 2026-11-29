@@ -1,0 +1,7 @@
+{
+  "name": "OpenAI",
+  "description": "组织在上一 UTC 日的费用。",
+  "permissions": "需要可查看组织费用的管理员 API 密钥。",
+  "apiKey": "管理员 API 密钥",
+  "daily_cost": "上一 UTC 日的费用"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Twilio SendGrid",
+  "description": "글로벌 API에서 이메일 크레딧 사용량, 할당량 및 잔여량을 조회합니다.",
+  "permissions": "글로벌 계정의 user.credits.read 전용 키를 사용하세요.",
+  "apiKey": "API 키",
+  "emails_used": "사용한 이메일 크레딧",
+  "email_limit": "할당된 이메일 크레딧",
+  "emails_remaining": "남은 이메일 크레딧"
+}

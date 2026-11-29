@@ -1,0 +1,8 @@
+{
+  "description": "目前訂閱週期的字元用量及上限。",
+  "permissions": "請將金鑰權限限制為僅讀取使用者資訊。",
+  "apiKey": "API 金鑰",
+  "characters_used": "已用字元數",
+  "character_limit": "字元上限",
+  "name": "ElevenLabs"
+}

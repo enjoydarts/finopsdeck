@@ -1,0 +1,8 @@
+{
+  "description": "Caractères utilisés et quota pour la période d’abonnement en cours.",
+  "permissions": "Limitez la clé API à la lecture des informations utilisateur.",
+  "apiKey": "Clé API",
+  "characters_used": "Caractères utilisés",
+  "character_limit": "Quota de caractères",
+  "name": "ElevenLabs"
+}

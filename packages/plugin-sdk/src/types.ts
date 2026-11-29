@@ -1,0 +1,90 @@
+export type Capability = 'usage' | 'quota' | 'cost' | 'balance' | 'subscription'
+export type MetricKind = 'period_total' | 'counter' | 'gauge' | 'balance' | 'limit' | 'cost'
+export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes'
+export interface CredentialField {
+  readonly id: string
+  readonly labelKey: string
+  readonly kind: 'secret' | 'text'
+  readonly required: boolean
+}
+export interface ConnectionDefinition {
+  readonly id: string
+  readonly kind: 'manual' | 'api_key' | 'api_token' | 'basic'
+  readonly recommended: boolean
+  readonly fields: readonly CredentialField[]
+  readonly scopes: readonly string[]
+  readonly docsUrl: string
+  readonly risk: 'read_only' | 'broad' | 'unknown'
+}
+export interface JobDefinition {
+  readonly id: string
+  readonly intervalSeconds: number
+  readonly minIntervalSeconds: number
+  readonly maxRequests: number
+  readonly capabilities: readonly Capability[]
+}
+export interface Manifest {
+  readonly id: string
+  readonly name: string
+  readonly version: string
+  readonly sdkVersion: string
+  readonly category: string
+  readonly docsUrl: string
+  readonly verification: 'fixture_tested'
+  readonly synthetic: boolean
+  readonly capabilities: readonly Capability[]
+  readonly allowedOrigins: readonly string[]
+  readonly fields: readonly CredentialField[]
+  readonly connections: readonly ConnectionDefinition[]
+  readonly jobs: readonly JobDefinition[]
+  readonly metrics: readonly {id: string; unit: Unit; kind: MetricKind}[]
+}
+export type ProviderSummary = Manifest
+export interface ProviderObservation {
+  metricId: string
+  resourceId: string
+  kind: MetricKind
+  value: string
+  unit: Unit
+  currency?: string
+  observedAt: string
+  providerUpdatedAt?: string
+  periodStart?: string
+  periodEnd?: string
+  resetAt?: string
+  source: 'api' | 'fixture'
+  quality: 'actual' | 'manual'
+  coverage: 'account' | 'resource'
+  completeness: 'complete' | 'unknown'
+}
+export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'
+  | 'unauthorized' | 'rate_limited' | 'upstream_error' | 'timeout' | 'response_too_large'
+  | 'invalid_response' | 'invalid_manifest' | 'unsupported_cursor'
+export class ProviderError extends Error {
+  readonly code: ProviderErrorCode
+  constructor(code: ProviderErrorCode) {
+    super(code)
+    this.name = 'ProviderError'
+    this.code = code
+  }
+}
+
+export interface ProviderContext {
+  readonly now: string
+  readonly resourceId: string
+  /** Bound to this connection and one statically reviewed route. */
+  readonly http: {get(): Promise<unknown>}
+}
+export interface DiscoveryPage {
+  readonly capabilities: readonly Capability[]
+  readonly resources: readonly {id: string; coverage: 'account' | 'resource'}[]
+}
+export interface CollectionPage {
+  readonly observations: readonly ProviderObservation[]
+}
+export interface ProviderPlugin {
+  readonly manifest: Manifest
+  validate(ctx: ProviderContext): Promise<{ok: true}>
+  discover(ctx: ProviderContext, cursor?: string): Promise<DiscoveryPage>
+  collect(ctx: ProviderContext, jobId: string, cursor?: string): Promise<CollectionPage>
+}

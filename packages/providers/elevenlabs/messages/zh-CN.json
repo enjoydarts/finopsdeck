@@ -1,0 +1,8 @@
+{
+  "description": "当前订阅周期的字符用量及限额。",
+  "permissions": "请将密钥权限限制为只读用户信息。",
+  "apiKey": "API 密钥",
+  "characters_used": "已用字符数",
+  "character_limit": "字符限额",
+  "name": "ElevenLabs"
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Soldes disponibles, offerts et rechargés par devise.",
+  "permissions": "La clé permet aussi des inférences payantes. FinOpsDeck lit uniquement le solde.",
+  "apiKey": "Clé API",
+  "total_balance": "Solde disponible",
+  "granted_balance": "Crédit offert",
+  "topped_up_balance": "Solde rechargé",
+  "name": "DeepSeek"
+}

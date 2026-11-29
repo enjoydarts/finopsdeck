@@ -1,0 +1,11 @@
+{
+  "description": "Heutige Befehle, Lese- und Schreibzugriffe einer Redis-Datenbank.",
+  "permissions": "Einen schreibgeschützten Developer-API-Schlüssel eines nativen Upstash-Kontos verwenden.",
+  "apiKey": "API-Schlüssel",
+  "databaseId": "Redis-Datenbank-ID",
+  "email": "E-Mail des Kontos",
+  "daily_commands": "Befehle heute",
+  "daily_reads": "Leseanfragen heute",
+  "daily_writes": "Schreibanfragen heute",
+  "name": "Upstash"
+}

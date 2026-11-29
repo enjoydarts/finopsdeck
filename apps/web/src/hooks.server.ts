@@ -1,0 +1,64 @@
+import { env as workerEnv } from 'cloudflare:workers';
+import { error, json, redirect } from '@sveltejs/kit';
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
+import { resolveLocale, t } from '$lib/i18n';
+import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
+import { findAdmin, hasReadToken, hasSession, localeCookie, sessionCookie } from '$lib/server/auth';
+
+const publicRoutes = new Set(['/setup', '/login', '/language']);
+
+export const handle: Handle = async ({ event, resolve }) => {
+  const { url, request, cookies, locals } = event;
+  const locale = resolveLocale(null, cookies.get(localeCookie), request.headers.get('accept-language'));
+  locals.locale = locale;
+  if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+
+  const env = event.platform?.env ?? workerEnv;
+  if (!env?.DB) error(503, t(locale, 'error.setupUnavailable'));
+  locals.env = env;
+
+  if (url.pathname === '/healthz') {
+    const ready = await env.DB.prepare("SELECT name FROM sqlite_schema WHERE name = 'admin'").first('name');
+    return json({ ok: Boolean(ready) }, { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } });
+  }
+
+  const admin = await findAdmin(env.DB);
+  const session = admin ? await hasSession(env.DB, cookies.get(sessionCookie)) : false;
+  const machineRoute = url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp';
+  const authenticated = session || Boolean(machineRoute && admin && await hasReadToken(env.DB, request));
+  locals.authenticated = authenticated;
+  locals.setupComplete = Boolean(admin);
+  locals.settings = session && admin
+    ? { locale: admin.locale, timeZone: admin.timeZone, displayCurrency: admin.displayCurrency }
+    : defaultPreferences;
+  locals.locale = resolveLocale(locals.settings.locale, cookies.get(localeCookie), request.headers.get('accept-language'));
+
+  if (machineRoute && !authenticated) {
+    return json({ error: { code: 'unauthorized', message: t(locals.locale, 'error.unauthorized') } }, {
+      status: 401, headers: { 'www-authenticate': 'Bearer realm="FinOpsDeck"', 'cache-control': 'no-store' }
+    });
+  }
+  if (!publicRoutes.has(url.pathname) && !authenticated) redirect(303, admin ? '/login' : '/setup');
+
+  const safeMethod = request.method === 'GET' || request.method === 'HEAD';
+  const machineBearer = machineRoute && !session && authenticated;
+  if (!safeMethod && !machineBearer && !actionOriginAccepted(request.headers.get('origin'), url.origin, admin?.canonicalOrigin)) {
+    error(403, t(locals.locale, 'error.unauthorized'));
+  }
+
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) => html.replace('%finopsdeck.lang%', locals.locale)
+  });
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', 'private, no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('x-frame-options', 'DENY');
+  headers.set('referrer-policy', 'same-origin');
+  headers.set('x-robots-tag', 'noindex, nofollow');
+  if (url.protocol === 'https:') headers.set('strict-transport-security', 'max-age=31536000');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+};
+
+export const handleError: HandleServerError = ({ event }) => {
+  return { message: t(event.locals.locale ?? 'en', 'error.internalError') };
+};

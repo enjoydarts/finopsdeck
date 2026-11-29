@@ -1,0 +1,10 @@
+{
+  "description": "Usage et quotas des e-mails sur 24 heures et sur le mois civil.",
+  "permissions": "Resend exige une clé avec accès complet pour lire la consommation de l’équipe.",
+  "apiKey": "Clé API",
+  "daily_emails": "E-mails sur 24 heures",
+  "daily_limit": "Quota d’e-mails sur 24 heures",
+  "monthly_emails": "E-mails ce mois-ci",
+  "monthly_limit": "Quota mensuel d’e-mails",
+  "name": "Resend"
+}

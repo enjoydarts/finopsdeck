@@ -1,0 +1,122 @@
+import { ProviderError, type Manifest } from './types.ts'
+import { previousUtcDay } from './time.ts'
+import { parseLosslessJson } from './validation.ts'
+
+export interface Endpoint {
+  readonly path: string
+  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso'
+}
+export const maxResponseBytes = 256 * 1024
+export const timeoutMs = 8_000
+
+export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
+  if (credentials === null || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
+  const allowed = new Set(manifest.fields.map(f => f.id))
+  if (Object.keys(credentials).some(key => !allowed.has(key))) throw new ProviderError('invalid_credentials')
+  for (const f of manifest.fields) {
+    const v = credentials[f.id]
+    if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
+  }
+  if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'cloudflare' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.databaseId!)) throw new ProviderError('invalid_credentials')
+  if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
+  if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
+  if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
+}
+
+async function readJson(response: Response, signal: AbortSignal): Promise<unknown> {
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized')
+    if (response.status === 429) throw new ProviderError('rate_limited')
+    throw new ProviderError('upstream_error')
+  }
+  const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+  if (!media || !(media === 'application/json' || media.endsWith('+json')) || !response.body) throw new ProviderError('invalid_response')
+  if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
+  const reader = response.body.getReader()
+  const cancelRead = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancelRead, {once:true})
+  if (signal.aborted) cancelRead()
+  const decoder = new TextDecoder('utf-8', {fatal:true})
+  let length = 0
+  let body = ''
+  try {
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      length += part.value.byteLength
+      if (length > maxResponseBytes) throw new ProviderError('response_too_large')
+      body += decoder.decode(part.value, {stream:true})
+    }
+    return parseLosslessJson(body + decoder.decode())
+  } catch (error) {
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError('invalid_response')
+  } finally {
+    signal.removeEventListener('abort', cancelRead)
+    reader.releaseLock()
+  }
+}
+
+/** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
+export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
+  validateCredentials(manifest, credentials)
+  const origin = manifest.allowedOrigins[0]
+  if (!origin || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) throw new ProviderError('invalid_manifest')
+  const path = endpoint.path
+    .replace('{databaseId}', credentials.databaseId ?? '')
+    .replace('{accountId}', credentials.accountId ?? '')
+    .replace('{accountSid}', credentials.accountSid ?? '')
+  const url = new URL(path, origin)
+  if (endpoint.window) {
+    if (!asOf) throw new ProviderError('invalid_timestamp')
+    const {periodStart, periodEnd} = previousUtcDay(asOf)
+    if (endpoint.window === 'previous_utc_day_unix') {
+      url.searchParams.set('start_time',String(Date.parse(periodStart) / 1000))
+      url.searchParams.set('end_time',String(Date.parse(periodEnd) / 1000))
+    } else {
+      url.searchParams.set('starting_at',periodStart)
+      url.searchParams.set('ending_at',periodEnd)
+    }
+  }
+  if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) throw new ProviderError('invalid_manifest')
+  let remaining = manifest.jobs[0]!.maxRequests
+  return {
+    async get(): Promise<unknown> {
+      if (remaining-- <= 0) throw new ProviderError('upstream_error')
+      const headers: Record<string,string> = { accept:'application/json' }
+      if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
+      else if (endpoint.auth === 'anthropic') {
+        headers['x-api-key'] = credentials.apiKey!
+        headers['anthropic-version'] = '2026-10-21'
+        headers['anthropic-beta'] = 'analytics-usage-cost-2026-08-24'
+      } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'basic') headers.authorization = 'Basic ' + btoa(credentials.email + ':' + credentials.apiKey)
+      else headers.authorization = 'Bearer ' + credentials.apiKey
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let response: Response | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new ProviderError('timeout'))
+        }, deadline)
+      })
+      try {
+        return await Promise.race([timeout, (async () => {
+          response = await fetcher(url, {method:'GET', headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+          return await readJson(response,controller.signal)
+        })()])
+      } catch (error) {
+        if (controller.signal.aborted) throw new ProviderError('timeout')
+        if (error instanceof ProviderError) throw error
+        throw new ProviderError('upstream_error')
+      } finally {
+        clearTimeout(timer)
+        controller.abort()
+        if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {})
+      }
+    }
+  }
+}

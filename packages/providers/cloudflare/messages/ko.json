@@ -1,0 +1,9 @@
+{
+  "name": "Cloudflare",
+  "description": "D1 데이터베이스 하나의 저장 용량(바이트)입니다.",
+  "permissions": "선택한 계정에 D1 Metadata Read 권한만 부여하세요.",
+  "accountId": "계정 ID",
+  "databaseId": "D1 데이터베이스 ID",
+  "apiKey": "API 토큰",
+  "d1_storage": "D1 데이터베이스 저장 용량"
+}

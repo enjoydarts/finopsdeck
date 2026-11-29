@@ -1,0 +1,10 @@
+{
+  "description": "帳戶過去 24 小時及本月的郵件用量與上限。",
+  "permissions": "讀取團隊用量需要擁有完整存取權的 Resend API 金鑰。",
+  "apiKey": "API 金鑰",
+  "daily_emails": "24 小時郵件用量",
+  "daily_limit": "24 小時郵件上限",
+  "monthly_emails": "本月郵件用量",
+  "monthly_limit": "每月郵件上限",
+  "name": "Resend"
+}

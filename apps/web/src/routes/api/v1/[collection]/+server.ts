@@ -1,0 +1,73 @@
+import { json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { t } from '$lib/i18n';
+import { providerCatalog } from '$lib/providers';
+import { alerts, connections, queryMetrics } from '$lib/server/data';
+import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
+
+export const GET: RequestHandler = async ({ locals, params, url }) => {
+  const db = locals.env.DB;
+  const query = url.searchParams;
+  const page = readPage(query);
+  const invalid = () => json({ error: { code: 'invalid_input', message: t(locals.locale, 'error.invalidForm') } }, { status: 400 });
+  if (!page) return invalid();
+  const connectionId = query.get('connectionId') ?? undefined;
+  const from = query.get('from');
+  const to = query.get('to');
+  const window = from !== null && to !== null ? parseWindow(from, to) : null;
+  if ((from !== null || to !== null) && !window) return invalid();
+  const asOf = new Date().toISOString();
+
+  switch (params.collection) {
+    case 'providers': return paginate(providerCatalog, page, asOf);
+    case 'connections': return paginate(await connections(db), page, asOf);
+    case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
+    case 'usage':
+    case 'quotas':
+    case 'costs':
+    case 'balances':
+    case 'exports': {
+      const kinds = {
+        usage: ['period_total', 'counter', 'gauge'],
+        quotas: ['limit'],
+        costs: ['cost'],
+        balances: ['balance'],
+        exports: undefined
+      }[params.collection];
+      const exported = params.collection === 'exports';
+      const points = await queryMetrics(db, {
+        connectionId, window: window ?? undefined, history: Boolean(window) || exported, kinds,
+        offset: exported ? 0 : page.offset, limit: exported ? 1001 : page.limit + 1
+      });
+      if (!exported) return queryPage(points, page, asOf);
+      const truncated = points.length > 1000;
+      if (truncated) points.pop();
+      const format = query.get('format') ?? 'json';
+      if (format !== 'csv' && format !== 'json') return invalid();
+      if (format === 'json') return json({ data: points, meta: { asOf, limit: 1000, truncated } }, {
+        headers: { 'content-disposition': 'attachment; filename="finopsdeck-observations.json"' }
+      });
+      const columns = [
+        'connectionId', 'connectionLabel', 'providerId', 'resourceId', 'metricId', 'kind', 'value', 'unit', 'currency',
+        'source', 'quality', 'coverage', 'completeness', 'observedAt', 'periodStart', 'periodEnd', 'providerUpdatedAt', 'resetAt'
+      ] as const;
+      const csv = [columns.join(','), ...points.map((point) => columns.map((key) => encodeCsvCell(point[key], key === 'value')).join(','))];
+      return new Response(csv.join('\r\n') + '\r\n', {
+        headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="finopsdeck-observations.csv"',
+          'x-finopsdeck-truncated': String(truncated) }
+      });
+    }
+    default: return json({ error: { code: 'not_found', message: t(locals.locale, 'error.notFound') } }, { status: 404 });
+  }
+};
+
+function paginate<T>(rows: readonly T[], page: { offset: number; limit: number }, asOf: string) {
+  const end = page.offset + page.limit;
+  return json({ data: rows.slice(page.offset, end), meta: { asOf, nextCursor: end < rows.length ? String(end) : null } });
+}
+
+function queryPage<T>(rows: readonly T[], page: { offset: number; limit: number }, asOf: string) {
+  return json({ data: rows.slice(0, page.limit), meta: {
+    asOf, nextCursor: rows.length > page.limit ? String(page.offset + page.limit) : null
+  } });
+}

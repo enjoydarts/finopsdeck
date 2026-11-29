@@ -1,0 +1,11 @@
+{
+  "description": "Redis データベース1件の当日のコマンド数、読み取り数、書き込み数。",
+  "permissions": "Upstash で直接作成したアカウントの読み取り専用 Developer API キーを使います。",
+  "apiKey": "API キー",
+  "databaseId": "Redis データベース ID",
+  "email": "アカウントのメールアドレス",
+  "daily_commands": "当日のコマンド数",
+  "daily_reads": "当日の読み取りリクエスト数",
+  "daily_writes": "当日の書き込みリクエスト数",
+  "name": "Upstash"
+}

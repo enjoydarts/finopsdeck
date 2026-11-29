@@ -1,0 +1,9 @@
+{
+  "description": "통화별 사용 가능 잔액, 지급 잔액 및 충전 잔액입니다.",
+  "permissions": "유료 추론에도 쓸 수 있는 키입니다. FinOpsDeck은 잔액만 조회합니다.",
+  "apiKey": "API 키",
+  "total_balance": "사용 가능 잔액",
+  "granted_balance": "지급 잔액",
+  "topped_up_balance": "충전 잔액",
+  "name": "DeepSeek"
+}

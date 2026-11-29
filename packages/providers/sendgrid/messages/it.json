@@ -1,0 +1,9 @@
+{
+  "name": "Twilio SendGrid",
+  "description": "Crediti email usati, assegnati e residui tramite l’API globale.",
+  "permissions": "Usa una chiave dell’account globale limitata a user.credits.read.",
+  "apiKey": "Chiave API",
+  "emails_used": "Crediti email usati",
+  "email_limit": "Crediti email assegnati",
+  "emails_remaining": "Crediti email residui"
+}

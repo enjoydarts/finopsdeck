@@ -1,0 +1,8 @@
+{
+  "description": "Saldo da conta e cobranças acumuladas do mês em USD.",
+  "permissions": "Use um token de acesso pessoal com billing:read.",
+  "apiKey": "Token de acesso",
+  "account_balance": "Saldo da conta",
+  "month_to_date_usage": "Cobranças acumuladas no mês",
+  "name": "DigitalOcean"
+}

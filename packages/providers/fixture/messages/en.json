@@ -1,0 +1,6 @@
+{
+  "name": "Synthetic fixture",
+  "description": "A fixed example balance for exploring the dashboard.",
+  "permissions": "Runs locally with synthetic data and requires no credentials.",
+  "sample_balance": "Example balance (synthetic)"
+}

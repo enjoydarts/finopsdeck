@@ -1,0 +1,10 @@
+{
+  "description": "账户过去 24 小时及本月的邮件用量与限额。",
+  "permissions": "读取团队用量需要具有完全访问权限的 Resend API 密钥。",
+  "apiKey": "API 密钥",
+  "daily_emails": "24 小时邮件用量",
+  "daily_limit": "24 小时邮件限额",
+  "monthly_emails": "本月邮件用量",
+  "monthly_limit": "每月邮件限额",
+  "name": "Resend"
+}

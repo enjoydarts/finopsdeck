@@ -1,0 +1,19 @@
+import type { Locale } from '$lib/i18n';
+import type { Preferences } from '../../../packages/core/src/preferences.ts';
+
+declare global {
+  namespace App {
+    interface Platform {
+      env: Env;
+      ctx: ExecutionContext;
+    }
+    interface Locals {
+      env: Env;
+      locale: Locale;
+      settings: Preferences;
+      authenticated: boolean;
+      setupComplete: boolean;
+    }
+  }
+}
+export {};

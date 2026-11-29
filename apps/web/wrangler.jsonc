@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "finopsdeck",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "binding": "ASSETS"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "finopsdeck",
+    "database_id": "00000000-0000-4000-8000-000000000001",
+    "migrations_dir": "../../packages/db/migrations"
+  }],
+  "queues": {
+    "producers": [{ "binding": "COLLECT_QUEUE", "queue": "finopsdeck-collect" }],
+    "consumers": [{
+      "queue": "finopsdeck-collect",
+      "max_batch_size": 1,
+      "max_batch_timeout": 5,
+      "max_retries": 3
+    }]
+  },
+  "triggers": { "crons": ["*/5 * * * *"] }
+}

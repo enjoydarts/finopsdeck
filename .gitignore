@@ -1,0 +1,12 @@
+node_modules/
+.svelte-kit/
+.wrangler/
+.superpowers/
+.finopsdeck/
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+playwright-report/
+test-results/
+.DS_Store

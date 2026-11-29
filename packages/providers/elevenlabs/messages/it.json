@@ -1,0 +1,8 @@
+{
+  "description": "Caratteri usati e limite nel periodo di abbonamento corrente.",
+  "permissions": "Limita la chiave API alla lettura dei dati utente.",
+  "apiKey": "Chiave API",
+  "characters_used": "Caratteri utilizzati",
+  "character_limit": "Limite di caratteri",
+  "name": "ElevenLabs"
+}

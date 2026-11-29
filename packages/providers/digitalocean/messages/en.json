@@ -1,0 +1,8 @@
+{
+  "description": "Account balance and month-to-date usage charges in USD.",
+  "permissions": "Use a personal access token with billing:read.",
+  "apiKey": "Access token",
+  "account_balance": "Account balance",
+  "month_to_date_usage": "Month-to-date charges",
+  "name": "DigitalOcean"
+}

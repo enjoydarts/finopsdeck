@@ -1,0 +1,9 @@
+{
+  "name": "Twilio SendGrid",
+  "description": "從全球 API 讀取郵件額度的已用、分配與剩餘數量。",
+  "permissions": "請使用權限限於 user.credits.read 的全球帳戶金鑰。",
+  "apiKey": "API 金鑰",
+  "emails_used": "已用郵件額度",
+  "email_limit": "已分配郵件額度",
+  "emails_remaining": "剩餘郵件額度"
+}

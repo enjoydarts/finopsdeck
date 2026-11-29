@@ -1,0 +1,8 @@
+{
+  "description": "계정 잔액과 이번 달 누적 이용 요금을 USD로 표시합니다.",
+  "permissions": "billing:read 권한이 있는 개인 액세스 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "account_balance": "계정 잔액",
+  "month_to_date_usage": "당월 누적 요금",
+  "name": "DigitalOcean"
+}

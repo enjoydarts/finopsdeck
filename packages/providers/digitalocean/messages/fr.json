@@ -1,0 +1,8 @@
+{
+  "description": "Solde du compte et frais cumulés du mois en USD.",
+  "permissions": "Utilisez un jeton d’accès personnel avec billing:read.",
+  "apiKey": "Jeton d’accès",
+  "account_balance": "Solde du compte",
+  "month_to_date_usage": "Frais cumulés du mois",
+  "name": "DigitalOcean"
+}

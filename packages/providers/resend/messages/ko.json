@@ -1,0 +1,10 @@
+{
+  "description": "최근 24시간과 이번 달 이메일 사용량 및 한도입니다.",
+  "permissions": "팀 사용량 조회에는 전체 권한의 Resend API 키가 필요합니다.",
+  "apiKey": "API 키",
+  "daily_emails": "24시간 이메일 수",
+  "daily_limit": "24시간 이메일 한도",
+  "monthly_emails": "이번 달 이메일 수",
+  "monthly_limit": "월간 이메일 한도",
+  "name": "Resend"
+}

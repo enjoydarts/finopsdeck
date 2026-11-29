@@ -1,0 +1,7 @@
+{
+  "object": "usage",
+  "emails": {
+    "daily": {"used":2,"limit":null,"sent":1,"received":1,"resets_at":"2026-12-01T17:33:03.000Z"},
+    "monthly": {"used":133,"limit":5000,"sent":100,"received":33,"resets_at":"2026-12-01T00:00:00.000Z"}
+  }
+}

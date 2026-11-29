@@ -1,0 +1,6 @@
+{
+  "name": "Démo avec données synthétiques",
+  "description": "Solde fictif fixe pour explorer le tableau de bord.",
+  "permissions": "Utilise des données synthétiques locales sans identifiants.",
+  "sample_balance": "Solde fictif (synthétique)"
+}

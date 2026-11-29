@@ -1,0 +1,48 @@
+import { providerCatalog } from './catalog.ts'
+import cloudflare from '../cloudflare/messages/index.ts'
+import openai from '../openai/messages/index.ts'
+import anthropic from '../anthropic/messages/index.ts'
+import twilio from '../twilio/messages/index.ts'
+import sendgrid from '../sendgrid/messages/index.ts'
+import fixture from '../fixture/messages/index.ts'
+import deepseek from '../deepseek/messages/index.ts'
+import openrouter from '../openrouter/messages/index.ts'
+import resend from '../resend/messages/index.ts'
+import upstash from '../upstash/messages/index.ts'
+import digitalocean from '../digitalocean/messages/index.ts'
+import elevenlabs from '../elevenlabs/messages/index.ts'
+export { providerCatalog, findProvider } from './catalog.ts'
+export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
+
+export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','ko','pt'] as const
+type Dictionary = Record<string,string>
+const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
+  fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
+  cloudflare, openai, anthropic, twilio, sendgrid
+}))
+
+function localKey(id: string, key: string) {
+  return key.startsWith(id + '.') ? key.slice(id.length + 1) : key
+}
+
+export function providerText(locale: string, id: string, key: string): string {
+  const group = messages.get(id)
+  if (!group) return key
+  const dictionary = Object.hasOwn(group,locale) ? group[locale]! : group.en!
+  const name = localKey(id,key)
+  if (Object.hasOwn(dictionary,name)) return dictionary[name]!
+  return Object.hasOwn(group.en!,name) ? group.en![name]! : key
+}
+
+export function validateProviderTranslations(): void {
+  for (const m of providerCatalog) {
+    const group = messages.get(m.id)
+    if (!group || Object.keys(group).length !== providerLocales.length) throw Error('Missing provider language: ' + m.id)
+    const required = ['name','description','permissions', ...m.fields.map(f => f.labelKey), ...m.metrics.map(s => localKey(m.id,s.id))].sort()
+    for (const locale of providerLocales) {
+      const dictionary = group[locale]
+      if (!dictionary || JSON.stringify(Object.keys(dictionary).sort()) !== JSON.stringify(required)) throw Error('Invalid provider message keys: ' + m.id + '/' + locale)
+      if (Object.values(dictionary).some(value => typeof value !== 'string' || !value.trim())) throw Error('Empty provider message: ' + m.id + '/' + locale)
+    }
+  }
+}

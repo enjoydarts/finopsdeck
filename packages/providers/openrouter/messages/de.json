@@ -1,0 +1,9 @@
+{
+  "description": "Gekaufte, verbrauchte und verbleibende Credits in USD.",
+  "permissions": "Erfordert einen Verwaltungsschlüssel, der auch API-Schlüssel verwalten kann.",
+  "apiKey": "Verwaltungsschlüssel",
+  "credits_purchased": "Gekaufte Credits",
+  "credits_used": "Verbrauchte Credits",
+  "remaining_credits": "Verbleibende Credits",
+  "name": "OpenRouter"
+}

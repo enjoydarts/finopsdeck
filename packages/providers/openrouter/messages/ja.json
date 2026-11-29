@@ -1,0 +1,9 @@
+{
+  "description": "アカウントで購入・使用したクレジットと残高を USD で表示します。",
+  "permissions": "管理キーが必要です。このキーには API キーの管理権限もあります。",
+  "apiKey": "管理キー",
+  "credits_purchased": "購入済みクレジット",
+  "credits_used": "使用済みクレジット",
+  "remaining_credits": "クレジット残高",
+  "name": "OpenRouter"
+}

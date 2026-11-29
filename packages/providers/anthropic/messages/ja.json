@@ -1,0 +1,8 @@
+{
+  "name": "Anthropic",
+  "description": "UTC 基準の前日1日分の組織の費用とリクエスト数。",
+  "permissions": "Console の管理者 API キー、または Enterprise の read:analytics キーを使います。",
+  "apiKey": "API キー",
+  "daily_cost": "前日（UTC）の費用",
+  "daily_requests": "前日（UTC）のリクエスト数"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Demostración con datos sintéticos",
+  "description": "Saldo de ejemplo fijo para explorar el panel.",
+  "permissions": "Usa datos sintéticos locales y no requiere credenciales.",
+  "sample_balance": "Saldo de ejemplo (sintético)"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "OpenAI",
+  "description": "UTC 基準の前日1日分の組織全体の費用。",
+  "permissions": "組織の費用を参照できる管理者 API キーが必要です。",
+  "apiKey": "管理者 API キー",
+  "daily_cost": "前日（UTC）の費用"
+}

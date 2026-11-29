@@ -1,0 +1,27 @@
+{
+  "name": "finopsdeck",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=26.12.1 <27"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @finopsdeck/web dev",
+    "build": "pnpm --filter @finopsdeck/web build",
+    "types": "pnpm --filter @finopsdeck/web types",
+    "typecheck": "pnpm --filter @finopsdeck/web check",
+    "lint": "pnpm i18n:check",
+    "i18n:check": "node scripts/check-i18n.mjs",
+    "test": "node --test packages/*/test/*.test.ts apps/web/test/*.test.ts",
+    "test:integration": "node --test apps/web/integration/*.test.mjs",
+    "db:migrate:local": "pnpm --filter @finopsdeck/web db:migrate:local",
+    "preview": "pnpm --filter @finopsdeck/web preview",
+    "setup:local": "node scripts/setup-local.mjs"
+  },
+  "devDependencies": {
+    "svelte": "5.59.1",
+    "typescript": "6.0.3"
+  }
+}

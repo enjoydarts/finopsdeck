@@ -1,0 +1,8 @@
+{
+  "name": "Twilio",
+  "description": "Saldo monetario de la cuenta Twilio seleccionada.",
+  "permissions": "El Auth Token tiene acceso amplio. FinOpsDeck solo consulta el saldo monetario.",
+  "apiKey": "Auth Token de la cuenta",
+  "accountSid": "SID de cuenta",
+  "account_balance": "Saldo de la cuenta"
+}

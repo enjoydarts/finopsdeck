@@ -1,0 +1,9 @@
+{
+  "description": "Saldi disponibili, promozionali e ricaricati per valuta.",
+  "permissions": "La chiave consente anche inferenze a pagamento. FinOpsDeck legge solo il saldo.",
+  "apiKey": "Chiave API",
+  "total_balance": "Saldo disponibile",
+  "granted_balance": "Saldo promozionale",
+  "topped_up_balance": "Saldo ricaricato",
+  "name": "DeepSeek"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Cloudflare",
+  "description": "Stockage en octets d’une base D1.",
+  "permissions": "Limitez le jeton à D1 Metadata Read pour le compte sélectionné.",
+  "accountId": "ID du compte",
+  "databaseId": "ID de la base D1",
+  "apiKey": "Jeton API",
+  "d1_storage": "Stockage de la base D1"
+}

@@ -1,0 +1,184 @@
+{
+  "core": {
+    "revision": "518582f04996df2a7eb7c1117bbd27a127ed55e7214e193454327e823674a8b1",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/anthropic": {
+    "revision": "b3c1fd375fe4307f84d2c9b2d95eefe309ad59f857ecadc873b733053e7275b5",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/cloudflare": {
+    "revision": "24bbaf03a73ca5c86ebaee82cc20d236a9e5140bf47fddc67ab4e2b84c716341",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/deepseek": {
+    "revision": "1183cf45d0a66b22ceda96c3c9b1c8228044a1924b56560271be5ce0ac550ed7",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/digitalocean": {
+    "revision": "8c11c9afac142154c50e59cc440729fd9da85fe030397b87abd918e87936b38d",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/elevenlabs": {
+    "revision": "ade2eec07bf88ccbfa7f6d78588ac29c64a596f9ce7caa0c843c0c0cff6d55d8",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/fixture": {
+    "revision": "009077d03ba54d70fbb1b0a7ad3e317ef7f1ecd7a2cffc4b58d34766fd5b653c",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/openai": {
+    "revision": "20dd10069960333038c98cdf572dceeb985e0479139d178c1c829a71e6dd49dc",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/openrouter": {
+    "revision": "f800e63204de194d09f1f1b3f5b710ec44b18ba3573422ae3207d9628a4a1fc2",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/resend": {
+    "revision": "37bf6fcd14ee865cd4255a48cfba157713c36748b21d8ae09f2ba0023f29b08a",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/sendgrid": {
+    "revision": "8d2b3dcd5dbe342be967d4aadccda0f646e52add78c1b8e2a30e8f933f6bfb79",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/twilio": {
+    "revision": "664e661abe3b65caafdca550ec7d05d2cf6469a70898c688231dc54760494d76",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  },
+  "provider/upstash": {
+    "revision": "7509b23fa984998d3797d89e933f51ef7ef5093255c890ae37e19f70d2e67f90",
+    "locales": [
+      "ja",
+      "zh-CN",
+      "zh-TW",
+      "es",
+      "it",
+      "fr",
+      "de",
+      "ko",
+      "pt"
+    ]
+  }
+}

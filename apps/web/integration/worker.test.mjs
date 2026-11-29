@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const workspace = fileURLToPath(new URL('..', import.meta.url));
+const wrangler = join(workspace, 'node_modules/.bin/wrangler');
+const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
+const token = () => randomBytes(32).toString('base64url');
+
+async function unusedPort() {
+  const server = createServer();
+  await new Promise((done, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', done);
+  });
+  const { port } = server.address();
+  await new Promise((done, reject) => server.close((error) => error ? reject(error) : done()));
+  return port;
+}
+
+test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MCP reads', { timeout: 60_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'finopsdeck-worker-test-'));
+  const setupToken = token();
+  const administrator = token();
+  const encryptionKey = token();
+  const configPath = join(directory, 'wrangler.json');
+  const env = { ...process.env, WRANGLER_LOG_PATH: join(directory, 'wrangler.log'), WRANGLER_SEND_METRICS: 'false' };
+  let worker;
+  let diagnostics = '';
+  try {
+    const config = JSON.parse(await readFile(built, 'utf8'));
+    config.main = resolve(dirname(built), config.main);
+    config.assets.directory = resolve(dirname(built), config.assets.directory);
+    for (const database of config.d1_databases) database.migrations_dir = resolve(dirname(built), database.migrations_dir);
+    await writeFile(configPath, JSON.stringify(config));
+    await writeFile(join(directory, '.dev.vars'), `SETUP_TOKEN="${setupToken}"\nDATA_ENCRYPTION_KEY_V1="${encryptionKey}"\n`, { mode: 0o600 });
+
+    const state = join(directory, 'state');
+    execFileSync(wrangler, ['d1', 'migrations', 'apply', 'DB', '--local', '--config', configPath, '--persist-to', state],
+      { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const port = await unusedPort();
+    worker = spawn(wrangler, ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--config', configPath, '--persist-to', state],
+      { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const capture = (chunk) => { diagnostics = (diagnostics + chunk).slice(-5000); };
+    worker.stdout.on('data', capture);
+    worker.stderr.on('data', capture);
+    const base = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      const health = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) }).catch(() => null);
+      if (health?.ok) {
+        assert.deepEqual(await health.json(), { ok: true });
+        ready = true;
+        break;
+      }
+      await delay(250);
+    }
+    assert.ok(ready, 'Worker did not become ready');
+
+    const requests = {
+      en: 'en-GB', ja: 'ja-JP', 'zh-CN': 'zh-Hans', 'zh-TW': 'zh-HK', es: 'es-MX', it: 'it-IT',
+      fr: 'fr-CA', de: 'de-AT', ko: 'ko-KR', pt: 'pt-BR'
+    };
+    for (const [locale, language] of Object.entries(requests)) {
+      const response = await fetch(base + '/setup', { headers: { 'accept-language': language } });
+      assert.equal(response.status, 200);
+      assert.ok((await response.text()).includes(`<html lang="${locale}">`));
+    }
+    assert.equal((await fetch(base + '/api/v1/balances')).status, 401);
+    assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+
+    const cookies = new Map();
+    async function request(path, { data, body, headers = {}, authenticated = true } = {}) {
+      const method = data || body ? 'POST' : 'GET';
+      const response = await fetch(base + path, {
+        method,
+        redirect: 'manual',
+        headers: {
+          ...(authenticated && cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') } : {}),
+          ...(method === 'POST' ? { origin: base } : {}),
+          ...(data ? { accept: 'text/html' } : {}),
+          ...headers
+        },
+        body: data ? new URLSearchParams(data) : body
+      });
+      if (authenticated) for (const entry of response.headers.getSetCookie()) {
+        const pair = entry.split(';', 1)[0];
+        const separator = pair.indexOf('=');
+        cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
+      }
+      return response;
+    }
+
+    const setup = await request('/setup', {
+      data: { setupToken, password: administrator, locale: 'ja', timeZone: 'Asia/Tokyo', displayCurrency: 'JPY' }
+    });
+    assert.equal(setup.status, 303);
+    assert.ok(cookies.get('finopsdeck_session'));
+    assert.match(await (await request('/', { headers: { 'accept-language': 'de' } })).text(), /<html lang="ja">/);
+
+    const crossOrigin = await request('/settings?/save', {
+      data: { locale: 'fr', timeZone: 'UTC', displayCurrency: 'USD' },
+      headers: { origin: 'https://example.test' }
+    });
+    assert.equal(crossOrigin.status, 403);
+    const created = await request('/connections?/connect', { data: { providerId: 'fixture', label: 'Fixture smoke test' } });
+    assert.equal(created.status, 200);
+    await created.text();
+
+    let balances = [];
+    for (let attempt = 0; attempt < 45; attempt += 1) {
+      const response = await request('/api/v1/balances');
+      assert.equal(response.status, 200);
+      balances = (await response.json()).data;
+      if (balances.length) break;
+      await delay(250);
+    }
+    assert.equal(balances.length, 1);
+    assert.equal(balances[0].value, '42.5');
+    assert.equal(balances[0].source, 'fixture');
+    const exportResponse = await request('/api/v1/exports?format=csv');
+    assert.match(await exportResponse.text(), /"fixture"/);
+
+    const issued = await request('/settings?/createToken', {
+      data: { label: 'Worker integration', days: '1' },
+      headers: { 'x-sveltekit-action': 'true', accept: 'application/json' }
+    });
+    assert.equal(issued.status, 200);
+    const actionResult = await issued.json();
+    assert.equal(actionResult.type, 'success');
+    const responseValues = JSON.parse(actionResult.data);
+    const readToken = responseValues[responseValues[0].token];
+    assert.match(readToken, /^[A-Za-z0-9_-]{43}$/);
+
+    const bearer = { authorization: 'Bearer ' + readToken };
+    const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
+    assert.equal(api.status, 200);
+    const mcp = await request('/mcp', {
+      authenticated: false,
+      headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    });
+    assert.equal(mcp.status, 200);
+    assert.ok((await mcp.json()).result.tools.some(({ name, annotations }) => name === 'get_balances' && annotations.readOnlyHint));
+
+    const settings = await (await request('/settings')).text();
+    const tokenId = settings.match(/name="tokenId" value="([0-9a-f-]{36})"/i)?.[1];
+    assert.ok(tokenId);
+    const revoked = await request('/settings?/revokeToken', { data: { tokenId } });
+    assert.equal(revoked.status, 200);
+    assert.equal((await request('/api/v1/balances', { authenticated: false, headers: bearer })).status, 401);
+  } catch (error) {
+    let safe = diagnostics;
+    for (const secret of [setupToken, administrator, encryptionKey]) safe = safe.replaceAll(secret, '(redacted)');
+    if (safe) console.error(safe);
+    throw error;
+  } finally {
+    if (worker && worker.exitCode === null) {
+      const exited = new Promise((done) => worker.once('exit', done));
+      worker.kill();
+      await Promise.race([exited, delay(2000)]);
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});

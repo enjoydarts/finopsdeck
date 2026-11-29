@@ -1,0 +1,11 @@
+{
+  "description": "Comandos, leituras e gravações de hoje em um banco Redis.",
+  "permissions": "Use uma chave Developer API somente de leitura de uma conta nativa do Upstash.",
+  "apiKey": "Chave de API",
+  "databaseId": "ID do banco de dados Redis",
+  "email": "E-mail da conta",
+  "daily_commands": "Comandos de hoje",
+  "daily_reads": "Solicitações de leitura de hoje",
+  "daily_writes": "Solicitações de gravação de hoje",
+  "name": "Upstash"
+}

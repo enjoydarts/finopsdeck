@@ -1,0 +1,10 @@
+{
+  "description": "Uso e limites de e-mail em 24 horas e no mês civil.",
+  "permissions": "O Resend exige uma chave de acesso completo para consultar o uso da equipe.",
+  "apiKey": "Chave de API",
+  "daily_emails": "E-mails em 24 horas",
+  "daily_limit": "Limite de e-mails em 24 horas",
+  "monthly_emails": "E-mails neste mês",
+  "monthly_limit": "Limite mensal de e-mails",
+  "name": "Resend"
+}

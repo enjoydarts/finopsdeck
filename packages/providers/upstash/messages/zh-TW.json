@@ -1,0 +1,11 @@
+{
+  "description": "單一 Redis 資料庫當天的命令數、讀取數與寫入數。",
+  "permissions": "請使用直接在 Upstash 建立的帳戶的唯讀 Developer API 金鑰。",
+  "apiKey": "API 金鑰",
+  "databaseId": "Redis 資料庫 ID",
+  "email": "帳戶電子郵件",
+  "daily_commands": "今日命令數",
+  "daily_reads": "今日讀取請求數",
+  "daily_writes": "今日寫入請求數",
+  "name": "Upstash"
+}

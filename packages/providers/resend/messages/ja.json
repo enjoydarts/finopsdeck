@@ -1,0 +1,10 @@
+{
+  "description": "直近24時間と当月のメール利用数と上限。",
+  "permissions": "チームの利用量を読むには、Resend のフルアクセス API キーが必要です。",
+  "apiKey": "API キー",
+  "daily_emails": "24時間のメール利用数",
+  "daily_limit": "24時間のメール上限",
+  "monthly_emails": "当月のメール利用数",
+  "monthly_limit": "月間メール上限",
+  "name": "Resend"
+}

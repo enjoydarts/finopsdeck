@@ -1,0 +1,9 @@
+{
+  "description": "Verfügbares, gewährtes und aufgeladenes Guthaben je Währung.",
+  "permissions": "Der Schlüssel erlaubt auch kostenpflichtige Inferenz. FinOpsDeck liest nur den Saldo.",
+  "apiKey": "API-Schlüssel",
+  "total_balance": "Verfügbares Guthaben",
+  "granted_balance": "Gewährtes Guthaben",
+  "topped_up_balance": "Aufgeladenes Guthaben",
+  "name": "DeepSeek"
+}

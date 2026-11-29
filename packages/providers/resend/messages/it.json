@@ -1,0 +1,10 @@
+{
+  "description": "Uso e limiti email nelle 24 ore e nel mese solare.",
+  "permissions": "Resend richiede una chiave con accesso completo per leggere i consumi del team.",
+  "apiKey": "Chiave API",
+  "daily_emails": "Email nelle 24 ore",
+  "daily_limit": "Limite email nelle 24 ore",
+  "monthly_emails": "Email del mese",
+  "monthly_limit": "Limite mensile di email",
+  "name": "Resend"
+}

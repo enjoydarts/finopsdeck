@@ -1,0 +1,8 @@
+{
+  "name": "Twilio",
+  "description": "선택한 Twilio 계정의 금액 잔액입니다.",
+  "permissions": "계정 Auth Token은 폭넓은 권한을 가집니다. FinOpsDeck은 금액 잔액만 조회합니다.",
+  "apiKey": "계정 Auth Token",
+  "accountSid": "계정 SID",
+  "account_balance": "계정 잔액"
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Today’s command, read and write counts for one Redis database.",
+  "permissions": "Use a read-only Developer API key from a native Upstash account.",
+  "apiKey": "API key",
+  "databaseId": "Redis database ID",
+  "email": "Account email",
+  "daily_commands": "Commands today",
+  "daily_reads": "Read requests today",
+  "daily_writes": "Write requests today",
+  "name": "Upstash"
+}

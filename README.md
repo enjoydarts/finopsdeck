@@ -1,0 +1,54 @@
+# FinOpsDeck
+
+FinOpsDeck is a self-hosted dashboard for tracking API usage, quotas, balances, and costs across cloud and SaaS services. It runs in your Cloudflare account using Workers, D1, Queues, and Cron. The dashboard shows each observation's source, time, currency, and data quality.
+
+## Run locally
+
+Use Node.js 26.12.1 and pnpm 10.34.9.
+
+```sh
+npm install --global pnpm@10.34.9
+pnpm install --frozen-lockfile
+pnpm setup:local
+pnpm db:migrate:local
+pnpm build
+pnpm preview
+```
+
+1. Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The instance opens the initial setup screen.
+2. Enter the setup token from `apps/web/.dev.vars` and the administrator access key from `.finopsdeck/local-admin-key`. Save the access key in your password manager. Both files are excluded from Git.
+3. Pick your language, time zone, and display currency. In **Connections**, add **Synthetic fixture** to verify collection without a provider account.
+4. Return to the dashboard after the Queue processes the first job. Sample observations carry a synthetic label. You can export observations as CSV or JSON from the Usage or Costs screen.
+
+`pnpm preview` runs the built Cloudflare Worker with local D1 and Queue bindings. `pnpm dev` runs the Vite UI development server. Use the built Worker when testing Queue consumption and scheduled collection. See the [operations guide](docs/operations.md) for local state and deployment details.
+
+## Connect providers and read data
+
+The [provider matrix](docs/provider-matrix.md) lists implemented adapters, supported metrics, permissions, API endpoints, and the level of verification. The application stores provider credentials encrypted and makes read-only collection requests. When your provider exposes different scopes or plans, confirm access before adding the connection.
+
+Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period.
+
+Use **Settings** to change the language, time zone, or display currency independently. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
+
+To connect an API or MCP client, create an expiring read-only access token in **Settings**. Save it when it is shown and send it in the `Authorization: Bearer` header. REST endpoints are under `/api/v1` and the MCP endpoint is `/mcp`. See [API and MCP usage](docs/api.md).
+
+## Deploy to your Cloudflare account
+
+The Worker requires a D1 database, a Queue, and two bootstrap secrets. Provider credentials and display settings are entered in the dashboard. Follow the [operations guide](docs/operations.md) to provision the resources, configure a hostname, apply migrations, and deploy.
+
+## Development
+
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm test:integration
+```
+
+- [Implementation status](IMPLEMENTATION_STATUS.md)
+- [Contributing](CONTRIBUTING.md)
+- [Provider development](docs/provider-development.md)
+- [Translation maintenance](docs/translation.md)
+- [Security policy](SECURITY.md)
+- [MIT License](LICENSE)

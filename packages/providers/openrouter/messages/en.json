@@ -1,0 +1,9 @@
+{
+  "description": "Purchased, used and remaining account credits in USD.",
+  "permissions": "Requires a management key, which can also manage API keys.",
+  "apiKey": "Management key",
+  "credits_purchased": "Purchased credits",
+  "credits_used": "Used credits",
+  "remaining_credits": "Remaining credits",
+  "name": "OpenRouter"
+}

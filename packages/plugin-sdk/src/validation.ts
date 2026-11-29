@@ -1,0 +1,85 @@
+import { ProviderError, type Manifest, type Unit } from './types.ts'
+
+const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes'])
+const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
+const kinds = new Set(['period_total', 'counter', 'gauge', 'balance', 'limit', 'cost'])
+const idPattern = /^[a-z][a-z0-9_]{0,63}$/
+const unique = (values: readonly string[]) => new Set(values).size === values.length
+
+export function validateManifests(manifests: readonly Manifest[]): void {
+  function check(valid: boolean): asserts valid {
+    if (!valid) throw new ProviderError('invalid_manifest')
+  }
+  try {
+    check(unique(manifests.map(m => m.id)))
+    for (const m of manifests) {
+      check(idPattern.test(m.id) && !!m.name && !!m.category && m.version === '1.0.0' && m.sdkVersion === '1')
+      check(m.verification === 'fixture_tested' && typeof m.synthetic === 'boolean')
+      check(m.synthetic ? m.docsUrl === '' : new URL(m.docsUrl).protocol === 'https:')
+      check(m.allowedOrigins.length === (m.synthetic ? 0 : 1))
+      check(m.allowedOrigins.every(origin => new URL(origin).origin === origin && origin.startsWith('https://')))
+      check(m.capabilities.length > 0 && m.capabilities.every(c => capabilities.has(c)))
+      check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)
+      const c = m.connections[0]!
+      check(c.recommended === true && ['read_only', 'broad', 'unknown'].includes(c.risk))
+      check(['manual', 'api_key', 'api_token', 'basic'].includes(c.kind) && Array.isArray(c.scopes))
+      check(JSON.stringify(c.fields) === JSON.stringify(m.fields) && unique(m.fields.map(f => f.id)))
+      check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) && typeof f.required === 'boolean'))
+      check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))
+      check(m.metrics.every(s => s.id.startsWith(m.id + '.') && idPattern.test(s.id.slice(m.id.length + 1)) && units.has(s.unit) && kinds.has(s.kind)))
+      check(m.jobs.length === 1 && m.jobs[0]!.maxRequests === (m.synthetic ? 0 : 1))
+      const job = m.jobs[0]!
+      check(idPattern.test(job.id) && Number.isSafeInteger(job.intervalSeconds) && Number.isSafeInteger(job.minIntervalSeconds))
+      check(job.intervalSeconds >= job.minIntervalSeconds && job.minIntervalSeconds > 0 && job.capabilities.every(c => m.capabilities.includes(c)))
+    }
+  } catch {
+    throw new ProviderError('invalid_manifest')
+  }
+}
+
+// JSON.parse's source context preserves decimals and integers that Number cannot represent.
+export class JsonNumber {
+  readonly source: string
+  constructor(source: string) { this.source = source }
+}
+export function parseLosslessJson(body: string): unknown {
+  type Context = { source?: string }
+  return JSON.parse(body, ((_key: string, value: unknown, context: Context) => {
+    if (typeof value !== 'number') return value
+    if (!context?.source) throw new ProviderError('invalid_response')
+    return new JsonNumber(context.source)
+  }) as Parameters<typeof JSON.parse>[1])
+}
+
+export function decimal(value: unknown, count = false): string {
+  const token = value instanceof JsonNumber ? value.source : value
+  if (typeof token !== 'string' || token.length > 128) throw new ProviderError('invalid_response')
+  const parts = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token)
+  if (!parts) throw new ProviderError('invalid_response')
+  const exponent = Number(parts[4] ?? '0')
+  if (Math.abs(exponent) > 100) throw new ProviderError('invalid_response')
+  const digits = parts[2]! + (parts[3] ?? '')
+  const point = parts[2]!.length + exponent
+  const whole = (point <= 0 ? '0' : digits.slice(0, point).padEnd(point, '0')).replace(/^0+(?=\d)/, '')
+  const fraction = (point < 0 ? '0'.repeat(-point) + digits : digits.slice(point)).replace(/0+$/, '')
+  const negative = parts[1] && (whole !== '0' || fraction)
+  if (count && (negative || fraction)) throw new ProviderError('invalid_response')
+  return (negative ? '-' : '') + whole + (fraction ? '.' + fraction : '')
+}
+
+export function object(value: unknown): Record<string,unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) || value instanceof JsonNumber) throw new ProviderError('invalid_response')
+  return value as Record<string,unknown>
+}
+export function instant(value: unknown, input = false): string {
+  const code = input ? 'invalid_timestamp' : 'invalid_response'
+  if (typeof value !== 'string') throw new ProviderError(code)
+  const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value)
+  if (!parts || (input && parts[3] !== 'Z')) throw new ProviderError(code)
+  const wall = Date.parse(parts[1] + 'Z')
+  if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0,19) !== parts[1]) throw new ProviderError(code)
+  const milliseconds = (parts[2] ?? '').padEnd(3,'0').slice(0,3)
+  const time = Date.parse(parts[1] + '.' + milliseconds + parts[3])
+  if (!Number.isFinite(time)) throw new ProviderError(code)
+  return new Date(time).toISOString()
+}

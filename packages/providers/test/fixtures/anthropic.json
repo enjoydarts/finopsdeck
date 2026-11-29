@@ -1,0 +1,5 @@
+{
+  "data":[{"starting_at":"2026-11-28T00:00:00Z","ending_at":"2026-11-29T00:00:00Z","group":{},
+    "cost":{"amount":"-1234.000001","list_amount":"2000.000000","currency":"USD","requests":50}}],
+  "data_refreshed_at":"2026-11-29T09:20:15.123456Z","has_more":false,"next_page":null
+}

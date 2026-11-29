@@ -1,0 +1,6 @@
+{
+  "name": "Demo con dati sintetici",
+  "description": "Saldo di esempio fisso per provare la dashboard.",
+  "permissions": "Usa dati sintetici locali e non richiede credenziali.",
+  "sample_balance": "Saldo di esempio (sintetico)"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Twilio",
+  "description": "指定した Twilio アカウントの金銭残高。",
+  "permissions": "アカウントの Auth Token は広い権限を持ちます。FinOpsDeck は金銭残高のみを参照します。",
+  "apiKey": "アカウントの Auth Token",
+  "accountSid": "アカウント SID",
+  "account_balance": "アカウント残高"
+}

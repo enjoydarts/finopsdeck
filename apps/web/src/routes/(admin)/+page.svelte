@@ -1,0 +1,123 @@
+<script lang="ts">
+  import { formatDateTime, formatNumber, t } from '$lib/i18n';
+  import ObservationChart from '$lib/ui/ObservationChart.svelte';
+  import Observations from '$lib/ui/Observations.svelte';
+  import { connectionStatus, metricValue, providerName } from '$lib/ui/measurements';
+  import type { PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  let locale = $derived(data.locale);
+  let timeZone = $derived(data.settings.timeZone);
+  let chartMetrics = $derived(data.history.length ? data.history : data.metrics);
+  let chartKind: 'cost' | 'balance' = $derived(chartMetrics.some((row) => row.kind === 'cost' && row.currency)
+    || !chartMetrics.some((row) => row.kind === 'balance' && row.currency) ? 'cost' : 'balance');
+  let realMetrics = $derived(data.metrics.filter((row) => row.source === 'api'));
+  let syntheticCount = $derived(data.metrics.filter((row) => row.source === 'fixture').length);
+  let collected = $derived(new Set(data.metrics.map((row) => row.connectionId)));
+  let missing = $derived(data.connections.filter((connection) => !collected.has(connection.id)).length);
+  let latest = $derived(data.metrics.reduce<string | null>(
+    (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
+  let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
+
+  let headlines = $derived([
+    { label: 'dashboard.actual', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'actual') },
+    { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated') },
+    { label: 'dashboard.forecast', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'forecast') },
+    { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance') }
+  ] as const);
+</script>
+
+<svelte:head>
+  <title>{t(locale, 'dashboard.title')} · {t(locale, 'brand.name')}</title>
+</svelte:head>
+
+<header class="page-header">
+  <div>
+    <h1>{t(locale, 'dashboard.title')}</h1>
+    <p class="page-description">{t(locale, 'dashboard.description')}</p>
+  </div>
+  <a href="/connections#add-connection" class="button button-primary">{t(locale, 'dashboard.connect')}</a>
+</header>
+
+<section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
+  {#each headlines as item (item.label)}
+    <article class="panel headline">
+      <h2>{t(locale, item.label)}</h2>
+      <p class="headline-value">
+        {item.rows.length === 1 ? metricValue(locale, item.rows[0]) : t(locale, 'common.emptyValue')}
+      </p>
+      <a href={item.label === 'dashboard.balance' ? '/usage' : '/costs'} class="headline-caption">
+        {formatNumber(locale, item.rows.length)} · {t(locale, 'dashboard.observations')}
+      </a>
+    </article>
+  {/each}
+</section>
+
+<div class="dashboard-grid">
+  <ObservationChart {locale} {timeZone} rows={chartMetrics} kind={chartKind} />
+
+  <section class="panel availability" aria-labelledby="availability-title">
+    <header class="panel-heading">
+      <h2 id="availability-title">{t(locale, 'dashboard.dataSources')}</h2>
+    </header>
+    <dl class="data-facts">
+      <div>
+        <dt>{t(locale, 'dashboard.live')}</dt>
+        <dd>{formatNumber(locale, realMetrics.length)}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'dashboard.synthetic')}</dt>
+        <dd>{formatNumber(locale, syntheticCount)}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'dashboard.missing')}</dt>
+        <dd>{formatNumber(locale, missing)}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'dashboard.latest')}</dt>
+        <dd>
+          {#if latest}
+            <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
+          {:else}
+            {t(locale, 'common.emptyValue')}
+          {/if}
+        </dd>
+      </div>
+      <div>
+        <dt><a href="/alerts">{t(locale, 'dashboard.openAlerts')}</a></dt>
+        <dd>{formatNumber(locale, openAlerts)}</dd>
+      </div>
+    </dl>
+    {#if syntheticCount > 0 && realMetrics.length === 0}
+      <p class="panel-note">{t(locale, 'dashboard.syntheticOnly')}</p>
+    {/if}
+  </section>
+</div>
+
+<Observations {locale} {timeZone} rows={data.metrics} title={t(locale, 'dashboard.metrics')}
+  emptyText={t(locale, 'dashboard.emptyDescription')} />
+
+<section class="panel" aria-labelledby="health-title">
+  <header class="panel-heading">
+    <h2 id="health-title">{t(locale, 'dashboard.connectionHealth')}</h2>
+    <a href="/connections">{t(locale, 'dashboard.viewConnections')}</a>
+  </header>
+  {#if data.connections.length}
+    <ul class="record-list">
+      {#each data.connections as connection (connection.id)}
+        <li>
+          <div>
+            <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
+            <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
+          </div>
+          <span class={['tag', connection.status === 'connected' ? 'tag-good' : 'tag-neutral']}>
+            {connectionStatus(locale, connection.status)}
+          </span>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="panel-empty">{t(locale, 'connections.empty')}</p>
+  {/if}
+</section>

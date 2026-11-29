@@ -1,0 +1,8 @@
+{
+  "description": "以美元查看账户余额及本月累计费用。",
+  "permissions": "使用具有 billing:read 权限的个人访问令牌。",
+  "apiKey": "访问令牌",
+  "account_balance": "账户余额",
+  "month_to_date_usage": "本月累计费用",
+  "name": "DigitalOcean"
+}

@@ -1,0 +1,187 @@
+import { formatMoney, formatNumber, isPlainMessageKey, t, type Locale } from '$lib/i18n';
+import { findProvider, providerText } from '$lib/providers';
+
+export interface Measurement {
+  connectionId: string;
+  connectionLabel: string;
+  providerId: string;
+  metricId: string;
+  value: string;
+  kind: string;
+  unit: string;
+  currency: string | null;
+  source: string;
+  quality: string;
+  observedAt: string;
+  resourceId: string;
+  coverage: string;
+  completeness: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  resetAt?: string | null;
+}
+
+const qualityKeys = {
+  actual: 'metric.actual',
+  estimated: 'metric.estimated',
+  forecast: 'metric.forecast',
+  manual: 'metric.manual',
+  unavailable: 'metric.unavailable'
+} as const;
+
+const sourceKeys = {
+  api: 'metric.api',
+  fixture: 'metric.fixture',
+  mcp: 'metric.mcp',
+  catalog: 'metric.catalog',
+  manual: 'metric.manual'
+} as const;
+
+const coverageKeys = {
+  account: 'metric.account',
+  resource: 'metric.resource',
+  key: 'metric.key',
+  project: 'metric.project'
+} as const;
+
+const completenessKeys = {
+  complete: 'metric.complete',
+  partial: 'metric.partial',
+  unknown: 'metric.unknown'
+} as const;
+
+const unitKeys = {
+  bytes: 'metric.bytes',
+  requests: 'metric.requests',
+  tokens: 'metric.tokens',
+  messages: 'metric.messages',
+  emails: 'metric.emails',
+  commands: 'metric.commands',
+  characters: 'metric.characters'
+} as const;
+
+const kindKeys = {
+  delta: 'metric.delta',
+  counter: 'metric.counter',
+  gauge: 'metric.gauge',
+  limit: 'metric.limit',
+  balance: 'metric.balance',
+  cost: 'metric.cost',
+  period_total: 'metric.periodTotal'
+} as const;
+
+const connectionStatusKeys = {
+  pending: 'connections.statusPending',
+  connected: 'connections.statusConnected',
+  partial: 'connections.statusPartial',
+  paused: 'connections.statusPaused'
+} as const;
+
+const collectionErrorKeys = {
+  invalid_credentials: 'connections.failedCredential',
+  upstream_error: 'connections.failedUpstream',
+  timeout: 'connections.failedTimeout',
+  invalid_response: 'connections.failedResponse',
+  rate_limited: 'connections.failedRateLimit',
+  unauthorized: 'connections.failedPermission',
+  invalid_timestamp: 'connections.failedResponse',
+  response_too_large: 'connections.failedResponse',
+  unsupported_cursor: 'connections.failedResponse'
+} as const;
+
+const alertKindKeys = {
+  connection_failed: 'alerts.connectionFailed',
+  low_balance: 'alerts.lowBalance',
+  no_data: 'alerts.noData'
+} as const;
+
+export const categoryKeys = {
+  ai: 'providers.categoryAi',
+  cloud: 'providers.categoryCloud',
+  database: 'providers.categoryDatabase',
+  communication: 'providers.categoryCommunication',
+  messaging: 'providers.categoryMessaging',
+  email: 'providers.categoryEmail',
+  testing: 'providers.categoryTesting',
+  data: 'providers.categoryData',
+  platform: 'providers.categoryPlatform',
+  developer_tools: 'providers.categoryDeveloperTools'
+} as const;
+
+export const capabilityKeys = {
+  usage: 'providers.capabilityUsage',
+  quota: 'providers.capabilityQuota',
+  cost: 'providers.capabilityCost',
+  balance: 'providers.capabilityBalance',
+  subscription: 'providers.capabilitySubscription'
+} as const;
+
+export const authKeys = {
+  api_key: 'providers.authApiKey',
+  api_token: 'providers.authApiToken',
+  manual: 'providers.authManual',
+  basic: 'providers.authBasic'
+} as const;
+
+export function lookup<Value>(labels: Readonly<Record<string, Value>>, key: string): Value | undefined {
+  return Object.hasOwn(labels, key) ? labels[key] : undefined;
+}
+
+export function providerName(locale: Locale, id: string): string {
+  return findProvider(id) ? providerText(locale, id, 'name') : id;
+}
+
+export function metricName(locale: Locale, row: Measurement): string {
+  return providerText(locale, row.providerId, row.metricId);
+}
+
+export function metricValue(locale: Locale, row: Measurement): string {
+  if (row.quality === 'unavailable' || (row.unit === 'money' && !row.currency)) {
+    return t(locale, 'common.emptyValue');
+  }
+  return row.currency ? formatMoney(locale, row.currency, row.value) : formatNumber(locale, row.value);
+}
+
+export function metricUnit(locale: Locale, row: Measurement): string {
+  const key = lookup(unitKeys, row.unit);
+  return row.currency || row.unit === 'money' ? '' : key ? t(locale, key) : row.unit;
+}
+
+export function measurementQuality(locale: Locale, quality: string): string {
+  return t(locale, lookup(qualityKeys, quality) ?? 'common.unknown');
+}
+
+export function measurementSource(locale: Locale, source: string): string {
+  return t(locale, lookup(sourceKeys, source) ?? 'common.unknown');
+}
+
+export function measurementCoverage(locale: Locale, coverage: string): string {
+  return t(locale, lookup(coverageKeys, coverage) ?? 'common.unknown');
+}
+
+export function measurementCompleteness(locale: Locale, completeness: string): string {
+  return t(locale, lookup(completenessKeys, completeness) ?? 'metric.unknown');
+}
+
+export function measurementKind(locale: Locale, kind: string): string {
+  return t(locale, lookup(kindKeys, kind) ?? 'common.unknown');
+}
+
+export function connectionStatus(locale: Locale, status: string): string {
+  return t(locale, lookup(connectionStatusKeys, status) ?? 'common.unknown');
+}
+
+export function collectionError(locale: Locale, code: string): string {
+  const key = lookup(collectionErrorKeys, code);
+  if (key) return t(locale, key);
+  return t(locale, isPlainMessageKey(code) ? code : 'connections.failedInternal');
+}
+
+export function alertKind(locale: Locale, kind: string): string {
+  return t(locale, lookup(alertKindKeys, kind) ?? 'common.unknown');
+}
+
+export function measurementKey(row: Measurement, historical = false): string {
+  return JSON.stringify([row.connectionId, row.resourceId, row.metricId, row.currency, row.periodStart, row.periodEnd,
+    historical ? row.observedAt : null]);
+}

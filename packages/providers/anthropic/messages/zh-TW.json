@@ -1,0 +1,8 @@
+{
+  "name": "Anthropic",
+  "description": "組織在前一個 UTC 日的費用與請求數。",
+  "permissions": "使用 Console 管理員 API 金鑰或 Enterprise 的 read:analytics 金鑰。",
+  "apiKey": "API 金鑰",
+  "daily_cost": "前一個 UTC 日的費用",
+  "daily_requests": "前一個 UTC 日的請求數"
+}

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  formatDateTime,
+  formatMoney,
+  formatNumber,
+  isLocale,
+  isMessageKey,
+  isPlainMessageKey,
+  localeNames,
+  locales,
+  resolveLocale,
+  t,
+} from '../src/index.ts';
+import japanese from '../messages/ja.json' with { type: 'json' };
+
+test('offers the ten supported locales under their native names', () => {
+  assert.deepEqual(locales, ['en', 'ja', 'zh-CN', 'zh-TW', 'es', 'it', 'fr', 'de', 'ko', 'pt']);
+  assert.deepEqual(Object.values(localeNames), [
+    'English', '日本語', '简体中文', '繁體中文', 'Español', 'Italiano', 'Français', 'Deutsch', '한국어', 'Português',
+  ]);
+  assert.ok(isLocale('zh-TW'));
+  assert.ok(!isLocale('zh-Hant'));
+  assert.ok(!isLocale('toString'));
+});
+
+test('uses the saved locale before the cookie and the browser header', () => {
+  assert.equal(resolveLocale('ja', 'de', 'ko'), 'ja');
+  assert.equal(resolveLocale('fr-CA', 'de', 'ko'), 'de');
+  assert.equal(resolveLocale(null, 'invalid', 'ko'), 'ko');
+});
+
+test('evaluates valid positive browser weights and breaks ties in header order', () => {
+  assert.equal(resolveLocale(null, null, 'xx-YY, pt-PT;q=0.9, en;q=0.1'), 'pt');
+  assert.equal(resolveLocale(null, null, 'fr;q=0, xx-YY'), 'en');
+  assert.equal(resolveLocale(null, null, 'de;q=0.7, fr;q=0.7, it;q=0.4'), 'de');
+  assert.equal(resolveLocale(null, null, 'ja;q=2, ko;q=one, en;q=0, zh-_/CN, es-MX; Q=0.8'), 'es');
+  assert.equal(resolveLocale(null, null, 'fr;q=1;q=0, it'), 'it');
+  assert.equal(resolveLocale(null, null, '*;q=1, ja;q=0.2'), 'ja');
+  assert.equal(resolveLocale(null, null), 'en');
+});
+
+test('maps regional browser tags and gives Chinese scripts precedence over regions', () => {
+  const cases = {
+    'en-GB': 'en', 'ja-JP': 'ja', 'zh-Hant-CN': 'zh-TW', 'zh-Hans-TW': 'zh-CN',
+    'zh-HK': 'zh-TW', 'zh-MO': 'zh-TW', 'zh-SG': 'zh-CN', zh: 'zh-CN',
+    'es-MX': 'es', 'it-IT': 'it', 'fr-CA': 'fr', 'de-AT': 'de', 'ko-KR': 'ko', 'pt-BR': 'pt',
+  };
+  for (const [header, locale] of Object.entries(cases)) {
+    assert.equal(resolveLocale(null, null, header), locale, header);
+  }
+});
+
+test('uses separate Simplified and Traditional Chinese messages', () => {
+  assert.match(t('zh-CN', 'error.invalidSetupToken'), /设置/);
+  assert.match(t('zh-TW', 'error.invalidSetupToken'), /設定/);
+});
+
+test('falls back to English when a selected catalog is missing a key', () => {
+  const catalog = japanese as Partial<typeof japanese>;
+  const key = 'error.invalidSetupToken';
+  const saved = catalog[key];
+  try {
+    delete catalog[key];
+    assert.equal(t('ja', key), t('en', key));
+  } finally {
+    if (saved !== undefined) catalog[key] = saved;
+  }
+});
+
+test('checks whether a message can be rendered without arguments', () => {
+  assert.ok(isMessageKey('dashboard.chartShowing'));
+  assert.ok(!isPlainMessageKey('dashboard.chartShowing'));
+  assert.ok(isPlainMessageKey('error.invalidForm'));
+  assert.ok(!isMessageKey('toString'));
+});
+
+test('interpolates a value verbatim within the selected translation', () => {
+  assert.equal(t('zh-TW', 'dashboard.chartShowing', { count: '$&7' }), '近期觀測數：$&7');
+});
+
+test('formats across a daylight-saving boundary in the selected time zone', () => {
+  const before = Date.parse('2024-03-10T06:59:00Z');
+  const after = new Date('2024-03-10T07:01:00Z');
+  assert.match(formatDateTime('ja', 'America/New_York', before), /1:59/);
+  assert.match(formatDateTime('ja', 'America/New_York', after), /3:01/);
+  assert.match(formatDateTime('ja', 'UTC', '2024-03-10T07:01:00Z'), /7:01/);
+});
+
+test('preserves large decimal numbers through localized formatting', () => {
+  assert.equal(formatNumber('en', '9007199254740993.15'), '9,007,199,254,740,993.15');
+  assert.equal(formatNumber('de', 9007199254740993n), '9.007.199.254.740.993');
+  assert.match(formatNumber('en', '0.125', { style: 'percent', maximumFractionDigits: 1 }), /^12.5\s?%$/);
+});
+
+test('rounds large decimals with the independent currency precision', () => {
+  assert.equal(formatMoney('en', 'USD', '9007199254740993.155'), '$9,007,199,254,740,993.16');
+  assert.match(formatMoney('ja', 'JPY', '153.5'), /[¥￥]154$/);
+  assert.match(formatMoney('ja', 'EUR', '153.555'), /€153\.56$/);
+});

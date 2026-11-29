@@ -1,0 +1,10 @@
+{
+  "description": "E-Mail-Nutzung und Limits über 24 Stunden und im Kalendermonat.",
+  "permissions": "Resend verlangt zum Lesen der Teamnutzung einen API-Schlüssel mit Vollzugriff.",
+  "apiKey": "API-Schlüssel",
+  "daily_emails": "E-Mails in 24 Stunden",
+  "daily_limit": "E-Mail-Limit in 24 Stunden",
+  "monthly_emails": "E-Mails diesen Monat",
+  "monthly_limit": "Monatliches E-Mail-Limit",
+  "name": "Resend"
+}

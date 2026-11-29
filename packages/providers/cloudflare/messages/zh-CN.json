@@ -1,0 +1,9 @@
+{
+  "name": "Cloudflare",
+  "description": "单个 D1 数据库的存储用量（字节）。",
+  "permissions": "请将令牌限制为对所选账户的 D1 Metadata Read 权限。",
+  "accountId": "账户 ID",
+  "databaseId": "D1 数据库 ID",
+  "apiKey": "API 令牌",
+  "d1_storage": "D1 数据库存储用量"
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Available, granted and topped-up balances by currency.",
+  "permissions": "The API key can also run paid inference. FinOpsDeck reads the balance only.",
+  "apiKey": "API key",
+  "total_balance": "Available balance",
+  "granted_balance": "Granted balance",
+  "topped_up_balance": "Topped-up balance",
+  "name": "DeepSeek"
+}

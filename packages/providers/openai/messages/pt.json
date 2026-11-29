@@ -1,0 +1,7 @@
+{
+  "name": "OpenAI",
+  "description": "Custo da organização no dia UTC anterior.",
+  "permissions": "Exige uma chave de administrador com acesso aos custos da organização.",
+  "apiKey": "Chave de API de administrador",
+  "daily_cost": "Custo do dia UTC anterior"
+}

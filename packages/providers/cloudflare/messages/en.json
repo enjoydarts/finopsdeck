@@ -1,0 +1,9 @@
+{
+  "name": "Cloudflare",
+  "description": "Storage in bytes for one D1 database.",
+  "permissions": "Restrict the token to D1 Metadata Read on the selected account.",
+  "accountId": "Account ID",
+  "databaseId": "D1 database ID",
+  "apiKey": "API token",
+  "d1_storage": "D1 database storage"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Anthropic",
+  "description": "Coste y solicitudes de la organización durante el día UTC anterior.",
+  "permissions": "Usa una clave Admin de Console o una clave Enterprise con read:analytics.",
+  "apiKey": "Clave de API",
+  "daily_cost": "Coste del día UTC anterior",
+  "daily_requests": "Solicitudes del día UTC anterior"
+}

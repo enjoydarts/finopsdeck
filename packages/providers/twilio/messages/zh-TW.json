@@ -1,0 +1,8 @@
+{
+  "name": "Twilio",
+  "description": "所選 Twilio 帳戶的金額餘額。",
+  "permissions": "帳戶 Auth Token 具備廣泛權限。FinOpsDeck 僅讀取金額餘額。",
+  "apiKey": "帳戶 Auth Token",
+  "accountSid": "帳戶 SID",
+  "account_balance": "帳戶餘額"
+}

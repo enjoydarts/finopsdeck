@@ -1,0 +1,8 @@
+{
+  "description": "Saldo e costi maturati nel mese in USD.",
+  "permissions": "Usa un token di accesso personale con billing:read.",
+  "apiKey": "Token di accesso",
+  "account_balance": "Saldo del conto",
+  "month_to_date_usage": "Costi maturati nel mese",
+  "name": "DigitalOcean"
+}

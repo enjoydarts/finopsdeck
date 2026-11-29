@@ -1,0 +1,9 @@
+{
+  "description": "Crédits achetés, utilisés et disponibles en USD.",
+  "permissions": "Nécessite une clé de gestion pouvant aussi gérer les clés API.",
+  "apiKey": "Clé de gestion",
+  "credits_purchased": "Crédits achetés",
+  "credits_used": "Crédits utilisés",
+  "remaining_credits": "Crédits restants",
+  "name": "OpenRouter"
+}

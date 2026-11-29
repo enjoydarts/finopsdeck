@@ -1,0 +1,9 @@
+{
+  "name": "Twilio SendGrid",
+  "description": "グローバル API で取得するメール送信枠の利用数、割当数、残数。",
+  "permissions": "グローバルアカウントで user.credits.read に限定したキーを使います。",
+  "apiKey": "API キー",
+  "emails_used": "使用済みのメール送信枠",
+  "email_limit": "割り当てられたメール送信枠",
+  "emails_remaining": "残りのメール送信枠"
+}

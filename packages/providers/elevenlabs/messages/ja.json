@@ -1,0 +1,8 @@
+{
+  "description": "現在の契約期間の使用文字数と上限。",
+  "permissions": "API キーの権限をユーザー情報の読み取りに限定してください。",
+  "apiKey": "API キー",
+  "characters_used": "使用文字数",
+  "character_limit": "文字数の上限",
+  "name": "ElevenLabs"
+}

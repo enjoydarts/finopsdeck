@@ -1,0 +1,9 @@
+{
+  "description": "通貨別の利用可能残高、付与残高、チャージ残高。",
+  "permissions": "この API キーでは有料の推論も実行できます。FinOpsDeck は残高のみを読み取ります。",
+  "apiKey": "API キー",
+  "total_balance": "利用可能残高",
+  "granted_balance": "付与残高",
+  "topped_up_balance": "チャージ残高",
+  "name": "DeepSeek"
+}
