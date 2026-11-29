@@ -1,0 +1,11 @@
+{
+  "name": "Neon",
+  "description": "Trasferimenti di rete del progetto e traffico in uscita da Functions per il giorno precedente in UTC.",
+  "permissions": "Usa una chiave API Neon con accesso ai report sui consumi dell’organizzazione. Le chiavi dell’organizzazione possono anche modificare le risorse.",
+  "organizationId": "ID organizzazione",
+  "projectId": "ID progetto",
+  "public_network_transfer": "Trasferimento su rete pubblica",
+  "private_network_transfer": "Trasferimento su rete privata",
+  "functions_egress": "Traffico in uscita da Functions",
+  "apiKey": "Chiave API"
+}

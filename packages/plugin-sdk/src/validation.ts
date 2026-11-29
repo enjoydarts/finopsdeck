@@ -83,3 +83,16 @@ export function instant(value: unknown, input = false): string {
   if (!Number.isFinite(time)) throw new ProviderError(code)
   return new Date(time).toISOString()
 }
+
+/** Operands must already be normalized by decimal(). */
+export function combineDecimals(left: string, right: string, operation: 'add' | 'subtract'): string {
+  const scale = Math.max(left.split('.')[1]?.length ?? 0, right.split('.')[1]?.length ?? 0)
+  function scaled(value: string): bigint {
+    const [whole, fraction = ''] = value.split('.')
+    return BigInt(whole + fraction.padEnd(scale, '0'))
+  }
+  const result = scaled(left) + (operation === 'add' ? scaled(right) : -scaled(right))
+  const magnitude = (result < 0n ? -result : result).toString().padStart(scale + 1, '0')
+  const digits = scale ? magnitude.slice(0,-scale) + '.' + magnitude.slice(-scale) : magnitude
+  return (result < 0n ? '-' : '') + digits
+}

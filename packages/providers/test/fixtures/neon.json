@@ -1,0 +1,19 @@
+{
+  "projects":[{
+    "project_id":"example-day-123",
+    "periods":[{
+      "period_id":"b31a76fd-2c3e-47ec-8d9c-d1297c584090",
+      "period_plan":"launch",
+      "period_start":"2026-11-01T00:00:00Z",
+      "consumption":[{
+        "timeframe_start":"2026-11-28T00:00:00Z", "timeframe_end":"2026-11-29T00:00:00Z",
+        "metrics":[
+          {"metric_name":"private_network_transfer_bytes","value":0},
+          {"metric_name":"public_network_transfer_bytes","value":9007199254740993},
+          {"metric_name":"functions_egress_bytes","value":1024}
+        ]
+      }]
+    }]
+  }],
+  "pagination":{"cursor":"example-day-123"}
+}

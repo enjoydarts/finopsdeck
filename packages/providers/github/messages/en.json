@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "Organization AI credit charges after discounts for the previous UTC day.",
+  "permissions": "Use an organization administrator’s fine-grained token with read access to organization administration.",
+  "organization": "Organization name",
+  "apiKey": "Access token",
+  "daily_ai_credit_cost": "Daily net AI credit cost"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "組織在前一個 UTC 日扣除折扣後的 AI 點數費用。",
+  "permissions": "使用組織管理員簽發的細粒度權杖，授予組織管理的唯讀權限。",
+  "organization": "組織名稱",
+  "apiKey": "存取權杖",
+  "daily_ai_credit_cost": "每日 AI 點數淨費用"
+}

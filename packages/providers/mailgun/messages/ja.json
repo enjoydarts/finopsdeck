@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "API キー",
+  "description": "米国リージョンのドメインでの当月のメール送信数と設定済みの上限。",
+  "permissions": "月間送信上限を設定し、Analyst ロールのアカウント API キーを使います。",
+  "monthly_messages_sent": "今月のメール送信数",
+  "monthly_custom_limit": "設定した月間メール送信上限"
+}

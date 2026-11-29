@@ -1,0 +1,8 @@
+{
+  "organization": "Example-Org",
+  "timePeriod": {"year": 2026, "month": 11, "day": 28},
+  "usageItems": [
+    {"product":"Copilot","sku":"Copilot AI Credits","model":"Model A","unitType":"credits","pricePerUnit":0.01,"grossQuantity":100,"grossAmount":1,"discountQuantity":0,"discountAmount":0,"netQuantity":100,"netAmount":1},
+    {"product":"Copilot","sku":"Copilot AI Credits","model":"Model B","unitType":"credits","pricePerUnit":0.01,"grossQuantity":0.000000000000001,"grossAmount":0.00000000000000001,"discountQuantity":0,"discountAmount":0,"netQuantity":0.000000000000001,"netAmount":0.00000000000000001}
+  ]
+}

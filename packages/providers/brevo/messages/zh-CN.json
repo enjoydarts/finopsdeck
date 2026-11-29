@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Brevo 当前报告日的事务邮件发送请求数和送达数。",
+  "permissions": "使用仅具有事务邮件读取权限的受限 API 密钥。",
+  "today_requests": "今日发送请求数",
+  "today_delivered": "今日送达邮件数",
+  "apiKey": "API 密钥"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "Coût des crédits d’IA de l’organisation après remises pour la veille en UTC.",
+  "permissions": "Utilisez un jeton à granularité fine d’un administrateur avec accès en lecture à l’administration de l’organisation.",
+  "organization": "Nom de l’organisation",
+  "apiKey": "Jeton d’accès",
+  "daily_ai_credit_cost": "Coût net quotidien des crédits d’IA"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Versandanfragen und zugestellte Transaktions-E-Mails am aktuellen Berichtstag bei Brevo.",
+  "permissions": "Verwenden Sie einen eingeschränkten API-Schlüssel mit Leseberechtigung für Transaktions-E-Mails.",
+  "today_requests": "Heutige Versandanfragen",
+  "today_delivered": "Heute zugestellte E-Mails",
+  "apiKey": "API-Schlüssel"
+}

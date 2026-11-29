@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Brevo 當前報表日的交易郵件傳送請求數和送達數。",
+  "permissions": "請使用僅具交易郵件讀取權限的受限 API 金鑰。",
+  "today_requests": "今日傳送請求數",
+  "today_delivered": "今日送達郵件數",
+  "apiKey": "API 金鑰"
+}

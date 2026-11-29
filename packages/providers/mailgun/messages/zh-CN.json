@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "API 密钥",
+  "description": "美国区域域名本月的邮件发送量和自定义上限。",
+  "permissions": "请先配置自定义月度上限，并使用具有 Analyst 角色的账户 API 密钥。",
+  "monthly_messages_sent": "本月已发送邮件数",
+  "monthly_custom_limit": "自定义月度邮件上限"
+}

@@ -4,8 +4,8 @@ import { parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
-  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso'
+  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts'
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
@@ -17,6 +17,9 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   for (const f of manifest.fields) {
     const v = credentials[f.id]
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
+  }
+  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId]) {
+    if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'cloudflare' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.databaseId!)) throw new ProviderError('invalid_credentials')
@@ -65,6 +68,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   const origin = manifest.allowedOrigins[0]
   if (!origin || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) throw new ProviderError('invalid_manifest')
   const path = endpoint.path
+    .replace('{organization}', credentials.organization ?? '')
+    .replace('{organizationId}', credentials.organizationId ?? '')
+    .replace('{projectId}', credentials.projectId ?? '')
     .replace('{databaseId}', credentials.databaseId ?? '')
     .replace('{accountId}', credentials.accountId ?? '')
     .replace('{accountSid}', credentials.accountSid ?? '')
@@ -75,6 +81,14 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     if (endpoint.window === 'previous_utc_day_unix') {
       url.searchParams.set('start_time',String(Date.parse(periodStart) / 1000))
       url.searchParams.set('end_time',String(Date.parse(periodEnd) / 1000))
+    } else if (endpoint.window === 'previous_utc_day_parts') {
+      const day = new Date(periodStart)
+      url.searchParams.set('year',String(day.getUTCFullYear()))
+      url.searchParams.set('month',String(day.getUTCMonth() + 1))
+      url.searchParams.set('day',String(day.getUTCDate()))
+    } else if (endpoint.window === 'previous_utc_day_from_to') {
+      url.searchParams.set('from',periodStart)
+      url.searchParams.set('to',periodEnd)
     } else {
       url.searchParams.set('starting_at',periodStart)
       url.searchParams.set('ending_at',periodEnd)
@@ -87,7 +101,14 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const headers: Record<string,string> = { accept:'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
-      else if (endpoint.auth === 'anthropic') {
+      else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
+      else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
+      else if (endpoint.auth === 'github') {
+        headers.authorization = 'Bearer ' + credentials.apiKey
+        headers.accept = 'application/vnd.github+json'
+        headers['user-agent'] = 'FinOpsDeck'
+        headers['x-github-api-version'] = '2026-03-10'
+      } else if (endpoint.auth === 'anthropic') {
         headers['x-api-key'] = credentials.apiKey!
         headers['anthropic-version'] = '2026-10-21'
         headers['anthropic-beta'] = 'analytics-usage-cost-2026-08-24'

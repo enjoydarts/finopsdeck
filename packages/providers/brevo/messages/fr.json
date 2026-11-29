@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Demandes d’envoi et livraisons de courriels transactionnels pour la journée en cours selon Brevo.",
+  "permissions": "Utilisez une clé API restreinte avec le droit de lecture des courriels transactionnels.",
+  "today_requests": "Demandes d’envoi du jour",
+  "today_delivered": "Courriels livrés ce jour",
+  "apiKey": "Clé API"
+}

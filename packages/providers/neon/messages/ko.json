@@ -1,0 +1,11 @@
+{
+  "name": "Neon",
+  "description": "전날(UTC) 프로젝트의 네트워크 전송량과 Functions의 송신 트래픽입니다.",
+  "permissions": "조직의 사용량 보고서를 조회할 수 있는 Neon API 키를 사용하세요. 조직 키는 리소스를 변경할 수도 있습니다.",
+  "organizationId": "조직 ID",
+  "projectId": "프로젝트 ID",
+  "public_network_transfer": "공용 네트워크 전송량",
+  "private_network_transfer": "사설 네트워크 전송량",
+  "functions_egress": "Functions 송신 트래픽",
+  "apiKey": "API 키"
+}

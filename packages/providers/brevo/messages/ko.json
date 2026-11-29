@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Brevo의 오늘 보고 일자에 집계된 트랜잭션 이메일 발송 요청 수와 배달 수입니다.",
+  "permissions": "트랜잭션 이메일 읽기 권한만 있는 제한된 API 키를 사용하세요.",
+  "today_requests": "오늘 발송 요청 수",
+  "today_delivered": "오늘 배달된 이메일 수",
+  "apiKey": "API 키"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "Kosten der KI-Credits der Organisation nach Abzug von Rabatten für den vorherigen UTC-Tag.",
+  "permissions": "Verwenden Sie ein fein abgestuftes Token eines Organisationsadministrators mit Lesezugriff auf die Organisationsverwaltung.",
+  "organization": "Organisationsname",
+  "apiKey": "Zugriffstoken",
+  "daily_ai_credit_cost": "Tägliche Nettokosten der KI-Credits"
+}

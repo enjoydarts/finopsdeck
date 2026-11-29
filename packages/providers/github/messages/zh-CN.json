@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "组织在上一个 UTC 自然日扣除折扣后的 AI 积分费用。",
+  "permissions": "使用组织管理员签发的细粒度令牌，授予组织管理的只读权限。",
+  "organization": "组织名称",
+  "apiKey": "访问令牌",
+  "daily_ai_credit_cost": "每日 AI 积分净费用"
+}

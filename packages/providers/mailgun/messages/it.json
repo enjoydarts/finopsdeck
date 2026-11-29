@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "Chiave API",
+  "description": "Email inviate nel mese e limite personalizzato per i domini nella regione USA.",
+  "permissions": "Configura un limite mensile personalizzato e usa una chiave API dell’account con il ruolo Analyst.",
+  "monthly_messages_sent": "Email inviate questo mese",
+  "monthly_custom_limit": "Limite mensile personalizzato di email"
+}

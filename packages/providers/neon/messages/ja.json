@@ -1,0 +1,11 @@
+{
+  "name": "Neon",
+  "description": "前日（UTC）のプロジェクトのネットワーク転送量と Functions の送信量。",
+  "permissions": "組織の使用量レポートを参照できる Neon API キーを使います。組織キーはリソースの変更も可能です。",
+  "organizationId": "組織 ID",
+  "projectId": "プロジェクト ID",
+  "public_network_transfer": "パブリックネットワーク転送量",
+  "private_network_transfer": "プライベートネットワーク転送量",
+  "functions_egress": "Functions の送信量",
+  "apiKey": "API キー"
+}

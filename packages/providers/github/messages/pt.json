@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "Custo dos créditos de IA da organização após os descontos no dia anterior em UTC.",
+  "permissions": "Use um token de acesso granular de um administrador com permissão de leitura para a administração da organização.",
+  "organization": "Nome da organização",
+  "apiKey": "Token de acesso",
+  "daily_ai_credit_cost": "Custo líquido diário dos créditos de IA"
+}

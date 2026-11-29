@@ -1,3 +1,5 @@
+import { waveAdapters } from './usage-adapters.ts'
+import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { decimal, instant, object, readDecimalFields, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
@@ -10,18 +12,6 @@ export interface ReadContext {
 export type RawMetric = readonly [key: string, value: unknown, details?: Details]
 type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[]
 export interface Adapter extends Endpoint { decode: Decoder }
-
-function subtract(left: string, right: string): string {
-  const scale = Math.max(left.split('.')[1]?.length ?? 0, right.split('.')[1]?.length ?? 0)
-  function scaled(value: string): bigint {
-    const [whole, fraction = ''] = value.split('.')
-    return BigInt(whole + fraction.padEnd(scale, '0'))
-  }
-  const difference = scaled(left) - scaled(right)
-  const magnitude = (difference < 0n ? -difference : difference).toString().padStart(scale + 1, '0')
-  const digits = scale ? magnitude.slice(0,-scale) + '.' + magnitude.slice(-scale) : magnitude
-  return (difference < 0n ? '-' : '') + digits
-}
 
 function calendarMonth(reference: string) {
   const start = new Date(reference.slice(0,7) + '-01T00:00:00.000Z')
@@ -53,7 +43,7 @@ function openrouter(payload: Record<string,unknown>): RawMetric[] {
   const purchased = decimal(row.total_credits)
   const used = decimal(row.total_usage)
   const usd = {currency:'USD'}
-  return [['credits_purchased', purchased, usd], ['credits_used', used, usd], ['remaining_credits', subtract(purchased,used), usd]]
+  return [['credits_purchased', purchased, usd], ['credits_used', used, usd], ['remaining_credits', combineDecimals(purchased,used,'subtract'), usd]]
 }
 
 function resend(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
@@ -106,6 +96,7 @@ function elevenlabs(row: Record<string,unknown>): RawMetric[] {
 
 export const adapters = new Map<string,Adapter>([
   ...additionalAdapters,
+  ...waveAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],
@@ -123,7 +114,7 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     return {
       metricId:metric.id, kind:metric.kind, unit:metric.unit, value:decimal(rawValue, metric.unit !== 'money'),
       resourceId, observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
-      coverage:resourceId === 'account' ? 'account' : 'resource', completeness:'complete', ...details
+      coverage:resourceId === 'account' || manifest.id === 'github' ? 'account' : 'resource', completeness:'complete', ...details
     }
   })
 }

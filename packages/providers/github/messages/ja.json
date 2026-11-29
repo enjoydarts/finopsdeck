@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "前日（UTC）に組織で発生した、割引適用後の AI クレジット料金。",
+  "permissions": "組織管理者が発行し、組織の管理権限を読み取りに限定したトークンを使います。",
+  "organization": "組織名",
+  "apiKey": "アクセストークン",
+  "daily_ai_credit_cost": "AI クレジットの正味日額"
+}

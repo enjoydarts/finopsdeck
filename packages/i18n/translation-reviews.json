@@ -180,5 +180,61 @@
       "ko",
       "pt"
     ]
+  },
+  "provider/brevo": {
+    "revision": "500479675b813f3182d1b935cb9d6efa0b609fafbe93c83f8016653c6064b780",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/github": {
+    "revision": "2d4802405a5b5ac1668c7674571272366c0cba4ee165216ca68f13abece5ec6e",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mailgun": {
+    "revision": "2588377a896bbdde43305dd3f39a37d56d849d990d3d91b4e3aefb1fed29a158",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/neon": {
+    "revision": "2b37c144d3623d7e5d6c3c0b484243dfaf03db983cdf6131b5860c8975907f99",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

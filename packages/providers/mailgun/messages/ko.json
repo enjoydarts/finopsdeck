@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "API 키",
+  "description": "미국 리전 도메인의 이번 달 이메일 발송량과 사용자 지정 한도입니다.",
+  "permissions": "사용자 지정 월간 한도를 설정하고 Analyst 역할의 계정 API 키를 사용하세요.",
+  "monthly_messages_sent": "이번 달 발송한 이메일 수",
+  "monthly_custom_limit": "사용자 지정 월간 이메일 한도"
+}

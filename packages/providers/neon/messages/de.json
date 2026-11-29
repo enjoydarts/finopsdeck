@@ -1,0 +1,11 @@
+{
+  "name": "Neon",
+  "description": "Netzwerktransfer des Projekts und ausgehender Datenverkehr von Functions für den vorherigen UTC-Tag.",
+  "permissions": "Verwenden Sie einen Neon-API-Schlüssel mit Zugriff auf die Verbrauchsberichte der Organisation. Organisationsschlüssel können auch Ressourcen ändern.",
+  "organizationId": "Organisations-ID",
+  "projectId": "Projekt-ID",
+  "public_network_transfer": "Öffentlicher Netzwerktransfer",
+  "private_network_transfer": "Privater Netzwerktransfer",
+  "functions_egress": "Ausgehender Datenverkehr von Functions",
+  "apiKey": "API-Schlüssel"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Neon",
+  "description": "專案在前一個 UTC 日的網路傳輸量與 Functions 輸出流量。",
+  "permissions": "請使用可存取組織用量報表的 Neon API 金鑰。組織金鑰也可能有權修改資源。",
+  "organizationId": "組織 ID",
+  "projectId": "專案 ID",
+  "public_network_transfer": "公用網路傳輸量",
+  "private_network_transfer": "私有網路傳輸量",
+  "functions_egress": "Functions 輸出流量",
+  "apiKey": "API 金鑰"
+}

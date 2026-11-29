@@ -18,6 +18,7 @@ interface Definition {
   risk: ConnectionDefinition['risk']
   scopes?: string[]
   fields?: readonly CredentialField[]
+  minIntervalSeconds?: number
   metrics: Metric[]
 }
 function manifest(def: Definition): Manifest {
@@ -27,7 +28,7 @@ function manifest(def: Definition): Manifest {
     id:def.id, name:def.name, version:'1.0.0', sdkVersion:'1', category:def.category, docsUrl:def.docsUrl,
     verification:'fixture_tested', synthetic, capabilities:def.capabilities, allowedOrigins:def.origin ? [def.origin] : [], fields,
     connections:[{id:def.auth, kind:def.auth, recommended:true, fields, scopes:def.scopes ?? [], docsUrl:def.docsUrl, risk:def.risk}],
-    jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:300, maxRequests:synthetic ? 0 : 1, capabilities:def.capabilities}],
+    jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:def.minIntervalSeconds ?? 300, maxRequests:synthetic ? 0 : 1, capabilities:def.capabilities}],
     metrics:def.metrics.map(([key,unit,kind]) => ({id:def.id + '.' + key,unit,kind}))
   }
 }
@@ -43,6 +44,30 @@ export const providerCatalog: readonly Manifest[] = [
     fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true},
       {id:'databaseId', kind:'text', labelKey:'databaseId', required:true}, apiKey],
     metrics:[['d1_storage','bytes','gauge']]
+  }),
+  manifest({
+    id:'neon', name:'Neon', category:'database', docsUrl:'https://neon.com/docs/guides/consumption-metrics',
+    origin:'https://console.neon.tech', capabilities:['usage'], auth:'api_key', risk:'broad', minIntervalSeconds:900,
+    fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true},
+      {id:'projectId',kind:'text',labelKey:'projectId',required:true}, apiKey],
+    metrics:[['public_network_transfer','bytes','period_total'],['private_network_transfer','bytes','period_total'],
+      ['functions_egress','bytes','period_total']]
+  }),
+  manifest({
+    id:'github', name:'GitHub', category:'ai', docsUrl:'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization',
+    origin:'https://api.github.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['Organization administration: read'],
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
+    metrics:[['daily_ai_credit_cost','money','cost']]
+  }),
+  manifest({
+    id:'brevo', name:'Brevo', category:'email', docsUrl:'https://developers.brevo.com/reference/get-aggregated-smtp-report',
+    origin:'https://api.brevo.com', capabilities:['usage'], auth:'api_key', risk:'read_only', scopes:['Transactional email: Read'],
+    metrics:[['today_requests','requests','period_total'],['today_delivered','emails','period_total']]
+  }),
+  manifest({
+    id:'mailgun', name:'Mailgun', category:'email', docsUrl:'https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit',
+    origin:'https://api.mailgun.net', capabilities:['usage','quota'], auth:'basic', risk:'read_only', scopes:['Analyst'],
+    metrics:[['monthly_messages_sent','emails','period_total'],['monthly_custom_limit','emails','limit']]
   }),
   manifest({
     id:'openai', name:'OpenAI', category:'ai', docsUrl:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',

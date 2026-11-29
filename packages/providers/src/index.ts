@@ -50,8 +50,10 @@ export async function collectProvider(id: string, credentials: Record<string,str
     ? createProviderHttp(plugin.manifest,adapter,credentials,fetcher,undefined,now)
     : {get:async () => { throw new ProviderError('invalid_manifest') }}
   if (!adapter) validateCredentials(plugin.manifest,credentials)
-  const resourceId = credentials.databaseId
-    ? (id === 'cloudflare' ? 'd1/' : 'redis/') + credentials.databaseId : 'account'
+  let resourceId = 'account'
+  if (credentials.databaseId) resourceId = (id === 'cloudflare' ? 'd1/' : 'redis/') + credentials.databaseId
+  if (id === 'github') resourceId = 'organization/' + credentials.organization!.toLowerCase()
+  if (id === 'neon') resourceId = 'project/' + credentials.projectId
   const page = await plugin.collect({now,resourceId,http}, 'snapshot')
   return page.observations
 }

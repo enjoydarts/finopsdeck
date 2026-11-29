@@ -6,7 +6,7 @@
 - Single-administrator setup, passkey enrollment and sign-in, access-key recovery, rate limiting, and AES-GCM provider credential storage.
 - Locale negotiation, persistence, ten translated locales, independent time zone and display currency settings, and translation CI.
 - Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and connection-failure alerts.
-- Eleven external Provider adapters with 25 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
+- Fifteen external Provider adapters with 33 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
 - Current project cost attribution with exact basis-point assignments, per-observation currency and period, and an unallocated remainder. Pricing utilities for dated FX rates and forecasting are tested separately.
 - Read-only REST and stateless Streamable HTTP MCP with expiring, revocable tokens. JSON and CSV observation exports.
 

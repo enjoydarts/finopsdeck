@@ -1,0 +1,8 @@
+{
+  "name": "Brevo",
+  "description": "Transactional email requests and deliveries for the current Brevo reporting day.",
+  "permissions": "Use a restricted API key with Read permission for Transactional email.",
+  "today_requests": "Send requests today",
+  "today_delivered": "Emails delivered today",
+  "apiKey": "API key"
+}

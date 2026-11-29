@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "API 金鑰",
+  "description": "美國區域網域本月的郵件傳送量與自訂上限。",
+  "permissions": "請先設定自訂每月上限，並使用具 Analyst 角色的帳戶 API 金鑰。",
+  "monthly_messages_sent": "本月已傳送郵件數",
+  "monthly_custom_limit": "自訂每月郵件上限"
+}

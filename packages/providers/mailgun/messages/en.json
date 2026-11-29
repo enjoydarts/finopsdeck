@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "API key",
+  "description": "Monthly email sending usage and the custom cap for US domains.",
+  "permissions": "Use an account API key with the Analyst role and a configured custom monthly limit.",
+  "monthly_messages_sent": "Emails sent this month",
+  "monthly_custom_limit": "Custom monthly email limit"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Mailgun",
+  "apiKey": "Clé API",
+  "description": "Courriels envoyés ce mois-ci et plafond personnalisé des domaines de la région américaine.",
+  "permissions": "Configurez un plafond mensuel personnalisé et utilisez une clé API de compte avec le rôle Analyst.",
+  "monthly_messages_sent": "Courriels envoyés ce mois-ci",
+  "monthly_custom_limit": "Plafond mensuel personnalisé de courriels"
+}

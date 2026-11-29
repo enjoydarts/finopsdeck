@@ -1,0 +1,8 @@
+{
+  "name": "GitHub",
+  "description": "전날(UTC) 조직에서 사용한 AI 크레딧의 할인 적용 후 비용입니다.",
+  "permissions": "조직 관리자가 발급한 세분화된 토큰에 조직 관리 읽기 권한을 부여하세요.",
+  "organization": "조직 이름",
+  "apiKey": "액세스 토큰",
+  "daily_ai_credit_cost": "일일 AI 크레딧 순비용"
+}
