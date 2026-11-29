@@ -47,6 +47,7 @@
       timeZones={data.timeZones} currencyCodes={data.currencies} />
     <div><button class="button button-primary" type="submit">{t(locale, 'common.save')}</button></div>
   </form>
+  <a class="button button-secondary" href="/settings/fx">{t(locale, 'fx.title')}</a>
 </section>
 
 <section class="panel form-panel" aria-labelledby="passkeys-heading">

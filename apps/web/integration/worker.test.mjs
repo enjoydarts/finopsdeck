@@ -137,6 +137,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(balances.length, 1);
     assert.equal(balances[0].value, '42.5');
     assert.equal(balances[0].source, 'fixture');
+
+    const fx = await request('/settings/fx?/save', { data: {
+      base: 'USD', quote: 'JPY', date: '2001-01-01', rate: '150', source: 'FX fixture rate'
+    } });
+    assert.equal(fx.status, 200);
+    assert.match(await (await request('/')).text(), /FX fixture rate/);
+    assert.equal((await (await request('/api/v1/balances')).json()).data[0].value, '42.5');
     const exportResponse = await request('/api/v1/exports?format=csv');
     assert.match(await exportResponse.text(), /"fixture"/);
 

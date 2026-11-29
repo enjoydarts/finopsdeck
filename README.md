@@ -28,7 +28,7 @@ The [provider matrix](docs/provider-matrix.md) lists implemented adapters, suppo
 
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period.
 
-Use **Settings** to change the language, time zone, or display currency independently. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
+Use **Settings** to change the language, time zone, or display currency independently. Add dated reference rates in **Settings → Exchange rates** to show a display equivalent beside source amounts. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
 
 Enroll a passkey from **Settings → Passkeys**. Keep your administrator access key for recovery and for confirming changes to passkeys.
 

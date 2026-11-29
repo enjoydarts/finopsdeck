@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, t, type Locale } from '$lib/i18n';
+  import { formatDateTime, formatMoney, t, type Locale } from '$lib/i18n';
   import {
     measurementCompleteness, measurementCoverage, measurementKey, measurementKind, measurementQuality,
     measurementSource, metricName, metricUnit, metricValue
@@ -19,6 +19,9 @@
 
   const STALE_AGE_MS = 24 * 60 * 60 * 1000;
   const now = Date.now();
+  const formatRateDate = (date: string) => new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium', timeZone: 'UTC'
+  }).format(new Date(date));
 </script>
 
 <section class="panel observations">
@@ -61,6 +64,18 @@
               <td class="numeric-value">
                 {metricValue(locale, row)}
                 {#if unit}<small>{unit}</small>{/if}
+                {#if row.displayConversion?.converted && row.displayConversion.rate}
+                  <span class="table-secondary">
+                    {t(locale, 'fx.converted', { value: formatMoney(locale, row.displayConversion.converted.currency, row.displayConversion.converted.amount) })}
+                  </span>
+                  <span class="table-secondary">
+                    {#if row.displayConversion.reason === 'prior_rate'}{t(locale, 'fx.prior')} · {/if}
+                    <time datetime={row.displayConversion.rate.date}>{formatRateDate(row.displayConversion.rate.date)}</time>
+                    · {row.displayConversion.rate.source}
+                  </span>
+                {:else if row.displayConversion?.reason === 'missing_rate'}
+                  <span class="table-secondary">{t(locale, 'fx.missing', { currency: row.displayConversion.target })}</span>
+                {/if}
               </td>
               <td>
                 <span class={['tag', row.source === 'fixture' ? 'tag-synthetic' : 'tag-neutral']}>

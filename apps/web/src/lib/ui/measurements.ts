@@ -1,5 +1,6 @@
 import { formatMoney, formatNumber, isPlainMessageKey, t, type Locale } from '$lib/i18n';
 import { findProvider, providerText } from '$lib/providers';
+import type { Conversion } from '../../../../../packages/pricing/src/index.ts';
 
 export interface Measurement {
   connectionId: string;
@@ -19,6 +20,7 @@ export interface Measurement {
   periodStart: string | null;
   periodEnd: string | null;
   resetAt?: string | null;
+  displayConversion?: Conversion & { target: string };
 }
 
 const qualityKeys = {
