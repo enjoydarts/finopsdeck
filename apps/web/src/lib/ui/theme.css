@@ -157,6 +157,8 @@ summary {
 .brand-link {
   display: inline-flex;
   align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: 40px;
   text-decoration: none;
   color: inherit;
@@ -165,25 +167,25 @@ summary {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-inline-size: 0;
-  color: inherit;
-  font-size: 1.375rem;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  white-space: nowrap;
+  max-inline-size: 100%;
+}
+
+.brand-horizontal {
+  display: block;
+  inline-size: 192px;
+  max-inline-size: 100%;
 }
 
 .brand-mark {
-  flex: 0 0 36px;
+  display: none;
   inline-size: 36px;
-  block-size: 36px;
-  background: var(--brand-mark-image) center / contain no-repeat;
 }
 
-.brand-reverse {
-  --brand-mark-image: url('/brand/logo-reverse.svg?v=2');
-  color: #fff;
+.brand img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
 }
 
 .app-shell-collapsed .app-sidebar {
@@ -195,9 +197,13 @@ summary {
   margin-inline: 0;
 }
 
-.app-shell-collapsed .app-sidebar .brand-wordmark,
+.app-shell-collapsed .app-sidebar .brand-horizontal,
 .app-shell-collapsed .app-sidebar .app-nav-label {
   display: none;
+}
+
+.app-shell-collapsed .app-sidebar .brand-mark {
+  display: block;
 }
 
 .app-shell-collapsed .app-sidebar :is(.app-nav a, .sign-out-button) {

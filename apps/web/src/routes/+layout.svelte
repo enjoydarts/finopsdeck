@@ -104,7 +104,9 @@
 {#if admin}
   <div class={['app-shell', collapsed && 'app-shell-collapsed']}>
     <div id="app-sidebar" class="app-sidebar">
-      <a class="brand-link" href="/" aria-label={t(data.locale, 'brand.name')}><Brand locale={data.locale} /></a>
+      <a class="brand-link" href="/" aria-label={t(data.locale, 'brand.name')}>
+        <Brand locale={data.locale} theme={data.theme} />
+      </a>
       {@render navigation()}
       {@render signOut()}
     </div>
@@ -121,7 +123,7 @@
           aria-controls="app-drawer" aria-expanded={drawerOpen} aria-haspopup="dialog" onclick={openDrawer}>
           <span class="nav-icon nav-icon-menu" aria-hidden="true"></span>
         </button>
-        <a class="brand-link" href="/"><Brand locale={data.locale} /></a>
+        <a class="brand-link" href="/"><Brand locale={data.locale} theme={data.theme} /></a>
       </div>
     </header>
     <dialog id="app-drawer" class="app-drawer" aria-label={t(data.locale, 'nav.main')}
@@ -130,7 +132,7 @@
         <button type="button" class="icon-button" aria-label={t(data.locale, 'nav.close')} onclick={closeDrawer}>
           <span class="nav-icon nav-icon-close" aria-hidden="true"></span>
         </button>
-        <a class="brand-link" href="/"><Brand locale={data.locale} /></a>
+        <a class="brand-link" href="/"><Brand locale={data.locale} theme={data.theme} /></a>
       </header>
       {@render navigation()}
       {@render themePicker('drawer-theme')}

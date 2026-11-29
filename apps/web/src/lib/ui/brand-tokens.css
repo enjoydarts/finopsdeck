@@ -24,7 +24,6 @@
   --chart-2: light-dark(#5B7FAB, #8CB4DE);
   --chart-3: light-dark(#8197B1, #5B7FAB);
   --chart-4: light-dark(#B0BCCB, #A0ADBD);
-  --brand-mark-image: url('/brand/logo-mark.svg?v=2');
 }
 
 :root[data-theme='light'] {
@@ -33,11 +32,4 @@
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --brand-mark-image: url('/brand/logo-reverse.svg?v=2');
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --brand-mark-image: url('/brand/logo-reverse.svg?v=2');
-  }
 }

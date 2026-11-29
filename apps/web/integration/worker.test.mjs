@@ -101,23 +101,23 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const theme = await request('/theme', { data: { theme: 'dark', returnTo: '/setup' } });
     assert.equal(theme.status, 303);
     assert.equal(theme.headers.get('location'), '/setup');
-    assert.match(await (await request('/setup')).text(), /data-theme="dark"/);
+    const setupPage = await (await request('/setup')).text();
+    assert.match(setupPage, /data-theme="dark"/);
+    assert.match(setupPage, /href="[^"]*\/brand\/favicon\.svg\?v=3"/);
+    assert.match(setupPage, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     const refusedTheme = await request('/theme', {
       data: { theme: 'light', returnTo: '/setup' }, headers: { origin: 'https://example.test' }
     });
     assert.equal(refusedTheme.status, 403);
-    const icon = await request('/brand/favicon.svg?v=2', { authenticated: false });
-    assert.equal(icon.status, 200);
-    assert.match(icon.headers.get('content-type'), /image\/svg/);
-    assert.match(await icon.text(), /viewBox="0 0 32 32"/);
-    for (const name of ['logo-mark', 'logo-reverse']) {
-      const mark = await request('/brand/' + name + '.svg?v=2', { authenticated: false });
-      assert.equal(mark.status, 200);
-      const svg = await mark.text();
-      assert.match(svg, /viewBox="0 0 70 64"/);
-      assert.equal((svg.match(/<path /g) ?? []).length, 3);
-      assert.match(svg, /fill-rule="evenodd"/);
-      assert.doesNotMatch(svg, /mask=|clip-path=|<mask/);
+    for (const name of ['favicon', 'logo-mark', 'logo-reverse', 'logo-mono', 'logo-horizontal', 'logo-horizontal-reverse']) {
+      const asset = await request('/brand/' + name + '.svg?v=3', { authenticated: false });
+      assert.equal(asset.status, 200, name);
+      assert.match(asset.headers.get('content-type'), /image\/svg/);
+      assert.deepEqual(
+        Buffer.from(await asset.arrayBuffer()),
+        await readFile(new URL('../static/brand/' + name + '.svg', import.meta.url)),
+        name
+      );
     }
 
     const setup = await request('/setup', {
@@ -125,7 +125,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(setup.status, 303);
     assert.ok(cookies.get('finopsdeck_session'));
-    assert.match(await (await request('/', { headers: { 'accept-language': 'de' } })).text(), /<html lang="ja"(?:\s|>)/);
+    const dashboard = await (await request('/', { headers: { 'accept-language': 'de' } })).text();
+    assert.match(dashboard, /<html lang="ja"(?:\s|>)/);
+    assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
+    assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
 
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);
