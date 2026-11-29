@@ -1,3 +1,4 @@
+import type { ThemePreference } from '$lib/server/theme';
 import type { Locale } from '$lib/i18n';
 import type { Preferences } from '../../../packages/core/src/preferences.ts';
 
@@ -10,6 +11,7 @@ declare global {
     interface Locals {
       env: Env;
       locale: Locale;
+      theme: ThemePreference;
       settings: Preferences;
       authenticated: boolean;
       setupComplete: boolean;

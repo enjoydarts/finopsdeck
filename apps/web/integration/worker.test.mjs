@@ -71,7 +71,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     for (const [locale, language] of Object.entries(requests)) {
       const response = await fetch(base + '/setup', { headers: { 'accept-language': language } });
       assert.equal(response.status, 200);
-      assert.ok((await response.text()).includes(`<html lang="${locale}">`));
+      assert.ok((await response.text()).includes(`<html lang="${locale}" data-theme="system">`));
     }
     assert.equal((await fetch(base + '/api/v1/balances')).status, 401);
     assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
@@ -98,12 +98,24 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       return response;
     }
 
+    const theme = await request('/theme', { data: { theme: 'dark', returnTo: '/setup' } });
+    assert.equal(theme.status, 303);
+    assert.equal(theme.headers.get('location'), '/setup');
+    assert.match(await (await request('/setup')).text(), /data-theme="dark"/);
+    const refusedTheme = await request('/theme', {
+      data: { theme: 'light', returnTo: '/setup' }, headers: { origin: 'https://example.test' }
+    });
+    assert.equal(refusedTheme.status, 403);
+    const icon = await request('/brand/favicon.svg', { authenticated: false });
+    assert.equal(icon.status, 200);
+    assert.match(icon.headers.get('content-type'), /image\/svg/);
+
     const setup = await request('/setup', {
       data: { setupToken, password: administrator, locale: 'ja', timeZone: 'Asia/Tokyo', displayCurrency: 'JPY' }
     });
     assert.equal(setup.status, 303);
     assert.ok(cookies.get('finopsdeck_session'));
-    assert.match(await (await request('/', { headers: { 'accept-language': 'de' } })).text(), /<html lang="ja">/);
+    assert.match(await (await request('/', { headers: { 'accept-language': 'de' } })).text(), /<html lang="ja"(?:\s|>)/);
 
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);

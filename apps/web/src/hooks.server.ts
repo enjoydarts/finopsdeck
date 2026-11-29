@@ -4,13 +4,15 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
 import { findAdmin, hasReadToken, hasSession, localeCookie, sessionCookie } from '$lib/server/auth';
+import { themeCookie, themePreference } from '$lib/server/theme';
 
-const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/language']);
+const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/language', '/theme']);
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { url, request, cookies, locals } = event;
   const locale = resolveLocale(null, cookies.get(localeCookie), request.headers.get('accept-language'));
   locals.locale = locale;
+  locals.theme = themePreference(cookies.get(themeCookie));
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
   const env = event.platform?.env ?? workerEnv;
@@ -47,7 +49,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   }
 
   const response = await resolve(event, {
-    transformPageChunk: ({ html }) => html.replace('%finopsdeck.lang%', locals.locale)
+    transformPageChunk: ({ html }) => html.replace('%finopsdeck.lang%', locals.locale).replace('%finopsdeck.theme%', locals.theme)
   });
   const headers = new Headers(response.headers);
   headers.set('cache-control', 'private, no-store');

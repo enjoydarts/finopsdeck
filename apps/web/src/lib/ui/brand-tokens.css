@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  --brand-navy: #0B2545;
+  --brand-slate: #5B7FAB;
+  --bg: light-dark(#F5F7FA, #0B1421);
+  --surface: light-dark(#FFFFFF, #132235);
+  --surface-hover: light-dark(#EDF2F7, #1D3047);
+  --text: light-dark(#0B2545, #E8EEF6);
+  --text-muted: light-dark(#526477, #A7B7CA);
+  --border: light-dark(#D8E0E9, #30445B);
+  --primary: light-dark(#0B2545, #A9C3E1);
+  --on-primary: light-dark(#FFFFFF, #0B2545);
+  --focus: light-dark(#416B98, #A9C3E1);
+  --success: light-dark(#166534, #86EFAC);
+  --warning: light-dark(#92400E, #FCD34D);
+  --danger: light-dark(#B91C1C, #FCA5A5);
+  --info: light-dark(#315D8D, #93C5FD);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --space-unit: 4px;
+  --font-ui: Inter, "Noto Sans JP", system-ui, sans-serif;
+  --chart-1: light-dark(#0B2545, #D0E0F3);
+  --chart-2: light-dark(#5B7FAB, #8CB4DE);
+  --chart-3: light-dark(#8197B1, #5B7FAB);
+  --chart-4: light-dark(#B0BCCB, #A0ADBD);
+  --brand-mark-image: url('/brand/logo-mark.svg');
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --brand-mark-image: url('/brand/logo-reverse.svg');
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --brand-mark-image: url('/brand/logo-reverse.svg');
+  }
+}

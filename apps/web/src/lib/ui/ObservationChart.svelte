@@ -11,8 +11,8 @@
 
   let groups = $derived.by(() => {
     const recent = rows.filter((row) => row.kind === kind && row.currency
-      && (row.source === 'fixture' || (row.source === 'api' && row.quality === 'actual'))
-      && Number.isFinite(Number(row.value)));
+      && (row.source === 'fixture' ? row.quality !== 'unavailable' : row.source === 'api' && row.quality === 'actual')
+      && row.value.trim() && Number.isFinite(Number(row.value)));
     recent.sort((left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt));
 
     const grouped = Object.groupBy(recent, (row) => row.source + ':' + row.currency);
@@ -53,31 +53,46 @@
               {measurementSource(locale, group.source)}
             </span>
           </figcaption>
-          <ul class="chart-rows">
-            {#each group.records as row (measurementKey(row, true))}
-              {@const negative = Number(row.value) < 0}
-              {@const width = 100 * Math.abs(Number(row.value)) / group.max}
-              <li class="chart-row">
-                <div class="chart-label">
-                  <span>{row.connectionLabel}</span>
-                  <small>{metricName(locale, row)} ·
-                    <time datetime={row.observedAt}>{formatDateTime(locale, timeZone, row.observedAt)}</time>
-                  </small>
-                </div>
-                <div class={['chart-track', group.hasNegative && 'chart-track-signed']} aria-hidden="true">
-                  <div class={['chart-bar', negative && 'chart-bar-negative',
-                    group.source === 'fixture' && 'chart-bar-synthetic']} style:--bar-width={width + '%'}></div>
-                </div>
-                <span class="numeric-value">{metricValue(locale, row)}</span>
-              </li>
-            {/each}
-          </ul>
+          <table class="chart-rows" aria-label={group.currency + ' · ' + measurementSource(locale, group.source)}>
+            <colgroup>
+              <col class="chart-label-column" />
+              <col class="chart-bar-column" />
+              <col class="chart-value-column" />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale, 'metric.metric')}</th>
+                <th scope="col" aria-hidden="true"></th>
+                <th scope="col">{t(locale, 'metric.value')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each group.records as row (measurementKey(row, true))}
+                {@const negative = Number(row.value) < 0}
+                {@const width = 100 * Math.abs(Number(row.value)) / group.max}
+                <tr class="chart-row">
+                  <th scope="row" class="chart-label">
+                    <span>{row.connectionLabel}</span>
+                    <small>{metricName(locale, row)} ·
+                      <time datetime={row.observedAt}>{formatDateTime(locale, timeZone, row.observedAt)}</time>
+                    </small>
+                  </th>
+                  <td aria-hidden="true">
+                    <div class={['chart-track', group.hasNegative && 'chart-track-signed']}>
+                      <div class={['chart-bar', negative && 'chart-bar-negative',
+                        group.source === 'fixture' && 'chart-bar-synthetic']} style:--bar-width={width + '%'}></div>
+                    </div>
+                  </td>
+                  <td class="numeric-value">{metricValue(locale, row)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         </figure>
       {/each}
     </div>
   {:else}
     <div class="chart-placeholder">
-      <div class="chart-placeholder-grid" aria-hidden="true"></div>
       <p>{t(locale, 'dashboard.chartEmpty')}</p>
     </div>
   {/if}

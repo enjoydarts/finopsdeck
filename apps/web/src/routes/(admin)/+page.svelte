@@ -18,6 +18,7 @@
   let missing = $derived(data.connections.filter((connection) => !collected.has(connection.id)).length);
   let latest = $derived(data.metrics.reduce<string | null>(
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
+  let connected = $derived(data.connections.filter((connection) => connection.status === 'connected').length);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
 
   let headlines = $derived([
@@ -40,13 +41,42 @@
   <a href="/connections#add-connection" class="button button-primary">{t(locale, 'dashboard.connect')}</a>
 </header>
 
+<dl class="panel overview-facts">
+  <div>
+    <dt>{t(locale, 'dashboard.latest')}</dt>
+    <dd>
+      {#if latest}
+        <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
+      {:else}
+        {t(locale, 'common.emptyValue')}
+      {/if}
+    </dd>
+  </div>
+  <div>
+    <dt>{t(locale, 'common.currency')}</dt>
+    <dd><a href="/settings" title={t(locale, 'settings.currencyHint')}>{data.settings.displayCurrency}</a></dd>
+  </div>
+  <div>
+    <dt>{t(locale, 'dashboard.connectionCount')}</dt>
+    <dd><a href="/connections">{formatNumber(locale, connected)}</a></dd>
+  </div>
+</dl>
+
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
   {#each headlines as item (item.label)}
+    {@const row = item.rows.length === 1 ? item.rows[0] : undefined}
     <article class="panel headline">
       <h2>{t(locale, item.label)}</h2>
       <p class="headline-value">
-        {item.rows.length === 1 ? metricValue(locale, item.rows[0]) : t(locale, 'common.emptyValue')}
+        {row ? metricValue(locale, row) : t(locale, 'common.emptyValue')}
       </p>
+      {#if row?.periodStart && row.periodEnd}
+        <p class="headline-period">
+          <time datetime={row.periodStart}>{formatDateTime(locale, timeZone, row.periodStart)}</time>
+          <span aria-hidden="true"> – </span>
+          <time datetime={row.periodEnd}>{formatDateTime(locale, timeZone, row.periodEnd)}</time>
+        </p>
+      {/if}
       <a href={item.label === 'dashboard.balance' ? '/usage' : '/costs'} class="headline-caption">
         {formatNumber(locale, item.rows.length)} · {t(locale, 'dashboard.observations')}
       </a>
@@ -73,16 +103,6 @@
       <div>
         <dt>{t(locale, 'dashboard.missing')}</dt>
         <dd>{formatNumber(locale, missing)}</dd>
-      </div>
-      <div>
-        <dt>{t(locale, 'dashboard.latest')}</dt>
-        <dd>
-          {#if latest}
-            <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
-          {:else}
-            {t(locale, 'common.emptyValue')}
-          {/if}
-        </dd>
       </div>
       <div>
         <dt><a href="/alerts">{t(locale, 'dashboard.openAlerts')}</a></dt>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { localeNames, locales, t, type Locale } from '$lib/i18n';
+  import Brand from './Brand.svelte';
 
   let { locale, title, description, children }: {
     locale: Locale;
@@ -12,15 +13,11 @@
 
 <div class="auth-shell">
   <section class="auth-intro" aria-label={t(locale, 'brand.name')}>
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span>{t(locale, 'brand.name')}</span>
-    </div>
+    <Brand {locale} reverse />
     <div class="auth-intro-body">
       <p>{t(locale, 'public.instance')}</p>
       <p>{t(locale, 'public.summary')}</p>
     </div>
-    <div class="auth-decoration" aria-hidden="true"></div>
   </section>
   <section class="auth-form-panel">
     <form action="/language" method="POST" class="language-picker">

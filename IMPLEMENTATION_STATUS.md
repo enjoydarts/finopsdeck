@@ -4,6 +4,7 @@
 
 - SvelteKit on Cloudflare Workers and local Wrangler preview, with D1, Cron, and Queues.
 - Single-administrator setup, passkey enrollment and sign-in, access-key recovery, rate limiting, and AES-GCM provider credential storage.
+- Concept C branding, responsive navigation, and system/light/dark theme selection.
 - Locale negotiation, persistence, ten translated locales, independent time zone and display currency settings, and translation CI.
 - Synthetic local workflow, provider catalog and connection forms, current observations and recent history, scheduled and manual collection, and optional Slack and Discord delivery for connection-failure alerts.
 - Fifteen external Provider adapters with 33 distinct metric IDs and fixture tests. See the [provider matrix](docs/provider-matrix.md) for the scope and limitations of each adapter.
