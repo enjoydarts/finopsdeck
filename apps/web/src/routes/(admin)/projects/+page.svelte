@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
+  import { formatDateTime, formatNumber, t } from '$lib/i18n';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import { measurementKey, metricName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
@@ -8,7 +8,17 @@
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
-  let projectNames = $derived(Object.fromEntries(data.projects.map(({ id, name }) => [id, name])));
+  function historyPage(page: number) {
+    return '/projects?' + new URLSearchParams({ from: data.from, to: data.to, page: String(page) }) + '#attributed-costs';
+  }
+
+  function amount(currency: string, value: string) {
+    // Intl supports up to 100 fractional digits. Preserve longer provider decimals in full.
+    const digits = value.split('.')[1]?.length ?? 0;
+    return digits > 100 ? currency + ' ' + value : formatNumber(locale, value, {
+      style: 'currency', currency, maximumFractionDigits: Math.max(3, digits)
+    });
+  }
 </script>
 
 <svelte:head>
@@ -105,10 +115,23 @@
   <header class="panel-heading">
     <div>
       <h2 id="attributed-costs">{t(locale, 'projects.attributedCosts')}</h2>
-      <p>{t(locale, 'projects.currentOnly')}</p>
+      <p>{t(locale, 'projects.historyCutoff')}</p>
     </div>
   </header>
-  {#if data.costs.length}
+  <form class="filter-bar" action="/projects#attributed-costs" method="GET" aria-label={t(locale, 'common.filters')}>
+    <label class="field">
+      <span>{t(locale, 'common.from')}</span>
+      <input type="date" name="from" value={data.from} required />
+    </label>
+    <label class="field">
+      <span>{t(locale, 'common.to')}</span>
+      <input type="date" name="to" value={data.to} required />
+    </label>
+    <button class="button button-secondary" type="submit">{t(locale, 'common.apply')}</button>
+  </form>
+  {#if data.invalidRange}
+    <p class="panel-empty" role="alert">{t(locale, 'projects.invalidRange')}</p>
+  {:else if data.costs.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby="attributed-costs" tabindex="0">
       <table aria-labelledby="attributed-costs">
@@ -116,6 +139,7 @@
           <tr>
             <th scope="col">{t(locale, 'common.connection')}</th>
             <th scope="col">{t(locale, 'common.period')}</th>
+            <th scope="col">{t(locale, 'projects.attributedAt')}</th>
             <th scope="col">{t(locale, 'projects.originalCost')}</th>
             <th scope="col">{t(locale, 'projects.share')}</th>
             <th scope="col">{t(locale, 'projects.unassigned')}</th>
@@ -142,16 +166,19 @@
                   {t(locale, 'common.emptyValue')}
                 {/if}
               </td>
+              <td>
+                <time datetime={row.point.cutoff}>{formatDateTime(locale, 'UTC', row.point.cutoff)} UTC</time>
+              </td>
               <td class="numeric-value">
-                {formatMoney(locale, row.unallocated.currency, row.point.value)}
+                {amount(row.unallocated.currency, row.point.value)}
                 <small class="table-secondary">{row.unallocated.currency}</small>
               </td>
               <td>
                 {#if row.projects.length}
                   <ul class="list-none p-0">
                     {#each row.projects as share (share.projectId)}
-                      <li>{projectNames[share.projectId] ?? t(locale, 'common.unknown')} ·
-                        <span class="numeric-value">{formatMoney(locale, share.currency, share.amount)}</span>
+                      <li>{share.projectName} ·
+                        <span class="numeric-value">{amount(share.currency, share.amount)}</span>
                       </li>
                     {/each}
                   </ul>
@@ -159,13 +186,23 @@
                   {t(locale, 'common.emptyValue')}
                 {/if}
               </td>
-              <td class="numeric-value">{formatMoney(locale, row.unallocated.currency, row.unallocated.amount)}</td>
+              <td class="numeric-value">{amount(row.unallocated.currency, row.unallocated.amount)}</td>
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else}
-    <p class="panel-empty">{t(locale, 'projects.noCosts')}</p>
+    <p class="panel-empty">{t(locale, 'costs.empty')}</p>
+  {/if}
+  {#if !data.invalidRange && (data.page > 1 || data.hasNext)}
+    <nav class="filter-bar" aria-label={t(locale, 'projects.attributedCosts')}>
+      {#if data.page > 1}
+        <a class="button button-secondary" href={historyPage(data.page - 1)}>{t(locale, 'projects.previous')}</a>
+      {/if}
+      {#if data.hasNext}
+        <a class="button button-secondary" href={historyPage(data.page + 1)}>{t(locale, 'projects.next')}</a>
+      {/if}
+    </nav>
   {/if}
 </section>

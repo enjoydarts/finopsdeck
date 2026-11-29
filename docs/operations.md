@@ -25,6 +25,10 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 
 The initial queue budget reserves twelve operations per collection, including possible retries. The reservation limit is 6,000 operations per UTC day. All instances sharing the same Cloudflare account also share the account's Cloudflare quotas. The [implementation status](../IMPLEMENTATION_STATUS.md) records the scope of performance verification.
 
+## Project cost history
+
+In **Projects**, choose an inclusive UTC date range of up to 366 days. An ended billing period uses its last included instant for attribution, even when a provider reports it later. A period still in progress uses the observation instant. The report picks the latest available revision for a source and billing period and calculates shares in the original currency. Rules begin recording when the history migration is applied. Observations before a rule starts are unassigned.
+
 ## Display currency
 
 Open **Settings → Exchange rates** to add a rate for a source currency, target currency, and UTC date. Enter target units per source unit and record the reference source. The overview, usage, and cost tables show the display equivalent alongside the original observation. The graph and exports use the original currency.

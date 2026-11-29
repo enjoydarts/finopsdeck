@@ -26,7 +26,7 @@ pnpm preview
 
 The [provider matrix](docs/provider-matrix.md) lists implemented adapters, supported metrics, permissions, API endpoints, and the level of verification. The application stores provider credentials encrypted and makes read-only collection requests. When your provider exposes different scopes or plans, confirm access before adding the connection.
 
-Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period.
+Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 
 Use **Settings** to change the language, time zone, or display currency independently. Add dated reference rates in **Settings → Exchange rates** to show a display equivalent beside source amounts. Use the theme control to choose system, light, or dark for this browser. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
 

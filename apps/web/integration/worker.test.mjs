@@ -160,6 +160,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(balances[0].value, '42.5');
     assert.equal(balances[0].source, 'fixture');
     assert.equal((await request('/alerts/rules')).status, 200);
+    assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
 
     const fx = await request('/settings/fx?/save', { data: {
       base: 'USD', quote: 'JPY', date: '2001-01-01', rate: '150', source: 'FX fixture rate'

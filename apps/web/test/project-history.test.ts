@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { loadProjectHistory } from '../src/lib/server/project-history.ts';
+
+const migration = (name: string) => readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8');
+const historyMigration = '0008_project_allocation_history';
+
+function database() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(migration('0001_initial'));
+  db.exec(migration('0003_projects'));
+  db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
+    ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
+    ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),
+    ('demo', 'fixture', 'Demo', 'connected', '2025-01-01T00:00:00.000Z', 0);
+    INSERT INTO projects VALUES ('p', 'Build'), ('q', 'Run');`);
+  return db;
+}
+
+function history(db: DatabaseSync, query = 'from=2026-02-01&to=2026-02-28') {
+  const adapter = {
+    prepare(sql: string) {
+      return { bind(...params: (string | number)[]) {
+        return { all: async () => ({ results: db.prepare(sql).all(...params) }) };
+      } };
+    }
+  } as unknown as D1Database;
+  return loadProjectHistory(adapter, new URLSearchParams(query), new Date('2026-02-28T00:00:00Z'));
+}
+
+test('migration records legacy rules at migration time and keeps only the last same-instant edit active', () => {
+  using db = database();
+  db.exec("INSERT INTO project_allocations VALUES ('a','p',2500)");
+  const before = new Date().toISOString();
+  db.exec(migration(historyMigration));
+  const first = db.prepare('SELECT * FROM project_allocation_history').get()!;
+  assert.ok(String(first.effective_from) >= before);
+  assert.equal(first.effective_until, null);
+  db.exec(`INSERT INTO project_allocations VALUES ('a','p',3500), ('a','p',4500), ('a','p',4500)
+    ON CONFLICT(connection_id,project_id) DO UPDATE SET weight_bps=excluded.weight_bps`);
+  const records = db.prepare('SELECT * FROM project_allocation_history ORDER BY id').all();
+  assert.deepEqual(records.map(r => r.weight_bps), [2500,3500,4500]);
+  assert.equal(records[0].effective_until, records[1].effective_from);
+  assert.equal(records[1].effective_from, records[1].effective_until);
+  assert.equal(records[2].effective_from, records[1].effective_until);
+  assert.equal(records[2].effective_until, null);
+  assert.throws(() => db.exec("INSERT INTO project_allocations VALUES ('a','q',6000)"), /allocation_total_exceeded/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_allocation_history').get()!.n, 3);
+  db.exec("DELETE FROM project_allocations WHERE connection_id='a' AND project_id='p'");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM project_allocation_history WHERE effective_until IS NULL').get()!.n, 0);
+  db.exec("INSERT INTO project_allocations VALUES ('a','p',5000)");
+  db.exec("DELETE FROM connections WHERE id='a'");
+  assert.equal(db.prepare('SELECT count(*) AS n FROM project_allocation_history').get()!.n, 0);
+});
+
+test('historical attribution resolves period revisions, active snapshots and exact credits within each scope', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('a','p','Build',2500,'2026-02-01T00:00:00.000Z','2026-02-06T00:00:00.000Z'),
+    ('a','p','Build',5000,'2026-02-06T00:00:00.000Z',NULL)`);
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?,?,'cost',?,'money',?,?,?,'account','complete',?,?,?)`);
+  const daily = ['2026-02-05T00:00:00.000Z','2026-02-06T00:00:00.000Z'];
+  const putDaily = (connection: string, resource: string, metric: string, currency: string, value: string, when: string,
+    source = 'api', quality = 'actual') => put.run(connection,resource,metric,value,currency,source,quality,when,...daily);
+  putDaily('a','account','charge','USD','100','2026-02-06T01:00:00.000Z');
+  putDaily('a','account','charge','USD','-0.000000000000000008','2026-03-01T00:00:00.000Z');
+  putDaily('a','account','charge','JPY','9','2026-02-06T01:00:00.000Z');
+  putDaily('b','account','charge','USD','7','2026-02-06T01:00:00.000Z');
+  putDaily('a','team','charge','USD','5','2026-02-06T01:00:00.000Z');
+  putDaily('a','team','charge','USD','3','2026-02-07T01:00:00.000Z');
+  db.exec(`UPDATE observations SET provider_updated_at = CASE value
+    WHEN '5' THEN '2026-02-06T01:00:00.000Z' ELSE '2026-02-06T00:00:00.000Z' END WHERE resource_id='team'`);
+  putDaily('a','account','tax','USD','1','2026-02-06T01:00:00.000Z');
+  putDaily('demo','account','charge','USD','99','2026-02-06T01:00:00.000Z');
+  putDaily('a','account','charge','USD','99','2026-03-02T00:00:00.000Z','fixture');
+  putDaily('a','account','charge','USD','99','2026-03-03T00:00:00.000Z','api','estimated');
+  for (const [date,amount] of [['04','20'],['07','60']]) {
+    put.run('a','account','mtd',amount,'USD','api','actual','2026-02-' + date + 'T00:00:00.000Z',
+      '2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z');
+  }
+  put.run('a','account','unknown','12','USD','api','actual','2026-02-07T00:00:00.000Z',null,null);
+  put.run('a','account','old','5','USD','api','actual','2026-01-31T12:00:00.000Z',null,null);
+  const report = await history(db);
+  assert.equal(report.costs.length, 7);
+  const credit = report.costs.find(r => r.point.value.startsWith('-'))!;
+  assert.equal(credit.projects[0].amount, '-0.000000000000000002');
+  assert.equal(credit.unallocated.amount, '-0.000000000000000006');
+  assert.equal(credit.point.cutoff, '2026-02-05T23:59:59.999Z');
+  assert.equal(report.costs.find(r => r.point.metricId === 'mtd')!.projects[0].amount,'30');
+  assert.equal(report.costs.find(r => r.point.metricId === 'unknown')!.projects[0].amount,'6');
+  assert.equal(report.costs.find(r => r.point.resourceId === 'team')!.point.value,'5');
+  assert.equal(report.costs.find(r => r.point.currency === 'JPY')!.projects[0].amount,'2.25');
+  assert.equal(report.costs.find(r => r.point.connectionId === 'b')!.unallocated.amount,'7');
+  const older = await history(db,'from=2026-01-31&to=2026-01-31');
+  assert.deepEqual(older.costs[0].projects, []);
+  assert.equal(older.costs[0].unallocated.amount, '5');
+});
+
+test('closed weights and saved project names survive removal and reallocation', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec("INSERT INTO project_allocations VALUES ('a','p',1000)");
+  // Put the initial version and the source record in the past, then use the live removal path.
+  db.exec(`UPDATE project_allocation_history SET effective_from='2000-01-01T00:00:00.000Z';
+    INSERT INTO observations (connection_id, resource_id, metric_id, kind, value, unit, currency, source, quality,
+      coverage, completeness, observed_at, period_start, period_end) VALUES ('a','account','fee','cost','20','money',
+      'USD','api','actual','account','complete','2000-01-03T00:00:00.000Z','2000-01-01T00:00:00.000Z','2000-01-02T00:00:00.000Z');`);
+  const range = 'from=2000-01-01&to=2000-01-01';
+  const before = await history(db, range);
+  db.exec(`DELETE FROM project_allocations WHERE connection_id='a' AND project_id='p';
+    DELETE FROM projects WHERE id='p';
+    INSERT INTO project_allocations VALUES ('a','q',5000);`);
+  const after = await history(db, range);
+  assert.deepEqual(after.costs, before.costs);
+  assert.equal(after.costs[0].projects[0].projectName, 'Build');
+  assert.equal(after.costs[0].projects[0].amount,'2');
+  assert.equal(after.costs[0].unallocated.amount,'18');
+});
+
+test('range validation and pagination bound the D1 selection after filtering and deduplication', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  assert.equal((await history(db)).costs.length, 0);
+  for (const query of ['from=2026-02-30&to=2026-03-01','from=2025-01-01&to=2026-02-01','from=2026-02-02&to=2026-02-01']) {
+    assert.equal((await history(db,query)).invalidRange, true);
+  }
+  const put = db.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at) VALUES ('a',?,'charge','cost','1','money','USD','api','actual','resource','complete',?)`);
+  for (let i = 0; i < 51; i++) {
+    put.run(String(i),'2026-02-10T00:00:00.000Z');
+    put.run(String(i),'2026-02-11T00:00:00.000Z');
+    put.run('outside-' + i,'2026-03-11T00:00:00.000Z');
+  }
+  const first = await history(db,'');
+  const second = await history(db,'from=2026-02-01&to=2026-02-28&page=2');
+  assert.equal(first.from,'2026-01-30');
+  assert.equal(first.costs.length, 50);
+  assert.equal(first.hasNext, true);
+  assert.equal(second.hasNext, false);
+  assert.equal(second.costs.length, 1);
+  assert.equal(new Set([...first.costs,...second.costs].map(r => r.point.resourceId)).size, 51);
+});

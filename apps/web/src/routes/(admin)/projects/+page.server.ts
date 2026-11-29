@@ -1,8 +1,8 @@
 import { fail } from '@sveltejs/kit';
 import { findProvider } from '$lib/providers';
-import { connection, connections, queryMetrics } from '$lib/server/data';
+import { connection, connections } from '$lib/server/data';
 import { readForm } from '$lib/server/forms';
-import { allocateMoney } from '../../../../../../packages/pricing/src/index.ts';
+import { loadProjectHistory } from '$lib/server/project-history';
 import type { Actions, PageServerLoad } from './$types';
 
 interface Project {
@@ -18,33 +18,24 @@ interface Allocation {
   projectName: string;
 }
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   const db = locals.env.DB;
-  const [projects, allocationRows, current, available] = await Promise.all([
+  const [projects, allocationRows, report, available] = await Promise.all([
     db.prepare('SELECT id, name FROM projects ORDER BY name, id').all<Project>(),
     db.prepare(`SELECT a.connection_id AS connectionId, c.label AS connectionLabel,
       a.project_id AS projectId, p.name AS projectName, a.weight_bps AS weightBps
       FROM project_allocations a JOIN projects p ON p.id = a.project_id
       JOIN connections c ON c.id = a.connection_id ORDER BY c.label, p.name, a.connection_id, a.project_id`)
       .all<Allocation>(),
-    queryMetrics(db, { kinds: ['cost'], limit: 500 }),
+    loadProjectHistory(db, url.searchParams),
     connections(db)
   ]);
-
-  const byConnection = Map.groupBy(allocationRows.results, (rule) => rule.connectionId);
-  const costs = current.flatMap((point) => {
-    if (point.source !== 'api' || point.quality !== 'actual' || !point.currency) return [];
-
-    const allocation = allocateMoney({ amount: point.value, currency: point.currency },
-      byConnection.get(point.connectionId) ?? []);
-    return [{ point, ...allocation }];
-  });
 
   return {
     projects: projects.results,
     allocations: allocationRows.results,
     connections: available.filter(({ providerId }) => findProvider(providerId)?.synthetic === false),
-    costs
+    ...report
   };
 };
 
