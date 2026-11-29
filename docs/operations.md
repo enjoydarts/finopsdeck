@@ -39,6 +39,12 @@ Cron processes up to three queued deliveries per tick. A transient failure is re
 
 See the official [Slack incoming webhooks guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) and [Discord webhook reference](https://docs.discord.com/developers/resources/webhook#execute-webhook).
 
+## Balance thresholds
+
+Open **Alerts → Balance rules** and choose an observed balance and threshold in its original currency. One rule can be saved for each connection. An alert opens at or below its threshold and rearms after a later observation exceeds 105% of the threshold. A zero threshold rearms on a positive balance. When a provider omits a sample, its previous alert state is preserved.
+
+Sharing the observed balance and threshold with Slack or Discord requires enabling notifications on that balance rule. Changing or removing the rule resolves its old episode and cancels queued delivery.
+
 ## Backups and upgrades
 
 Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.

@@ -1,5 +1,6 @@
 import { collectProvider, findProvider, ProviderError, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { balanceAlertWrites } from './balance-rules.ts';
 import { drainNotificationOutbox } from './notifications.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
@@ -151,6 +152,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     persistMetric(DB, job, point, 'metric_current')
   ]);
   writes.push(
+    ...await balanceAlertWrites(DB, job, points),
     DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

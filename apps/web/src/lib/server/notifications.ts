@@ -1,6 +1,6 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
-import { formatDateTime, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
-import { findProvider } from '../../../../../packages/providers/src/catalog.ts';
+import { formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
+import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import {
   channelKinds, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
 } from '../../../../../packages/notifications/src/index.ts';
@@ -87,15 +87,34 @@ interface ClaimedDelivery {
   observedAt: string | null;
   origin: string;
   timeZone: string;
+  alertKind: string | null;
+  metricId: string | null;
+  currency: string | null;
+  amount: string | null;
+  threshold: string | null;
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
   if (!job.observedAt) return t(job.locale, 'notifications.testMessage');
   const provider = job.providerId ? findProvider(job.providerId) : undefined;
   const service = provider?.synthetic ? t(job.locale, 'connections.synthetic') : provider?.name ?? t(job.locale, 'common.unknown');
+  const low = job.alertKind === 'low_balance';
+  const details: string[] = [];
+  const { currency, metricId, amount, threshold } = job;
+  if (low && currency && amount !== null && threshold !== null) {
+    // Keep sub-cent differences visible without converting either decimal string to Number.
+    const money = (value: string) => formatNumber(job.locale, value, {
+      style: 'currency', currency, maximumFractionDigits: Math.min(100, Math.max(3, value.split('.')[1]?.length ?? 0))
+    });
+    if (provider && metricId && provider.metrics.some((metric) => metric.id === metricId)) {
+      details.push(providerText(job.locale, provider.id, metricId));
+    }
+    details.push(t(job.locale, 'balanceRules.observed') + ' · ' + money(amount),
+      t(job.locale, 'balanceRules.threshold') + ' · ' + money(threshold));
+  }
   return [
-    t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'alerts.connectionFailed'),
-    service, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + '/alerts'
+    t(job.locale, 'brand.name') + ' · ' + t(job.locale, low ? 'alerts.lowBalance' : 'alerts.connectionFailed'),
+    service, ...details, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + '/alerts'
   ].join('\n');
 }
 
@@ -127,10 +146,11 @@ export async function drainNotificationOutbox(
     if (!claim) continue;
     const job = await db.prepare(`
       SELECT n.kind, n.revision, n.encrypted, o.locale, c.provider_id AS providerId,
+        a.kind AS alertKind, d.metric_id AS metricId, d.currency, d.amount, d.threshold,
         a.created_at AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
       FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
       JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
-      LEFT JOIN connections c ON c.id = a.connection_id
+      LEFT JOIN connections c ON c.id = a.connection_id LEFT JOIN balance_alert_details d ON d.alert_id = a.id
       WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
     `).bind(id, token).first<ClaimedDelivery>();
     if (!job) continue;
