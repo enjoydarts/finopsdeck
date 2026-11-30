@@ -22,7 +22,6 @@ const sourceRefs: Readonly<Record<string,string>> = {
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
   posthog:'https://posthog.com/docs/api/organizations',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
-  upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
   venice:'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics',
   vultr:'https://docs.vultr.com/platform/billing/view-payment-history',
@@ -45,7 +44,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
-  ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
+  ['vercel.daily_billed_cost','daily']
 ])
 
 function grainOf(providerId: string, key: string): CostRecord['grain'] | undefined {
@@ -87,7 +86,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reported = decimal(point.value)
       const actual = point.quality === 'actual'
       const amount = (value: string | undefined) => actual && value !== undefined ? decimal(value) : null
-      const legacyBilledAmount = providerId === 'openrouter' || providerId === 'upstash' ? point.value : undefined
+      const legacyBilledAmount = providerId === 'openrouter' ? point.value : undefined
       const billedCost = amount(evidence?.billedCost ?? legacyBilledAmount)
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
@@ -108,7 +107,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         reportedCost:actual && billedCost === null ? reported : null,
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,
-        serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? 'Redis' : providerId === 'openrouter' ? 'Inference' : null),
+        serviceName:evidence?.serviceName ?? (providerId === 'openrouter' ? 'Inference' : null),
         resourceId,metricId:point.metricId,grain,scope:point.coverage,completeness:point.completeness,observedAt
       })
     } catch (cause) {

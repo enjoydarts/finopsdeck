@@ -1,5 +1,5 @@
-import type {CapabilityKey,CapabilityReport,CapabilityState,MetricDefinition,ProviderContract} from '../../plugin-sdk/src/metric-definitions.ts'
-import {validateMetricDefinition} from '../../plugin-sdk/src/metric-definitions.ts'
+import {capabilityKeys,validateMetricDefinition,type CapabilityKey,type CapabilityReport,type CapabilityState,
+  type MetricDefinition,type ProviderContract,type VerificationLevel} from '../../plugin-sdk/src/metric-definitions.ts'
 import type {CollectionPage,Manifest} from '../../plugin-sdk/src/types.ts'
 import {findProvider,isPrimaryMetric} from './catalog.ts'
 import {utcDailyVariableCostMetrics} from './forecast-sources.ts'
@@ -24,6 +24,18 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   betterstack:['daily','account']
 }
 const priceMetrics = new Set(['betterstack.plan_price','betterstack.price_quantity'])
+const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
+  cloudflare:[
+    {feature:'billing',source:'billing',checkedAt:'2026-11-30',scope:'Account usage charges across two billing cycles',plan:null},
+    {feature:'resources',source:'inventory',checkedAt:'2026-11-30',scope:'D1 database metadata',plan:null},
+    {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers, D1 and R2 analytics',plan:null}
+  ],
+  upstash:[
+    {feature:'usage',source:'redis_stats',checkedAt:'2026-11-30',scope:'Redis database usage measurements',plan:null},
+    {feature:'quotas',source:'redis_detail',checkedAt:'2026-11-30',scope:'Redis database limits from the Management API',plan:null},
+    {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null}
+  ]
+}
 type Metric = Manifest['metrics'][number]
 type States = Record<CapabilityKey,CapabilityState>
 
@@ -159,19 +171,24 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
+  if (id === 'upstash') capabilities.billing = 'unknown'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
+  const verificationEvidence = liveEvidence[id] ?? []
+  const verificationByCapability: Partial<Record<CapabilityKey,VerificationLevel>> = {}
+  for (const key of capabilityKeys) {
+    if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
+  }
+  for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (id === 'upstash') verificationByCapability.billing = 'experimental'
+  if (id === 'vast_ai') verificationByCapability.billing = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
-    verification:id === 'cloudflare' ? 'beta' : 'experimental',
-    verificationEvidence:id === 'cloudflare' ? [
-      {feature:'billing',source:'billing',checkedAt:'2026-11-30',scope:'Account usage charges across two billing cycles',plan:null},
-      {feature:'resources',source:'inventory',checkedAt:'2026-11-30',scope:'D1 database metadata',plan:null},
-      {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers, D1 and R2 analytics',plan:null}
-    ] : [],metrics:provider.metrics.map(metric => definition(provider,metric))}
+    verification:verificationEvidence.length ? 'beta' : 'experimental',
+    verificationByCapability,verificationEvidence,metrics:provider.metrics.map(metric => definition(provider,metric))}
   contracts.set(id,contract)
   return contract
 }
@@ -210,6 +227,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
   }
   for (const point of page.observations) {
+    if (point.unit === 'money' && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' ? 'balance' : point.kind === 'cost' ? 'billing' : 'usage'
     states[key] = 'supported'

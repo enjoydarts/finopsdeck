@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "Frais d’utilisation déclarés pour Vectorize (par jour)",
   "daily_stream_billed_usage_cost": "Frais d’utilisation déclarés pour Stream (par jour)",
   "daily_images_billed_usage_cost": "Frais d’utilisation déclarés pour Images (par jour)",
-  "daily_other_billed_usage_cost": "Autres frais d’utilisation déclarés par Cloudflare (par jour)"
+  "daily_other_billed_usage_cost": "Autres frais d’utilisation déclarés par Cloudflare (par jour)",
+  "workers_analytics_errors": "Erreurs Workers (analytique)",
+  "workers_analytics_subrequests": "Sous-requêtes Workers (analytique)",
+  "d1_analytics_read_queries": "Requêtes de lecture D1 (analytique)",
+  "d1_analytics_write_queries": "Requêtes d’écriture D1 (analytique)"
 }

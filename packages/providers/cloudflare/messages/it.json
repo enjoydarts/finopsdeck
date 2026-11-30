@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "Addebiti per l’utilizzo riportati per Vectorize (giornalieri)",
   "daily_stream_billed_usage_cost": "Addebiti per l’utilizzo riportati per Stream (giornalieri)",
   "daily_images_billed_usage_cost": "Addebiti per l’utilizzo riportati per Images (giornalieri)",
-  "daily_other_billed_usage_cost": "Altri addebiti per l’utilizzo riportati da Cloudflare (giornalieri)"
+  "daily_other_billed_usage_cost": "Altri addebiti per l’utilizzo riportati da Cloudflare (giornalieri)",
+  "workers_analytics_errors": "Errori di Workers (analisi)",
+  "workers_analytics_subrequests": "Sottorichieste di Workers (analisi)",
+  "d1_analytics_read_queries": "Query di lettura D1 (analisi)",
+  "d1_analytics_write_queries": "Query di scrittura D1 (analisi)"
 }

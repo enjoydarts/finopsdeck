@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "보고된 Vectorize 사용 요금 (일별)",
   "daily_stream_billed_usage_cost": "보고된 Stream 사용 요금 (일별)",
   "daily_images_billed_usage_cost": "보고된 Images 사용 요금 (일별)",
-  "daily_other_billed_usage_cost": "Cloudflare가 보고한 기타 사용 요금 (일별)"
+  "daily_other_billed_usage_cost": "Cloudflare가 보고한 기타 사용 요금 (일별)",
+  "workers_analytics_errors": "Workers 오류 수(분석)",
+  "workers_analytics_subrequests": "Workers 하위 요청 수(분석)",
+  "d1_analytics_read_queries": "D1 읽기 쿼리 수(분석)",
+  "d1_analytics_write_queries": "D1 쓰기 쿼리 수(분석)"
 }

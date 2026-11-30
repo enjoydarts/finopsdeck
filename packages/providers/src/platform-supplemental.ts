@@ -47,11 +47,38 @@ export function upstashStats(row: Record<string,unknown>, ctx: ReadContext): Raw
   const period = utcCalendarMonth(ctx.asOf)
   return [
     ...optionalFields(row,upstashDailyFields),
-    ...optionalFields(row,upstashMonthlyFields.filter(([, ,unit]) => unit !== 'money'),period),
-    ...optionalFields(row,upstashMonthlyFields.filter(([, ,unit]) => unit === 'money'),{...period,currency:'USD'}),
+    ...optionalFields(row,upstashMonthlyFields,period),
     ...optionalFields(row,upstashLiveFields),
+    ...upstashGauges(row,ctx),
     ...upstashPastDay(row,ctx)
   ]
+}
+
+function upstashTimestamp(value: unknown): string {
+  if (typeof value !== 'string') throw new ProviderError('invalid_response')
+  return instant(value.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,9})?) \+0000 UTC$/, '$1T$2Z'))
+}
+
+function upstashGauges(row: Record<string,unknown>,ctx: ReadContext): RawMetric[] {
+  const from = new Date(Date.parse(ctx.asOf) - 3_600_000).toISOString()
+  const fields = [['connection_count','connections'],['rest_conn_count','rest_connections'],['keyspace','keys']] as const
+  return fields.flatMap(([field,id]): RawMetric[] => {
+    const series = row[field]
+    if (!Array.isArray(series)) return []
+    let latest: {timestamp:string; value:string} | undefined
+    for (const raw of series) {
+      try {
+        const point = object(raw)
+        const timestamp = upstashTimestamp(point.x)
+        if (timestamp < from || timestamp > ctx.asOf || (latest && timestamp <= latest.timestamp)) continue
+        const value = decimal(point.y,true)
+        if (!value.startsWith('-')) latest = {timestamp,value}
+      } catch (cause) {
+        if (!(cause instanceof ProviderError)) throw cause
+      }
+    }
+    return latest ? [[id,latest.value,{providerUpdatedAt:latest.timestamp}]] : []
+  })
 }
 
 const upstashPastDayFields = [['dailybilling','previous_day_cost'],['dailyrequests','previous_day_requests']] as const
@@ -64,14 +91,13 @@ function upstashPastDay(row: Record<string,unknown>, ctx: ReadContext): RawMetri
     let match: Record<string,unknown> | undefined
     for (const raw of series) {
       const point = object(raw)
-      if (typeof point.x !== 'string') throw new ProviderError('invalid_response')
-      const timestamp = instant(point.x.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,9})?) \+0000 UTC$/, '$1T$2Z'))
+      const timestamp = upstashTimestamp(point.x)
       if (timestamp < period.periodStart || timestamp >= period.periodEnd) continue
       if (match) throw new ProviderError('invalid_response')
       match = point
     }
-    if (!match) return []
-    return [[id,match.y,id === 'previous_day_cost' ? {...period,currency:'USD'} : period]]
+    if (match?.y == null) return []
+    return [[id,match.y,period]]
   })
 }
 
@@ -84,9 +110,8 @@ function upstashLimits(row: Record<string,unknown>, ctx: ReadContext): RawMetric
   const upperBound = isUpstashCommandUpperBound('upstash.request_limit', requestLimit)
   const quotaLimitKind = upperBound ? (payg ? 'unlimited' : 'unknown') : 'finite'
   return [
-    ...optionalFields(row,upstashLimitFields.filter(([field]) => field !== 'budget' && field !== 'db_request_limit')),
-    ...(requestLimit === null ? [] : [['request_limit', requestLimit, {quotaLimitKind}]] as const),
-    ...optionalFields(row,upstashLimitFields.filter(([field]) => field === 'budget'),{currency:'USD'})
+    ...optionalFields(row,upstashLimitFields.filter(([field]) => field !== 'db_request_limit')),
+    ...(requestLimit === null ? [] : [['request_limit', requestLimit, {quotaLimitKind}]] as const)
   ]
 }
 

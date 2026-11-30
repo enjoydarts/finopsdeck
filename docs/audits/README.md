@@ -1,0 +1,28 @@
+# Provider audits
+
+The audit queue covers existing adapters in batches of up to three. The number of registered services measures catalog breadth. Use each audit for collection scope, test evidence, and unresolved risks.
+
+## Verification levels
+
+| Level | Required evidence |
+| --- | --- |
+| Planned | The adapter or capability is unimplemented. |
+| Experimental | The implementation uses the official contract, with tests using synthetic API responses. This is the maximum level when authorized credentials are unavailable. |
+| Beta | An authorized real collection verifies a documented subset of the capability. The audit lists the observed account scope and identifies untested cases. |
+| Verified | An authorized real collection verifies the declared capability within the documented target scope, including comparison with the original provider data. The audit records the date, scope, and applicable plan. |
+
+The provider status summarizes the available evidence. The capability status is the authority for the individual feature. Catalog registration, HTTP reachability, synthetic API output, and a rendered chart each demonstrate different parts of the workflow. An anonymous HTTP response establishes route behavior. Application tests establish behavior for their inputs. A live result applies to the observed account, permissions, plan, and reporting scope.
+
+## Batch review
+
+For each provider, record official API references, endpoint and auth, exact input and output, service scope, currency and units, reporting clock and windows, plan limits, paging, rate limits, errors, and FOCUS handling. Compare the collected amount with the displayed data. Require normal, failure, and boundary tests, including explicit zero and missing cases. Keep credentials, identifiable account values, and production payloads out of test and audit artifacts. Review the diff, run tests and static analysis, and record unresolved constraints before turning to the next batch.
+
+Start with erroneous billed amounts and double counting, then issues that prevent collection, then verified gaps in billing, usage, and allowances. Prefer the actual behavior of a bounded documented report over a synthetic total assembled from incomplete or ambiguous sources.
+
+| Batch | Provider | Findings and evidence |
+| --- | --- | --- |
+| 1 | Cloudflare | [Audit](cloudflare.md) |
+| 1 | Upstash Redis | [Audit](upstash.md) |
+| 1 | Vast.ai | [Audit](vast_ai.md) |
+
+The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

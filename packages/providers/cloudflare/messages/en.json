@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "Daily reported Vectorize usage charges",
   "daily_stream_billed_usage_cost": "Daily reported Stream usage charges",
   "daily_images_billed_usage_cost": "Daily reported Images usage charges",
-  "daily_other_billed_usage_cost": "Daily other reported Cloudflare usage charges"
+  "daily_other_billed_usage_cost": "Daily other reported Cloudflare usage charges",
+  "workers_analytics_errors": "Workers errors (analytics)",
+  "workers_analytics_subrequests": "Workers subrequests (analytics)",
+  "d1_analytics_read_queries": "D1 read queries (analytics)",
+  "d1_analytics_write_queries": "D1 write queries (analytics)"
 }

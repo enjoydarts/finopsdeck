@@ -63,14 +63,16 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     cadence ? getBackfill(db,found.id) : null,
     cadence ? authorizationAllowsHistory(locals.env,found.id,found.providerId) : false,
     loadConnectionCapabilities(db, found.id),
-    db.prepare('SELECT DISTINCT kind FROM metric_current WHERE connection_id = ?').bind(found.id).all<{kind: string}>(),
+    db.prepare("SELECT DISTINCT kind FROM metric_current WHERE connection_id = ? AND (unit <> 'money' OR length(currency) = 3)")
+      .bind(found.id).all<{kind: string}>(),
     db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
       OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
     listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id }),
     found.providerId === 'postmark' ? db.prepare(`SELECT 1 FROM metric_current
       WHERE connection_id = ? AND resource_id = 'server' LIMIT 1`).bind(found.id).first() : null
   ]);
-  const declared = findProviderContract(found.providerId)?.capabilities;
+  const contract = findProviderContract(found.providerId);
+  const declared = contract?.capabilities;
   const states = { ...discoverConnectionCapabilities(found.providerId, { observations: [], sources }) };
   const supportedByData = new Set<CapabilityKey>();
   for (const {kind} of evidence.results) {
@@ -78,7 +80,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   }
   if (hasResourceHistory || inventory?.available || windows.some((window) => window.scope === 'resource')) supportedByData.add('resources');
   if (windows.length) supportedByData.add('quotas');
-  for (const key of ['billing','balance','usage','quotas','resources'] as const) {
+  for (const key of ['billing','balance','usage','quotas','resources','historicalUsage'] as const) {
     const stored = report?.[key];
     if (stored && stored !== 'unknown') states[key] = stored;
     if (states[key] === 'unknown') {
@@ -102,7 +104,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   ]);
   return {
     connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
-    cadence: canImport ? cadence : null,
+    cadence: canImport ? cadence : null, verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: new Date(Date.now() - 86_400_000).toISOString().slice(0,10)
   };
 };

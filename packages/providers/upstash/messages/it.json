@@ -6,7 +6,7 @@
   "daily_commands": "Comandi di oggi",
   "daily_reads": "Richieste di lettura di oggi",
   "daily_writes": "Richieste di scrittura di oggi",
-  "name": "Upstash",
+  "name": "Upstash Redis",
   "daily_bandwidth_bytes": "Giornaliero larghezza di banda",
   "monthly_bandwidth_bytes": "Mensile larghezza di banda",
   "monthly_requests": "Mensile richieste",
@@ -25,5 +25,8 @@
   "request_limit": "Richiesta limite",
   "monthly_budget": "Mensile budget",
   "previous_day_cost": "Giorno precedente costo",
-  "previous_day_requests": "Giorno precedente richieste"
+  "previous_day_requests": "Giorno precedente richieste",
+  "connections": "Connessioni",
+  "rest_connections": "Connessioni REST aperte",
+  "keys": "Chiavi nel database"
 }

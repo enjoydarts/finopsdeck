@@ -6,7 +6,7 @@
   "daily_commands": "오늘 명령 수",
   "daily_reads": "오늘 읽기 요청 수",
   "daily_writes": "오늘 쓰기 요청 수",
-  "name": "Upstash",
+  "name": "Upstash Redis",
   "daily_bandwidth_bytes": "일일 대역폭",
   "monthly_bandwidth_bytes": "월간 대역폭",
   "monthly_requests": "월간 요청",
@@ -25,5 +25,8 @@
   "request_limit": "요청 한도",
   "monthly_budget": "월간 예산",
   "previous_day_cost": "전일 비용",
-  "previous_day_requests": "전일 요청"
+  "previous_day_requests": "전일 요청",
+  "connections": "연결 수",
+  "rest_connections": "열린 REST 연결 수",
+  "keys": "데이터베이스 키 수"
 }

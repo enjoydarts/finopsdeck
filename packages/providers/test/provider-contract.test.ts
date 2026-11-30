@@ -8,7 +8,16 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.ok(providerCatalog.filter(provider => !provider.synthetic).length >= 100);
   for (const provider of providerCatalog) {
     const contract = findProviderContract(provider.id)!
-    assert.equal(contract.verification,provider.id === 'cloudflare' ? 'beta' : 'experimental')
+    const hasLiveEvidence = ['cloudflare','upstash'].includes(provider.id)
+    assert.equal(contract.verification,hasLiveEvidence ? 'beta' : 'experimental')
+    assert.equal(Boolean(contract.verificationEvidence.length),hasLiveEvidence)
+    for (const evidence of contract.verificationEvidence) {
+      assert.equal(contract.capabilities[evidence.feature],'supported')
+      assert.equal(contract.verificationByCapability[evidence.feature],'beta')
+    }
+    if (!hasLiveEvidence) {
+      assert.ok(Object.values(contract.verificationByCapability).every(level => level === 'experimental' || level === 'planned'))
+    }
     assert.equal(contract.capabilities.historicalUsage === 'supported',Boolean(providerHistoryCadence(provider.id)))
     assert.deepEqual(contract.metrics.map(metric => metric.key),provider.metrics.map(metric => metric.id))
     for (const metric of contract.metrics) {
@@ -25,6 +34,8 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.equal(metric('openrouter.daily_requests').capabilities.history,true)
   assert.equal(metric('upstash.monthly_storage_bytes').aggregation,'last')
   assert.equal(metric('upstash.daily_commands').aggregation,'last')
+  assert.equal(findProviderContract('upstash')?.verificationByCapability.historicalUsage,'experimental')
+  assert.deepEqual(findProviderContract('vast_ai')?.verificationByCapability,{balance:'experimental',billing:'planned'})
 })
 
 test('empty successful inventory and billing denial produce independent connection capabilities', () => {

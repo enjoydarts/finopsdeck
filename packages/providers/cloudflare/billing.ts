@@ -33,9 +33,10 @@ export const cloudflareBillingMetricKeys = [
 interface Charge {
   family: Family | undefined
   currency: string
-  amount: string
   billed?: string
   contracted?: string
+  effective?: string
+  list?: string
   periodStart?: string
   chargeStart?: string
   chargeEnd?: string
@@ -64,11 +65,13 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   // For PayGo the provider documents equality. Sum per-charge amounts, never cumulative columns.
   const billed = row.BilledCost == null ? undefined : decimal(row.BilledCost)
   const contracted = row.ContractedCost == null ? undefined : decimal(row.ContractedCost)
+  const effective = row.EffectiveCost == null ? undefined : decimal(row.EffectiveCost)
+  const list = row.ListCost == null ? undefined : decimal(row.ListCost)
   if (billed === undefined && contracted === undefined) throw new ProviderError('invalid_response')
   const reading = cloudflareBillingMeter(row)
   return {
     family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
-    currency:currency(row.BillingCurrency), amount:billed ?? contracted!, billed, contracted, periodStart, chargeStart, chargeEnd, reading
+    currency:currency(row.BillingCurrency), billed, contracted, effective, list, periodStart, chargeStart, chargeEnd, reading
   }
 }
 
@@ -96,12 +99,8 @@ function matchingInstant(value: unknown, expected: string): boolean {
   }
 }
 
-function amountTotal(group: readonly Charge[]): string {
-  return group.reduce((total,row) => combineDecimals(total,row.amount,'add'),'0')
-}
-
 function costEvidence(group: readonly Charge[], accountId: string) {
-  function sum(field: 'billed' | 'contracted') {
+  function sum(field: 'billed' | 'contracted' | 'effective' | 'list') {
     return group.every(row => row[field] !== undefined)
       ? group.reduce((total,row) => combineDecimals(total,row[field]!,'add'),'0') : undefined
   }
@@ -110,8 +109,14 @@ function costEvidence(group: readonly Charge[], accountId: string) {
     billingAccountId:accountId.toLowerCase(),
     billingPeriodStart:group.every(row => row.periodStart === start) ? start : undefined,
     serviceName:group[0]!.family,
-    billedCost:sum('billed'), contractedCost:sum('contracted')
+    billedCost:sum('billed'), contractedCost:sum('contracted'), effectiveCost:sum('effective'), listCost:sum('list')
   }
+}
+
+function chargeAmount(evidence: ReturnType<typeof costEvidence>) {
+  const amount = evidence.billedCost ?? evidence.contractedCost
+  if (amount === undefined) throw new ProviderError('invalid_response')
+  return amount
 }
 
 export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
@@ -119,7 +124,8 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
   return dailyBillingPoints(billableCharges(value,accountId,ctx.asOf,window),accountId,ctx,window)
 }
 
-function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext, window: ReturnType<typeof previousUtcDay>) {
+function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext,
+  window: ReturnType<typeof previousUtcDay>, strict = true) {
   if (!charges.length) return []
   const partition = charges.some(entry => entry.family !== undefined)
   const rated = charges.map(charge => ({
@@ -128,8 +134,11 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
   const groups = Map.groupBy(rated,row => JSON.stringify([row.metric,row.currency]))
   return [...groups.values()].flatMap(group => {
     const {metric,currency:curr} = group[0]!
-    return observations(ctx,[[metric,amountTotal(group),{currency:curr,...window}]]).map(point => ({
-      ...point,completeness:'unknown' as const,costEvidence:costEvidence(group,accountId)
+    const evidence = costEvidence(group,accountId)
+    // Snapshot cycle totals remain useful if unrelated cycles supply different amount axes.
+    if (!strict && evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
+    return observations(ctx,[[metric,chargeAmount(evidence),{currency:curr,...window}]]).map(point => ({
+      ...point,completeness:'unknown' as const,costEvidence:evidence
     }))
   })
 }
@@ -148,10 +157,11 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   const groups = Map.groupBy(rated, row => JSON.stringify([row.metric,row.currency,row.periodStart]))
   const costPoints = [...groups.values()].flatMap(group => {
     const {metric,currency:curr,periodStart} = group[0]!
-    const amount = amountTotal(group)
+    const evidence = costEvidence(group,accountId)
+    const amount = chargeAmount(evidence)
     const resourceId = needsPeriodResource && periodStart ? 'account/billing-period/' + periodStart : ctx.resourceId
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
-    return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:costEvidence(group,accountId)}))
+    return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence}))
   })
   const meters = cloudflareBillingMeterTotals(charges.flatMap(({reading,periodStart}) =>
     reading && periodStart ? [{...reading,periodStart}] : []))
@@ -161,7 +171,7 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   row => row.chargeStart!)
   const daily = [...byDay.keys()].sort().flatMap(periodStart => {
     const rows = byDay.get(periodStart)!
-    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!})
+    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!},false)
   })
   return {observations:[...costPoints,...meterPoints].map(point => ({...point,coverage:'account' as const,completeness:'unknown' as const})),daily}
 }

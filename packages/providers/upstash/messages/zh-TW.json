@@ -6,7 +6,7 @@
   "daily_commands": "今日命令數",
   "daily_reads": "今日讀取請求數",
   "daily_writes": "今日寫入請求數",
-  "name": "Upstash",
+  "name": "Upstash Redis",
   "daily_bandwidth_bytes": "每日 頻寬",
   "monthly_bandwidth_bytes": "每月 頻寬",
   "monthly_requests": "每月 請求數",
@@ -25,5 +25,8 @@
   "request_limit": "請求 上限",
   "monthly_budget": "每月 預算",
   "previous_day_cost": "前一天 費用",
-  "previous_day_requests": "前一天 請求數"
+  "previous_day_requests": "前一天 請求數",
+  "connections": "連線數",
+  "rest_connections": "開啟的 REST 連線數",
+  "keys": "資料庫鍵數"
 }

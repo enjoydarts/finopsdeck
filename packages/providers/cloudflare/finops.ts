@@ -16,11 +16,11 @@ export const cloudflareAnalyticsEndpoint: Endpoint = {
         accounts(filter: {accountTag: $accountId}) {
           accountTag
           workers: workersInvocationsAdaptive(limit: 1, filter: {datetime_geq: $timeFrom, datetime_lt: $timeTo}) {
-            sum { requests cpuTimeUs }
+            sum { requests cpuTimeUs errors subrequests }
             avg { sampleInterval }
           }
           d1: d1AnalyticsAdaptiveGroups(limit: 1, filter: {date_geq: $dayFrom, date_lt: $dayTo}) {
-            sum { rowsRead rowsWritten }
+            sum { rowsRead rowsWritten readQueries writeQueries }
             avg { sampleInterval }
           }
           r2: r2OperationsAdaptiveGroups(limit: 1, filter: {datetime_geq: $timeFrom, datetime_lt: $timeTo}) {
@@ -42,8 +42,10 @@ export const cloudflareAnalyticsEndpoint: Endpoint = {
   }
 }
 
-const workers = {requests:'workers_analytics_requests',cpuTimeUs:'workers_analytics_cpu_ms'}
-const d1 = {rowsRead:'d1_analytics_rows_read',rowsWritten:'d1_analytics_rows_written'}
+const workers = {requests:'workers_analytics_requests',cpuTimeUs:'workers_analytics_cpu_ms',
+  errors:'workers_analytics_errors',subrequests:'workers_analytics_subrequests'}
+const d1 = {rowsRead:'d1_analytics_rows_read',rowsWritten:'d1_analytics_rows_written',
+  readQueries:'d1_analytics_read_queries',writeQueries:'d1_analytics_write_queries'}
 const r2 = {requests:'r2_analytics_operations'}
 const r2StandardMetrics = ['r2_standard_class_a_analytics','r2_standard_class_b_analytics'] as const
 // Cloudflare lists these actions in the R2 pricing reference. Metrics cover only successful reports
@@ -77,9 +79,11 @@ function groupMetrics(value: unknown, fields: Record<string,string>): RawMetric[
   if (!Array.isArray(value) || value.length > 1) throw new ProviderError('invalid_response')
   if (value.length === 0) return []
   const sum = object(object(value[0]).sum)
-  return Object.entries(fields).map(([field,key]) => {
+  if (!Object.keys(fields).some(field => Object.hasOwn(sum,field))) throw new ProviderError('invalid_response')
+  return Object.entries(fields).flatMap(([field,key]): RawMetric[] => {
+    if (sum[field] == null) return []
     const number = numeric(sum[field],true)
-    return [key,field === 'cpuTimeUs' ? decimal(number + 'e-3') : number]
+    return [[key,field === 'cpuTimeUs' ? decimal(number + 'e-3') : number]]
   })
 }
 
@@ -94,7 +98,8 @@ function receipt(value: unknown): {data: Record<string,unknown>; errors: boolean
 function quality(value: unknown): ProviderObservation['quality'] {
   if (Array.isArray(value) && value.length) {
     const row = object(value[0])
-    if (row.avg !== undefined && numeric(object(row.avg).sampleInterval) === '1') return 'actual'
+    const sampleInterval = row.avg == null ? undefined : object(row.avg).sampleInterval
+    if (sampleInterval != null && numeric(sampleInterval) === '1') return 'actual'
   }
   return 'estimated'
 }

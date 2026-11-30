@@ -98,6 +98,8 @@
             <li><span class="table-secondary">{total.currency}</span><strong>{formatMoney(locale,total.currency,total.amount)}</strong></li>
           {/each}
         </ul>
+      {:else if providerId === 'upstash'}
+        <p class="panel-note">{t(locale,'providerDashboard.upstashCostUnconfirmed')}</p>
       {:else if !spend.reported.length}
         <p class="panel-note">{t(locale,'dashboard.noBilledCosts')}</p>
       {/if}

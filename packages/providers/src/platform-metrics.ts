@@ -260,6 +260,7 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ['transformation_breakdown_usage','units','gauge']
   ],
   upstash:[...declared(upstashDailyFields.slice(3)),...declared(upstashMonthlyFields),...declared(upstashLiveFields),...declared(upstashLimitFields),
+    ['connections','count','gauge'],['rest_connections','count','gauge'],['keys','count','gauge'],
     ['previous_day_cost','money','cost'],['previous_day_requests','requests','period_total']],
   elevenlabs:[
     ...declared(elevenLabsSubscriptionFields),['characters_remaining','characters','gauge'],['maximum_credit_overage','credits','limit'],

@@ -3,7 +3,7 @@
   import { t } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import { authKeys, capabilityKeys, categoryKeys, lookup, providerName } from '$lib/ui/measurements';
+  import { authKeys, capabilityKeys, categoryKeys, lookup, providerName, verificationLevelKeys } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -86,6 +86,7 @@
     {#each results as provider (provider.id)}
       {@const categoryKey = lookup(categoryKeys, provider.category)}
       {@const verificationKey = lookup(verificationLabels, data.verification[provider.id] ?? '')}
+      {@const levelKey = lookup(verificationLevelKeys, data.verification[provider.id] ?? '')}
       {@const configured = data.configured.includes(provider.id)}
       {@const description = providerText(locale,provider.id,'description')}
       <li class="panel provider-card provider-catalog-card">
@@ -102,6 +103,9 @@
               title={t(locale,provider.synthetic ? 'connections.syntheticNotice' : verificationKey ?? 'connections.fixtureTested')}>
               {t(locale,provider.synthetic ? 'connections.synthetic' : configured ? 'providers.hasConnection' : 'providers.connectable')}
             </span>
+            {#if levelKey && !provider.synthetic}
+              <span class="tag tag-neutral">{t(locale,levelKey)}</span>
+            {/if}
           </div>
         </div>
         <p class="provider-description" title={description}>{description}</p>

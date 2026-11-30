@@ -35,7 +35,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   const asOf = (options.now ?? new Date()).toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
   const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],reportedTotals:[],billingCycles:[],resources:[],reported:[],partial:false};
-  if (!connectionIds.length) return spend;
+  if (!connectionIds.length || providerId === 'upstash') return spend;
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;

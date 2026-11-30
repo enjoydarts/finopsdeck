@@ -6,7 +6,7 @@
   "daily_commands": "Commands today",
   "daily_reads": "Read requests today",
   "daily_writes": "Write requests today",
-  "name": "Upstash",
+  "name": "Upstash Redis",
   "daily_bandwidth_bytes": "Daily bandwidth",
   "monthly_bandwidth_bytes": "Monthly bandwidth",
   "monthly_requests": "Monthly requests",
@@ -25,5 +25,8 @@
   "request_limit": "Request limit",
   "monthly_budget": "Monthly budget",
   "previous_day_cost": "Previous day cost",
-  "previous_day_requests": "Previous day requests"
+  "previous_day_requests": "Previous day requests",
+  "connections": "Connections",
+  "rest_connections": "Open REST connections",
+  "keys": "Keys in database"
 }

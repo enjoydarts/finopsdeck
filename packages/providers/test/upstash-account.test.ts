@@ -52,6 +52,40 @@ test('history uses the requested UTC day for each database and skips expired par
   await assert.rejects(collectUpstashResourcePage(manifest,credentials,['redis/../b'],at,{fetcher:async () => assert.fail()}))
 })
 
+test('a database retry deadline survives partial and full rate limits', async () => {
+  const page = await collectUpstashResourcePage(manifest,credentials,['redis/a','redis/b'],at,{fetcher:async input => {
+    if (String(input).endsWith('/a?period=1h')) return reply({daily_net_commands:2})
+    const retry = String(input).includes('/b?') ? 'Wed, 02 Dec 2026 00:00:00 GMT' : 'Tue, 01 Dec 2026 00:00:00 GMT'
+    return new Response(null,{status:429,headers:{'Retry-After':retry}})
+  }})
+  assert.equal(page.error,'rate_limited')
+  assert.equal(page.retryAt,Date.parse('2026-12-02T00:00:00Z'))
+  assert.deepEqual(page.sources?.map(s => s.status),['available','unavailable'])
+})
+
+test('Redis stats select the latest reported sample in the requested hour, preserving zero and its timestamp', async () => {
+  const page = await collectUpstashResourcePage(manifest,credentials,['redis/a'],at,{fetcher:async input =>
+    String(input).includes('/stats/') ? reply({
+      total_monthly_script_requests:0,
+      rest_conn_count:[{x:'2026-11-30T12:00:00Z',y:3}],
+      connection_count:[{x:'2026-11-30 11:57:30.123456789 +0000 UTC',y:0},{x:'2026-11-30T11:30:00Z',y:8}],
+      keyspace:[{x:'2026-11-30T10:59:59Z',y:12},{x:'2026-11-30T12:01:00Z',y:20}]
+    }) : reply({database_id:'a'})})
+  assert.equal(page.error,undefined)
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value,p.providerUpdatedAt,p.periodStart]),[
+    ['upstash.connections','0','2026-11-30T11:57:30.123Z',undefined],
+    ['upstash.rest_connections','3','2026-11-30T12:00:00.000Z',undefined]
+  ])
+})
+
+test('unusable optional Redis samples leave the other snapshot measurements intact', async () => {
+  const page = await collectUpstashResourcePage(manifest,credentials,['redis/a'],at,{fetcher:async input =>
+    String(input).includes('/stats/') ? reply({daily_net_commands:7,connection_count:{},
+      rest_conn_count:[{x:'bad timestamp',y:1}],keyspace:[{x:at,y:'not a number'},{x:'2026-11-30T11:55:00Z',y:12}]
+    }) : reply({database_id:'a'})})
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]),[['upstash.daily_commands','7'],['upstash.keys','12']])
+})
+
 test('snapshot and history cursors cover all database IDs across pages of four', async () => {
   const {syncProviderPage} = await import('../src/index.ts')
   const fetcher: typeof fetch = async input => {

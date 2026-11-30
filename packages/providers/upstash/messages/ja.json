@@ -6,7 +6,7 @@
   "daily_commands": "当日のコマンド数",
   "daily_reads": "当日の読み取りリクエスト数",
   "daily_writes": "当日の書き込みリクエスト数",
-  "name": "Upstash",
+  "name": "Upstash Redis",
   "daily_bandwidth_bytes": "日次 帯域幅",
   "monthly_bandwidth_bytes": "月間 帯域幅",
   "monthly_requests": "月間 リクエスト数",
@@ -25,5 +25,8 @@
   "request_limit": "リクエスト 上限",
   "monthly_budget": "月間 予算",
   "previous_day_cost": "前日 費用",
-  "previous_day_requests": "前日 リクエスト数"
+  "previous_day_requests": "前日 リクエスト数",
+  "connections": "接続数",
+  "rest_connections": "REST 接続数",
+  "keys": "データベース内のキー数"
 }

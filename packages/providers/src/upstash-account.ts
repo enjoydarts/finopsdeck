@@ -56,6 +56,7 @@ export async function collectUpstashResourcePage(manifest: Manifest,credentials:
   }
   const observations: ProviderObservation[] = []
   const sources: CollectionSource[] = []
+  let retryAt = 0
   // At most two snapshot reads per database and four open connections per Worker.
   for (let offset = 0; offset < resourceIds.length; offset += 2) {
     const ids = resourceIds.slice(offset,offset + 2)
@@ -65,16 +66,18 @@ export async function collectUpstashResourcePage(manifest: Manifest,credentials:
       const id = ids[index]!
       if (result.status === 'rejected') {
         const error = result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'
+        if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
         sources.push({id,status:'unavailable',error})
         continue
       }
       const page = result.value
+      if (page.retryAt) retryAt = Math.max(retryAt,page.retryAt)
       observations.push(...page.observations.map(point => ({...point,observedAt:now})))
       sources.push({id,status:page.observations.length ? 'available' : 'no_data',...(page.error ? {error:page.error} : {})})
     }
   }
   const error = sources.find(source => source.error)?.error
-  return {observations,sources,...(error ? {error} : {})}
+  return {observations,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }
 
 /** SDK callers can page by the last database ID. Queue consumers persist inventory once per run. */

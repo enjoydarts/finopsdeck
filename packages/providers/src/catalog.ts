@@ -139,7 +139,9 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[
       ['d1_storage','bytes','gauge'],
       ['workers_analytics_requests','requests','period_total'], ['workers_analytics_cpu_ms','ms','period_total'],
+      ['workers_analytics_errors','count','period_total'], ['workers_analytics_subrequests','requests','period_total'],
       ['d1_analytics_rows_read','rows','period_total'], ['d1_analytics_rows_written','rows','period_total'],
+      ['d1_analytics_read_queries','count','period_total'], ['d1_analytics_write_queries','count','period_total'],
       ['r2_analytics_operations','requests','period_total'],
       ['r2_standard_class_a_analytics','requests','period_total'], ['r2_standard_class_b_analytics','requests','period_total'],
       ['kv_analytics_reads','requests','period_total'], ['kv_analytics_writes','requests','period_total'],
@@ -240,7 +242,7 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['daily_emails','emails','gauge'], ['daily_limit','emails','limit'], ['monthly_emails','emails','period_total'], ['monthly_limit','emails','limit']]
   }),
   manifest({
-    id:'upstash', name:'Upstash', category:'database', docsUrl:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
+    id:'upstash', name:'Upstash Redis', category:'database', docsUrl:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
     origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:upstashFields, maxRequests:9, scopes:['Read Only'],
     metrics:[['daily_commands','commands','period_total'], ['daily_reads','requests','period_total'], ['daily_writes','requests','period_total']]
   }),

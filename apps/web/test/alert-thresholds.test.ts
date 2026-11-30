@@ -159,8 +159,9 @@ test('Upstash discovers the account inventory and collects all Redis databases a
       await runCollection(env,queued[index]);
     }
     assert.equal(queued.length,2);
-    assert.deepEqual(all("SELECT resource_id FROM cost_records WHERE metric_id = 'upstash.monthly_cost' ORDER BY resource_id"),
-      ids.map(id => ({resource_id:'redis/' + id})));
+    assert.deepEqual(all("SELECT resource_id,value,currency FROM observations WHERE metric_id = 'upstash.monthly_cost' ORDER BY resource_id"),
+      ids.map(id => ({resource_id:'redis/' + id,value:'0',currency:''})));
+    assert.equal(all('SELECT * FROM cost_records').length,0);
     assert.deepEqual(all('SELECT status,collection_cursor FROM connections'),[{status:'connected',collection_cursor:null}]);
     assert.equal(all("SELECT * FROM collection_resources WHERE name = 'discarded'").length,0);
     const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0,10);
@@ -179,8 +180,9 @@ test('Upstash discovers the account inventory and collects all Redis databases a
       await runCollection(env,queued[index]);
     }
     assert.equal((await getBackfill(db,'c'))?.status,'completed');
-    assert.deepEqual(all("SELECT resource_id FROM cost_records WHERE metric_id = 'upstash.previous_day_cost' ORDER BY resource_id"),
-      ids.map(id => ({resource_id:'redis/' + id})));
+    assert.deepEqual(all("SELECT resource_id,value,currency FROM observations WHERE metric_id = 'upstash.previous_day_cost' ORDER BY resource_id"),
+      ids.map(id => ({resource_id:'redis/' + id,value:'1.23',currency:''})));
+    assert.equal(all('SELECT * FROM cost_records').length,0);
     assert.equal(all("SELECT * FROM metric_current WHERE metric_id = 'upstash.previous_day_cost'").length,0);
   } finally {
     globalThis.fetch = fetcher;

@@ -150,6 +150,13 @@ export const authKeys = {
   basic: 'providers.authBasic'
 } as const;
 
+export const verificationLevelKeys = {
+  planned: 'providers.verificationPlanned',
+  experimental: 'providers.verificationExperimental',
+  beta: 'providers.verificationBeta',
+  verified: 'providers.verificationVerified'
+} as const;
+
 export function lookup<Value>(labels: Readonly<Record<string, Value>>, key: string): Value | undefined {
   return Object.hasOwn(labels, key) ? labels[key] : undefined;
 }
@@ -176,7 +183,7 @@ export function measurementReading(locale: Locale, row: Measurement): string {
 }
 
 export function exactReading(locale: Locale, row: Measurement): string | undefined {
-  if (row.quality === 'unavailable') return;
+  if (row.quality === 'unavailable' || (row.unit === 'money' && !row.currency)) return;
   const value = /^-?\d+(?:\.\d+)?$/.test(row.value)
     ? formatNumber(locale, row.value, { maximumFractionDigits: 100 }) : row.value;
   return [value, row.currency ?? metricUnit(locale, row)].filter(Boolean).join(' ');

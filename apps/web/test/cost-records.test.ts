@@ -51,7 +51,7 @@ test('organization billing stores invoice and accrued axes independently of reso
   ])).length,0);
 });
 
-test('monthly aggregation keeps currencies separate and reconciles duplicate DBs and overlapping reports', async () => {
+test('monthly aggregation keeps currencies separate and rejects unclassified Redis stats', async () => {
   async function add(providerId: string, connectionId: string, point: ProviderObservation) {
     const [record] = await mapCostRecords(providerId,connectionId,[point]);
     assert.ok(record);
@@ -62,15 +62,17 @@ test('monthly aggregation keeps currencies separate and reconciles duplicate DBs
     add('cloudflare','cf',cloud),
     add('cloudflare','cf',{...cloud,metricId:'cloudflare.d1_billed_usage_cost',costEvidence:{billedCost:'90'}}),
     add('cloudflare','cf',{...cloud,metricId:'cloudflare.daily_other_billed_usage_cost',currency:'EUR',costEvidence:{billedCost:'-1.5'}}),
-    add('upstash','up1',{...usage,value:'10.123',metricId:'upstash.monthly_cost',periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'}),
-    add('upstash','up2',{...usage,value:'2.54'}),
     add('openrouter','or1',{...cloud,metricId:'openrouter.daily_inference_cost',value:'5',costEvidence:undefined})
   ]);
   const connections = [...points.map(row => ({id:row.connectionId,providerId:row.providerId})),{id:'or2',providerId:'openrouter'}];
   const summary = summarizeCostRows(points,[...new Map(connections.map(c=>[c.id,c])).values()]);
-  assert.deepEqual(summary.totals,[{currency:'EUR',amount:'-1.5'},{currency:'USD',amount:'10.123'}]);
-  assert.deepEqual(summary.byProvider.upstash,[{currency:'USD',amount:'10.123'}]);
-  assert.equal(summary.coveredConnections,2);
+  assert.deepEqual(summary.totals,[{currency:'EUR',amount:'-1.5'},{currency:'USD',amount:'0'}]);
+  assert.equal(summary.byProvider.upstash,undefined);
+  assert.equal(summary.coveredConnections,1);
+  assert.deepEqual(await mapCostRecords('upstash','up1',[
+    {...usage,value:'10.123',metricId:'upstash.monthly_cost',periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'},
+    {...usage,value:'2.54',currency:undefined}
+  ]),[]);
 });
 
 test('legacy migration retains Cloudflare reported amount with an unknown billing axis', () => {
@@ -120,24 +122,38 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   const insertCost = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
     billing_currency,billed_cost,billing_period_start,billing_period_end,charge_period_start,charge_period_end,
     resource_id,metric_id,grain,scope,completeness,observed_at)
-    VALUES (?,?, 'upstash/1','provider_api','provider-api','USD',?,?,?,?,?,?,?,?,'resource','complete',?)`);
+    VALUES (?,?,?,'provider_api','provider-api','USD',?,?,?,?,?,?,?,?,'resource','complete',?)`);
   const monthly = (id:string,resource:string,amount:string,at:string) =>
-    insertCost.run(id,resource,amount,first,last,null,null,resource,'upstash.monthly_cost','month_to_date',at);
+    insertCost.run(id,resource,'upstash/1',amount,first,last,null,null,resource,'upstash.monthly_cost','month_to_date',at);
   monthly('a','redis/one','8',start);
   monthly('b','redis/one','0.000000000000000019',observedAt);
   monthly('a','redis/two','2.01',observedAt);
   monthly('b','redis/future','999',last);
-  insertCost.run('a','day','9',null,null,start,end,'redis/one','upstash.previous_day_cost','daily',observedAt);
+  insertCost.run('a','day','upstash/1','9',null,null,start,end,'redis/one','upstash.previous_day_cost','daily',observedAt);
+  for (const table of ['observations','metric_current']) {
+    sql.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES ('b','redis/one','upstash.monthly_cost','cost','0.000000000000000019','money','USD','api','actual','resource','complete',?)`).run(observedAt);
+  }
+  const upgrade = readFileSync(new URL('../../../packages/db/migrations/0021_upstash_cost_provenance.sql',import.meta.url),'utf8');
+  sql.exec(upgrade);
+  sql.exec(upgrade);
+  const migrated = sql.prepare("SELECT billed_cost,reported_cost,mapping_version FROM cost_records WHERE connection_id='b' AND resource_id='redis/one'").get();
+  assert.deepEqual({...migrated},{billed_cost:null,reported_cost:'0.000000000000000019',mapping_version:'upstash/unclassified'});
+  for (const table of ['observations','metric_current']) {
+    const point = sql.prepare(`SELECT value,currency,observed_at FROM ${table} WHERE connection_id='b'`).get();
+    assert.deepEqual({...point},{value:'0.000000000000000019',currency:'',observed_at:observedAt});
+  }
 
   const now = new Date(observedAt);
   const total = await loadProviderSpend(db,'upstash',['a','b'],{now});
-  assert.deepEqual(total.totals,[{currency:'USD',amount:'2.010000000000000019'}]);
-  assert.deepEqual(total.resources.map(row => [row.resourceId,row.connectionId]),[['redis/one','b'],['redis/two','a']]);
+  assert.deepEqual(total.totals,[]);
+  assert.deepEqual(total.reportedTotals,[]);
+  assert.deepEqual(total.resources,[]);
   assert.deepEqual(total.reported,[]);
   assert.equal(total.periodStart,first);
   assert.equal(total.periodEnd,last);
   assert.equal(total.partial,false);
-  assert.deepEqual((await loadProviderSpend(db,'upstash',['a'],{resourceId:'redis/two',now})).totals,[{currency:'USD',amount:'2.01'}]);
+  assert.deepEqual((await loadProviderSpend(db,'upstash',['a'],{resourceId:'redis/two',now})).reportedTotals,[]);
   const insertReading = sql.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,currency,
     source,quality,coverage,completeness,observed_at,period_start,period_end) VALUES ('c',?,?,?,?,'money','USD','api',?,?,'complete',?,?,?)`);
   insertReading.run('sensitive-account','example.spend','cost','7','actual','account',observedAt,start,end);
@@ -152,7 +168,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   assert.deepEqual(scoped.reported.map(row => [row.coverage,row.amount,row.periodStart,row.periodEnd]),[['resource','1',start,end]]);
 
   for (const [id,amount] of [['c','3.33'],['d','2.22']]) {
-    insertCost.run(id,'month',amount,first,last,null,null,'shared-name','example.monthly','month_to_date',observedAt);
+    insertCost.run(id,'month','example/1',amount,first,last,null,null,'shared-name','example.monthly','month_to_date',observedAt);
   }
   const separate = await loadProviderSpend(db,'example',['c','d'],{now});
   assert.deepEqual(separate.resources.map(row => [row.resourceId,row.connectionId,row.totals[0]?.amount]),[

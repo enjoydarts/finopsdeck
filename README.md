@@ -26,11 +26,11 @@ pnpm preview
 
 Select **Configure connection** in the provider catalog to open that provider's setup page. It shows the data FinOpsDeck collects, the menu steps and permissions for issuing credentials, and where to enter each value. A provider-hosted authorization option appears first when FinOpsDeck supports it. The application encrypts provider credentials and makes read-only collection requests. The [provider matrix](docs/provider-matrix.md) records endpoints, coverage and verification. The provider logos are [served from local assets](docs/provider-logo-sources.md).
 
-Current coverage is 100 external providers and 957 metric definitions covering reported spending, usage, balances, and allowances. Historical import is available for 55 providers. See the [provider matrix](docs/provider-matrix.md) for coverage, retention, and verification details.
+See the [provider matrix](docs/provider-matrix.md) for data coverage and retention. The [provider audits](docs/audits/README.md) record verification status, source limitations, and the capabilities confirmed with real accounts.
 
 Supported account connections discover accessible databases, projects, clusters, or servers automatically. The [account scope guide](docs/account-scopes.md) explains the credential boundaries and supported discovery for each resource-based integration.
 
-Open **Connected dashboards** from the sidebar to see each provider's current-month billed costs and resource breakdown. Open a resource to see its costs and charts, or filter charts by date range and metric group. [Provider dashboards](docs/provider-dashboards.md)
+Open **Connected dashboards** from the sidebar to see each provider's reported or billed costs and resource breakdown. Open a resource to see its costs and charts, or filter charts by date range and metric group. [Provider dashboards](docs/provider-dashboards.md)
 
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 

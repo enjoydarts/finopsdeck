@@ -1,0 +1,106 @@
+# Provider audit queue
+
+Each row starts with the adapter’s declared scope. **Pending** means the official end-to-end audit has yet to be recorded. Runtime status is based on the available verification evidence and is independent of the audit queue.
+
+| Provider | Runtime status | Audit | Official starting point |
+| --- | --- | --- | --- |
+| AI/ML API | Experimental | Pending | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
+| Aircloud | Experimental | Pending | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
+| Aiven | Experimental | Pending | [Vendor documentation](https://api.aiven.io/doc/) |
+| Akamai Linode | Experimental | Pending | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
+| Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
+| Anthropic | Experimental | Pending | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
+| Apify | Experimental | Pending | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
+| Atlas Cloud | Experimental | Pending | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
+| AWS | Experimental | Pending | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
+| Bannerbear | Experimental | Pending | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
+| Better Stack | Experimental | Pending | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/per-product/) |
+| Bird (MessageBird) | Experimental | Pending | [Vendor documentation](https://developers.messagebird.com/api/balance/) |
+| Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
+| Brevo | Experimental | Pending | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
+| Bright Data | Experimental | Pending | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Get_total_balance_through_API) |
+| BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
+| BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
+| bunny.net | Experimental | Pending | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
+| CircleCI | Experimental | Pending | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
+| Civo | Experimental | Pending | [Vendor documentation](https://www.civo.com/api/quota) |
+| ClickHouse Cloud | Experimental | Pending | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
+| CloudConvert | Experimental | Pending | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
+| Cloudflare | Beta | [Batch 1](cloudflare.md) | [Vendor documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) |
+| Cloudinary | Experimental | Pending | [Vendor documentation](https://cloudinary.com/documentation/provisioning_api) |
+| Compute Network | Experimental | Pending | [Vendor documentation](https://docs.compute.tech/api#balance) |
+| ConvertAPI | Experimental | Pending | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
+| Datadog | Experimental | Pending | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
+| DataForSEO | Experimental | Pending | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
+| DeepSeek | Experimental | Pending | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
+| DigitalOcean | Experimental | Pending | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
+| DNSimple | Experimental | Pending | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
+| Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
+| Elastic Cloud | Experimental | Pending | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
+| ElevenLabs | Experimental | Pending | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
+| fal.ai | Experimental | Pending | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/billing) |
+| Fastly | Experimental | Pending | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
+| Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
+| Gandi | Experimental | Pending | [Vendor documentation](https://api.gandi.net/docs/billing/) |
+| GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
+| GitHub | Experimental | Pending | [Vendor documentation](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization) |
+| GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
+| Grafana Cloud | Experimental | Pending | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
+| Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
+| Heroku | Experimental | Pending | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
+| Hetzner Cloud | Experimental | Pending | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
+| Hostinger | Experimental | Pending | [Vendor documentation](https://developers.hostinger.com/openapi/openapi.json) |
+| Hyperstack | Experimental | Pending | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
+| IONOS Cloud | Experimental | Pending | [Vendor documentation](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) |
+| Leaseweb | Experimental | Pending | [Vendor documentation](https://developer.leaseweb.com/docs/#tag/invoices) |
+| MailerSend | Experimental | Pending | [Vendor documentation](https://developers.mailersend.com/guides/checking-api-quota) |
+| Mailgun | Experimental | Pending | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
+| Mailjet | Experimental | Pending | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
+| Mailtrap | Experimental | Pending | [Vendor documentation](https://mailtrap.io/blog/email-sending-stats-api-launch/) |
+| MatMul Cloud | Experimental | Pending | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
+| Mistral AI | Experimental | Pending | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
+| MongoDB Atlas | Experimental | Pending | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
+| Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |
+| NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
+| NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
+| Neon | Experimental | Pending | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
+| Northflank | Experimental | Pending | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
+| Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
+| OpenAI | Experimental | Pending | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
+| OpenRouter | Experimental | Pending | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
+| Oracle Cloud Infrastructure | Experimental | Pending | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
+| PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
+| PDF.co | Experimental | Pending | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
+| PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
+| Plivo | Experimental | Pending | [Vendor documentation](https://docs.plivo.com/docs/account/api/account) |
+| PostHog | Experimental | Pending | [Vendor documentation](https://posthog.com/docs/api/organizations) |
+| Postmark | Experimental | Pending | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
+| Qdrant Cloud | Experimental | Pending | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
+| Railway | Experimental | Pending | [Vendor documentation](https://docs.railway.com/integrations/api) |
+| Resend | Experimental | Pending | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
+| Runpod | Experimental | Pending | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
+| Sauce Labs | Experimental | Pending | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
+| Scaleway | Experimental | Pending | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
+| ScraperAPI | Experimental | Pending | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
+| ScrapingAnt | Experimental | Pending | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
+| ScrapingBee | Experimental | Pending | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
+| SearchApi | Experimental | Pending | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
+| Sentry | Experimental | Pending | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
+| SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |
+| Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
+| SiliconFlow | Experimental | Pending | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
+| Sumo Logic | Experimental | Pending | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
+| Supabase | Experimental | Pending | [Vendor documentation](https://supabase.com/docs/reference/api/v1-get-disk-utilization) |
+| Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
+| Telnyx | Experimental | Pending | [Vendor documentation](https://github.com/team-telnyx/telnyx-toolkit#-balance--payments) |
+| Turso | Experimental | Pending | [Vendor documentation](https://docs.turso.tech/api-reference/databases/usage) |
+| Twilio | Experimental | Pending | [Vendor documentation](https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance) |
+| Twilio Segment | Experimental | Pending | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
+| Twilio SendGrid | Experimental | Pending | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
+| UpCloud | Experimental | Pending | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
+| Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
+| Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |
+| Venice | Experimental | Pending | [Vendor documentation](https://docs.venice.ai/api-reference/endpoint/billing/balance) |
+| Vercel | Experimental | Pending | [Vendor documentation](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) |
+| Vultr | Experimental | Pending | [Vendor documentation](https://docs.vultr.com/platform/billing/view-payment-history) |
+| Wasabi | Experimental | Pending | [Vendor documentation](https://docs.wasabi.com/apidocs/stats-api-get-v1standalone-utilizations) |

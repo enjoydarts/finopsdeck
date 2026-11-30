@@ -18,10 +18,19 @@ function read(origin: string, responses: Readonly<Record<string,unknown>>, heade
 }
 
 test('Vast.ai preserves a signed prepaid balance in USD', async () => {
-  const fetcher = (response: unknown) => read('https://console.vast.ai',{'/api/v0/users/current':response})
+  const fetcher = (response: unknown) => read('https://console.vast.ai',{'/api/v0/users/current/':response})
   const current = await collectProviderPage('vast_ai',credentials,asOf,undefined,fetcher({id:802,balance:-3.125,ssh_key:'fixture'}))
   assert.deepEqual(current.observations.map(row=>[row.metricId,row.value,row.unit,row.currency]),[['vast_ai.credit_balance','-3.125','money','USD']])
-  await assert.rejects(collectProviderPage('vast_ai',credentials,asOf,undefined,fetcher({id:802})),{code:'invalid_response'})
+  assert.ok(!JSON.stringify(current).includes('ssh_key'))
+  const zero = await collectProviderPage('vast_ai',credentials,asOf,undefined,fetcher({id:802,balance:0}))
+  assert.equal(zero.observations[0]?.value,'0')
+  for (const missing of [{id:802},{id:802,balance:null},{id:802,balance:'unknown'}]) {
+    await assert.rejects(collectProviderPage('vast_ai',credentials,asOf,undefined,fetcher(missing)),{code:'invalid_response'})
+  }
+  for (const [status,code] of [[401,'unauthorized'],[403,'unauthorized'],[429,'rate_limited'],[500,'upstream_error']] as const) {
+    await assert.rejects(collectProviderPage('vast_ai',credentials,asOf,undefined,async () => new Response('test-only',{status})),{code})
+  }
+  await assert.rejects(collectProviderPage('vast_ai',credentials,asOf,'1',async () => assert.fail('unexpected continuation')),{code:'unsupported_cursor'})
 })
 
 test('Runpod uses the V2 account balance and complete UTC billing bucket', async () => {

@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "Vectorize の報告済み利用料金（日次）",
   "daily_stream_billed_usage_cost": "Stream の報告済み利用料金（日次）",
   "daily_images_billed_usage_cost": "Images の報告済み利用料金（日次）",
-  "daily_other_billed_usage_cost": "その他の Cloudflare の報告済み利用料金（日次）"
+  "daily_other_billed_usage_cost": "その他の Cloudflare の報告済み利用料金（日次）",
+  "workers_analytics_errors": "Workers のエラー数（分析値）",
+  "workers_analytics_subrequests": "Workers のサブリクエスト数（分析値）",
+  "d1_analytics_read_queries": "D1 の読み取りクエリ数（分析値）",
+  "d1_analytics_write_queries": "D1 の書き込みクエリ数（分析値）"
 }

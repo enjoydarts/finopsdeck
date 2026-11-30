@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
-import { findProvider, findProviderDashboard } from '$lib/providers';
+import { findProvider, findProviderContract, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
 import { measurementWindow } from '$lib/server/measurement-window';
 import { loadDashboardSeries, loadProviderDashboardResources } from '$lib/server/provider-dashboard';
@@ -45,7 +45,8 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const window = measurementWindow(fromDate,toDate,timeZone);
   const invalidRange = !window?.from || !window.to;
   const requestedSection = url.searchParams.get('section');
-  const sections = definition.sections.map(({id,label}) => ({id,label}));
+  const billingAvailable = findProviderContract(provider.id)?.capabilities.billing !== 'unknown';
+  const sections = definition.sections.filter(({id})=>billingAvailable || id !== 'billing').map(({id,label}) => ({id,label}));
   const unregisteredSection = 'other' as const;
   sections.push({id:unregisteredSection,label:unregisteredSection});
   const section = sections.find(group => group.id === requestedSection)?.id;

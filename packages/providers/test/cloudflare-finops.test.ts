@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {collectProviderPage,findProvider} from '../src/index.ts'
 import {collectCloudflareHistorical} from '../cloudflare/adapter.ts'
+import {mapCostRecords} from '../src/cost-mapping.ts'
 
 const accountId = 'a'.repeat(32)
 const credentials = {accountId, apiKey:'fixture'}
@@ -17,8 +18,8 @@ const billingRow = {
 const billing = (result: object[]) => Response.json({success:true, errors:[], result})
 const data = (extra = {}) => ({viewer:{accounts:[{
   accountTag:accountId,
-  workers:[{sum:{requests:400, cpuTimeUs:2012}, avg:{sampleInterval:2}}],
-  d1:[{sum:{rowsRead:3000,rowsWritten:0}, avg:{sampleInterval:1}}],
+  workers:[{sum:{requests:400,cpuTimeUs:2012,errors:0,subrequests:510}, avg:{sampleInterval:2}}],
+  d1:[{sum:{rowsRead:3000,rowsWritten:0,readQueries:7,writeQueries:0}, avg:{sampleInterval:1}}],
   r2:[{sum:{requests:250}}],
   kv:[{dimensions:{actionType:'read'},sum:{requests:15}}],
   ...extra
@@ -43,6 +44,8 @@ test('Cloudflare collects account-wide analytics and rated usage even when D1 in
     const body = JSON.parse(init?.body as string)
     assert.deepEqual(body.variables,{accountId, dayFrom:'2026-11-29', dayTo:'2026-11-30', timeFrom:periodStart, timeTo:periodEnd})
     assert.doesNotMatch(body.query,/scriptName|bucketName|databaseId|namespaceId/)
+    assert.match(body.query,/sum\s*\{[^}]*subrequests[^}]*\}/)
+    assert.match(body.query,/sum\s*\{[^}]*readQueries[^}]*writeQueries[^}]*\}/)
     return Response.json({data:data()})
   })
   assert.equal(paths.length,3)
@@ -58,8 +61,12 @@ test('Cloudflare collects account-wide analytics and rated usage even when D1 in
   ])), {
     'cloudflare.workers_analytics_requests':['400','estimated','unknown',periodStart,periodEnd,'requests',undefined],
     'cloudflare.workers_analytics_cpu_ms':['2.012','estimated','unknown',periodStart,periodEnd,'ms',undefined],
+    'cloudflare.workers_analytics_errors':['0','estimated','unknown',periodStart,periodEnd,'count',undefined],
+    'cloudflare.workers_analytics_subrequests':['510','estimated','unknown',periodStart,periodEnd,'requests',undefined],
     'cloudflare.d1_analytics_rows_read':['3000','actual','unknown',periodStart,periodEnd,'rows',undefined],
     'cloudflare.d1_analytics_rows_written':['0','actual','unknown',periodStart,periodEnd,'rows',undefined],
+    'cloudflare.d1_analytics_read_queries':['7','actual','unknown',periodStart,periodEnd,'count',undefined],
+    'cloudflare.d1_analytics_write_queries':['0','actual','unknown',periodStart,periodEnd,'count',undefined],
     'cloudflare.r2_analytics_operations':['250','estimated','unknown',periodStart,periodEnd,'requests',undefined],
     'cloudflare.kv_analytics_reads':['15','estimated','unknown',periodStart,periodEnd,'requests',undefined],
     'cloudflare.current_period_billed_usage_cost':['0.3','actual','unknown',billingStart,undefined,'money','USD']
@@ -76,6 +83,37 @@ test('Cloudflare distinguishes a successful empty billing report from unavailabl
     {id:'billing',status:'no_data'}
   ])
   assert.deepEqual(page.observations,[])
+})
+
+test('Cloudflare preserves sums without sampling metadata as estimates',async () => {
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
+    if (!String(input).endsWith('/graphql')) return denied()
+    return Response.json({data:data({
+      workers:[{sum:{requests:0,cpuTimeUs:30},avg:{}}],
+      d1:[{sum:{rowsRead:8,rowsWritten:0},avg:{sampleInterval:null}}]
+    })})
+  })
+  assert.deepEqual(page.observations.filter(row => /workers_analytics_requests|d1_analytics_rows_read/.test(row.metricId))
+    .map(row=>[row.metricId,row.value,row.quality]),[
+    ['cloudflare.workers_analytics_requests','0','estimated'],['cloudflare.d1_analytics_rows_read','8','estimated']
+  ])
+})
+
+test('Cloudflare maps each complete billed, contracted, effective and list cost axis',async () => {
+  const collect = (rows:object[]) => collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing(rows) : denied())
+  const first = {...billingRow,BilledCost:0.1,ContractedCost:0.5,EffectiveCost:0,ListCost:0.7}
+  const second = {...billingRow,BilledCost:0.2,ContractedCost:0.6,EffectiveCost:0,ListCost:0.8}
+  const page = await collect([first,second])
+  const [record] = await mapCostRecords('cloudflare','fixture',[...page.observations])
+  assert.deepEqual([record?.billedCost,record?.contractedCost,record?.effectiveCost,record?.listCost],['0.3','1.1','0','1.5'])
+  const incomplete = await collect([first,{...second,BilledCost:null,EffectiveCost:null}])
+  const [reported] = await mapCostRecords('cloudflare','fixture',incomplete.observations)
+  assert.deepEqual([reported?.billedCost,reported?.reportedCost,reported?.contractedCost,reported?.effectiveCost,reported?.listCost],
+    [null,'1.1','1.1',null,'1.5'])
+  const noAxis = await collect([{...first,ContractedCost:null},{...second,BilledCost:null}])
+  assert.deepEqual(noAxis.observations,[])
+  assert.equal(noAxis.sources?.find(source=>source.id==='billing')?.error,'invalid_response')
 })
 
 test('Cloudflare historical usage reads only the selected past day without inventory or current charges', async () => {
@@ -150,7 +188,8 @@ test('Cloudflare rejects missing and mismatched billing data without fabricating
       if (url.endsWith('/billable-usage')) return response()
       return denied()
     })
-    assert.deepEqual(page.observations.map(row => row.metricId),['cloudflare.d1_analytics_rows_read','cloudflare.d1_analytics_rows_written'])
+    assert.deepEqual(page.observations.map(row => row.metricId),['cloudflare.d1_analytics_rows_read','cloudflare.d1_analytics_rows_written',
+      'cloudflare.d1_analytics_read_queries','cloudflare.d1_analytics_write_queries'])
     assert.ok(page.refreshMetricIds?.includes('cloudflare.current_period_billed_usage_cost'))
   }
 })
@@ -177,6 +216,7 @@ test('Cloudflare accepts the documented PayGo launch fields and partitions costs
     ['cloudflare.other_billed_usage_cost','1.1','EUR',billingStart,undefined]
   ])
   assert.ok(costs.every(row => row.coverage === 'account' && row.resourceId === 'account/billing-period/' + row.periodStart))
+  assert.ok(!page.costObservations?.some(row=>row.metricId==='cloudflare.daily_workers_billed_usage_cost'))
 })
 
 test('Cloudflare shows matched billing meter consumption and included plan allocation without guessing a reset', async () => {
@@ -228,6 +268,16 @@ test('Cloudflare keeps successful GraphQL groups and rated spend when a dataset 
   assert.ok(!page.observations.some(row => row.metricId.includes('workers')))
   assert.ok(page.observations.some(row => row.metricId === 'cloudflare.d1_analytics_rows_read'))
   assert.equal(page.observations.find(row => row.metricId === 'cloudflare.current_period_billed_usage_cost')?.value,'0')
+})
+
+test('Cloudflare preserves a reported zero beside unavailable fields and marks an unrecognized sum invalid', async () => {
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
+    if (!String(input).endsWith('/graphql')) return denied()
+    return Response.json({data:data({workers:[{sum:{requests:null,errors:0}}],
+      d1:[{sum:{unexpected:0}}],r2:[],kv:[]})})
+  })
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]),[['cloudflare.workers_analytics_errors','0']])
+  assert.deepEqual(page.sources?.find(source => source.id === 'analytics'),{id:'analytics',status:'available',error:'invalid_response'})
 })
 
 test('Cloudflare labels recognized Standard R2 classes as analytics without treating unclassified operations as billable', async () => {

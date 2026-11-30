@@ -140,7 +140,7 @@ function atlasCosts(payload: Record<string,unknown>, ctx: ReadContext): RawMetri
 }
 
 export const nextCloudAdapters: readonly (readonly [string, Adapter])[] = [
-  ['vast_ai',{path:'/api/v0/users/current',auth:'bearer',decode:vastBalance}],
+  ['vast_ai',{path:'/api/v0/users/current/',auth:'bearer',decode:vastBalance}],
   ['runpod',{path:'/v2/billing/balance',auth:'bearer',decode:runpodBalance}],
   ['hyperstack',{path:'/v1/billing/billing/last-day-cost',auth:'hyperstack',decode:hyperstackLastDay}],
   ['ionos_cloud',{path:'/billing/invoices/{yearMonth}',auth:'bearer',window:'previous_utc_month_path',history:'month',

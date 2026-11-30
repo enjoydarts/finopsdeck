@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "Cobranças de uso informadas do Vectorize (diárias)",
   "daily_stream_billed_usage_cost": "Cobranças de uso informadas do Stream (diárias)",
   "daily_images_billed_usage_cost": "Cobranças de uso informadas do Images (diárias)",
-  "daily_other_billed_usage_cost": "Outras cobranças de uso informadas pela Cloudflare (diárias)"
+  "daily_other_billed_usage_cost": "Outras cobranças de uso informadas pela Cloudflare (diárias)",
+  "workers_analytics_errors": "Erros do Workers (análise)",
+  "workers_analytics_subrequests": "Subsolicitações do Workers (análise)",
+  "d1_analytics_read_queries": "Consultas de leitura do D1 (análise)",
+  "d1_analytics_write_queries": "Consultas de gravação do D1 (análise)"
 }

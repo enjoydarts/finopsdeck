@@ -30,6 +30,7 @@ export interface ProviderContract {
   readonly authMethods: readonly string[]
   readonly docsUrl: string
   readonly verification: VerificationLevel
+  readonly verificationByCapability: Readonly<Partial<Record<CapabilityKey, VerificationLevel>>>
   readonly verificationEvidence: readonly {
     feature: CapabilityKey
     source: string

@@ -121,7 +121,7 @@ const timestamp = `CASE
   ELSE COALESCE(m.provider_updated_at,m.observed_at) END`;
 const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
   OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
-const hasReading = "m.quality <> 'unavailable' AND trim(m.value) <> ''";
+const hasReading = "m.quality <> 'unavailable' AND trim(m.value) <> '' AND (m.unit <> 'money' OR length(m.currency) = 3)";
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;

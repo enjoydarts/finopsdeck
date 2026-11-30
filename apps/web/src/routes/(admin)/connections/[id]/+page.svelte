@@ -8,7 +8,7 @@
   import ProviderMetricCards from '$lib/ui/ProviderMetricCards.svelte';
   import ProviderQuotaCards from '$lib/ui/ProviderQuotaCards.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import { collectionError, lookup, providerName } from '$lib/ui/measurements';
+  import { collectionError, lookup, providerName, verificationLevelKeys } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -19,7 +19,7 @@
   let provider = $derived(findProvider(connection.providerId));
   const tabs = { overview: 'nav.dashboard', usage: 'usage.title', billing: 'providerDashboard.billing', resources: 'providerDashboard.resources' } as const;
   const capabilityNames = { billing: 'providerDashboard.billing', balance: 'providers.capabilityBalance', usage: 'usage.title',
-    quotas: 'providers.capabilityQuota', resources: 'providerDashboard.resources' } as const;
+    quotas: 'providers.capabilityQuota', resources: 'providerDashboard.resources', historicalUsage: 'history.title' } as const;
   const capabilityStates = { unsupported: 'providerDashboard.unsupported', permission_required: 'providerDashboard.permission',
     plan_required: 'providerDashboard.plan', unknown: 'common.unknown', supported: 'history.available' } as const;
   function resourceHref(connectionId: string, resourceId: string) {
@@ -113,8 +113,12 @@
       <dl class="data-facts">
         {#each Object.entries(capabilityNames) as [key, label] (key)}
           {@const state = lookup(data.states, key)}
+          {@const level = lookup(data.verification,key)}
           {#if state}
-            <div><dt>{t(locale, label)}</dt><dd>{t(locale, capabilityStates[state])}</dd></div>
+            <div>
+              <dt>{t(locale, label)}</dt>
+              <dd>{t(locale, capabilityStates[state])}{#if level} · {t(locale,verificationLevelKeys[level])}{/if}</dd>
+            </div>
           {/if}
         {/each}
       </dl>

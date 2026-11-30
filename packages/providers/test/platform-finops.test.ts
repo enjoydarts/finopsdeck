@@ -28,13 +28,14 @@ test('Upstash reads the documented cost and checks configured limits without exp
     assert.equal(init?.method,'GET')
     if (url.pathname === '/v2/redis/database/sample-redis') {
       assert.equal(url.searchParams.get('credentials'),'hide')
-      return read({database_id:'sample-redis',type:'free',db_request_limit:500000,db_daily_bandwidth_limit:1000000000})
+      return read({database_id:'sample-redis',type:'free',db_request_limit:500000,db_daily_bandwidth_limit:1000000000,budget:360})
     }
     return read({daily_net_commands:12,total_monthly_billing:0.25,total_monthly_requests:124})
   })
   assert.deepEqual(points.filter(row => row.kind === 'limit' || row.kind === 'cost').map(row => [row.metricId,row.value,row.currency]).sort(),[
     ['upstash.daily_bandwidth_limit_bytes','1000000000',undefined],
-    ['upstash.monthly_cost','0.25','USD'],
+    ['upstash.monthly_budget','360',undefined],
+    ['upstash.monthly_cost','0.25',undefined],
     ['upstash.request_limit','500000',undefined]
   ])
 })

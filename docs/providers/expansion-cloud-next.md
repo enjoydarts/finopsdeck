@@ -4,7 +4,7 @@ Each connection covers the account or organization identified by its credential.
 
 ## Vast.ai
 
-Create a scoped Cloud API key under **Vast.ai Console → API Keys** with the `user_read` permission category. The collector reads `GET https://console.vast.ai/api/v0/users/current` and keeps only the signed balance. The balance can fall below zero. Vast describes it as the value of prepaid credits and denominates payments in USD. [Authentication](https://docs.vast.ai/api-reference/authentication) · [Permissions](https://docs.vast.ai/api-reference/permissions) · [Balance schema](https://docs.vast.ai/api-reference/accounts/show-user) · [USD terms](https://vast.ai/terms)
+Create a scoped Cloud API key under **Vast.ai Console → API Keys** with the `user_read` permission category. The collector reads `GET https://console.vast.ai/api/v0/users/current/` and keeps only the signed balance. The balance can fall below zero. Vast describes it as the value of prepaid credits and denominates payments in USD. [Authentication](https://docs.vast.ai/api-reference/authentication) · [Permissions](https://docs.vast.ai/api-reference/permissions) · [Balance schema](https://docs.vast.ai/api-reference/accounts/show-user) · [USD terms](https://vast.ai/terms) · [Audit](../audits/vast_ai.md)
 
 ## Runpod
 

@@ -45,5 +45,9 @@
   "daily_vectorize_billed_usage_cost": "每日 Vectorize 已回報的用量費用",
   "daily_stream_billed_usage_cost": "每日 Stream 已回報的用量費用",
   "daily_images_billed_usage_cost": "每日 Images 已回報的用量費用",
-  "daily_other_billed_usage_cost": "每日 Cloudflare 已回報的其他用量費用"
+  "daily_other_billed_usage_cost": "每日 Cloudflare 已回報的其他用量費用",
+  "workers_analytics_errors": "Workers 錯誤數（分析）",
+  "workers_analytics_subrequests": "Workers 子請求數（分析）",
+  "d1_analytics_read_queries": "D1 讀取查詢數（分析）",
+  "d1_analytics_write_queries": "D1 寫入查詢數（分析）"
 }
