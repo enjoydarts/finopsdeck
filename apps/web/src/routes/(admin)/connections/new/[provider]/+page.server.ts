@@ -21,6 +21,7 @@ export const load: PageServerLoad = ({ locals, params, url }) => {
       case 'copy': {
         const field = provider.fields.find(({ id }) => id === fieldId)!;
         const values = { value, field: providerText(locals.locale, provider.id, field.labelKey) };
+        if (field.format === 'pem') return [t(locals.locale, 'connectionGuide.upload', values)];
         return [field.required ? t(locals.locale, 'connectionGuide.copy', values) : t(locals.locale, 'connectionGuide.optionalCopy', values)];
       }
     }

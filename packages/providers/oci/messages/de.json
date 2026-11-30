@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "Von Oracle gemeldete Tageskosten für den Mandanten, seine Services und seine Ressourcen.",
+  "permissions": "Verwenden Sie einen OCI-Benutzer, dessen IAM-Gruppe usage-report im Mandanten lesen darf. Wählen Sie eine kommerzielle OCI-Region und laden Sie den zugehörigen unverschlüsselten privaten RSA-Schlüssel im PEM-Format hoch.",
+  "tenancyOcid": "Mandanten-OCID",
+  "userOcid": "Benutzer-OCID",
+  "fingerprint": "Fingerabdruck des API-Schlüssels",
+  "region": "Hauptregion des Mandanten",
+  "privateKey": "Privater Signaturschlüssel (PEM)",
+  "daily_cost": "Tageskosten des Mandanten",
+  "daily_service_cost": "Tageskosten pro Service",
+  "daily_resource_cost": "Tageskosten pro Ressource"
+}

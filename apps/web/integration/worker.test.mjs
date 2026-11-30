@@ -182,6 +182,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(cloudflareForm, /name="databaseId"/);
     assert.match(cloudflareForm, /id="credential-steps"/);
     assert.match(cloudflareForm, /Manage Account → API Tokens/);
+    const ociWizard = await request('/connections/new/oci');
+    assert.equal(ociWizard.status,200);
+    const ociForm = await ociWizard.text();
+    assert.match(ociForm,/name="tenancyOcid"/);
+    assert.match(ociForm,/name="userOcid"/);
+    assert.match(ociForm,/enctype="multipart\/form-data"/);
+    assert.match(ociForm,/<input type="file" name="privateKey"/);
+    assert.match(ociForm,/read usage-report in tenancy/);
+    const rejectedKey = new FormData();
+    for (const [field,value] of Object.entries({label:'Invalid OCI fixture',tenancyOcid:'ocid1.tenancy.oc1..test',
+      userOcid:'ocid1.user.oc1..test',fingerprint:'aa:'.repeat(15) + 'aa',region:'ap-tokyo-1'})) rejectedKey.set(field,value);
+    rejectedKey.set('privateKey',new File(['test material'], 'fixture.pem'));
+    const rejectedOci = await request('/connections/new/oci?/connect',{body:rejectedKey,headers:{accept:'text/html'}});
+    assert.equal(rejectedOci.status,400);
+    assert.doesNotMatch(await rejectedOci.text(),/test material/);
     const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
     const gitHubForm = await (await request('/connections/new/github')).text();

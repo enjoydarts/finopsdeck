@@ -2,6 +2,7 @@ import {currency, decimal, instant, ProviderError, type CostRecord, type Provide
 
 const sourceRefs: Readonly<Record<string,string>> = {
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
+  oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
   upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
@@ -13,7 +14,7 @@ function grainOf(providerId: string, key: string): CostRecord['grain'] | undefin
   }
   if ((providerId === 'openrouter' && key === 'daily_inference_cost') ||
     (providerId === 'upstash' && key === 'previous_day_cost') ||
-    (providerId === 'vercel' && key === 'daily_billed_cost')) return 'daily'
+    (providerId === 'vercel' && key === 'daily_billed_cost') || (providerId === 'oci' && key === 'daily_cost')) return 'daily'
   if (providerId === 'upstash' && key === 'monthly_cost') return 'month_to_date'
 }
 

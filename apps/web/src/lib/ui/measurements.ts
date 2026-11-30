@@ -142,6 +142,7 @@ export const capabilityKeys = {
 
 export const authKeys = {
   aws_sigv4: 'providers.authAwsSigv4',
+  oci_signing_key: 'providers.authOciSigningKey',
   api_key: 'providers.authApiKey',
   api_token: 'providers.authApiToken',
   manual: 'providers.authManual',

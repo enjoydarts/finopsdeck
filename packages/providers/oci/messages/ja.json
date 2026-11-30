@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "Oracle が報告するテナンシ、サービス、リソースの日別コストを取得します。",
+  "permissions": "テナンシで usage-report の読み取りを許可された IAM グループに所属する OCI ユーザーを使用します。商用 OCI リージョンを選び、対応する暗号化されていない RSA 秘密鍵を PEM 形式でアップロードしてください。",
+  "tenancyOcid": "テナンシ OCID",
+  "userOcid": "ユーザー OCID",
+  "fingerprint": "API キーのフィンガープリント",
+  "region": "テナンシーのホーム・リージョン",
+  "privateKey": "署名用の秘密鍵（PEM）",
+  "daily_cost": "テナンシの日別コスト",
+  "daily_service_cost": "サービスの日別コスト",
+  "daily_resource_cost": "リソースの日別コスト"
+}

@@ -16,6 +16,10 @@
   } = $props();
   const billingZone = 'UTC';
   let hasCycles = $derived(spend.billingCycles.length > 0);
+  let monthlyTotals = $derived(spend.totals.length ? spend.totals : spend.reportedTotals);
+  let monthlyHeading = $derived(t(locale,spend.reportedTotals.length ? 'providerDashboard.reported' : 'providerDashboard.monthSpend'));
+  let reportedDetails = $derived((providerId === 'oci' && spend.reported.some(row => row.coverage === 'account')
+    ? spend.reported.filter(row => row.coverage === 'account') : spend.reported).slice(0,50));
   let month = $derived(new Intl.DateTimeFormat(locale,{timeZone:billingZone,month:'long',year:'numeric'})
     .format(new Date(spend.periodStart)));
 </script>
@@ -71,14 +75,14 @@
       </div>
     {/each}
   {/if}
-  {#if !hasCycles || spend.totals.length}
+  {#if !hasCycles || monthlyTotals.length}
     <div class={{'calendar-spend':hasCycles}}>
       <div class="spend-head">
         <div>
           {#if hasCycles}
-            <h3>{t(locale,'providerDashboard.monthSpend')}</h3>
+            <h3>{monthlyHeading}</h3>
           {:else}
-            <h2 id="provider-spend-heading">{t(locale,'providerDashboard.monthSpend')}</h2>
+            <h2 id="provider-spend-heading">{monthlyHeading}</h2>
           {/if}
           <p class="table-secondary">{month} · {billingZone}</p>
         </div>
@@ -88,9 +92,9 @@
           </p>
         {/if}
       </div>
-      {#if spend.totals.length}
+      {#if monthlyTotals.length}
         <ul class="spend-totals">
-          {#each spend.totals as total (total.currency)}
+          {#each monthlyTotals as total (total.currency)}
             <li><span class="table-secondary">{total.currency}</span><strong>{formatMoney(locale,total.currency,total.amount)}</strong></li>
           {/each}
         </ul>
@@ -105,11 +109,11 @@
   {#if providerId === 'cloudflare' && (hasCycles || spend.totals.length || spend.reported.length)}
     <p class="table-secondary billing-note">{t(locale,'providerDashboard.cloudflareBillingScope')}</p>
   {/if}
-  {#if spend.reported.length}
-    <details open={!spend.totals.length}>
+  {#if reportedDetails.length}
+    <details open={!monthlyTotals.length}>
       <summary>{t(locale,'providerDashboard.reported')}</summary>
       <ul class="reported-costs">
-        {#each spend.reported as row (JSON.stringify([row.connectionId,row.resourceId,row.metricId,row.currency,row.observedAt,row.periodStart]))}
+        {#each reportedDetails as row (JSON.stringify([row.connectionId,row.resourceId,row.metricId,row.currency,row.observedAt,row.periodStart]))}
           <li>
             <div>
               <strong>{metricName(locale,{providerId,metricId:row.metricId})}</strong>

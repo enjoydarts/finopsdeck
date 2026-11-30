@@ -1,5 +1,6 @@
 import { supabaseAdapter } from '../supabase/adapter.ts'
 import { awsAdapter } from '../aws/adapter.ts'
+import { ociUsageAdapter } from '../oci/adapter.ts'
 import { waveAdapters } from './usage-adapters.ts'
 import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
@@ -17,6 +18,7 @@ export interface ReadContext {
   readonly manifest: Manifest
   readonly asOf: string
   readonly resourceId: string
+  readonly tenancyOcid?: string
 }
 export type RawMetric = readonly [key: string, value: unknown, details?: Details]
 type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[]
@@ -93,6 +95,7 @@ function digitalocean(row: Record<string,unknown>): RawMetric[] {
 export const adapters = new Map<string,Adapter>([
   ['supabase', supabaseAdapter],
   ['aws', awsAdapter],
+  ['oci', ociUsageAdapter],
   ...additionalAdapters,
   ...waveAdapters,
   ...usageExpansionAdapters,

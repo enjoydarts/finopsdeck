@@ -1,4 +1,5 @@
 import { metricUnits, ProviderError, type Manifest } from './types.ts'
+import { ociUsageOrigins } from './oci-usage.ts'
 
 const units = new Set(metricUnits)
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
@@ -17,16 +18,17 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(idPattern.test(m.id) && !!m.name && !!m.category && m.version === '1.0.0' && m.sdkVersion === '1')
       check(m.verification === 'fixture_tested' && typeof m.synthetic === 'boolean')
       check(m.synthetic ? m.docsUrl === '' : new URL(m.docsUrl).protocol === 'https:')
-      check(m.synthetic ? m.allowedOrigins.length === 0 :
-        m.allowedOrigins.length >= 1 && m.allowedOrigins.length <= 4 && unique(m.allowedOrigins))
+      check(m.synthetic ? m.allowedOrigins.length === 0 : m.allowedOrigins.length >= 1 && unique(m.allowedOrigins) &&
+        (m.id === 'oci' ? m.allowedOrigins.every(origin => ociUsageOrigins.includes(origin)) : m.allowedOrigins.length <= 4))
       check(m.allowedOrigins.every(origin => new URL(origin).origin === origin && origin.startsWith('https://')))
       check(m.capabilities.length > 0 && m.capabilities.every(c => capabilities.has(c)))
       check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)
       const c = m.connections[0]!
       check(c.recommended === true && ['read_only', 'broad', 'unknown'].includes(c.risk))
-      check(['manual', 'api_key', 'api_token', 'basic', 'aws_sigv4'].includes(c.kind) && Array.isArray(c.scopes))
+      check(['manual', 'api_key', 'api_token', 'basic', 'aws_sigv4', 'oci_signing_key'].includes(c.kind) && Array.isArray(c.scopes))
       check(JSON.stringify(c.fields) === JSON.stringify(m.fields) && unique(m.fields.map(f => f.id)))
-      check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) && typeof f.required === 'boolean'))
+      check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) &&
+        typeof f.required === 'boolean' && (f.format === undefined || (f.format === 'pem' && f.kind === 'secret'))))
       check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))
       check(m.metrics.every(s => s.id.startsWith(m.id + '.') && idPattern.test(s.id.slice(m.id.length + 1)) && units.has(s.unit) && kinds.has(s.kind)))
       check(m.jobs.length === 1 && (m.synthetic ? m.jobs[0]!.maxRequests === 0 :

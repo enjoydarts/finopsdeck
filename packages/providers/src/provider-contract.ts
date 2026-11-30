@@ -38,6 +38,9 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   const fallback: MetricMetadata = {serviceKey:provider.id,grain:'unknown',scope:'unknown',history:false,
     aggregation:metric.kind === 'period_total' || metric.kind === 'cost' ? 'none' : 'last',
     sourceDocsUrl:isPrimaryMetric(metric.id) && provider.docsUrl ? provider.docsUrl : null}
+  if (provider.id === 'oci') {
+    return {...fallback,grain:'daily',scope:key === 'daily_cost' ? 'account' : 'resource',aggregation:'sum',history:true}
+  }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
     const common = {...fallback,scope:'account' as const,serviceKey:service ?? provider.id}
@@ -115,10 +118,10 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (['qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
+  if (['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
-  if (id === 'cloudflare' || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
+  if (id === 'cloudflare' || id === 'oci' || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,

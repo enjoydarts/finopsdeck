@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "Custos diários informados pela Oracle para a tenancy, seus serviços e seus recursos.",
+  "permissions": "Use um usuário do OCI cujo grupo do IAM possa ler usage-report na tenancy. Escolha uma região comercial do OCI e envie a chave privada RSA correspondente, sem criptografia, em formato PEM.",
+  "tenancyOcid": "OCID da tenancy",
+  "userOcid": "OCID do usuário",
+  "fingerprint": "Impressão digital da chave de API",
+  "region": "Região principal da tenancy",
+  "privateKey": "Chave privada de assinatura (PEM)",
+  "daily_cost": "Custo diário da tenancy",
+  "daily_service_cost": "Custo diário por serviço",
+  "daily_resource_cost": "Custo diário por recurso"
+}

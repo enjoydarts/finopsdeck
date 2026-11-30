@@ -1,5 +1,6 @@
 import supabase from '../supabase/messages/index.ts'
 import aws from '../aws/messages/index.ts'
+import oci from '../oci/messages/index.ts'
 import { providerCatalog } from './catalog.ts'
 import cloudflare from '../cloudflare/messages/index.ts'
 import openai from '../openai/messages/index.ts'
@@ -43,7 +44,7 @@ export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','k
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   supabase,
-  aws, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
+  aws, oci, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
   mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway,
   railway, algolia, mailjet, grafana, betterstack, mistral, qdrant

@@ -27,6 +27,25 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['copy', 'STS SessionToken', 'sessionToken']
     ]
   }],
+  ['oci', {
+    url: 'https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm',
+    steps: [
+      ['open', 'OCI Console → Identity & Security → Domains → select your domain → Groups'],
+      ['choose', 'Select or create a group for billing access → Add the OCI user who owns the API key'],
+      ['open', 'OCI Console → Identity & Security → Policies → Create Policy'],
+      ['choose', 'Compartment → Tenancy root'],
+      ['choose', 'Policy Builder → Show manual editor'],
+      ['policy', 'Allow group <group_name> to read usage-report in tenancy'],
+      ['choose', 'Review and Create → Submit'],
+      ['open', 'Profile → My profile → API Keys → Add API Key'],
+      ['choose', 'Generate API Key Pair → Download Private Key → Add'],
+      ['copy', 'Configuration File Preview → tenancy', 'tenancyOcid'],
+      ['copy', 'Configuration File Preview → user', 'userOcid'],
+      ['copy', 'Configuration File Preview → fingerprint', 'fingerprint'],
+      ['copy', 'OCI Console → Governance & Administration → Tenancy Details → Home Region', 'region'],
+      ['copy', 'Private key PEM file', 'privateKey']
+    ]
+  }],
   ['cloudflare', {
     url: 'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
     steps: [

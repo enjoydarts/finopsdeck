@@ -72,7 +72,8 @@
       {#if provider.fields.length}
         <p>{providerText(locale, provider.id, 'permissions')}</p>
         <ol class="list-decimal space-y-2 pl-5" id="credential-steps">
-          {#each data.steps as [step, code]}
+          {#each data.steps as entry (entry)}
+            {@const [step, code] = entry}
             <li>
               {step}
               {#if code}<pre class="mt-1 overflow-x-auto text-sm"><code>{code}</code></pre>{/if}
@@ -84,7 +85,8 @@
         {/if}
       {/if}
 
-      <form method="POST" action="?/connect" class="stack-form">
+      <form method="POST" action="?/connect" class="stack-form"
+        enctype={provider.fields.some(field => field.format === 'pem') ? 'multipart/form-data' : undefined}>
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
           <input name="label" type="text" maxlength="80" value={name} required />
@@ -95,9 +97,13 @@
             {#each provider.fields as field (field.id)}
               <label class="field">
                 <span>{providerText(locale, provider.id, field.labelKey)}</span>
-                <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
-                  autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
-                  spellcheck="false" maxlength="4096" required={field.required} />
+                {#if field.format === 'pem'}
+                  <input type="file" name={field.id} accept=".pem,.key" required={field.required} />
+                {:else}
+                  <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
+                    autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
+                    spellcheck="false" maxlength="4096" required={field.required} />
+                {/if}
               </label>
             {/each}
           </fieldset>

@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "Daily costs reported by Oracle for the tenancy, its services, and its resources.",
+  "permissions": "Use an OCI user whose IAM group can read usage-report in the tenancy. Choose a commercial OCI region and upload the matching unencrypted RSA private key in PEM format.",
+  "tenancyOcid": "Tenancy OCID",
+  "userOcid": "User OCID",
+  "fingerprint": "API key fingerprint",
+  "region": "Tenancy home region",
+  "privateKey": "Private signing key (PEM)",
+  "daily_cost": "Daily tenancy cost",
+  "daily_service_cost": "Daily service cost",
+  "daily_resource_cost": "Daily resource cost"
+}

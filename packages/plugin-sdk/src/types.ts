@@ -13,11 +13,12 @@ export interface CredentialField {
   readonly id: string
   readonly labelKey: string
   readonly kind: 'secret' | 'text'
+  readonly format?: 'pem'
   readonly required: boolean
 }
 export interface ConnectionDefinition {
   readonly id: string
-  readonly kind: 'aws_sigv4' | 'manual' | 'api_key' | 'api_token' | 'basic'
+  readonly kind: 'aws_sigv4' | 'oci_signing_key' | 'manual' | 'api_key' | 'api_token' | 'basic'
   readonly recommended: boolean
   readonly fields: readonly CredentialField[]
   readonly scopes: readonly string[]

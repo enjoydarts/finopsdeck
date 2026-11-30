@@ -1,5 +1,6 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { encryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { validateCredentials } from '../../../../../packages/plugin-sdk/src/http.ts';
 import { findProvider } from '$lib/providers';
 import { sessionCookie } from './auth';
 import { enqueueConnection } from './collector';
@@ -34,9 +35,15 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
 
   const values: Record<string, string> = {};
   for (const field of provider.fields) {
-    const value = form.get(field.id);
-    if (typeof value === 'string' && value.trim() && value.length <= 4096) values[field.id] = value.trim();
+    const submitted = form.get(field.id);
+    const limit = field.format === 'pem' ? 16_384 : 4096;
+    const value = field.format === 'pem' ? submitted instanceof File && submitted.size <= limit ? await submitted.text() : null : submitted;
+    if (typeof value === 'string' && value.trim() && value.length <= limit) values[field.id] = value.trim();
     else if (field.required) return fail(400, { error: 'error.missingCredential' as const });
+  }
+  if (provider.id === 'oci') {
+    try { validateCredentials(provider,values); }
+    catch { return fail(400, {error:'connections.failedCredential' as const}); }
   }
   if (provider.id === 'cloudinary' && Boolean(values.provisioningAccountId) === Boolean(values.cloudName)) {
     return fail(400, { error: 'providerDashboard.cloudinaryScopeChoice' as const });

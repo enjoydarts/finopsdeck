@@ -140,6 +140,18 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
     ['shared-name','c','3.33'],['shared-name','d','2.22']
   ]);
   assert.deepEqual(separate.totals,[{currency:'USD',amount:'5.55'}]);
+
+  connection.run('oci1','oci','first tenancy key',start);
+  connection.run('oci2','oci','second tenancy key',start);
+  const reportedCost = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,reported_cost,charge_period_start,charge_period_end,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'oci/1','provider_api','provider-api','shared-tenancy','USD',?,?,?,'oci.daily_cost','daily','account','complete',?)`);
+  reportedCost.run('oci1','2026-11-20','19.4',start,end,start);
+  reportedCost.run('oci2','2026-11-20','2.2',start,end,observedAt);
+  reportedCost.run('oci1','2026-11-21','-0.2',end,'2026-11-22T00:00:00.000Z',observedAt);
+  const oci = await loadProviderSpend(db,'oci',['oci1','oci2'],{now});
+  assert.deepEqual(oci.totals,[]);
+  assert.deepEqual(oci.reportedTotals,[{currency:'USD',amount:'2'}]);
 });
 
 test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {

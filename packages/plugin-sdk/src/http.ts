@@ -1,3 +1,4 @@
+import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
@@ -11,7 +12,7 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly auth: 'oci-usage' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -34,8 +35,10 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   for (const f of manifest.fields) {
     const v = credentials[f.id]
     if (!f.required && v === undefined) continue
+    if (manifest.id === 'oci' && f.id === 'privateKey') continue
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
+  if (manifest.id === 'oci') validateOciCredentials(credentials)
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
@@ -109,9 +112,48 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
   }
 }
 
+async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'], format?: Endpoint['responseFormat']) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let response: Response | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new ProviderError('timeout'))
+    }, deadline)
+  })
+  try {
+    return await Promise.race([timeout, (async () => {
+      const init = await request()
+      response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+      if (auth === 'oci-usage' && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
+      return {payload:await readJson(response,controller.signal,format),headers:response.headers}
+    })()])
+  } catch (error) {
+    if (controller.signal.aborted) throw new ProviderError('timeout')
+    if (error instanceof ProviderError) throw error
+    throw new ProviderError('upstream_error')
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+    if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {})
+  }
+}
+
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
   validateCredentials(manifest, credentials)
+  if (endpoint.auth === 'oci-usage' || manifest.id === 'oci') {
+    if (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage' || endpoint.path !== ociUsagePath || endpoint.origin ||
+        endpoint.json || endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation) {
+      throw new ProviderError('invalid_manifest')
+    }
+    if (!asOf) throw new ProviderError('invalid_timestamp')
+    return createOciUsageReader(credentials,manifest.allowedOrigins,asOf,manifest.jobs[0]!.maxRequests,
+      (url,init) => fetchProviderJson(url,() => init,fetcher,deadline,endpoint.auth))
+  }
   const origin = endpoint.origin ?? manifest.allowedOrigins[0]
   if (!origin || !manifest.allowedOrigins.includes(origin) || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) {
     throw new ProviderError('invalid_manifest')
@@ -259,33 +301,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'basic') headers.authorization = 'Basic ' + btoa(credentials.email + ':' + credentials.apiKey)
       else if (endpoint.auth !== 'aws-freetier') headers.authorization = 'Bearer ' + credentials.apiKey
       if (body !== undefined) headers['content-type'] = 'application/json'
-      const controller = new AbortController()
-      let timer: ReturnType<typeof setTimeout> | undefined
-      let response: Response | undefined
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort()
-          reject(new ProviderError('timeout'))
-        }, deadline)
-      })
-      try {
-        return await Promise.race([timeout, (async () => {
-          const init = endpoint.auth === 'aws-freetier'
-            ? await awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
-            : {method:body === undefined ? 'GET' : 'POST', body, headers}
-          response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-          if (endpoint.auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
-          return await readJson(response,controller.signal,endpoint.responseFormat)
-        })()])
-      } catch (error) {
-        if (controller.signal.aborted) throw new ProviderError('timeout')
-        if (error instanceof ProviderError) throw error
-        throw new ProviderError('upstream_error')
-      } finally {
-        clearTimeout(timer)
-        controller.abort()
-        if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {})
-      }
+      const result = await fetchProviderJson(requestUrl,() => endpoint.auth === 'aws-freetier'
+        ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
+        : {method:body === undefined ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
+      return result.payload
     }
   }
 }

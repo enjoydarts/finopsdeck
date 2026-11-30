@@ -8,6 +8,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 
 | Local asset | Source | Attribution or guidance |
 | --- | --- | --- |
+| `oci.svg` | FinOpsDeck | Text badge using the provider abbreviation. Oracle publishes separate usage terms for its official logos. [Oracle logo guidelines](https://www.oracle.com/legal/logos/) |
 | `algolia.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/algolia.svg) | CC0 collection |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
 | `aws.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/aws.svg) | CC0 collection |

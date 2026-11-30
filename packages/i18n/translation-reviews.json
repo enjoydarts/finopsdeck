@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "70cfc33082a6f21a8379a86eadf6c4aa5c25cc835a14e25f22976e686b4e78c0",
+    "revision": "c22d1840879247cdf7418d1d54a250d42df612603e30544c718137463ba2b19c",
     "locales": [
       "de",
       "es",
@@ -505,6 +505,20 @@
   },
   "provider/supabase": {
     "revision": "da3b6becad4bc14540a071a763e03256f73a1a265fe0d057a69939f959b7714c",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/oci": {
+    "revision": "a6fc1c802e2c8bb1fd5bc2b2b638174ce5476f2903e39efa19297f520cbca700",
     "locales": [
       "de",
       "es",

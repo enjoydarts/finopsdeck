@@ -6,6 +6,7 @@ export const messageParamNames = {
   "connectionGuide.open": ["value"],
   "connectionGuide.optionalCopy": ["field","value"],
   "connectionGuide.run": ["value"],
+  "connectionGuide.upload": ["field","value"],
   "connections.authorizeProvider": ["provider"],
   "connections.reauthorizeProvider": ["provider"],
   "connections.resourceCount": ["count"],

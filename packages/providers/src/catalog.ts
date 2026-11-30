@@ -1,5 +1,6 @@
 import type { Capability, CredentialField, Manifest, MetricKind, Unit, ConnectionDefinition } from '../../plugin-sdk/src/types.ts'
 import { validateManifests } from '../../plugin-sdk/src/validation.ts'
+import { ociUsageOrigins } from '../../plugin-sdk/src/oci-usage.ts'
 import { platformMetrics } from './platform-metrics.ts'
 import { priorityMetrics } from './priority-metrics.ts'
 import { serviceMetrics } from './service-metrics.ts'
@@ -17,7 +18,7 @@ interface Definition {
   category: string
   docsUrl: string
   capabilities: Capability[]
-  origin?: string
+  origin?: string | readonly string[]
   auth: ConnectionDefinition['kind']
   risk: ConnectionDefinition['risk']
   scopes?: string[]
@@ -50,7 +51,8 @@ function manifest(def: Definition): Manifest {
     fal: ['auth:keys:read','account:users:read'], brevo: ['Account: Read'], sendgrid: ['stats.global.read'],
     mailersend: ['analytics_read']
   }
-  const allowedOrigins = def.origin ? [...new Set([def.origin,...reports.flatMap(report => report.origin ? [report.origin] : [])])] : []
+  const origins = typeof def.origin === 'string' ? [def.origin] : def.origin ?? []
+  const allowedOrigins = [...new Set([...origins,...reports.flatMap(report => report.origin ? [report.origin] : [])])]
   return {
     id:def.id, name:def.name, version:'1.0.0', sdkVersion:'1', category:def.category, docsUrl:def.docsUrl,
     verification:'fixture_tested', synthetic, capabilities, allowedOrigins, fields,
@@ -74,6 +76,14 @@ export const providerCatalog: readonly Manifest[] = [
       {id:'secretAccessKey',kind:'secret',labelKey:'secretAccessKey',required:true},
       {id:'sessionToken',kind:'secret',labelKey:'sessionToken',required:false}],
     metrics:[['free_plan_credits','money','balance']]
+  }),
+  manifest({
+    id:'oci', name:'Oracle Cloud Infrastructure', category:'cloud',
+    docsUrl:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
+    origin:ociUsageOrigins, capabilities:['cost'], auth:'oci_signing_key', risk:'broad', scopes:['USAGE_REPORT_READ'], maxRequests:8,
+    fields:[...['tenancyOcid','userOcid','fingerprint','region'].map(id => ({id,labelKey:id,kind:'text' as const,required:true})),
+      {id:'privateKey',labelKey:'privateKey',kind:'secret',required:true,format:'pem'}],
+    metrics:[['daily_cost','money','cost'],['daily_service_cost','money','cost'],['daily_resource_cost','money','cost']]
   }),
   manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',

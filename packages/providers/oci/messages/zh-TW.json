@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "取得 Oracle 回報的租用戶、服務和資源每日費用。",
+  "permissions": "使用所屬 IAM 群組有權在租用戶中讀取 usage-report 的 OCI 使用者。選擇商用 OCI 區域，並上傳相符且未加密的 RSA 私密金鑰（PEM 格式）。",
+  "tenancyOcid": "租用戶 OCID",
+  "userOcid": "使用者 OCID",
+  "fingerprint": "API 金鑰指紋",
+  "region": "租用戶主區域",
+  "privateKey": "簽署私密金鑰（PEM）",
+  "daily_cost": "租用戶每日費用",
+  "daily_service_cost": "服務每日費用",
+  "daily_resource_cost": "資源每日費用"
+}

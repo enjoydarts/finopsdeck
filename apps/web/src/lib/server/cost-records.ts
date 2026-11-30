@@ -62,10 +62,11 @@ export interface BillingCycleSpend {
   partial: boolean;
 }
 
-export function sumCurrency(rows: readonly MonthlyRow[]): Totals {
+export function sumCurrency(rows: readonly MonthlyRow[], axis: 'billedCost' | 'reportedCost' = 'billedCost'): Totals {
   const sums = new Map<string,string>();
-  for (const { billedCost,billingCurrency } of rows) {
-    if (billedCost !== null) sums.set(billingCurrency,addDecimal(sums.get(billingCurrency) ?? '0',billedCost));
+  for (const row of rows) {
+    const amount = row[axis];
+    if (amount !== null) sums.set(row.billingCurrency,addDecimal(sums.get(row.billingCurrency) ?? '0',amount));
   }
   return [...sums].sort(([a],[b]) => a.localeCompare(b)).map(([currency,amount]) => ({currency,amount}));
 }
@@ -163,12 +164,13 @@ export async function loadBillingCycleCosts(db: D1Database, asOf: string,
 }
 
 export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string,
-  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
+  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string; axis?:'reported'}) {
   const filters = scope ? "AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))" : '';
   const byResource = scope?.resourceId !== undefined;
+  const amount = scope?.axis === 'reported' ? 'm.reported_cost' : 'm.billed_cost';
   return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id
-    WHERE m.billed_cost IS NOT NULL AND m.observed_at <= ? AND
+    WHERE ${amount} IS NOT NULL AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)

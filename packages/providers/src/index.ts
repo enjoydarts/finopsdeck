@@ -43,7 +43,8 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
     const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
     const payload = object(await ctx.http.get())
-    return observations(read, adapter!.decode(payload, read))
+    const metrics = adapter!.decode(payload, read)
+    return id === 'oci' && metrics.length === 0 ? [] : observations(read,metrics)
   }
   return {
     manifest,
@@ -92,12 +93,19 @@ export async function collectProviderPage(id: string, credentials: Record<string
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = adapters.get(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
-  if (adapter && supplemental.length && cursor === undefined) {
+  if (adapter && (supplemental.length || id === 'oci') && cursor === undefined) {
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
-    return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId
+    // Oracle's cost data can take up to 48 hours to appear.
+    const reportTime = id === 'oci' ? new Date(Date.parse(now) - 2 * 86_400_000).toISOString() : now
+    const page = await collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
+      adapter,asOf:reportTime,resourceId
     })),fetcher)
+    if (id !== 'oci') return page
+    const resources = new Map(page.observations.filter(point => point.coverage === 'resource').map(point => [point.resourceId,{
+      id:point.resourceId,name:decodeURIComponent(point.resourceId.slice(point.resourceId.indexOf('/') + 1))
+    }]))
+    return {...page,observations:page.observations.map(point => ({...point,observedAt:now})),resources:[...resources.values()]}
   }
   const http = adapter
     ? createProviderHttp(manifest,adapter,credentials,fetcher,undefined,now)

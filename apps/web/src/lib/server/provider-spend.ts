@@ -21,6 +21,7 @@ export interface ProviderSpend {
   periodEnd:string;
   latest:string | null;
   totals:Amount[];
+  reportedTotals:Amount[];
   billingCycles:BillingCycleSpend[];
   resources:{resourceId:string;connectionId:string;latest:string;totals:Amount[]}[];
   reported:ReportedReading[];
@@ -31,20 +32,24 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   options: {resourceId?:string; now?:Date} = {}): Promise<ProviderSpend> {
   const asOf = (options.now ?? new Date()).toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
-  const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],billingCycles:[],resources:[],reported:[],partial:false};
+  const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],reportedTotals:[],billingCycles:[],resources:[],reported:[],partial:false};
   if (!connectionIds.length) return spend;
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
+  const reportedMonth = providerId === 'oci' && resourceId === undefined;
   const [points,billingCycles] = await Promise.all([
-    monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId}),
+    monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId,axis:reportedMonth ? 'reported' : undefined}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
   ]);
   spend.billingCycles = billingCycles;
   if (points.results.length > 5000) return {...spend,partial:true};
   const {selected,billable,ambiguous} = selectMonthlyCostRows(points.results,ids.map(id => ({id,providerId})));
   spend.partial = ambiguous || selected.some(row => row.completeness === 'partial' || row.grain === 'daily');
-  if (selected.length) {
+  if (reportedMonth && selected.length) {
+    spend.reportedTotals = sumCurrency(billable,'reportedCost');
+    spend.latest = billable.reduce<string | null>((latest,row) => !latest || row.observedAt > latest ? row.observedAt : latest,null);
+  } else if (selected.length) {
     spend.totals = sumCurrency(billable);
     const ordered = selected.toSorted((a,b) => b.observedAt.localeCompare(a.observedAt) || a.connectionId.localeCompare(b.connectionId));
     spend.latest = ordered[0]!.observedAt;
@@ -60,6 +65,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   if (billingCycles.length) return spend;
 
   const byResource = resourceId !== undefined;
+  const reportedLimit = reportedMonth ? 5000 : 50;
   const reported = await db.prepare(`WITH ranked AS (
     SELECT m.connection_id AS connectionId,CASE WHEN m.coverage = 'account' THEN 'account' ELSE m.resource_id END AS resourceId,
     m.coverage,m.reported_date AS reportedDate,
@@ -73,10 +79,10 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
       AND length(m.currency) = 3 AND trim(m.value) <> '' AND m.observed_at <= ?
       ${byResource ? "AND m.coverage = 'resource' AND m.resource_id = ?" : ''}
   ) SELECT connectionId,resourceId,coverage,reportedDate,metricId,currency,amount,periodStart,periodEnd,observedAt
-    FROM ranked WHERE revision = 1 ORDER BY observedAt DESC,connectionId,resourceId,metricId,currency LIMIT 51`)
-    .bind(providerId,JSON.stringify(ids),asOf,...(byResource ? [resourceId] : [])).all<ReportedReading>();
-  spend.reported = reported.results.slice(0,50);
-  spend.latest = spend.reported[0]?.observedAt ?? null;
-  spend.partial ||= reported.results.length > 50;
+    FROM ranked WHERE revision = 1 ORDER BY observedAt DESC,connectionId,resourceId,metricId,currency LIMIT ?`)
+    .bind(providerId,JSON.stringify(ids),asOf,...(byResource ? [resourceId] : []),reportedLimit + 1).all<ReportedReading>();
+  spend.reported = reported.results.slice(0,reportedLimit);
+  spend.latest ??= spend.reported[0]?.observedAt ?? null;
+  spend.partial ||= reported.results.length > reportedLimit;
   return spend;
 }

@@ -1,0 +1,13 @@
+{
+  "name": "Oracle Cloud Infrastructure",
+  "description": "Coûts quotidiens indiqués par Oracle pour la location, ses services et ses ressources.",
+  "permissions": "Utilisez un compte OCI dont le groupe IAM est autorisé à lire usage-report dans la location. Choisissez une région OCI commerciale et importez la clé privée RSA correspondante, non chiffrée, au format PEM.",
+  "tenancyOcid": "OCID de la location",
+  "userOcid": "OCID de l’utilisateur",
+  "fingerprint": "Empreinte de la clé API",
+  "region": "Région d’origine de la location",
+  "privateKey": "Clé privée de signature (PEM)",
+  "daily_cost": "Coût quotidien de la location",
+  "daily_service_cost": "Coût quotidien par service",
+  "daily_resource_cost": "Coût quotidien par ressource"
+}

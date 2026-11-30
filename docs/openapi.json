@@ -1213,6 +1213,9 @@
               "text"
             ]
           },
+          "format": {
+            "const": "pem"
+          },
           "required": {
             "type": "boolean"
           }
@@ -1238,6 +1241,7 @@
             "type": "string",
             "enum": [
               "aws_sigv4",
+              "oci_signing_key",
               "manual",
               "api_key",
               "api_token",
