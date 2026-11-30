@@ -211,7 +211,7 @@
   "fx.base": "Devise d’origine",
   "fx.converted": "Équivalent affiché {value}",
   "fx.date": "Date du taux",
-  "fx.description": "Enregistrez des taux de référence datés pour la devise d’affichage. Les données et les exports conservent leur devise d’origine.",
+  "fx.description": "Les pages récupèrent automatiquement les taux de référence de la BCE au besoin. Vous pouvez saisir un taux pour une autre date ou paire de devises.",
   "fx.empty": "Aucun taux de change enregistré.",
   "fx.missing": "Aucun taux disponible vers {currency}",
   "fx.prior": "Taux antérieur",

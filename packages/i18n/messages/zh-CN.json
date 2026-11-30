@@ -211,7 +211,7 @@
   "fx.base": "原币种",
   "fx.converted": "换算金额 {value}",
   "fx.date": "汇率日期",
-  "fx.description": "保存用于显示币种的带日期参考汇率。原始数据和导出保留原币种。",
+  "fx.description": "页面需要换算时会自动从欧洲央行获取参考汇率。你可以手动补充其他日期或货币对的汇率。",
   "fx.empty": "尚未保存汇率。",
   "fx.missing": "没有可用于换算为 {currency} 的汇率",
   "fx.prior": "较早的汇率",

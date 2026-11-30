@@ -40,6 +40,21 @@ export function multiplyDecimal(left: string, right: string): string {
   return format(a.coefficient * b.coefficient, a.scale + b.scale);
 }
 
+export function divideDecimal(dividend: string, divisor: string, scale = 18): string {
+  const a = parse(dividend);
+  const b = parse(divisor);
+  if (b.coefficient === 0n || !Number.isInteger(scale) || scale < 0 || scale > 36) throw new RangeError('invalid_ratio');
+  const scaledNumerator = a.coefficient * power(b.scale + scale);
+  const scaledDenominator = b.coefficient * power(a.scale);
+  const negative = (scaledNumerator < 0n) !== (scaledDenominator < 0n);
+  const numerator = scaledNumerator < 0n ? -scaledNumerator : scaledNumerator;
+  const denominator = scaledDenominator < 0n ? -scaledDenominator : scaledDenominator;
+  let result = numerator / denominator;
+  const twiceRemainder = 2n * (numerator % denominator);
+  if (twiceRemainder > denominator || (twiceRemainder === denominator && result % 2n !== 0n)) result++;
+  return format(negative ? -result : result, scale);
+}
+
 export function shareBps(amount: string, weight: number): string {
   const a = parse(amount);
   return format(a.coefficient * BigInt(weight), a.scale + 4);

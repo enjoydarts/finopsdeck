@@ -211,7 +211,7 @@
   "fx.base": "Moneda de origen",
   "fx.converted": "Equivalente mostrado {value}",
   "fx.date": "Fecha del tipo de cambio",
-  "fx.description": "Guarda tipos de referencia fechados para la moneda de visualización. Los datos y las exportaciones conservan la moneda original.",
+  "fx.description": "Las vistas obtienen automáticamente los tipos de referencia del BCE cuando los necesitan. Puedes añadir un tipo de cambio para otra fecha o par de divisas.",
   "fx.empty": "Aún no hay tipos de cambio guardados.",
   "fx.missing": "No hay tipo de cambio a {currency}",
   "fx.prior": "Tipo de cambio anterior",

@@ -211,7 +211,7 @@
   "fx.base": "原幣別",
   "fx.converted": "換算金額 {value}",
   "fx.date": "匯率日期",
-  "fx.description": "儲存供顯示幣別使用的日期參考匯率。原始資料與匯出保留原幣別。",
+  "fx.description": "畫面需要換算時會自動從歐洲央行取得參考匯率。你可以手動補充其他日期或貨幣對的匯率。",
   "fx.empty": "尚未儲存匯率。",
   "fx.missing": "沒有可用的 {currency} 換算匯率",
   "fx.prior": "較早的匯率",

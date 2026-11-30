@@ -1,8 +1,11 @@
 import { addDecimal, convertMoney, type Conversion, type FxRate } from '../../../../../packages/pricing/src/index.ts';
+import { divideDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { refreshEcbRates, type FxRefreshOptions } from './ecb-rates.ts';
 
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const ratePattern = /^\d{1,12}(?:\.\d{1,18})?$/;
+const ecbSource = 'European Central Bank (ECB)';
 
 export type DisplayConversion = Conversion & { target: string };
 
@@ -34,7 +37,7 @@ export function rateDateFor(point: Pick<DatedMoneyPoint, 'observedAt' | 'periodE
 }
 
 export async function addDisplayConversions<T extends DatedMoneyPoint>(
-  db: D1Database, points: T[], target: string
+  db: D1Database, points: T[], target: string, refresh?: FxRefreshOptions
 ): Promise<Array<T & { displayConversion?: DisplayConversion }>> {
   const targets = new Map<string, { base: string; date: string }>();
   for (const point of points) {
@@ -44,21 +47,48 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
   }
   if (!targets.size) return points;
 
+  await refreshEcbRates(db, refresh);
   const rates = await db.prepare(`
     WITH targets AS (
       SELECT json_extract(value, '$.base') AS base, json_extract(value, '$.date') AS date FROM json_each(?)
+    ), dated AS (
+      SELECT targets.*, (
+        SELECT rate_date FROM fx_rates
+        WHERE base_currency = targets.base AND quote_currency = ?2 AND rate_date <= targets.date
+        ORDER BY rate_date DESC LIMIT 1
+      ) AS manualDate, (
+        SELECT rate_date FROM fx_ecb_days
+        WHERE rate_date <= targets.date AND json_extract(rates, '$.' || targets.base) IS NOT NULL
+          AND json_extract(rates, '$.' || ?2) IS NOT NULL
+        ORDER BY rate_date DESC LIMIT 1
+      ) AS ecbDate
+      FROM targets
     )
-    SELECT q.base_currency AS base, q.quote_currency AS quote, q.rate_date AS date, q.rate, q.source,
-      targets.date AS observationDate
-    FROM targets JOIN fx_rates q ON q.base_currency = targets.base AND q.quote_currency = ?
-      AND q.rate_date = (
-        SELECT MAX(rate_date) FROM fx_rates
-        WHERE base_currency = targets.base AND quote_currency = ? AND rate_date <= targets.date
-      )
-  `).bind(JSON.stringify([...targets.values()]), target, target).all<FxRate & { observationDate: string }>();
-  const lookup = new Map(rates.results.map((rate) => [rate.base + ':' + rate.observationDate, {
-    base: rate.base, quote: rate.quote, date: rate.date, source: rate.source, rate: rate.rate
-  }]));
+    SELECT d.base, d.date AS observationDate, d.manualDate, d.ecbDate, q.rate AS manualRate, q.source AS manualSource,
+      json_extract(e.rates, '$.' || d.base) AS ecbBase, json_extract(e.rates, '$.' || ?2) AS ecbQuote
+    FROM dated d
+    LEFT JOIN fx_rates q ON q.base_currency = d.base AND q.quote_currency = ?2 AND q.rate_date = d.manualDate
+    LEFT JOIN fx_ecb_days e ON e.rate_date = d.ecbDate
+  `).bind(JSON.stringify([...targets.values()]), target).all<{
+    base: string;
+    observationDate: string;
+    manualDate: string | null;
+    manualRate: string | null;
+    manualSource: string | null;
+    ecbDate: string | null;
+    ecbBase: string | null;
+    ecbQuote: string | null;
+  }>();
+  const lookup = new Map<string, FxRate>();
+  for (const row of rates.results) {
+    const key = row.base + ':' + row.observationDate;
+    if (row.manualDate && row.manualRate && row.manualSource && (!row.ecbDate || row.manualDate >= row.ecbDate)) {
+      lookup.set(key, { base: row.base, quote: target, date: row.manualDate, source: row.manualSource, rate: row.manualRate });
+    } else if (row.ecbDate && row.ecbQuote && row.ecbBase) {
+      const rate = divideDecimal(row.ecbQuote, row.ecbBase);
+      if (rate !== '0') lookup.set(key, { base: row.base, quote: target, date: row.ecbDate, source: ecbSource, rate });
+    }
+  }
   return points.map((point) => {
     if (!point.currency || point.currency === target) return point;
     const date = rateDateFor(point);

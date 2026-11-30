@@ -45,6 +45,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const state = join(directory, 'state');
     execFileSync(wrangler, ['d1', 'migrations', 'apply', 'DB', '--local', '--config', configPath, '--persist-to', state],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    const fxDate = new Date().toISOString().slice(0, 10);
+    const fxFixture = join(directory, 'fx.sql');
+    await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
+      VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
+      INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});`);
+    execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
+      { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
     worker = spawn(wrangler, ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--config', configPath, '--persist-to', state],
       { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -186,11 +193,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
     assert.match(await (await request('/costs')).text(), /id="forecast-title"/);
 
+    assert.match(await (await request('/')).text(), /European Central Bank \(ECB\)/);
     const fx = await request('/settings/fx?/save', { data: {
-      base: 'USD', quote: 'JPY', date: '2001-01-01', rate: '150', source: 'FX fixture rate'
+      base: 'USD', quote: 'JPY', date: fxDate, rate: '150', source: 'Manual fixture rate'
     } });
     assert.equal(fx.status, 200);
-    assert.match(await (await request('/')).text(), /FX fixture rate/);
+    assert.match(await (await request('/')).text(), /Manual fixture rate/);
     assert.equal((await (await request('/api/v1/balances')).json()).data[0].value, '42.5');
     const exportResponse = await request('/api/v1/exports?format=csv');
     assert.match(await exportResponse.text(), /"fixture"/);

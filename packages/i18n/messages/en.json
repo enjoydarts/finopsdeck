@@ -211,7 +211,7 @@
   "fx.base": "Source currency",
   "fx.converted": "Display equivalent {value}",
   "fx.date": "Rate date",
-  "fx.description": "Save dated reference rates for the display currency. Source values and exports keep their original currency.",
+  "fx.description": "Reference rates are fetched automatically from the ECB when a view needs them. Add a manual rate for another date or currency pair.",
   "fx.empty": "No exchange rates saved.",
   "fx.missing": "No rate to {currency} available",
   "fx.prior": "Earlier rate",

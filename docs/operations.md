@@ -31,9 +31,11 @@ In **Projects**, choose an inclusive UTC date range of up to 366 days. An ended 
 
 ## Display currency
 
-Open **Settings → Exchange rates** to add a rate for a source currency, target currency, and UTC date. Enter target units per source unit and record the reference source. The overview, usage, and cost tables show the display equivalent alongside the original observation. The graph and exports use the original currency.
+The overview, usage, and cost tables automatically retrieve ECB reference rates when they need to convert an observation. The worker caches a 90-day feed and rechecks it on display after 15 minutes. The ECB publishes rates on working days. The table includes the rate date and source alongside the display equivalent. Graphs and exports use source currencies. [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
 
-For an ended reporting period, lookups use its last included UTC day. During an active period, lookups use the UTC observation date. The application uses the newest matching rate on or before that date and labels prior rates. Missing pairs stay in their original currency.
+For an ended reporting period, the rate date follows its last included UTC day. During an active period, it follows the UTC observation date. The app chooses the latest matching date at or before that day and labels earlier rates. ECB cross rates use both currencies' EUR rates on the same date. If an ECB lookup fails, the app can use the last cached rate or show the original currency.
+
+**Settings → Exchange rates** supports optional manual entries for unsupported currency pairs and dates. The app uses a manual entry if both sources cover the same date. Enter target units per source unit and record the reference source.
 
 ## Monthly usage forecast
 

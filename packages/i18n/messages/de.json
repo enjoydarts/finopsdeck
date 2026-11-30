@@ -211,7 +211,7 @@
   "fx.base": "Ausgangswährung",
   "fx.converted": "Anzeigewert {value}",
   "fx.date": "Kursdatum",
-  "fx.description": "Speichere datierte Referenzkurse für die Anzeigewährung. Daten und Exporte behalten ihre Originalwährung.",
+  "fx.description": "Die Ansichten rufen bei Bedarf automatisch die Referenzkurse der EZB ab. Für andere Daten oder Währungspaare können Sie einen Kurs manuell erfassen.",
   "fx.empty": "Keine Wechselkurse gespeichert.",
   "fx.missing": "Kein Kurs für {currency} verfügbar",
   "fx.prior": "Früherer Kurs",

@@ -211,7 +211,7 @@
   "fx.base": "Valuta di origine",
   "fx.converted": "Equivalente visualizzato {value}",
   "fx.date": "Data del tasso",
-  "fx.description": "Salva tassi di riferimento datati per la valuta di visualizzazione. I dati e le esportazioni mantengono la valuta originale.",
+  "fx.description": "Le pagine recuperano automaticamente dalla BCE i tassi di riferimento quando servono. Puoi aggiungere un tasso manuale per un’altra data o coppia di valute.",
   "fx.empty": "Nessun tasso di cambio salvato.",
   "fx.missing": "Tasso per {currency} non disponibile",
   "fx.prior": "Tasso precedente",

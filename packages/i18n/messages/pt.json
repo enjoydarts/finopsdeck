@@ -211,7 +211,7 @@
   "fx.base": "Moeda de origem",
   "fx.converted": "Equivalente apresentado {value}",
   "fx.date": "Data da taxa",
-  "fx.description": "Guarde taxas de referência com data para a moeda de apresentação. Os dados e as exportações mantêm a moeda original.",
+  "fx.description": "As páginas obtêm automaticamente do BCE as taxas de referência quando necessário. Pode introduzir uma taxa para outra data ou par de moedas.",
   "fx.empty": "Nenhuma taxa de câmbio guardada.",
   "fx.missing": "Sem taxa para {currency}",
   "fx.prior": "Taxa anterior",

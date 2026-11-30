@@ -1,4 +1,4 @@
-export async function readBoundedBody(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function readBoundedBody(request: Pick<Request, 'body' | 'headers'>, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (Number(request.headers.get('content-length')) > limit) return null;
   if (!request.body) return new Uint8Array();
   const bytes = new Uint8Array(limit);
