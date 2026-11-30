@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "观测日期",
   "dashboard.chartScope": "以原币种显示的近期实际观测数据。",
   "dashboard.chartShowing": "近期观测数：{count}",
-  "dashboard.collectedBilling": "本自然月已采集的账单费用",
+  "dashboard.collectedCosts": "本自然月已采集的费用",
   "dashboard.collectionDue": "等待采集",
   "dashboard.connect": "添加连接",
   "dashboard.connectionCount": "有效连接",

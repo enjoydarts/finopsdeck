@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "Data di osservazione",
   "dashboard.chartScope": "Osservazioni effettive recenti nelle valute originali.",
   "dashboard.chartShowing": "Osservazioni recenti: {count}",
-  "dashboard.collectedBilling": "Costi fatturati raccolti nel mese solare corrente",
+  "dashboard.collectedCosts": "Costi raccolti nel mese solare corrente",
   "dashboard.collectionDue": "In attesa di raccolta",
   "dashboard.connect": "Aggiungi connessione",
   "dashboard.connectionCount": "Connessioni attive",

@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "觀測日期",
   "dashboard.chartScope": "以原始幣別顯示的近期實際觀測資料。",
   "dashboard.chartShowing": "近期觀測數：{count}",
-  "dashboard.collectedBilling": "本曆月已擷取的帳單費用",
+  "dashboard.collectedCosts": "本曆月已擷取的費用",
   "dashboard.collectionDue": "等待收集",
   "dashboard.connect": "新增連線",
   "dashboard.connectionCount": "有效連線",

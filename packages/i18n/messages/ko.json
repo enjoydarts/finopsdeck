@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "관측 날짜",
   "dashboard.chartScope": "원래 통화로 표시한 최근 실제 관측값입니다.",
   "dashboard.chartShowing": "최근 관측값: {count}",
-  "dashboard.collectedBilling": "이번 달(달력 기준) 수집된 청구 금액",
+  "dashboard.collectedCosts": "이번 달(달력 기준) 수집된 비용",
   "dashboard.collectionDue": "수집 대기 중",
   "dashboard.connect": "연결 추가",
   "dashboard.connectionCount": "활성 연결",

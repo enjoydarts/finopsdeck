@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "Date d’observation",
   "dashboard.chartScope": "Observations réelles récentes dans les devises d’origine.",
   "dashboard.chartShowing": "Observations récentes : {count}",
-  "dashboard.collectedBilling": "Coûts facturés collectés pour le mois civil en cours",
+  "dashboard.collectedCosts": "Coûts collectés pour le mois civil en cours",
   "dashboard.collectionDue": "Collecte en attente",
   "dashboard.connect": "Ajouter une connexion",
   "dashboard.connectionCount": "Connexions actives",

@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "Fecha de observación",
   "dashboard.chartScope": "Observaciones reales recientes en las monedas originales.",
   "dashboard.chartShowing": "Observaciones recientes: {count}",
-  "dashboard.collectedBilling": "Coste facturado recopilado este mes natural",
+  "dashboard.collectedCosts": "Costes recopilados este mes natural",
   "dashboard.collectionDue": "Pendiente de recopilación",
   "dashboard.connect": "Añadir conexión",
   "dashboard.connectionCount": "Conexiones activas",

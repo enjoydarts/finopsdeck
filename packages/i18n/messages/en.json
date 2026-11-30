@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "Observation date",
   "dashboard.chartScope": "Recent actual observations in original currencies.",
   "dashboard.chartShowing": "Recent observations: {count}",
-  "dashboard.collectedBilling": "Collected billed cost this calendar month",
+  "dashboard.collectedCosts": "Collected costs this calendar month",
   "dashboard.collectionDue": "Awaiting collection",
   "dashboard.connect": "Add a connection",
   "dashboard.connectionCount": "Active connections",

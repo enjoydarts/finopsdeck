@@ -26,8 +26,10 @@
   let providerHealth = $derived([...Map.groupBy(data.connections, connection => connection.providerId)]);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
   let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
-  let billedMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
-    .format(new Date(data.billed.periodStart)));
+  let calendarMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
+    .format(new Date(data.monthlyCosts.periodStart)));
+  let reportedByProvider = $derived(Object.entries(data.monthlyCosts.reported.byProvider)
+    .sort(([a], [b]) => providerName(locale,a).localeCompare(providerName(locale,b),locale)));
 
   let headlines = $derived([
     { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'),
@@ -50,22 +52,45 @@
 </header>
 
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
-  <article class="panel headline">
-    <h2>{t(locale, 'dashboard.collectedBilling')}</h2>
-    <p class="headline-period">{billedMonth} · {billingTimeZone}</p>
-    {#each data.billed.totals as total (total.currency)}
+  <article class="panel headline" data-calendar-month-costs>
+    <h2>{t(locale, 'dashboard.collectedCosts')}</h2>
+    <p class="headline-period">{calendarMonth} · {billingTimeZone}</p>
+    <h3 class="cost-axis-title">{t(locale, 'providerDashboard.billed')}</h3>
+    {#each data.monthlyCosts.totals as total (total.currency)}
       <p class="headline-value">{formatMoney(locale, total.currency, total.amount)}</p>
     {:else}
       <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
-      <p class="headline-caption">{t(locale,data.billed.connections ? 'dashboard.noBilledCosts' : 'connections.empty')}</p>
+      <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? 'dashboard.noBilledCosts' : 'connections.empty')}</p>
     {/each}
     <p class="headline-caption">{t(locale, 'dashboard.billingCoverage', {
-      covered: formatNumber(locale, data.billed.coveredConnections), all: formatNumber(locale, data.billed.connections)
+      covered: formatNumber(locale, data.monthlyCosts.coveredConnections), all: formatNumber(locale, data.monthlyCosts.connections)
     })}</p>
-    {#if data.billed.latest}
+    {#if data.monthlyCosts.latest}
       <p class="headline-period">
-        {t(locale, 'dashboard.latest')} · <time datetime={data.billed.latest}>{formatDateTime(locale, timeZone, data.billed.latest)}</time>
+        {t(locale, 'dashboard.latest')} · <time datetime={data.monthlyCosts.latest}>{formatDateTime(locale, timeZone, data.monthlyCosts.latest)}</time>
       </p>
+    {/if}
+    {#if reportedByProvider.length || data.monthlyCosts.reported.partial || data.monthlyCosts.reported.truncated}
+      <section class="reported-costs" aria-labelledby="calendar-reported-costs-title">
+        <h3 class="cost-axis-title" id="calendar-reported-costs-title">{t(locale, 'providerDashboard.reported')}</h3>
+        {#if reportedByProvider.length}
+          <ul class="calendar-provider-costs">
+            {#each reportedByProvider as [providerId, totals] (providerId)}
+              <li data-calendar-provider={providerId}>
+                <a href={'/dashboards/' + encodeURIComponent(providerId) + '#provider-spend-summary'}>{providerName(locale,providerId)}</a>
+                {#each totals as total (total.currency)}
+                  <strong>{formatMoney(locale,total.currency,total.amount)}</strong>
+                {/each}
+              </li>
+            {/each}
+          </ul>
+          {#if data.monthlyCosts.reported.partial}
+            <p class="headline-caption">{t(locale,'providerDashboard.partialSpend')}</p>
+          {/if}
+        {:else}
+          <p class="headline-caption">{t(locale,'common.unavailable')}</p>
+        {/if}
+      </section>
     {/if}
   </article>
   {#each headlines as item (item.label)}
@@ -78,7 +103,7 @@
         <p class="headline-value">{t(locale,'dashboard.seriesCount',{count:formatNumber(locale,item.rows.length)})}</p>
       {:else}
         <p class="headline-value">{t(locale,'common.emptyValue')}</p>
-        <p class="headline-caption">{t(locale,data.billed.connections ? item.empty : 'connections.empty')}</p>
+        <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? item.empty : 'connections.empty')}</p>
       {/if}
       {#if row?.periodStart && row.periodEnd}
         <p class="headline-period">
@@ -104,16 +129,16 @@
   </article>
 </section>
 
-{#if data.billed.billingCycles.length}
+{#if data.monthlyCosts.billingCycles.length}
   <section class="panel" aria-labelledby="billing-cycles-title">
     <header class="panel-heading">
       <h2 id="billing-cycles-title">{t(locale,'providerDashboard.billingCycleSpend')}</h2>
-      {#if data.billed.billingCycles.some(cycle => cycle.providerId === 'cloudflare')}
+      {#if data.monthlyCosts.billingCycles.some(cycle => cycle.providerId === 'cloudflare')}
         <p>{t(locale,'providerDashboard.cloudflareBillingScope')}</p>
       {/if}
     </header>
     <ul class="record-list billing-cycles">
-      {#each data.billed.billingCycles as cycle (JSON.stringify([cycle.providerId,cycle.connectionId,cycle.periodStart]))}
+      {#each data.monthlyCosts.billingCycles as cycle (JSON.stringify([cycle.providerId,cycle.connectionId,cycle.periodStart]))}
         <li data-billing-cycle-start={cycle.periodStart}>
           <div class="provider-identity">
             <ProviderLogo providerId={cycle.providerId} size="small" />
@@ -158,7 +183,7 @@
   </div>
   <div>
     <dt>{t(locale, 'dashboard.liveConnections')}</dt>
-    <dd><a href="/dashboards">{formatNumber(locale, data.billed.connections)}</a></dd>
+    <dd><a href="/dashboards">{formatNumber(locale, data.monthlyCosts.connections)}</a></dd>
   </div>
 </dl>
 
@@ -215,8 +240,8 @@
             <ProviderLogo {providerId} size="small" />
             <div>
               <a class="record-name" href={'/dashboards/' + encodeURIComponent(providerId)}>{providerName(locale, providerId)}</a>
-              {#if data.billed.byProvider[providerId]?.length}
-                <span class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {data.billed.byProvider[providerId]
+              {#if data.monthlyCosts.byProvider[providerId]?.length}
+                <span class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {data.monthlyCosts.byProvider[providerId]
                   .map(total => formatMoney(locale,total.currency,total.amount)).join(' · ')}</span>
               {/if}
             </div>
@@ -266,6 +291,11 @@
 
 
 <style>
+  .cost-axis-title { font-size: .86rem; font-weight: 600; }
+  .reported-costs { border-top: 1px solid var(--border); margin-top: .7rem; padding-top: .65rem; }
+  .calendar-provider-costs { list-style: none; padding: 0; margin-block: .45rem; display: grid; gap: .48rem; }
+  .calendar-provider-costs li { display: grid; gap: .15rem; overflow-wrap: anywhere; }
+  .calendar-provider-costs strong { font-variant-numeric: tabular-nums; }
   .billing-cycles > li { flex-wrap: wrap; }
   .cycle-totals { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
   .cycle-totals strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }

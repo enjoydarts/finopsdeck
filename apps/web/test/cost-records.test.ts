@@ -112,7 +112,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query:string) {
-    return {bind(...args:string[]) {
+    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
       return {all:async () => ({results:sql.prepare(query).all(...args)})};
     }};
   }} as unknown as D1Database;
@@ -200,6 +200,17 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   const oci = await loadProviderSpend(db,'oci',['oci1','oci2'],{now});
   assert.deepEqual(oci.totals,[]);
   assert.deepEqual(oci.reportedTotals,[{currency:'USD',amount:'2'}]);
+
+  reportedCost.run('oci2','prior-month','999','2026-10-31T00:00:00.000Z',first,observedAt);
+  reportedCost.run('oci2','open-day','100',observedAt,'2026-11-25T00:00:00.000Z',observedAt);
+  connection.run('synthetic','fixture','Sample',start);
+  reportedCost.run('synthetic','fixture','500',start,end,observedAt);
+  const overview = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(overview.totals,[{currency:'USD',amount:'5.55'}]);
+  assert.equal(overview.byProvider.upstash,undefined);
+  assert.deepEqual(overview.reported.byProvider,{upstash:total.reportedTotals,oci:oci.reportedTotals});
+  assert.equal(overview.reported.partial,true);
+  assert.equal(overview.reported.truncated,false);
 });
 
 test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {
@@ -231,7 +242,7 @@ test('current billing cycle uses one account snapshot and is kept separate from 
 
   const now = new Date(observedAt);
   const provider = await loadProviderSpend(db,'cloudflare',['primary','duplicate'],{now});
-  const overview = await loadMonthlyCosts(db,now);
+  const overview = await loadMonthlyCosts(db,{now});
   for (const spend of [provider,overview]) {
     assert.deepEqual(spend.totals,[{currency:'USD',amount:'1.25'}]);
     assert.equal(spend.billingCycles.length,1);

@@ -9,7 +9,7 @@ import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts'
 
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
-  const [data, forecasts, billed, windows] = await Promise.all([
+  const [data, forecasts, monthlyCosts, windows] = await Promise.all([
     dashboard(DB), loadCurrentForecasts(DB), loadMonthlyCosts(DB), listQuotaWindows(DB,{authenticated:locals.authenticated})
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
@@ -24,7 +24,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     ...data, forecasts: forecasts.rows.filter(row => row.forecast !== null),
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
-    billed, quotaLeaders:Object.fromEntries(quotaLeaders),
+    monthlyCosts, quotaLeaders:Object.fromEntries(quotaLeaders),
     metrics: await addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency)
   };
 };

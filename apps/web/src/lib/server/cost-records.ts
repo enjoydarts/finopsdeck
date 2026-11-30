@@ -51,6 +51,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
 export interface MonthlyRow extends CostRecord {providerId:string}
 interface ConnectedScope {id:string;providerId:string}
 type Totals = {currency:string; amount:string}[];
+type CostAxis = 'billedCost' | 'reportedCost';
 
 export interface BillingCycleSpend {
   providerId: string;
@@ -63,7 +64,7 @@ export interface BillingCycleSpend {
   partial: boolean;
 }
 
-export function sumCurrency(rows: readonly MonthlyRow[], axis: 'billedCost' | 'reportedCost' = 'billedCost'): Totals {
+export function sumCurrency(rows: readonly MonthlyRow[], axis: CostAxis = 'billedCost'): Totals {
   const sums = new Map<string,string>();
   for (const row of rows) {
     const amount = row[axis];
@@ -164,32 +165,47 @@ export async function loadBillingCycleCosts(db: D1Database, asOf: string,
     a.connectionId.localeCompare(b.connectionId));
 }
 
-export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string,
-  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string; axis?:'reported'}) {
+export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string, axis: CostAxis = 'billedCost',
+  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
   const filters = scope ? "AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))" : '';
   const byResource = scope?.resourceId !== undefined;
-  const amount = scope?.axis === 'reported' ? 'm.reported_cost' : 'm.billed_cost';
+  const reported = axis === 'reportedCost';
+  const amount = reported ? 'm.reported_cost' : 'm.billed_cost';
+  // The date expression matches the reported-cost window index and skips past months and billing cycles.
+  const reportedWindow = reported ? `AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
+    WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ?` : '';
   return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id
-    WHERE ${amount} IS NOT NULL AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified') AND m.observed_at <= ? AND
+    WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
+      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified') AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
-      ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)
-    .bind(asOf,periodStart,asOf,periodStart,...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : []),
+      ${reportedWindow} ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)
+    .bind(asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf] : []),
+      ...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : []),
       ...(byResource ? [scope!.resourceId!] : [])).all<MonthlyRow>();
 }
 
-export async function loadMonthlyCosts(db: D1Database, now = new Date()) {
+export async function loadMonthlyCosts(db: D1Database, {now = new Date(), includeReported = true} = {}) {
   const asOf = now.toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
-  const [points, connections, billingCycles] = await Promise.all([
+  const [points, reportedPoints, connections, billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf),
+    includeReported ? monthlyCostQuery(db,periodStart,asOf,'reportedCost') : {results:[]},
     db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>(),
     loadBillingCycleCosts(db,asOf)
   ]);
   const truncated = points.results.length > 5000;
+  const reportedTruncated = reportedPoints.results.length > 5000;
+  const reported = selectMonthlyCostRows(reportedTruncated ? [] : reportedPoints.results,connections.results);
   return {
     ...summarizeCostRows(truncated ? [] : points.results,connections.results),
+    reported:{
+      byProvider:Object.fromEntries([...Map.groupBy(reported.billable,row => row.providerId)]
+        .map(([id,rows]) => [id,sumCurrency(rows,'reportedCost')])),
+      partial:reported.ambiguous || reported.billable.some(row => row.completeness === 'partial' || row.grain === 'daily'),
+      truncated:reportedTruncated
+    },
     truncated,periodStart,periodEnd,billingCycles,connections:connections.results.length
   };
 }

@@ -178,7 +178,7 @@
   "dashboard.chartPeriod": "観測日",
   "dashboard.chartScope": "元の通貨で示した直近の実績データ。",
   "dashboard.chartShowing": "直近の観測数：{count}",
-  "dashboard.collectedBilling": "暦月の取得済み請求額",
+  "dashboard.collectedCosts": "暦月の取得済み費用",
   "dashboard.collectionDue": "収集待ち",
   "dashboard.connect": "接続を追加",
   "dashboard.connectionCount": "有効な接続",

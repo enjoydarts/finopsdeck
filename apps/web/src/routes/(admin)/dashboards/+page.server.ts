@@ -5,7 +5,9 @@ import { loadProviderSpend } from '$lib/server/provider-spend';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({locals}) => {
-  const [connections,monthly] = await Promise.all([providerConnections(locals.env.DB),loadMonthlyCosts(locals.env.DB)]);
+  const [connections,monthly] = await Promise.all([
+    providerConnections(locals.env.DB),loadMonthlyCosts(locals.env.DB,{includeReported:false})
+  ]);
   const grouped = Map.groupBy(connections.filter(connection => findProvider(connection.providerId)),
     connection => connection.providerId);
   const redis = grouped.get('upstash');

@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { formatMoney } from '../../../packages/i18n/src/index.ts';
+import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
@@ -48,6 +50,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const fxDate = new Date().toISOString().slice(0, 10);
     const observedAt = new Date().toISOString();
+    const {periodStart: monthStart, periodEnd: monthEnd} = utcCalendarMonth(observedAt);
     const currentCycle = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     const previousCycle = new Date(Date.now() - 44 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     const fxFixture = join(directory, 'fx.sql');
@@ -58,6 +61,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}, '${fxDate}');
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('paused-fixture', 'cloudflare', 'Paused connection fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
+      INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
+      VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
       SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
@@ -79,7 +84,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         ('d1-fixture','current-r2','cloudflare/1','provider_api','fixture','known-account','USD','${currentCycle}', '8.25',
         'cloudflare.r2_billed_usage_cost','billing_cycle','account','unknown','${observedAt}'),
         ('d1-fixture','current-workers','cloudflare/1','provider_api','fixture','known-account','USD','${currentCycle}', '3.50',
-        'cloudflare.workers_billed_usage_cost','billing_cycle','account','unknown','${observedAt}');`);
+        'cloudflare.workers_billed_usage_cost','billing_cycle','account','unknown','${observedAt}');
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+        billing_period_start,billing_period_end,reported_cost,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('redis-fixture','calendar-redis','upstash/2','provider_api','fixture','USD','${monthStart}','${monthEnd}', '12.34',
+        'redis/example','upstash.monthly_cost','month_to_date','resource','complete','${observedAt}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -170,6 +179,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
     assert.ok(dashboard.includes('data-billing-cycle-start="' + currentCycle + '"'));
+    const calendar = dashboard.match(/<article[^>]+data-calendar-month-costs[^>]*>([\s\S]*?)<\/article>/)?.[1];
+    assert.ok(calendar);
+    const [billed, reported] = calendar.split('id="calendar-reported-costs-title"');
+    const redisAmount = formatMoney('ja','USD','12.34');
+    assert.match(billed, /請求額/);
+    assert.ok(!billed.includes(redisAmount));
+    assert.match(reported, /プロバイダー報告額/);
+    const redis = reported.match(/data-calendar-provider="upstash"[^>]*>([\s\S]*?)<\/li>/)?.[1];
+    assert.equal(redis?.match(/<strong[^>]*>([^<]+)<\/strong>/)?.[1],redisAmount);
     const firstProviderPage = await (await request('/api/v1/providers?limit=100')).json();
     assert.equal(firstProviderPage.data.length, 100);
     assert.equal(firstProviderPage.meta.nextCursor, '100');
@@ -513,7 +531,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
-    const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,98);
+    const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,97);
     await writeFile(capacityFixture,namedConnections.map(({id}) => `
       INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
       VALUES ('capacity-${id}','${id}','Capacity fixture','paused','${observedAt}',${Date.now()+3600000});

@@ -42,7 +42,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   const redisStats = providerId === 'upstash';
   const reportedMonth = redisStats || (dailyReportedCosts.has(providerId) && resourceId === undefined);
   const [points,billingCycles] = await Promise.all([
-    monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId,axis:reportedMonth ? 'reported' : undefined}),
+    monthlyCostQuery(db,periodStart,asOf,reportedMonth ? 'reportedCost' : 'billedCost',{providerId,connectionIds:ids,resourceId}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
   ]);
   spend.billingCycles = billingCycles;
