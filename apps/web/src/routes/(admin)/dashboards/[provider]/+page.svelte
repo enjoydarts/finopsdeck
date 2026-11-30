@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
+  import { formatDateTime, formatMoney, formatNumber, formatQuantity, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import { measurementCompleteness, measurementCoverage, measurementQuality, measurementSource, metricName, metricUnit, providerName } from '$lib/ui/measurements';
+  import ProviderSpendSummary from '$lib/ui/ProviderSpendSummary.svelte';
+  import { measurementCompleteness, measurementQuality, measurementSource, metricName, metricUnit, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let {data}: PageProps = $props();
@@ -12,12 +13,27 @@
   let provider = $derived(providerName(locale,data.providerId));
   let route = $derived('/dashboards/' + encodeURIComponent(data.providerId));
   let selected = $derived(data.selected);
+  let visibleResources = $derived(data.resources.filter(entry => entry.scope === 'resource'));
+  let resourceNames = $derived(Object.fromEntries(visibleResources.flatMap(entry => entry.connectionIds.map(id =>
+    [JSON.stringify([id,entry.resourceId]),entry.resourceName]))));
   const sectionLabels = {
     billing:'providerDashboard.billing',balance:'providers.capabilityBalance',usage:'usage.title',resources:'providerDashboard.resources',
     limits:'providers.capabilityQuota',other:'providerDashboard.otherMetrics',workers:'providerDashboard.workers',d1:'providerDashboard.d1',
     r2:'providerDashboard.r2',kv:'providerDashboard.kv',workersAi:'providerDashboard.workersAi',vectorize:'providerDashboard.vectorize',
     images:'providerDashboard.images',stream:'providerDashboard.stream',redis:'providerDashboard.redis',activity:'providerDashboard.activity'
   } as const;
+  let sections = $derived(new Map(data.sections.map(section => [section.id,sectionLabels[section.label]])));
+
+  function scopeHref(entry?: typeof visibleResources[number]) {
+    const query = new URLSearchParams({from:data.fromDate,to:data.toDate});
+    if (data.section) query.set('section',data.section);
+    if (selected) query.set('connection',selected.id);
+    if (entry) {
+      query.set('resource',entry.resourceId);
+      if (entry.connectionIds.length === 1) query.set('connection',entry.connectionId);
+    }
+    return route + '?' + query;
+  }
 
   function pageHref(page: number) {
     const query = new URLSearchParams({from:data.fromDate,to:data.toDate,page:String(page)});
@@ -55,25 +71,68 @@
       <ConnectionStatus {locale} providerId={data.providerId} status={selected.status} />
       <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id)}>{t(locale,'common.connection')}</a>
     </div>
+  {:else if data.connections.length}
+    <a class="button button-secondary" href="/connections">{t(locale,'nav.connections')}</a>
   {:else}
     <a class="button button-primary" href={'/connections/new/' + encodeURIComponent(data.providerId)}>{t(locale,'providers.openConnection')}</a>
   {/if}
 </header>
 
-{#if !selected}
+{#if !data.connections.length}
   <p class="panel panel-empty">{t(locale,'dashboard.emptyDescription')}</p>
 {:else}
+  <ProviderSpendSummary {locale} {timeZone} providerId={data.providerId} spend={data.spend} {resourceNames} />
+
+  {#if !data.resource && visibleResources.length}
+    <section class="panel" aria-labelledby="resource-spend-title">
+      <header class="panel-heading"><h2 id="resource-spend-title">{t(locale,'providerDashboard.resourceSpend')}</h2></header>
+      <ul class="record-list resource-spend">
+        {#each visibleResources as entry (JSON.stringify([entry.connectionId,entry.resourceId]))}
+          {@const cost = data.spend.resources.find(row => row.resourceId === entry.resourceId && entry.connectionIds.includes(row.connectionId))}
+          {@const reported = data.spend.reported.filter(row => row.coverage === 'resource' && row.resourceId === entry.resourceId && entry.connectionIds.includes(row.connectionId))}
+          <li data-resource-spend={entry.resourceId}>
+            <div>
+              <a class="record-name" href={scopeHref(entry)}>{entry.resourceName}</a>
+              <span class="table-secondary" title={entry.resourceId}>{entry.resourceId}</span>
+              {#if data.connections.length > 1 && entry.connectionIds.length === 1}
+                <span class="table-secondary">{data.connections.find(connection => connection.id === entry.connectionId)?.label} · {entry.connectionId.slice(0,8)}</span>
+              {/if}
+            </div>
+            <div class="resource-amounts">
+              {#if cost?.totals.length}
+                {#each cost.totals as total (total.currency)}
+                  <div><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></div>
+                {/each}
+              {:else if reported.length}
+                <span class="table-secondary">{t(locale,'providerDashboard.reported')}</span>
+                {#each reported as row (JSON.stringify([row.metricId,row.currency]))}
+                  <div>
+                    <strong>{formatMoney(locale,row.currency,row.amount)}</strong> <small>{row.currency}</small>
+                    <span class="table-secondary">{metricName(locale,{providerId:data.providerId,metricId:row.metricId})}</span>
+                  </div>
+                {/each}
+              {:else}
+                <span class="table-secondary">{t(locale,'providerDashboard.noResourceCosts')}</span>
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
   <form class="panel filter-bar" action={route} method="GET" aria-label={t(locale,'common.filters')}>
     {#if data.resource}
       <input type="hidden" name="resource" value={data.resource} />
-      <input type="hidden" name="connection" value={selected.id} />
-      <a href={route + '?' + new URLSearchParams({connection:selected.id,from:data.fromDate,to:data.toDate})}>{t(locale,'providerDashboard.allResources')}</a>
+      {#if selected}<input type="hidden" name="connection" value={selected.id} />{/if}
+      <a href={scopeHref()}>{t(locale,'providerDashboard.allResources')}</a>
     {:else}
       <label class="field">
         <span>{t(locale,'common.connection')}</span>
-        <select name="connection" value={selected.id}>
+        <select name="connection" value={selected?.id ?? ''}>
+          <option value="">{t(locale,'common.all')}</option>
           {#each data.connections as connection (connection.id)}
-            <option value={connection.id}>{connection.label}</option>
+            <option value={connection.id}>{connection.label} · {connection.id.slice(0,8)}</option>
           {/each}
         </select>
       </label>
@@ -104,9 +163,12 @@
     <p class="panel panel-empty">{t(locale,'providerDashboard.noSeries')}</p>
   {/if}
 
-  {#each data.groups as group (group.id)}
-    <section class="metric-section" aria-labelledby={'group-' + group.id}>
-      <h2 id={'group-' + group.id}>{t(locale,sectionLabels[group.label])}</h2>
+  {#each data.groups as group, index (JSON.stringify([group.connectionId,group.resourceId,group.scope]))}
+    <section class="metric-section" aria-labelledby={'metric-scope-' + index} data-dashboard-resource={group.resourceId}>
+      <h2 id={'metric-scope-' + index}>{group.scope === 'resource' ? group.resourceName : t(locale,'providerDashboard.accountMetrics')}</h2>
+      {#if group.scope === 'account' && data.connections.length > 1}
+        <p class="chart-meta">{data.connections.find(connection => connection.id === group.connectionId)?.label} · {group.connectionId.slice(0,8)}</p>
+      {/if}
       <div class="chart-grid">
         {#each group.series as series (series.id)}
           {@const latest = series.samples.at(-1)}
@@ -118,8 +180,7 @@
             <header>
               <h3>{name}</h3>
               <p class="chart-meta">
-                {measurementCoverage(locale,series.coverage)}
-                {#if series.resourceId !== 'account'} · {series.resourceName ?? series.resourceId}{/if}
+                {t(locale,sections.get(series.section) ?? 'providerDashboard.otherMetrics')}
                 · {measurementQuality(locale,series.quality)} · {measurementSource(locale,series.source)}
               </p>
             </header>
@@ -162,4 +223,8 @@
   .chart-card h3 { margin: 0; overflow-wrap: anywhere; font-size: 1rem; }
   .chart-card .headline-value { display: block; font-size: 1.3rem; overflow-wrap: anywhere; }
   .chart-meta { margin: 0; color: var(--text-muted); font-size: .82rem; overflow-wrap: anywhere; }
+  .resource-spend > li { overflow-wrap: anywhere; }
+  .resource-amounts { text-align: end; }
+  .resource-amounts strong { font-variant-numeric: tabular-nums; }
+  .metric-section h2 { overflow-wrap: anywhere; }
 </style>

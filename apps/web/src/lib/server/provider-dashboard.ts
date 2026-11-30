@@ -1,4 +1,5 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
+import { providerResourceKey } from './provider-resource.ts';
 
 export interface DashboardInterval {
   from: string;
@@ -7,9 +8,72 @@ export interface DashboardInterval {
   toDate: string;
 }
 
-interface Query {
+export interface DashboardResource {
+  connectionIds: string[];
   connectionId: string;
-  resourceId?: string;
+  resourceId: string;
+  resourceName: string;
+  scope: 'account' | 'resource';
+}
+
+export async function loadProviderDashboardResources(db: D1Database, providerId: string,
+  connections: readonly {id:string}[], resourceId?: string): Promise<DashboardResource[]> {
+  if (!connections.length) return [];
+  // Each source uses the same provider-checked connection allowlist. Keep historical
+  // resources visible even after they disappear from the current inventory.
+  const sources = [
+    ['collection_resources',"'resource'",'resource_id','seen_at'],
+    ['metric_current','coverage','resource_id','observed_at'],
+    ['observations','coverage','resource_id','observed_at'],
+    ['cost_records','scope','resource_id','observed_at'],
+    ['quota_windows','scope','scope_id','observed_at']
+  ];
+  const candidates = sources.map(([table,scope,id,time]) => `
+    SELECT m.connection_id, ${scope} AS scope,
+      CASE WHEN ${scope} = 'account' THEN '' ELSE ${id} END AS resource_id, MAX(${time}) AS latest
+    FROM allowed a JOIN ${table} m ON m.connection_id = a.id
+    WHERE ${scope} IN ('account','resource') AND (${scope} = 'account' OR ${id} IS NOT NULL)
+      AND ((SELECT resource FROM requested) IS NULL OR (${scope} = 'resource' AND ${id} = (SELECT resource FROM requested)))
+    GROUP BY 1,2,3`).join(' UNION ALL ');
+  const inventory = db.prepare(`
+    WITH allowed AS (
+      SELECT id,label FROM connections WHERE provider_id = ? AND id IN (SELECT value FROM json_each(?))
+    ), requested(resource) AS (VALUES (?)), candidates AS (${candidates})
+    SELECT c.connection_id AS connectionId,c.resource_id AS resourceId,c.scope,
+      CASE WHEN c.scope = 'account' THEN a.label ELSE COALESCE(r.name,c.resource_id) END AS resourceName
+    FROM candidates c JOIN allowed a ON a.id = c.connection_id
+    LEFT JOIN collection_resources r ON r.connection_id = c.connection_id AND r.resource_id = c.resource_id
+    GROUP BY c.connection_id,c.scope,c.resource_id
+    ORDER BY MAX(c.latest) DESC,c.connection_id,c.scope,c.resource_id LIMIT ? OFFSET ?
+  `);
+  const results: Omit<DashboardResource,'connectionIds'>[] = [];
+  const inventoryPageSize = 256;
+  const allowedIds = JSON.stringify(connections.map(row => row.id));
+  for (let offset = 0; ; offset += inventoryPageSize) {
+    const page = await inventory.bind(providerId,allowedIds,resourceId ?? null,inventoryPageSize,offset)
+      .all<Omit<DashboardResource,'connectionIds'>>();
+    results.push(...page.results);
+    if (page.results.length < inventoryPageSize) break;
+  }
+  const unique = new Map<string,DashboardResource>();
+  for (const row of results) {
+    const key = row.scope === 'account' ? row.connectionId : providerResourceKey(providerId,row.connectionId,row.resourceId);
+    const existing = unique.get(key);
+    if (existing) {
+      existing.connectionIds.push(row.connectionId);
+      if (existing.resourceName === row.resourceId) existing.resourceName = row.resourceName;
+    } else {
+      unique.set(key,{...row,connectionIds:[row.connectionId]});
+    }
+  }
+  return [...unique.values()].sort((a,b) => a.scope.localeCompare(b.scope) || a.resourceName.localeCompare(b.resourceName) ||
+    a.connectionId.localeCompare(b.connectionId) || a.resourceId.localeCompare(b.resourceId));
+}
+
+type SeriesScope = {connectionId:string;resourceId?:string;resources?:never} |
+  {resources:readonly DashboardResource[];connectionId?:never;resourceId?:never};
+
+type Query = SeriesScope & {
   sections: readonly DashboardSectionDefinition[];
   section?: string;
   interval: DashboardInterval;
@@ -17,6 +81,9 @@ interface Query {
 }
 
 interface Series {
+  connectionId: string;
+  groupOrder: number;
+  slot: number;
   metricId: string;
   resourceId: string;
   resourceName: string | null;
@@ -39,6 +106,7 @@ interface Sample {
 }
 
 const cardsPerPage = 12;
+const cardsPerResource = 24;
 const sampleLimit = 120;
 const dimensions = ['metric_id','resource_id','kind','unit','currency','quality','coverage','source'] as const;
 
@@ -55,62 +123,86 @@ const hasReading = "m.quality <> 'unavailable' AND trim(m.value) <> ''";
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;
   const layout = sections.flatMap(group => group.metrics.map(metric => ({...metric,section:group.id})));
-  const matching = resourceId === undefined ? 'm.connection_id = ?' : "m.connection_id = ? AND m.resource_id = ? AND m.coverage = 'resource'";
-  const scope = resourceId === undefined ? [connectionId] : [connectionId,resourceId];
+  if (options.resources?.length === 0) return {series:[],hasNext:false};
+  const canonical = options.resources !== undefined;
   const dates = [interval.fromDate,interval.toDate,interval.from,interval.to];
-  const fields = dimensions.map(key => 'm.' + key).join(', ');
+  const explicitResource = resourceId !== undefined;
+  const matching = explicitResource ? "m.connection_id = ? AND m.resource_id = ? AND m.coverage = 'resource'" : 'm.connection_id = ?';
+  const scope = explicitResource ? [connectionId!,resourceId] : [connectionId!];
+  const measured = (table:string) => `
+    SELECT ${canonical ? 'a.preferred_id' : 'm.connection_id'} AS connection_id,${dimensions.map(key => 'm.' + key).join(', ')},
+      ${canonical ? 'a.priority' : '0'} AS group_order
+    FROM ${canonical ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id AND m.coverage = a.scope
+      AND (a.scope = 'account' OR m.resource_id = a.resource_id)` : table + ' m'}
+    WHERE ${canonical ? '' : matching + ' AND '}${inWindow} AND ${hasReading}`;
+  const args = canonical ? dates : [...scope,...dates];
+  const order = "CASE WHEN s.kind = 'cost' THEN 0 ELSE 1 END, COALESCE(d.priority,2147483647), " +
+    dimensions.map(key => 's.' + key).join(', ');
+  // A resource fits on one page unless it alone exceeds the per-resource bound.
+  // Ranking only measured groups also avoids empty pages after filtering by section or date.
+  const pagination = canonical ? `,
+    chunks AS (
+      SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${cardsPerResource}) AS slot FROM cards
+    )
+    SELECT * FROM chunks WHERE slot BETWEEN ? AND ? ORDER BY slot,position LIMIT ${cardsPerResource + 1}` :
+    ' SELECT *,0 AS slot FROM cards ORDER BY position LIMIT ? OFFSET ?';
+  const paginationArgs = canonical ? [page,page + 1] : [cardsPerPage + 1,(page - 1) * cardsPerPage];
   const results = await db.prepare(`
     WITH definitions AS (
       SELECT value ->> '$.id' AS metric, value ->> '$.section' AS section, CAST(key AS INTEGER) AS priority
       FROM json_each(?)
+    ), allowed AS (
+      SELECT ids.value AS connection_id,r.value ->> '$.connectionId' AS preferred_id,r.value ->> '$.resourceId' AS resource_id,
+        r.value ->> '$.scope' AS scope,CAST(r.key AS INTEGER) AS priority
+      FROM json_each(?) r JOIN json_each(r.value,'$.connectionIds') ids
     ), measured AS (
-      SELECT ${fields} FROM metric_current m WHERE ${matching} AND ${inWindow} AND ${hasReading}
-      UNION
-      SELECT ${fields} FROM observations m WHERE ${matching} AND ${inWindow} AND ${hasReading}
-    )
-    SELECT s.metric_id AS metricId,s.resource_id AS resourceId,r.name AS resourceName,s.kind,s.unit,s.currency,
-      s.quality,s.coverage,s.source,COALESCE(d.section,'other') AS section
+      ${measured('metric_current')} UNION ${measured('observations')}
+    ), cards AS (
+    SELECT ROW_NUMBER() OVER (PARTITION BY s.group_order ORDER BY ${order}) AS position,
+      s.connection_id AS connectionId,s.group_order AS groupOrder,s.metric_id AS metricId,s.resource_id AS resourceId,r.name AS resourceName,
+      s.kind,s.unit,s.currency,s.quality,s.coverage,s.source,COALESCE(d.section,'other') AS section
     FROM measured s LEFT JOIN definitions d ON d.metric = s.metric_id
-    LEFT JOIN collection_resources r ON r.connection_id = ? AND r.resource_id = s.resource_id
+    LEFT JOIN collection_resources r ON r.connection_id = s.connection_id AND r.resource_id = s.resource_id
     WHERE (? IS NULL OR COALESCE(d.section,'other') = ?)
-    ORDER BY COALESCE(d.priority,2147483647), ${dimensions.map(key => 's.' + key).join(', ')} LIMIT ? OFFSET ?
-  `).bind(JSON.stringify(layout),...scope,...dates,...scope,...dates,connectionId,section ?? null,section ?? null,
-    cardsPerPage + 1,(page - 1) * cardsPerPage).all<Series>();
-  const selected = results.results.slice(0,cardsPerPage);
-  const hasNext = results.results.length > cardsPerPage;
+    )${pagination}
+  `).bind(JSON.stringify(layout),JSON.stringify(options.resources ?? []),...args,...args,section ?? null,section ?? null,
+    ...paginationArgs).all<Series>();
+  const selected = canonical ? results.results.filter(row => row.slot === page) : results.results.slice(0,cardsPerPage);
+  const hasNext = selected.length < results.results.length;
   if (!selected.length) return {series:[],hasNext};
 
   const definition = new Map(layout.map(metric => [metric.id,metric]));
   const slice = dbPrepareSamples(db);
   const rows = await db.batch<Sample>(selected.map(series => {
-    const args = sampleArguments(connectionId,series,dates);
-    return slice.bind(...args,...args,sampleLimit + 1);
+    const ids = options.resources?.[series.groupOrder]?.connectionIds ?? [series.connectionId];
+    const args = sampleArguments(series,dates);
+    return slice.bind(JSON.stringify(ids),...args,...args,series.connectionId,sampleLimit + 1);
   }));
   return {hasNext,series:selected.map((series,index) => {
     const points = rows[index]!.results;
     const chart = definition.get(series.metricId);
-    return {...series,id:JSON.stringify([series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source]),
+    return {...series,id:JSON.stringify([series.connectionId,series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source]),
       currency:series.currency || null,mode:chart?.chart ?? 'point' as const,grain:chart?.grain ?? 'unknown' as const,
       capped:points.length > sampleLimit,
       samples:points.slice(0,sampleLimit).reverse().map(point => ({...point,calendarDate:Boolean(point.calendarDate)}))};
   })};
 }
 
-function sampleArguments(connectionId: string, series: Series, dates: string[]) {
-  return [connectionId,series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source,...dates];
+function sampleArguments(series: Series, dates: string[]) {
+  return [series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source,...dates];
 }
 
 function dbPrepareSamples(db: D1Database) {
-  const match = `m.connection_id = ? AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')} AND ${inWindow} AND ${hasReading}`;
-  const fields = `${timestamp} AS at,m.reported_date IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
+  const match = `m.connection_id IN (SELECT value FROM allowed) AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')} AND ${inWindow} AND ${hasReading}`;
+  const fields = `m.connection_id,${timestamp} AS at,m.reported_date IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
     COALESCE(m.provider_updated_at,m.observed_at) AS providerRevision,m.completeness,m.reset_at AS resetAt`;
   return db.prepare(`
-    WITH candidates AS (
+    WITH allowed AS (SELECT value FROM json_each(?)), candidates AS (
       SELECT ${fields} FROM observations m WHERE ${match}
       UNION ALL
       SELECT ${fields} FROM metric_current m WHERE ${match}
     ), ranked AS (
-      SELECT *,ROW_NUMBER() OVER (PARTITION BY at ORDER BY providerRevision DESC,observedAt DESC) AS revision FROM candidates
+      SELECT *,ROW_NUMBER() OVER (PARTITION BY at ORDER BY providerRevision DESC,observedAt DESC,(connection_id = ?) DESC,connection_id) AS revision FROM candidates
     )
     SELECT at,calendarDate,value,observedAt,completeness,resetAt FROM ranked WHERE revision = 1
     ORDER BY at DESC LIMIT ?

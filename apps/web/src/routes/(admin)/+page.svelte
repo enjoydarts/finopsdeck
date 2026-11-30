@@ -22,6 +22,7 @@
   let missing = $derived(data.connections.filter(connection => connection.providerId !== 'fixture' && !connection.lastCollectedAt).length);
   let latest = $derived(realMetrics.reduce<string | null>(
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
+  let providerHealth = $derived([...Map.groupBy(data.connections, connection => connection.providerId)]);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
   let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
   let billedMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
@@ -46,27 +47,6 @@
   </div>
   <a href="/connections#add-connection" class="button button-primary">{t(locale, 'dashboard.connect')}</a>
 </header>
-
-<dl class="panel overview-facts">
-  <div>
-    <dt>{t(locale, 'dashboard.latest')}</dt>
-    <dd>
-      {#if latest}
-        <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
-      {:else}
-        {t(locale, 'connections.noneCollected')}
-      {/if}
-    </dd>
-  </div>
-  <div>
-    <dt>{t(locale, 'common.currency')}</dt>
-    <dd><a href="/settings" title={t(locale, 'settings.currencyHint')}>{data.settings.displayCurrency}</a></dd>
-  </div>
-  <div>
-    <dt>{t(locale, 'dashboard.liveConnections')}</dt>
-    <dd><a href="/dashboards">{formatNumber(locale, data.billed.connections)}</a></dd>
-  </div>
-</dl>
 
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
   <article class="panel headline">
@@ -123,6 +103,27 @@
   </article>
 </section>
 
+<dl class="panel overview-facts">
+  <div>
+    <dt>{t(locale, 'dashboard.latest')}</dt>
+    <dd>
+      {#if latest}
+        <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
+      {:else}
+        {t(locale, 'connections.noneCollected')}
+      {/if}
+    </dd>
+  </div>
+  <div>
+    <dt>{t(locale, 'common.currency')}</dt>
+    <dd><a href="/settings" title={t(locale, 'settings.currencyHint')}>{data.settings.displayCurrency}</a></dd>
+  </div>
+  <div>
+    <dt>{t(locale, 'dashboard.liveConnections')}</dt>
+    <dd><a href="/dashboards">{formatNumber(locale, data.billed.connections)}</a></dd>
+  </div>
+</dl>
+
 <div class="dashboard-grid">
   <ObservationChart {locale} {timeZone} rows={chartMetrics} kind={chartKind} />
 
@@ -169,41 +170,54 @@
     <a href="/connections">{t(locale, 'dashboard.viewConnections')}</a>
   </header>
   {#if data.connections.length}
-    <ul class="record-list">
-      {#each data.connections as connection (connection.id)}
-        {@const quota = data.quotaLeaders[connection.id]}
-        <li class:synthetic-record={connection.providerId === 'fixture'}>
+    <ul class="record-list health-list">
+      {#each providerHealth as [providerId, connections] (providerId)}
+        <li class:synthetic-record={providerId === 'fixture'} data-health-provider={providerId}>
           <div class="provider-identity">
-            <ProviderLogo providerId={connection.providerId} size="small" />
+            <ProviderLogo {providerId} size="small" />
             <div>
-              <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
-              <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
-              <span class="table-secondary">{t(locale,'connections.reference')} · <code>{connection.id.slice(0,8)}</code>
-                {#if data.resourceCounts[connection.id]} · {t(locale,'connections.resourceCount',{
-                  count:formatNumber(locale,data.resourceCounts[connection.id])
-                })}{/if}
-              </span>
-              {#if data.billed.byConnection[connection.id]?.length}
-                <span class="table-secondary">{t(locale, 'dashboard.collectedBilling')} · {data.billed.byConnection[connection.id]
-                  .map((total) => formatMoney(locale,total.currency,total.amount)).join(' · ')}</span>
-              {/if}
-              {#if quota?.utilizationPercent != null}
-                <span class="table-secondary">{t(locale, 'dashboard.highestUtilization')}
-                  · {metricName(locale, {providerId:connection.providerId,metricId:quota.metricKey})}
-                  · {formatNumber(locale,quota.utilizationPercent,{maximumFractionDigits:2})}%</span>
-                {#if quota.windowStart || quota.resetAt || quota.windowEnd}
-                  <span class="table-secondary">{[quota.windowStart, quota.resetAt ?? quota.windowEnd].filter(Boolean)
-                    .map((date) => formatDateTime(locale,timeZone,date!)).join(' – ')}</span>
-                {/if}
-              {/if}
-              {#if connection.lastCollectedAt}
-                <time class="table-secondary" datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
-              {:else}
-                <span class="table-secondary">{t(locale,'connections.noneCollected')}</span>
+              <a class="record-name" href={'/dashboards/' + encodeURIComponent(providerId)}>{providerName(locale, providerId)}</a>
+              {#if data.billed.byProvider[providerId]?.length}
+                <span class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {data.billed.byProvider[providerId]
+                  .map(total => formatMoney(locale,total.currency,total.amount)).join(' · ')}</span>
               {/if}
             </div>
           </div>
-          <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
+          <details>
+            <summary>{t(locale,'providerDashboard.connectionCount',{count:formatNumber(locale,connections.length)})}</summary>
+            <ul class="record-list">
+              {#each connections as connection (connection.id)}
+                {@const quota = data.quotaLeaders[connection.id]}
+                <li>
+                  <div class="provider-identity">
+                    <div>
+                      <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
+                      <span class="table-secondary">{t(locale,'connections.reference')} · <code>{connection.id.slice(0,8)}</code>
+                        {#if data.resourceCounts[connection.id]} · {t(locale,'connections.resourceCount',{
+                          count:formatNumber(locale,data.resourceCounts[connection.id])
+                        })}{/if}
+                      </span>
+                      {#if quota?.utilizationPercent != null}
+                        <span class="table-secondary">{t(locale, 'dashboard.highestUtilization')}
+                          · {metricName(locale, {providerId:connection.providerId,metricId:quota.metricKey})}
+                          · {formatNumber(locale,quota.utilizationPercent,{maximumFractionDigits:2})}%</span>
+                        {#if quota.windowStart || quota.resetAt || quota.windowEnd}
+                          <span class="table-secondary">{[quota.windowStart, quota.resetAt ?? quota.windowEnd].filter(Boolean)
+                            .map((date) => formatDateTime(locale,timeZone,date!)).join(' – ')}</span>
+                        {/if}
+                      {/if}
+                      {#if connection.lastCollectedAt}
+                        <time class="table-secondary" datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
+                      {:else}
+                        <span class="table-secondary">{t(locale,'connections.noneCollected')}</span>
+                      {/if}
+                    </div>
+                  </div>
+                  <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
+                </li>
+              {/each}
+            </ul>
+          </details>
         </li>
       {/each}
     </ul>
@@ -211,3 +225,10 @@
     <p class="panel-empty">{t(locale, 'connections.empty')}</p>
   {/if}
 </section>
+
+
+<style>
+  .health-list > li { display: grid; gap: .55rem; }
+  .health-list summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  .health-list details li { padding-inline: 0; }
+</style>

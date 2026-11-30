@@ -1,6 +1,10 @@
 # Provider dashboards
 
-Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one card, with a dashboard link, status, and last collection time for each connection. Select a connection, date range and metric group. Opening the dashboard from a resource scopes it to that resource. The dashboard charts collected observations under their original scope.
+Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one dashboard link. Expand its connection count to see the individual connections, their status, and their last collection time. The dashboard opens across all saved connections for that provider, with a filter for an individual connection.
+
+The first panel shows collected billed costs for the current UTC month, separately by billing currency. The dashboard uses the latest monthly snapshot and adds daily charges only for periods after that snapshot. Coverage can be partial, particularly when the provider reports only selected days. If no comparable monthly total is available, the dashboard shows the amounts the provider reported with their original dates or periods. Account costs and balances retain their own scope.
+
+The resource list shows costs where the provider reports them at resource level. Open a resource to see its cost and charts together. A single Upstash Redis database reported by several connections counts once. Other resource identifiers stay scoped to their connection unless the provider supplies a verified shared identity. Charts are grouped by resource or by account, with additional pages for other scopes or metrics. The date range and metric group filter the charts. The cost summary stays on the current billing month.
 
 Charts use the provider's reporting date for reported periods and the sample timestamp for current values. Where a provider revises a report, the chart shows the latest revision for that period. The readings table gives the precise decimal values and their chart dates. An observed zero remains a data point, negative corrections retain their sign, and dates without observations remain empty. Each card displays up to the latest 120 samples within the date range. Narrow the range to inspect an older portion of a dense series.
 

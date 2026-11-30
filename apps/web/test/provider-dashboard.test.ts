@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
+import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
 
 const interval = { from:'2026-11-10T15:00:00.000Z',to:'2026-11-13T15:00:00.000Z',fromDate:'2026-11-11',toDate:'2026-11-13' };
 const metric = 'cloudflare.daily_r2_billed_usage_cost';
@@ -24,11 +24,11 @@ function fixture() {
     batch(statements: { all():unknown }[]) { return statements.map(statement => statement.all()); }
   };
   function record({value, id = 'one', metricId = metric, currency = 'USD', resource = 'db/1', coverage = 'resource',
-    quality = 'actual', observed = '2026-11-29T12:00:00.000Z', reportedDate = '2026-11-11'}:
-    {value:string;id?:string;metricId?:string;currency?:string;resource?:string;coverage?:string;quality?:string;observed?:string;reportedDate?:string}) {
+    kind = 'cost', quality = 'actual', observed = '2026-11-29T12:00:00.000Z', reportedDate = '2026-11-11'}:
+    {value:string;id?:string;metricId?:string;currency?:string;resource?:string;coverage?:string;kind?:string;quality?:string;observed?:string;reportedDate?:string}) {
     sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
-      coverage,completeness,observed_at,reported_date) VALUES (?,?,?,'cost',?,'money',?,'api',?,?,'complete',?,?)`)
-      .run(id,resource,metricId,value,currency,quality,coverage,observed,reportedDate);
+      coverage,completeness,observed_at,reported_date) VALUES (?,?,?,?,?,'money',?,'api',?,?,'complete',?,?)`)
+      .run(id,resource,metricId,kind,value,currency,quality,coverage,observed,reportedDate);
   }
   return {db:db as unknown as D1Database, record, sql};
 }
@@ -67,5 +67,83 @@ test('one noisy metric does not crowd out other metric series, including undecla
     const second = await loadDashboardSeries(db,{connectionId:'one',sections,interval,page:2});
     assert.ok(second.series.some(series => series.section === 'other' && series.metricId === 'cloudflare.removed_metric'));
     assert.equal(second.hasNext,false);
+  } finally { sql.close(); }
+});
+
+test('Upstash combines matching database IDs and their history across allowed connections only', async () => {
+  const {db,record,sql} = fixture();
+  try {
+    sql.exec(`UPDATE connections SET provider_id = 'upstash';
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+        ('outside','upstash','Unauthorized','connected','2026-01-01',0),
+        ('wrong','cloudflare','Other provider','connected','2026-01-01',0);
+      INSERT INTO collection_resources VALUES
+        ('one','redis/a','Shared Name','2026-11-01'), ('two','redis/b','Shared Name','2026-11-01');`);
+    const options = {resource:'redis/a',metricId:'upstash.bill'};
+    record({...options,value:'12',observed:'2026-11-12T00:00:00Z'});
+    record({...options,id:'two',value:'30',observed:'2026-11-13T00:00:00Z'});
+    record({...options,value:'14',reportedDate:'2026-11-12',observed:'2026-11-12T12:00:00Z'});
+    record({...options,id:'outside',value:'900'});
+    record({...options,id:'wrong',value:'999'});
+    record({...options,value:'22',metricId:'upstash.commands',kind:'usage'});
+    record({...options,value:'35',coverage:'account',observed:'2026-11-29T12:01:00Z'});
+    record({...options,value:'43',coverage:'account',id:'two',observed:'2026-11-29T12:01:00Z'});
+    const allowed = [{id:'one'},{id:'two'},{id:'wrong'}];
+    const resources = await loadProviderDashboardResources(db,'upstash',allowed);
+    assert.deepEqual(resources.filter(row => row.scope === 'account').map(row => row.connectionIds),[['one'],['two']]);
+    assert.deepEqual(resources.filter(row => row.scope === 'resource').map(row => [row.resourceId,row.resourceName,row.connectionIds]),[
+      ['redis/a','Shared Name',['one','two']],['redis/b','Shared Name',['two']]
+    ]);
+    const selected = await loadProviderDashboardResources(db,'upstash',allowed,'redis/a');
+    assert.equal(selected.length,1);
+    const charts = await loadDashboardSeries(db,{resources:selected,sections:[],interval,page:1});
+    assert.deepEqual(charts.series.map(row => [row.connectionId,row.metricId,row.samples.map(sample => sample.value)]),[
+      ['one','upstash.bill',['30','14']],['one','upstash.commands',['22']]
+    ]);
+    const accounts = await loadDashboardSeries(db,{resources:resources.filter(row => row.scope === 'account'),sections:[],interval,page:1});
+    const nextAccounts = await loadDashboardSeries(db,{resources:resources.filter(row => row.scope === 'account'),sections:[],interval,page:2});
+    assert.deepEqual([...accounts.series,...nextAccounts.series].map(row => [row.connectionId,row.samples[0]?.value]),[['one','35'],['two','43']]);
+    assert.deepEqual(await loadProviderDashboardResources(db,'upstash',[{id:'wrong'}]),[]);
+  } finally { sql.close(); }
+});
+
+test('other providers keep identical resource IDs connection scoped across chart pages', async () => {
+  const {db,record,sql} = fixture();
+  try {
+    sql.exec("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('three','cloudflare','Third','connected','2026-01-01',0)");
+    for (const connection of ['one','two','three']) {
+      for (let index = 0; index < 7; index++) record({id:connection,metricId:'metric' + index,value:connection === 'one' ? '1' : connection === 'two' ? '2' : '3'});
+    }
+    const resources = await loadProviderDashboardResources(db,'cloudflare',[{id:'one'},{id:'two'},{id:'three'}]);
+    assert.deepEqual(resources.map(row => row.connectionIds),[['one'],['three'],['two']]);
+    const first = await loadDashboardSeries(db,{resources,sections:[],interval,page:1});
+    const second = await loadDashboardSeries(db,{resources,sections:[],interval,page:2});
+    assert.equal(first.hasNext,true);
+    const third = await loadDashboardSeries(db,{resources,sections:[],interval,page:3});
+    assert.equal(second.hasNext,true);
+    assert.equal(third.hasNext,false);
+    assert.equal(first.series.length,7);
+    assert.equal(second.series.length,7);
+    const charts = [...first.series,...second.series,...third.series];
+    assert.equal(new Set(charts.map(row => row.id)).size,21);
+    assert.deepEqual(charts.map(row => row.samples[0]?.value),[...Array(7).fill('1'),...Array(7).fill('3'),...Array(7).fill('2')]);
+  } finally { sql.close(); }
+});
+
+test('inventory and oversized resource pages retain their final entries', async () => {
+  const {db,record,sql} = fixture();
+  try {
+    const insert = sql.prepare('INSERT INTO collection_resources VALUES (?,?,?,?)');
+    for (let index = 0; index < 257; index++) insert.run('one','db/' + index,'Resource ' + index,'2026-11-01');
+    const resources = await loadProviderDashboardResources(db,'cloudflare',[{id:'one'}]);
+    assert.equal(resources.length,257);
+    for (let index = 0; index < 25; index++) record({metricId:'metric' + index,value:'1'});
+    const first = await loadDashboardSeries(db,{resources,sections:[],interval,page:1});
+    const second = await loadDashboardSeries(db,{resources,sections:[],interval,page:2});
+    assert.equal(first.series.length,24);
+    assert.equal(first.hasNext,true);
+    assert.equal(second.series.length,1);
+    assert.equal(second.hasNext,false);
+    assert.equal(new Set([...first.series,...second.series].map(row => row.metricId)).size,25);
   } finally { sql.close(); }
 });

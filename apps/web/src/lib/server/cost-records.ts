@@ -1,5 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
   source_record_key:'sourceRecordKey',source_revision:'sourceRevision',mapping_version:'mappingVersion',
@@ -46,11 +47,11 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   return response.results.map(({billingAccountKey: _account, sourceRecordKey: _key, ...record}) => record);
 }
 
-interface MonthlyRow extends CostRecord {providerId:string}
+export interface MonthlyRow extends CostRecord {providerId:string}
 interface ConnectedScope {id:string;providerId:string}
 type Totals = {currency:string; amount:string}[];
 
-function sumCurrency(rows: readonly MonthlyRow[]): Totals {
+export function sumCurrency(rows: readonly MonthlyRow[]): Totals {
   const sums = new Map<string,string>();
   for (const { billedCost,billingCurrency } of rows) {
     if (billedCost !== null) sums.set(billingCurrency,addDecimal(sums.get(billingCurrency) ?? '0',billedCost));
@@ -58,13 +59,18 @@ function sumCurrency(rows: readonly MonthlyRow[]): Totals {
   return [...sums].sort(([a],[b]) => a.localeCompare(b)).map(([currency,amount]) => ({currency,amount}));
 }
 
-export function summarizeCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
+export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
   const providers = Map.groupBy(connections,connection => connection.providerId);
   const scoped = new Map<string,MonthlyRow[]>();
+  let ambiguous = false;
   for (const row of rows) {
-    const identity = row.scope === 'resource' ? row.resourceId : row.billingAccountKey;
+    const identity = row.scope === 'resource' && row.resourceId
+      ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
-    if (!identity && (providers.get(row.providerId)?.length ?? 0) > 1) continue;
+    if (!identity && (providers.get(row.providerId)?.length ?? 0) > 1) {
+      ambiguous = true;
+      continue;
+    }
     const key = JSON.stringify([row.providerId,row.scope,identity ?? row.connectionId,row.billingCurrency]);
     const group = scoped.get(key) ?? [];
     group.push(row);
@@ -84,10 +90,21 @@ export function summarizeCostRows(rows: readonly MonthlyRow[], connections: read
       selected.push(...(aggregate ? [aggregate] : snapshot));
     }
   }
+  // An account report and a resource report in the same currency may cover the same spend.
+  const providerCurrency = (row: MonthlyRow) => JSON.stringify([row.providerId,row.billingCurrency]);
+  const accounts = new Set(selected.filter(row => row.scope === 'account').map(providerCurrency));
+  const billable = selected.filter(row => row.scope === 'account' || !accounts.has(providerCurrency(row)));
+  return {selected,billable,ambiguous:ambiguous || billable.length < selected.length};
+}
+
+export function summarizeCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
+  const {billable:selected} = selectMonthlyCostRows(rows,connections);
   const byConnection = Object.fromEntries([...Map.groupBy(selected,row => row.connectionId)]
     .map(([id, costs]) => [id,sumCurrency(costs)]));
+  const byProvider = Object.fromEntries([...Map.groupBy(selected,row => row.providerId)]
+    .map(([id,costs]) => [id,sumCurrency(costs)]));
   const latest = selected.reduce<string | null>((value, row) => value === null || row.observedAt > value ? row.observedAt : value,null);
-  return {totals:sumCurrency(selected),byConnection,coveredConnections:Object.keys(byConnection).length,latest};
+  return {totals:sumCurrency(selected),byConnection,byProvider,coveredConnections:Object.keys(byConnection).length,latest};
 }
 
 function latestFirst(a: MonthlyRow, b: MonthlyRow) {
@@ -95,15 +112,25 @@ function latestFirst(a: MonthlyRow, b: MonthlyRow) {
     b.observedAt.localeCompare(a.observedAt) || a.connectionId.localeCompare(b.connectionId);
 }
 
+export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string,
+  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
+  const filters = scope ? "AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))" : '';
+  const byResource = scope?.resourceId !== undefined;
+  return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
+    JOIN connections c ON c.id = m.connection_id
+    WHERE m.billed_cost IS NOT NULL AND m.observed_at <= ? AND
+      ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
+      OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
+      ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)
+    .bind(asOf,periodStart,asOf,periodStart,...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : []),
+      ...(byResource ? [scope!.resourceId!] : [])).all<MonthlyRow>();
+}
+
 export async function loadMonthlyCosts(db: D1Database, now = new Date()) {
   const asOf = now.toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
   const [points, connections] = await Promise.all([
-    db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
-      JOIN connections c ON c.id = m.connection_id
-      WHERE m.billed_cost IS NOT NULL AND ((m.grain = 'daily' AND m.charge_period_start >= ?1 AND m.charge_period_end <= ?2)
-        OR (m.grain = 'month_to_date' AND m.billing_period_start = ?1 AND m.observed_at < ?3)) LIMIT 5001
-    `).bind(periodStart,asOf,periodEnd).all<MonthlyRow>(),
+    monthlyCostQuery(db,periodStart,asOf),
     db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>()
   ]);
   const truncated = points.results.length > 5000;

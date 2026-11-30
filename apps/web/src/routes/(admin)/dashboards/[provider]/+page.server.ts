@@ -3,7 +3,8 @@ import { t } from '$lib/i18n';
 import { findProvider, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
 import { measurementWindow } from '$lib/server/measurement-window';
-import { loadDashboardSeries } from '$lib/server/provider-dashboard';
+import { loadDashboardSeries, loadProviderDashboardResources } from '$lib/server/provider-dashboard';
+import { loadProviderSpend } from '$lib/server/provider-spend';
 import type { PageServerLoad } from './$types';
 
 function todayIn(timeZone: string) {
@@ -22,22 +23,20 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const db = locals.env.DB;
   const connections = await providerConnections(db,provider.id);
   const requested = url.searchParams.get('connection');
-  const selected = requested ? connections.find(connection => connection.id === requested) : connections[0];
+  const selected = requested ? connections.find(connection => connection.id === requested) : undefined;
   if (requested && !selected) error(404,t(locals.locale,'error.connectionNotFound'));
 
   const resource = url.searchParams.get('resource');
-  let resourceName: string | null = null;
-  if (resource !== null) {
-    if (!selected || !resource || resource.length > 512) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
-    const scoped = await db.prepare(`SELECT COALESCE((SELECT name FROM collection_resources
-        WHERE connection_id = ?1 AND resource_id = ?2),?2) AS name
-      WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1 AND resource_id = ?2)
-        OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND resource_id = ?2 AND coverage = 'resource')
-        OR EXISTS (SELECT 1 FROM metric_current WHERE connection_id = ?1 AND resource_id = ?2 AND coverage = 'resource')`)
-      .bind(selected.id,resource).first<{name:string}>();
-    if (!scoped) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
-    resourceName = scoped.name;
+  if (resource !== null && (!resource || resource.length > 512)) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
+  const scopedConnections = selected ? [selected] : connections;
+  const [resources,spend] = await Promise.all([
+    loadProviderDashboardResources(db,provider.id,scopedConnections,resource ?? undefined),
+    loadProviderSpend(db,provider.id,scopedConnections.map(connection => connection.id),{resourceId:resource ?? undefined})
+  ]);
+  if (resource !== null && !resources.some(entry => entry.scope === 'resource')) {
+    error(404,t(locals.locale,'providerDashboard.resourceMissing'));
   }
+  const resourceName = resource !== null && resources.length === 1 ? resources[0]!.resourceName : null;
 
   const timeZone = locals.settings.timeZone;
   const today = todayIn(timeZone);
@@ -52,16 +51,18 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const section = sections.find(group => group.id === requestedSection)?.id;
   const pageText = url.searchParams.get('page') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;
-  const available = selected && window?.from && window.to ? await loadDashboardSeries(db,{
-    connectionId:selected.id,resourceId:resource ?? undefined,sections:definition.sections,section,
+  const available = resources.length && window?.from && window.to ? await loadDashboardSeries(db,{
+    resources,sections:definition.sections,section,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
   }) : {series:[],hasNext:false};
-  const shown = new Set(available.series.map(series => series.section));
-  const groups = sections.filter(group => shown.has(group.id)).map(group => ({
-    ...group,series:available.series.filter(series => series.section === group.id)
-  }));
+  const groups = resources.flatMap(entry => {
+    const series = available.series.filter(row => row.connectionId === entry.connectionId && row.coverage === entry.scope &&
+      (entry.scope === 'account' || row.resourceId === entry.resourceId));
+    return series.length ? [{connectionId:entry.connectionId,resourceId:entry.resourceId,
+      resourceName:entry.resourceName,scope:entry.scope,series}] : [];
+  });
   return {
-    providerId:provider.id,connections,selected,resource,resourceName,sections,section,groups,
+    providerId:provider.id,connections,selected:selected ?? null,resource,resourceName,sections,section,groups,resources,spend,
     fromDate,toDate,invalidRange,page,hasNext:available.hasNext
   };
 };

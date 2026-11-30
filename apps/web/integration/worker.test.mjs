@@ -220,8 +220,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(dashboardIndex.status, 200);
     const dashboardList = await dashboardIndex.text();
     assert.equal((dashboardList.match(/data-dashboard-provider="cloudflare"/g) ?? []).length, 1);
-    assert.match(dashboardList, /href="\/dashboards\/cloudflare\?connection=d1-fixture"/);
-    assert.match(dashboardList, /href="\/dashboards\/cloudflare\?connection=paused-fixture"/);
+    assert.equal((dashboardList.match(/href="\/dashboards\/cloudflare"/g) ?? []).length, 1);
+    assert.match(dashboardList, /href="\/connections\/d1-fixture"/);
+    assert.match(dashboardList, /href="\/connections\/paused-fixture"/);
     assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);
     const catalog = await (await request('/providers')).text();
     assert.match(catalog, /href="\/connections\/new\/openrouter"/);
@@ -236,7 +237,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(chartResponse.status, 200);
     const charts = await chartResponse.text();
     assert.match(charts, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
-    assert.match(charts, /data-metric-id="cloudflare\.d1_storage"/);
+    assert.match(charts, /data-resource-spend="d1\/a0000000-0000-0000-0000-000000000001"/);
+    assert.doesNotMatch(charts, /data-metric-id="cloudflare\.d1_storage"/);
+    assert.ok(charts.indexOf('id="provider-spend-summary"') > -1);
+    assert.ok(charts.indexOf('id="provider-spend-summary"') < charts.indexOf('data-resource-spend='));
     assert.match(charts, /<canvas[^>]*>/);
     const scopedChartsPath = chartsPath + '&resource=d1%2Fa0000000-0000-0000-0000-000000000001';
     const scopedCharts = await request(scopedChartsPath);
@@ -244,6 +248,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const scopedChartMarkup = await scopedCharts.text();
     assert.match(scopedChartMarkup, /data-metric-id="cloudflare\.d1_storage"/);
     assert.doesNotMatch(scopedChartMarkup, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
+    assert.equal((scopedChartMarkup.match(/data-dashboard-resource=/g) ?? []).length, 1);
     assert.equal((await request('/dashboards/openrouter?connection=d1-fixture')).status, 404);
     assert.equal((await request('/dashboards/cloudflare?connection=d1-fixture&resource=account')).status, 404);
 

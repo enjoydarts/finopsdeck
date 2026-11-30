@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, t } from '$lib/i18n';
+  import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { providerName } from '$lib/ui/measurements';
@@ -8,6 +8,8 @@
   let {data}: PageProps = $props();
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
+  const zone = 'UTC';
+  let month = $derived(new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:zone}).format(new Date(data.periodStart)));
   let groups = $derived(data.groups.toSorted((a,b) =>
     providerName(locale,a.providerId).localeCompare(providerName(locale,b.providerId),locale)));
 </script>
@@ -32,11 +34,22 @@
           <ProviderLogo providerId={group.providerId} />
           <h2>{providerName(locale,group.providerId)}</h2>
         </header>
+        {#if group.totals.length}
+          <p class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {month} · {zone}</p>
+          <ul class="provider-amounts">
+            {#each group.totals as total (total.currency)}
+              <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
+            {/each}
+          </ul>
+        {/if}
+        <a class="button button-secondary button-compact" href={'/dashboards/' + encodeURIComponent(group.providerId)}>{t(locale,'providerDashboard.open')}</a>
+        <details class="connection-coverage">
+        <summary>{t(locale,'providerDashboard.connectionCount',{count:formatNumber(locale,group.connections.length)})}</summary>
         <ul class="connection-records dashboard-connections">
           {#each group.connections as connection (connection.id)}
             <li>
               <div class="connection-heading">
-                <a class="record-name" href={'/dashboards/' + encodeURIComponent(group.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
+                <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>
                   {connection.label}
                 </a>
                 <div class="tag-group flex flex-wrap items-center gap-1.5">
@@ -54,6 +67,7 @@
             </li>
           {/each}
         </ul>
+        </details>
       </li>
     {/each}
   </ul>
@@ -65,5 +79,9 @@
   .connection-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .3rem .65rem; }
   .connection-heading a { overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: .16em; }
   .dashboard-connections > li { padding-inline: 0; }
+  .connection-coverage { font-size: .85rem; }
+  .connection-coverage summary { cursor: pointer; color: var(--muted); }
+  .provider-amounts { list-style: none; padding: 0; margin: 0; }
+  .provider-amounts strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
   h2 { font-size: 1rem; }
 </style>
