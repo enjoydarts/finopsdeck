@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "Prepaid balance and outstanding orders for the organization.",
+  "permissions": "Use credentials for the complete billing account.",
+  "account_balance": "Account balance",
+  "apiKey": "API key or token",
+  "organizationId": "Account or organization ID",
+  "billingCurrency": "Source billing currency",
+  "prepaid_warning_threshold": "Prepaid balance warning threshold",
+  "annual_purchases": "Purchases over the last 12 months",
+  "outstanding_orders": "Outstanding orders"
+}

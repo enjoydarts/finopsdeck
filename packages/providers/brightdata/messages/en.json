@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "API key",
+  "permissions": "Use the Finance permission level for billing reads.",
+  "description": "Account balances, free credits and daily billed costs by product.",
+  "balance": "Account balance",
+  "credit": "Account credit",
+  "prepayment": "Prepayment",
+  "pending_costs": "Pending costs",
+  "free_credit_limit": "Included free credits",
+  "free_credits_used": "Free credits used",
+  "free_credits_left": "Free credits remaining",
+  "daily_cost": "Daily billed cost",
+  "daily_product_cost": "Daily billed cost by product"
+}

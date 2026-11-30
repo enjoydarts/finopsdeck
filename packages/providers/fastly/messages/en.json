@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "Latest posted invoice and monthly invoice history in the billed currency.",
+  "permissions": "Use a global:read token from a user with billing access.",
+  "apiKey": "Access token",
+  "invoiced_amount": "Invoiced amount"
+}

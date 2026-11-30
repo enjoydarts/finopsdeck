@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "최상위 그룹의 좌석, 청구 대상 멤버 및 현재 기간 CI 사용 시간입니다.",
+  "permissions": "read_api 권한이 있는 그룹 소유자의 개인 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "organizationId": "최상위 그룹 ID",
+  "used_seats": "사용 중인 좌석",
+  "peak_seats": "구독 기간 최대 사용 좌석",
+  "billable_members": "청구 대상 멤버",
+  "compute_minutes": "총 사용 컴퓨팅 시간(분)",
+  "monthly_compute_minutes": "월간 할당량에서 사용한 시간(분)",
+  "purchased_compute_minutes": "구매 할당량에서 사용한 시간(분)"
+}

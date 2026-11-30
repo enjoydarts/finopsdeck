@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "구독 크레딧 잔액과 할당량입니다.",
+  "remaining_credits": "잔여 크레딧",
+  "credit_limit": "요금제 크레딧 할당량"
+}

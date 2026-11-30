@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "API password",
+  "permissions": "Use the API login and API password from API Access.",
+  "username": "API login",
+  "description": "API account balance, deposits, spending and request limits.",
+  "balance": "Account balance",
+  "total_deposits": "Total deposits",
+  "daily_spend": "Daily · spending",
+  "daily_requests": "Daily · requests",
+  "daily_spend_limit": "Daily · spending limit",
+  "daily_request_limit": "Daily · request limit",
+  "minute_spend": "Per minute · spending",
+  "minute_requests": "Per minute · requests",
+  "minute_spend_limit": "Per minute · spending limit",
+  "minute_request_limit": "Per minute · request limit"
+}

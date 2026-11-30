@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "現プラン期間の変換使用回数と利用枠。",
+  "permissions": "アカウントの所有者または管理者がMaster Tokenを指定します。",
+  "apiKey": "マスタートークン",
+  "used_conversions": "使用済み変換回数",
+  "included_conversions": "プランに含まれる変換回数"
+}

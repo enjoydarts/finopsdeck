@@ -76,3 +76,26 @@ test('Bitly monthly limit counters stay separated by feature and daily shorten c
   const history=await collectProviderHistory('bitly',credentials,'2026-10-31',now,mock('https://api-ssl.bitly.com',routes,bearer))
   assert.deepEqual(history.observations.map(x=>x.value),['4'])
 })
+
+test('Regional credentials are never sent to an unlisted origin',async()=>{
+  let requests=0
+  for (const [provider,credentials] of [
+    ['pagerduty',{...key,site:'example.invalid'}],['segment',{...key,site:'api.segmentapis.com.evil.example'}],
+    ['sumologic',{...key,keyId:'user',site:'api.sumologic.com@invalid.example'}],
+    ['saucelabs',{...key,keyId:'user',site:'api.us-west-1.saucelabs.com/path'}]
+  ] as const) {
+    await assert.rejects(collectProviderPage(provider,credentials,now,undefined,async()=>{
+      requests++
+      return Response.json({})
+    }),{code:'invalid_credentials'})
+  }
+  assert.equal(requests,0)
+})
+test('PagerDuty rejects duplicate license series',async()=>{
+  const site='api.pagerduty.com'
+  const payload={id:'P123',current_value:2,allocations_available:1}
+  const run=collectProviderPage('pagerduty',{...key,site},now,undefined,mock('https://'+site,{
+    '/licenses':{licenses:[payload,payload]}
+  },'Token token=example'))
+  await assert.rejects(run,{code:'invalid_response'})
+})

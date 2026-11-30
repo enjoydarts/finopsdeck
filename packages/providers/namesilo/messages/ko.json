@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "확인한 계정 통화로 표시한 현재 자금.",
+  "permissions": "청구 계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_balance": "계정 잔액",
+  "apiKey": "API 키 또는 토큰",
+  "billingCurrency": "청구 원본 통화"
+}

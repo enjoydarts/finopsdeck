@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "組織前一日用量費用及虛擬機器、磁碟區和叢集費用。",
+  "permissions": "使用可讀取帳單的使用者在帳務組織中建立的金鑰。金鑰繼承使用者權限。",
+  "apiKey": "API 金鑰",
+  "previous_day_cost": "前一日用量費用總額",
+  "previous_day_vm_cost": "前一日虛擬機器費用",
+  "previous_day_volume_cost": "前一日磁碟區費用",
+  "previous_day_cluster_cost": "前一日叢集費用"
+}

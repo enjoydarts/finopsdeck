@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "조회 가능한 청구 프로필의 확정 월별 청구서 총액을 통화별로 표시합니다.",
+  "permissions": "청구서에 액세스할 수 있는 계약 소유자 또는 관리자의 Token Manager 토큰을 사용하세요.",
+  "apiKey": "인증 토큰",
+  "monthly_invoice_total": "전기 월별 확정 청구서 총액"
+}

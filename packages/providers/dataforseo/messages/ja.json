@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "APIパスワード",
+  "permissions": "「API Access」に表示されるAPIログインとAPIパスワードを使用してください。",
+  "username": "APIログイン",
+  "description": "APIアカウントの残高、入金額、利用額、リクエスト上限。",
+  "balance": "アカウント残高",
+  "total_deposits": "入金総額",
+  "daily_spend": "日別 · 利用額",
+  "daily_requests": "日別 · リクエスト数",
+  "daily_spend_limit": "日別 · 利用額上限",
+  "daily_request_limit": "日別 · リクエスト上限",
+  "minute_spend": "分別 · 利用額",
+  "minute_requests": "分別 · リクエスト数",
+  "minute_spend_limit": "分別 · 利用額上限",
+  "minute_request_limit": "分別 · リクエスト上限"
+}

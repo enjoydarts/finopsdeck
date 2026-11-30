@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez le niveau Finance pour consulter la facturation.",
+  "description": "Soldes, crédits gratuits et coûts quotidiens facturés par produit.",
+  "balance": "Solde du compte",
+  "credit": "Crédit du compte",
+  "prepayment": "Prépaiement",
+  "pending_costs": "Coûts en attente",
+  "free_credit_limit": "Crédits gratuits inclus",
+  "free_credits_used": "Crédits gratuits utilisés",
+  "free_credits_left": "Crédits gratuits restants",
+  "daily_cost": "Coût quotidien facturé",
+  "daily_product_cost": "Coût quotidien par produit"
+}

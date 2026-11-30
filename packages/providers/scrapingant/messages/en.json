@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Subscription credit balance and allowance.",
+  "remaining_credits": "Remaining credits",
+  "credit_limit": "Plan credit allowance"
+}

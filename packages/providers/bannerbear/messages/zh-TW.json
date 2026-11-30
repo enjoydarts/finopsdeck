@@ -1,0 +1,8 @@
+{
+  "name": "Bannerbear",
+  "description": "帳戶每月 API 點數用量與配額。",
+  "permissions": "從專案設定複製專案 API 金鑰。",
+  "apiKey": "API 金鑰",
+  "used_credits": "已用點數",
+  "credit_limit": "每月點數配額"
+}

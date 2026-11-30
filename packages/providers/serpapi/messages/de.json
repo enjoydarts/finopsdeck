@@ -1,0 +1,15 @@
+{
+  "name": "SerpApi",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Monatliche Suchanfragen, verbleibende Credits und stündlicher Durchsatz.",
+  "monthly_search_limit": "Monatliches Suchkontingent",
+  "searches_left": "Verbleibende Suchanfragen",
+  "monthly_searches": "Monatliche Suchanfragen",
+  "hourly_searches": "Suchanfragen in dieser Stunde",
+  "hourly_limit": "Stündliches Suchlimit",
+  "plan_price": "Monatlicher Tarifpreis",
+  "plan_searches_left": "Verbleibende Tarif-Suchanfragen",
+  "extra_credits": "Zusätzliche Credits",
+  "last_hour_searches": "Suchanfragen der letzten Stunde"
+}

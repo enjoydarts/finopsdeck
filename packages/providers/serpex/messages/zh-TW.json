@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "組織點數與過去七天的請求統計。",
+  "remaining_credits": "剩餘點數",
+  "credits_used": "已用點數",
+  "requests_7d": "近七天請求數",
+  "successful_7d": "近七天成功請求數",
+  "failed_7d": "近七天失敗請求數",
+  "no_results_7d": "近七天無結果請求數"
+}

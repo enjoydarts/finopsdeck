@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Saldo disponível da carteira, dinheiro, crédito promocional e linha de crédito pós-paga.",
+  "permissions": "Use uma chave de API secreta da carteira a monitorar. A chave pode fazer solicitações cobradas por uso.",
+  "apiKey": "Chave de API",
+  "available_balance": "Saldo disponível",
+  "ledger_balance": "Saldo contábil",
+  "cash_balance": "Saldo em dinheiro",
+  "promotional_credit": "Crédito promocional",
+  "credit_line_remaining": "Linha de crédito pós-paga restante",
+  "amount_due": "Valor devido na linha de crédito"
+}

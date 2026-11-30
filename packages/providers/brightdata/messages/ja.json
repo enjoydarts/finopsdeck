@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "APIキー",
+  "permissions": "請求情報を取得するにはFinance権限が必要です。",
+  "description": "アカウント残高、無料クレジット、製品別の日次請求額。",
+  "balance": "アカウント残高",
+  "credit": "アカウントの与信額",
+  "prepayment": "前払金",
+  "pending_costs": "未確定の利用額",
+  "free_credit_limit": "無料クレジット枠",
+  "free_credits_used": "消費した無料クレジット",
+  "free_credits_left": "残り無料クレジット",
+  "daily_cost": "日別請求額",
+  "daily_product_cost": "製品別の日次請求額"
+}

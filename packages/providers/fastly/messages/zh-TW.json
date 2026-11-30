@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "最新已開立帳單及以帳單幣別顯示的每月帳單紀錄。",
+  "permissions": "使用具有帳單權限的使用者建立的 global:read 權杖。",
+  "apiKey": "存取權杖",
+  "invoiced_amount": "帳單金額"
+}

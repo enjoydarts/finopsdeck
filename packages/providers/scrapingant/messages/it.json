@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Saldo e quota di crediti dell’abbonamento.",
+  "remaining_credits": "Crediti residui",
+  "credit_limit": "Quota crediti del piano"
+}

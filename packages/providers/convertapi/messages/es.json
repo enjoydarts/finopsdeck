@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "Conversiones usadas e incluidas en el período actual.",
+  "permissions": "El propietario o un administrador debe proporcionar el token maestro.",
+  "apiKey": "Token maestro",
+  "used_conversions": "Conversiones usadas",
+  "included_conversions": "Conversiones incluidas"
+}

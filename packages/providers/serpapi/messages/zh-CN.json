@@ -1,0 +1,15 @@
+{
+  "name": "SerpApi",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "每月搜索量、剩余积分和每小时吞吐量。",
+  "monthly_search_limit": "每月搜索配额",
+  "searches_left": "剩余搜索次数",
+  "monthly_searches": "每月搜索量",
+  "hourly_searches": "本小时搜索次数",
+  "hourly_limit": "每小时搜索上限",
+  "plan_price": "套餐月费",
+  "plan_searches_left": "套餐剩余搜索次数",
+  "extra_credits": "额外积分",
+  "last_hour_searches": "上小时搜索次数"
+}

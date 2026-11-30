@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Soldes et coûts quotidiens des modèles pour le compte Atlas Cloud.",
+  "permissions": "Utilisez une clé Model API autorisée à lire le solde et la facturation des modèles du compte. Elle peut aussi lancer des requêtes facturées à l’usage.",
+  "apiKey": "Clé Model API",
+  "available_balance": "Solde disponible",
+  "cash_balance": "Solde en espèces",
+  "bonus_balance": "Solde de bonus",
+  "subscription_bonus_balance": "Solde du bonus d’abonnement",
+  "frozen_balance": "Solde bloqué",
+  "daily_model_cost": "Coût quotidien des modèles"
+}

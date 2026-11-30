@@ -1,0 +1,7 @@
+{
+  "name": "Dynadot",
+  "description": "Fonds du compte par devise.",
+  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
+  "account_balance": "Solde du compte",
+  "apiKey": "Clé ou jeton API"
+}

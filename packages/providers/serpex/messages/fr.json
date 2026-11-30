@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API du compte de facturation.",
+  "description": "Crédits de l’organisation et requêtes des sept derniers jours.",
+  "remaining_credits": "Crédits restants",
+  "credits_used": "Crédits utilisés",
+  "requests_7d": "Requêtes sur sept jours",
+  "successful_7d": "Requêtes réussies sur sept jours",
+  "failed_7d": "Requêtes échouées sur sept jours",
+  "no_results_7d": "Requêtes sans résultat sur sept jours"
+}

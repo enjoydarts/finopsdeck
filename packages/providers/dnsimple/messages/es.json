@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Cargos de la cuenta y número de dominios y zonas.",
+  "permissions": "Utiliza credenciales de toda la cuenta de facturación.",
+  "apiKey": "Clave o token de API",
+  "organizationId": "ID de cuenta u organización",
+  "billingCurrency": "Moneda original de facturación",
+  "daily_issued_charges": "Cargos emitidos por día",
+  "daily_collected_charges": "Cargos cobrados por día",
+  "daily_outstanding": "Importe pendiente por día",
+  "daily_refunded_charges": "Cargos reembolsados por día",
+  "daily_product_charges": "Cargos diarios por tipo de producto",
+  "domain_count": "Dominios de la cuenta",
+  "zone_count": "Zonas DNS de la cuenta"
+}

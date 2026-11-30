@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "Crediti disponibili per elaborare documenti.",
+  "permissions": "Usa la chiave API della dashboard PDF.co.",
+  "apiKey": "Chiave API",
+  "remaining_credits": "Crediti rimanenti"
+}

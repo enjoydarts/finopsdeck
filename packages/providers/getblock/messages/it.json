@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "Credito prepagato e unità di calcolo residue dell’account GetBlock.",
+  "permissions": "Usa una chiave Platform API di GetBlock. Permette anche di gestire le risorse dell’account.",
+  "apiKey": "Chiave Platform API",
+  "prepaid_balance": "Saldo del credito prepagato",
+  "compute_units_remaining": "Unità di calcolo residue",
+  "plan_compute_units_remaining": "Unità di calcolo residue del piano",
+  "extra_compute_units_remaining": "Unità di calcolo residue delle ricariche"
+}

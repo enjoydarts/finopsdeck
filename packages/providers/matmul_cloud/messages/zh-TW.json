@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "預付餘額、過去 24 小時支出與儲值，以及帳戶限制。",
+  "permissions": "使用帳戶擁有者 API 金鑰。此金鑰也可管理部署與帳務。",
+  "apiKey": "API 金鑰",
+  "credit_balance": "可用餘額",
+  "spent_last_24h": "過去 24 小時支出",
+  "purchased_last_24h": "過去 24 小時購買的點數",
+  "daily_spend_limit": "每日支出上限",
+  "instance_limit": "執行個體上限"
+}

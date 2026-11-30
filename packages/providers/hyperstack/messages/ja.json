@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "組織の前日の利用料と仮想マシン、ボリューム、クラスター別の費用。",
+  "permissions": "請求を閲覧できるユーザーが対象組織で作成したキーを使用します。キーはユーザー権限を継承します。",
+  "apiKey": "API キー",
+  "previous_day_cost": "前日の利用料合計",
+  "previous_day_vm_cost": "前日の仮想マシン費用",
+  "previous_day_volume_cost": "前日のボリューム費用",
+  "previous_day_cluster_cost": "前日のクラスター費用"
+}

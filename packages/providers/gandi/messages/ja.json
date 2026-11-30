@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "組織の前払い残高と未払い注文額。",
+  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "apiKey": "APIキーまたはトークン",
+  "organizationId": "アカウントまたは組織ID",
+  "billingCurrency": "請求元の通貨",
+  "prepaid_warning_threshold": "前払い残高の警告しきい値",
+  "annual_purchases": "直近12か月の購入額",
+  "outstanding_orders": "未払いの注文額"
+}

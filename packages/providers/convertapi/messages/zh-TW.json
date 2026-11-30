@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "目前方案週期已用與內含的轉換次數。",
+  "permissions": "需要帳戶擁有者或管理員提供主權杖。",
+  "apiKey": "主權杖",
+  "used_conversions": "已用轉換次數",
+  "included_conversions": "方案內含的轉換次數"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Addebiti del conto e conteggio di domini e zone.",
+  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
+  "apiKey": "Chiave o token API",
+  "organizationId": "ID del conto o dell’organizzazione",
+  "billingCurrency": "Valuta originale di fatturazione",
+  "daily_issued_charges": "Addebiti emessi per giorno",
+  "daily_collected_charges": "Addebiti incassati per giorno",
+  "daily_outstanding": "Importo in sospeso per giorno",
+  "daily_refunded_charges": "Addebiti rimborsati per giorno",
+  "daily_product_charges": "Addebiti giornalieri per tipo di prodotto",
+  "domain_count": "Domini del conto",
+  "zone_count": "Zone DNS del conto"
+}

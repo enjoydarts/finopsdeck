@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "GPU レンタルと関連サービスの前払い残高。",
+  "permissions": "user_read を付与した API キーでアカウント残高を参照します。",
+  "apiKey": "API キー",
+  "credit_balance": "アカウント残高"
+}

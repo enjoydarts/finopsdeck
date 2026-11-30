@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "Ultima fattura emessa e storico mensile nella valuta di fatturazione.",
+  "permissions": "Usa un token global:read di un utente con accesso alle fatture.",
+  "apiKey": "Token di accesso",
+  "invoiced_amount": "Importo fatturato"
+}

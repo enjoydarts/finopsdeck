@@ -1,0 +1,31 @@
+import dynadot from '../../dynadot/messages/index.ts'
+import namesilo from '../../namesilo/messages/index.ts'
+import gandi from '../../gandi/messages/index.ts'
+import dnsimple from '../../dnsimple/messages/index.ts'
+import type {ConnectionGuide} from '../../src/provider-registration.ts'
+
+export const domainMessages = {dynadot,namesilo,gandi,dnsimple}
+export const domainGuides: readonly (readonly [string,ConnectionGuide])[] = [
+  ['dynadot',{
+    url:'https://www.dynadot.com/domain/api-commands',
+    steps:[['open','Dynadot → My Domains → API'],['choose','Enable API access → Generate API key'],
+      ['copy','Production API key','apiKey']]
+  }],
+  ['namesilo',{
+    url:'https://www.namesilo.com/api-reference',
+    steps:[['open','NameSilo → Account → API Manager'],['choose','Generate API key'],
+      ['copy','API key','apiKey'],['copy','Account funds currency (three-letter code)','billingCurrency']]
+  }],
+  ['gandi',{
+    url:'https://api.gandi.net/docs/billing/',
+    steps:[['open','Gandi Admin → Organizations → select your billing organization'],['copy','Organization ID','organizationId'],
+      ['choose','Sharing → Create a token'],['assign','Read billing information for the organization'],
+      ['copy','Personal access token','apiKey'],['copy','Optional invoice currency for purchases and outstanding orders','billingCurrency']]
+  }],
+  ['dnsimple',{
+    url:'https://developer.dnsimple.com/v2/billing-charges/',
+    steps:[['open','DNSimple → Account → Settings'],['copy','Account ID','organizationId'],
+      ['choose','Access Tokens → Create account token'],['copy','Account access token','apiKey'],
+      ['copy','Currency from the account’s invoice','billingCurrency']]
+  }]
+]

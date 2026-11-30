@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "現在の使用クレジット、基本枠、超過利用を含む上限。",
+  "permissions": "PDFShiftのダッシュボードにあるAPIキーを使用します。",
+  "apiKey": "APIキー",
+  "remaining_credits": "残りクレジット",
+  "used_credits": "使用済みクレジット",
+  "base_allowance": "基本プランのクレジット枠",
+  "effective_limit": "有効クレジット上限"
+}

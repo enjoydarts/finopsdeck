@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "사용 크레딧, 기본 할당량 및 초과 사용을 포함한 한도입니다.",
+  "permissions": "PDFShift 대시보드의 API 키를 사용하세요.",
+  "apiKey": "API 키",
+  "remaining_credits": "남은 크레딧",
+  "used_credits": "사용 크레딧",
+  "base_allowance": "기본 요금제 할당량",
+  "effective_limit": "실제 크레딧 한도"
+}

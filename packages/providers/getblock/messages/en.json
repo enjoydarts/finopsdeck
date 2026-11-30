@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "Prepaid credit and remaining Compute Units for the GetBlock account.",
+  "permissions": "Use a GetBlock Platform API key. It can also manage resources in the account.",
+  "apiKey": "Platform API key",
+  "prepaid_balance": "Prepaid credit balance",
+  "compute_units_remaining": "Remaining Compute Units",
+  "plan_compute_units_remaining": "Remaining plan Compute Units",
+  "extra_compute_units_remaining": "Remaining top-up Compute Units"
+}

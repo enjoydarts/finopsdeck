@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "계정 청구액 및 도메인과 영역 수.",
+  "permissions": "청구 계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "apiKey": "API 키 또는 토큰",
+  "organizationId": "계정 또는 조직 ID",
+  "billingCurrency": "청구 원본 통화",
+  "daily_issued_charges": "일일 청구 금액",
+  "daily_collected_charges": "일일 수금 금액",
+  "daily_outstanding": "일일 미수 금액",
+  "daily_refunded_charges": "일일 환불 청구 건수",
+  "daily_product_charges": "제품 유형별 일일 청구액",
+  "domain_count": "계정 도메인 수",
+  "zone_count": "계정 DNS 영역 수"
+}

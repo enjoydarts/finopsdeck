@@ -1,0 +1,21 @@
+{
+  "name": "Runpod",
+  "description": "Solde du compte et dépenses quotidiennes de calcul, de stockage et de points de terminaison.",
+  "permissions": "Créez une clé API dans le compte ou l’équipe à surveiller et accordez billing:read.",
+  "apiKey": "Clé API",
+  "account_balance": "Solde du compte",
+  "daily_cost": "Coût quotidien total",
+  "daily_pod_gpu_cost": "Coût GPU quotidien des Pods",
+  "daily_pod_cpu_cost": "Coût CPU quotidien des Pods",
+  "daily_pod_disk_cost": "Coût disque quotidien des Pods",
+  "daily_serverless_gpu_cost": "Coût GPU quotidien Serverless",
+  "daily_serverless_cpu_cost": "Coût CPU quotidien Serverless",
+  "daily_serverless_disk_cost": "Coût disque quotidien Serverless",
+  "daily_serverless_fee": "Frais de plateforme quotidiens Serverless",
+  "daily_standard_storage_cost": "Coût de stockage standard quotidien",
+  "daily_high_performance_storage_cost": "Coût quotidien du stockage hautes performances",
+  "daily_public_endpoint_cost": "Coût quotidien des points de terminaison publics",
+  "daily_cluster_gpu_cost": "Coût GPU quotidien des clusters",
+  "daily_cluster_disk_cost": "Coût disque quotidien des clusters",
+  "daily_cluster_network_cost": "Coût réseau quotidien des clusters"
+}

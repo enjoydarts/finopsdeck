@@ -1,0 +1,12 @@
+{
+  "name": "SearchApi",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Ricerche mensili, crediti residui e capacità oraria.",
+  "monthly_search_limit": "Quota mensile di ricerche",
+  "searches_left": "Ricerche residue",
+  "monthly_searches": "Ricerche mensili",
+  "hourly_searches": "Ricerche in questa ora",
+  "hourly_limit": "Limite orario di ricerche",
+  "remaining_credits": "Crediti residui"
+}

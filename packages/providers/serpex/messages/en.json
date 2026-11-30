@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Organization credits and seven-day request statistics.",
+  "remaining_credits": "Remaining credits",
+  "credits_used": "Credits used",
+  "requests_7d": "Requests in seven days",
+  "successful_7d": "Successful requests in seven days",
+  "failed_7d": "Failed requests in seven days",
+  "no_results_7d": "Requests with no results in seven days"
+}

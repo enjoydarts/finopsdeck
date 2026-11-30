@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "アカウントのリクエスト数、失敗数、現在の同時実行数。",
+  "concurrent_requests": "同時リクエスト数",
+  "request_count": "アカウントのリクエスト数",
+  "failed_requests": "失敗リクエスト数"
+}

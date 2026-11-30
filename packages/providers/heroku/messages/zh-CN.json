@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "个人账户已开具的发票，含费用和抵扣额。",
+  "permissions": "使用可读取账户发票的个人授权令牌，并输入发票上的币种。",
+  "apiKey": "个人授权令牌",
+  "billingCurrency": "发票币种代码",
+  "invoice_total": "已开具发票总额",
+  "invoice_charges": "发票费用",
+  "invoice_credits": "发票抵扣额"
+}

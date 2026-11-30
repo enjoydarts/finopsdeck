@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "Finalized monthly invoice totals for visible billing profiles, by currency.",
+  "permissions": "Use a Token Manager token from a contract owner or administrator with invoice access.",
+  "apiKey": "Authentication token",
+  "monthly_invoice_total": "Finalized invoice total by posting month"
+}

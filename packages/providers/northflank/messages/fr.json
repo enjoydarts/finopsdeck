@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "Coût d’utilisation quotidien, soldes de crédits et factures émises de l’organisation.",
+  "permissions": "Créez un jeton API d’organisation avec Organisation → Admin → Billing → Read.",
+  "apiKey": "Jeton API d’organisation",
+  "available_credit": "Crédit disponible",
+  "pending_credit": "Crédit en attente",
+  "customer_balance_adjustment": "Ajustement du solde client",
+  "daily_cost": "Coût d’utilisation quotidien",
+  "invoice_total": "Total de la facture émise"
+}

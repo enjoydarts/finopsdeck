@@ -24,7 +24,7 @@ export async function collectReports(
     const results = await Promise.allSettled(reports.slice(offset,offset + 4).map(async ({adapter,asOf,resourceId}) => {
       const http = createProviderHttp(manifest,adapter,values,fetcher,undefined,asOf)
       const payload = await http.get()
-      const ctx = {manifest,asOf,resourceId:adapter.resourceId?.(values) ?? resourceId,
+      const ctx = {manifest,asOf,resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
       const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
       return raw.length ? observations(ctx,raw) : []

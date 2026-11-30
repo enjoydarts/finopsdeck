@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Atlas Cloud アカウント全体の残高と日次モデル利用料。",
+  "permissions": "アカウント残高とアカウント全体のモデル請求情報を読み取れる Model API キーを使用します。同じキーで従量課金のリクエストも実行できます。",
+  "apiKey": "Model API キー",
+  "available_balance": "利用可能な残高",
+  "cash_balance": "現金残高",
+  "bonus_balance": "ボーナス残高",
+  "subscription_bonus_balance": "サブスクリプションのボーナス残高",
+  "frozen_balance": "凍結中の残高",
+  "daily_model_cost": "日次モデル利用料"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "Uso, quota base e limite effettivo dei crediti inclusi gli extra.",
+  "permissions": "Usa la chiave API della dashboard PDFShift.",
+  "apiKey": "Chiave API",
+  "remaining_credits": "Crediti rimanenti",
+  "used_credits": "Crediti utilizzati",
+  "base_allowance": "Quota base del piano",
+  "effective_limit": "Limite effettivo di crediti"
+}

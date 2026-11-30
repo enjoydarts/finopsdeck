@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Frais du compte et nombre de domaines et de zones.",
+  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
+  "apiKey": "Clé ou jeton API",
+  "organizationId": "Identifiant du compte ou de l’organisation",
+  "billingCurrency": "Devise de facturation d’origine",
+  "daily_issued_charges": "Frais facturés par jour",
+  "daily_collected_charges": "Frais encaissés par jour",
+  "daily_outstanding": "Montant restant dû par jour",
+  "daily_refunded_charges": "Frais remboursés par jour",
+  "daily_product_charges": "Frais quotidiens par type de produit",
+  "domain_count": "Domaines du compte",
+  "zone_count": "Zones DNS du compte"
+}

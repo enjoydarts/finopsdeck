@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "Clave API",
+  "permissions": "Usa una clave API de la cuenta de facturación.",
+  "description": "Solicitudes, fallos y concurrencia en tiempo real.",
+  "concurrent_requests": "Solicitudes simultáneas",
+  "request_count": "Solicitudes de la cuenta",
+  "failed_requests": "Solicitudes fallidas"
+}

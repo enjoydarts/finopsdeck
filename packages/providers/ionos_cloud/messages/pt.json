@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "Totais mensais das faturas definitivas dos perfis visíveis, por moeda.",
+  "permissions": "Use um token do Token Manager de um proprietário ou administrador do contrato com acesso às faturas.",
+  "apiKey": "Token de autenticação",
+  "monthly_invoice_total": "Total das faturas definitivas por mês de lançamento"
+}

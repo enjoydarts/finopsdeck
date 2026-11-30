@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "訂閱點數餘額與配額。",
+  "remaining_credits": "剩餘點數",
+  "credit_limit": "方案點數配額"
+}

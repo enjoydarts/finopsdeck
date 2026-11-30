@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "Costi di utilizzo dell’organizzazione del giorno precedente per macchine virtuali, volumi e cluster.",
+  "permissions": "Usa una chiave dell’organizzazione di fatturazione creata da un utente con accesso in lettura. La chiave eredita i suoi permessi.",
+  "apiKey": "Chiave API",
+  "previous_day_cost": "Costo totale di utilizzo del giorno precedente",
+  "previous_day_vm_cost": "Costo delle macchine virtuali del giorno precedente",
+  "previous_day_volume_cost": "Costo dei volumi del giorno precedente",
+  "previous_day_cluster_cost": "Costo dei cluster del giorno precedente"
+}

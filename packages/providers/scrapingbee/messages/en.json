@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Scraping credits and concurrent request limits.",
+  "credit_limit": "Plan credit allowance",
+  "credits_used": "Credits used",
+  "concurrent_requests": "Concurrent requests",
+  "concurrency_limit": "Concurrency limit"
+}

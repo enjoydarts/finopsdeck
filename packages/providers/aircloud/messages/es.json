@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Saldos disponible y contabilizado, uso pendiente y costos diarios de uso.",
+  "permissions": "Usa una clave con acceso de lectura a facturación e introduce el UUID de la cuenta. Las claves Finance también pueden cambiar la configuración.",
+  "apiKey": "Clave API",
+  "billingAccountUuid": "UUID de la cuenta de facturación",
+  "available_balance": "Saldo disponible",
+  "ledger_balance": "Saldo contable",
+  "daily_cost": "Costo diario de uso",
+  "unposted_usage_cost": "Costo de uso pendiente de contabilizar",
+  "daily_billable_seconds": "Segundos facturables diarios"
+}

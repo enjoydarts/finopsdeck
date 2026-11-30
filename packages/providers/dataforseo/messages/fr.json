@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "Mot de passe API",
+  "permissions": "Utilisez les identifiants API de la rubrique API Access.",
+  "username": "Identifiant API",
+  "description": "Solde, dépôts, dépenses et limites de requêtes du compte API.",
+  "balance": "Solde du compte",
+  "total_deposits": "Total des dépôts",
+  "daily_spend": "Par jour · dépenses",
+  "daily_requests": "Par jour · requêtes",
+  "daily_spend_limit": "Par jour · plafond de dépenses",
+  "daily_request_limit": "Par jour · plafond de requêtes",
+  "minute_spend": "Par minute · dépenses",
+  "minute_requests": "Par minute · requêtes",
+  "minute_spend_limit": "Par minute · plafond de dépenses",
+  "minute_request_limit": "Par minute · plafond de requêtes"
+}

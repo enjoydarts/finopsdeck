@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "계정에 남은 크레딧 · 파일 변환.",
+  "permissions": "user.read 범위로 키를 만드세요.",
+  "apiKey": "API 키",
+  "remaining_credits": "남은 크레딧"
+}

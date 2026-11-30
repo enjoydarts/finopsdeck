@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "Monatliche Summen endgültiger Rechnungen sichtbarer Abrechnungsprofile nach Währung.",
+  "permissions": "Verwende ein Token aus dem Token Manager eines Vertragsinhabers oder Administrators mit Rechnungszugriff.",
+  "apiKey": "Authentifizierungstoken",
+  "monthly_invoice_total": "Endgültiger Rechnungsbetrag nach Buchungsmonat"
+}

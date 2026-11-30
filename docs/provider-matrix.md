@@ -1,6 +1,6 @@
 # Provider verification matrix
 
-The registry contains **67 external services and 787 distinct metric IDs**. Each adapter has tests with payloads shaped like the documented API. The local fixture adds one demonstration metric. The table lists representative endpoints. See the [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) sections for additional reports. Live verification is recorded where available.
+The registry contains **100 external services and 957 distinct metric IDs**. Each adapter has tests with payloads shaped like the documented API. The local fixture adds one demonstration metric. The table lists representative endpoints. See the [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) sections for additional reports. Live verification is recorded where available.
 
 The following provider references describe authentication, endpoint details, billing semantics, and data limits for additional services.
 
@@ -8,6 +8,11 @@ The following provider references describe authentication, endpoint details, bil
 - AI/ML API, Venice, Tavily, Firecrawl, Novita AI, SiliconFlow and NanoGPT. [AI and search APIs](providers/expansion-ai.md)
 - BrowserStack, Sauce Labs, CircleCI, Sumo Logic, PagerDuty, Segment and Bitly. [Developer SaaS](providers/expansion-saas.md)
 - Telnyx, Bird, Plivo, BulkSMS and Mailtrap. [Communications](providers/expansion-communications.md)
+- Vast.ai, Runpod, Hyperstack, IONOS Cloud, Compute Network, Wasabi and Atlas Cloud. [Cloud compute and storage](providers/expansion-cloud-next.md)
+- Heroku, Northflank, MatMul Cloud, Aircloud, GetBlock and Hanzo. [Cloud platforms](providers/expansion-cloud-platforms.md)
+- Apify, SerpApi, SearchApi.io, ScrapingBee, ScrapingAnt, ScraperAPI, DataForSEO, Serpex and Bright Data. [Search and automation](providers/expansion-search-next.md)
+- GitLab, Fastly, CloudConvert, PDF.co, PDFShift, ConvertAPI and Bannerbear. [Developer tools and document processing](providers/expansion-saas-next.md)
+- Dynadot, NameSilo, Gandi and DNSimple. [Domain registration](providers/expansion-domains.md)
 
 | Provider and official reference | Read endpoint | Credential and plan conditions | Reported metrics |
 | --- | --- | --- | --- |

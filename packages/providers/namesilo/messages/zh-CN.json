@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "以确认的原币种显示当前资金。",
+  "permissions": "请使用可访问整个账单账户的凭据。",
+  "account_balance": "账户余额",
+  "apiKey": "API 密钥或令牌",
+  "billingCurrency": "账单原币种"
+}

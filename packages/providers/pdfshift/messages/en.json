@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "Current credit usage, base allowance and effective ceiling including overage.",
+  "permissions": "Use the API key from your PDFShift dashboard.",
+  "apiKey": "API key",
+  "remaining_credits": "Remaining credits",
+  "used_credits": "Credits used",
+  "base_allowance": "Base plan allowance",
+  "effective_limit": "Effective credit limit"
+}

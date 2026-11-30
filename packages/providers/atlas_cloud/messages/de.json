@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Kontoguthaben und tägliche Modellkosten des Atlas-Cloud-Kontos.",
+  "permissions": "Verwende einen Model-API-Schlüssel mit Lesezugriff auf Kontoguthaben und Modellabrechnung. Er kann auch kostenpflichtige Anfragen ausführen.",
+  "apiKey": "Model-API-Schlüssel",
+  "available_balance": "Verfügbares Guthaben",
+  "cash_balance": "Barguthaben",
+  "bonus_balance": "Bonusguthaben",
+  "subscription_bonus_balance": "Abonnementbonusguthaben",
+  "frozen_balance": "Gesperrtes Guthaben",
+  "daily_model_cost": "Tägliche Modellkosten"
+}

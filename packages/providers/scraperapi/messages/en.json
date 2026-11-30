@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Account request count, failures and live concurrency.",
+  "concurrent_requests": "Concurrent requests",
+  "request_count": "Account request count",
+  "failed_requests": "Failed requests"
+}

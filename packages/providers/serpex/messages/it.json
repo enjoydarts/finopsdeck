@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Crediti dell’organizzazione e richieste degli ultimi sette giorni.",
+  "remaining_credits": "Crediti residui",
+  "credits_used": "Crediti utilizzati",
+  "requests_7d": "Richieste in sette giorni",
+  "successful_7d": "Richieste riuscite in sette giorni",
+  "failed_7d": "Richieste non riuscite in sette giorni",
+  "no_results_7d": "Richieste senza risultati in sette giorni"
+}

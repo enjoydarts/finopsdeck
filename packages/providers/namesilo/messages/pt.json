@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "Fundos atuais na moeda confirmada da conta.",
+  "permissions": "Use credenciais para toda a conta de cobrança.",
+  "account_balance": "Saldo da conta",
+  "apiKey": "Chave ou token de API",
+  "billingCurrency": "Moeda de cobrança original"
+}

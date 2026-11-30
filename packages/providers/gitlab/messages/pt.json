@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "Assentos, membros faturáveis e minutos de CI do grupo principal.",
+  "permissions": "Use um token pessoal de proprietário do grupo com read_api.",
+  "apiKey": "Token de acesso",
+  "organizationId": "ID do grupo principal",
+  "used_seats": "Assentos em uso",
+  "peak_seats": "Pico de assentos no período",
+  "billable_members": "Membros faturáveis",
+  "compute_minutes": "Minutos de computação usados",
+  "monthly_compute_minutes": "Minutos usados da cota mensal",
+  "purchased_compute_minutes": "Minutos usados da cota adquirida"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Soldes disponible et comptabilisé, utilisation non réglée et coûts d’utilisation quotidiens.",
+  "permissions": "Utilisez une clé autorisée à lire la facturation et indiquez l’UUID du compte. Une clé Finance peut aussi modifier les paramètres.",
+  "apiKey": "Clé API",
+  "billingAccountUuid": "UUID du compte de facturation",
+  "available_balance": "Solde disponible",
+  "ledger_balance": "Solde comptable",
+  "daily_cost": "Coût d’utilisation quotidien",
+  "unposted_usage_cost": "Coût d’utilisation non comptabilisé",
+  "daily_billable_seconds": "Secondes facturables quotidiennes"
+}

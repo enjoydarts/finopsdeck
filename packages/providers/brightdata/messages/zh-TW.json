@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "API 金鑰",
+  "permissions": "使用 Finance 權限等級讀取帳單。",
+  "description": "帳戶餘額、免費點數與各產品的每日計費金額。",
+  "balance": "帳戶餘額",
+  "credit": "帳戶信用額",
+  "prepayment": "預付款",
+  "pending_costs": "待結費用",
+  "free_credit_limit": "免費點數配額",
+  "free_credits_used": "已用免費點數",
+  "free_credits_left": "剩餘免費點數",
+  "daily_cost": "每日計費金額",
+  "daily_product_cost": "各產品每日計費金額"
+}

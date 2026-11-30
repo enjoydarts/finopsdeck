@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "Créditos de la cuenta disponibles para procesar documentos.",
+  "permissions": "Usa la clave API del panel de PDF.co.",
+  "apiKey": "Clave de API",
+  "remaining_credits": "Créditos restantes"
+}

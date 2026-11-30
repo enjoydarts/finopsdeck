@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "Coûts d’utilisation de la veille pour l’organisation, les machines virtuelles, les volumes et les clusters.",
+  "permissions": "Utilisez une clé de l’organisation de facturation créée par un utilisateur autorisé à lire les frais. La clé hérite de ses autorisations.",
+  "apiKey": "Clé API",
+  "previous_day_cost": "Coût d’utilisation total de la veille",
+  "previous_day_vm_cost": "Coût des machines virtuelles de la veille",
+  "previous_day_volume_cost": "Coût des volumes de la veille",
+  "previous_day_cluster_cost": "Coût des clusters de la veille"
+}

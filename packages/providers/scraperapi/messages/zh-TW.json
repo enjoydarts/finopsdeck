@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "帳戶請求數、失敗數與即時並行數。",
+  "concurrent_requests": "並行請求數",
+  "request_count": "帳戶請求數",
+  "failed_requests": "失敗請求數"
+}

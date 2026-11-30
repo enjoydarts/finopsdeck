@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "사용 가능 잔액, 원장 잔액, 미결제 사용량 및 일별 사용 비용입니다.",
+  "permissions": "청구 읽기 권한이 있는 키와 청구 계정 UUID를 입력하세요. Finance 키로 결제 설정도 관리할 수 있습니다.",
+  "apiKey": "API 키",
+  "billingAccountUuid": "청구 계정 UUID",
+  "available_balance": "사용 가능한 잔액",
+  "ledger_balance": "원장 잔액",
+  "daily_cost": "일별 사용 비용",
+  "unposted_usage_cost": "미기장 사용 비용",
+  "daily_billable_seconds": "일별 과금 시간(초)"
+}

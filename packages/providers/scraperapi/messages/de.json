@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Anfragen, Fehler und aktuelle Parallelität.",
+  "concurrent_requests": "Parallele Anfragen",
+  "request_count": "Anfragen des Kontos",
+  "failed_requests": "Fehlgeschlagene Anfragen"
+}

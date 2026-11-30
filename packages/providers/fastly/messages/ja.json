@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "最新の発行済み請求書と、請求通貨での月別請求履歴。",
+  "permissions": "請求情報を閲覧できるユーザーのglobal:readトークンを使用します。",
+  "apiKey": "アクセストークン",
+  "invoiced_amount": "請求額"
+}

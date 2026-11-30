@@ -1,0 +1,8 @@
+{
+  "name": "Bannerbear",
+  "description": "アカウント全体の月間APIクレジット使用量と上限。",
+  "permissions": "プロジェクト設定からProject API Keyをコピーします。",
+  "apiKey": "APIキー",
+  "used_credits": "使用済みクレジット",
+  "credit_limit": "月間クレジット枠"
+}

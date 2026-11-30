@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Credit-Guthaben und Kontingent des Abos.",
+  "remaining_credits": "Verbleibende Credits",
+  "credit_limit": "Credit-Kontingent des Tarifs"
+}

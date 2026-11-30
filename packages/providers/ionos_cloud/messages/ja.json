@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "閲覧できる請求プロファイルの確定済み月次請求書を通貨別に集計します。",
+  "permissions": "請求書を閲覧できる契約所有者または管理者の Token Manager トークンを使用します。",
+  "apiKey": "認証トークン",
+  "monthly_invoice_total": "計上月別の確定済み請求書合計"
+}

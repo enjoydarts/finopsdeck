@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "Remaining account credits for document processing.",
+  "permissions": "Use the API key from your PDF.co dashboard.",
+  "apiKey": "API key",
+  "remaining_credits": "Remaining credits"
+}

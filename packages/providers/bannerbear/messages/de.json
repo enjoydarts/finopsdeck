@@ -1,0 +1,8 @@
+{
+  "name": "Bannerbear",
+  "description": "Monatlicher API-Kreditverbrauch und Kontingent des Kontos.",
+  "permissions": "Projekt-API-Schlüssel aus den Projekteinstellungen kopieren.",
+  "apiKey": "API-Schlüssel",
+  "used_credits": "Verbrauchte Credits",
+  "credit_limit": "Monatliches Kreditkontingent"
+}

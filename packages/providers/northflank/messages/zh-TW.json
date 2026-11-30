@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "帳務組織的每日用量費用、點數餘額與已開立發票。",
+  "permissions": "建立具備 Organisation → Admin → Billing → Read 權限的組織 API 權杖。",
+  "apiKey": "組織 API 權杖",
+  "available_credit": "可用抵免額",
+  "pending_credit": "待生效抵免額",
+  "customer_balance_adjustment": "客戶餘額調整",
+  "daily_cost": "每日用量費用",
+  "invoice_total": "已開立發票總額"
+}

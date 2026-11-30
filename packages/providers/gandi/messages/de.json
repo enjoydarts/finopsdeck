@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "Prepaid-Guthaben und offene Bestellungen der Organisation.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
+  "account_balance": "Kontostand",
+  "apiKey": "API-Schlüssel oder Token",
+  "organizationId": "Konto- oder Organisations-ID",
+  "billingCurrency": "Originale Abrechnungswährung",
+  "prepaid_warning_threshold": "Warnschwelle für Prepaid-Guthaben",
+  "annual_purchases": "Käufe der letzten 12 Monate",
+  "outstanding_orders": "Offene Bestellungen"
+}

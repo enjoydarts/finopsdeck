@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "組織のクレジットと過去7日間のリクエスト統計。",
+  "remaining_credits": "残りクレジット",
+  "credits_used": "消費クレジット",
+  "requests_7d": "過去7日間のリクエスト数",
+  "successful_7d": "過去7日間の成功リクエスト数",
+  "failed_7d": "過去7日間の失敗リクエスト数",
+  "no_results_7d": "過去7日間の結果なしリクエスト数"
+}

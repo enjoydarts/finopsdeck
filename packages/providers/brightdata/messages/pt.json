@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "Chave de API",
+  "permissions": "Use o nível Finance para consultar a cobrança.",
+  "description": "Saldos, créditos gratuitos e custos diários faturados por produto.",
+  "balance": "Saldo da conta",
+  "credit": "Crédito da conta",
+  "prepayment": "Pré-pagamento",
+  "pending_costs": "Custos pendentes",
+  "free_credit_limit": "Créditos gratuitos incluídos",
+  "free_credits_used": "Créditos gratuitos usados",
+  "free_credits_left": "Créditos gratuitos restantes",
+  "daily_cost": "Custo diário faturado",
+  "daily_product_cost": "Custo diário por produto"
+}

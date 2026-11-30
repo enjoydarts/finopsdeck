@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "Kreditverbrauch, Grundkontingent und Obergrenze einschließlich Überschreitungen.",
+  "permissions": "Den API-Schlüssel aus dem PDFShift-Dashboard verwenden.",
+  "apiKey": "API-Schlüssel",
+  "remaining_credits": "Verbleibende Credits",
+  "used_credits": "Verbrauchte Credits",
+  "base_allowance": "Grundkontingent des Tarifs",
+  "effective_limit": "Effektives Kreditlimit"
+}

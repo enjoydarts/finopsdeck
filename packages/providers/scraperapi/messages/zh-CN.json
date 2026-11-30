@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "账户请求数、失败数和实时并发量。",
+  "concurrent_requests": "并发请求数",
+  "request_count": "账户请求数",
+  "failed_requests": "失败请求数"
+}

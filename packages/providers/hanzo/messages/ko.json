@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "지갑의 사용 가능 잔액, 현금, 프로모션 크레딧 및 후불 신용 한도입니다.",
+  "permissions": "모니터링할 청구 지갑의 비밀 API 키를 사용하세요. 이 키로 사용량에 따라 과금되는 요청도 보낼 수 있습니다.",
+  "apiKey": "API 키",
+  "available_balance": "사용 가능한 잔액",
+  "ledger_balance": "원장 잔액",
+  "cash_balance": "현금 잔액",
+  "promotional_credit": "프로모션 크레딧",
+  "credit_line_remaining": "남은 후불 신용 한도",
+  "amount_due": "신용 한도 미결제 금액"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "账户剩余点数，用于文档处理。",
+  "permissions": "使用 PDF.co 控制台的 API 密钥。",
+  "apiKey": "API 密钥",
+  "remaining_credits": "剩余点数"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "结算组织的每日用量费用、积分余额和已开具发票。",
+  "permissions": "创建具备 Organisation → Admin → Billing → Read 权限的组织 API 令牌。",
+  "apiKey": "组织 API 令牌",
+  "available_credit": "可用抵扣额",
+  "pending_credit": "待生效抵扣额",
+  "customer_balance_adjustment": "客户余额调整",
+  "daily_cost": "每日用量费用",
+  "invoice_total": "已开具发票总额"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "当前点数用量、基础配额和含超额设置的上限。",
+  "permissions": "使用 PDFShift 控制台的 API 密钥。",
+  "apiKey": "API 密钥",
+  "remaining_credits": "剩余点数",
+  "used_credits": "已用点数",
+  "base_allowance": "基础套餐配额",
+  "effective_limit": "实际点数上限"
+}

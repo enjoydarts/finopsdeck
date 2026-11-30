@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Atlas Cloud 账户的余额及每日模型费用。",
+  "permissions": "使用可读取账户余额和账户级模型账单的 Model API 密钥。同一密钥可发送按量计费的请求。",
+  "apiKey": "Model API 密钥",
+  "available_balance": "可用余额",
+  "cash_balance": "现金余额",
+  "bonus_balance": "赠送余额",
+  "subscription_bonus_balance": "订阅赠送余额",
+  "frozen_balance": "冻结余额",
+  "daily_model_cost": "每日模型费用"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "Saldo pré-pago para aluguel de GPUs e serviços relacionados.",
+  "permissions": "Use uma chave de API com user_read para consultar o saldo.",
+  "apiKey": "Chave de API",
+  "credit_balance": "Saldo da conta"
+}

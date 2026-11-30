@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "Used and included conversions in the current plan period.",
+  "permissions": "An account owner or administrator must supply the Master Token.",
+  "apiKey": "Master Token",
+  "used_conversions": "Conversions used",
+  "included_conversions": "Included conversions"
+}

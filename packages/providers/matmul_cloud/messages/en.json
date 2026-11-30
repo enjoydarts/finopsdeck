@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "Prepaid balance, rolling 24-hour spending and top-ups, and account limits.",
+  "permissions": "Use an account owner API key. The owner key can also manage deployments and billing.",
+  "apiKey": "API key",
+  "credit_balance": "Available balance",
+  "spent_last_24h": "Spent in the last 24 hours",
+  "purchased_last_24h": "Credits purchased in the last 24 hours",
+  "daily_spend_limit": "Daily spending limit",
+  "instance_limit": "Instance limit"
+}

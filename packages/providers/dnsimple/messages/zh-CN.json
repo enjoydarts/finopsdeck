@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "账户账单费用、域名数及区域数。",
+  "permissions": "请使用可访问整个账单账户的凭据。",
+  "apiKey": "API 密钥或令牌",
+  "organizationId": "账户或组织 ID",
+  "billingCurrency": "账单原币种",
+  "daily_issued_charges": "每日已出账费用",
+  "daily_collected_charges": "每日已收费用",
+  "daily_outstanding": "每日未收金额",
+  "daily_refunded_charges": "每日已退款账单数",
+  "daily_product_charges": "按产品类型的每日费用",
+  "domain_count": "账户域名数",
+  "zone_count": "账户 DNS 区域数"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "確認した原通貨で表示する現在の残高。",
+  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "apiKey": "APIキーまたはトークン",
+  "billingCurrency": "請求元の通貨"
+}

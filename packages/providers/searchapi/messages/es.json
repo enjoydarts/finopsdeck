@@ -1,0 +1,12 @@
+{
+  "name": "SearchApi",
+  "apiKey": "Clave API",
+  "permissions": "Usa una clave API de la cuenta de facturación.",
+  "description": "Búsquedas mensuales, créditos restantes y capacidad por hora.",
+  "monthly_search_limit": "Cupo mensual de búsquedas",
+  "searches_left": "Búsquedas restantes",
+  "monthly_searches": "Búsquedas mensuales",
+  "hourly_searches": "Búsquedas en esta hora",
+  "hourly_limit": "Límite de búsquedas por hora",
+  "remaining_credits": "Créditos restantes"
+}

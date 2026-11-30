@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "Tägliche Nutzungskosten, Guthaben und ausgestellte Rechnungen der Organisation.",
+  "permissions": "Erstelle ein Organisations-API-Token mit Organisation → Admin → Billing → Read.",
+  "apiKey": "Organisations-API-Token",
+  "available_credit": "Verfügbares Guthaben",
+  "pending_credit": "Ausstehendes Guthaben",
+  "customer_balance_adjustment": "Anpassung des Kundensaldos",
+  "daily_cost": "Tägliche Nutzungskosten",
+  "invoice_total": "Betrag der ausgestellten Rechnung"
+}

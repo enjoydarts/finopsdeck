@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Kontogebühren und Anzahl der Domains und Zonen.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
+  "apiKey": "API-Schlüssel oder Token",
+  "organizationId": "Konto- oder Organisations-ID",
+  "billingCurrency": "Originale Abrechnungswährung",
+  "daily_issued_charges": "Täglich berechnete Beträge",
+  "daily_collected_charges": "Täglich eingezogene Beträge",
+  "daily_outstanding": "Täglich offene Beträge",
+  "daily_refunded_charges": "Erstattete Gebühren pro Tag",
+  "daily_product_charges": "Tägliche Gebühren nach Produkttyp",
+  "domain_count": "Domains im Konto",
+  "zone_count": "DNS-Zonen im Konto"
+}

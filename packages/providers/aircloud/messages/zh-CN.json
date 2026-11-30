@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "账户可用余额、已入账余额、未结算用量和每日费用。",
+  "permissions": "使用可读取账单的密钥并输入结算账户 UUID。Finance 密钥还可管理账单设置。",
+  "apiKey": "API 密钥",
+  "billingAccountUuid": "结算账户 UUID",
+  "available_balance": "可用余额",
+  "ledger_balance": "账本余额",
+  "daily_cost": "每日用量费用",
+  "unposted_usage_cost": "未结算用量费用",
+  "daily_billable_seconds": "每日计费秒数"
+}

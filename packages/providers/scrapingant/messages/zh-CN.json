@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "订阅积分余额与配额。",
+  "remaining_credits": "剩余积分",
+  "credit_limit": "套餐积分配额"
+}

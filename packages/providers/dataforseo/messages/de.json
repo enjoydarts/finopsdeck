@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "API-Passwort",
+  "permissions": "Verwenden Sie die API-Zugangsdaten aus API Access.",
+  "username": "API-Login",
+  "description": "Guthaben, Einzahlungen, Ausgaben und Anfragelimits des API-Kontos.",
+  "balance": "Kontostand",
+  "total_deposits": "Gesamte Einzahlungen",
+  "daily_spend": "Pro Tag · Ausgaben",
+  "daily_requests": "Pro Tag · Anfragen",
+  "daily_spend_limit": "Pro Tag · Ausgabenlimit",
+  "daily_request_limit": "Pro Tag · Anfragelimit",
+  "minute_spend": "Pro Minute · Ausgaben",
+  "minute_requests": "Pro Minute · Anfragen",
+  "minute_spend_limit": "Pro Minute · Ausgabenlimit",
+  "minute_request_limit": "Pro Minute · Anfragelimit"
+}

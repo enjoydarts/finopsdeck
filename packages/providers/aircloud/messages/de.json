@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Verfügbares und gebuchtes Guthaben, offene Nutzung und tägliche Nutzungskosten.",
+  "permissions": "Verwende einen Schlüssel mit Lesezugriff auf die Abrechnung und gib die Konto-UUID an. Ein Finance-Schlüssel kann auch Einstellungen ändern.",
+  "apiKey": "API-Schlüssel",
+  "billingAccountUuid": "UUID des Abrechnungskontos",
+  "available_balance": "Verfügbares Guthaben",
+  "ledger_balance": "Gebuchter Kontostand",
+  "daily_cost": "Tägliche Nutzungskosten",
+  "unposted_usage_cost": "Noch nicht gebuchte Nutzungskosten",
+  "daily_billable_seconds": "Tägliche abrechenbare Sekunden"
+}

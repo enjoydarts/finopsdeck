@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "Remaining account credits for file conversions.",
+  "permissions": "Create a key with the user.read scope.",
+  "apiKey": "API key",
+  "remaining_credits": "Remaining credits"
+}

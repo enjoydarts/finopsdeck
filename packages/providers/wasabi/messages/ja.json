@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "スタンドアロンアカウントのストレージ、転送量、API リクエストの日次実績。",
+  "permissions": "アカウント単位の Stats API を読み取れるアクセスキーとシークレットキーを使用します。ルートキーには完全な管理権限があります。",
+  "accessKeyId": "アクセスキー ID",
+  "secretAccessKey": "シークレットアクセスキー",
+  "daily_stored_bytes": "アクティブストレージ",
+  "daily_padded_storage_bytes": "最小オブジェクトサイズを適用したアクティブストレージ",
+  "daily_deleted_storage_bytes": "最小保存期間内に削除されたストレージ",
+  "daily_upload_bytes": "日次アップロード量",
+  "daily_download_bytes": "日次ダウンロード量",
+  "daily_api_requests": "日次 API リクエスト数"
+}

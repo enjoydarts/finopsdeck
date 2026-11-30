@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Saldi disponibili e contabilizzati, utilizzo da contabilizzare e costi giornalieri.",
+  "permissions": "Usa una chiave con accesso in lettura e inserisci l’UUID dell’account di fatturazione. Una chiave Finance può anche cambiare le impostazioni.",
+  "apiKey": "Chiave API",
+  "billingAccountUuid": "UUID dell’account di fatturazione",
+  "available_balance": "Saldo disponibile",
+  "ledger_balance": "Saldo contabile",
+  "daily_cost": "Costo giornaliero d’uso",
+  "unposted_usage_cost": "Costo d’uso da contabilizzare",
+  "daily_billable_seconds": "Secondi fatturabili giornalieri"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "Issued personal account invoices, including charges and credits.",
+  "permissions": "Use a personal authorization token that can read account invoices. Enter the currency shown on your invoices.",
+  "apiKey": "Personal authorization token",
+  "billingCurrency": "Invoice currency code",
+  "invoice_total": "Issued invoice total",
+  "invoice_charges": "Invoice charges",
+  "invoice_credits": "Invoice credits"
+}

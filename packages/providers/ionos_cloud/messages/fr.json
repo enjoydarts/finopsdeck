@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "Totaux mensuels des factures définitives des profils visibles, par devise.",
+  "permissions": "Utilisez un jeton Token Manager d’un propriétaire ou administrateur de contrat autorisé à consulter les factures.",
+  "apiKey": "Jeton d’authentification",
+  "monthly_invoice_total": "Total des factures définitives par mois de comptabilisation"
+}

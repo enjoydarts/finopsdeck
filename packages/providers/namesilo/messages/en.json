@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "Current funds in the account’s confirmed currency.",
+  "permissions": "Use credentials for the complete billing account.",
+  "account_balance": "Account balance",
+  "apiKey": "API key or token",
+  "billingCurrency": "Source billing currency"
+}

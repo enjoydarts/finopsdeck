@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "钱包可用余额、现金、促销额度和后付费信用额度。",
+  "permissions": "使用要监控的账单钱包对应的秘密 API 密钥。该密钥可发送按量计费的请求。",
+  "apiKey": "API 密钥",
+  "available_balance": "可用余额",
+  "ledger_balance": "账本余额",
+  "cash_balance": "现金余额",
+  "promotional_credit": "促销额度",
+  "credit_line_remaining": "剩余后付费信用额度",
+  "amount_due": "信用额度未还金额"
+}

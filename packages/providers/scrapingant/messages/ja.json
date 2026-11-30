@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "サブスクリプションのクレジット残高と割当量。",
+  "remaining_credits": "残りクレジット",
+  "credit_limit": "プランのクレジット割当量"
+}

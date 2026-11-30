@@ -1,0 +1,7 @@
+{
+  "name": "Dynadot",
+  "description": "Kontoguthaben je Währung.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
+  "account_balance": "Kontostand",
+  "apiKey": "API-Schlüssel oder Token"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "請求組織の日次利用料、クレジット残高、発行済み請求書。",
+  "permissions": "Organisation → Admin → Billing → Read を付与した組織の API トークンを作成します。",
+  "apiKey": "組織の API トークン",
+  "available_credit": "利用可能なクレジット",
+  "pending_credit": "保留中のクレジット",
+  "customer_balance_adjustment": "顧客残高の調整額",
+  "daily_cost": "日次利用料",
+  "invoice_total": "発行済み請求書の合計額"
+}

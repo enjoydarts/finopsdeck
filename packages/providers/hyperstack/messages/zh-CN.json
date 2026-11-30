@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "组织前一日用量费用及虚拟机、卷和集群费用。",
+  "permissions": "使用有账单读取权限的用户在结算组织中创建的密钥。密钥继承用户权限。",
+  "apiKey": "API 密钥",
+  "previous_day_cost": "前一日用量费用总额",
+  "previous_day_vm_cost": "前一日虚拟机费用",
+  "previous_day_volume_cost": "前一日卷费用",
+  "previous_day_cluster_cost": "前一日集群费用"
+}

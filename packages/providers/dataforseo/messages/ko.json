@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "API 비밀번호",
+  "permissions": "API Access의 API 로그인과 API 비밀번호를 사용하세요.",
+  "username": "API 로그인",
+  "description": "API 계정 잔액, 입금액, 지출 및 요청 한도입니다.",
+  "balance": "계정 잔액",
+  "total_deposits": "총 입금액",
+  "daily_spend": "일별 · 지출",
+  "daily_requests": "일별 · 요청 수",
+  "daily_spend_limit": "일별 · 지출 한도",
+  "daily_request_limit": "일별 · 요청 한도",
+  "minute_spend": "분당 · 지출",
+  "minute_requests": "분당 · 요청 수",
+  "minute_spend_limit": "분당 · 지출 한도",
+  "minute_request_limit": "분당 · 요청 한도"
+}

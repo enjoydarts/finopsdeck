@@ -2,6 +2,8 @@ import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.t
 import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
+const dailyReportedCosts = new Set(['oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','runpod','venice']);
+
 type Amount = {currency:string; amount:string};
 interface ReportedReading {
   connectionId:string;
@@ -37,7 +39,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
-  const reportedMonth = (providerId === 'oci' || providerId === 'posthog') && resourceId === undefined;
+  const reportedMonth = dailyReportedCosts.has(providerId) && resourceId === undefined;
   const [points,billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId,axis:reportedMonth ? 'reported' : undefined}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []

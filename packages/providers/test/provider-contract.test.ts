@@ -5,6 +5,7 @@ import {providerHistoryCadence,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 
 test('catalog contract covers each registered metric and uses its translated label', () => {
+  assert.ok(providerCatalog.filter(provider => !provider.synthetic).length >= 100);
   for (const provider of providerCatalog) {
     const contract = findProviderContract(provider.id)!
     assert.equal(contract.verification,provider.id === 'cloudflare' ? 'beta' : 'experimental')

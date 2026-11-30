@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "Créditos de la cuenta disponibles para convertir archivos.",
+  "permissions": "Crea una clave con el permiso user.read.",
+  "apiKey": "Clave de API",
+  "remaining_credits": "Créditos restantes"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "Factures émises du compte personnel, avec les frais et les crédits.",
+  "permissions": "Utilisez un jeton d’autorisation personnelle pouvant lire les factures et indiquez la devise qui y figure.",
+  "apiKey": "Jeton d’autorisation personnelle",
+  "billingCurrency": "Code de devise de la facture",
+  "invoice_total": "Total de la facture émise",
+  "invoice_charges": "Frais de la facture",
+  "invoice_credits": "Crédits sur la facture"
+}

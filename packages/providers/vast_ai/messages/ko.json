@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "GPU 임대와 관련 서비스의 선불 잔액입니다.",
+  "permissions": "user_read 권한이 있는 API 키로 계정 잔액을 조회하세요.",
+  "apiKey": "API 키",
+  "credit_balance": "계정 잔액"
+}

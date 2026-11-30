@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "组织积分及过去七天的请求统计。",
+  "remaining_credits": "剩余积分",
+  "credits_used": "已用积分",
+  "requests_7d": "近七天请求数",
+  "successful_7d": "近七天成功请求数",
+  "failed_7d": "近七天失败请求数",
+  "no_results_7d": "近七天无结果请求数"
+}

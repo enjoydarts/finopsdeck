@@ -1,0 +1,21 @@
+{
+  "name": "Runpod",
+  "description": "アカウント残高と、コンピューティング、ストレージ、エンドポイントの日次利用料。",
+  "permissions": "監視対象のアカウントまたはチームで API キーを作成し、billing:read を付与します。",
+  "apiKey": "API キー",
+  "account_balance": "アカウント残高",
+  "daily_cost": "日次利用料の合計",
+  "daily_pod_gpu_cost": "Pod GPU の日次費用",
+  "daily_pod_cpu_cost": "Pod CPU の日次費用",
+  "daily_pod_disk_cost": "Pod ディスクの日次費用",
+  "daily_serverless_gpu_cost": "Serverless GPU の日次費用",
+  "daily_serverless_cpu_cost": "Serverless CPU の日次費用",
+  "daily_serverless_disk_cost": "Serverless ディスクの日次費用",
+  "daily_serverless_fee": "Serverless プラットフォームの日次手数料",
+  "daily_standard_storage_cost": "標準ストレージの日次費用",
+  "daily_high_performance_storage_cost": "高速ストレージの日次費用",
+  "daily_public_endpoint_cost": "公開エンドポイントの日次費用",
+  "daily_cluster_gpu_cost": "クラスター GPU の日次費用",
+  "daily_cluster_disk_cost": "クラスターディスクの日次費用",
+  "daily_cluster_network_cost": "クラスターネットワークの日次費用"
+}

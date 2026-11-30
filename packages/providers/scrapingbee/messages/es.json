@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "Clave API",
+  "permissions": "Usa una clave API de la cuenta de facturación.",
+  "description": "Créditos de extracción y límites de solicitudes simultáneas.",
+  "credit_limit": "Cupo de créditos del plan",
+  "credits_used": "Créditos usados",
+  "concurrent_requests": "Solicitudes simultáneas",
+  "concurrency_limit": "Límite de simultaneidad"
+}

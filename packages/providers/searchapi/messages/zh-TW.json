@@ -1,0 +1,12 @@
+{
+  "name": "SearchApi",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "每月搜尋量、剩餘點數與每小時吞吐量。",
+  "monthly_search_limit": "每月搜尋配額",
+  "searches_left": "剩餘搜尋次數",
+  "monthly_searches": "每月搜尋量",
+  "hourly_searches": "此小時搜尋次數",
+  "hourly_limit": "每小時搜尋上限",
+  "remaining_credits": "剩餘點數"
+}

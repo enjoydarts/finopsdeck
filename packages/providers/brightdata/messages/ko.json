@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "API 키",
+  "permissions": "청구 조회를 위해 Finance 권한 수준을 사용하세요.",
+  "description": "계정 잔액, 무료 크레딧 및 제품별 일일 청구 비용입니다.",
+  "balance": "계정 잔액",
+  "credit": "계정 크레딧",
+  "prepayment": "선결제액",
+  "pending_costs": "미확정 비용",
+  "free_credit_limit": "무료 크레딧 할당량",
+  "free_credits_used": "사용한 무료 크레딧",
+  "free_credits_left": "남은 무료 크레딧",
+  "daily_cost": "일별 청구 비용",
+  "daily_product_cost": "제품별 일일 청구 비용"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "GetBlock 账户的预付余额和剩余计算单元。",
+  "permissions": "使用 GetBlock 的 Platform API 密钥。该密钥也可管理账户资源。",
+  "apiKey": "Platform API 密钥",
+  "prepaid_balance": "预付余额",
+  "compute_units_remaining": "剩余计算单元",
+  "plan_compute_units_remaining": "计划剩余计算单元",
+  "extra_compute_units_remaining": "充值部分剩余计算单元"
+}

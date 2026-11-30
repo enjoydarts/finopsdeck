@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "Almacenamiento, tráfico y solicitudes API diarias de una cuenta independiente.",
+  "permissions": "Usa un par de claves de acceso y secreta autorizado para leer la Stats API a nivel de cuenta. Una clave raíz tiene acceso administrativo total.",
+  "accessKeyId": "ID de clave de acceso",
+  "secretAccessKey": "Clave de acceso secreta",
+  "daily_stored_bytes": "Almacenamiento activo",
+  "daily_padded_storage_bytes": "Almacenamiento activo con tamaños mínimos de objeto",
+  "daily_deleted_storage_bytes": "Almacenamiento eliminado dentro de la retención mínima",
+  "daily_upload_bytes": "Datos subidos diariamente",
+  "daily_download_bytes": "Datos descargados diariamente",
+  "daily_api_requests": "Solicitudes API diarias"
+}

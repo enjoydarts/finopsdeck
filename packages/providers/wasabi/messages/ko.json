@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "독립형 계정의 일별 스토리지, 트래픽 및 API 요청 수입니다.",
+  "permissions": "계정 수준 Stats API를 읽을 수 있는 액세스 키와 비밀 키를 사용하세요. 루트 키에는 모든 관리 권한이 있습니다.",
+  "accessKeyId": "액세스 키 ID",
+  "secretAccessKey": "비밀 액세스 키",
+  "daily_stored_bytes": "활성 스토리지",
+  "daily_padded_storage_bytes": "최소 객체 크기를 반영한 활성 스토리지",
+  "daily_deleted_storage_bytes": "최소 보존 기간 내 삭제된 스토리지",
+  "daily_upload_bytes": "일별 업로드 데이터",
+  "daily_download_bytes": "일별 다운로드 데이터",
+  "daily_api_requests": "일별 API 요청 수"
+}

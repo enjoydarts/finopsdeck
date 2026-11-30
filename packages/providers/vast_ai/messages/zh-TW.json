@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "GPU 租用與相關服務的預付餘額。",
+  "permissions": "使用具備 user_read 權限的 API 金鑰查看帳戶餘額。",
+  "apiKey": "API 金鑰",
+  "credit_balance": "帳戶餘額"
+}

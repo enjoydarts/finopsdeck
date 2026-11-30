@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "Verbleibende Kontocredits für Dokumentverarbeitung.",
+  "permissions": "Den API-Schlüssel aus dem PDF.co-Dashboard verwenden.",
+  "apiKey": "API-Schlüssel",
+  "remaining_credits": "Verbleibende Credits"
+}

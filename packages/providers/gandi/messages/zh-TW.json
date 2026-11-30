@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "組織預付餘額及未付款訂單。",
+  "permissions": "請使用可存取整個帳單帳戶的憑證。",
+  "account_balance": "帳戶余額",
+  "apiKey": "API 金鑰或權杖",
+  "organizationId": "帳戶或組織 ID",
+  "billingCurrency": "帳單原幣別",
+  "prepaid_warning_threshold": "預付餘額警示門檻",
+  "annual_purchases": "最近 12 個月的購買額",
+  "outstanding_orders": "未付款訂單"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "Prepaid-Guthaben für GPU-Miete und zugehörige Dienste.",
+  "permissions": "Verwende einen API-Schlüssel mit user_read, um den Kontostand abzurufen.",
+  "apiKey": "API-Schlüssel",
+  "credit_balance": "Kontostand"
+}

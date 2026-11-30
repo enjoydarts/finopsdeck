@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie die Berechtigungsstufe Finance für Abrechnungsdaten.",
+  "description": "Kontostände, Gratis-Credits und tägliche Kosten je Produkt.",
+  "balance": "Kontostand",
+  "credit": "Kontokredit",
+  "prepayment": "Vorauszahlung",
+  "pending_costs": "Ausstehende Kosten",
+  "free_credit_limit": "Enthaltene Gratis-Credits",
+  "free_credits_used": "Verbrauchte Gratis-Credits",
+  "free_credits_left": "Verbleibende Gratis-Credits",
+  "daily_cost": "Täglich abgerechnete Kosten",
+  "daily_product_cost": "Tägliche Kosten je Produkt"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "Prepaid-Guthaben und verbleibende Compute Units des GetBlock-Kontos.",
+  "permissions": "Verwende einen GetBlock-Platform-API-Schlüssel. Mit ihm lassen sich auch Ressourcen im Konto verwalten.",
+  "apiKey": "Platform-API-Schlüssel",
+  "prepaid_balance": "Prepaid-Guthaben",
+  "compute_units_remaining": "Verbleibende Compute Units",
+  "plan_compute_units_remaining": "Verbleibende Compute Units des Tarifs",
+  "extra_compute_units_remaining": "Verbleibende zugekaufte Compute Units"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Verfügbares Wallet-Guthaben, Bargeld, Aktionsguthaben und nachträglich abgerechneter Kreditrahmen.",
+  "permissions": "Verwende einen geheimen API-Schlüssel für das gewünschte Wallet. Damit sind auch kostenpflichtige Anfragen möglich.",
+  "apiKey": "API-Schlüssel",
+  "available_balance": "Verfügbares Guthaben",
+  "ledger_balance": "Gebuchter Kontostand",
+  "cash_balance": "Barguthaben",
+  "promotional_credit": "Aktionsguthaben",
+  "credit_line_remaining": "Verbleibender Postpaid-Kreditrahmen",
+  "amount_due": "Offener Betrag auf dem Kreditrahmen"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "Prepaid-Guthaben, Ausgaben und Aufladungen der letzten 24 Stunden sowie Kontolimits.",
+  "permissions": "Verwende den API-Schlüssel des Kontoinhabers. Mit ihm lassen sich auch Bereitstellungen und Abrechnung verwalten.",
+  "apiKey": "API-Schlüssel",
+  "credit_balance": "Verfügbares Guthaben",
+  "spent_last_24h": "Ausgaben der letzten 24 Stunden",
+  "purchased_last_24h": "In den letzten 24 Stunden gekauftes Guthaben",
+  "daily_spend_limit": "Tägliches Ausgabenlimit",
+  "instance_limit": "Instanzlimit"
+}

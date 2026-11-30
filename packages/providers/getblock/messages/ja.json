@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "GetBlock アカウントの前払い残高と残りの Compute Units。",
+  "permissions": "GetBlock の Platform API キーを使用します。このキーでアカウントのリソースも管理できます。",
+  "apiKey": "Platform API キー",
+  "prepaid_balance": "前払いクレジット残高",
+  "compute_units_remaining": "残りの Compute Units",
+  "plan_compute_units_remaining": "プランの残り Compute Units",
+  "extra_compute_units_remaining": "追加購入分の残り Compute Units"
+}

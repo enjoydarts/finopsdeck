@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Account balances and daily model costs across the Atlas Cloud account.",
+  "permissions": "Use a Model API key authorized to read the account balance and account-wide model billing. The same key can run metered requests.",
+  "apiKey": "Model API key",
+  "available_balance": "Available balance",
+  "cash_balance": "Cash balance",
+  "bonus_balance": "Bonus balance",
+  "subscription_bonus_balance": "Subscription bonus balance",
+  "frozen_balance": "Frozen balance",
+  "daily_model_cost": "Daily model cost"
+}

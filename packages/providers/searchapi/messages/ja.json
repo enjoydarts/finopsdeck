@@ -1,0 +1,12 @@
+{
+  "name": "SearchApi",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "月間検索数、残りクレジット、時間当たりの処理量。",
+  "monthly_search_limit": "月間検索上限",
+  "searches_left": "残り検索数",
+  "monthly_searches": "月間検索数",
+  "hourly_searches": "この時間の検索数",
+  "hourly_limit": "時間当たり検索上限",
+  "remaining_credits": "残りクレジット"
+}

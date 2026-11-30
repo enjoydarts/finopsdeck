@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "個人帳戶已開立的發票，含費用與抵免額。",
+  "permissions": "使用可讀取帳戶發票的個人授權權杖，並輸入發票上的幣別。",
+  "apiKey": "個人授權權杖",
+  "billingCurrency": "發票幣別代碼",
+  "invoice_total": "已開立發票總額",
+  "invoice_charges": "發票費用",
+  "invoice_credits": "發票抵免額"
+}

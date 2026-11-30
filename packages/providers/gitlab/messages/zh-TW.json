@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "頂層群組席次、計費成員與本期 CI 運算分鐘數。",
+  "permissions": "使用群組擁有者具備 read_api 權限的個人權杖。",
+  "apiKey": "存取權杖",
+  "organizationId": "頂層群組 ID",
+  "used_seats": "已用席次",
+  "peak_seats": "訂閱期間席次峰值",
+  "billable_members": "計費成員",
+  "compute_minutes": "運算分鐘總用量",
+  "monthly_compute_minutes": "每月運算配額已用分鐘",
+  "purchased_compute_minutes": "已購運算配額已用分鐘"
+}

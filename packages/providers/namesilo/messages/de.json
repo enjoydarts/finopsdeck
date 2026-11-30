@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "Aktuelles Guthaben in der bestätigten Kontowährung.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
+  "account_balance": "Kontostand",
+  "apiKey": "API-Schlüssel oder Token",
+  "billingCurrency": "Originale Abrechnungswährung"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "Solde prépayé, dépenses et recharges sur 24 heures glissantes et limites du compte.",
+  "permissions": "Utilisez une clé API du propriétaire du compte. Elle peut aussi gérer les déploiements et la facturation.",
+  "apiKey": "Clé API",
+  "credit_balance": "Solde disponible",
+  "spent_last_24h": "Dépenses des dernières 24 heures",
+  "purchased_last_24h": "Crédits achetés au cours des dernières 24 heures",
+  "daily_spend_limit": "Limite de dépenses quotidienne",
+  "instance_limit": "Limite d’instances"
+}

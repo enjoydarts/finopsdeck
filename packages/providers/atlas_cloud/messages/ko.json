@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Atlas Cloud 계정의 잔액과 일별 모델 비용입니다.",
+  "permissions": "계정 잔액과 계정 전체 모델 청구 정보를 읽을 수 있는 Model API 키를 사용하세요. 같은 키로 사용량에 따라 과금되는 요청도 보낼 수 있습니다.",
+  "apiKey": "Model API 키",
+  "available_balance": "사용 가능한 잔액",
+  "cash_balance": "현금 잔액",
+  "bonus_balance": "보너스 잔액",
+  "subscription_bonus_balance": "구독 보너스 잔액",
+  "frozen_balance": "동결된 잔액",
+  "daily_model_cost": "일별 모델 비용"
+}

@@ -14,13 +14,14 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
     | 'previous_utc_day_inclusive_dates_from_to' | 'previous_utc_month_path' | 'current_utc_month_path'
     | 'previous_utc_month_invoice_dates' | 'previous_day_usage_month' | 'previous_utc_day_start_end_time_camel'
     | 'previous_day_unit_reference' | 'previous_utc_day_from_to_boundary_dates' | 'previous_utc_day_start_end_snake_dates'
+    | 'previous_month_billing_dates' | 'previous_utc_day_start_end_time_unix_camel' | 'previous_utc_day_from_underscore_to'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -34,6 +35,8 @@ const clickHouseOrigin = 'https://api.clickhouse.cloud'
 const elasticCloudOrigin = 'https://cloud.elastic.co'
 const siteScoped = new Set(['segment','sumologic','saucelabs','pagerduty'])
 const queryKeyRoutes = new Map<string,readonly [string,string]>([
+  ['dynadot',['https://api.dynadot.com/api3.json?command=get_account_balance','key']],
+  ['namesilo',['https://www.namesilo.com/api/getAccountBalance?version=1&type=json','key']],
   ['serpapi',['https://serpapi.com/account.json','api_key']],
   ['scraperapi',['https://api.scraperapi.com/account','api_key']],
   ['scrapingant',['https://api.scrapingant.com/v2/usage','x-api-key']]
@@ -59,8 +62,8 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   }
   if (manifest.id === 'posthog' && credentials.region !== 'us' && credentials.region !== 'eu') throw new ProviderError('invalid_credentials')
   if (manifest.id === 'clickhouse_cloud' && !uuid.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
-  if (manifest.id === 'datadog') {
-    if (!datadogSites.some(site => site === credentials.site)) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'datadog' && !datadogSites.some(site => site === credentials.site)) throw new ProviderError('invalid_credentials')
+  if (credentials.billingCurrency !== undefined) {
     try { currency(credentials.billingCurrency) }
     catch { throw new ProviderError('invalid_credentials') }
   }
@@ -69,6 +72,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'plivo' && !/^MA[A-Za-z0-9]{8,126}$/.test(credentials.authId ?? '')) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'dnsimple' && !/^[1-9]\d{0,18}$/.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId, credentials.authId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
@@ -86,7 +90,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.serverId !== undefined && (typeof credentials.serverId !== 'string' || !/^[1-9]\d{0,18}$/.test(credentials.serverId))) throw new ProviderError('invalid_credentials')
   if (credentials.organizationUuid && !uuid.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
   if (credentials.workspaceId && !uuid.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
-  for (const id of [credentials.accountUuid, credentials.clusterId]) {
+  for (const id of [credentials.accountUuid, credentials.clusterId, credentials.billingAccountUuid]) {
     if (id !== undefined && !uuid.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
@@ -275,6 +279,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     .replace('{databaseId}', credentials.databaseId ?? '')
     .replace('{accountId}', credentials.accountId ?? '')
     .replace('{accountUuid}', credentials.accountUuid ?? '')
+    .replace('{billingAccountUuid}', credentials.billingAccountUuid ?? '')
     .replace('{clusterId}', credentials.clusterId ?? '')
     .replace('{accountSid}', credentials.accountSid ?? '')
     .replace('{authId}', credentials.authId ?? '')
@@ -293,6 +298,12 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_start_end_time_camel') {
       url.searchParams.set('startTime',periodStart)
       url.searchParams.set('endTime',periodEnd)
+    } else if (endpoint.window === 'previous_utc_day_start_end_time_unix_camel') {
+      url.searchParams.set('startTime',String(Date.parse(periodStart) / 1_000))
+      url.searchParams.set('endTime',String(Date.parse(periodEnd) / 1_000))
+    } else if (endpoint.window === 'previous_utc_day_from_underscore_to') {
+      url.searchParams.set('from_',periodStart)
+      url.searchParams.set('to',periodEnd)
     } else if (endpoint.window === 'previous_utc_day_parts') {
       const day = new Date(periodStart)
       url.searchParams.set('year',String(day.getUTCFullYear()))
@@ -329,6 +340,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const month = previousUtcMonth(asOf)
       url.searchParams.set('dateFrom',month.periodStart)
       url.searchParams.set('dateTo',new Date(Date.parse(month.periodEnd) - 1).toISOString())
+    } else if (endpoint.window === 'previous_month_billing_dates') {
+      const month = previousUtcMonth(asOf)
+      url.searchParams.set('billing_start_date',month.periodStart.slice(0,10))
+      url.searchParams.set('billing_end_date',new Date(Date.parse(month.periodEnd) - 1).toISOString().slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_mailersend') {
       url.searchParams.set('date_from',periodStart)
       url.searchParams.set('date_to',new Date(Date.parse(periodEnd) - 1000).toISOString())
@@ -451,6 +466,17 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         if (!parameter || requestUrl.href !== allowed || body !== undefined) throw new ProviderError('invalid_manifest')
         requestUrl = new URL(requestUrl)
         requestUrl.searchParams.set(parameter,credentials.apiKey!)
+      }
+      else if (endpoint.auth === 'fastly') {
+        if (manifest.id !== 'fastly' || requestUrl.origin !== 'https://api.fastly.com' ||
+          requestUrl.pathname !== '/billing/v3/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers['fastly-key'] = credentials.apiKey!
+      }
+      else if (endpoint.auth === 'heroku') {
+        if (manifest.id !== 'heroku' || requestUrl.origin !== 'https://api.heroku.com' ||
+          requestUrl.pathname !== '/account/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'Bearer ' + credentials.apiKey
+        headers.accept = 'application/vnd.heroku+json; version=3'
       }
       else if (endpoint.auth === 'clickhouse-cloud') {
         const [,version,scope,organization,route,...suffix] = requestUrl.pathname.split('/')

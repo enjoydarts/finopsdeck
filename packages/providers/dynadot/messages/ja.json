@@ -1,0 +1,7 @@
+{
+  "name": "Dynadot",
+  "description": "通貨ごとのアカウント残高。",
+  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "apiKey": "APIキーまたはトークン"
+}

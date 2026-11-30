@@ -1,0 +1,8 @@
+{
+  "name": "Bannerbear",
+  "description": "계정 전체의 월간 API 크레딧 사용량과 한도입니다.",
+  "permissions": "프로젝트 설정에서 프로젝트 API 키를 복사하세요.",
+  "apiKey": "API 키",
+  "used_credits": "사용 크레딧",
+  "credit_limit": "월간 크레딧 할당량"
+}

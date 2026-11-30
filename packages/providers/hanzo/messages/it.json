@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Saldo spendibile del portafoglio, contanti, credito promozionale e linea di credito postpagata.",
+  "permissions": "Usa una chiave API segreta del portafoglio da monitorare. La chiave può eseguire richieste a consumo.",
+  "apiKey": "Chiave API",
+  "available_balance": "Saldo disponibile",
+  "ledger_balance": "Saldo contabile",
+  "cash_balance": "Saldo in contanti",
+  "promotional_credit": "Credito promozionale",
+  "credit_line_remaining": "Linea di credito postpagata residua",
+  "amount_due": "Importo dovuto sulla linea di credito"
+}

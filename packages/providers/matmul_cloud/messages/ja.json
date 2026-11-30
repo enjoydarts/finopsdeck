@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "前払い残高、直近 24 時間の支出と入金、アカウントの上限。",
+  "permissions": "アカウント所有者の API キーを使用します。このキーでデプロイや請求の管理もできます。",
+  "apiKey": "API キー",
+  "credit_balance": "利用可能な残高",
+  "spent_last_24h": "直近 24 時間の支出",
+  "purchased_last_24h": "直近 24 時間のクレジット購入額",
+  "daily_spend_limit": "日次支出上限",
+  "instance_limit": "インスタンス上限"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "Sièges, membres facturables et minutes CI du groupe racine.",
+  "permissions": "Utilisez le jeton personnel d’un propriétaire du groupe avec read_api.",
+  "apiKey": "Jeton d’accès",
+  "organizationId": "ID du groupe racine",
+  "used_seats": "Sièges utilisés",
+  "peak_seats": "Pic de sièges sur la période",
+  "billable_members": "Membres facturables",
+  "compute_minutes": "Minutes de calcul utilisées",
+  "monthly_compute_minutes": "Minutes imputées au quota mensuel",
+  "purchased_compute_minutes": "Minutes imputées au quota acheté"
+}

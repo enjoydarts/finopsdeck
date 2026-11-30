@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "Solde de crédits, crédits déposés et consommés cumulés.",
+  "permissions": "Utilisez la clé API du compte. Elle peut aussi lancer des requêtes facturées à l’usage.",
+  "apiKey": "Clé API",
+  "usd_balance": "Solde de crédits disponible en USD",
+  "remaining_credits": "Crédits restants",
+  "deposited_credits": "Total des crédits déposés",
+  "spent_credits": "Total des crédits consommés"
+}

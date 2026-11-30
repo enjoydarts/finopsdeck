@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "Genutzte und enthaltene Konvertierungen im Tarifzeitraum.",
+  "permissions": "Inhaber oder Administrator müssen das Master-Token angeben.",
+  "apiKey": "Master-Token",
+  "used_conversions": "Genutzte Konvertierungen",
+  "included_conversions": "Enthaltene Konvertierungen"
+}

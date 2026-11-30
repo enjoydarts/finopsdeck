@@ -1,0 +1,12 @@
+{
+  "name": "Atlas Cloud",
+  "description": "Saldos y costos diarios de modelos de la cuenta de Atlas Cloud.",
+  "permissions": "Usa una clave Model API autorizada para leer el saldo y la facturación de modelos de la cuenta. La misma clave permite hacer solicitudes con cargo por uso.",
+  "apiKey": "Clave Model API",
+  "available_balance": "Saldo disponible",
+  "cash_balance": "Saldo en efectivo",
+  "bonus_balance": "Saldo de bonificación",
+  "subscription_bonus_balance": "Saldo de bonificación de suscripción",
+  "frozen_balance": "Saldo congelado",
+  "daily_model_cost": "Costo diario de modelos"
+}

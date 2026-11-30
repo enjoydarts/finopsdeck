@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "Conversioni utilizzate e incluse nel periodo corrente.",
+  "permissions": "Il proprietario o un amministratore deve fornire il token principale.",
+  "apiKey": "Token principale",
+  "used_conversions": "Conversioni utilizzate",
+  "included_conversions": "Conversioni incluse"
+}

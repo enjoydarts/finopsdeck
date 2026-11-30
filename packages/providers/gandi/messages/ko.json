@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "조직의 선불 잔액과 미결제 주문.",
+  "permissions": "청구 계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_balance": "계정 잔액",
+  "apiKey": "API 키 또는 토큰",
+  "organizationId": "계정 또는 조직 ID",
+  "billingCurrency": "청구 원본 통화",
+  "prepaid_warning_threshold": "선불 잔액 알림 기준",
+  "annual_purchases": "최근 12개월 구매액",
+  "outstanding_orders": "미결제 주문"
+}

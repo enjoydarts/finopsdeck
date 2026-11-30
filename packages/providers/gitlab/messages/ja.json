@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "最上位グループの席数、課金対象メンバー数、当期CI実行時間。",
+  "permissions": "グループOwnerの個人トークンにread_api権限を付与します。",
+  "apiKey": "アクセストークン",
+  "organizationId": "最上位グループID",
+  "used_seats": "使用中の席数",
+  "peak_seats": "契約期間の最大使用席数",
+  "billable_members": "課金対象メンバー",
+  "compute_minutes": "総コンピュート使用分数",
+  "monthly_compute_minutes": "月間枠の使用分数",
+  "purchased_compute_minutes": "追加購入枠の使用分数"
+}

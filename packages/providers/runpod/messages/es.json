@@ -1,0 +1,21 @@
+{
+  "name": "Runpod",
+  "description": "Saldo de la cuenta y gasto diario de cómputo, almacenamiento y endpoints.",
+  "permissions": "Crea una clave API en la cuenta o el equipo que quieras supervisar y concede billing:read.",
+  "apiKey": "Clave API",
+  "account_balance": "Saldo de la cuenta",
+  "daily_cost": "Costo diario total",
+  "daily_pod_gpu_cost": "Costo diario de GPU de Pods",
+  "daily_pod_cpu_cost": "Costo diario de CPU de Pods",
+  "daily_pod_disk_cost": "Costo diario de disco de Pods",
+  "daily_serverless_gpu_cost": "Costo diario de GPU de Serverless",
+  "daily_serverless_cpu_cost": "Costo diario de CPU de Serverless",
+  "daily_serverless_disk_cost": "Costo diario de disco de Serverless",
+  "daily_serverless_fee": "Tarifa diaria de plataforma de Serverless",
+  "daily_standard_storage_cost": "Costo diario de almacenamiento estándar",
+  "daily_high_performance_storage_cost": "Costo diario de almacenamiento de alto rendimiento",
+  "daily_public_endpoint_cost": "Costo diario de endpoints públicos",
+  "daily_cluster_gpu_cost": "Costo diario de GPU de clústeres",
+  "daily_cluster_disk_cost": "Costo diario de disco de clústeres",
+  "daily_cluster_network_cost": "Costo diario de red de clústeres"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "獨立帳戶的每日儲存量、流量和 API 請求數。",
+  "permissions": "使用有權讀取帳戶層級 Stats API 的存取金鑰和秘密金鑰。根帳戶金鑰具有完整管理權限。",
+  "accessKeyId": "存取金鑰 ID",
+  "secretAccessKey": "秘密存取金鑰",
+  "daily_stored_bytes": "使用中儲存量",
+  "daily_padded_storage_bytes": "套用物件大小下限的使用中儲存量",
+  "daily_deleted_storage_bytes": "最短保留期間內已刪除的儲存量",
+  "daily_upload_bytes": "每日上傳資料量",
+  "daily_download_bytes": "每日下載資料量",
+  "daily_api_requests": "每日 API 請求數"
+}

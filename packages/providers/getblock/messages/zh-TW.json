@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "GetBlock 帳戶的預付餘額及剩餘運算單位。",
+  "permissions": "使用 GetBlock 的 Platform API 金鑰。此金鑰也可管理帳戶資源。",
+  "apiKey": "Platform API 金鑰",
+  "prepaid_balance": "預付餘額",
+  "compute_units_remaining": "剩餘運算單位",
+  "plan_compute_units_remaining": "方案剩餘運算單位",
+  "extra_compute_units_remaining": "加購部分剩餘運算單位"
+}

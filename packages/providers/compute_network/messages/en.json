@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "Account credit balance and cumulative credit deposits and consumption.",
+  "permissions": "Use the account’s API key. The same key can run metered requests.",
+  "apiKey": "API key",
+  "usd_balance": "Available credit balance in USD",
+  "remaining_credits": "Remaining credits",
+  "deposited_credits": "Total credits deposited",
+  "spent_credits": "Total credits consumed"
+}

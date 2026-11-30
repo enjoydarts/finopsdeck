@@ -123,7 +123,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     : {get:async () => { throw new ProviderError('invalid_manifest') }}
   if (!adapter) validateCredentials(manifest,credentials)
   const resourceId = adapter?.resourceId?.(credentials) ?? resourceFor(id,credentials)
-  return plugin.collect({now,resourceId,http}, 'snapshot',cursor)
+  return plugin.collect({now,resourceId,http,billingCurrency:credentials.billingCurrency}, 'snapshot',cursor)
 }
 
 function historyAdapters(id: string) {

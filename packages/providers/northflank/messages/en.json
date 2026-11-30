@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "Daily usage cost, credit balances, and issued invoices for the billing organization.",
+  "permissions": "Create an organization API token with Organisation → Admin → Billing → Read.",
+  "apiKey": "Organization API token",
+  "available_credit": "Spendable credit",
+  "pending_credit": "Pending credit",
+  "customer_balance_adjustment": "Customer balance adjustment",
+  "daily_cost": "Daily usage cost",
+  "invoice_total": "Issued invoice total"
+}

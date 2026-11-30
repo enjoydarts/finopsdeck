@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "Saldo prepago, gastos y recargas de las últimas 24 horas y límites de la cuenta.",
+  "permissions": "Usa una clave API del propietario de la cuenta. También permite gestionar implementaciones y facturación.",
+  "apiKey": "Clave API",
+  "credit_balance": "Saldo disponible",
+  "spent_last_24h": "Gasto en las últimas 24 horas",
+  "purchased_last_24h": "Créditos comprados en las últimas 24 horas",
+  "daily_spend_limit": "Límite de gasto diario",
+  "instance_limit": "Límite de instancias"
+}

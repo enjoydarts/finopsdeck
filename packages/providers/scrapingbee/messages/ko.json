@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "스크래핑 크레딧과 동시 요청 한도입니다.",
+  "credit_limit": "요금제 크레딧 할당량",
+  "credits_used": "사용 크레딧",
+  "concurrent_requests": "동시 요청 수",
+  "concurrency_limit": "동시 실행 한도"
+}

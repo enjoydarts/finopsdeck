@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Account billing charges, domain and zone counts.",
+  "permissions": "Use credentials for the complete billing account.",
+  "apiKey": "API key or token",
+  "organizationId": "Account or organization ID",
+  "billingCurrency": "Source billing currency",
+  "daily_issued_charges": "Daily issued charges",
+  "daily_collected_charges": "Daily collected charges",
+  "daily_outstanding": "Daily outstanding amount",
+  "daily_refunded_charges": "Daily refunded charge count",
+  "daily_product_charges": "Daily charges by product type",
+  "domain_count": "Domains on the account",
+  "zone_count": "DNS zones on the account"
+}

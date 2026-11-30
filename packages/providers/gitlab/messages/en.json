@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "Top-level group seats, billable members and current-period CI compute minutes.",
+  "permissions": "Use a group Owner’s personal token with read_api.",
+  "apiKey": "Access token",
+  "organizationId": "Top-level group ID",
+  "used_seats": "Seats in use",
+  "peak_seats": "Peak seats this subscription period",
+  "billable_members": "Billable members",
+  "compute_minutes": "Total compute minutes used",
+  "monthly_compute_minutes": "Used from monthly compute allocation",
+  "purchased_compute_minutes": "Used from purchased compute allocation"
+}

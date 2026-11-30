@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "Conversions utilisées et incluses sur la période du forfait.",
+  "permissions": "Le propriétaire ou un administrateur doit fournir le jeton principal.",
+  "apiKey": "Jeton principal",
+  "used_conversions": "Conversions utilisées",
+  "included_conversions": "Conversions incluses"
+}

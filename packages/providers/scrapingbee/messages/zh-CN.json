@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "抓取积分与并发请求上限。",
+  "credit_limit": "套餐积分配额",
+  "credits_used": "已用积分",
+  "concurrent_requests": "并发请求数",
+  "concurrency_limit": "并发上限"
+}

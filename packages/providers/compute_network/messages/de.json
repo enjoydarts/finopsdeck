@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "Kontoguthaben und kumulierte Einzahlungen und Nutzung in Credits.",
+  "permissions": "Verwende den API-Schlüssel des Kontos. Er kann auch kostenpflichtige Anfragen ausführen.",
+  "apiKey": "API-Schlüssel",
+  "usd_balance": "Verfügbares Guthaben in USD",
+  "remaining_credits": "Verbleibende Credits",
+  "deposited_credits": "Insgesamt eingezahlte Credits",
+  "spent_credits": "Insgesamt verbrauchte Credits"
+}

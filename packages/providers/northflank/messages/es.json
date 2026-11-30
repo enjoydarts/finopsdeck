@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "Costo diario de uso, saldos de créditos y facturas emitidas de la organización.",
+  "permissions": "Crea un token API de la organización con Organisation → Admin → Billing → Read.",
+  "apiKey": "Token API de la organización",
+  "available_credit": "Crédito disponible",
+  "pending_credit": "Crédito pendiente",
+  "customer_balance_adjustment": "Ajuste del saldo del cliente",
+  "daily_cost": "Costo diario de uso",
+  "invoice_total": "Total de la factura emitida"
+}

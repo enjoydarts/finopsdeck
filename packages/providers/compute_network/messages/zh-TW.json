@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "帳戶點數餘額及累計儲值與消耗點數。",
+  "permissions": "使用帳戶 API 金鑰。同一金鑰可送出按用量計費的請求。",
+  "apiKey": "API 金鑰",
+  "usd_balance": "可用點數餘額（USD）",
+  "remaining_credits": "剩餘點數",
+  "deposited_credits": "累計儲值點數",
+  "spent_credits": "累計消耗點數"
+}

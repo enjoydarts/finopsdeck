@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "Ausgestellte Rechnungen des persönlichen Kontos mit Gebühren und Gutschriften.",
+  "permissions": "Verwende ein persönliches Autorisierungstoken mit Rechnungszugriff und gib die Rechnungswährung an.",
+  "apiKey": "Persönliches Autorisierungstoken",
+  "billingCurrency": "Rechnungswährungscode",
+  "invoice_total": "Betrag der ausgestellten Rechnung",
+  "invoice_charges": "Rechnungsposten",
+  "invoice_credits": "Gutschriften der Rechnung"
+}

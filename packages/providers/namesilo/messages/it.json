@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "Fondi attuali nella valuta confermata del conto.",
+  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
+  "account_balance": "Saldo del conto",
+  "apiKey": "Chiave o token API",
+  "billingCurrency": "Valuta originale di fatturazione"
+}

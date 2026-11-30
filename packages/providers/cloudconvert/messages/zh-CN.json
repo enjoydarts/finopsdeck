@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "账户剩余点数，用于文件转换。",
+  "permissions": "创建具有 user.read 范围的密钥。",
+  "apiKey": "API 密钥",
+  "remaining_credits": "剩余点数"
+}

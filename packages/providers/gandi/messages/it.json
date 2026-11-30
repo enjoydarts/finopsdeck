@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "Saldo prepagato e ordini in sospeso dell’organizzazione.",
+  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
+  "account_balance": "Saldo del conto",
+  "apiKey": "Chiave o token API",
+  "organizationId": "ID del conto o dell’organizzazione",
+  "billingCurrency": "Valuta originale di fatturazione",
+  "prepaid_warning_threshold": "Soglia di avviso del saldo prepagato",
+  "annual_purchases": "Acquisti degli ultimi 12 mesi",
+  "outstanding_orders": "Ordini in sospeso"
+}

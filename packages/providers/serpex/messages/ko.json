@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "조직 크레딧과 최근 7일간 요청 통계입니다.",
+  "remaining_credits": "잔여 크레딧",
+  "credits_used": "사용 크레딧",
+  "requests_7d": "최근 7일 요청 수",
+  "successful_7d": "최근 7일 성공 요청 수",
+  "failed_7d": "최근 7일 실패 요청 수",
+  "no_results_7d": "최근 7일 결과 없는 요청 수"
+}

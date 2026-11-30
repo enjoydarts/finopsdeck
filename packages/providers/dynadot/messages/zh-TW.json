@@ -1,0 +1,7 @@
+{
+  "name": "Dynadot",
+  "description": "按原幣別顯示帳戶資金。",
+  "permissions": "請使用可存取整個帳單帳戶的憑證。",
+  "account_balance": "帳戶余額",
+  "apiKey": "API 金鑰或權杖"
+}

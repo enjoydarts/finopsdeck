@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "Täglicher Speicher, Datenverkehr und API-Anfragen eines eigenständigen Kontos.",
+  "permissions": "Verwende ein Zugriffsschlüsselpaar mit Lesezugriff auf die Stats API auf Kontoebene. Ein Root-Schlüssel hat volle Administratorrechte.",
+  "accessKeyId": "Zugriffsschlüssel-ID",
+  "secretAccessKey": "Geheimer Zugriffsschlüssel",
+  "daily_stored_bytes": "Aktiver Speicher",
+  "daily_padded_storage_bytes": "Aktiver Speicher mit Mindestobjektgrößen",
+  "daily_deleted_storage_bytes": "Gelöschter Speicher innerhalb der Mindestaufbewahrung",
+  "daily_upload_bytes": "Täglich hochgeladene Daten",
+  "daily_download_bytes": "Täglich heruntergeladene Daten",
+  "daily_api_requests": "Tägliche API-Anfragen"
+}

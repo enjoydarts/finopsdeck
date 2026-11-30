@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Saldo disponible de la cartera, efectivo, crédito promocional y línea de crédito pospago.",
+  "permissions": "Usa una clave API secreta de la cartera que quieras supervisar. La clave permite solicitudes con cargo por uso.",
+  "apiKey": "Clave API",
+  "available_balance": "Saldo disponible",
+  "ledger_balance": "Saldo contable",
+  "cash_balance": "Saldo en efectivo",
+  "promotional_credit": "Crédito promocional",
+  "credit_line_remaining": "Línea de crédito pospago disponible",
+  "amount_due": "Importe adeudado de la línea de crédito"
+}

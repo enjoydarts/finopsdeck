@@ -1,0 +1,9 @@
+{
+  "name": "ScraperAPI",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Solicitações, falhas e simultaneidade em tempo real.",
+  "concurrent_requests": "Solicitações simultâneas",
+  "request_count": "Solicitações da conta",
+  "failed_requests": "Solicitações com falha"
+}

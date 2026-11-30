@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "Saldo de créditos e total acumulado de créditos depositados e consumidos.",
+  "permissions": "Use a chave de API da conta. A mesma chave pode fazer solicitações cobradas por uso.",
+  "apiKey": "Chave de API",
+  "usd_balance": "Saldo de créditos disponível em USD",
+  "remaining_credits": "Créditos restantes",
+  "deposited_credits": "Total de créditos depositados",
+  "spent_credits": "Total de créditos consumidos"
+}

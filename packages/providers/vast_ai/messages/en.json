@@ -1,0 +1,7 @@
+{
+  "name": "Vast.ai",
+  "description": "Prepaid balance for GPU rentals and related services.",
+  "permissions": "Use an API key with user_read to view the account balance.",
+  "apiKey": "API key",
+  "credit_balance": "Account balance"
+}

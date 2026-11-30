@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Available and posted account balances, unsettled usage, and daily usage costs.",
+  "permissions": "Use a key with billing read access and enter the billing account UUID. A Finance key can also manage billing settings.",
+  "apiKey": "API key",
+  "billingAccountUuid": "Billing account UUID",
+  "available_balance": "Available balance",
+  "ledger_balance": "Ledger balance",
+  "daily_cost": "Daily usage cost",
+  "unposted_usage_cost": "Unsettled usage cost",
+  "daily_billable_seconds": "Daily billable seconds"
+}

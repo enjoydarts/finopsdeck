@@ -1,0 +1,12 @@
+{
+  "name": "SearchApi",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Monthly searches, remaining credits and hourly throughput.",
+  "monthly_search_limit": "Monthly search allowance",
+  "searches_left": "Remaining searches",
+  "monthly_searches": "Monthly searches",
+  "hourly_searches": "Searches this hour",
+  "hourly_limit": "Hourly search limit",
+  "remaining_credits": "Remaining credits"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "ConvertAPI",
+  "description": "현재 요금제 기간의 사용 및 기본 제공 변환 횟수입니다.",
+  "permissions": "소유자 또는 관리자가 마스터 토큰을 제공해야 합니다.",
+  "apiKey": "마스터 토큰",
+  "used_conversions": "사용한 변환 횟수",
+  "included_conversions": "기본 제공 변환 횟수"
+}

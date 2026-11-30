@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "スクレイピングのクレジットと同時リクエスト上限。",
+  "credit_limit": "プランのクレジット割当量",
+  "credits_used": "消費クレジット",
+  "concurrent_requests": "同時リクエスト数",
+  "concurrency_limit": "同時実行上限"
+}

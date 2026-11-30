@@ -1,0 +1,15 @@
+{
+  "name": "SerpApi",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Buscas mensais, créditos restantes e capacidade por hora.",
+  "monthly_search_limit": "Franquia mensal de buscas",
+  "searches_left": "Buscas restantes",
+  "monthly_searches": "Buscas mensais",
+  "hourly_searches": "Buscas nesta hora",
+  "hourly_limit": "Limite de buscas por hora",
+  "plan_price": "Preço mensal do plano",
+  "plan_searches_left": "Buscas restantes do plano",
+  "extra_credits": "Créditos extras",
+  "last_hour_searches": "Buscas na hora anterior"
+}

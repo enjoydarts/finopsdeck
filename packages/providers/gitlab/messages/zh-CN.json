@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "顶级群组席位、计费成员和本期 CI 计算分钟数。",
+  "permissions": "使用群组所有者具有 read_api 权限的个人令牌。",
+  "apiKey": "访问令牌",
+  "organizationId": "顶级群组 ID",
+  "used_seats": "已用席位",
+  "peak_seats": "订阅周期峰值席位",
+  "billable_members": "计费成员",
+  "compute_minutes": "计算分钟总用量",
+  "monthly_compute_minutes": "每月计算配额已用分钟",
+  "purchased_compute_minutes": "已购计算配额已用分钟"
+}

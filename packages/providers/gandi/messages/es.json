@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "Saldo prepagado y pedidos pendientes de la organización.",
+  "permissions": "Utiliza credenciales de toda la cuenta de facturación.",
+  "account_balance": "Saldo de la cuenta",
+  "apiKey": "Clave o token de API",
+  "organizationId": "ID de cuenta u organización",
+  "billingCurrency": "Moneda original de facturación",
+  "prepaid_warning_threshold": "Umbral de aviso del saldo prepagado",
+  "annual_purchases": "Compras de los últimos 12 meses",
+  "outstanding_orders": "Pedidos pendientes de pago"
+}

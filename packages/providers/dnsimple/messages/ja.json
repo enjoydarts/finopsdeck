@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "アカウントの請求、ドメイン数、ゾーン数。",
+  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
+  "apiKey": "APIキーまたはトークン",
+  "organizationId": "アカウントまたは組織ID",
+  "billingCurrency": "請求元の通貨",
+  "daily_issued_charges": "日次発行請求額",
+  "daily_collected_charges": "日次回収済み請求額",
+  "daily_outstanding": "日次未回収額",
+  "daily_refunded_charges": "日次返金済み請求件数",
+  "daily_product_charges": "製品種別ごとの日次請求額",
+  "domain_count": "アカウントのドメイン数",
+  "zone_count": "アカウントのDNSゾーン数"
+}

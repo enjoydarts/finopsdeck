@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "Nutzungskosten des Vortages für Organisation, virtuelle Maschinen, Volumes und Cluster.",
+  "permissions": "Verwende einen Schlüssel der Abrechnungsorganisation, der von einem Benutzer mit Lesezugriff auf die Abrechnung erstellt wurde. Der Schlüssel übernimmt dessen Berechtigungen.",
+  "apiKey": "API-Schlüssel",
+  "previous_day_cost": "Gesamte Nutzungskosten des Vortages",
+  "previous_day_vm_cost": "VM-Kosten des Vortages",
+  "previous_day_volume_cost": "Volume-Kosten des Vortages",
+  "previous_day_cluster_cost": "Cluster-Kosten des Vortages"
+}

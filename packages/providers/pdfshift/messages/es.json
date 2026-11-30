@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "Uso, cuota base y límite efectivo de créditos con excedentes.",
+  "permissions": "Usa la clave API del panel de PDFShift.",
+  "apiKey": "Clave de API",
+  "remaining_credits": "Créditos restantes",
+  "used_credits": "Créditos usados",
+  "base_allowance": "Cuota base del plan",
+  "effective_limit": "Límite efectivo de créditos"
+}

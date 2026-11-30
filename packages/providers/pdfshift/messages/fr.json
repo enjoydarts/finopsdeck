@@ -1,0 +1,10 @@
+{
+  "name": "PDFShift",
+  "description": "Utilisation, quota de base et plafond effectif des crédits avec dépassement.",
+  "permissions": "Utilisez la clé API du tableau de bord PDFShift.",
+  "apiKey": "Clé API",
+  "remaining_credits": "Crédits restants",
+  "used_credits": "Crédits utilisés",
+  "base_allowance": "Quota de base du forfait",
+  "effective_limit": "Plafond effectif de crédits"
+}

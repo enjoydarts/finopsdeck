@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "Verbleibende Kontocredits für Dateikonvertierungen.",
+  "permissions": "Einen Schlüssel mit dem Geltungsbereich user.read erstellen.",
+  "apiKey": "API-Schlüssel",
+  "remaining_credits": "Verbleibende Credits"
+}

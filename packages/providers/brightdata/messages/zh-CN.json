@@ -1,0 +1,15 @@
+{
+  "name": "Bright Data",
+  "apiKey": "API 密钥",
+  "permissions": "使用 Finance 权限级别读取账单。",
+  "description": "账户余额、免费积分及按产品划分的每日账单费用。",
+  "balance": "账户余额",
+  "credit": "账户信用额",
+  "prepayment": "预付款",
+  "pending_costs": "待结费用",
+  "free_credit_limit": "免费积分配额",
+  "free_credits_used": "已用免费积分",
+  "free_credits_left": "剩余免费积分",
+  "daily_cost": "每日计费金额",
+  "daily_product_cost": "各产品每日计费金额"
+}

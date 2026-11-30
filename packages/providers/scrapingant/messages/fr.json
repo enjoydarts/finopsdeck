@@ -1,0 +1,8 @@
+{
+  "name": "ScrapingAnt",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API du compte de facturation.",
+  "description": "Solde et quota des crédits de l’abonnement.",
+  "remaining_credits": "Crédits restants",
+  "credit_limit": "Quota de crédits du forfait"
+}

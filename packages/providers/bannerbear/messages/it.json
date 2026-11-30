@@ -1,0 +1,8 @@
+{
+  "name": "Bannerbear",
+  "description": "Utilizzo e quota mensile dei crediti API dell’account.",
+  "permissions": "Copia una chiave API del progetto dalle impostazioni.",
+  "apiKey": "Chiave API",
+  "used_credits": "Crediti utilizzati",
+  "credit_limit": "Quota mensile di crediti"
+}

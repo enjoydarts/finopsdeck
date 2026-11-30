@@ -1,0 +1,10 @@
+{
+  "name": "ScrapingBee",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Scraping-Credits und Grenzen paralleler Anfragen.",
+  "credit_limit": "Credit-Kontingent des Tarifs",
+  "credits_used": "Verbrauchte Credits",
+  "concurrent_requests": "Parallele Anfragen",
+  "concurrency_limit": "Parallelitätslimit"
+}

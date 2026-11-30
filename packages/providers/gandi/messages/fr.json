@@ -1,0 +1,12 @@
+{
+  "name": "Gandi",
+  "description": "Solde prépayé et commandes en attente de l’organisation.",
+  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
+  "account_balance": "Solde du compte",
+  "apiKey": "Clé ou jeton API",
+  "organizationId": "Identifiant du compte ou de l’organisation",
+  "billingCurrency": "Devise de facturation d’origine",
+  "prepaid_warning_threshold": "Seuil d’alerte du solde prépayé",
+  "annual_purchases": "Achats des 12 derniers mois",
+  "outstanding_orders": "Commandes en attente de paiement"
+}

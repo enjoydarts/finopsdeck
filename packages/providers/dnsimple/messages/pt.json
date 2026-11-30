@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "Cobranças da conta e contagem de domínios e zonas.",
+  "permissions": "Use credenciais para toda a conta de cobrança.",
+  "apiKey": "Chave ou token de API",
+  "organizationId": "ID da conta ou organização",
+  "billingCurrency": "Moeda de cobrança original",
+  "daily_issued_charges": "Cobranças emitidas por dia",
+  "daily_collected_charges": "Cobranças recebidas por dia",
+  "daily_outstanding": "Valor em aberto por dia",
+  "daily_refunded_charges": "Cobranças reembolsadas por dia",
+  "daily_product_charges": "Cobranças diárias por tipo de produto",
+  "domain_count": "Domínios da conta",
+  "zone_count": "Zonas DNS da conta"
+}

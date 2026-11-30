@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "Saldos disponível e contabilizado, uso pendente e custos diários de uso.",
+  "permissions": "Use uma chave com acesso de leitura e informe o UUID da conta de faturamento. Uma chave Finance também pode gerenciar as configurações.",
+  "apiKey": "Chave de API",
+  "billingAccountUuid": "UUID da conta de faturamento",
+  "available_balance": "Saldo disponível",
+  "ledger_balance": "Saldo contábil",
+  "daily_cost": "Custo diário de uso",
+  "unposted_usage_cost": "Custo de uso ainda não contabilizado",
+  "daily_billable_seconds": "Segundos faturáveis por dia"
+}

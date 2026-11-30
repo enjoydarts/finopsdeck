@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "最新已开具账单及按结算货币显示的月度历史账单。",
+  "permissions": "使用有账单权限的用户创建的 global:read 令牌。",
+  "apiKey": "访问令牌",
+  "invoiced_amount": "账单金额"
+}

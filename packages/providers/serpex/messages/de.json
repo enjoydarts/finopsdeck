@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Organisationsguthaben und Anfragen der letzten sieben Tage.",
+  "remaining_credits": "Verbleibende Credits",
+  "credits_used": "Verbrauchte Credits",
+  "requests_7d": "Anfragen in sieben Tagen",
+  "successful_7d": "Erfolgreiche Anfragen in sieben Tagen",
+  "failed_7d": "Fehlgeschlagene Anfragen in sieben Tagen",
+  "no_results_7d": "Anfragen ohne Ergebnis in sieben Tagen"
+}

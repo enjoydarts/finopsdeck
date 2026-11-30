@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "账户积分余额及累计充值和消耗积分。",
+  "permissions": "使用账户 API 密钥。同一密钥可发送按量计费的请求。",
+  "apiKey": "API 密钥",
+  "usd_balance": "可用积分余额（USD）",
+  "remaining_credits": "剩余积分",
+  "deposited_credits": "累计充值积分",
+  "spent_credits": "累计消耗积分"
+}

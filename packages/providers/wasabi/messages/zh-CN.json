@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "独立账户的每日存储量、流量和 API 请求数。",
+  "permissions": "使用有权读取账户级 Stats API 的访问密钥与秘密密钥。根账户密钥具有完整管理权限。",
+  "accessKeyId": "访问密钥 ID",
+  "secretAccessKey": "秘密访问密钥",
+  "daily_stored_bytes": "活动存储量",
+  "daily_padded_storage_bytes": "应用对象大小下限的活动存储量",
+  "daily_deleted_storage_bytes": "最短保留期内已删除的存储量",
+  "daily_upload_bytes": "每日上传数据量",
+  "daily_download_bytes": "每日下载数据量",
+  "daily_api_requests": "每日 API 请求数"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "アカウントの残りクレジット（文書処理）。",
+  "permissions": "PDF.coのダッシュボードにあるAPIキーを使用します。",
+  "apiKey": "APIキー",
+  "remaining_credits": "残りクレジット"
+}

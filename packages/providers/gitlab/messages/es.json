@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "Puestos, miembros facturables y minutos CI del grupo principal.",
+  "permissions": "Usa un token personal del propietario con read_api.",
+  "apiKey": "Token de acceso",
+  "organizationId": "ID del grupo principal",
+  "used_seats": "Puestos en uso",
+  "peak_seats": "Máximo de puestos del período",
+  "billable_members": "Miembros facturables",
+  "compute_minutes": "Minutos de cómputo usados",
+  "monthly_compute_minutes": "Minutos usados de la cuota mensual",
+  "purchased_compute_minutes": "Minutos usados de la cuota adquirida"
+}

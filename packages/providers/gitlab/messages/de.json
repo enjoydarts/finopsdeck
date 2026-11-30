@@ -1,0 +1,13 @@
+{
+  "name": "GitLab.com",
+  "description": "Plätze, abrechenbare Mitglieder und CI-Minuten der obersten Gruppe.",
+  "permissions": "Persönliches Token eines Gruppeninhabers mit read_api verwenden.",
+  "apiKey": "Zugriffstoken",
+  "organizationId": "ID der obersten Gruppe",
+  "used_seats": "Genutzte Plätze",
+  "peak_seats": "Höchste Platznutzung im Abozeitraum",
+  "billable_members": "Abrechenbare Mitglieder",
+  "compute_minutes": "Genutzte Rechenminuten gesamt",
+  "monthly_compute_minutes": "Genutzte Minuten aus Monatskontingent",
+  "purchased_compute_minutes": "Genutzte Minuten aus Kaufkontingent"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "Letzte gebuchte Rechnung und monatlicher Verlauf in Rechnungswährung.",
+  "permissions": "Token mit global:read und Zugriff auf Abrechnungen verwenden.",
+  "apiKey": "Zugriffstoken",
+  "invoiced_amount": "Rechnungsbetrag"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Spendable wallet balance, cash, promotional credit, and postpaid credit line.",
+  "permissions": "Use a secret API key whose billing wallet you want to monitor. The key can run metered requests.",
+  "apiKey": "API key",
+  "available_balance": "Available balance",
+  "ledger_balance": "Ledger balance",
+  "cash_balance": "Cash balance",
+  "promotional_credit": "Promotional credit",
+  "credit_line_remaining": "Remaining postpaid credit line",
+  "amount_due": "Amount owed on credit line"
+}

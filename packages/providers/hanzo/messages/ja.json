@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "ウォレットの利用可能残高、現金残高、プロモーションクレジット、後払い与信枠。",
+  "permissions": "監視する請求ウォレットに紐づくシークレット API キーを使用します。このキーで従量課金のリクエストも実行できます。",
+  "apiKey": "API キー",
+  "available_balance": "利用可能な残高",
+  "ledger_balance": "台帳残高",
+  "cash_balance": "現金残高",
+  "promotional_credit": "プロモーションクレジット",
+  "credit_line_remaining": "後払い与信の残り枠",
+  "amount_due": "後払い与信の未払額"
+}

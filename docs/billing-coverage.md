@@ -4,6 +4,8 @@ These collectors use provider-reported amounts and quantities. Forecasts carry e
 
 The additional provider references include invoice coverage, reported use and renewal estimates for [cloud providers](providers/expansion-cloud.md), balances and usage for [AI APIs](providers/expansion-ai.md), and allowances and statistics for [developer SaaS](providers/expansion-saas.md) and [communications](providers/expansion-communications.md).
 
+Additional account reports cover [GPU compute and storage](providers/expansion-cloud-next.md), [cloud platforms](providers/expansion-cloud-platforms.md), [search and automation](providers/expansion-search-next.md), [developer tools and document processing](providers/expansion-saas-next.md), and [domain registrars](providers/expansion-domains.md).
+
 | Provider | Collected scope | Eligible credentials and historical reach |
 | --- | --- | --- |
 | AWS | Active Free account plan credit balance in USD and time remaining until the returned plan expiry. Per-offer monthly use, limit, remaining allowance and provider forecast in each offer’s native unit. The snapshot requests up to 1,000 offers and rejects a continuation token. | SigV4 credentials with `freetier:GetAccountPlanState` and `freetier:GetFreeTierUsage`. Offer eligibility varies by plan, signup date and service. Both APIs expose current state. Cost Explorer has separately priced API calls. [AWS read permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_freetier.html) · [Free Tier readings](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-free-tier-api.html) · [Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/) |

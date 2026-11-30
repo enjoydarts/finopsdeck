@@ -1,0 +1,7 @@
+{
+  "name": "IONOS Cloud",
+  "description": "按币种汇总可见账单档案的已正式开具月度发票。",
+  "permissions": "使用可访问发票的合同所有者或管理员在 Token Manager 中创建的令牌。",
+  "apiKey": "身份验证令牌",
+  "monthly_invoice_total": "按入账月份统计的正式发票总额"
+}

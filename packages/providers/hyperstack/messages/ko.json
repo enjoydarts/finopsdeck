@@ -1,0 +1,10 @@
+{
+  "name": "Hyperstack",
+  "description": "조직의 전일 사용 비용과 가상 머신, 볼륨, 클러스터 비용입니다.",
+  "permissions": "청구 정보를 읽을 수 있는 사용자가 청구 조직에서 만든 키를 사용하세요. 키는 해당 사용자의 권한을 상속합니다.",
+  "apiKey": "API 키",
+  "previous_day_cost": "전일 총 사용 비용",
+  "previous_day_vm_cost": "전일 가상 머신 비용",
+  "previous_day_volume_cost": "전일 볼륨 비용",
+  "previous_day_cluster_cost": "전일 클러스터 비용"
+}

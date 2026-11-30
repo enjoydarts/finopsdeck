@@ -1,0 +1,11 @@
+{
+  "name": "Northflank",
+  "description": "청구 조직의 일별 사용 비용, 크레딧 잔액 및 발행된 청구서입니다.",
+  "permissions": "Organisation → Admin → Billing → Read 권한으로 조직 API 토큰을 만드세요.",
+  "apiKey": "조직 API 토큰",
+  "available_credit": "사용 가능한 크레딧",
+  "pending_credit": "보류 중인 크레딧",
+  "customer_balance_adjustment": "고객 잔액 조정",
+  "daily_cost": "일별 사용 비용",
+  "invoice_total": "발행된 청구서 총액"
+}

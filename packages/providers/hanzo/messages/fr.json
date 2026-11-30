@@ -1,0 +1,12 @@
+{
+  "name": "Hanzo",
+  "description": "Solde utilisable du portefeuille, espèces, crédit promotionnel et ligne de crédit postpayée.",
+  "permissions": "Utilisez une clé API secrète associée au portefeuille à surveiller. Elle peut lancer des requêtes facturées à l’usage.",
+  "apiKey": "Clé API",
+  "available_balance": "Solde disponible",
+  "ledger_balance": "Solde comptable",
+  "cash_balance": "Solde en espèces",
+  "promotional_credit": "Crédit promotionnel",
+  "credit_line_remaining": "Ligne de crédit postpayée restante",
+  "amount_due": "Montant dû sur la ligne de crédit"
+}

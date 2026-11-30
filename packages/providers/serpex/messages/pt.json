@@ -1,0 +1,12 @@
+{
+  "name": "Serpex",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Créditos da organização e solicitações dos últimos sete dias.",
+  "remaining_credits": "Créditos restantes",
+  "credits_used": "Créditos usados",
+  "requests_7d": "Solicitações em sete dias",
+  "successful_7d": "Solicitações com sucesso em sete dias",
+  "failed_7d": "Solicitações com falha em sete dias",
+  "no_results_7d": "Solicitações sem resultados em sete dias"
+}

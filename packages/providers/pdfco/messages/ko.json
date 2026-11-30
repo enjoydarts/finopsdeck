@@ -1,0 +1,7 @@
+{
+  "name": "PDF.co",
+  "description": "계정에 남은 크레딧 · 문서 처리.",
+  "permissions": "PDF.co 대시보드의 API 키를 사용하세요.",
+  "apiKey": "API 키",
+  "remaining_credits": "남은 크레딧"
+}

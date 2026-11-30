@@ -1,0 +1,10 @@
+{
+  "name": "Heroku",
+  "description": "Facturas emitidas de la cuenta personal, incluidos cargos y créditos.",
+  "permissions": "Usa un token de autorización personal con acceso a las facturas e indica la moneda que aparece en ellas.",
+  "apiKey": "Token de autorización personal",
+  "billingCurrency": "Código de moneda de la factura",
+  "invoice_total": "Total de la factura emitida",
+  "invoice_charges": "Cargos de la factura",
+  "invoice_credits": "Créditos de la factura"
+}

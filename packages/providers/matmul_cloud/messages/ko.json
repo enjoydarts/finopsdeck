@@ -1,0 +1,11 @@
+{
+  "name": "MatMul Cloud",
+  "description": "선불 잔액, 최근 24시간 지출과 충전, 계정 한도입니다.",
+  "permissions": "계정 소유자의 API 키를 사용하세요. 이 키로 배포와 결제도 관리할 수 있습니다.",
+  "apiKey": "API 키",
+  "credit_balance": "사용 가능한 잔액",
+  "spent_last_24h": "최근 24시간 지출",
+  "purchased_last_24h": "최근 24시간 구매한 크레딧",
+  "daily_spend_limit": "일별 지출 한도",
+  "instance_limit": "인스턴스 한도"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "DataForSEO",
+  "apiKey": "Senha da API",
+  "permissions": "Use o login e a senha da API na seção API Access.",
+  "username": "Login da API",
+  "description": "Saldo, depósitos, gastos e limites de solicitações da conta API.",
+  "balance": "Saldo da conta",
+  "total_deposits": "Total depositado",
+  "daily_spend": "Por dia · gasto",
+  "daily_requests": "Por dia · solicitações",
+  "daily_spend_limit": "Por dia · limite de gastos",
+  "daily_request_limit": "Por dia · limite de solicitações",
+  "minute_spend": "Por minuto · gasto",
+  "minute_requests": "Por minuto · solicitações",
+  "minute_spend_limit": "Por minuto · limite de gastos",
+  "minute_request_limit": "Por minuto · limite de solicitações"
+}

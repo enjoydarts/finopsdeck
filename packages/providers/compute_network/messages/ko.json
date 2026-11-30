@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "계정 크레딧 잔액과 누적 충전 및 사용 크레딧입니다.",
+  "permissions": "계정의 API 키를 사용하세요. 같은 키로 사용량에 따라 과금되는 요청도 보낼 수 있습니다.",
+  "apiKey": "API 키",
+  "usd_balance": "사용 가능한 크레딧 잔액(USD)",
+  "remaining_credits": "남은 크레딧",
+  "deposited_credits": "충전한 크레딧 합계",
+  "spent_credits": "사용한 크레딧 합계"
+}

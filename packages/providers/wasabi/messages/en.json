@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "Daily storage, traffic, and API requests for a standalone account.",
+  "permissions": "Use an access and secret key pair authorized for account-level Stats API reads. A root key has full administrative access.",
+  "accessKeyId": "Access key ID",
+  "secretAccessKey": "Secret access key",
+  "daily_stored_bytes": "Active storage",
+  "daily_padded_storage_bytes": "Active storage with object size minimums",
+  "daily_deleted_storage_bytes": "Deleted storage under minimum retention",
+  "daily_upload_bytes": "Daily uploaded data",
+  "daily_download_bytes": "Daily downloaded data",
+  "daily_api_requests": "Daily API requests"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "CloudConvert",
+  "description": "アカウントの残りクレジット（ファイル変換）。",
+  "permissions": "user.read権限を持つキーを作成します。",
+  "apiKey": "APIキー",
+  "remaining_credits": "残りクレジット"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "GetBlock",
+  "description": "Crédito pré-pago e unidades de computação restantes da conta GetBlock.",
+  "permissions": "Use uma chave da Platform API do GetBlock. Ela também pode gerenciar recursos da conta.",
+  "apiKey": "Chave da Platform API",
+  "prepaid_balance": "Saldo de crédito pré-pago",
+  "compute_units_remaining": "Unidades de computação restantes",
+  "plan_compute_units_remaining": "Unidades de computação restantes do plano",
+  "extra_compute_units_remaining": "Unidades de computação restantes de recargas"
+}

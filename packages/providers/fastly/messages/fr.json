@@ -1,0 +1,7 @@
+{
+  "name": "Fastly",
+  "description": "Dernière facture émise et historique mensuel dans la devise facturée.",
+  "permissions": "Utilisez le jeton global:read d’un utilisateur ayant accès à la facturation.",
+  "apiKey": "Jeton d’accès",
+  "invoiced_amount": "Montant facturé"
+}

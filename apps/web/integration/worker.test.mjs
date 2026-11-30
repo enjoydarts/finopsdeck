@@ -169,6 +169,14 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
     assert.ok(dashboard.includes('data-billing-cycle-start="' + currentCycle + '"'));
+    const firstProviderPage = await (await request('/api/v1/providers?limit=100')).json();
+    assert.equal(firstProviderPage.data.length, 100);
+    assert.equal(firstProviderPage.meta.nextCursor, '100');
+    const secondProviderPage = await (await request('/api/v1/providers?limit=100&cursor=' + firstProviderPage.meta.nextCursor)).json();
+    assert.ok(secondProviderPage.data.length > 0);
+    const allProviders = [...firstProviderPage.data,...secondProviderPage.data].filter(provider => !provider.synthetic);
+    assert.ok(allProviders.length >= 100);
+    assert.equal(new Set(allProviders.map(provider => provider.id)).size,allProviders.length);
 
     const oldCloudflareLink = await request('/connections?provider=cloudflare#add-connection');
     assert.equal(oldCloudflareLink.status, 303);

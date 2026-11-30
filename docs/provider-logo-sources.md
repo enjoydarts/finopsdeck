@@ -75,6 +75,39 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `pagerduty.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/pagerduty.svg) | CC0 collection |
 | `segment.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/segment-icon.svg) | CC0 collection |
 | `bitly.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/bitly.svg) | CC0 collection |
+| `vast_ai.svg` | [Published SVG](https://vast.ai/vast_logo_dark.svg) | Source artwork |
+| `runpod.svg` | [Published SVG](https://brand.runpod.io/assets/Runpod-black-icon.svg) | Source artwork |
+| `hyperstack.svg` | [Published SVG](https://www.hyperstack.cloud/hubfs/hyperstack_2023/home/logo.svg) | Source artwork |
+| `ionos_cloud.svg` | [Published SVG](https://www.ionos.com/newsroom/wp-content/uploads/sites/3/2026/04/LOGO_CLOUD_B_RGB.svg) | Source artwork |
+| `compute_network.svg` | [Published SVG](https://compute.tech/home/shared/compute-mark-ink.svg) | Source artwork |
+| `wasabi.svg` | [Published SVG](https://cdn.brandfolder.io/BFD8NB05/at/7b9r7c6hw6ccvb7kwx2bc/wasabi-primary-logo.svg) | Source artwork |
+| `atlas_cloud.svg` | [Published SVG](https://www.atlascloud.ai/logo.svg) | Source artwork |
+| `apify.svg` | [Published SVG](https://raw.githubusercontent.com/gilbarbara/logos/main/logos/apify-icon.svg) | Source artwork |
+| `serpapi.svg` | [Published SVG](https://serpapi.com/favicon.svg) | Source artwork |
+| `searchapi.svg` | [Published SVG](https://www.searchapi.io/favicon.svg) | Source artwork |
+| `scrapingbee.svg` | [Published SVG](https://www.scrapingbee.com/images/logo.svg) | Source artwork |
+| `scrapingant.svg` | FinOpsDeck | Text badge for provider identification. |
+| `scraperapi.svg` | FinOpsDeck | Text badge for provider identification. |
+| `dataforseo.svg` | FinOpsDeck | Text badge for provider identification. |
+| `serpex.svg` | [Published SVG](https://serpex.dev) | Source artwork |
+| `brightdata.svg` | FinOpsDeck | Text badge for provider identification. |
+| `cloudconvert.svg` | [Published SVG](https://static.cloudconvert.com/build/assets/logo_without_border-BolpxNjG.svg) | Source artwork |
+| `pdfco.svg` | [Published SVG](https://pdf.co/_next/static/immutable/media/main_logo.20-meh3u918j3.svg) | Source artwork |
+| `pdfshift.svg` | [Published SVG](https://pdfshift.io/images/favicons/safari-pinned-tab.svg) | Source artwork |
+| `convertapi.svg` | [Published SVG](https://www.convertapi.com/static/img/branding/convertapi-icon.svg) | Source artwork |
+| `bannerbear.svg` | FinOpsDeck | Text badge for provider identification. |
+| `gitlab.svg` | [Published SVG](https://raw.githubusercontent.com/gilbarbara/logos/main/logos/gitlab-icon.svg) | Source artwork |
+| `fastly.svg` | [Published SVG](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/fastly.svg) | Source artwork |
+| `dynadot.svg` | FinOpsDeck | Text badge for provider identification. |
+| `namesilo.svg` | FinOpsDeck | Text badge for provider identification. |
+| `gandi.svg` | [Published SVG](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/gandi.svg) | Source artwork |
+| `dnsimple.svg` | [Published SVG](https://assets-production.dnsimple.com/assets/site/logos/dnsimple-logo-black-c5fb87fa.svg) | Source artwork |
+| `heroku.svg` | FinOpsDeck | Text badge for provider identification. |
+| `northflank.svg` | [Published SVG](https://northflank.com/images/logo/logo.svg) | Source artwork |
+| `matmul_cloud.svg` | [Published SVG](https://matmul.cloud/favicon.svg) | Source artwork |
+| `aircloud.svg` | FinOpsDeck | Text badge for provider identification. |
+| `getblock.svg` | [Published SVG](https://storage.getblock.io/web/getblock-ui-kit/logo_blue.svg) | Source artwork |
+| `hanzo.svg` | [Published SVG](https://hanzo.ai/icon.svg?icon.212g3xj6bfxv7.svg) | Source artwork |
 
 ClickHouse, the ClickHouse logo, and related marks are trademarks or registered trademarks of ClickHouse, Inc. or its affiliates.
 

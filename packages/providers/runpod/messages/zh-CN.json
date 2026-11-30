@@ -1,0 +1,21 @@
+{
+  "name": "Runpod",
+  "description": "账户余额及计算、存储和端点的每日支出。",
+  "permissions": "在要监控的账户或团队中创建 API 密钥并授予 billing:read。",
+  "apiKey": "API 密钥",
+  "account_balance": "账户余额",
+  "daily_cost": "每日费用总额",
+  "daily_pod_gpu_cost": "Pod GPU 每日费用",
+  "daily_pod_cpu_cost": "Pod CPU 每日费用",
+  "daily_pod_disk_cost": "Pod 磁盘每日费用",
+  "daily_serverless_gpu_cost": "Serverless GPU 每日费用",
+  "daily_serverless_cpu_cost": "Serverless CPU 每日费用",
+  "daily_serverless_disk_cost": "Serverless 磁盘每日费用",
+  "daily_serverless_fee": "Serverless 平台每日费用",
+  "daily_standard_storage_cost": "标准存储每日费用",
+  "daily_high_performance_storage_cost": "高性能存储每日费用",
+  "daily_public_endpoint_cost": "公共端点每日费用",
+  "daily_cluster_gpu_cost": "集群 GPU 每日费用",
+  "daily_cluster_disk_cost": "集群磁盘每日费用",
+  "daily_cluster_network_cost": "集群网络每日费用"
+}

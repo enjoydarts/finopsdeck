@@ -1,0 +1,10 @@
+{
+  "name": "Compute Network",
+  "description": "アカウントのクレジット残高と入金・消費の累計。",
+  "permissions": "アカウントの API キーを使用します。同じキーで従量課金のリクエストも実行できます。",
+  "apiKey": "API キー",
+  "usd_balance": "利用可能なクレジット残高（USD）",
+  "remaining_credits": "残りクレジット",
+  "deposited_credits": "入金済みクレジット累計",
+  "spent_credits": "消費済みクレジット累計"
+}

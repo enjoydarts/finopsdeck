@@ -1,0 +1,8 @@
+{
+  "name": "NameSilo",
+  "description": "Fonds actuels dans la devise confirmée du compte.",
+  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
+  "account_balance": "Solde du compte",
+  "apiKey": "Clé ou jeton API",
+  "billingCurrency": "Devise de facturation d’origine"
+}

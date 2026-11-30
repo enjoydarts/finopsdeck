@@ -1,0 +1,15 @@
+{
+  "name": "DNSimple",
+  "description": "帳戶帳單費用、網域數及區域數。",
+  "permissions": "請使用可存取整個帳單帳戶的憑證。",
+  "apiKey": "API 金鑰或權杖",
+  "organizationId": "帳戶或組織 ID",
+  "billingCurrency": "帳單原幣別",
+  "daily_issued_charges": "每日已出帳費用",
+  "daily_collected_charges": "每日已收費用",
+  "daily_outstanding": "每日未收金額",
+  "daily_refunded_charges": "每日已退款帳單數",
+  "daily_product_charges": "依產品類型的每日費用",
+  "domain_count": "帳戶網域數",
+  "zone_count": "帳戶 DNS 區域數"
+}

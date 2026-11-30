@@ -1,0 +1,13 @@
+{
+  "name": "Wasabi",
+  "description": "Archiviazione, traffico e richieste API giornaliere di un account autonomo.",
+  "permissions": "Usa una coppia di chiavi di accesso e segreta autorizzata a leggere la Stats API dell’account. Una chiave root ha accesso amministrativo completo.",
+  "accessKeyId": "ID chiave di accesso",
+  "secretAccessKey": "Chiave di accesso segreta",
+  "daily_stored_bytes": "Archiviazione attiva",
+  "daily_padded_storage_bytes": "Archiviazione attiva con dimensioni minime degli oggetti",
+  "daily_deleted_storage_bytes": "Archiviazione eliminata entro la conservazione minima",
+  "daily_upload_bytes": "Dati caricati al giorno",
+  "daily_download_bytes": "Dati scaricati al giorno",
+  "daily_api_requests": "Richieste API giornaliere"
+}

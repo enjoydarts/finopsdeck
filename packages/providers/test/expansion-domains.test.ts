@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {collectProviderHistory,collectProviderPage} from '../src/index.ts'
+
+const now = '2026-11-30T12:00:00.000Z'
+
+test('registrar balances use fixed connection endpoints and keep their original currency',async () => {
+  const dynadot = await collectProviderPage('dynadot',{apiKey:'sample'},now,undefined,async (input,init) => {
+    const url = new URL(String(input))
+    assert.equal(url.origin,'https://api.dynadot.com')
+    assert.equal(url.pathname,'/api3.json')
+    assert.deepEqual(Object.fromEntries(url.searchParams),{command:'get_account_balance',key:'sample'})
+    assert.equal(init?.redirect,'manual')
+    assert.equal(new Headers(init?.headers).get('authorization'),null)
+    return Response.json({GetAccountBalanceResponse:{ResponseCode:0,Status:'success',BalanceList:[
+      {Currency:'EUR',Amount:'0'},{Currency:'USD',Amount:'935.0140000000001'}
+    ]}})
+  })
+  assert.deepEqual(dynadot.observations.map(p => [p.value,p.currency]),[['0','EUR'],['935.0140000000001','USD']])
+  const namesilo = await collectProviderPage('namesilo',{apiKey:'sample',billingCurrency:'USD'},now,undefined,async (input,init) => {
+    assert.equal(String(input),'https://www.namesilo.com/api/getAccountBalance?version=1&type=json&key=sample')
+    assert.equal(init?.redirect,'manual')
+    return Response.json({request:{operation:'getAccountBalance'},reply:{code:300,balance:4.75}})
+  })
+  assert.deepEqual(namesilo.observations.map(p => [p.value,p.currency]),[['4.75','USD']])
+  await assert.rejects(collectProviderPage('namesilo',{apiKey:'sample',billingCurrency:'invalid'},now,undefined,
+    async () => assert.fail('invalid currency reached vendor')),{code:'invalid_credentials'})
+})
+
+test('Gandi only assigns denomination to the fields backed by the source or the confirmed invoice currency',async () => {
+  const fetcher: typeof fetch = async input => {
+    assert.equal(String(input),'https://api.gandi.net/v5/billing/info/org-2')
+    return Response.json({grid:'A',annual_balance:50,outstanding_amount:5.1,prepaid:{amount:0,currency:'USD',warning_threshold:10}})
+  }
+  const credentials = {organizationId:'org-2',apiKey:'fake'}
+  const base = await collectProviderPage('gandi',credentials,now,undefined,fetcher)
+  assert.deepEqual(base.observations.map(p => [p.metricId,p.value,p.currency]),[
+    ['gandi.account_balance','0','USD'],['gandi.prepaid_warning_threshold','10','USD']
+  ])
+  const page = await collectProviderPage('gandi',{...credentials,billingCurrency:'EUR'},now,undefined,fetcher)
+  assert.deepEqual(page.observations.slice(2).map(p => [p.metricId,p.value,p.currency]),[
+    ['gandi.annual_purchases','50','EUR'],['gandi.outstanding_orders','5.1','EUR']
+  ])
+})
+
+test('DNSimple separates collected and refunded states, and rejects incomplete charge sources',async () => {
+  const credentials = {organizationId:'207',apiKey:'test',billingCurrency:'EUR'}
+  function server(totalPages:number):typeof fetch {
+    return async (input,init) => {
+      const url = new URL(String(input))
+      assert.equal(new Headers(init?.headers).get('authorization'),'Bearer test')
+      assert.equal(url.pathname,'/v2/207/billing/charges')
+      assert.deepEqual(Object.fromEntries(url.searchParams),{per_page:'100',start_date:'2026-10-10',end_date:'2026-10-11'})
+      const common = {invoiced_at:'2026-10-10T18:00:00Z',balance_amount:'0',
+        items:[{product_type:'domain-renewal',product_reference:'example.invalid',amount:'0.25'}]}
+      return Response.json({pagination:{total_pages:totalPages,total_entries:2},data:[
+        {...common,reference:'1',state:'collected',total_amount:'0.25'},
+        {...common,reference:'2',state:'refunded',total_amount:'0.25'}
+      ]})
+    }
+  }
+  const history = (pages:number) => collectProviderHistory('dnsimple',credentials,'2026-10-10',now,server(pages))
+  const page = await history(1)
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]),[
+    ['dnsimple.daily_issued_charges','0.5'],['dnsimple.daily_collected_charges','0.25'],
+    ['dnsimple.daily_outstanding','0'],['dnsimple.daily_refunded_charges','1'],['dnsimple.daily_product_charges','0.5']
+  ])
+  assert.ok(!JSON.stringify(page).includes('example.invalid'))
+  await assert.rejects(history(2),{code:'invalid_response'})
+})

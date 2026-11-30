@@ -1,0 +1,21 @@
+{
+  "name": "Runpod",
+  "description": "Account balance and daily Runpod spend across compute, storage, and endpoints.",
+  "permissions": "Create an API key in the account or team to monitor and grant billing:read.",
+  "apiKey": "API key",
+  "account_balance": "Account balance",
+  "daily_cost": "Total daily cost",
+  "daily_pod_gpu_cost": "Daily Pod GPU cost",
+  "daily_pod_cpu_cost": "Daily Pod CPU cost",
+  "daily_pod_disk_cost": "Daily Pod disk cost",
+  "daily_serverless_gpu_cost": "Daily Serverless GPU cost",
+  "daily_serverless_cpu_cost": "Daily Serverless CPU cost",
+  "daily_serverless_disk_cost": "Daily Serverless disk cost",
+  "daily_serverless_fee": "Daily Serverless platform fee",
+  "daily_standard_storage_cost": "Daily standard storage cost",
+  "daily_high_performance_storage_cost": "Daily high-performance storage cost",
+  "daily_public_endpoint_cost": "Daily Public Endpoint cost",
+  "daily_cluster_gpu_cost": "Daily cluster GPU cost",
+  "daily_cluster_disk_cost": "Daily cluster disk cost",
+  "daily_cluster_network_cost": "Daily cluster networking cost"
+}

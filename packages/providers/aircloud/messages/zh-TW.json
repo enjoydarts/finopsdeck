@@ -1,0 +1,12 @@
+{
+  "name": "Aircloud",
+  "description": "帳戶可用餘額、已入帳餘額、未結算用量與每日費用。",
+  "permissions": "使用可讀取帳單的金鑰並輸入帳務帳戶 UUID。Finance 金鑰也可管理帳務設定。",
+  "apiKey": "API 金鑰",
+  "billingAccountUuid": "帳務帳戶 UUID",
+  "available_balance": "可用餘額",
+  "ledger_balance": "帳本餘額",
+  "daily_cost": "每日用量費用",
+  "unposted_usage_cost": "未結算用量費用",
+  "daily_billable_seconds": "每日計費秒數"
+}
