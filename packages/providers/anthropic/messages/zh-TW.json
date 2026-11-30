@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "組織在前一個 UTC 日的費用與請求數。",
-  "permissions": "使用 Console 管理員 API 金鑰或 Enterprise 的 read:analytics 金鑰。",
+  "permissions": "在 Claude Console 中，請使用管理員 API 金鑰，或使用有權讀取組織報告且不限於特定工作區的個人金鑰或服務帳戶金鑰。限用於特定工作區的推論金鑰無法讀取這些報告。在 Claude Enterprise 中，請使用具有 read:analytics 權限的金鑰。",
   "apiKey": "API 金鑰",
   "daily_cost": "前一個 UTC 日的費用",
   "daily_requests": "前一個 UTC 日的請求數",

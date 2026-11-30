@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "이전 UTC 일자의 조직 비용과 요청 수입니다.",
-  "permissions": "Console 관리자 API 키 또는 Enterprise의 read:analytics 키를 사용하세요.",
+  "permissions": "Claude Console에서는 관리자 API 키 또는 조직 보고서를 읽을 권한이 있고 특정 워크스페이스로 제한되지 않은 개인 키나 서비스 계정 키를 사용하세요. 워크스페이스 전용 추론 키로는 이 보고서를 읽을 수 없습니다. Claude Enterprise에서는 read:analytics 권한이 있는 키를 사용하세요.",
   "apiKey": "API 키",
   "daily_cost": "이전 UTC 일자의 비용",
   "daily_requests": "이전 UTC 일자의 요청 수",

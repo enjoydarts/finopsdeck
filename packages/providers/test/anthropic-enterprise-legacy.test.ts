@@ -48,30 +48,72 @@ test('Enterprise legacy only admits a complete terminal ungrouped UTC day',() =>
   }
   assert.throws(()=>values(anthropicEnterpriseLegacyCost,page([{amount:'12',currency:'EUR'}])),{code:'invalid_response'})
 })
-test('Enterprise legacy compatibility lets the provider decide scope after an Analytics 404',async () => {
-  const key = 'sk-ant-api01-test-only'
-  for (const hasAccess of [true,false]) {
-    const calls:string[] = []
-    const result = collectProviderPage('anthropic',{apiKey:key},ctx.asOf,undefined,async (input,init) => {
-      const url = new URL(String(input))
-      calls.push(url.pathname)
-      assert.equal(url.origin,'https://api.anthropic.com')
-      if (!url.pathname.endsWith('_report')) return new Response(null,{status:404})
-      assert.equal(init?.method,'GET')
-      assert.equal(init?.redirect,'manual')
-      assert.deepEqual(Object.fromEntries(url.searchParams),{bucket_width:'1d',limit:'1',starting_at,ending_at})
-      const headers = new Headers(init?.headers)
-      assert.equal(headers.get('x-api-key'),key)
-      assert.equal(headers.get('anthropic-version'),'2023-06-01')
-      assert.equal(headers.get('anthropic-beta'),null)
-      if (!hasAccess) return new Response(null,{status:401})
-      return Response.json(page(url.pathname.endsWith('/cost_report') ? [{amount:'10',currency:'USD',requests:3}] : []))
-    })
-    if (hasAccess) {
-      const collected = await result
-      assert.equal(collected.error,undefined)
-      assert.deepEqual(collected.observations.map(row=>row.value),['0.1','3'])
-    } else await assert.rejects(result,{code:'unauthorized'})
-    assert.deepEqual(calls.sort(),['cost','cost_report','usage','usage_report'].map(route=>'/v1/organizations/analytics/'+route))
+const primary = ['/v1/organizations/analytics/cost','/v1/organizations/analytics/usage'] as const
+const enterprise = ['/v1/organizations/analytics/cost_report','/v1/organizations/analytics/usage_report'] as const
+const admin = ['/v1/organizations/cost_report','/v1/organizations/usage_report/messages'] as const
+
+function collectKey(reports:Record<string,number|object>) {
+  const key = 'sk-ant-api03-test-only'
+  const calls:string[] = []
+  const result = collectProviderPage('anthropic',{apiKey:key},ctx.asOf,undefined,async (input,init) => {
+    const url = new URL(String(input))
+    calls.push(url.pathname)
+    assert.equal(url.origin,'https://api.anthropic.com')
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get('x-api-key'),key)
+    if (primary.some(path=>url.pathname===path)) return new Response(null,{status:404})
+    assert.deepEqual(Object.fromEntries(url.searchParams),{bucket_width:'1d',limit:'1',starting_at,ending_at})
+    assert.equal(headers.get('anthropic-version'),'2023-06-01')
+    assert.equal(headers.get('anthropic-beta'),null)
+    const response = reports[url.pathname]
+    assert.ok(response,'unexpected path ' + url.pathname)
+    return typeof response === 'number' ? new Response(null,{status:response}) : Response.json(response)
+  })
+  return {result,calls}
+}
+
+test('each Anthropic report reads only routes needed to establish access to the requested day',async () => {
+  const enterpriseCost = page([{amount:'10',currency:'USD',requests:3}])
+  const messages = {data:[{starting_at,ending_at,results:[{output_tokens:0}]}],has_more:false,next_page:null}
+  const {result,calls} = collectKey({[enterprise[0]]:enterpriseCost,[enterprise[1]]:403,[admin[1]]:messages})
+  const collected = await result
+  assert.equal(collected.error,undefined)
+  assert.deepEqual(calls.sort(),[...primary,...enterprise,admin[1]].sort())
+  assert.deepEqual(collected.sources,[{id:enterprise[0],status:'available'},{id:admin[1],status:'available'}])
+  assert.deepEqual(collected.observations.map(row=>[row.metricId,row.value]),[
+    ['anthropic.daily_cost','0.1'],['anthropic.daily_requests','3'],['anthropic.daily_output_tokens','0']
+  ])
+})
+
+test('a Console identity key can report cost after Enterprise rejects it, retaining the actual source and no spend inference',async () => {
+  const empty = {data:[{starting_at,ending_at,results:[]}],has_more:false,next_page:null}
+  const cost = {...empty,data:[{starting_at,ending_at,results:[{amount:'0',currency:'USD'}]}]}
+  const {result,calls} = collectKey({[enterprise[0]]:401,[enterprise[1]]:401,[admin[0]]:cost,[admin[1]]:empty})
+  const collected = await result
+  assert.equal(collected.error,undefined)
+  assert.deepEqual(calls.sort(),[...primary,...enterprise,...admin].sort())
+  assert.deepEqual(collected.observations.map(row=>[row.metricId,row.value]),[['anthropic.daily_cost','0']])
+  assert.deepEqual(collected.sources,[{id:admin[0],status:'available'},{id:admin[1],status:'no_data'}])
+  const [record] = await mapCostRecords('anthropic','test',collected.observations)
+  assert.equal(record?.billedCost,null)
+  assert.equal(record?.sourceRef,'https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve')
+})
+
+test('provider denial remains a denial after the final Admin report, and transient errors stop immediately',async () => {
+  for (const [enterpriseStatus,error] of [[401,'unauthorized'],[403,'unauthorized'],[404,'unauthorized'],[429,'rate_limited'],[500,'upstream_error']] as const) {
+    const {result,calls} = collectKey({[enterprise[0]]:enterpriseStatus,[enterprise[1]]:enterpriseStatus,[admin[0]]:403,[admin[1]]:401})
+    await assert.rejects(result,{code:error})
+    const triedConsole = [401,403,404].includes(enterpriseStatus)
+    assert.deepEqual(calls.sort(),[...primary,...enterprise,...(triedConsole ? admin : [])].sort())
+  }
+})
+
+test('a retryable Anthropic report error keeps independent source failures eligible for retry',async () => {
+  for (const [status,error] of [[429,'rate_limited'],[500,'upstream_error']] as const) {
+    const {result,calls} = collectKey({[enterprise[0]]:401,[admin[0]]:403,[enterprise[1]]:status})
+    await assert.rejects(result,{code:error})
+    assert.deepEqual(calls.sort(),[...primary,...enterprise,admin[0]].sort())
   }
 })

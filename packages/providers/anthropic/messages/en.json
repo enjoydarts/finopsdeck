@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Organization cost and requests for the previous UTC day.",
-  "permissions": "Use a Console Admin API key or an Enterprise read:analytics key.",
+  "permissions": "In Claude Console, use an Admin API key or a personal or service account key with permission to read organization reports and no workspace restriction. Workspace-scoped inference keys cannot read these reports. For Claude Enterprise, use a key with read:analytics.",
   "apiKey": "API key",
   "daily_cost": "Previous UTC day cost",
   "daily_requests": "Previous UTC day requests",

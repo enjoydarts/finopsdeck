@@ -14,7 +14,7 @@
     ]
   },
   "provider/anthropic": {
-    "revision": "f371936f9152e2a92ad5e6c3dcc2539a20ac48af1c3f3875d40c9a946800c01a",
+    "revision": "2ec230ed6862f99734e26711ef4e24475037abd624db8a20e18b3cc32a77c5e4",
     "locales": [
       "de",
       "es",
@@ -98,7 +98,7 @@
     ]
   },
   "provider/openai": {
-    "revision": "df5e7f79ee0e7989cb33eebc946954b9ffc13bb602fc03056b1c185bae38cd1e",
+    "revision": "a524b841b4c0ef744cc8b51951930ac077ff4dee629f665ec9dc8dcb250ab2ef",
     "locales": [
       "de",
       "es",

@@ -105,6 +105,8 @@ export interface CollectionResource {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Earlier periods from this snapshot, preserved without replacing current readings. */
+  readonly historicalObservations?: readonly ProviderObservation[]
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
   readonly resources?: readonly CollectionResource[]

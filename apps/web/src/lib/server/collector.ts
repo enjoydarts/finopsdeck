@@ -152,10 +152,9 @@ const insertObservation = `
   ON CONFLICT DO NOTHING
 `;
 
-const insertArchived = `
-  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric}
-    AND EXISTS (SELECT 1 FROM connection_backfills h WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?)
-  )
+function insertArchived(guard = '') {
+  return `
+  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric} ${guard})
   INSERT INTO observations (${metricColumns.join(', ')})
   SELECT s.* FROM incoming s WHERE NOT EXISTS (
     SELECT 1 FROM observations p
@@ -167,6 +166,11 @@ const insertArchived = `
   )
   ON CONFLICT DO NOTHING
 `;
+}
+const insertSnapshotHistory = insertArchived();
+const insertBackfillHistory = insertArchived(`AND EXISTS (
+  SELECT 1 FROM connection_backfills h WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?
+)`);
 
 const upsertMetric = `
   INSERT INTO metric_current (${metricColumns.join(', ')}) ${inputMetric}
@@ -200,7 +204,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[], archive = false) {
+function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[],
+  mode: 'snapshot' | 'series' | 'archive' = 'snapshot') {
   const statements: D1PreparedStatement[] = [];
   const batches = jsonBatches(points,point => [
     point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
@@ -209,10 +214,9 @@ function persistMetrics(db: D1Database, job: CollectionJob, points: readonly Pro
   ],64);
   for (const encoded of batches) {
     const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
-    statements.push(archive
-      ? db.prepare(insertArchived).bind(...args,job.historyDate)
-      : db.prepare(insertObservation).bind(...args));
-    if (!archive) statements.push(db.prepare(upsertMetric).bind(...args));
+    if (job.historyDate) statements.push(db.prepare(insertBackfillHistory).bind(...args,job.historyDate));
+    else statements.push(db.prepare(mode === 'snapshot' ? insertObservation : insertSnapshotHistory).bind(...args));
+    if (mode !== 'archive') statements.push(db.prepare(upsertMetric).bind(...args));
   }
   return statements;
 }
@@ -281,7 +285,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
   const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
   await DB.batch([
-    ...persistMetrics(DB,job,page.observations,true),
+    ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
     ...(page.observations.length || planRestricted
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
@@ -370,13 +374,17 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     return;
   }
 
-  const { observations: points, resources, nextCursor } = page;
+  const { observations: points, historicalObservations = [], resources, nextCursor } = page;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
   const retry = retryDelay(target.retryCount,page.error ?? null,page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
-  const writes = persistMetrics(DB,job,points);
-  const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...(page.costObservations ?? [])]);
+  const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
+    ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
+    ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
+    ...persistMetrics(DB,job,historicalObservations,'archive')
+  ];
+  const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...historicalObservations,...(page.costObservations ?? [])]);
   writes.push(...quotaWindowWrites(DB,job,mapProviderQuotaWindows(target.providerId,job.connectionId,points)));
   writes.push(...costRecordWrites(DB,job,records),capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
   const [balanceWrites, thresholdWrites] = await Promise.all([

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
+import { enqueueConnection, runCollection, type CollectionJob } from '../src/lib/server/collector.ts';
+import { queryMetrics } from '../src/lib/server/data.ts';
+import { getBackfill, queueBackfill } from '../src/lib/server/history.ts';
+import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
+
+const midnight = (date: string) => date + 'T00:00:00.000Z';
+const costs = new Map([['2026-10-30','100'],['2026-11-01','1.25'],['2026-11-25','0'],['2026-11-28','0.75']]);
+const tokens = new Map([['2026-11-01',10],['2026-11-26',0],['2026-11-29',17]]);
+
+function migratedD1(sql: DatabaseSync): D1Database {
+  const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+  for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sql.exec(readFileSync(new URL(file,migrations),'utf8'));
+  }
+  function prepare(query: string, args: SQLInputValue[] = []) {
+    const stmt = sql.prepare(query);
+    return {
+      bind: (...values: SQLInputValue[]) => prepare(query,values),
+      run: () => ({meta:stmt.run(...args)}),
+      first(column?: string) {
+        const row = stmt.get(...args);
+        return (column ? row?.[column] : row) ?? null;
+      },
+      all: () => ({results:stmt.all(...args)})
+    };
+  }
+  return {
+    prepare,
+    batch(statements: ReturnType<typeof prepare>[]) {
+      sql.exec('BEGIN');
+      try {
+        const result = statements.map(stmt => stmt.run());
+        sql.exec('COMMIT');
+        return result;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  } as unknown as D1Database;
+}
+
+function dailyReport(url: URL) {
+  const path = url.pathname;
+  const start = Number(url.searchParams.get('start_time'));
+  const end = Number(url.searchParams.get('end_time'));
+  const data = Array.from({length:(end - start) / 86_400},(_,index) => {
+    const start_time = start + index * 86_400;
+    const day = new Date(start_time * 1000).toISOString().slice(0,10);
+    const results = [];
+    if (path.endsWith('/costs') && costs.has(day)) {
+      results.push({object:'organization.costs.result',amount:{currency:'usd',value:costs.get(day)}});
+    }
+    if (path.endsWith('/completions') && tokens.has(day)) {
+      results.push({object:'organization.usage.completions.result',input_tokens:tokens.get(day)});
+    }
+    return {object:'bucket',start_time,end_time:start_time + 86_400,results};
+  });
+  return {object:'page',has_more:false,next_page:null,data};
+}
+
+test('automatic OpenAI collection publishes closed-day history, latest readings and calendar-month reported spend',async t => {
+  let now = Date.parse('2026-11-30T10:00:00.000Z');
+  t.mock.method(Date,'now',() => now);
+  using sqlite = new DatabaseSync(':memory:');
+  const db = migratedD1(sqlite);
+  sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES ('c','openai','Organization','connected','2026-11-30',0)`);
+  const key = createToken();
+  sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run('c',await encryptCredentials(key,'c',{apiKey:'fixture'}));
+  const jobs: CollectionJob[] = [];
+  const env = {DB:db,DATA_ENCRYPTION_KEY_V1:key,COLLECT_QUEUE:{send:async (job: CollectionJob) => { jobs.push(job); }}} as unknown as Env;
+  const reports: URL[] = [];
+  t.mock.method(globalThis,'fetch',async (input: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(init?.method ?? 'GET','GET');
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/spend_alerts')) return Response.json({object:'list',has_more:false,data:[]});
+    if (url.pathname.endsWith('/spend_limit')) return Response.json({
+      object:'organization.spend_limit',interval:'month',currency:'USD',enforcement:{status:'inactive'}
+    });
+    reports.push(url);
+    return Response.json(dailyReport(url));
+  });
+
+  async function collect() {
+    assert.equal(await enqueueConnection(env,'c',true),'queued');
+    assert.equal(jobs.length,1);
+    const job = jobs.shift()!;
+    assert.equal(job.historyDate,undefined);
+    await runCollection(env,job);
+  }
+  await collect();
+  assert.ok(reports.some(url => url.pathname.endsWith('/costs')));
+  for (const url of reports) {
+    assert.deepEqual(['start_time','end_time','bucket_width'].map(key => url.searchParams.get(key)),[
+      String(Date.parse(midnight('2026-10-30')) / 1000),String(Date.parse(midnight('2026-11-30')) / 1000),'1d'
+    ],url.pathname);
+  }
+  assert.ok(reports.some(url => url.pathname.endsWith('/completions')));
+
+  for (const [metricId,expected] of [
+    ['openai.daily_cost',costs],['openai.daily_completion_input_tokens',tokens]
+  ] as const) {
+    const archived = await queryMetrics(db,{connectionId:'c',metricId,history:true,reportingWindow:true,limit:100});
+    const rows = [...expected.entries()].reverse();
+    assert.deepEqual(archived.map(row => [row.periodStart,row.value]),rows.map(([day,value]) => [midnight(day),String(value)]));
+    const current = await queryMetrics(db,{connectionId:'c',metricId,limit:5});
+    assert.deepEqual(current.map(row => [row.periodStart,row.value]),[[midnight(rows[0]![0]),String(rows[0]![1])]]);
+  }
+
+  now += 3_600_000;
+  await collect();
+  const connection = sqlite.prepare("SELECT status,last_collected_at FROM connections WHERE id='c'").get();
+  assert.deepEqual([connection?.status,connection?.last_collected_at],['connected',new Date(now).toISOString()]);
+  const ledger = sqlite.prepare(`SELECT substr(charge_period_start,1,10) AS day, reported_cost, billed_cost
+    FROM cost_records WHERE connection_id='c' ORDER BY charge_period_start`).all();
+  assert.deepEqual(ledger.map(row => [row.day,row.reported_cost,row.billed_cost]),[...costs].map(([day,value]) => [day,value,null]));
+  const spend = await loadProviderSpend(db,'openai',['c'],{now:new Date(now)});
+  assert.deepEqual(spend.reportedTotals,[{currency:'USD',amount:'2'}]);
+  // Yesterday is empty again. The same closed periods are still the latest readings.
+  now = Date.parse('2026-12-01T01:00:00.000Z');
+  await collect();
+  now += 60_000;
+  assert.equal(await queueBackfill(db,'c',{first:'2026-11-01',last:'2026-11-01'}),true);
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  const manual = jobs.shift()!;
+  assert.equal(manual.historyDate,'2026-11-01');
+  await runCollection(env,manual);
+  assert.equal((await getBackfill(db,'c'))?.status,'completed');
+  const currentCost = await queryMetrics(db,{connectionId:'c',metricId:'openai.daily_cost',limit:1});
+  assert.equal(currentCost[0]?.periodStart,midnight('2026-11-28'));
+  const raw = sqlite.prepare(`SELECT metric_id, period_start, COUNT(*) AS revisions FROM observations
+    WHERE connection_id='c' GROUP BY metric_id, period_start`).all();
+  assert.equal(raw.length,costs.size + tokens.size);
+  assert.ok(raw.every(row => row.revisions === 1),'refreshing unchanged daily buckets should preserve one observation per metric and period');
+});

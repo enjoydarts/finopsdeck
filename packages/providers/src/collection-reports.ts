@@ -12,6 +12,7 @@ export interface CollectionReport {
 }
 
 const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
+const retryable = new Set<ProviderErrorCode>(['rate_limited','timeout','upstream_error'])
 const anthropicCompatibility = new Map<string,{console:Adapter; enterprise:Adapter}>([
   ['/v1/organizations/analytics/cost',{console:anthropicLegacyCost,enterprise:anthropicEnterpriseLegacyCost}],
   ['/v1/organizations/analytics/usage',{console:anthropicLegacyUsage,enterprise:anthropicEnterpriseLegacyUsage}]
@@ -20,9 +21,9 @@ const anthropicCompatibility = new Map<string,{console:Adapter; enterprise:Adapt
 export async function collectReports(
   manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch
 ): Promise<CollectionPage> {
-  const compatibilityMode = values.apiKey?.startsWith('sk-ant-admin01-') ? 'console' : 'enterprise'
+  const consoleAdminKey = values.apiKey?.startsWith('sk-ant-admin01-')
   const possibleFallbacks = manifest.id === 'anthropic'
-    ? reports.filter(({adapter}) => anthropicCompatibility.has(adapter.path.split('?')[0]!)).length : 0
+    ? reports.filter(({adapter}) => anthropicCompatibility.has(adapter.path.split('?')[0]!)).length * (consoleAdminKey ? 1 : 2) : 0
   if (!reports.length || reports.length + possibleFallbacks > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
@@ -59,10 +60,19 @@ export async function collectReports(
         return await read(report)
       } catch (cause) {
         const legacy = manifest.id === 'anthropic' && cause instanceof ProviderError && cause.httpStatus === 404
-          ? anthropicCompatibility.get(sourceIds[index]!)?.[compatibilityMode] : undefined
+          ? anthropicCompatibility.get(sourceIds[index]!) : undefined
         if (!legacy) throw cause
-        sourceIds[index] = legacy.path.split('?')[0]!
-        return read({...report,adapter:legacy})
+        const readCompatibility = (adapter: Adapter) => {
+          sourceIds[index] = adapter.path.split('?')[0]!
+          return read({...report,adapter})
+        }
+        if (consoleAdminKey) return readCompatibility(legacy.console)
+        try {
+          return await readCompatibility(legacy.enterprise)
+        } catch (enterpriseError) {
+          if (!(enterpriseError instanceof ProviderError) || ![401,403,404].includes(enterpriseError.httpStatus ?? 0)) throw enterpriseError
+          return readCompatibility(legacy.console)
+        }
       }
     }))
     for (const [index,result] of results.entries()) {
@@ -73,7 +83,9 @@ export async function collectReports(
         if (trackSources) sources.push({id,status:result.value.length ? 'available' : 'no_data'})
       } else {
         const code = errorCode(result.reason)
-        error ??= code
+        if (!error || (manifest.id === 'anthropic' && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
+          error = code
+        }
         if (trackSources) sources.push({id,status:'unavailable',error:code})
         if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
       }

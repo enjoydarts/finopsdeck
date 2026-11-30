@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { collectProvider, collectProviderPage } from '../src/index.ts'
+import { collectProvider, collectProviderHistory, collectProviderPage } from '../src/index.ts'
 
 const asOf = '2026-11-29T17:55:24.000Z'
 const key = {apiKey:'test-reports-only'}
@@ -31,7 +31,7 @@ interface Example {
 }
 const examples: Example[] = [
   {id:'twilio',url:'https://api.twilio.com/2010-04-01/Accounts/AC' + account + '/Balance.json',credentials:{...key,accountSid:'AC' + account},auth:['authorization','Basic ' + btoa('AC' + account + ':' + key.apiKey)],values:['48.23']},
-  {id:'openai',url:'https://api.openai.com/v1/organization/costs?bucket_width=1d&limit=1&start_time=1795824000&end_time=1795910400',values:['0.000000000000000123']},
+  {id:'openai',url:'https://api.openai.com/v1/organization/costs?bucket_width=1d&limit=31&start_time=1793232000&end_time=1795910400',values:['0.000000000000000123']},
   {id:'anthropic',url:'https://api.anthropic.com/v1/organizations/analytics/cost?limit=1&starting_at=2026-11-28T00%3A00%3A00.000Z&ending_at=2026-11-29T00%3A00%3A00.000Z',auth:['x-api-key',key.apiKey],values:['-12.34000001','50']},
   {id:'sendgrid',url:'https://api.sendgrid.com/v3/user/credits',values:['650','1000','350']}
 ]
@@ -168,16 +168,19 @@ test('Cloudflare caps the convenience collection at ten D1 pages plus two accoun
 test('incomplete or mismatched reporting windows cannot become an authoritative zero', async () => {
   for (const id of ['openai','anthropic']) {
     const body = JSON.parse(await readFile(new URL('./fixtures/' + id + '.json',import.meta.url),'utf8'))
+    const readDay = (payload:unknown) => id === 'openai'
+      ? collectProviderHistory(id,key,'2026-11-28',asOf,async()=>Response.json(payload))
+      : collectProvider(id,key,asOf,async()=>Response.json(payload))
     const malformedData = id === 'anthropic' ? [body.data[0],body.data[0]] : []
     for (const changed of [{...body, has_more:true}, {...body,data:malformedData}, {...body,next_page:'cursor'}]) {
-      await assert.rejects(collectProvider(id,key,asOf,async()=>Response.json(changed)),{code:'invalid_response'})
+      await assert.rejects(readDay(changed),{code:'invalid_response'})
     }
     if (id === 'anthropic') {
       body.data[0].starting_at = '2026-11-28T12:00:00Z'
     } else {
       body.data[0].start_time--
     }
-    await assert.rejects(collectProvider(id,key,asOf,async()=>Response.json(body)),{code:'invalid_response'})
+    await assert.rejects(readDay(body),{code:'invalid_response'})
   }
 })
 

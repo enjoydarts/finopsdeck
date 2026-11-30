@@ -4,6 +4,7 @@ export { cloudflareAccountMetricIds } from '../cloudflare/finops.ts'
 import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
 import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } from '../cloudflare/adapter.ts'
 import { collectAwsFreeTier } from '../aws/adapter.ts'
+import { collectOpenAISnapshot } from '../openai/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
@@ -84,6 +85,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'openai') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectOpenAISnapshot(plugin.manifest,credentials,now,fetcher)
+  }
   if (id === 'aws') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectAwsFreeTier(plugin.manifest,credentials,now,fetcher)

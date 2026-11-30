@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Coût et requêtes de l’organisation pour le jour UTC précédent.",
-  "permissions": "Utilisez une clé Admin de la Console ou une clé Enterprise avec read:analytics.",
+  "permissions": "Dans Claude Console, utilisez une clé API d’administration ou une clé personnelle ou de compte de service autorisée à lire les rapports de l’organisation et sans restriction d’espace de travail. Les clés d’inférence limitées à un espace de travail ne permettent pas de lire ces rapports. Pour Claude Enterprise, utilisez une clé avec le droit read:analytics.",
   "apiKey": "Clé API",
   "daily_cost": "Coût du jour UTC précédent",
   "daily_requests": "Requêtes du jour UTC précédent",

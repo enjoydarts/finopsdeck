@@ -8,43 +8,47 @@ function singleRow(rows: unknown): Record<string,unknown> {
   if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError('invalid_response')
   return object(rows[0])
 }
-function onePage(payload: Record<string,unknown>) {
-  if (payload.has_more !== false || payload.next_page !== null) throw new ProviderError('invalid_response')
+function openaiBucket(payload: Record<string,unknown>) {
+  if (payload.object !== 'page' || payload.has_more !== false || payload.next_page !== null) throw new ProviderError('invalid_response')
   return singleRow(payload.data)
 }
-function openaiBucket(payload: Record<string,unknown>, ctx: ReadContext) {
-  const window = previousUtcDay(ctx.asOf)
-  const bucket = onePage(payload)
-  if (payload.object !== 'page' || bucket.object !== 'bucket' ||
-      decimal(bucket.start_time,true) !== String(Date.parse(window.periodStart) / 1000) ||
-      decimal(bucket.end_time,true) !== String(Date.parse(window.periodEnd) / 1000)) throw new ProviderError('invalid_response')
-  return bucket
+
+const openaiGroupFields = ['project_id','user_id','api_key_id','api_source','line_item','model','batch','service_tier',
+  'context_level','vector_store_id','size','source']
+
+export function openaiDailyMetrics(report: string, bucket: Record<string,unknown>,
+  period: ReturnType<typeof previousUtcDay>): RawMetric[] {
+  if (bucket.object !== 'bucket' || decimal(bucket.start_time,true) !== String(Date.parse(period.periodStart) / 1000) ||
+    decimal(bucket.end_time,true) !== String(Date.parse(period.periodEnd) / 1000)) throw new ProviderError('invalid_response')
+  if (Array.isArray(bucket.results) && !bucket.results.length) return []
+  const result = singleRow(bucket.results)
+  if (openaiGroupFields.some(field => result[field] != null)) throw new ProviderError('invalid_response')
+  if (report === 'costs') {
+    if (result.object !== 'organization.costs.result') throw new ProviderError('invalid_response')
+    const amount = object(result.amount)
+    return [['daily_cost',amount.value,{...period,currency:currency(amount.currency)}]]
+  }
+  if (result.object !== 'organization.usage.' + report + '.result') throw new ProviderError('invalid_response')
+  return openaiUsageFields[report]!.flatMap(([field,key]): RawMetric[] => {
+    if (result[field] == null) return []
+    const value = decimal(result[field],true)
+    return [[key,field === 'seconds' ? decimal(value + 'e3') : value,period]]
+  })
 }
+
 function openai(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const window = previousUtcDay(ctx.asOf)
-  const results = openaiBucket(payload,ctx).results
-  if (Array.isArray(results) && !results.length) return []
-  const result = singleRow(results)
-  if (result.object !== 'organization.costs.result') throw new ProviderError('invalid_response')
-  const amount = object(result.amount)
-  return [['daily_cost',amount.value,{...window,currency:currency(amount.currency)}]]
+  return openaiDailyMetrics('costs',openaiBucket(payload),previousUtcDay(ctx.asOf))
 }
-export function openaiUsage(report: string): Adapter {
+
+export function openaiUsagePath(report: string) {
   const path = ({web_searches:'web_search_calls',file_searches:'file_search_calls'} as Record<string,string>)[report] ?? report
+  return '/v1/organization/usage/' + path
+}
+
+export function openaiUsage(report: string): Adapter {
   return {
-    path:'/v1/organization/usage/' + path + '?bucket_width=1d&limit=1',auth:'bearer',window:'previous_utc_day_unix',history:'day',
-    decode(payload,ctx) {
-      const results = openaiBucket(payload,ctx).results
-      if (Array.isArray(results) && !results.length) return []
-      const result = singleRow(results)
-      if (result.object !== 'organization.usage.' + report + '.result') throw new ProviderError('invalid_response')
-      const period = previousUtcDay(ctx.asOf)
-      return openaiUsageFields[report]!.flatMap(([field,key]): RawMetric[] => {
-        if (result[field] == null) return []
-        const value = decimal(result[field],true)
-        return [[key,field === 'seconds' ? decimal(value + 'e3') : value,period]]
-      })
-    }
+    path:openaiUsagePath(report) + '?bucket_width=1d&limit=1',auth:'bearer',window:'previous_utc_day_unix',history:'day',
+    decode:(payload,ctx) => openaiDailyMetrics(report,openaiBucket(payload),previousUtcDay(ctx.asOf))
   }
 }
 export function openaiSpendLimit(row: Record<string,unknown>): RawMetric[] {
