@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { collectProvider } from '../src/index.ts'
+import { mapCostRecords } from '../src/cost-mapping.ts'
 
 const asOf = '2026-11-29T11:00:00Z'
 const start = '2026-11-28T00:00:00.000Z'
@@ -31,8 +32,14 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
   assert.deepEqual(rows[0],{
     metricId:'vercel.daily_billed_cost',kind:'cost',unit:'money',value:'16.900000000000000123',currency:'USD',
     resourceId:'organization/org_example',observedAt:'2026-11-29T11:00:00.000Z',source:'api',quality:'actual',
-    coverage:'account',completeness:'complete',periodStart:start,periodEnd:end
+    coverage:'account',completeness:'complete',periodStart:start,periodEnd:end,
+    costEvidence:{billedCost:'16.900000000000000123',billingAccountId:'org_example',focusInputVersion:'1.3'}
   })
+  const [charge] = await mapCostRecords('vercel','connection',rows)
+  assert.equal(charge?.sourceType,'native_focus')
+  assert.equal(charge?.billedCost,'16.900000000000000123')
+  assert.equal(charge?.chargePeriodStart,start)
+  assert.match(charge?.billingAccountKey ?? '',/^[0-9a-f]{64}$/)
   const wrongWindow = body.replace('2026-11-28','2026-11-27')
   for (const malformed of ['', body + '{"err":1}',body + '{',wrongWindow,body.replace('USD','invalid')]) {
     await assert.rejects(collectProvider('vercel',vercel,asOf,async()=>jsonl(malformed)),{code:'invalid_response'})

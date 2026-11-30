@@ -3,7 +3,8 @@ import {currency, decimal, instant, ProviderError, type CostRecord, type Provide
 const sourceRefs: Readonly<Record<string,string>> = {
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
-  upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats'
+  upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
+  vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
 }
 
 function grainOf(providerId: string, key: string): CostRecord['grain'] | undefined {
@@ -11,7 +12,8 @@ function grainOf(providerId: string, key: string): CostRecord['grain'] | undefin
     return key.startsWith('daily_') ? 'daily' : 'billing_cycle'
   }
   if ((providerId === 'openrouter' && key === 'daily_inference_cost') ||
-    (providerId === 'upstash' && key === 'previous_day_cost')) return 'daily'
+    (providerId === 'upstash' && key === 'previous_day_cost') ||
+    (providerId === 'vercel' && key === 'daily_billed_cost')) return 'daily'
   if (providerId === 'upstash' && key === 'monthly_cost') return 'month_to_date'
 }
 
@@ -47,7 +49,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reported = decimal(point.value)
       const actual = point.quality === 'actual'
       const amount = (value: string | undefined) => actual && value !== undefined ? decimal(value) : null
-      const billedCost = amount(providerId === 'cloudflare' ? evidence?.billedCost : point.value)
+      const legacyBilledAmount = providerId === 'openrouter' || providerId === 'upstash' ? point.value : undefined
+      const billedCost = amount(evidence?.billedCost ?? legacyBilledAmount)
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' ? point.resourceId : null

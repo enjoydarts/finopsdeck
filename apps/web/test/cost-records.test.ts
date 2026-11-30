@@ -69,6 +69,21 @@ test('legacy migration retains Cloudflare reported amount with an unknown billin
   } finally { db.close(); }
 });
 
+test('Vercel FOCUS counts each billed organization and UTC day once, independent of effective cost', async () => {
+  const observation: ProviderObservation = {...cloud,metricId:'vercel.daily_billed_cost',resourceId:'organization/org_a',
+    value:'11.25',costEvidence:{billingAccountId:'org_a',billedCost:'11.25',effectiveCost:'50',focusInputVersion:'1.3'}};
+  const connections = ['old','new','other'].map(id => ({id,providerId:'vercel'}));
+  const rows = (await Promise.all([
+    mapCostRecords('vercel','old',[observation]),
+    mapCostRecords('vercel','new',[{...observation,observedAt:'2026-11-25T00:00:00.000Z',value:'10.5',
+      costEvidence:{...observation.costEvidence,billedCost:'10.5'}}]),
+    mapCostRecords('vercel','other',[{...observation,resourceId:'organization/org_b',value:'-0.5',
+      costEvidence:{...observation.costEvidence,billingAccountId:'org_b',billedCost:'-0.5'}}])
+  ])).flat().map(row => ({...row,providerId:'vercel'}));
+  assert.deepEqual(summarizeCostRows(rows,connections).byProvider.vercel,[{currency:'USD',amount:'10'}]);
+  assert.equal(rows[1]?.effectiveCost,'50');
+});
+
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {
   using sql = new DatabaseSync(':memory:');
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {

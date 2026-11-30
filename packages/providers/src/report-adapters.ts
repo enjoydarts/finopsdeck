@@ -106,7 +106,11 @@ function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
       if (row[field] != null) addValue(values,dimensionId(ctx.resourceId,row.SkuId,row[quantityUnit]),row[field])
     }
   }
-  const metrics: RawMetric[] = [...totals].map(([unit,total]) => ['daily_billed_cost',total,{...window,currency:unit}])
+  const billingAccountId = ctx.resourceId.startsWith('organization/') ? ctx.resourceId.slice('organization/'.length) : undefined
+  const metrics: RawMetric[] = [...totals].map(([unit,total]) => ['daily_billed_cost',total,{
+    ...window,currency:unit,costEvidence:{billedCost:total,billingAccountId,focusInputVersion:'1.3',
+      ...(!missingEffective.has(unit) ? {effectiveCost:effective.get(unit)!} : {})}
+  }])
   for (const [unit,total] of effective) if (!missingEffective.has(unit)) metrics.push(['daily_effective_cost',total,{...window,currency:unit}])
   for (const [id,values] of [['daily_consumed_quantity',consumed],['daily_pricing_quantity',priced]] as const) {
     for (const [resourceId,quantity] of values) metrics.push([id,quantity,{...window,resourceId,coverage:'resource'}])
