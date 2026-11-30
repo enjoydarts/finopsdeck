@@ -1,6 +1,6 @@
 # OpenAI provider audit
 
-Reviewed on 2026-11-30 for one OpenAI API Platform organization. The authenticated staging connection last saved 19 usage readings, three spend settings and one daily cost at 11:30:37 UTC. At 11:31 UTC the connection showed partial collection and `rate_limited`. These counts describe the saved readings. They do not identify which request returned HTTP 429.
+Reviewed on 2026-11-30 for one OpenAI API Platform organization. An authenticated collection at 11:30 UTC saved 19 usage readings, three spend alerts and one daily cost. At 12:05 UTC the organization cost report returned HTTP 429 and the hard-limit route returned HTTP 404. FinOpsDeck retained the earlier cost while updates from available sources continued. Plan eligibility and the live historical import remain unverified.
 
 ## Evidence by capability
 

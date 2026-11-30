@@ -13,6 +13,8 @@ Reviewed on 2026-11-30 for adapter `anthropic`. [Verification criteria](README.m
 
 At 11:31 UTC on November 30, staging reported `partial` and `upstream_error`, with no successful collection timestamp or stored observations. A subsequent authenticated run returned HTTP 404 from both organization Analytics endpoints. The application had been propagating these statuses as `upstream_error`. A separate decoder regression rejected a valid empty Analytics export as `invalid_response`. [Analytics regressions](../../packages/providers/test/anthropic-analytics.test.ts) · [Console compatibility tests](../../packages/providers/test/anthropic-legacy.test.ts)
 
+At 12:10 UTC a fresh scan retried both reports through the Enterprise compatibility endpoints. Anthropic returned HTTP 401 for both. The connection recorded `unauthorized` with no saved measurements, so both data capabilities remain Experimental. A Console Admin credential or an Enterprise key with `read:analytics` is required for the next live comparison. [Console Admin keys](https://platform.claude.com/docs/en/manage-claude/admin-api-keys) · [Enterprise Analytics authentication](https://platform.claude.com/docs/en/manage-claude/analytics-api)
+
 ## API contract
 
 Two HTTPS GETs to `api.anthropic.com` read the previous closed UTC day. Each sends `starting_at` inclusive, `ending_at` exclusive and `limit=1`. Omitting grouping and time buckets requests a single total for the range. No actor identifiers, workspace inventory or model-level details are collected. [Request and response contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
