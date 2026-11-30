@@ -23,6 +23,13 @@
     images:'providerDashboard.images',stream:'providerDashboard.stream',redis:'providerDashboard.redis',activity:'providerDashboard.activity'
   } as const;
   let sections = $derived(new Map(data.sections.map(section => [section.id,sectionLabels[section.label]])));
+  let chartPages = $derived.by(() => {
+    const {page,totalPages} = data;
+    if (totalPages <= 7) return Array.from({length:totalPages},(_,index) => index + 1);
+    if (page <= 4) return [1,2,3,4,5,'end-gap',totalPages];
+    if (page >= totalPages - 3) return [1,'start-gap',totalPages - 4,totalPages - 3,totalPages - 2,totalPages - 1,totalPages];
+    return [1,'start-gap',page - 1,page,page + 1,'end-gap',totalPages];
+  });
 
   function scopeHref(entry?: typeof visibleResources[number]) {
     const query = new URLSearchParams({from:data.fromDate,to:data.toDate});
@@ -40,7 +47,7 @@
     if (selected) query.set('connection',selected.id);
     if (data.section) query.set('section',data.section);
     if (data.resource) query.set('resource',data.resource);
-    return route + '?' + query;
+    return route + '?' + query + '#dashboard-charts';
   }
 
   function displayValue(value: string, currency: string | null, unit: string) {
@@ -122,7 +129,7 @@
     </section>
   {/if}
 
-  <form class="panel filter-bar" action={route} method="GET" aria-label={t(locale,'common.filters')}>
+  <form id="dashboard-charts" class="panel filter-bar" action={route} method="GET" aria-label={t(locale,'common.filters')}>
     {#if data.resource}
       <input type="hidden" name="resource" value={data.resource} />
       {#if selected}<input type="hidden" name="connection" value={selected.id} />{/if}
@@ -212,10 +219,43 @@
       </div>
     </section>
   {/each}
-  {#if !data.invalidRange && (data.page > 1 || data.hasNext)}
-    <nav class="filter-bar" aria-label={t(locale,'providerDashboard.metricCharts')}>
-      {#if data.page > 1}<a class="button button-secondary" href={pageHref(data.page - 1)}>{t(locale,'projects.previous')}</a>{/if}
-      {#if data.hasNext}<a class="button button-secondary" href={pageHref(data.page + 1)}>{t(locale,'projects.next')}</a>{/if}
+  {#if data.totalPages > 1}
+    <nav class="chart-pagination" aria-label={t(locale,'providerDashboard.chartPages')}>
+      <p class="table-secondary">{t(locale,'providerDashboard.pageStatus',{
+        page:formatNumber(locale,data.page),pages:formatNumber(locale,data.totalPages)
+      })}</p>
+      <ul class="pagination-controls" role="list">
+        <li>
+          {#if data.page > 1}
+            <a class="button button-secondary pagination-arrow" href={pageHref(data.page - 1)} rel="prev"
+              aria-label={t(locale,'projects.previous')}><span aria-hidden="true">‹</span></a>
+          {:else}
+            <button class="button button-secondary pagination-arrow" type="button" disabled
+              aria-label={t(locale,'projects.previous')}><span aria-hidden="true">‹</span></button>
+          {/if}
+        </li>
+        {#each chartPages as item (item)}
+          <li>
+            {#if typeof item === 'number'}
+              {@const number = formatNumber(locale,item)}
+              <a class={['button',item === data.page ? 'button-primary' : 'button-secondary']} href={pageHref(item)}
+                aria-current={item === data.page ? 'page' : undefined}
+                aria-label={t(locale,'providerDashboard.numberedPage',{page:number})}>{number}</a>
+            {:else}
+              <span class="pagination-gap" aria-hidden="true">…</span>
+            {/if}
+          </li>
+        {/each}
+        <li>
+          {#if data.page < data.totalPages}
+            <a class="button button-secondary pagination-arrow" href={pageHref(data.page + 1)} rel="next"
+              aria-label={t(locale,'projects.next')}><span aria-hidden="true">›</span></a>
+          {:else}
+            <button class="button button-secondary pagination-arrow" type="button" disabled
+              aria-label={t(locale,'projects.next')}><span aria-hidden="true">›</span></button>
+          {/if}
+        </li>
+      </ul>
     </nav>
   {/if}
 {/if}
@@ -232,4 +272,15 @@
   .resource-amounts { text-align: end; }
   .resource-amounts strong { font-variant-numeric: tabular-nums; }
   .metric-section h2 { overflow-wrap: anywhere; }
+  #dashboard-charts { scroll-margin-block-start: 5rem; }
+  .chart-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+  .chart-pagination p { margin: 0; }
+  .pagination-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; list-style: none; padding: 0; margin: 0; }
+  .pagination-controls .button { min-inline-size: 2.5rem; padding-inline: .4rem; font-variant-numeric: tabular-nums; }
+  .pagination-controls .pagination-arrow { font-size: 1.25rem; line-height: 1; }
+  .pagination-controls button:disabled { opacity: .45; cursor: default; }
+  .pagination-gap { display: block; padding-inline: .15rem; color: var(--muted); }
+  @media (max-width: 540px) {
+    .pagination-controls .button { min-inline-size: 2rem; min-block-size: 2.25rem; }
+  }
 </style>

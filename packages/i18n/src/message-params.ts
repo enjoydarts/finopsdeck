@@ -18,6 +18,8 @@ export const messageParamNames = {
   "providerDashboard.billingCycleStart": ["start"],
   "providerDashboard.connectionCount": ["count"],
   "providerDashboard.latestSamples": ["count"],
+  "providerDashboard.numberedPage": ["page"],
+  "providerDashboard.pageStatus": ["page","pages"],
   "usage.pageRange": ["first","last","page","pages","total"],
 } as const;
 

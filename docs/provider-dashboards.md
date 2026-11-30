@@ -8,6 +8,8 @@ The UTC calendar-month subtotal uses the latest calendar-month snapshot where av
 
 The resource list shows costs where the provider reports them at resource level. Open a resource to see its cost and charts together. A single Upstash Redis database reported by several connections counts once. Other resource identifiers stay scoped to their connection unless the provider supplies a verified shared identity. Charts are grouped by resource or by account, with additional pages for other scopes or metrics. The date range and metric group filter the charts independently of the cost summary.
 
+The chart pager shows the current page and the total number of pages for the selected filters. Use the page numbers or the previous and next arrows to navigate without losing those filters.
+
 Charts use the provider's reporting date for reported periods and the sample timestamp for current values. Where a provider revises a report, the chart shows the latest revision for that period. The readings table gives the precise decimal values and their chart dates. An observed zero remains a data point, negative corrections retain their sign, and dates without observations remain empty. Each card displays up to the latest 120 samples within the date range. Narrow the range to inspect an older portion of a dense series.
 
 Each series keeps its resource, unit, currency, data quality, coverage, and source. A metric can appear in separate cards when these fields differ. Billing cycle cost cards include the start date so cycles for the same product are identifiable.

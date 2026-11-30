@@ -1,4 +1,4 @@
-import { error } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
 import { findProvider, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
@@ -54,7 +54,12 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const available = resources.length && window?.from && window.to ? await loadDashboardSeries(db,{
     resources,sections:definition.sections,section,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
-  }) : {series:[],hasNext:false};
+  }) : {series:[],page:1,totalPages:0};
+  if (available.totalPages && available.page !== page) {
+    const query = new URLSearchParams(url.searchParams);
+    query.set('page',String(available.page));
+    redirect(302,url.pathname + '?' + query);
+  }
   const groups = resources.flatMap(entry => {
     const series = available.series.filter(row => row.connectionId === entry.connectionId && row.coverage === entry.scope &&
       (entry.scope === 'account' || row.resourceId === entry.resourceId));
@@ -63,6 +68,6 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   });
   return {
     providerId:provider.id,connections,selected:selected ?? null,resource,resourceName,sections,section,groups,resources,spend,
-    fromDate,toDate,invalidRange,page,hasNext:available.hasNext
+    fromDate,toDate,invalidRange,page:available.page,totalPages:available.totalPages
   };
 };

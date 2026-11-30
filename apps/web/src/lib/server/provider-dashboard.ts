@@ -84,6 +84,7 @@ interface Series {
   connectionId: string;
   groupOrder: number;
   slot: number;
+  totalPages: number;
   metricId: string;
   resourceId: string;
   resourceName: string | null;
@@ -125,8 +126,9 @@ const hasReading = "m.quality <> 'unavailable' AND trim(m.value) <> ''";
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;
   const layout = sections.flatMap(group => group.metrics.map(metric => ({...metric,section:group.id})));
-  if (options.resources?.length === 0) return {series:[],hasNext:false};
+  if (options.resources?.length === 0) return {series:[],page:1,totalPages:0,hasNext:false};
   const canonical = options.resources !== undefined;
+  const pageSize = canonical ? cardsPerResource : cardsPerPage;
   const dates = [interval.fromDate,interval.toDate,interval.from,interval.to];
   const explicitResource = resourceId !== undefined;
   const matching = explicitResource ? "m.connection_id = ? AND m.resource_id = ? AND m.coverage = 'resource'" : 'm.connection_id = ?';
@@ -140,15 +142,8 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
   const args = canonical ? dates : [...scope,...dates];
   const order = "CASE WHEN s.kind = 'cost' THEN 0 ELSE 1 END, COALESCE(d.priority,2147483647), " +
     dimensions.map(key => 's.' + key).join(', ');
-  // A resource fits on one page unless it alone exceeds the per-resource bound.
-  // Ranking only measured groups also avoids empty pages after filtering by section or date.
-  const pagination = canonical ? `,
-    chunks AS (
-      SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${cardsPerResource}) AS slot FROM cards
-    )
-    SELECT * FROM chunks WHERE slot BETWEEN ? AND ? ORDER BY slot,position LIMIT ${cardsPerResource + 1}` :
-    ' SELECT *,0 AS slot FROM cards ORDER BY position LIMIT ? OFFSET ?';
-  const paginationArgs = canonical ? [page,page + 1] : [cardsPerPage + 1,(page - 1) * cardsPerPage];
+  // Rank only chart-bearing groups so filtered resources never add empty pages.
+  // Keep scopes together and split a scope only when it exceeds the page size.
   const results = await db.prepare(`
     WITH definitions AS (
       SELECT value ->> '$.id' AS metric, value ->> '$.section' AS section, CAST(key AS INTEGER) AS priority
@@ -166,12 +161,17 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
     FROM measured s LEFT JOIN definitions d ON d.metric = s.metric_id
     LEFT JOIN collection_resources r ON r.connection_id = s.connection_id AND r.resource_id = s.resource_id
     WHERE (? IS NULL OR COALESCE(d.section,'other') = ?)
-    )${pagination}
+    ), chunks AS (
+      SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${pageSize}) AS slot FROM cards
+    ), counted AS (
+      SELECT *,MAX(slot) OVER () AS totalPages FROM chunks
+    )
+    SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY position LIMIT ${pageSize}
   `).bind(JSON.stringify(layout),JSON.stringify(options.resources ?? []),...args,...args,section ?? null,section ?? null,
-    ...paginationArgs).all<Series>();
-  const selected = canonical ? results.results.filter(row => row.slot === page) : results.results.slice(0,cardsPerPage);
-  const hasNext = selected.length < results.results.length;
-  if (!selected.length) return {series:[],hasNext};
+    page).all<Series>();
+  const selected = results.results;
+  const current = selected[0];
+  if (!current) return {series:[],page:1,totalPages:0,hasNext:false};
 
   const definition = new Map(layout.map(metric => [metric.id,metric]));
   const slice = dbPrepareSamples(db);
@@ -180,7 +180,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
     const args = sampleArguments(series,dates);
     return slice.bind(JSON.stringify(ids),...args,...args,series.connectionId,sampleLimit + 1);
   }));
-  return {hasNext,series:selected.map((series,index) => {
+  return {page:current.slot,totalPages:current.totalPages,hasNext:current.slot < current.totalPages,series:selected.map((series,index) => {
     const points = rows[index]!.results;
     const chart = definition.get(series.metricId);
     return {...series,id:JSON.stringify([series.connectionId,series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source]),

@@ -120,6 +120,8 @@ test('other providers keep identical resource IDs connection scoped across chart
     const second = await loadDashboardSeries(db,{resources,sections:[],interval,page:2});
     assert.equal(first.hasNext,true);
     const third = await loadDashboardSeries(db,{resources,sections:[],interval,page:3});
+    assert.equal(first.totalPages,3);
+    assert.equal(second.page,2);
     assert.equal(second.hasNext,true);
     assert.equal(third.hasNext,false);
     assert.equal(first.series.length,7);
@@ -140,10 +142,16 @@ test('inventory and oversized resource pages retain their final entries', async 
     for (let index = 0; index < 25; index++) record({metricId:'metric' + index,value:'1'});
     const first = await loadDashboardSeries(db,{resources,sections:[],interval,page:1});
     const second = await loadDashboardSeries(db,{resources,sections:[],interval,page:2});
+    const outOfRange = await loadDashboardSeries(db,{resources,sections:[],interval,page:999999});
+    const filtered = await loadDashboardSeries(db,{resources,sections,section:'billing',interval,page:2});
     assert.equal(first.series.length,24);
+    assert.equal(first.totalPages,2);
     assert.equal(first.hasNext,true);
     assert.equal(second.series.length,1);
     assert.equal(second.hasNext,false);
     assert.equal(new Set([...first.series,...second.series].map(row => row.metricId)).size,25);
+    assert.equal(outOfRange.page,2);
+    assert.deepEqual(outOfRange.series,second.series);
+    assert.deepEqual(filtered,{page:1,totalPages:0,series:[],hasNext:false});
   } finally { sql.close(); }
 });
