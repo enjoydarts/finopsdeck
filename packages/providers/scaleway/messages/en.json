@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "Reported cloud consumption charges for the current UTC billing month, grouped by currency.",
+  "permissions": "Use the secret part of a Scaleway API key with BillingReadOnly for the selected organization.",
+  "current_month_consumption": "Current month consumption charges",
+  "organizationId": "Organization ID",
+  "apiKey": "API secret key"
+}

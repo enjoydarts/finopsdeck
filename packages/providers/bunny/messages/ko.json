@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "이전 UTC 하루 동안의 CDN 대역폭 사용량과 처리된 요청 수입니다.",
+  "permissions": "bunny.net 계정 API 키를 사용하세요. 이 키로 계정의 리소스도 변경할 수 있습니다.",
+  "daily_bandwidth_bytes": "일일 CDN 대역폭 사용량",
+  "daily_requests_served": "일일 CDN 처리 요청 수",
+  "apiKey": "계정 API 키"
+}

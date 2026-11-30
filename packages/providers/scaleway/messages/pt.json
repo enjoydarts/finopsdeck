@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "Cobranças de consumo de nuvem informadas para o mês de cobrança atual em UTC, agrupadas por moeda.",
+  "permissions": "Use a parte secreta de uma chave de API Scaleway com BillingReadOnly para a organização selecionada.",
+  "current_month_consumption": "Cobranças de consumo do mês atual",
+  "organizationId": "ID da organização",
+  "apiKey": "Chave secreta de API"
+}

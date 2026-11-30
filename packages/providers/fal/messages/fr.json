@@ -1,0 +1,7 @@
+{
+  "name": "fal.ai",
+  "description": "Crédits disponibles sur le compte fal et devise associée.",
+  "permissions": "Utilisez une clé d’API fal personnalisée avec l’autorisation billing:usage:read.",
+  "available_credits": "Crédits disponibles",
+  "apiKey": "Clé d’API"
+}

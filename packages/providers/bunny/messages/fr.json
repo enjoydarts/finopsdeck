@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "Bande passante et requêtes traitées par le CDN sur le dernier jour UTC complet.",
+  "permissions": "Utilisez une clé d’API du compte bunny.net. Cette clé permet aussi de modifier les ressources du compte.",
+  "daily_bandwidth_bytes": "Bande passante CDN utilisée par jour",
+  "daily_requests_served": "Requêtes CDN traitées par jour",
+  "apiKey": "Clé d’API du compte"
+}

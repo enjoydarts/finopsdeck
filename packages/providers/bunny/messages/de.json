@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "CDN-Bandbreite und bediente Anfragen am letzten vollständigen UTC-Tag.",
+  "permissions": "Verwende einen bunny.net-Konto-API-Schlüssel. Damit lassen sich auch Ressourcen im Konto ändern.",
+  "daily_bandwidth_bytes": "Pro Tag genutzte CDN-Bandbreite",
+  "daily_requests_served": "Pro Tag bediente CDN-Anfragen",
+  "apiKey": "Konto-API-Schlüssel"
+}

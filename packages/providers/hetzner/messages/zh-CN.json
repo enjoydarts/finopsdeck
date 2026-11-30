@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "单台 Hetzner Cloud 服务器在当前计费周期的出站流量及包含的流量额度。",
+  "permissions": "请使用具有读取权限的项目 API 令牌和数字格式的服务器 ID。",
+  "outbound_traffic_bytes": "出站流量",
+  "included_traffic_bytes": "包含的流量额度",
+  "serverId": "服务器 ID",
+  "apiKey": "API 令牌"
+}

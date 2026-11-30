@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "현재 UTC 청구 월에 보고된 클라우드 사용 비용을 통화별로 표시합니다.",
+  "permissions": "선택한 조직에 대한 BillingReadOnly 권한이 있는 Scaleway API 키의 비밀 부분을 사용하세요.",
+  "current_month_consumption": "이번 달 사용 비용",
+  "organizationId": "조직 ID",
+  "apiKey": "API 비밀 키"
+}

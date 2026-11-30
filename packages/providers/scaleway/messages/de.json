@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "Gemeldete Cloud-Verbrauchskosten für den laufenden UTC-Abrechnungsmonat, nach Währung gruppiert.",
+  "permissions": "Verwende den geheimen Teil eines Scaleway-API-Schlüssels mit BillingReadOnly für die ausgewählte Organisation.",
+  "current_month_consumption": "Verbrauchskosten im laufenden Monat",
+  "organizationId": "Organisations-ID",
+  "apiKey": "Geheimer API-Schlüssel"
+}

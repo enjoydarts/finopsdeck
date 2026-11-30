@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "현재 청구 기간에 단일 Hetzner Cloud 서버의 아웃바운드 트래픽 및 기본 제공 트래픽입니다.",
+  "permissions": "읽기 권한이 있는 프로젝트 API 토큰과 숫자로 된 서버 ID를 사용하세요.",
+  "outbound_traffic_bytes": "아웃바운드 트래픽",
+  "included_traffic_bytes": "기본 제공 트래픽",
+  "serverId": "서버 ID",
+  "apiKey": "API 토큰"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "CDN bandwidth and served requests for the previous complete UTC day.",
+  "permissions": "Use a bunny.net account API key. This key can also change resources on the account.",
+  "daily_bandwidth_bytes": "Daily CDN bandwidth used",
+  "daily_requests_served": "Daily CDN requests served",
+  "apiKey": "Account API key"
+}

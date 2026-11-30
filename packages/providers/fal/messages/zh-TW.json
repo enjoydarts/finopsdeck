@@ -1,0 +1,7 @@
+{
+  "name": "fal.ai",
+  "description": "fal 帳戶的可用額度及其幣別。",
+  "permissions": "請使用具有 billing:usage:read 權限的自訂 fal API 金鑰。",
+  "available_credits": "可用額度",
+  "apiKey": "API 金鑰"
+}

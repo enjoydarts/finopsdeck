@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "Trafic sortant et trafic inclus pour un serveur Hetzner Cloud sur la période de facturation en cours.",
+  "permissions": "Utilisez un jeton d’API du projet doté de l’autorisation de lecture et l’identifiant numérique du serveur.",
+  "outbound_traffic_bytes": "Trafic sortant",
+  "included_traffic_bytes": "Trafic inclus",
+  "serverId": "ID du serveur",
+  "apiKey": "Jeton d’API"
+}

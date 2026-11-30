@@ -5,8 +5,8 @@ import { object, parseLosslessJson } from './validation.ts'
 export interface Endpoint {
   readonly path: string
   readonly responseFormat?: 'jsonl'
-  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates'
+  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month'
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
@@ -28,6 +28,8 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
   if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
+  if (credentials.serverId && !/^[1-9]\d{0,18}$/.test(credentials.serverId)) throw new ProviderError('invalid_credentials')
+  if (credentials.organizationUuid && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
 }
 
 async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
@@ -79,6 +81,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   const path = endpoint.path
     .replace('{organization}', credentials.organization ?? '')
     .replace('{organizationId}', credentials.organizationId ?? '')
+    .replace('{organizationUuid}', credentials.organizationUuid ?? '')
+    .replace('{serverId}', credentials.serverId ?? '')
     .replace('{projectId}', credentials.projectId ?? '')
     .replace('{cloudName}', credentials.cloudName ?? '')
     .replace('{databaseId}', credentials.databaseId ?? '')
@@ -102,6 +106,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_from_to') {
       url.searchParams.set('from',periodStart)
       url.searchParams.set('to',periodEnd)
+    } else if (endpoint.window === 'previous_utc_day_inclusive') {
+      url.searchParams.set('dateFrom',periodStart)
+      url.searchParams.set('dateTo',new Date(Date.parse(periodEnd) - 1).toISOString())
+    } else if (endpoint.window === 'current_utc_billing_month') {
+      url.searchParams.set('billing_period',asOf.slice(0,7))
     } else if (endpoint.window === 'previous_est_day_dates') {
       const {date} = previousEstDay(asOf)
       url.searchParams.set('fromdate',date)
@@ -121,6 +130,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
       else if (endpoint.auth === 'cloudinary') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
       else if (endpoint.auth === 'postmark') headers['x-postmark-server-token'] = credentials.apiKey!
+      else if (endpoint.auth === 'key') headers.authorization = 'Key ' + credentials.apiKey
+      else if (endpoint.auth === 'accesskey' || endpoint.auth === 'x-auth-token') headers[endpoint.auth] = credentials.apiKey!
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'github') {
         headers.authorization = 'Bearer ' + credentials.apiKey

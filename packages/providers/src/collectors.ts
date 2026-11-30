@@ -2,7 +2,8 @@ import { waveAdapters } from './usage-adapters.ts'
 import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
-import { decimal, instant, object, readDecimalFields, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
+import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
+import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 type Details = Pick<ProviderObservation,'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'resetAt'>
 export interface ReadContext {
@@ -15,13 +16,6 @@ type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[
 export interface Adapter extends Endpoint {
   decode: Decoder
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
-}
-
-function calendarMonth(reference: string) {
-  const start = new Date(reference.slice(0,7) + '-01T00:00:00.000Z')
-  const end = new Date(start)
-  end.setUTCMonth(start.getUTCMonth() + 1)
-  return {periodStart:start.toISOString(), periodEnd:end.toISOString()}
 }
 
 const balanceFields = ['total_balance','granted_balance','topped_up_balance'].map(id => ({id, path: [id]}))
@@ -60,7 +54,7 @@ function resend(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
     if (row.resets_at != null) details.resetAt = instant(row.resets_at)
     if (window === 'monthly') {
       const reference = details.resetAt ? new Date(Date.parse(details.resetAt) - 1).toISOString() : ctx.asOf
-      Object.assign(details, calendarMonth(reference))
+      Object.assign(details, utcCalendarMonth(reference))
     }
     metrics.push([window + '_emails', row.used, details])
     if (row.limit !== null) metrics.push([window + '_limit', row.limit, details])
@@ -83,7 +77,7 @@ function digitalocean(row: Record<string,unknown>): RawMetric[] {
   const metrics: RawMetric[] = []
   if (row.account_balance !== undefined) metrics.push(['account_balance', row.account_balance, details])
   if (row.month_to_date_usage !== undefined) metrics.push(['month_to_date_usage', row.month_to_date_usage, {
-    ...details, ...(details.providerUpdatedAt ? calendarMonth(details.providerUpdatedAt) : {})
+    ...details, ...(details.providerUpdatedAt ? utcCalendarMonth(details.providerUpdatedAt) : {})
   }])
   return metrics
 }
@@ -102,6 +96,7 @@ export const adapters = new Map<string,Adapter>([
   ...additionalAdapters,
   ...waveAdapters,
   ...usageExpansionAdapters,
+  ...cloudCdnAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],

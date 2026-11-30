@@ -1,0 +1,7 @@
+{
+  "name": "fal.ai",
+  "description": "fal アカウントの利用可能クレジットと通貨。",
+  "permissions": "billing:usage:read 権限を付与したカスタム fal API キーを使用してください。",
+  "available_credits": "利用可能クレジット",
+  "apiKey": "API キー"
+}

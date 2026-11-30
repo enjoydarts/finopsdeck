@@ -10,12 +10,15 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | --- | --- | --- |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
 | `brevo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/brevo.svg) | CC0 collection |
+| `bunny.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/bunny-net-icon.svg) | CC0 collection |
 | `cloudflare.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudflare-icon.svg) | CC0 collection |
 | `cloudinary.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudinary-icon.svg) | CC0 collection |
 | `deepseek.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/deepseek-icon.svg) | CC0 collection |
 | `digitalocean.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/digital-ocean-icon.svg) | CC0 collection |
 | `elevenlabs.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/elevenlabs-icon.svg) | CC0 collection |
+| `fal.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/fal-icon.svg) | CC0 collection |
 | `github.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/github-icon.svg) | CC0 collection |
+| `hetzner.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hetzner.svg) | CC0 collection |
 | `mailgun.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mailgun-icon.svg) | CC0 collection |
 | `mailersend.svg` | [MailerSend brand assets](https://www.mailersend.com/brand-assets) | Color symbol for light backgrounds from the official symbol archive. |
 | `moonshot.svg` | [Moonshot AI brand guide](https://github.com/MoonshotAI/Branding-Guide/blob/main/scenarios/04-k-only/k-only-light.svg) | The Kimi symbol for light backgrounds. |
@@ -24,6 +27,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `openrouter.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/openrouter-icon.svg) | CC0 collection |
 | `postmark.svg` | [Postmark’s stamp asset](https://postmarkapp.com/images/logo-stamp-simple.svg) | Postmark’s public site symbol. |
 | `resend.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/resend-icon.svg) | CC0 collection |
+| `scaleway.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/scaleway.svg) | CC0 collection |
 | `sendgrid.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sendgrid-icon.svg) | CC0 collection |
 | `sentry.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sentry-icon.svg) | CC0 collection |
 | `turso.svg` | [Turso documentation favicon](https://github.com/tursodatabase/turso-docs/blob/main/favicon.svg) | Official source. [MIT license](https://github.com/tursodatabase/turso-docs/blob/main/LICENSE) |

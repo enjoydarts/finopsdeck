@@ -162,6 +162,28 @@ export const providerCatalog: readonly Manifest[] = [
     id:'postmark', name:'Postmark', category:'email', docsUrl:'https://postmarkapp.com/developer/api/stats-api#get-sent-counts',
     origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad',
     metrics:[['daily_emails_sent','emails','period_total']]
+  }),
+  manifest({
+    id:'fal', name:'fal.ai', category:'ai', docsUrl:'https://fal.ai/docs/platform-apis/v1/account/billing',
+    origin:'https://api.fal.ai', capabilities:['balance'], auth:'api_key', risk:'read_only', scopes:['billing:usage:read'],
+    metrics:[['available_credits','money','balance']]
+  }),
+  manifest({
+    id:'hetzner', name:'Hetzner Cloud', category:'cloud', docsUrl:'https://docs.hetzner.cloud/reference/cloud#servers-get-a-server',
+    origin:'https://api.hetzner.cloud', capabilities:['usage','quota'], auth:'api_token', risk:'read_only', scopes:['Read'],
+    fields:[{id:'serverId',kind:'text',labelKey:'serverId',required:true}, apiKey],
+    metrics:[['outbound_traffic_bytes','bytes','gauge'], ['included_traffic_bytes','bytes','limit']]
+  }),
+  manifest({
+    id:'bunny', name:'bunny.net', category:'platform', docsUrl:'https://bunny.net/docs/api-reference/core/statistics/get-statistics',
+    origin:'https://api.bunny.net', capabilities:['usage'], auth:'api_key', risk:'broad',
+    metrics:[['daily_bandwidth_bytes','bytes','period_total'], ['daily_requests_served','requests','period_total']]
+  }),
+  manifest({
+    id:'scaleway', name:'Scaleway', category:'cloud', docsUrl:'https://www.scaleway.com/en/developers/api/billing/consumption',
+    origin:'https://api.scaleway.com', capabilities:['cost'], auth:'api_key', risk:'read_only', scopes:['BillingReadOnly'],
+    fields:[{id:'organizationUuid',kind:'text',labelKey:'organizationId',required:true}, apiKey],
+    metrics:[['current_month_consumption','money','cost']]
   })
 ]
 validateManifests(providerCatalog)

@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "前日 1 日分（UTC）の CDN 帯域使用量と処理したリクエスト数。",
+  "permissions": "bunny.net のアカウント API キーを使用してください。このキーはアカウントのリソースの変更にも使用できます。",
+  "daily_bandwidth_bytes": "日次の CDN 帯域使用量",
+  "daily_requests_served": "日次の CDN リクエスト処理数",
+  "apiKey": "アカウント API キー"
+}

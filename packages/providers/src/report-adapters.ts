@@ -1,11 +1,6 @@
-import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 
-const currencies = new Set(Intl.supportedValuesOf('currency'))
-function currency(value: unknown): string {
-  if (typeof value !== 'string' || !currencies.has(value.toUpperCase())) throw new ProviderError('invalid_response')
-  return value.toUpperCase()
-}
 function singleRow(rows: unknown): Record<string,unknown> {
   if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError('invalid_response')
   return object(rows[0])

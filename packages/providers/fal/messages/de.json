@@ -1,0 +1,7 @@
+{
+  "name": "fal.ai",
+  "description": "Verfügbares fal-Guthaben und die zugehörige Währung.",
+  "permissions": "Verwende einen benutzerdefinierten fal-API-Schlüssel mit der Berechtigung billing:usage:read.",
+  "available_credits": "Verfügbares Guthaben",
+  "apiKey": "API-Schlüssel"
+}

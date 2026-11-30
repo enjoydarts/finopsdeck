@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "Larghezza di banda e richieste gestite dalla CDN nell’ultimo giorno UTC completo.",
+  "permissions": "Usa una chiave API dell’account bunny.net. Questa chiave consente anche di modificare le risorse dell’account.",
+  "daily_bandwidth_bytes": "Larghezza di banda CDN utilizzata al giorno",
+  "daily_requests_served": "Richieste CDN gestite al giorno",
+  "apiKey": "Chiave API dell’account"
+}

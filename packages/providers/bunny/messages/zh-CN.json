@@ -1,0 +1,8 @@
+{
+  "name": "bunny.net",
+  "description": "上一个完整 UTC 日内的 CDN 带宽用量及处理的请求数。",
+  "permissions": "请使用 bunny.net 账户 API 密钥。该密钥也可用于更改账户中的资源。",
+  "daily_bandwidth_bytes": "每日 CDN 带宽用量",
+  "daily_requests_served": "每日 CDN 已处理请求数",
+  "apiKey": "账户 API 密钥"
+}

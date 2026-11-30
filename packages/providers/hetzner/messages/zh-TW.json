@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "單一 Hetzner Cloud 伺服器在目前計費週期的對外流量及內含流量額度。",
+  "permissions": "請使用具有讀取權限的專案 API 權杖和數字格式的伺服器 ID。",
+  "outbound_traffic_bytes": "對外流量",
+  "included_traffic_bytes": "內含流量額度",
+  "serverId": "伺服器 ID",
+  "apiKey": "API 權杖"
+}

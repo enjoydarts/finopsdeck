@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "Addebiti di consumo cloud riportati per il mese di fatturazione UTC corrente, raggruppati per valuta.",
+  "permissions": "Usa la parte segreta di una chiave API Scaleway con BillingReadOnly per l’organizzazione selezionata.",
+  "current_month_consumption": "Addebiti di consumo del mese corrente",
+  "organizationId": "ID dell’organizzazione",
+  "apiKey": "Chiave segreta API"
+}

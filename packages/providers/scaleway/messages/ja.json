@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "現在の UTC 請求月に報告されたクラウド利用料を通貨別に表示します。",
+  "permissions": "対象の組織で BillingReadOnly 権限を持つ Scaleway API キーのシークレット部分を使用してください。",
+  "current_month_consumption": "今月のクラウド利用料",
+  "organizationId": "組織 ID",
+  "apiKey": "API シークレットキー"
+}

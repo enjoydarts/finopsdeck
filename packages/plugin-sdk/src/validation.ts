@@ -3,6 +3,7 @@ import { ProviderError, type Manifest, type Unit } from './types.ts'
 const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows'])
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
 const kinds = new Set(['period_total', 'counter', 'gauge', 'balance', 'limit', 'cost'])
+const currencies = new Set(Intl.supportedValuesOf('currency'))
 const idPattern = /^[a-z][a-z0-9_]{0,63}$/
 const unique = (values: readonly string[]) => new Set(values).size === values.length
 
@@ -70,6 +71,11 @@ export function decimal(value: unknown, count = false): string {
 export function object(value: unknown): Record<string,unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value) || value instanceof JsonNumber) throw new ProviderError('invalid_response')
   return value as Record<string,unknown>
+}
+
+export function currency(value: unknown): string {
+  if (typeof value !== 'string' || !currencies.has(value.toUpperCase())) throw new ProviderError('invalid_response')
+  return value.toUpperCase()
 }
 export function instant(value: unknown, input = false): string {
   const code = input ? 'invalid_timestamp' : 'invalid_response'

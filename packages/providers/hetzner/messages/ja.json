@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "現在の請求期間における Hetzner Cloud サーバー 1 台の送信トラフィックとプランに含まれるトラフィック量。",
+  "permissions": "読み取り権限のあるプロジェクト API トークンと数値のサーバー ID を使用してください。",
+  "outbound_traffic_bytes": "送信トラフィック",
+  "included_traffic_bytes": "プランに含まれるトラフィック量",
+  "serverId": "サーバー ID",
+  "apiKey": "API トークン"
+}

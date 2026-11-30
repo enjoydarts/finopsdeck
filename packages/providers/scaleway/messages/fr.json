@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "Frais de consommation cloud déclarés pour le mois de facturation UTC en cours, regroupés par devise.",
+  "permissions": "Utilisez la partie secrète d’une clé d’API Scaleway disposant de BillingReadOnly pour l’organisation sélectionnée.",
+  "current_month_consumption": "Frais de consommation du mois en cours",
+  "organizationId": "ID de l’organisation",
+  "apiKey": "Clé secrète d’API"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "Traffico in uscita e traffico incluso per un server Hetzner Cloud nel periodo di fatturazione corrente.",
+  "permissions": "Usa un token API del progetto con autorizzazione di lettura e l’ID numerico del server.",
+  "outbound_traffic_bytes": "Traffico in uscita",
+  "included_traffic_bytes": "Traffico incluso",
+  "serverId": "ID del server",
+  "apiKey": "Token API"
+}

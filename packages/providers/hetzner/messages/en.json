@@ -1,0 +1,9 @@
+{
+  "name": "Hetzner Cloud",
+  "description": "Outbound traffic and included traffic for one Hetzner Cloud server in the current billing period.",
+  "permissions": "Use a project API token with Read permission and the numeric server ID.",
+  "outbound_traffic_bytes": "Outbound traffic",
+  "included_traffic_bytes": "Included traffic",
+  "serverId": "Server ID",
+  "apiKey": "API token"
+}

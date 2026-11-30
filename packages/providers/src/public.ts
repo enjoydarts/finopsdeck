@@ -22,6 +22,10 @@ import moonshot from '../moonshot/messages/index.ts'
 import turso from '../turso/messages/index.ts'
 import cloudinary from '../cloudinary/messages/index.ts'
 import postmark from '../postmark/messages/index.ts'
+import fal from '../fal/messages/index.ts'
+import hetzner from '../hetzner/messages/index.ts'
+import bunny from '../bunny/messages/index.ts'
+import scaleway from '../scaleway/messages/index.ts'
 export { providerCatalog, findProvider } from './catalog.ts'
 export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
 
@@ -30,7 +34,7 @@ type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
-  mailersend, moonshot, turso, cloudinary, postmark
+  mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway
 }))
 
 function localKey(id: string, key: string) {

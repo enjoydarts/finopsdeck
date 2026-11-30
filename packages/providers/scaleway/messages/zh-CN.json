@@ -1,0 +1,8 @@
+{
+  "name": "Scaleway",
+  "description": "当前 UTC 计费月报告的云服务使用费用，按币种分组。",
+  "permissions": "请使用在所选组织中具有 BillingReadOnly 权限的 Scaleway API 密钥的机密部分。",
+  "current_month_consumption": "本月使用费用",
+  "organizationId": "组织 ID",
+  "apiKey": "API 私密密钥"
+}
