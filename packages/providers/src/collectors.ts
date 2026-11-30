@@ -9,7 +9,9 @@ import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
 import { billingUsageAdapters } from './billing-usage-adapters.ts'
 import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts'
-import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
+import { openRouterCredits } from '../openrouter/adapter.ts'
+import { digitalOceanBalanceAdapter } from './digitalocean-billing.ts'
+import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 export { observations } from './observations.ts'
 
@@ -28,6 +30,7 @@ type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[
 export interface Adapter extends Endpoint {
   decode: Decoder
   decodeResponse?: (payload: unknown, ctx: ReadContext) => RawMetric[]
+  pagination?: {maxRequests: number; read(http: ProviderContext['http']): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   snapshot?: false
   allowEmpty?: true
@@ -54,14 +57,6 @@ function deepseek(payload: Record<string,unknown>): RawMetric[] {
   return metrics
 }
 
-function openrouter(payload: Record<string,unknown>): RawMetric[] {
-  const row = object(payload.data)
-  const purchased = decimal(row.total_credits)
-  const used = decimal(row.total_usage)
-  const usd = {currency:'USD'}
-  return [['credits_purchased', purchased, usd], ['credits_used', used, usd], ['remaining_credits', combineDecimals(purchased,used,'subtract'), usd]]
-}
-
 function resend(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (payload.object !== 'usage') throw new ProviderError('invalid_response')
   const emails = object(payload.emails)
@@ -84,18 +79,6 @@ function resend(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   return metrics
 }
 
-function digitalocean(row: Record<string,unknown>): RawMetric[] {
-  const details: Details = {currency:'USD'}
-  if (row.generated_at != null) details.providerUpdatedAt = instant(row.generated_at)
-  const metrics: RawMetric[] = []
-  if (row.account_balance !== undefined) metrics.push(['account_balance', row.account_balance, details])
-  if (row.month_to_date_balance !== undefined) metrics.push(['month_to_date_balance',row.month_to_date_balance,details])
-  if (row.month_to_date_usage !== undefined) metrics.push(['month_to_date_usage', row.month_to_date_usage, {
-    ...details, ...(details.providerUpdatedAt ? utcCalendarMonth(details.providerUpdatedAt) : {})
-  }])
-  return metrics
-}
-
 export const adapters = new Map<string,Adapter>([
   ['supabase', supabaseAdapter],
   ['aws', awsAdapter],
@@ -107,9 +90,9 @@ export const adapters = new Map<string,Adapter>([
   ...billingUsageAdapters,
   ...organizationUsageAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
-  ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
+  ['openrouter', openRouterCredits],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],
   ['upstash', {path:'/v2/redis/stats/{databaseId}?period=1h', auth:'basic', decode:upstashStats}],
-  ['digitalocean', {path:'/v2/customers/my/balance', auth:'bearer', decode:digitalocean}],
+  ['digitalocean', digitalOceanBalanceAdapter],
   ['elevenlabs', {path:'/v1/user/subscription', auth:'xi-api-key', decode:elevenlabsSubscription}]
 ])

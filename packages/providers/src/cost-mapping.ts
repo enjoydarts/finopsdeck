@@ -1,4 +1,4 @@
-import {currency, decimal, instant, ProviderError, type CostRecord, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
+import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
   aiven:'https://api.aiven.io/doc/#operation/OrganizationBillingInvoiceList',
@@ -9,9 +9,11 @@ const sourceRefs: Readonly<Record<string,string>> = {
   brightdata:'https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown',
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
   datadog:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
+  digitalocean:'https://docs.digitalocean.com/reference/api/reference/billing/#balance_get',
   dnsimple:'https://developer.dnsimple.com/v2/billing-charges/',
   elastic_cloud:'https://www.elastic.co/docs/api/cloud-billing/operation/operation-gethistoryv1',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
+  github:'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
   heroku:'https://devcenter.heroku.com/articles/platform-api-reference#invoice',
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
   leaseweb:'https://developer.leaseweb.com/docs/#tag/invoices',
@@ -21,7 +23,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   novita:'https://novita.ai/docs/api-reference/basic-query-monthly-bill',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
   openai:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',
-  openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
+  openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint',
   posthog:'https://posthog.com/docs/api/organizations',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
@@ -38,17 +40,25 @@ const anthropicReportRefs = {
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
+  'digitalocean.invoice_total':'https://docs.digitalocean.com/reference/api/reference/billing/#invoices_list',
   'datadog.estimated_cost':'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/'
 }
+
+/** Report-level details and funding documents can overlap the account's reported spend. */
+export const nonAdditiveSpendMetrics = [
+  'digitalocean.invoice_total','github.daily_ai_credit_cost','github.daily_net_cost','openrouter.daily_byok_inference_cost'
+] as const
 
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],['apify.monthly_usage_cost','billing_cycle'],
   ['atlas_cloud.daily_model_cost','daily'],['brightdata.daily_cost','daily'],
   ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
   ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','month_to_date'],
+  ['digitalocean.month_to_date_usage','month_to_date'], ['digitalocean.invoice_total','billing_cycle'],
   ['dnsimple.daily_issued_charges','daily'],
   ['elastic_cloud.paid_invoice_total','billing_cycle'],
   ['fastly.invoiced_amount','billing_cycle'],['heroku.invoice_total','billing_cycle'],
+  ['github.daily_metered_cost','daily'],
   ['ionos_cloud.monthly_invoice_total','billing_cycle'],
   ['leaseweb.monthly_invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
@@ -94,14 +104,21 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billingPeriodEnd = evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
         grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
       const observedAt = instant(point.observedAt)
+      const sourceRevision = point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
+      if (point.metricId === 'digitalocean.month_to_date_usage') {
+        if (!sourceRevision || point.coverage !== 'account') continue
+        const period = utcCalendarMonth(sourceRevision)
+        if (billingPeriodStart !== period.periodStart || billingPeriodEnd !== period.periodEnd) continue
+      }
       const reported = decimal(point.value)
       const actual = point.quality === 'actual'
-      const amount = (value: string | undefined) => actual && value !== undefined ? decimal(value) : null
-      const legacyBilledAmount = providerId === 'openrouter' ? point.value : undefined
       const elasticPayment = point.metricId === 'elastic_cloud.paid_invoice_total'
-      const billedCost = elasticPayment ? null : amount(evidence?.billedCost ?? legacyBilledAmount)
+      const reportedOnly = providerId === 'openrouter' || providerId === 'github' || providerId === 'digitalocean' || elasticPayment
+      const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
+      const billedCost = amount(evidence?.billedCost)
+      const focusInputVersion = reportedOnly ? null : evidence?.focusInputVersion ?? null
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' ? point.resourceId : null
@@ -111,10 +128,10 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         // Issued Atlas rows are complete query-month revisions. The covered invoice span can change between reads.
         connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,
           atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]),
-        sourceRevision:point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null,
-        mappingVersion:providerId + (providerId === 'upstash' || atlasIssued || atlasPending || elasticPayment ? '/2' : '/1'),
-        focusInputVersion:evidence?.focusInputVersion ?? null,
-        sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
+        sourceRevision,
+        mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending || elasticPayment ? '/2' : '/1'),
+        focusInputVersion,
+        sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :
           costMetricRefs[point.metricId] ?? sourceRef,

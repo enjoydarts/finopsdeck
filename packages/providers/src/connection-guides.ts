@@ -182,10 +182,10 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['openrouter', {
-    url: 'https://learn.openrouter.ai/courses/openrouter-for-admins/automate-with-management-keys',
+    url: 'https://openrouter.ai/docs/guides/overview/auth/management-api-keys',
     steps: [
       ['open', 'OpenRouter → Management API keys'],
-      ['choose', 'Create Key → Expiration'],
+      ['choose', 'Create New Key → Organization → Read only → Expiration'],
       ['copy', 'Management API key', 'apiKey']
     ]
   }],

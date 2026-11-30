@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "Organization AI credit charges after discounts for the previous UTC day.",
+  "description": "Organization metered usage and Copilot AI credit charges for the previous UTC day.",
   "permissions": "Use an organization administrator’s fine-grained token with read access to organization administration.",
   "organization": "Organization name",
   "apiKey": "Access token",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "Previous day · AI · Gross · Credits",
   "daily_ai_discount_credits": "Previous day · AI · Discounted quantity · Credits",
   "daily_ai_net_credits": "Previous day · AI · Net · Credits",
+  "daily_metered_cost": "Daily organization metered spend",
   "daily_net_cost": "Previous day · Net · Cost",
   "daily_gross_amount": "Previous day · Gross · Amount",
   "daily_discount_amount": "Previous day · Discount",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "Previous day · Discounted quantity",
   "daily_net_quantity": "Previous day · Net · Quantity",
   "hard_budget": "Hard spend limit",
-  "soft_budget": "Spending alert threshold"
+  "soft_budget": "Spend threshold"
 }

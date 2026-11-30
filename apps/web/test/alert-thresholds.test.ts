@@ -49,7 +49,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
   const queued: unknown[] = [];
   const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key, COLLECT_QUEUE: { send: async (job: unknown) => { queued.push(job); } } } as unknown as Env;
 
-  async function collect(observedAt: string, response: unknown, newLease?: () => void) {
+  async function collect(observedAt: string, response: unknown, newLease?: () => void, receivedAt = observedAt) {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
     sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
     const fetcher = globalThis.fetch;
@@ -68,7 +68,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
       return Response.json(response);
     };
     try {
-      await runCollection(env, job);
+      await runCollection(env, job, () => receivedAt);
     } finally {
       globalThis.fetch = fetcher;
     }
@@ -451,6 +451,22 @@ test('backdated provider snapshots cannot resolve a monthly budget alert', async
     await collect('2026-11-29T13:00:00.000Z', report('2', '2026-11-29T09:00:00.000Z'));
     await collect('2026-11-29T14:00:00.000Z', report('2', '2026-11-29T10:00:00.000Z'));
     assert.deepEqual(all('SELECT amount, resolved_at AS resolvedAt FROM threshold_alerts'), [{ amount: '11', resolvedAt: null }]);
+  } finally { sqlite.close(); }
+});
+
+test('DigitalOcean uses the balance receipt time when the provider updates after the queued timestamp', async () => {
+  const { sqlite, db, all, collect } = await fixture('digitalocean');
+  try {
+    const at = '2026-11-29T10:00:00.000Z';
+    await collect(at, { month_to_date_usage: '9', generated_at: at });
+    const [target] = await budgetRuleSettings(db);
+    assert.equal(await saveBudgetRule(db, target, '', '10', true), 'saved');
+    const generatedAt = '2026-11-29T11:00:01.000Z';
+    const receivedAt = '2026-11-29T11:00:02.000Z';
+    await collect('2026-11-29T11:00:00.000Z', { month_to_date_usage: '11', generated_at: generatedAt }, undefined, receivedAt);
+    assert.deepEqual(all("SELECT value, observed_at, provider_updated_at FROM metric_current WHERE metric_id = 'digitalocean.month_to_date_usage'"),
+      [{ value: '11', observed_at: receivedAt, provider_updated_at: generatedAt }]);
+    assert.deepEqual(all('SELECT amount, created_at FROM threshold_alerts'), [{ amount: '11', created_at: receivedAt }]);
   } finally { sqlite.close(); }
 });
 

@@ -33,7 +33,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
 | DataForSEO | Experimental | Pending | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
 | DeepSeek | Experimental | Pending | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
-| DigitalOcean | Experimental | Pending | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
+| DigitalOcean | Experimental | [Batch 6](digitalocean.md) | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
 | DNSimple | Experimental | Pending | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
 | Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
 | Elastic Cloud | Experimental | [Batch 5](elastic-cloud.md) | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
@@ -43,7 +43,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
 | Gandi | Experimental | Pending | [Vendor documentation](https://api.gandi.net/docs/billing/) |
 | GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
-| GitHub | Experimental | Pending | [Vendor documentation](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization) |
+| GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
 | GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
 | Grafana Cloud | Experimental | Pending | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
 | Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
@@ -67,7 +67,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Northflank | Experimental | Pending | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
 | Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
 | OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
-| OpenRouter | Experimental | Pending | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
+| OpenRouter | Experimental | [Batch 6](openrouter.md) | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
 | Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
 | PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
 | PDF.co | Experimental | Pending | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |

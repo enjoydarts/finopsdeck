@@ -1,4 +1,5 @@
-import { combineDecimals, currency, decimal, object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { currency, object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { openRouterActivity } from '../openrouter/adapter.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
 import { postmarkCounters, sendGridCounters } from './service-metrics.ts'
 
@@ -52,32 +53,6 @@ function sendGridStats(report: unknown, ctx: ReadContext): RawMetric[] {
   return sendGridCounters.flatMap(field => counts[field] == null ? [] : [['daily_' + field,counts[field],{periodStart,periodEnd}]])
 }
 
-const openRouterFields = [
-  ['usage','daily_inference_cost'], ['byok_usage_inference','daily_byok_inference_cost'],
-  ['requests','daily_requests'], ['prompt_tokens','daily_prompt_tokens'], ['completion_tokens','daily_completion_tokens'],
-  ['reasoning_tokens','daily_reasoning_tokens'], ['cached_tokens','daily_cached_tokens']
-] as const
-function openRouterActivity(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(report.data)) throw invalid()
-  const period = previousUtcDay(ctx.asOf)
-  const seen = new Set<string>()
-  const totals = new Map<typeof openRouterFields[number][1], string>()
-  for (const item of report.data) {
-    const row = object(item)
-    const key = JSON.stringify([row.model,row.endpoint_id])
-    if (row.date !== period.periodStart.slice(0,10) || typeof row.model !== 'string' ||
-      typeof row.endpoint_id !== 'string' || seen.has(key)) throw invalid()
-    seen.add(key)
-    for (const [field,id] of openRouterFields) {
-      const value = decimal(row[field],!id.endsWith('_cost'))
-      totals.set(id,combineDecimals(totals.get(id) ?? '0',value,'add'))
-    }
-  }
-  return Array.from(totals,([id,value]) => [id,value,{
-    ...period,...(id.endsWith('_cost') ? {currency:'USD'} : {})
-  }])
-}
-
 function postmarkOverview(row: Record<string,unknown>,ctx: ReadContext): RawMetric[] {
   const {periodStart,periodEnd} = previousEstDay(ctx.asOf)
   return postmarkCounters.flatMap(([field,id]) => row[field] == null ? [] : [[id,row[field],{periodStart,periodEnd}]])
@@ -90,7 +65,7 @@ export const serviceSupplemental = new Map<string,readonly SupplementalAdapter[]
     path:'/v3/stats?aggregated_by=day',auth:'bearer',window:'previous_utc_day_sendgrid',history:'day',
     decode:() => { throw invalid() },decodeResponse:sendGridStats
   }]],
-  ['openrouter',[{path:'/api/v1/activity',auth:'bearer',history:'day',window:'previous_utc_day_date',decode:openRouterActivity}]],
+  ['openrouter',[openRouterActivity]],
   ['postmark',[{
     path:'/stats/outbound',auth:'postmark',history:'day',window:'previous_est_day_dates',decode:postmarkOverview
   }]]

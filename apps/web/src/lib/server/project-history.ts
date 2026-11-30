@@ -1,5 +1,6 @@
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
+import { nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
 import type { Metric } from './data.ts';
 
@@ -75,7 +76,10 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
           ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC) AS revision
       FROM observations m INDEXED BY project_cost_cutoff JOIN connections c ON c.id = m.connection_id
       WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
-        AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?)) ${connectionFilter}
+        AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
+        AND m.metric_id NOT IN (SELECT value FROM json_each(?))
+        AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
+        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL) ${connectionFilter}
     ), page AS (
       SELECT * FROM ranked WHERE revision = 1 ${projectFilter}
       ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end
@@ -93,7 +97,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
            AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(window.from, window.to, liveProviders, ...(page.connectionId ? [page.connectionId] : []),
+    .bind(window.from, window.to, liveProviders, JSON.stringify(nonAdditiveSpendMetrics), ...(page.connectionId ? [page.connectionId] : []),
       ...(projectId ? [projectId] : []), page.limit, page.offset)
     .all<SnapshotWithRules>();
   return result.results;

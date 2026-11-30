@@ -1,6 +1,7 @@
 import { findProvider } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
+import { nonAdditiveSpendMetrics } from '../../../../../../packages/providers/src/cost-mapping.ts';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({locals}) => {
@@ -17,7 +18,11 @@ export const load: PageServerLoad = async ({locals}) => {
         ROW_NUMBER() OVER (PARTITION BY c.provider_id ORDER BY m.observed_at DESC,m.metric_id,m.connection_id,m.resource_id) AS rank
       FROM metric_current m JOIN connections c ON c.id = m.connection_id
       WHERE m.source = 'api' AND m.quality = 'actual' AND m.kind = 'cost' AND m.unit = 'money' AND length(m.currency) = 3
+        AND c.provider_id <> 'openrouter'
+        AND m.metric_id NOT IN (SELECT value FROM json_each(?))
+        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL)
     ) SELECT providerId,metricId,currency,value,periodStart,periodEnd FROM ranked WHERE rank = 1`)
+      .bind(JSON.stringify(nonAdditiveSpendMetrics))
       .all<{providerId:string;metricId:string;currency:string;value:string;periodStart:string|null;periodEnd:string|null}>()
   ]);
   const byProvider = new Map(readings.results.map(row => [row.providerId,row]));

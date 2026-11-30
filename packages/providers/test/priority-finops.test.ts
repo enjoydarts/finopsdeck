@@ -56,7 +56,8 @@ test('GitHub quantities and discounts stay within their original SKU and unit',(
   const result=points('github','/usage/summary',report,'organization/test')
   assert.equal(result.find(r=>r.metricId.endsWith('net_cost'))?.value,'0.24')
   assert.equal(result.find(r=>r.metricId.endsWith('discount_amount'))?.currency,'USD')
-  assert.ok(result.every(r=>r.resourceId==='organization/test/Actions/linux/minutes'))
+  assert.ok(result.filter(r=>r.metricId!=='github.daily_metered_cost').every(r=>r.resourceId==='organization/test/Actions/linux/minutes'))
+  assert.equal(result.find(r=>r.metricId==='github.daily_metered_cost')?.resourceId,'organization/test')
 })
 
 test('invoices only select the requested billing month; Mistral reports full aggregate even on a paginated breakdown',() => {

@@ -32,7 +32,7 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
   if (providerId === 'cloudinary') return cloudinaryEnvironment(env, id);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
-  return !outbound || Boolean(outbound.historyCredentials) ||
+  return !outbound || Boolean(outbound.collectHistory) ||
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "前日（UTC）に組織で発生した、割引適用後の AI クレジット料金。",
+  "description": "前日（UTC）の組織の従量利用と Copilot AI クレジット料金。",
   "permissions": "組織管理者が発行し、組織の管理権限を読み取りに限定したトークンを使います。",
   "organization": "組織名",
   "apiKey": "アクセストークン",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "前日 · AI · 割引前 · クレジット",
   "daily_ai_discount_credits": "前日 · AI · 割引対象数量 · クレジット",
   "daily_ai_net_credits": "前日 · AI · 割引後 · クレジット",
+  "daily_metered_cost": "組織の従量課金額（日次）",
   "daily_net_cost": "前日 · 割引後 · 費用",
   "daily_gross_amount": "前日 · 割引前 · 金額",
   "daily_discount_amount": "前日 · 割引額",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "前日 · 割引対象数量",
   "daily_net_quantity": "前日 · 割引後 · 数量",
   "hard_budget": "支出の上限",
-  "soft_budget": "支出アラートしきい値"
+  "soft_budget": "支出しきい値"
 }

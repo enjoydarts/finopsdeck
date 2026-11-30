@@ -60,7 +60,7 @@ for (const value of example) {
 test('rejects mismatched resources, report dates and incomplete costs', async () => {
   const report = JSON.parse(await fixture('github'))
   for (const invalid of [{...report,organization:'another-org'}, {...report,timePeriod:{year:2026}},
-    {...report,usageItems:[{unitType:'credits'}]}, {...report,usageItems:[]}, {...report,usageItems:[{unitType:'minutes',netAmount:45}]}]) {
+    {...report,usageItems:[{unitType:'credits'}]}, {...report,usageItems:[{unitType:'minutes',netAmount:45}]}]) {
     await assert.rejects(collectProvider('github',github,asOf,async input=>String(input).includes('/ai_credit/usage') ? Response.json(invalid) : new Response(null,{status:403})),{code:'invalid_response'})
   }
   const project = JSON.parse(await fixture('neon'))

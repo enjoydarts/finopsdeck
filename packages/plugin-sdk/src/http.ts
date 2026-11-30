@@ -147,19 +147,32 @@ export function createMongoAtlasBillingReader(manifest: Manifest, credentials: R
   }
 }
 
-function retryTimestamp(response: Response, reset?: 'relative' | 'unix') {
+function retryTimestamp(response: Response, reset?: 'relative' | 'unix' | 'digitalocean') {
   const now = Date.now();
   const value = response.headers.get('retry-after')?.trim();
   let retryAt = !value ? undefined : /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
   if (!Number.isSafeInteger(retryAt) && reset) {
-    const seconds = response.headers.get('x-ratelimit-reset')?.trim();
+    const seconds = response.headers.get(reset === 'digitalocean' ? 'ratelimit-reset' : 'x-ratelimit-reset')?.trim();
     if (seconds && /^\d+$/.test(seconds)) retryAt = (reset === 'relative' ? now : 0) + Number(seconds) * 1_000;
   }
   return Number.isSafeInteger(retryAt) ? retryAt : undefined;
 }
 
-function rateLimitError(response: Response, reset?: 'relative' | 'unix') {
+export function rateLimitError(response: Response, reset?: 'relative' | 'unix' | 'digitalocean') {
   return new ProviderError('rate_limited',retryTimestamp(response,reset))
+}
+
+/** GitHub can report primary and secondary rate limits as either 403 or 429. */
+export async function githubRateLimitError(response: Response, signal: AbortSignal): Promise<ProviderError | undefined> {
+  const {status,headers} = response
+  if (status !== 403 && status !== 429) return
+  const exhausted = headers.get('x-ratelimit-remaining') === '0'
+  if (status !== 429 && !exhausted && !headers.has('retry-after')) {
+    const body = await readJson(response,signal,undefined,true).then(object).catch(() => undefined)
+    if (typeof body?.message !== 'string' || !/secondary rate limit/i.test(body.message)) return
+  }
+  const retryAt = retryTimestamp(response,exhausted ? 'unix' : undefined) ?? Date.now() + 60_000
+  return new ProviderError('rate_limited',retryAt,status)
 }
 
 function awsResponseError(response: Response, type: unknown) {
@@ -167,11 +180,11 @@ function awsResponseError(response: Response, type: unknown) {
   return error.code === 'rate_limited' ? rateLimitError(response) : error
 }
 
-async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
+async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat'], readErrorBody = false): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
     if (type) throw awsResponseError(response,type)
-  } else if (!response.ok) {
+  } else if (!response.ok && !readErrorBody) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized',undefined,response.status)
     throw new ProviderError('upstream_error',undefined,response.status)
   }
@@ -229,12 +242,22 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+      const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
-        auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || format === 'jsonl'
+        auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || format === 'jsonl' || digitalOcean
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
+      if (auth === 'github') {
+        const links = response.headers.get('link') ?? ''
+        if (response.ok && !requestUrl.pathname.endsWith('/budgets') && /;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
+          throw new ProviderError('invalid_response')
+        }
+        const rateLimit = await githubRateLimitError(response,controller.signal)
+        if (rateLimit) throw rateLimit
+      }
       if (response.status === 429) {
-        throw rateLimitError(response,auth === 'datadog' ? 'relative' : requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
+        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' ? 'relative' :
+          requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
       return {payload:await readJson(response,controller.signal,format),headers:response.headers}

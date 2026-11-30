@@ -246,26 +246,26 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
     const outbound = outboundProviders.get(target.providerId);
-    const credentials = outbound && values.transport === outbound.transport
-      ? outbound.historyCredentials ? await outbound.historyCredentials(values) : null : values;
-    if (!credentials) throw new ProviderError('unsupported_cursor');
-    const resourceCollection = accountResourceCollection(target.providerId,credentials);
-    if (resourceCollection) {
+    const resourceCollection = accountResourceCollection(target.providerId,values);
+    if (outbound && values.transport === outbound.transport) {
+      if (!outbound.collectHistory) throw new ProviderError('unsupported_cursor');
+      page = await outbound.collectHistory(values,job.historyDate,job.observedAt);
+    } else if (resourceCollection) {
       const manifest = findProvider(target.providerId)!;
       const accountReports = resourceCollection.account && !history.afterResource
-        ? await resourceCollection.account(manifest,credentials,job.observedAt,{date:job.historyDate}).catch(cause => ({
+        ? await resourceCollection.account(manifest,values,job.observedAt,{date:job.historyDate}).catch(cause => ({
           observations:[],error:providerFailure(cause)
         })) : null;
       if (target.inventoryAt === null && !accountReports) throw new ProviderError(target.lastError === 'unauthorized' ? 'unauthorized' : 'upstream_error');
       if (target.inventoryAt !== null && resourceCollection.historyResources !== false) {
         const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,history.afterResource);
-        if (batch.entries.length) page = await resourceCollection.collect(manifest,credentials,batch.entries,job.observedAt,{date:job.historyDate,names:batch.names});
+        if (batch.entries.length) page = await resourceCollection.collect(manifest,values,batch.entries,job.observedAt,{date:job.historyDate,names:batch.names});
         afterResource = batch.after;
         if (afterResource) status = 'pending';
       }
       if (accountReports) page = {...page,observations:[...accountReports.observations,...page.observations],error:page.error ?? accountReports.error};
     } else {
-      page = await syncProviderPage(target.providerId,credentials,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
+      page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
     }
     planRestricted = page.sources?.some(source => source.restriction === 'plan_required') ?? false;
     error = planRestricted ? 'plan_required' : page.error ?? null;
@@ -300,7 +300,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   ]);
 }
 
-export async function runCollection(env: Env, input: unknown): Promise<void> {
+export async function runCollection(env: Env, input: unknown, snapshotClock = () => new Date().toISOString()): Promise<void> {
   if (!isJob(input)) return;
   let job = input;
   const { DB } = env;
@@ -336,10 +336,17 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     // Free Tier always reports the live month, including when the queue delivered an older job.
     if (target.providerId === 'aws') job = {...job,observedAt:new Date(Date.now()).toISOString()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
+    const receivedAt = target.providerId === 'digitalocean' ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
-      ? { observations: await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt) }
+      ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)
-      : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined});
+      : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,receivedAt});
+    if (receivedAt) {
+      // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
+      const observedAt = receivedAt();
+      job = {...job,observedAt};
+      page = {...page,observations:page.observations.map(point => ({...point,observedAt}))};
+    }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
       throw new ProviderError('upstream_error',page.retryAt);

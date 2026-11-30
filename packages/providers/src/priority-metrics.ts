@@ -35,7 +35,7 @@ export const priorityMetrics: Readonly<Record<string,readonly Metric[]>> = {
   digitalocean:[['prepaid_balance','money','balance'],['prepaid_spend_limit','money','limit'],['top_up_threshold','money','limit'],['top_up_amount','money','gauge'],['daily_ledger_amount','money','gauge'],['month_to_date_balance','money','balance'],['invoice_total','money','cost']],
   github:[['hard_budget','money','limit'],['soft_budget','money','limit'],['daily_ai_gross_amount','money','gauge'],['daily_ai_discount_amount','money','gauge'],
     ...['gross','discount','net'].map((s): Metric => ['daily_ai_' + s + '_credits','credits','period_total']),
-    ['daily_net_cost','money','cost'],['daily_gross_amount','money','gauge'],['daily_discount_amount','money','gauge'],
+    ['daily_metered_cost','money','cost'],['daily_net_cost','money','cost'],['daily_gross_amount','money','gauge'],['daily_discount_amount','money','gauge'],
     ...['gross','discount','net'].map((s): Metric => ['daily_' + s + '_quantity','units','period_total'])],
   railway:[['compute_soft_limit','money','limit'],['agent_hard_limit','money','limit'],['agent_soft_limit','money','limit'],['agent_spend','money','cost'],['agent_remaining_percent','percent','gauge'],
     ...['daily_memory_gb_minutes','daily_vcpu_minutes','daily_egress_gb','daily_disk_gb_minutes','daily_backup_gb_minutes'].map((id): Metric => [id,'units','period_total'])],

@@ -5,7 +5,7 @@ import {
   encryptCredentials,
   isToken
 } from '../../../../../packages/core/src/security.ts';
-import { ProviderError, object } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { ProviderError, object, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { connectionLimit } from './connection-limit.ts';
 import {
   authorizeEndpoint,
@@ -25,8 +25,8 @@ import { digitalOceanBalance, McpAccessDenied } from './digitalocean-mcp.ts';
 const callbackPath = '/oauth/callback/digitalocean';
 const invalid = () => new ProviderError('invalid_response');
 export class ReauthorizationRequired extends ProviderError {
-  constructor() {
-    super('unauthorized');
+  constructor(sources?: readonly CollectionSource[]) {
+    super('unauthorized', undefined, undefined, sources);
   }
 }
 type Values = Record<string, string>;
@@ -428,19 +428,21 @@ export async function collectDigitalOceanOAuth(
   id: string,
   encrypted: string,
   values: Values,
-  asOf: string
+  asOf: string,
+  fetcher: typeof fetch = fetch,
+  receivedAt?: () => string
 ) {
   const expired = Number(values.expiresAt) <= Date.now() + 60_000;
-  let grant = expired ? await refreshDigitalOcean(env, id, encrypted, values) : values;
+  let grant = expired ? await refreshDigitalOcean(env, id, encrypted, values, fetcher) : values;
   try {
-    return await digitalOceanBalance(grant.accessToken!, asOf);
+    return await digitalOceanBalance(grant.accessToken!, asOf, fetcher, receivedAt);
   } catch (error) {
     if (!(error instanceof McpAccessDenied)) throw error;
     if (error.status !== 401 || expired) throw new ReauthorizationRequired();
   }
-  grant = await refreshDigitalOcean(env, id, encrypted, grant);
+  grant = await refreshDigitalOcean(env, id, encrypted, grant, fetcher);
   try {
-    return await digitalOceanBalance(grant.accessToken!, asOf);
+    return await digitalOceanBalance(grant.accessToken!, asOf, fetcher, receivedAt);
   } catch (error) {
     if (error instanceof McpAccessDenied) throw new ReauthorizationRequired();
     throw error;

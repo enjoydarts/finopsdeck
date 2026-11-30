@@ -10,6 +10,8 @@ import { priorityMetrics } from './priority-metrics.ts'
 import { serviceMetrics } from './service-metrics.ts'
 import { mailAccountMetrics } from './mail-account-metrics.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
+import { digitalOceanBillingRequestBudget } from './digitalocean-billing.ts'
+import { githubMaxSnapshotRequests } from '../github/billing.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const upstashFields: readonly CredentialField[] = [
@@ -192,6 +194,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'github', name:'GitHub', category:'ai', docsUrl:'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization',
     origin:'https://api.github.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['Organization administration: read'],
+    maxRequests:githubMaxSnapshotRequests,
     fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
     metrics:[['daily_ai_credit_cost','money','cost']]
   }),
@@ -233,7 +236,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'openrouter', name:'OpenRouter', category:'ai', docsUrl:'https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits',
-    origin:'https://openrouter.ai', capabilities:['usage','balance'], auth:'api_key', risk:'broad',
+    origin:'https://openrouter.ai', capabilities:['usage','balance','cost'], auth:'api_key', risk:'broad', scopes:['Organization scope · Read only'],
     metrics:[['credits_purchased','money','counter'], ['credits_used','money','counter'], ['remaining_credits','money','balance']]
   }),
   manifest({
@@ -249,6 +252,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'digitalocean', name:'DigitalOcean', category:'cloud', docsUrl:'https://docs.digitalocean.com/platform/billing/reference/api/',
     origin:'https://api.digitalocean.com', capabilities:['cost','balance'], auth:'api_token', risk:'read_only', scopes:['billing:read'],
+    maxRequests:digitalOceanBillingRequestBudget,
     metrics:[['account_balance','money','balance'], ['month_to_date_usage','money','cost']]
   }),
   manifest({

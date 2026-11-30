@@ -50,6 +50,8 @@ async function fixture() {
   const permissions = { organization_administration: 'read', metadata: 'read' };
   let ownerId = 42;
   let billingStatus = 200;
+  let summaryStatus = 200;
+  const installationToken = 'ghs_27_' + 'a'.repeat(64) + '.' + 'B'.repeat(250) + '.' + '_-'.repeat(100);
   const calls: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
@@ -68,7 +70,7 @@ async function fixture() {
       });
     }
     if (url.pathname === '/organizations/example-org/settings/billing/ai_credit/usage') {
-      assert.equal(headers.get('authorization'), 'Bearer ghs_installation.test');
+      assert.equal(headers.get('authorization'), 'Bearer ' + installationToken);
       if (billingStatus !== 200) return Response.json({}, { status: billingStatus });
       return Response.json({
         organization: 'Example-Org',
@@ -76,6 +78,19 @@ async function fixture() {
         usageItems: calls.filter((path) => path.includes('ai_credit')).length === 1
           ? [] : [{ unitType: 'credits', netAmount: 1.23 }]
       });
+    }
+    if (url.pathname === '/organizations/example-org/settings/billing/usage/summary') {
+      assert.equal(headers.get('authorization'), 'Bearer ' + installationToken);
+      if (summaryStatus !== 200) return Response.json({}, { status: summaryStatus });
+      return Response.json({
+        organization: 'Example-Org',
+        timePeriod: Object.fromEntries(['year','month','day'].map(key => [key,Number(url.searchParams.get(key))])),
+        usageItems: [{product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:4.25}]
+      });
+    }
+    if (url.pathname === '/organizations/example-org/settings/billing/budgets') {
+      assert.equal(headers.get('authorization'), 'Bearer ' + installationToken);
+      return Response.json({}, {status:429,headers:{'retry-after':'120'}});
     }
     const [header, payload, signature] = (headers.get('authorization') ?? '').replace('Bearer ', '').split('.');
     assert.ok(header && payload && signature && verify('sha256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')));
@@ -86,7 +101,7 @@ async function fixture() {
     assert.equal(url.pathname, '/app/installations/123/access_tokens');
     assert.equal(init?.method, 'POST');
     assert.deepEqual(JSON.parse(String(init?.body)), { permissions: { organization_administration: 'read' } });
-    return Response.json({ token: 'ghs_installation.test', permissions, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+    return Response.json({ token: installationToken, permissions, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
   };
   const register = async (reconnectId?: string) => {
     const start = await api.beginGitHub(env, session, origin, 'Billing', reconnectId ? undefined : 'Example-Org', reconnectId);
@@ -107,8 +122,9 @@ async function fixture() {
     done.searchParams.set('state', next.searchParams.get('state')!);
     return { next, done };
   };
-  return { api, sqlite, session, env, fetcher, key, calls, register, install,
-    changeOwner: () => { ownerId = 99; }, denyBilling: () => { billingStatus = 403; } };
+  return { api, sqlite, session, env, fetcher, key, calls, register, install, installationToken,
+    changeOwner: () => { ownerId = 99; }, denyAI: () => { billingStatus = 403; },
+    denyBilling: () => { billingStatus = summaryStatus = 403; } };
 }
 
 test('GitHub registers a private org app, validates the installation and bills via a freshly minted token', async () => {
@@ -133,10 +149,43 @@ test('GitHub registers a private org app, validates the installation and bills v
   assert.equal(values.organization, 'example-org');
   assert.equal(values.privateKey, pem);
   assert.equal(Object.values(values).includes('ignore-me'), false);
-  assert.equal(Object.values(values).includes('ghs_installation.test'), false);
-  const observations = await f.api.collectGitHubApp(f.env, id, encrypted, values, new Date().toISOString(), f.fetcher);
+  assert.equal(Object.values(values).includes(f.installationToken), false);
+  const {observations,error,retryAt,sources} = await f.api.collectGitHubApp(f.env, id, encrypted, values, new Date().toISOString(), f.fetcher);
   assert.equal(observations[0]?.value, '1.23');
+  const metered = observations.find(point => point.metricId === 'github.daily_metered_cost');
+  assert.equal(metered?.value, '4.25');
+  assert.equal(metered?.costEvidence?.billingAccountId, '42');
+  assert.equal(error, 'rate_limited');
+  assert.ok(retryAt && retryAt > Date.now());
+  assert.ok(sources?.some(source => source.id === 'usage_summary' && source.status === 'available'));
   assert.equal(f.calls.filter((path) => path.includes('access_tokens')).length, 2);
+});
+
+test('GitHub setup remains available when the organization can read metered billing but has no AI credit report access', async () => {
+  const f = await fixture();
+  const {done} = await f.install((await f.register()).callback);
+  f.denyAI();
+  const id = await f.api.finishGitHubInstall(f.env,f.session,done,f.fetcher);
+  assert.equal(f.sqlite.prepare('SELECT id FROM connections').get()?.id,id);
+});
+
+test('GitHub outbound history keeps the verified organization ID on metered spend and skips current budgets', async () => {
+  const f = await fixture();
+  const {outboundProviders} = await import('../src/lib/server/outbound-providers.ts');
+  const {done} = await f.install((await f.register()).callback);
+  const id = await f.api.finishGitHubInstall(f.env,f.session,done,f.fetcher);
+  const encrypted = String(f.sqlite.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').get(id)?.encrypted);
+  const values = await decryptCredentials(f.key,id,encrypted);
+  const observedAt = '2026-11-30T04:00:00.000Z';
+  const previous = f.calls.length;
+  const page = await outboundProviders.get('github')!.collectHistory!(values,'2026-11-29',observedAt,f.fetcher);
+  const spent = page.observations.find(point => point.metricId === 'github.daily_metered_cost');
+  assert.deepEqual([spent?.periodStart,spent?.observedAt,spent?.costEvidence?.billingAccountId],
+    ['2026-11-29T00:00:00.000Z',observedAt,'42']);
+  assert.deepEqual(f.calls.slice(previous),[
+    '/app/installations/123/access_tokens','/organizations/example-org/settings/billing/ai_credit/usage',
+    '/organizations/example-org/settings/billing/usage/summary'
+  ]);
 });
 
 test('GitHub rejects a wrong session, an unrelated installation, and denied billing before persisting', async () => {

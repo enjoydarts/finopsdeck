@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "Coût des crédits d’IA de l’organisation après remises pour la veille en UTC.",
+  "description": "Utilisation mesurée de l’organisation et frais de crédits IA Copilot pour la veille en UTC.",
   "permissions": "Utilisez un jeton à granularité fine d’un administrateur avec accès en lecture à l’administration de l’organisation.",
   "organization": "Nom de l’organisation",
   "apiKey": "Jeton d’accès",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "Jour précédent · AI · Brut · Crédits",
   "daily_ai_discount_credits": "Jour précédent · AI · Quantité remisée · Crédits",
   "daily_ai_net_credits": "Jour précédent · AI · Net · Crédits",
+  "daily_metered_cost": "Dépenses quotidiennes de l’organisation à l’usage",
   "daily_net_cost": "Jour précédent · Net · Coût",
   "daily_gross_amount": "Jour précédent · Brut · Montant",
   "daily_discount_amount": "Jour précédent · Remise",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "Jour précédent · Quantité remisée",
   "daily_net_quantity": "Jour précédent · Net · Quantité",
   "hard_budget": "Plafond strict de dépenses",
-  "soft_budget": "Seuil d’alerte de dépenses"
+  "soft_budget": "Seuil de dépenses"
 }

@@ -6,6 +6,7 @@ import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } 
 import { collectAwsFreeTier } from '../aws/adapter.ts'
 import { collectOciUsage } from '../oci/adapter.ts'
 import { collectOpenAISnapshot } from '../openai/collection.ts'
+import { collectOpenRouterReports } from '../openrouter/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
@@ -29,6 +30,7 @@ import {collectPostmarkAccountPage,postmarkServerManifest} from './postmark-acco
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
+import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -82,13 +84,22 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
 }
 
 /** Collect one snapshot page using only the provider's reviewed route. */
-export async function collectProviderPage(id: string, credentials: Record<string,string>, asOf: string, cursor?: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
+export async function collectProviderPage(id: string, credentials: Record<string,string>, asOf: string, cursor?: string,
+  fetcher: typeof fetch = fetch, receivedAt?: () => string): Promise<CollectionPage> {
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
   if (id === 'openai') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectOpenAISnapshot(plugin.manifest,credentials,now,fetcher)
+  }
+  if (id === 'github') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot')
+  }
+  if (id === 'openrouter') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectOpenRouterReports(plugin.manifest,credentials,now,fetcher)
   }
   if (id === 'aws') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -126,7 +137,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter
@@ -150,6 +161,7 @@ export function providerHistoryCadence(id: string): 'day' | 'month' | undefined 
 
 export function providerHistoryFloor(id: string, now: number) {
   if (id === 'neon') return neonHistoryFloor(now)
+  if (id === 'github') return githubHistoryFloor(now)
   if (id === 'anthropic') {
     const day = 86_400_000
     const earliest = Math.max(Date.UTC(2026,0,1),Math.ceil((now - 365 * day) / day) * day)
@@ -180,6 +192,10 @@ export async function collectProviderHistory(
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+  if (id === 'github') {
+    const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage')
+    return {...result,observations:result.observations.map(point => ({...point,observedAt:now}))}
+  }
   if (id === 'oci') return collectOciUsage(declared,credentials,now,end,fetcher,'history')
   const billing = organizationBilling.get(id)
   if (billing) {
@@ -202,7 +218,8 @@ export async function collectProviderHistory(
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   const result = id === 'cloudflare' ? await collectCloudflareHistorical(manifest,credentials,end,fetcher)
-    : await collectReports(manifest,credentials,reports,fetcher)
+    : id === 'openrouter' ? await collectOpenRouterReports(manifest,credentials,now,fetcher,end)
+      : await collectReports(manifest,credentials,reports,fetcher)
   return {
     ...result,observations:result.observations.filter(point => point.reportedDate === date || (
       point.periodStart && point.periodEnd && point.periodStart < point.periodEnd && point.periodEnd <= now &&
@@ -287,7 +304,7 @@ export async function syncProviderPage(id: string, credentials: Record<string,st
   try {
     // Application sync upgrades legacy Neon credentials to use their full organization.
     const scope = id === 'neon' ? neonAccountCredentials(findProvider(id)!,credentials) : credentials
-    if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read)
+    if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read,request.receivedAt)
     if (request.kind === 'history') return await collectProviderHistory(id,scope,request.date,request.observedAt,read,request.cursor)
     throw new ProviderError('invalid_response')
   } finally {

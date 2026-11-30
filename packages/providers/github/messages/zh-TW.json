@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "組織在前一個 UTC 日扣除折扣後的 AI 點數費用。",
+  "description": "按 UTC 統計前一天的組織計量用量和 Copilot AI 點數費用。",
   "permissions": "使用組織管理員簽發的細粒度權杖，授予組織管理的唯讀權限。",
   "organization": "組織名稱",
   "apiKey": "存取權杖",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "前一天 · AI · 折扣前 · 點數",
   "daily_ai_discount_credits": "前一天 · AI · 折扣數量 · 點數",
   "daily_ai_net_credits": "前一天 · AI · 折扣後 · 點數",
+  "daily_metered_cost": "組織每日按用量計費支出",
   "daily_net_cost": "前一天 · 折扣後 · 費用",
   "daily_gross_amount": "前一天 · 折扣前 · 金額",
   "daily_discount_amount": "前一天 · 折扣額",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "前一天 · 折扣數量",
   "daily_net_quantity": "前一天 · 折扣後 · 數量",
   "hard_budget": "支出硬上限",
-  "soft_budget": "支出提醒門檻"
+  "soft_budget": "支出門檻"
 }

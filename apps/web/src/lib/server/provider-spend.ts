@@ -2,7 +2,7 @@ import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.t
 import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
-const dailyReportedCosts = new Set(['anthropic','openai','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','runpod','venice']);
+const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','runpod','venice']);
 
 type Amount = {currency:string; amount:string};
 interface ReportedReading {
@@ -40,7 +40,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
   const redisStats = providerId === 'upstash';
-  const reportedMonth = redisStats || (dailyReportedCosts.has(providerId) && resourceId === undefined);
+  const reportedMonth = redisStats || (monthReportedCosts.has(providerId) && resourceId === undefined);
   const [points,billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf,reportedMonth ? 'reportedCost' : 'billedCost',{providerId,connectionIds:ids,resourceId}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
@@ -66,7 +66,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
     spend.resources.sort((a,b) => a.resourceId.localeCompare(b.resourceId));
     return spend;
   }
-  if (billingCycles.length) return spend;
+  if (billingCycles.length || providerId === 'openrouter') return spend;
 
   const byResource = resourceId !== undefined;
   const reportedLimit = reportedMonth ? 5000 : 50;

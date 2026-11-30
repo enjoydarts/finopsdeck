@@ -4,6 +4,34 @@ import {discoverConnectionCapabilities,findProviderContract,providerCatalog,prov
 import {providerHistoryCadence,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 
+test('AI metering and provider billing report contracts preserve source meanings', () => {
+  const definition = (id:string) => findProviderContract(id.split('.')[0]!)?.metrics.find(metric=>metric.key===id)
+  const github = definition('github.daily_metered_cost')
+  assert.deepEqual([github?.grain,github?.scope,github?.aggregation],['daily','account','sum'])
+  assert.match(github?.sourceDocsUrl ?? '', /#get-billing-usage-summary-for-an-organization$/)
+  const digitalOcean = definition('digitalocean.month_to_date_usage')
+  assert.deepEqual([digitalOcean?.grain,digitalOcean?.scope,digitalOcean?.aggregation],['monthly','account','last'])
+  assert.match(digitalOcean?.sourceDocsUrl ?? '', /#balance_get$/)
+  assert.match(definition('openrouter.daily_inference_cost')?.sourceDocsUrl ?? '', /get-user-activity-grouped-by-endpoint$/)
+
+  const org = discoverConnectionCapabilities('github',{observations:[],sources:[{id:'usage_summary',status:'no_data'}]})
+  assert.equal(org.billing,'supported')
+  assert.equal(org.historicalUsage,'supported')
+  const scope = discoverConnectionCapabilities('openrouter',{observations:[],sources:[
+    {id:'credits',status:'unavailable',error:'unauthorized'},{id:'activity',status:'unavailable',error:'unauthorized'}
+  ]})
+  assert.equal(scope.balance,'permission_required')
+  assert.equal(scope.billing,'permission_required')
+  const credits = discoverConnectionCapabilities('openrouter',{observations:[{
+    metricId:'openrouter.credits_used',kind:'counter',unit:'money',value:'1',currency:'USD',resourceId:'account',
+    source:'api',quality:'actual',coverage:'account',completeness:'complete',observedAt:'2026-11-30T00:00:00.000Z'
+  }],sources:[{id:'credits',status:'available'},{id:'activity',status:'unavailable',error:'unauthorized'}]})
+  assert.equal(credits.balance,'supported')
+  assert.equal(credits.usage,'permission_required')
+  const prepay = discoverConnectionCapabilities('digitalocean',{observations:[],sources:[{id:'/v2/customers/my/prepayment_config',status:'no_data'}]})
+  assert.equal(prepay.quotas,'unknown')
+})
+
 test('organization billing metrics link to their actual upstream report', () => {
   const source = (key:string) => findProviderContract(key.split('.')[0]!)?.metrics.find(metric=>metric.key===key)?.sourceDocsUrl
   assert.match(source('aiven.invoice_total') ?? '', /#operation\/OrganizationBillingInvoiceList$/)

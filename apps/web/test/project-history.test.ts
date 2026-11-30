@@ -34,6 +34,29 @@ function history(db: DatabaseSync, query = 'from=2026-02-01&to=2026-02-28') {
   return loadProjectHistory(adapter(db), new URLSearchParams(query), new Date('2026-02-28T00:00:00Z'));
 }
 
+test('project attribution uses canonical reported spending instead of overlapping detail or funding records', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
+    ('gh','github','GitHub','connected','2026-02-01',0),('or','openrouter','OpenRouter','connected','2026-02-01',0);`);
+  const start = '2026-02-03T00:00:00.000Z';
+  const end = '2026-02-04T00:00:00.000Z';
+  const observed = '2026-02-05T05:00:00.000Z';
+  const insert = db.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end,provider_updated_at)
+    VALUES (?,?,?,'cost',?,'money','USD','api','actual','account',?,?,?,?,?)`);
+  insert.run('gh','organization/test','github.daily_metered_cost','4','complete',observed,start,end,null);
+  insert.run('gh','organization/test','github.daily_ai_credit_cost','2','complete',observed,start,end,null);
+  insert.run('gh','sku/linux','github.daily_net_cost','4','complete',observed,start,end,null);
+  insert.run('a','invoice/funding','digitalocean.invoice_total','99','complete',observed,start,end,null);
+  insert.run('a','account','digitalocean.month_to_date_usage','22','complete',observed,'2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z',start);
+  insert.run('or','account','openrouter.daily_inference_cost','6','unknown',observed,start,end,null);
+  const {costs} = await history(db);
+  assert.deepEqual(costs.map(({point})=>[point.metricId,point.value]),[
+    ['digitalocean.month_to_date_usage','22'],['github.daily_metered_cost','4']
+  ]);
+});
+
 test('project lookup filters before pagination and uses the weight in force at the observation cutoff', async () => {
   using db = database();
   db.exec(migration(historyMigration));

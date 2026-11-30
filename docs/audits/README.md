@@ -36,5 +36,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 5 | Aiven | [Audit](aiven.md) |
 | 5 | ClickHouse Cloud | [Audit](clickhouse-cloud.md) |
 | 5 | Elastic Cloud | [Audit](elastic-cloud.md) |
+| 6 | OpenRouter | [Audit](openrouter.md) |
+| 6 | GitHub | [Audit](github.md) |
+| 6 | DigitalOcean | [Audit](digitalocean.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

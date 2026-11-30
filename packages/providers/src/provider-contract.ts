@@ -11,7 +11,7 @@ import {expansionById} from '../expansion/definitions.ts'
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
 const inventoryDocs = 'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/'
-const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity'
+const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint'
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const forecastMetrics = new Set<string>(utcDailyVariableCostMetrics)
 const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
@@ -29,9 +29,15 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
     historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
+  digitalocean:{billing:['/v2/customers/my/balance','/v2/customers/my/invoices'],
+    balance:['/v2/customers/my/balance','/v2/customers/my/prepayment_config'],quotas:['/v2/customers/my/prepayment_config'],
+    historicalUsage:['/v2/customers/my/invoices','/v2/customers/my/billing_history']},
   elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
     historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
-  datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']}
+  datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
+  github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
+    historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']}
 }
 const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
   cloudflare:[
@@ -139,6 +145,23 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     return {...fallback,grain:'monthly',
       scope:historical && key !== 'historical_cost' ? 'resource' : 'account',aggregation:'last',history:historical,
       sourceDocsUrl:`https://docs.datadoghq.com/api/latest/usage-metering/get-${report}-cost-across-your-account/`}
+  }
+  if (provider.id === 'github') {
+    const account = key === 'daily_metered_cost' || key.startsWith('daily_ai_')
+    const budget = metric.kind === 'limit'
+    const docs = 'https://docs.github.com/en/rest/billing/'
+    return {...fallback,grain:budget ? 'instant' : 'daily',scope:account ? 'account' : 'resource',
+      aggregation:budget ? 'last' : 'sum',history:!budget,sourceDocsUrl:budget ? docs + 'budgets' : docs + 'usage#' +
+        (key.startsWith('daily_ai_') ? 'get-billing-ai-credit-usage-report-for-an-organization' : 'get-billing-usage-summary-for-an-organization'),
+      ...(!budget && metric.unit === 'money' ? {semantic:'money' as const} : {})}
+  }
+  if (provider.id === 'digitalocean') {
+    const historical = key === 'invoice_total' || key === 'daily_ledger_amount'
+    const monthly = key.startsWith('month_to_date_') || key === 'invoice_total'
+    const report = key === 'invoice_total' ? 'invoices_list' : key === 'daily_ledger_amount' ? 'billingHistory_list'
+      : key.startsWith('prepaid_') || key.startsWith('top_up_') ? 'prepaymentConfig_get' : 'balance_get'
+    return {...fallback,grain:monthly ? 'monthly' : historical ? 'daily' : 'instant',scope:historical ? 'resource' : 'account',
+      aggregation:'last',history:historical,sourceDocsUrl:'https://docs.digitalocean.com/reference/api/reference/billing/#' + report}
   }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
@@ -263,9 +286,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const keys = billingSources[id]?.[key]
     if (!keys) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
-    // Elastic's reachable prepaid report can be empty for organizations without a prepaid contract.
+    // Prepaid credit lines and spending caps require evidence of the particular metric.
+    const requiresMetric = id === 'digitalocean' && key === 'quotas'
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
-    if (reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
+    if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
   }
   if (id === 'cloudflare') {
@@ -280,9 +304,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const point of page.observations) {
     if (point.unit === 'money' && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
-    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' ? 'balance' : isCostObservation(point) ? 'billing' : 'usage'
+    const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used')
+    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' : isCostObservation(point) ? 'billing' : 'usage'
     states[key] = 'supported'
-    if (point.coverage === 'resource') states.resources = 'supported'
+    if (point.coverage === 'resource' && id !== 'github') states.resources = 'supported'
     if (kind === 'history') states.historicalUsage = 'supported'
     if (priceMetrics.has(point.metricId)) states.pricing = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'

@@ -1,6 +1,7 @@
 import { createToken, decryptCredentials, digestToken, encryptCredentials, isToken } from '../../../../../packages/core/src/security.ts';
-import { decimal, object, previousUtcDay, ProviderError } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { collectProviderPage, findProvider } from '../../../../../packages/providers/src/index.ts';
+import { githubRateLimitError, object, ProviderError, type CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { collectGitHubBilling } from '../../../../../packages/providers/github/collection.ts';
+import { collectProviderPage, findProvider, syncProviderPage } from '../../../../../packages/providers/src/index.ts';
 import { ReauthorizationRequired } from './digitalocean-oauth.ts';
 import { connectionLimit } from './connection-limit.ts';
 import { readBoundedBody } from './request-body.ts';
@@ -55,8 +56,8 @@ async function githubJson(path: string, init: RequestInit, fetcher: typeof fetch
   let response: Response | undefined;
   try {
     response = await fetcher(url, { ...init, headers, signal, redirect: 'manual', credentials: 'omit', cache: 'no-store' });
-    if (response.status === 429 || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0'))
-      throw new ProviderError('rate_limited');
+    const rateLimit = await githubRateLimitError(response,signal);
+    if (rateLimit) throw rateLimit;
     if (response.status === 401 || response.status === 403 || response.status === 404) throw new ReauthorizationRequired();
     if (!response.ok) throw new ProviderError('upstream_error');
     const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
@@ -238,24 +239,9 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
       installation.suspended_at != null || !expectedPermissions(installation.permissions) ||
       !Array.isArray(installation.events) || installation.events.length) throw invalid();
   const grant = { ...values, installationId };
-  const apiKey = await mintInstallationToken(grant, fetcher);
-  const { periodStart } = previousUtcDay(new Date().toISOString());
-  const day = new Date(periodStart);
-  const year = day.getUTCFullYear();
-  const month = day.getUTCMonth() + 1;
-  const date = day.getUTCDate();
-  const report = await githubJson(`/organizations/${values.organization}/settings/billing/ai_credit/usage?year=${year}&month=${month}&day=${date}`,
-    { headers: { authorization: 'Bearer ' + apiKey } }, fetcher);
-  const period = object(report.timePeriod);
-  // An authenticated collection can be activated before its first charge appears.
-  if (typeof report.organization !== 'string' || report.organization.toLowerCase() !== values.organization ||
-      period.year !== year || period.month !== month || period.day !== date || !Array.isArray(report.usageItems))
-    throw new ProviderError('invalid_response');
-  for (const item of report.usageItems) {
-    const row = object(item);
-    if (row.unitType !== 'credits') throw new ProviderError('invalid_response');
-    decimal(typeof row.netAmount === 'number' ? String(row.netAmount) : row.netAmount);
-  }
+  const credentials = await githubReadCredentials(grant,fetcher);
+  // Either usage endpoint can establish access before the first charge appears.
+  await collectGitHubBilling(findProvider('github')!,credentials,new Date().toISOString(),fetcher,'usage');
   const id = attempt.connection_id;
   const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, grant);
   const db = env.DB;
@@ -279,13 +265,25 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
   return id;
 }
 
-export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string, fetcher: typeof fetch = fetch) {
+function withBillingAccount(page: CollectionPage, accountId: string | undefined): CollectionPage {
+  if (!savedId(accountId)) return page;
+  return {...page,observations:page.observations.map(point => point.metricId === 'github.daily_metered_cost'
+    ? {...point,costEvidence:{...point.costEvidence,billingAccountId:accountId}} : point)};
+}
+
+export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
   const credentials = await githubReadCredentials(values,fetcher);
   try {
     const page = await collectProviderPage('github', credentials, asOf, undefined, fetcher);
-    return page.observations;
+    return withBillingAccount(page,values.accountId);
   } catch (error) {
-    if (error instanceof ProviderError && error.code === 'unauthorized') throw new ReauthorizationRequired();
+    if (error instanceof ProviderError && error.code === 'unauthorized') throw new ReauthorizationRequired(error.sources);
     throw error;
   }
+}
+
+export async function collectGitHubAppHistory(values: Values, date: string, observedAt: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
+  const credentials = await githubReadCredentials(values,fetcher);
+  const page = await syncProviderPage('github',credentials,{kind:'history',date,observedAt},fetcher);
+  return withBillingAccount(page,values.accountId);
 }

@@ -112,7 +112,7 @@
     ]
   },
   "provider/openrouter": {
-    "revision": "068748a958f28ec73d426e795e9836c36effed146c5d3d6aef0dd459b413e0c4",
+    "revision": "9a0fb43960031edd311c7f2fc04e21e57237debb0ffcbc2fd50ba70b51d9769c",
     "locales": [
       "de",
       "es",
@@ -196,7 +196,7 @@
     ]
   },
   "provider/github": {
-    "revision": "4d184bf095bfb0446bb0c0a057a3e477b80592cc7e08583d458f5257cab8a18d",
+    "revision": "7d8836e01209a1015f04d2db4e778faa46bbf4d3e27c5b49ce803ac5257df20b",
     "locales": [
       "de",
       "es",

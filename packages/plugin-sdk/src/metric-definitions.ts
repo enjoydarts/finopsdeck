@@ -43,7 +43,7 @@ export interface ProviderContract {
 }
 
 export type ProviderSyncRequest = (
-  | {kind:'snapshot'; cursor?:string}
+  | {kind:'snapshot'; cursor?:string; receivedAt?:() => string}
   | {kind:'history'; date:string; cursor?:string}
 ) & {observedAt:string; signal?:AbortSignal}
 

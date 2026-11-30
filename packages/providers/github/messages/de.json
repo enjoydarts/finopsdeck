@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "Kosten der KI-Credits der Organisation nach Abzug von Rabatten für den vorherigen UTC-Tag.",
+  "description": "Gemessene Nutzung der Organisation und Copilot-KI-Guthaben für den vorherigen UTC-Tag.",
   "permissions": "Verwenden Sie ein fein abgestuftes Token eines Organisationsadministrators mit Lesezugriff auf die Organisationsverwaltung.",
   "organization": "Organisationsname",
   "apiKey": "Zugriffstoken",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "Vortag · AI · Brutto · Credits",
   "daily_ai_discount_credits": "Vortag · AI · Rabattierte Menge · Credits",
   "daily_ai_net_credits": "Vortag · AI · Netto · Credits",
+  "daily_metered_cost": "Tägliche nutzungsabhängige Kosten der Organisation",
   "daily_net_cost": "Vortag · Netto · Kosten",
   "daily_gross_amount": "Vortag · Brutto · Betrag",
   "daily_discount_amount": "Vortag · Rabatt",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "Vortag · Rabattierte Menge",
   "daily_net_quantity": "Vortag · Netto · Menge",
   "hard_budget": "Ausgabenobergrenze",
-  "soft_budget": "Ausgabenwarnschwelle"
+  "soft_budget": "Ausgabenschwelle"
 }

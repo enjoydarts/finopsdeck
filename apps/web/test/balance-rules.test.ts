@@ -62,13 +62,13 @@ async function fixture() {
     const fetcher = globalThis.fetch;
     globalThis.fetch = async (input) => {
       const path = new URL(String(input)).pathname;
-      if (path.endsWith('/invoices')) return Response.json({invoices:[]});
+      if (path.endsWith('/invoices')) return Response.json({invoices:[],meta:{total:0}});
       if (path.endsWith('/billing_history')) return Response.json({billing_history:[],meta:{total:0}});
       if (path.endsWith('/prepayment_config')) return Response.json({status:{eligible:false}});
       await hook?.();
       return Response.json(amount === null ? { month_to_date_usage: '7' } : { account_balance: amount });
     };
-    try { await runCollection(env, job); } finally { globalThis.fetch = fetcher; }
+    try { await runCollection(env, job, () => job.observedAt); } finally { globalThis.fetch = fetcher; }
   }
   return { sqlite, env, db, count, rule, collect };
 }

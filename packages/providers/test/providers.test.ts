@@ -116,7 +116,7 @@ test('only fixed GET URLs receive each credential, redirects disabled', async ()
       return reply('private upstream text', 403)
     }
     await assert.rejects(collectProvider(id,credential,asOf,fetcher), failure('unauthorized'))
-    assert.deepEqual(calls.sort(),expectedRequests.sort())
+    assert.deepEqual(calls.sort(),id === 'openrouter' ? [url] : expectedRequests.sort())
   }
 })
 test('invalid fields, path segments and off-origin request plans fail before network', async () => {

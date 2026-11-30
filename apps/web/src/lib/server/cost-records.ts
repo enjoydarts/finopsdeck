@@ -201,7 +201,7 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
-      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified') AND m.observed_at <= ? AND
+      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending') AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)

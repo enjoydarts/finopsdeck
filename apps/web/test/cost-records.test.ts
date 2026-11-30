@@ -118,6 +118,71 @@ test('organization analytics amounts are reported costs in their original curren
   }
 });
 
+test('OpenRouter activity, GitHub metered usage and DigitalOcean accrued usage retain independent reported axes', async () => {
+  const [inference, ...external] = await mapCostRecords('openrouter','or',[
+    {...cloud,metricId:'openrouter.daily_inference_cost',value:'0.20',costEvidence:undefined},
+    {...cloud,metricId:'openrouter.daily_byok_inference_cost',value:'14',costEvidence:undefined}
+  ]);
+  assert.deepEqual([inference?.reportedCost,inference?.billedCost,inference?.mappingVersion],['0.2',null,'openrouter/2']);
+  assert.deepEqual(external,[]);
+  const [organization, ...details] = await mapCostRecords('github','gh',[
+    {...cloud,metricId:'github.daily_metered_cost',costEvidence:{billingAccountId:'1234'}},
+    {...cloud,metricId:'github.daily_ai_credit_cost'},
+    {...cloud,metricId:'github.daily_net_cost',coverage:'resource'}
+  ]);
+  assert.deepEqual([organization?.reportedCost,organization?.billedCost,organization?.scope],['0',null,'account']);
+  assert.ok(organization?.billingAccountKey);
+  assert.deepEqual(details,[]);
+
+  const periodStart = '2026-11-01T00:00:00.000Z';
+  const periodEnd = '2026-12-01T00:00:00.000Z';
+  const accrued = {...cloud,metricId:'digitalocean.month_to_date_usage',periodStart,periodEnd,value:'3.22',costEvidence:undefined};
+  const [usage, invoice, ...withoutRevision] = await mapCostRecords('digitalocean','do',[
+    {...accrued,providerUpdatedAt:start},
+    {...cloud,metricId:'digitalocean.invoice_total',coverage:'resource',resourceId:'invoice/example',value:'99',costEvidence:undefined},
+    accrued,
+    {...accrued,providerUpdatedAt:periodEnd}
+  ]);
+  assert.deepEqual([usage?.grain,usage?.reportedCost,usage?.sourceRevision,usage?.billedCost],['month_to_date','3.22',start,null]);
+  assert.deepEqual([invoice?.grain,invoice?.reportedCost,invoice?.billedCost],['billing_cycle','99',null]);
+  assert.deepEqual(withoutRevision,[]);
+});
+
+test('OpenRouter migration retains legacy readings and excludes unconfirmed account scope from totals', async () => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0014_collection_history');
+  migrate('0015_cost_records');
+  sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('old','openrouter','OpenRouter','connected','2026-11-01',0),('another','other','Other','connected','2026-11-01',0)`);
+  const metric = 'openrouter.daily_inference_cost';
+  const add = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billed_cost,reported_cost,metric_id,grain,scope,completeness,observed_at,charge_period_start,charge_period_end)
+    VALUES (?,?,'openrouter/1','provider_api','source','USD',?,NULL,?,'daily','account','complete',?,?,?)`);
+  const key = JSON.stringify([metric,'account','USD',start,end]);
+  add.run('old',key,'0',metric,observedAt,start,end);
+  add.run('another','unrelated','1',metric,observedAt,start,end);
+  migrate('0030_openrouter_activity_provenance');
+  migrate('0030_openrouter_activity_provenance');
+  const before = sql.prepare(`SELECT source_record_key,mapping_version,billed_cost,reported_cost,completeness
+    FROM cost_records WHERE connection_id='old'`).get();
+  assert.deepEqual(Object.values(before ?? {}),[key,'openrouter/scope_pending',null,'0','unknown']);
+  assert.equal(sql.prepare("SELECT billed_cost FROM cost_records WHERE connection_id='another'").get()?.billed_cost,'1');
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)})};
+    }};
+  }} as unknown as D1Database;
+  assert.deepEqual((await loadProviderSpend(db,'openrouter',['old'],{now:new Date(observedAt)})).reportedTotals,[]);
+  assert.equal((await loadMonthlyCosts(db,{now:new Date(observedAt)})).reported.byProvider.openrouter,undefined);
+  const [confirmed] = await mapCostRecords('openrouter','old',[{...cloud,metricId:metric,value:'2.50',costEvidence:undefined}]);
+  assert.equal(confirmed?.sourceRecordKey,key);
+  sql.prepare("UPDATE cost_records SET mapping_version=?,reported_cost=?,completeness=? WHERE connection_id='old'")
+    .run(confirmed!.mappingVersion,confirmed!.reportedCost,confirmed!.completeness);
+  assert.deepEqual((await loadProviderSpend(db,'openrouter',['old'],{now:new Date(observedAt)})).reportedTotals,[{currency:'USD',amount:'2.5'}]);
+});
+
 test('Aiven and Elastic ledger rows retain upstream report provenance and never normalize native credits as money', async () => {
   const [invoice, marketplace] = await mapCostRecords('aiven','aiven',[
     {...cloud,metricId:'aiven.invoice_total',currency:'EUR',costEvidence:{billedCost:'0'}},

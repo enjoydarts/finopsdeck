@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "Custo dos créditos de IA da organização após os descontos no dia anterior em UTC.",
+  "description": "Utilização medida da organização e cobranças de créditos de IA do Copilot do dia anterior em UTC.",
   "permissions": "Use um token de acesso granular de um administrador com permissão de leitura para a administração da organização.",
   "organization": "Nome da organização",
   "apiKey": "Token de acesso",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "Dia anterior · AI · Bruto · Créditos",
   "daily_ai_discount_credits": "Dia anterior · AI · Quantidade descontada · Créditos",
   "daily_ai_net_credits": "Dia anterior · AI · Líquido · Créditos",
+  "daily_metered_cost": "Gasto diário da organização por utilização medida",
   "daily_net_cost": "Dia anterior · Líquido · Custo",
   "daily_gross_amount": "Dia anterior · Bruto · Valor",
   "daily_discount_amount": "Dia anterior · Desconto",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "Dia anterior · Quantidade descontada",
   "daily_net_quantity": "Dia anterior · Líquido · Quantidade",
   "hard_budget": "Limite rígido de gastos",
-  "soft_budget": "Limiar de alerta de gastos"
+  "soft_budget": "Limite indicativo de gastos"
 }

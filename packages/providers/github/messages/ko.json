@@ -1,6 +1,6 @@
 {
   "name": "GitHub",
-  "description": "전날(UTC) 조직에서 사용한 AI 크레딧의 할인 적용 후 비용입니다.",
+  "description": "이전 UTC 날짜의 조직 종량제 사용량 및 Copilot AI 크레딧 요금입니다.",
   "permissions": "조직 관리자가 발급한 세분화된 토큰에 조직 관리 읽기 권한을 부여하세요.",
   "organization": "조직 이름",
   "apiKey": "액세스 토큰",
@@ -10,6 +10,7 @@
   "daily_ai_gross_credits": "전날 · AI · 할인 전 · 크레딧",
   "daily_ai_discount_credits": "전날 · AI · 할인 수량 · 크레딧",
   "daily_ai_net_credits": "전날 · AI · 할인 후 · 크레딧",
+  "daily_metered_cost": "조직의 일별 종량제 지출",
   "daily_net_cost": "전날 · 할인 후 · 비용",
   "daily_gross_amount": "전날 · 할인 전 · 금액",
   "daily_discount_amount": "전날 · 할인액",
@@ -17,5 +18,5 @@
   "daily_discount_quantity": "전날 · 할인 수량",
   "daily_net_quantity": "전날 · 할인 후 · 수량",
   "hard_budget": "최대 지출 한도",
-  "soft_budget": "지출 알림 기준"
+  "soft_budget": "지출 임계값"
 }

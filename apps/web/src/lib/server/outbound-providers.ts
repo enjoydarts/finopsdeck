@@ -1,6 +1,7 @@
 import { beginDigitalOcean, collectDigitalOceanOAuth } from './digitalocean-oauth.ts';
 import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
-import { collectGitHubApp, githubReadCredentials } from './github-app.ts';
+import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { collectGitHubApp, collectGitHubAppHistory } from './github-app.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
 interface OutboundProvider {
@@ -11,21 +12,21 @@ interface OutboundProvider {
   setupDescriptionKey: 'connections.oauthPermissions' | 'connections.githubRegisterExplanation';
   failureKey: 'connections.oauthFailed' | 'connections.githubRegisterFailed';
   canceledKey: 'connections.oauthCanceled' | 'connections.githubRegisterCanceled';
-  collect: typeof collectDigitalOceanOAuth | typeof collectGitHubApp;
-  historyCredentials?: typeof githubReadCredentials;
+  collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
+  collectHistory?: typeof collectGitHubAppHistory;
 }
 
 export const outboundProviders = new Map<string, OutboundProvider>([
   ['digitalocean', {
     transport: 'digitalocean-mcp',
     authorize: { origin: digitalOceanIssuer, start: beginDigitalOcean },
-    collect: collectDigitalOceanOAuth,
+    collect: async (...args) => ({observations:await collectDigitalOceanOAuth(...args)}),
     setupDescriptionKey: 'connections.oauthPermissions',
     failureKey: 'connections.oauthFailed', canceledKey: 'connections.oauthCanceled'
   }],
   ['github', {
     transport: 'github-app', setupAction: '/oauth/connect/github', collect: collectGitHubApp,
-    historyCredentials: githubReadCredentials,
+    collectHistory: collectGitHubAppHistory,
     setupFields: ['organization'], setupDescriptionKey: 'connections.githubRegisterExplanation',
     failureKey: 'connections.githubRegisterFailed', canceledKey: 'connections.githubRegisterCanceled'
   }]

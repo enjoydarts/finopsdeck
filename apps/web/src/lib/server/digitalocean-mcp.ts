@@ -5,7 +5,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolResultSchema, ListToolsResultSchema, type Tool } from '@modelcontextprotocol/sdk/types.js';
 import { findPlugin, ProviderError } from '../../../../../packages/providers/src/index.ts';
-import { decimal, instant, object } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { object, rateLimitError } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mcpEndpoint, providerFetch } from './digitalocean-http.ts';
 
 const toolName = 'balance-get';
@@ -52,7 +52,7 @@ function reviewedTool(tool: Tool): boolean {
   );
 }
 
-async function snapshot(token: string, now: string, fetcher: typeof fetch) {
+async function snapshot(token: string, now: string, fetcher: typeof fetch, receivedAt?: () => string) {
   const deadline = AbortSignal.timeout(12_000);
   let requests = 0;
   const transport = new StreamableHTTPClientTransport(new URL(mcpEndpoint), {
@@ -68,7 +68,9 @@ async function snapshot(token: string, now: string, fetcher: typeof fetch) {
       // A snapshot never subscribes to the optional server-initiated event stream.
       if (init.method === 'GET') return new Response(null, { status: 405 });
       if (++requests > 8) throw new ProviderError('upstream_error');
-      return providerFetch(mcpEndpoint, { ...init, signal: deadline }, fetcher);
+      const response = await providerFetch(mcpEndpoint, { ...init, signal: deadline }, fetcher);
+      if (response.status === 429) throw rateLimitError(response, 'digitalocean');
+      return response;
     }
   });
   const client = new Client(
@@ -120,30 +122,27 @@ async function snapshot(token: string, now: string, fetcher: typeof fetch) {
         ? JSON.parse(text.text)
         : undefined;
     const balance = object(raw);
-    decimal(balance.account_balance);
-    decimal(balance.month_to_date_usage);
-    decimal(balance.month_to_date_balance);
-    instant(balance.generated_at);
     const plugin = findPlugin('digitalocean')!;
-    return (await plugin.collect({ resourceId: 'account', now, http: { get: async () => balance } }, 'snapshot'))
-      .observations;
+    return (await plugin.collect({
+      resourceId: 'account', now: receivedAt?.() ?? now, http: { get: async () => balance }
+    }, 'snapshot')).observations;
   } finally {
     if (transport.sessionId && !deadline.aborted) await transport.terminateSession().catch(() => {});
     await client.close();
   }
 }
 
-export async function digitalOceanBalance(token: string, now: string, fetcher: typeof fetch = fetch) {
+export async function digitalOceanBalance(token: string, now: string, fetcher: typeof fetch = fetch, receivedAt?: () => string) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await snapshot(token, now, fetcher);
+      return await snapshot(token, now, fetcher, receivedAt);
     } catch (err) {
       if (err instanceof StreamableHTTPError) {
         if (err.code === 404 && attempt === 0) continue;
         if (err.code === 401 || err.code === 403) throw new McpAccessDenied(err.code);
-        if (err.code === 429) throw new ProviderError('rate_limited');
       }
       if (err instanceof ProviderError) throw err;
+      if (err instanceof SyntaxError) throw invalidResponse();
       throw new ProviderError('upstream_error');
     }
   }
