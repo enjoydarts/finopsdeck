@@ -1,9 +1,10 @@
 import { readForm } from '$lib/server/forms';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { alerts, resolveAlert } from '$lib/server/data';
+import { loadAlertHistory } from '$lib/server/alert-history';
+import { resolveAlert } from '$lib/server/data';
 
-export const load: PageServerLoad = async ({ locals }) => ({ alerts: await alerts(locals.env.DB) });
+export const load: PageServerLoad = async ({ locals }) => ({ alerts: await loadAlertHistory(locals.env.DB) });
 
 export const actions: Actions = {
   resolve: async ({ request, locals }) => {

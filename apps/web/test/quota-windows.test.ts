@@ -127,9 +127,31 @@ test('fixture-backed P0 collector pages produce normalized quota windows without
   ]), [['upstash.redis.daily-bandwidth', 'redis/sample-db', '0'], ['upstash.redis.current-storage', 'redis/sample-db', '25']]);
 });
 
+test('Upstash classifies only exact command bounds on a documented unlimited plan and preserves the source integer', async () => {
+  for (const [value, plan, expected] of [
+    ['9223372036854775807', 'Pay as You Go', 'unlimited'],
+    ['9223372036854775808', 'Pay as You Go', 'unlimited'],
+    ['9223372036854775807', 'Enterprise', 'unknown'],
+    ['9223372036854775806', 'Pay as You Go', 'finite'],
+    ['500000', 'free', 'finite']
+  ] as const) {
+    const page = await collectProviderPage('upstash', { email: 'fixture@example.com', apiKey: 'fixture', databaseId: 'sample-db' },
+      observedAt, undefined, async input => new URL(String(input)).pathname.endsWith('/database/sample-db')
+        ? new Response(`{"database_id":"sample-db","database_type":"${plan}","db_request_limit":${value},"db_disk_threshold":${value}}`, {headers: {'content-type': 'application/json'}})
+        : Response.json({ current_storage: 10 }));
+    assert.equal(page.observations.find(row => row.metricId === 'upstash.request_limit')?.value, value);
+    const windows = mapProviderQuotaWindows('upstash', 'redis', page.observations);
+    const commands = windows.find(row => row.metricKey === 'upstash.request_limit');
+    assert.equal(commands?.limitKind, expected);
+    assert.equal(commands?.used, null);
+    assert.equal(commands?.limit, expected === 'finite' ? value : null);
+    assert.equal(windows.find(row => row.metricKey === 'upstash.current_storage_bytes')?.limit, value);
+  }
+});
+
 test('quota reads are authenticated and connection scoped, with idempotent corrections and no regression to an older window', async () => {
   using sqlite = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial.sql', '0016_quota_windows.sql']) {
+  for (const name of ['0001_initial.sql', '0013_collection_inventory.sql', '0016_quota_windows.sql']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}`, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at, generation, lease_token) VALUES

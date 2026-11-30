@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  formatCalendarDate,
   formatDateTime,
+  formatQuantity,
   formatMoney,
   formatNumber,
   isLocale,
@@ -97,4 +99,23 @@ test('rounds large decimals with the independent currency precision', () => {
   assert.equal(formatMoney('en', 'USD', '9007199254740993.155'), '$9,007,199,254,740,993.16');
   assert.match(formatMoney('ja', 'JPY', '153.5'), /[¥￥]154$/);
   assert.match(formatMoney('ja', 'EUR', '153.555'), /€153\.56$/);
+});
+
+test('shows localized unknown dates for missing or invalid observations', () => {
+  for (const value of [null, undefined, NaN, '', 'invalid', '2026-02-30', new Date(NaN)]) {
+    assert.equal(formatDateTime('ja', 'Asia/Tokyo', value), t('ja', 'common.unknown'));
+    assert.equal(formatCalendarDate('de', value), t('de', 'common.unknown'));
+  }
+  assert.equal(formatCalendarDate('en', '2026-11-30'), 'Nov 30, 2026');
+});
+
+test('formats IEC byte thresholds and large millisecond durations', () => {
+  assert.equal(formatQuantity('en', 0, 'bytes'), '0 B');
+  assert.equal(formatQuantity('en', '1023', 'bytes'), '1,023 B');
+  assert.equal(formatQuantity('en', '1024', 'bytes'), '1 KiB');
+  assert.equal(formatQuantity('de', '-1572864', 'bytes'), '-1,5 MiB');
+  assert.equal(formatQuantity('ja', 3221225472, 'bytes'), '3 GiB');
+  assert.equal(formatQuantity('en', '999.5', 'ms'), '999.5 ms');
+  assert.equal(formatQuantity('en', '1000', 'ms'), '1 sec');
+  assert.equal(formatQuantity('en', '134334.369', 'ms'), '134.334 sec');
 });

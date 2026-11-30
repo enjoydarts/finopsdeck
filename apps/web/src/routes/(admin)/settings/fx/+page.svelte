@@ -1,13 +1,11 @@
 <script lang="ts">
-  import { formatNumber, t } from '$lib/i18n';
+  import { formatCalendarDate, formatNumber, t } from '$lib/i18n';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
   let locale = $derived(data.locale);
-  const rateDate = (date: string) => new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium', timeZone: 'UTC'
-  }).format(new Date(date));
+  const rateDate = (date: string) => formatCalendarDate(locale,date);
 </script>
 
 <svelte:head>

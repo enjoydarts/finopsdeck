@@ -65,6 +65,8 @@ export interface ProviderObservation {
   quality: 'actual' | 'estimated' | 'manual'
   coverage: 'account' | 'resource'
   completeness: 'complete' | 'unknown'
+  /** Plan evidence from the same response as this raw limit. */
+  quotaLimitKind?: 'finite' | 'unlimited' | 'unknown'
   costEvidence?: CostEvidence
 }
 export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'

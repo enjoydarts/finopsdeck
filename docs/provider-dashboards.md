@@ -6,6 +6,8 @@ Charts use the provider's reporting date for reported periods and the sample tim
 
 Each series keeps its resource, unit, currency, data quality, coverage, and source. A metric can appear in separate cards when these fields differ. This preserves the meaning of values such as monthly spend, lifetime counters, and storage snapshots.
 
+Storage is displayed in binary units such as 1 KiB for 1,024 bytes. Durations switch from milliseconds to seconds at 1,000 ms. Hover over a reading or open its chart table to see the original value. Usage has a dedicated quota section for paired usage and limits, with remaining allowance and reset time when available.
+
 ## Add or customize a dashboard
 
 Every registered Provider gets a dashboard from its SDK metric definitions and manifest. Add the metric and its translations as described in the [Provider development guide](provider-development.md). Define its meaning, grain, scope, and history capability in the SDK contract. The dashboard uses these declarations when choosing cards and charts.

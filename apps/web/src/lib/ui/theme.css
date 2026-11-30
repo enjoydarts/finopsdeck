@@ -829,10 +829,6 @@ html:has(.app-drawer[open]) {
   inline-size: 46%;
 }
 
-.chart-bar-column {
-  inline-size: 28%;
-}
-
 .chart-value-column {
   inline-size: 26%;
 }
@@ -862,46 +858,6 @@ html:has(.app-drawer[open]) {
   display: block;
   color: var(--text-muted);
   font-weight: 400;
-}
-
-.chart-track {
-  position: relative;
-  block-size: 12px;
-  overflow: hidden;
-  border-radius: 4px;
-  background: var(--surface-hover);
-}
-
-.chart-track-signed::before {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset-block: 0;
-  inset-inline-start: 50%;
-  inline-size: 1px;
-  background: var(--border-strong);
-}
-
-.chart-bar {
-  inline-size: var(--bar-width);
-  block-size: 100%;
-  border-radius: 4px;
-  background: var(--chart-1);
-}
-
-.chart-bar-synthetic {
-  background: var(--chart-2);
-}
-
-.chart-track-signed .chart-bar {
-  position: absolute;
-  inset-inline-start: 50%;
-  inline-size: calc(var(--bar-width) / 2);
-}
-
-.chart-track-signed .chart-bar-negative {
-  inset-inline-start: auto;
-  inset-inline-end: 50%;
 }
 
 .chart-placeholder {
@@ -1395,6 +1351,29 @@ table time {
   margin-block-start: 0.26rem;
   font-size: 0.82rem;
 }
+
+.provider-catalog-card .provider-card-heading { display: grid; max-width: 100%; }
+.provider-catalog-card .provider-identity { min-height: 2.5rem; }
+.provider-catalog-card .provider-description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.display-time-zone {
+  margin-block: 0 .5rem;
+  text-align: end;
+  color: var(--text-muted);
+  font-size: .8rem;
+}
+
+.sample-data-panel > .panel, .synthetic-record {
+  background: color-mix(in srgb,var(--info) 7%,var(--surface));
+}
+
+.single-reading { white-space: nowrap; }
 
 .public-main {
   display: grid;

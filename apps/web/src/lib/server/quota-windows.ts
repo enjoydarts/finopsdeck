@@ -1,5 +1,5 @@
 import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
-import { instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
+import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
 
 interface CollectionLease {
   connectionId: string;
@@ -8,6 +8,10 @@ interface CollectionLease {
 }
 
 export interface QuotaWindowView extends QuotaWindow {
+  connectionLabel: string;
+  providerId: string;
+  resourceName: string | null;
+  remaining: string | null;
   windowId: string;
   utilizationPercent: string | null;
   availability: 'available' | 'stale';
@@ -96,17 +100,26 @@ export async function listQuotaWindows(db: D1Database, options: QuotaReadScope):
       q.kind, q.unit, NULLIF(q.currency, '') AS currency, q.window_type AS windowType,
       NULLIF(q.window_cadence, '') AS windowCadence, q.window_id AS windowId, q.used, q.quota_limit AS "limit",
       q.limit_kind AS limitKind, q.window_start AS windowStart, q.window_end AS windowEnd, q.reset_at AS resetAt,
-      q.timezone, q.observed_at AS observedAt, q.quality, q.coverage, q.source_ref AS sourceRef, c.status AS connectionStatus
+      q.timezone, q.observed_at AS observedAt, q.quality, q.coverage, q.source_ref AS sourceRef, c.status AS connectionStatus,
+      c.label AS connectionLabel, c.provider_id AS providerId, r.name AS resourceName
     FROM latest q JOIN connections c ON c.id = q.connection_id
+    LEFT JOIN collection_resources r ON r.connection_id = q.connection_id AND r.resource_id = q.scope_id
     WHERE q.rank = 1
     ORDER BY q.connection_id, q.scope, q.scope_id, q.metric_key, q.kind, q.unit, q.currency, q.window_type, q.window_cadence, q.origin
-  `).bind(...args).all<QuotaWindow & { windowId: string; connectionStatus: string }>();
+  `).bind(...args).all<QuotaWindow & { windowId: string; connectionStatus: string; connectionLabel: string; providerId: string; resourceName: string | null }>();
 
   const staleBefore = Date.parse(asOf) - maxSnapshotAgeMs;
   return results.map(({ connectionStatus, ...row }) => ({
     ...row,
+    remaining: remainingQuota(row),
     utilizationPercent: quotaUtilizationPercent(row),
     availability: connectionStatus === 'paused' || Date.parse(row.observedAt) <= staleBefore ||
       (row.windowEnd !== null && row.windowEnd <= asOf) || (row.resetAt !== null && row.resetAt <= asOf) ? 'stale' : 'available'
   }));
+}
+
+function remainingQuota(row: QuotaWindow): string | null {
+  if (row.limitKind !== 'finite' || row.used === null || row.limit === null) return null;
+  const difference = combineDecimals(row.limit, row.used, 'subtract');
+  return difference.startsWith('-') ? '0' : difference;
 }

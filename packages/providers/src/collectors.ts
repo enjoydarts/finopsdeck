@@ -11,7 +11,7 @@ import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts
 import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 type Details = Partial<Pick<ProviderObservation,
-  'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'reportedDate' | 'resetAt' | 'resourceId' | 'coverage' | 'quality' | 'unit'
+  'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'reportedDate' | 'resetAt' | 'resourceId' | 'coverage' | 'quality' | 'unit' | 'quotaLimitKind'
 >>
 export interface ReadContext {
   readonly manifest: Manifest

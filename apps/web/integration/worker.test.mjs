@@ -191,8 +191,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(connectionMarkup, /Workers の CPU 時間/);
     assert.match(connectionMarkup, /ミリ秒/);
     assert.match(inventoryMarkup, /database-001/);
-    assert.match(inventoryMarkup, /1,048,576/);
-    assert.match(inventoryMarkup, /database-002[\s\S]*?—/);
+    assert.match(inventoryMarkup, /1 MiB/);
+    assert.match(inventoryMarkup, /title="1,048,576 バイト"/);
+    assert.match(inventoryMarkup, /database-002[\s\S]*?報告データなし|database-002[\s\S]*?報告データがありません/);
     assert.match(inventoryMarkup, /href="\?databases=2#database-inventory"/);
     assert.doesNotMatch(inventoryMarkup, /database-051/);
     const nextPage = await request('/connections/d1-fixture?databases=2');

@@ -10,6 +10,11 @@
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
+  let actionable = $derived(data.alerts.some(event => !event.resolvedAt));
+  const channelNames = { slack: 'Slack', discord: 'Discord' };
+  const deliveryLabels = {
+    sent: 'notifications.sent', failed: 'notifications.failed', pending: 'notifications.pending', unconfirmed: 'common.unknown'
+  } as const;
 </script>
 
 <svelte:head>
@@ -31,7 +36,10 @@
 
 <section class="panel" aria-labelledby="alerts-history">
   <header class="panel-heading">
-    <h2 id="alerts-history">{t(locale, 'alerts.history')}</h2>
+    <div>
+      <h2 id="alerts-history">{t(locale, 'alerts.history')}</h2>
+      {#if data.alerts.length}<p>{t(locale, 'alerts.severityHelp')}</p>{/if}
+    </div>
   </header>
   {#if data.alerts.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
@@ -41,39 +49,57 @@
           <tr>
             <th scope="col">{t(locale, 'alerts.rule')}</th>
             <th scope="col">{t(locale, 'common.connection')}</th>
-            <th scope="col">{t(locale, 'alerts.details')}</th>
+            <th scope="col">{t(locale, 'alerts.severity')}</th>
+            <th scope="col">{t(locale, 'alerts.observed')}</th>
+            <th scope="col">{t(locale, 'balanceRules.threshold')}</th>
+            <th scope="col">{t(locale, 'notifications.title')}</th>
             <th scope="col">{t(locale, 'common.status')}</th>
             <th scope="col">{t(locale, 'alerts.detected')}</th>
             <th scope="col">{t(locale, 'alerts.resolvedAt')}</th>
-            <th scope="col">{t(locale, 'common.actions')}</th>
+            {#if actionable}<th scope="col">{t(locale, 'common.actions')}</th>{/if}
           </tr>
         </thead>
         <tbody>
           {#each data.alerts as alert (alert.id)}
-            {@const details = alert.details}
+            {@const details = alert.reading}
             <tr>
-              <th scope="row">{alertKind(locale, alert.kind)}</th>
+              <th scope="row">
+                {alertKind(locale, alert.kind)}
+                {#if details}
+                  <span class="table-secondary">{providerText(locale, details.providerId, details.metricId)} · {details.resourceId}</span>
+                  {#if details.periodEnd}
+                    <span class="table-secondary">
+                      {t(locale, alert.kind === 'quota_threshold' ? 'metric.resetAt' : 'metric.periodEnd')}
+                      <time datetime={details.periodEnd}>{formatDateTime(locale, timeZone, details.periodEnd)}</time>
+                    </span>
+                  {/if}
+                {/if}
+              </th>
               <td>
                 <a href={'/connections/' + encodeURIComponent(alert.connectionId)}>{alert.connectionLabel}</a>
               </td>
+              <td><span class={['tag', alert.critical ? 'critical' : 'tag-warning']}>
+                {t(locale, alert.critical ? 'alerts.critical' : 'alerts.warning')}
+              </span></td>
+              {#if details}
+                <td>{formatAlertValue(locale, details.amount, details.currency, details.unit)}</td>
+                <td>
+                  {#if alert.kind === 'quota_threshold'}
+                    {formatQuotaThreshold(locale, details.threshold)}
+                    <span class="table-secondary">{t(locale, 'metric.limit')} · {formatAlertValue(locale, details.limit, details.currency, details.unit)}</span>
+                  {:else}
+                    {formatAlertValue(locale, details.threshold, details.currency, details.unit)}
+                  {/if}
+                </td>
+              {:else}
+                <td colspan="2">{t(locale, 'alerts.noReading')}</td>
+              {/if}
               <td>
-                {#if details}
-                  <div>{providerText(locale, details.providerId, details.metricId)} · {details.resourceId}</div>
-                  <div>
-                    {formatAlertValue(locale, details.amount, details.currency, details.unit)}
-                    /
-                    {formatAlertValue(locale, details.limit, details.currency, details.unit)}
-                    {#if alert.kind === 'quota_threshold'}
-                      ({formatQuotaThreshold(locale, details.threshold)})
-                    {/if}
-                  </div>
-                  <div>
-                    {t(locale, alert.kind === 'quota_threshold' ? 'metric.resetAt' : 'metric.periodEnd')}
-                    <time datetime={details.periodEnd}>{formatDateTime(locale, timeZone, details.periodEnd)}</time>
-                  </div>
+                {#each alert.deliveries as delivery (delivery.channel)}
+                  <div>{channelNames[delivery.channel]} · {t(locale, deliveryLabels[delivery.state])}</div>
                 {:else}
-                  {t(locale, 'common.emptyValue')}
-                {/if}
+                  {t(locale, 'alerts.noDeliveryRecord')}
+                {/each}
               </td>
               <td>
                 <span class={['tag', alert.resolvedAt ? 'tag-good' : 'tag-warning']}>
@@ -88,7 +114,7 @@
                   {t(locale, 'common.emptyValue')}
                 {/if}
               </td>
-              <td>
+              {#if actionable}<td>
                 {#if !alert.resolvedAt}
                   <form method="POST" action="?/resolve">
                     <input type="hidden" name="alertId" value={alert.id} />
@@ -97,13 +123,20 @@
                     </button>
                   </form>
                 {/if}
-              </td>
+              </td>{/if}
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
   {:else}
-    <p class="panel-empty">{t(locale, 'alerts.empty')}</p>
+    <div class="panel-empty">
+      <p>{t(locale, 'alerts.empty')}</p>
+      <a class="button button-secondary mt-3" href="/alerts/rules">{t(locale, 'alertRules.title')}</a>
+    </div>
   {/if}
 </section>
+
+<style>
+  .critical { color: var(--danger); background: var(--danger-soft); }
+</style>

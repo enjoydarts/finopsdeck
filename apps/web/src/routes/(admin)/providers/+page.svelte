@@ -86,7 +86,9 @@
     {#each results as provider (provider.id)}
       {@const categoryKey = lookup(categoryKeys, provider.category)}
       {@const verificationKey = lookup(verificationLabels, data.verification[provider.id] ?? '')}
-      <li class="panel provider-card">
+      {@const configured = data.configured.includes(provider.id)}
+      {@const description = providerText(locale,provider.id,'description')}
+      <li class="panel provider-card provider-catalog-card">
         <div class="provider-card-heading">
           <div class="provider-identity">
             <ProviderLogo providerId={provider.id} />
@@ -95,11 +97,14 @@
               <h2>{providerName(locale, provider.id)}</h2>
             </div>
           </div>
-          <span class={['tag', provider.synthetic ? 'tag-synthetic' : 'tag-neutral']}>
-            {t(locale, provider.synthetic ? 'connections.synthetic' : verificationKey ?? 'connections.fixtureTested')}
-          </span>
+          <div class="tag-group flex flex-wrap items-start gap-1.5">
+            <span class={['tag',provider.synthetic ? 'tag-synthetic' : configured ? 'tag-good' : 'tag-neutral']}
+              title={t(locale,provider.synthetic ? 'connections.syntheticNotice' : verificationKey ?? 'connections.fixtureTested')}>
+              {t(locale,provider.synthetic ? 'connections.synthetic' : configured ? 'providers.hasConnection' : 'providers.connectable')}
+            </span>
+          </div>
         </div>
-        <p class="provider-description">{providerText(locale, provider.id, 'description')}</p>
+        <p class="provider-description" title={description}>{description}</p>
         <div class="tag-group flex flex-wrap items-start gap-1.5">
           {#each provider.capabilities as item (item)}
             <span class="tag tag-neutral">{t(locale, capabilityKeys[item])}</span>

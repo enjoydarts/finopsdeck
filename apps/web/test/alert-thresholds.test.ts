@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
+import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
 import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
 import { budgetRuleSettings, quotaAlertSettings, saveBudgetRule, saveQuotaAlertSettings } from '../src/lib/server/alert-thresholds.ts';
@@ -462,6 +463,10 @@ test('custom quota settings, alert history and manual resolution share the outbo
     const observedAt = '2026-11-29T11:00:00.000Z';
     await collect(observedAt, resend(82, reset));
     const [event] = await alerts(db);
+    const [history] = await loadAlertHistory(db);
+    assert.equal(history.critical, false);
+    assert.equal(history.reading?.threshold, '80');
+    assert.deepEqual(history.deliveries.map(({ channel, state }) => [channel, state]), [['slack', 'pending']]);
     assert.equal(event.kind, 'quota_threshold');
     assert.deepEqual(event.details, {
       providerId: 'resend', metricId: 'resend.daily_emails', resourceId: 'account', currency: null,
@@ -472,6 +477,7 @@ test('custom quota settings, alert history and manual resolution share the outbo
     await resolveAlert(db, event.id, '2026-11-29T11:10:00.000Z');
     await collect('2026-11-29T12:00:00.000Z', resend(94, reset));
     assert.equal((await alerts(db)).length, 1);
+    assert.deepEqual((await loadAlertHistory(db))[0].deliveries, []);
     assert.equal((await alerts(db))[0].resolvedAt, '2026-11-29T11:10:00.000Z');
     assert.deepEqual(all('SELECT alert_id, threshold_alert_id FROM notification_outbox'), [{ alert_id: null, threshold_alert_id: null }]);
   } finally { sqlite.close(); }

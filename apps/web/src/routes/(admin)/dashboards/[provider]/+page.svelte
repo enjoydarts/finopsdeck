@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatNumber, t } from '$lib/i18n';
+  import { formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
@@ -112,6 +112,7 @@
           {@const latest = series.samples.at(-1)}
           {@const name = metricName(locale,{providerId:data.providerId,metricId:series.metricId})}
           {@const unit = metricUnit(locale,series)}
+          {@const binaryOrTime = !series.currency && (series.unit === 'bytes' || series.unit === 'ms') ? series.unit : null}
           <article class="panel chart-card" data-metric-id={series.metricId} data-currency={series.currency}
             data-series-resource={series.resourceId}>
             <header>
@@ -123,7 +124,9 @@
               </p>
             </header>
             {#if latest}
-              <strong class="headline-value">{displayValue(latest.value,series.currency,unit)}</strong>
+              <strong class="headline-value" title={displayValue(latest.value,series.currency,unit)}>
+                {binaryOrTime ? formatQuantity(locale,latest.value,binaryOrTime) : displayValue(latest.value,series.currency,unit)}
+              </strong>
               <p class="chart-meta">
                 <time datetime={latest.observedAt}>{formatDateTime(locale,timeZone,latest.observedAt)}</time>
                 · {measurementCompleteness(locale,latest.completeness)}
@@ -132,6 +135,7 @@
                 <p class="chart-meta">{t(locale,'metric.resetAt')} · <time datetime={latest.resetAt}>{formatDateTime(locale,timeZone,latest.resetAt)}</time></p>
               {/if}
               <MetricTimeSeries {locale} {timeZone} label={name} mode={series.mode} grain={series.grain} samples={series.samples}
+                formatAxisValue={binaryOrTime ? (value) => formatQuantity(locale,value,binaryOrTime) : undefined}
                 formatValue={(value) => displayValue(value,series.currency,unit)} />
               {#if series.capped}
                 <p class="chart-meta">{t(locale,'providerDashboard.latestSamples',{count:formatNumber(locale,series.samples.length)})}</p>

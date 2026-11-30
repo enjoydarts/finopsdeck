@@ -1,4 +1,4 @@
-import { formatMoney, formatNumber, isPlainMessageKey, t, type Locale } from '$lib/i18n';
+import { formatMoney, formatNumber, formatQuantity, isPlainMessageKey, t, type Locale } from '$lib/i18n';
 import { findProvider, providerText } from '$lib/providers';
 import type { Conversion } from '../../../../../packages/pricing/src/index.ts';
 
@@ -15,13 +15,14 @@ export interface Measurement {
   quality: string;
   observedAt: string;
   resourceId: string;
+  resourceName?: string | null;
   coverage: string;
   completeness: string;
   periodStart: string | null;
   periodEnd: string | null;
   reportedDate?: string | null;
   resetAt?: string | null;
-  displayConversion?: Conversion & { target: string };
+  displayConversion?: Conversion & { target: string; asOfDate?: string };
 }
 
 const qualityKeys = {
@@ -164,6 +165,19 @@ export function metricValue(locale: Locale, row: Measurement): string {
     return t(locale, 'common.emptyValue');
   }
   return row.currency ? formatMoney(locale, row.currency, row.value) : formatNumber(locale, row.value);
+}
+
+export function measurementReading(locale: Locale, row: Measurement): string {
+  if (row.quality === 'unavailable') return t(locale, 'common.emptyValue');
+  if (!row.currency && (row.unit === 'bytes' || row.unit === 'ms')) return formatQuantity(locale, row.value, row.unit);
+  return [metricValue(locale, row), metricUnit(locale, row)].filter(Boolean).join(' ');
+}
+
+export function exactReading(locale: Locale, row: Measurement): string | undefined {
+  if (row.quality === 'unavailable') return;
+  const value = /^-?\d+(?:\.\d+)?$/.test(row.value)
+    ? formatNumber(locale, row.value, { maximumFractionDigits: 100 }) : row.value;
+  return [value, row.currency ?? metricUnit(locale, row)].filter(Boolean).join(' ');
 }
 
 export function metricUnit(locale: Locale, row: Pick<Measurement, 'unit' | 'currency'>): string {

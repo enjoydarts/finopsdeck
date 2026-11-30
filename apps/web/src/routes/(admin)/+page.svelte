@@ -2,8 +2,9 @@
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
   import Observations from '$lib/ui/Observations.svelte';
+  import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import { connectionStatus, metricName, metricValue, providerName } from '$lib/ui/measurements';
+  import { metricName, metricValue, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -11,24 +12,26 @@
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
-  let chartMetrics = $derived(data.history.length ? data.history : data.metrics);
+  let realMetrics = $derived(data.metrics.filter((row) => row.source === 'api'));
+  let realHistory = $derived(data.history.filter(row => row.source === 'api'));
+  let chartMetrics = $derived(realHistory.length ? realHistory : realMetrics);
   let chartKind: 'cost' | 'balance' = $derived(chartMetrics.some((row) => row.kind === 'cost' && row.currency)
     || !chartMetrics.some((row) => row.kind === 'balance' && row.currency) ? 'cost' : 'balance');
-  let realMetrics = $derived(data.metrics.filter((row) => row.source === 'api'));
-  let syntheticCount = $derived(data.metrics.filter((row) => row.source === 'fixture').length);
-  let collected = $derived(new Set(data.metrics.map((row) => row.connectionId)));
-  let missing = $derived(data.connections.filter((connection) => !collected.has(connection.id)).length);
-  let latest = $derived(data.metrics.reduce<string | null>(
+  let samples = $derived(data.metrics.filter((row) => row.source === 'fixture'));
+  let syntheticCount = $derived(samples.length);
+  let missing = $derived(data.connections.filter(connection => connection.providerId !== 'fixture' && !connection.lastCollectedAt).length);
+  let latest = $derived(realMetrics.reduce<string | null>(
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
-  let connected = $derived(data.connections.filter((connection) => connection.status === 'connected').length);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
   let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
   let billedMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
     .format(new Date(data.billed.periodStart)));
 
   let headlines = $derived([
-    { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated') },
-    { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance') }
+    { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'),
+      empty:'dashboard.noEstimates' },
+    { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance'),
+      empty:data.balanceSupported ? 'dashboard.noBalances' : 'dashboard.balanceUnsupported' }
   ] as const);
 </script>
 
@@ -51,7 +54,7 @@
       {#if latest}
         <time datetime={latest}>{formatDateTime(locale, timeZone, latest)}</time>
       {:else}
-        {t(locale, 'common.emptyValue')}
+        {t(locale, 'connections.noneCollected')}
       {/if}
     </dd>
   </div>
@@ -60,8 +63,8 @@
     <dd><a href="/settings" title={t(locale, 'settings.currencyHint')}>{data.settings.displayCurrency}</a></dd>
   </div>
   <div>
-    <dt>{t(locale, 'dashboard.connectionCount')}</dt>
-    <dd><a href="/connections">{formatNumber(locale, connected)}</a></dd>
+    <dt>{t(locale, 'dashboard.liveConnections')}</dt>
+    <dd><a href="/dashboards">{formatNumber(locale, data.billed.connections)}</a></dd>
   </div>
 </dl>
 
@@ -73,6 +76,7 @@
       <p class="headline-value">{formatMoney(locale, total.currency, total.amount)}</p>
     {:else}
       <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
+      <p class="headline-caption">{t(locale,data.billed.connections ? 'dashboard.noBilledCosts' : 'connections.empty')}</p>
     {/each}
     <p class="headline-caption">{t(locale, 'dashboard.billingCoverage', {
       covered: formatNumber(locale, data.billed.coveredConnections), all: formatNumber(locale, data.billed.connections)
@@ -87,9 +91,14 @@
     {@const row = item.rows.length === 1 ? item.rows[0] : undefined}
     <article class="panel headline">
       <h2>{t(locale, item.label)}</h2>
-      <p class="headline-value">
-        {row ? metricValue(locale, row) : t(locale, 'common.emptyValue')}
-      </p>
+      {#if row}
+        <p class="headline-value">{metricValue(locale,row)}</p>
+      {:else if item.rows.length > 1}
+        <p class="headline-value">{t(locale,'dashboard.seriesCount',{count:formatNumber(locale,item.rows.length)})}</p>
+      {:else}
+        <p class="headline-value">{t(locale,'common.emptyValue')}</p>
+        <p class="headline-caption">{t(locale,data.billed.connections ? item.empty : 'connections.empty')}</p>
+      {/if}
       {#if row?.periodStart && row.periodEnd}
         <p class="headline-period">
           <time datetime={row.periodStart}>{formatDateTime(locale, timeZone, row.periodStart)}</time>
@@ -104,9 +113,12 @@
   {/each}
   <article class="panel headline">
     <h2>{t(locale, 'forecast.title')}</h2>
-    <p class="headline-value">{loneForecast
-      ? formatMoney(locale, loneForecast.currency, loneForecast.amount)
-      : t(locale, 'common.emptyValue')}</p>
+    <p class="headline-value">{loneForecast ? formatMoney(locale,loneForecast.currency,loneForecast.amount)
+      : data.forecasts.length ? t(locale,'dashboard.seriesCount',{count:formatNumber(locale,data.forecasts.length)})
+      : t(locale,'common.emptyValue')}</p>
+    {#if !data.forecasts.length}
+      <p class="headline-caption">{t(locale,'forecast.empty')}</p>
+    {/if}
     <a href="/costs#forecast-title" class="headline-caption">{t(locale, 'forecast.details')}</a>
   </article>
 </section>
@@ -142,8 +154,14 @@
   </section>
 </div>
 
-<Observations {locale} {timeZone} rows={data.metrics} title={t(locale, 'dashboard.metrics')}
+<Observations {locale} {timeZone} rows={realMetrics} title={t(locale, 'dashboard.metrics')}
   emptyText={t(locale, 'dashboard.emptyDescription')} />
+{#if samples.length}
+  <div class="sample-data-panel">
+    <Observations {locale} {timeZone} rows={samples} title={t(locale,'dashboard.synthetic')}
+      emptyText={t(locale,'connections.syntheticNotice')} />
+  </div>
+{/if}
 
 <section class="panel" aria-labelledby="health-title">
   <header class="panel-heading">
@@ -154,12 +172,17 @@
     <ul class="record-list">
       {#each data.connections as connection (connection.id)}
         {@const quota = data.quotaLeaders[connection.id]}
-        <li>
+        <li class:synthetic-record={connection.providerId === 'fixture'}>
           <div class="provider-identity">
             <ProviderLogo providerId={connection.providerId} size="small" />
             <div>
               <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
               <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
+              <span class="table-secondary">{t(locale,'connections.reference')} · <code>{connection.id.slice(0,8)}</code>
+                {#if data.resourceCounts[connection.id]} · {t(locale,'connections.resourceCount',{
+                  count:formatNumber(locale,data.resourceCounts[connection.id])
+                })}{/if}
+              </span>
               {#if data.billed.byConnection[connection.id]?.length}
                 <span class="table-secondary">{t(locale, 'dashboard.collectedBilling')} · {data.billed.byConnection[connection.id]
                   .map((total) => formatMoney(locale,total.currency,total.amount)).join(' · ')}</span>
@@ -175,12 +198,12 @@
               {/if}
               {#if connection.lastCollectedAt}
                 <time class="table-secondary" datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
+              {:else}
+                <span class="table-secondary">{t(locale,'connections.noneCollected')}</span>
               {/if}
             </div>
           </div>
-          <span class={['tag', connection.status === 'connected' ? 'tag-good' : 'tag-neutral']}>
-            {connectionStatus(locale, connection.status)}
-          </span>
+          <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
         </li>
       {/each}
     </ul>

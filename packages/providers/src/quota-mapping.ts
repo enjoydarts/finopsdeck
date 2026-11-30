@@ -99,5 +99,18 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       }
     }
   }
+  if (providerId === 'upstash') {
+    for (const point of byMetric.get('upstash.request_limit') ?? []) {
+      if (!point.quotaLimitKind || point.kind !== 'limit' || point.unit !== 'commands' || point.coverage !== 'resource' ||
+        !/^redis\/[a-zA-Z0-9_-]+$/.test(point.resourceId)) continue;
+      windows.push(normalizeQuotaWindow({
+        connectionId, metricKey: point.metricId, scopeId: point.resourceId, scope: 'resource', used: null,
+        limit: point.quotaLimitKind === 'finite' ? point.value : null, limitKind: point.quotaLimitKind,
+        unit: 'commands', currency: null, kind: 'hard_limit', windowType: 'calendar', windowCadence: 'month',
+        windowStart: null, windowEnd: null, resetAt: null, timezone: null, observedAt: point.observedAt,
+        sourceRef: 'upstash.redis.monthly-command-limit', quality: 'actual', coverage: point.completeness
+      }));
+    }
+  }
   return windows;
 }

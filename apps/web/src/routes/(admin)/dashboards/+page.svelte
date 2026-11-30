@@ -44,6 +44,7 @@
                 </div>
               </div>
               <p class="table-secondary">
+                {t(locale,'connections.reference')} · <code>{connection.id.slice(0,8)}</code> ·
                 {#if connection.lastCollectedAt}
                   {t(locale,'connections.lastObservation')} · <time datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
                 {:else}

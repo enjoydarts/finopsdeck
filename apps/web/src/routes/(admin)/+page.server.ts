@@ -4,6 +4,7 @@ import { addDisplayConversions } from '$lib/server/fx';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
 import { listQuotaWindows } from '$lib/server/quota-windows';
+import { findProvider } from '$lib/providers';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -21,6 +22,8 @@ export const load: PageServerLoad = async ({ locals }) => {
   }
   return {
     ...data, forecasts: forecasts.rows.filter(row => row.forecast !== null),
+    balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
+      findProvider(connection.providerId)?.capabilities.includes('balance')),
     billed, quotaLeaders:Object.fromEntries(quotaLeaders),
     metrics: await addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency)
   };

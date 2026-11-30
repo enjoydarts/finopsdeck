@@ -1,6 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { formatDateTime, t } from '$lib/i18n';
+  import { formatDateTime, formatNumber, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
@@ -43,13 +43,18 @@
     {#if data.connections.length}
       <ul class="connection-records">
         {#each data.connections as connection (connection.id)}
-          <li>
+          <li class:synthetic-record={connection.providerId === 'fixture'}>
             <div class="connection-top">
               <div class="provider-identity">
                 <ProviderLogo providerId={connection.providerId} size="small" />
                 <div>
                   <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
                   <p class="table-secondary">{providerName(locale, connection.providerId)}</p>
+                  <p class="table-secondary">{t(locale,'connections.reference')} · <code>{connection.id.slice(0,8)}</code>
+                    {#if data.resourceCounts[connection.id]} · {t(locale,'connections.resourceCount',{
+                      count:formatNumber(locale,data.resourceCounts[connection.id])
+                    })}{/if}
+                  </p>
                 </div>
               </div>
               <div class="tag-group flex flex-wrap items-start gap-1.5">

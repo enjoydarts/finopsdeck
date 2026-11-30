@@ -7,10 +7,12 @@
   let synthetic = $derived(findProvider(providerId)?.synthetic);
 </script>
 
-<span class={[
-  'tag',
-  status === 'connected' ? 'tag-good' : status === 'partial' ? 'tag-warning' : 'tag-neutral'
-]}>{connectionStatus(locale, status)}</span>
 {#if synthetic}
   <span class="tag tag-synthetic">{t(locale, 'connections.synthetic')}</span>
+{/if}
+{#if !synthetic || status !== 'connected'}
+  <span class={[
+    'tag',
+    status === 'connected' ? 'tag-good' : status === 'partial' ? 'tag-warning' : 'tag-neutral'
+  ]}>{connectionStatus(locale, status)}</span>
 {/if}

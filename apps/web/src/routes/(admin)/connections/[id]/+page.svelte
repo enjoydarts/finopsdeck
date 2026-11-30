@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatNumber, t } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
   import { findProvider, providerText } from '$lib/providers';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
@@ -29,7 +29,6 @@
   const sourceKeys = { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' } as const;
   const sourceStatusKeys = { available: 'history.available', no_data: 'history.noData', unavailable: 'history.unavailable' } as const;
   const statuses = { pending: 'history.pending', completed: 'history.completed', failed: 'history.failed', canceled: 'history.canceled' } as const;
-  let dateFormat = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }));
 </script>
 
 <svelte:head>
@@ -140,7 +139,7 @@
     {#if data.backfill}
       <p role="status">{t(locale, statuses[data.backfill.status])}
         {#if data.backfill.status === 'pending'}
-          · <time datetime={data.backfill.nextDate}>{dateFormat.format(new Date(data.backfill.nextDate))}</time>
+          · <time datetime={data.backfill.nextDate}>{formatCalendarDate(locale,data.backfill.nextDate)}</time>
         {/if}
         {#if data.backfill.error} · {collectionError(locale, data.backfill.error)}{/if}
       </p>
@@ -175,6 +174,7 @@
 {/if}
 {#if data.view === 'usage'}
   <ProviderQuotaCards {locale} {timeZone} providerId={connection.providerId} windows={data.windows} />
+  {#if data.states.quotas === 'supported'}<a href="/usage#quotas">{t(locale,'providers.capabilityQuota')}</a>{/if}
 {/if}
 
 {#if data.inventory?.available && (data.view === 'resources' || data.view === 'overview')}
@@ -199,11 +199,11 @@
                   <a class="table-title" href={resourceHref(connection.id, row.id)}>{row.name}</a>
                   <span class="table-secondary">{row.id}</span>
                 </th>
-                <td class="numeric-value">
+                <td class="numeric-value single-reading" title={row.value === null ? undefined : formatNumber(locale,row.value) + ' ' + t(locale,'metric.bytes')}>
                   {#if row.value !== null}
-                    {formatNumber(locale, row.value)} <small>{t(locale, 'metric.bytes')}</small>
+                    {formatQuantity(locale,row.value,'bytes')}
                   {:else}
-                    {t(locale, 'common.emptyValue')}
+                    {t(locale, 'history.noData')}
                   {/if}
                 </td>
               </tr>

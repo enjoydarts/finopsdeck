@@ -1,13 +1,24 @@
 <script lang="ts">
   import { formatDateTime, formatNumber, t } from '$lib/i18n';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
-  import { measurementKey, metricName } from '$lib/ui/measurements';
+  import { measurementCoverage, measurementKey, measurementSource, metricName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
+  let reportQuery = $derived(new URLSearchParams({ from: data.from, to: data.to, page: String(data.page) }).toString());
+  let repeatedLabels = $derived.by(() => {
+    const seen = new Map<string, string>();
+    const repeated = new Set<string>();
+    const reportConnections = data.costs.map(({ point }) => ({ id: point.connectionId, label: point.connectionLabel }));
+    for (const { id, label } of [...data.connections, ...reportConnections]) {
+      if (seen.has(label) && seen.get(label) !== id) repeated.add(label);
+      seen.set(label, id);
+    }
+    return repeated;
+  });
   function historyPage(page: number) {
     return '/projects?' + new URLSearchParams({ from: data.from, to: data.to, page: String(page) }) + '#attributed-costs';
   }
@@ -37,10 +48,10 @@
 <div class="split-grid">
   <section class="panel form-panel" aria-labelledby="project-list">
     <h2 id="project-list">{t(locale, 'projects.title')}</h2>
-    <form method="POST" action="?/create" class="stack-form">
+    <form method="POST" action={'?/create&' + reportQuery} class="stack-form">
       <label class="field">
         <span>{t(locale, 'projects.name')}</span>
-        <input name="name" maxlength="80" required />
+        <input id="project-name" name="name" maxlength="80" required />
       </label>
       <div><button type="submit" class="button button-primary">{t(locale, 'projects.add')}</button></div>
     </form>
@@ -58,12 +69,12 @@
   <section class="panel form-panel" aria-labelledby="projects-allocation-rules">
     <h2 id="projects-allocation-rules">{t(locale, 'projects.allocations')}</h2>
     {#if data.connections.length && data.projects.length}
-      <form method="POST" action="?/assign" class="stack-form">
+      <form method="POST" action={'?/assign&' + reportQuery} class="stack-form">
         <label class="field">
           <span>{t(locale, 'common.connection')}</span>
-          <select name="connectionId" required>
+          <select id="allocation-connection" name="connectionId" required>
             {#each data.connections as connection (connection.id)}
-              <option value={connection.id}>{connection.label}</option>
+              <option value={connection.id}>{connection.label}{repeatedLabels.has(connection.label) ? ' · ' + connection.id : ''}</option>
             {/each}
           </select>
         </label>
@@ -91,11 +102,11 @@
           <li>
             <div>
               <span class="record-name">{rule.projectName}</span>
-              <p class="table-secondary">{rule.connectionLabel} ·
+              <p class="table-secondary">{rule.connectionLabel}{repeatedLabels.has(rule.connectionLabel) ? ' · ' + rule.connectionId : ''} ·
                 {formatNumber(locale, rule.weightBps / 10000, { style: 'percent', maximumFractionDigits: 2 })}
               </p>
             </div>
-            <form method="POST" action="?/removeAssignment">
+            <form method="POST" action={'?/removeAssignment&' + reportQuery}>
               <input type="hidden" name="connectionId" value={rule.connectionId} />
               <input type="hidden" name="projectId" value={rule.projectId} />
               <button type="submit" class="button button-compact button-secondary">
@@ -105,8 +116,6 @@
           </li>
         {/each}
       </ul>
-    {:else if data.connections.length && data.projects.length}
-      <p class="page-description">{t(locale, 'projects.noAssignments')}</p>
     {/if}
   </section>
 </div>
@@ -115,9 +124,25 @@
   <header class="panel-heading">
     <div>
       <h2 id="attributed-costs">{t(locale, 'projects.attributedCosts')}</h2>
-      <p>{t(locale, 'projects.historyCutoff')}</p>
+      <p>{t(locale, 'projects.historySummary')}</p>
+      <details class="allocation-help">
+        <summary>{t(locale, 'common.details')}</summary>
+        <p>{t(locale, 'projects.historyCutoff')}</p>
+      </details>
     </div>
   </header>
+  {#if !data.allocations.length}
+    <div class="allocation-notice">
+      <p>{t(locale, 'projects.noAssignments')}</p>
+      {#if !data.projects.length}
+        <a class="button button-secondary" href="#project-name">{t(locale, 'projects.add')}</a>
+      {:else if !data.connections.length}
+        <a class="button button-secondary" href="/providers">{t(locale, 'connections.add')}</a>
+      {:else}
+        <a class="button button-secondary" href="#allocation-connection">{t(locale, 'projects.manageAllocations')}</a>
+      {/if}
+    </div>
+  {/if}
   <form class="filter-bar" action="/projects#attributed-costs" method="GET" aria-label={t(locale, 'common.filters')}>
     <label class="field">
       <span>{t(locale, 'common.from')}</span>
@@ -138,6 +163,7 @@
         <thead>
           <tr>
             <th scope="col">{t(locale, 'common.connection')}</th>
+            <th scope="col">{t(locale, 'metric.resource')}</th>
             <th scope="col">{t(locale, 'common.period')}</th>
             <th scope="col">{t(locale, 'projects.attributedAt')}</th>
             <th scope="col">{t(locale, 'projects.originalCost')}</th>
@@ -151,8 +177,15 @@
               <th scope="row">
                 <a href={'/connections/' + encodeURIComponent(row.point.connectionId)}>{row.point.connectionLabel}</a>
                 <span class="table-secondary">{metricName(locale, row.point)}</span>
-                <span class="table-secondary">{row.point.resourceId}</span>
+                {#if repeatedLabels.has(row.point.connectionLabel)}<span class="table-secondary">{row.point.connectionId}</span>{/if}
               </th>
+              <td>
+                <span>{row.point.resourceName || row.point.resourceId || measurementCoverage(locale, row.point.coverage)}</span>
+                {#if row.point.resourceName && row.point.resourceName !== row.point.resourceId}
+                  <span class="table-secondary">{row.point.resourceId}</span>
+                {/if}
+                <span class="table-secondary">{measurementCoverage(locale, row.point.coverage)} · {measurementSource(locale, row.point.source)}</span>
+              </td>
               <td class="cell-period">
                 {#if row.point.periodStart}
                   <span>{t(locale, 'common.from')}</span>
@@ -163,11 +196,11 @@
                   <time datetime={row.point.periodEnd}>{formatDateTime(locale, timeZone, row.point.periodEnd)}</time>
                 {/if}
                 {#if !row.point.periodStart && !row.point.periodEnd}
-                  {t(locale, 'common.emptyValue')}
+                  {t(locale, 'metric.periodUnknown')}
                 {/if}
               </td>
               <td>
-                <time datetime={row.point.cutoff}>{formatDateTime(locale, 'UTC', row.point.cutoff)} UTC</time>
+                <time datetime={row.point.cutoff}>{formatDateTime(locale, timeZone, row.point.cutoff)}</time>
               </td>
               <td class="numeric-value">
                 {amount(row.unallocated.currency, row.point.value)}
@@ -183,7 +216,7 @@
                     {/each}
                   </ul>
                 {:else}
-                  {t(locale, 'common.emptyValue')}
+                  {t(locale, 'projects.noRuleAtCutoff')}
                 {/if}
               </td>
               <td class="numeric-value">{amount(row.unallocated.currency, row.unallocated.amount)}</td>
@@ -206,3 +239,10 @@
     </nav>
   {/if}
 </section>
+
+<style>
+  .allocation-help { margin-block-start: .45rem; font-size: .85rem; }
+  .allocation-help summary { cursor: pointer; }
+  .allocation-help p { white-space: normal; }
+  .allocation-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; padding: .8rem 1rem; background: var(--surface-muted); }
+</style>

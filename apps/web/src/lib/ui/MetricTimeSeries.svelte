@@ -1,17 +1,14 @@
 <script lang="ts">
-  import { t, type Locale } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, t, type Locale } from '$lib/i18n';
   import type { MetricChartOptions } from './metric-chart';
 
-  let { locale, timeZone, label, mode, grain, samples, formatValue }: MetricChartOptions & {
+  let { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue }: MetricChartOptions & {
     locale: Locale;
     timeZone: string;
   } = $props();
 
-  let day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }));
-  let instant = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }));
-
   function draw(canvas: HTMLCanvasElement) {
-    const options = { locale, timeZone, label, mode, grain, samples, formatValue };
+    const options = { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue };
     let disposed = false;
     let stop: (() => void) | undefined;
 
@@ -48,7 +45,7 @@
               <tr>
                 <th scope="row">
                   <time datetime={sample.calendarDate ? sample.at.slice(0, 10) : sample.at}>
-                    {(sample.calendarDate ? day : instant).format(new Date(sample.at))}
+                    {sample.calendarDate ? formatCalendarDate(locale, sample.at) : formatDateTime(locale, timeZone, sample.at)}
                   </time>
                 </th>
                 <td>{formatValue(sample.value)}</td>

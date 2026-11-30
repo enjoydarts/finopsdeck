@@ -82,7 +82,9 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       LIMIT ? OFFSET ?
     )
     SELECT connection_id AS connectionId, label AS connectionLabel, provider_id AS providerId,
-      resource_id AS resourceId, metric_id AS metricId, kind, value, unit, currency, source, quality,
+      resource_id AS resourceId, (SELECT r.name FROM collection_resources r
+        WHERE r.connection_id = page.connection_id AND r.resource_id = page.resource_id) AS resourceName,
+      metric_id AS metricId, kind, value, unit, currency, source, quality,
       observed_at AS observedAt, coverage, completeness, period_start AS periodStart, period_end AS periodEnd,
       provider_updated_at AS providerUpdatedAt, reset_at AS resetAt, cutoff,
       (SELECT json_group_array(json_object('projectId', project_id, 'projectName', project_name, 'weightBps', weight_bps))

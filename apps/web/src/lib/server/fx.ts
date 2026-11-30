@@ -7,7 +7,7 @@ const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 const ratePattern = /^\d{1,12}(?:\.\d{1,18})?$/;
 const ecbSource = 'European Central Bank (ECB)';
 
-export type DisplayConversion = Conversion & { target: string };
+export type DisplayConversion = Conversion & { target: string; asOfDate: string };
 
 interface DatedMoneyPoint {
   currency: string | null;
@@ -30,10 +30,12 @@ export function parseFxRate(input: Record<keyof FxRate, unknown>): FxRate | null
   return { base, quote, date, rate: normalized, source: source.trim() };
 }
 
-export function rateDateFor(point: Pick<DatedMoneyPoint, 'observedAt' | 'periodEnd'>): string {
+export function rateDateFor(point: Pick<DatedMoneyPoint, 'observedAt' | 'periodEnd'>): string | null {
   const observed = Date.parse(point.observedAt);
   const end = point.periodEnd ? Date.parse(point.periodEnd) : Infinity;
-  return new Date(Math.min(observed, Number.isFinite(end) ? end - 1 : Infinity)).toISOString().slice(0, 10);
+  return Number.isFinite(observed)
+    ? new Date(Math.min(observed, Number.isFinite(end) ? end - 1 : Infinity)).toISOString().slice(0, 10)
+    : null;
 }
 
 export async function addDisplayConversions<T extends DatedMoneyPoint>(
@@ -43,7 +45,7 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
   for (const point of points) {
     if (!point.currency || point.currency === target) continue;
     const date = rateDateFor(point);
-    targets.set(point.currency + ':' + date, { base: point.currency, date });
+    if (date) targets.set(point.currency + ':' + date, { base: point.currency, date });
   }
   if (!targets.size) return points;
 
@@ -92,12 +94,13 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
   return points.map((point) => {
     if (!point.currency || point.currency === target) return point;
     const date = rateDateFor(point);
+    if (!date) return point;
     return {
       ...point,
       displayConversion: {
         ...convertMoney({ amount: point.value, currency: point.currency }, target, date,
           lookup.get(point.currency + ':' + date)),
-        target
+        target, asOfDate:date
       }
     };
   });

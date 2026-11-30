@@ -1503,6 +1503,16 @@
           "resourceId": {
             "type": "string"
           },
+          "resourceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MetricKind"
           },
@@ -1801,6 +1811,7 @@
               "providerId",
               "metricId",
               "resourceId",
+              "resourceName",
               "kind",
               "value",
               "unit",
@@ -1832,6 +1843,16 @@
               },
               "resourceId": {
                 "type": "string"
+              },
+              "resourceName": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "kind": {
                 "const": "cost"

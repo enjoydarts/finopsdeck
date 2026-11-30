@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
   import { measurementKey, measurementSource, metricName, metricValue, type Measurement } from './measurements';
 
   let { locale, timeZone, rows, kind = 'cost' }: {
@@ -8,7 +8,6 @@
     rows: Measurement[];
     kind?: 'cost' | 'balance';
   } = $props();
-  let reportDayFormat = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }));
 
   let groups = $derived.by(() => {
     const recent = rows.filter((row) => row.kind === kind && row.currency
@@ -28,9 +27,7 @@
         key,
         currency: first.currency,
         source: first.source,
-        records,
-        max: Math.max(...records.map((row) => Math.abs(Number(row.value)))) || 1,
-        hasNegative: records.some((row) => Number(row.value) < 0)
+        records
       }];
     });
   });
@@ -43,6 +40,7 @@
       <h2 id="cost-chart-title">{t(locale, kind === 'cost' ? 'dashboard.chart' : 'dashboard.balanceChart')}</h2>
       <p>{t(locale, kind === 'cost' ? 'dashboard.chartDescription' : 'dashboard.balanceChartDescription')}</p>
     </div>
+    <small>{timeZone}</small>
   </header>
   {#if groups.length}
     <div class="chart">
@@ -58,38 +56,28 @@
           <table class="chart-rows" aria-label={group.currency + ' · ' + measurementSource(locale, group.source)}>
             <colgroup>
               <col class="chart-label-column" />
-              <col class="chart-bar-column" />
               <col class="chart-value-column" />
             </colgroup>
             <thead>
               <tr>
                 <th scope="col">{t(locale, 'metric.metric')}</th>
-                <th scope="col" aria-hidden="true"></th>
                 <th scope="col">{t(locale, 'metric.value')}</th>
               </tr>
             </thead>
             <tbody>
               {#each group.records as row (measurementKey(row, true))}
-                {@const negative = Number(row.value) < 0}
-                {@const width = 100 * Math.abs(Number(row.value)) / group.max}
                 <tr class="chart-row">
                   <th scope="row" class="chart-label">
-                    <span>{row.connectionLabel}</span>
+                    <span>{row.connectionLabel} · {row.resourceName || row.resourceId}</span>
                     <small>{metricName(locale, row)} ·
                       {#if row.reportedDate}
-                        <time datetime={row.reportedDate}>{reportDayFormat.format(new Date(row.reportedDate))}</time>
+                        <time datetime={row.reportedDate}>{formatCalendarDate(locale, row.reportedDate)}</time>
                       {:else}
                         {@const time = row.periodStart ?? row.observedAt}
                         <time datetime={time}>{formatDateTime(locale, timeZone, time)}</time>
                       {/if}
                     </small>
                   </th>
-                  <td aria-hidden="true">
-                    <div class={['chart-track', group.hasNegative && 'chart-track-signed']}>
-                      <div class={['chart-bar', negative && 'chart-bar-negative',
-                        group.source === 'fixture' && 'chart-bar-synthetic']} style:--bar-width={width + '%'}></div>
-                    </div>
-                  </td>
                   <td class="numeric-value">{metricValue(locale, row)}</td>
                 </tr>
               {/each}

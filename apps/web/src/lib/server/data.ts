@@ -14,6 +14,7 @@ export interface Metric {
   providerId: string;
   metricId: string;
   resourceId: string;
+  resourceName?: string | null;
   kind: string;
   value: string;
   unit: string;
@@ -54,7 +55,7 @@ export interface Alert {
 const connectionColumns = `id, provider_id AS providerId, label, status, last_collected_at AS lastCollectedAt,
   last_error AS lastError, created_at AS createdAt`;
 const metricColumns = `m.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId,
-  m.metric_id AS metricId, m.resource_id AS resourceId, m.kind, m.value, m.unit, NULLIF(m.currency, '') AS currency,
+  m.metric_id AS metricId, m.resource_id AS resourceId, r.name AS resourceName, m.kind, m.value, m.unit, NULLIF(m.currency, '') AS currency,
   m.source, m.quality, m.observed_at AS observedAt, m.coverage, m.completeness,
   m.period_start AS periodStart, m.period_end AS periodEnd, m.reported_date AS reportedDate,
   m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
@@ -66,6 +67,12 @@ export async function connections(db: D1Database): Promise<Connection[]> {
 export async function providerConnections(db: D1Database, providerId?: string): Promise<Connection[]> {
   return (await db.prepare(`SELECT ${connectionColumns} FROM connections ${providerId ? 'WHERE provider_id = ?' : ''}
     ORDER BY label COLLATE NOCASE,id`).bind(...(providerId ? [providerId] : [])).all<Connection>()).results;
+}
+
+export async function connectionResourceCounts(db: D1Database): Promise<Record<string,number>> {
+  const rows = await db.prepare(`SELECT connection_id AS id,COUNT(*) AS count FROM collection_resources GROUP BY connection_id`)
+    .all<{id:string;count:number}>();
+  return Object.fromEntries(rows.results.map(({id,count}) => [id,count]));
 }
 
 export function connection(db: D1Database, id: string): Promise<Connection | null> {
@@ -110,9 +117,10 @@ interface MetricQuery {
   reportedDays?: { from?: string; to?: string };
   limit: number;
   offset?: number;
+  sort?: 'oldest' | 'newest';
 }
 
-export async function queryMetrics(db: D1Database, options: MetricQuery): Promise<Metric[]> {
+function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : 'metric_current';
   const conditions: string[] = [];
   const args: Array<string | number> = [];
@@ -161,14 +169,28 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
       SELECT recent.observed_at FROM observations recent
       WHERE recent.connection_id = m.connection_id AND recent.resource_id = m.resource_id
         AND recent.metric_id = m.metric_id AND recent.currency = m.currency
+        AND recent.unit = m.unit AND recent.quality = m.quality AND recent.coverage = m.coverage AND recent.source = m.source
         AND recent.period_start IS m.period_start AND recent.period_end IS m.period_end AND recent.reported_date IS m.reported_date
       ORDER BY COALESCE(recent.provider_updated_at,recent.observed_at) DESC, recent.observed_at DESC LIMIT 1
     ))`);
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  return {table,where,args,dateColumn};
+}
+
+export async function countMetrics(db: D1Database, options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
+  const {table,where,args} = metricQueryScope(options);
+  return await db.prepare(`SELECT COUNT(*) AS total FROM ${table} m ${where}`).bind(...args).first<number>('total') ?? 0;
+}
+
+export async function queryMetrics(db: D1Database, options: MetricQuery): Promise<Metric[]> {
+  const {table,where,args,dateColumn} = metricQueryScope(options);
+  const direction = options.sort === 'oldest' ? 'ASC' : 'DESC';
+  const orderBy = options.sort ? 'm.observed_at' : dateColumn;
   const result = await db.prepare(`SELECT ${metricColumns} FROM ${table} m
-    JOIN connections c ON c.id = m.connection_id ${where}
-    ORDER BY ${dateColumn} DESC, m.connection_id, m.resource_id, m.metric_id, m.currency LIMIT ? OFFSET ?`)
+    JOIN connections c ON c.id = m.connection_id
+    LEFT JOIN collection_resources r ON r.connection_id = m.connection_id AND r.resource_id = m.resource_id ${where}
+    ORDER BY ${orderBy} ${direction}, m.connection_id, m.resource_id, m.metric_id, m.currency LIMIT ? OFFSET ?`)
     .bind(...args, options.limit, options.offset ?? 0).all<Metric>();
   return result.results;
 }
@@ -202,8 +224,10 @@ export async function resolveAlert(db: D1Database, id: string, resolvedAt: strin
 }
 
 export async function dashboard(db: D1Database) {
-  const [current, history, connected, warnings] = await Promise.all([
-    metrics(db), metrics(db, undefined, true, 160), connections(db), alerts(db)
+  const [current, history, connected, warnings, resourceCounts] = await Promise.all([
+    queryMetrics(db,{kinds:['cost','balance','counter','period_total','gauge'],limit:500}),
+    queryMetrics(db,{kinds:['cost','balance'],history:true,limit:160}),
+    connections(db), alerts(db), connectionResourceCounts(db)
   ]);
-  return { metrics: current, history, connections: connected, alerts: warnings };
+  return { metrics: current, history, connections: connected, alerts: warnings, resourceCounts };
 }

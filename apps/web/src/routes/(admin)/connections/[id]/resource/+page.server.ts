@@ -13,11 +13,12 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const resourceId = url.searchParams.get('resource');
   if (!resourceId) error(404, t(locals.locale, 'providerDashboard.resourceMissing'));
   const scope = { connectionId: found.id, resourceId, resourceScoped: true };
+  const kinds = ['balance','cost','counter','delta','gauge','period_total'];
   const [inventory, current, history, costs, quotas, records] = await Promise.all([
     db.prepare('SELECT name FROM collection_resources WHERE connection_id = ? AND resource_id = ?')
       .bind(found.id, resourceId).first<{ name: string }>(),
-    queryMetrics(db, { ...scope, limit: 500 }),
-    queryMetrics(db, { ...scope, history: true, limit: 168 }),
+    queryMetrics(db, { ...scope, kinds, limit: 500 }),
+    queryMetrics(db, { ...scope, kinds, history: true, limit: 168 }),
     queryMetrics(db, { ...scope, history: true, reportingWindow: true, kinds: ['cost'], limit: 168 }),
     listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id, scopeId: resourceId }),
     loadConnectionCostRecords(db, found.id, { resourceId })

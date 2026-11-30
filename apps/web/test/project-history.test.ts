@@ -11,6 +11,7 @@ function database() {
   const db = new DatabaseSync(':memory:');
   db.exec(migration('0001_initial'));
   db.exec(migration('0003_projects'));
+  db.exec(migration('0013_collection_inventory'));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
     ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
     ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),
@@ -49,12 +50,14 @@ test('project lookup filters before pagination and uses the weight in force at t
   put('a', '-7.50', '2026-02-06', '2026-02-07');
   put('b', '15', '2026-02-19', '2026-02-20');
 
+  db.exec("INSERT INTO collection_resources VALUES ('a','account','Build account','2026-02-25'), ('b','account','Other account','2026-02-25')");
   const window = { from: '2026-02-01T00:00:00.000Z', to: '2026-03-01T00:00:00.000Z' };
   const rows = await queryProjectCosts(adapter(db), 'p', window, { offset: 0, limit: 1 });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].projectName, 'Build');
   assert.equal(rows[0].weightBps, 2500);
   assert.equal(rows[0].point.value, '-7.50');
+  assert.equal(rows[0].point.resourceName, 'Build account');
   assert.equal(rows[0].amount, '-1.875');
   assert.equal(rows[0].currency, 'USD');
 });

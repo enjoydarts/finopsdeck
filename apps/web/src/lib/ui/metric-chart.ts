@@ -13,6 +13,7 @@ export interface MetricChartOptions {
   grain: 'hourly' | 'daily' | 'monthly' | 'instant' | 'unknown';
   samples: readonly { at: string; calendarDate: boolean; value: string }[];
   formatValue: (value: string) => string;
+  formatAxisValue?: (value: number) => string;
 }
 
 type Reading = { x: number; y: number | null; value?: string; calendarDate?: boolean };
@@ -29,7 +30,7 @@ function monthIndex(at: number) {
 
 export function renderMetricChart(canvas: HTMLCanvasElement, options: MetricChartOptions) {
   if (!canvas.getContext('2d')) return;
-  const { locale, timeZone, samples, mode, grain, label, formatValue } = options;
+  const { locale, timeZone, samples, mode, grain, label, formatValue, formatAxisValue } = options;
   const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' });
   const datetime = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone });
   const tickOptions: Intl.DateTimeFormatOptions = grain === 'monthly' ? { month: 'short', year: 'numeric' }
@@ -95,7 +96,8 @@ export function renderMetricChart(canvas: HTMLCanvasElement, options: MetricChar
               callback: (value) => ticks.get(Number(value)) },
           },
           y: { type: 'linear', beginAtZero: true, grid: { color: style.borderTopColor }, border: { display: false },
-            ticks: { color: text, maxTicksLimit: 4 } },
+            ticks: { color: text, maxTicksLimit: 4,
+              ...(formatAxisValue && { callback: (value: number | string) => formatAxisValue(Number(value)) }) } },
         },
         plugins: { tooltip: { displayColors: false, callbacks: {
           title(items) {

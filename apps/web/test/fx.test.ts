@@ -35,6 +35,7 @@ test('accepts a positive, exact dated rate and rejects invalid pairs, dates, and
 test('uses the last day of an ended period and the snapshot date for a period still in progress', () => {
   assert.equal(rateDateFor({ observedAt: '2026-11-29T00:00:01.000Z', periodEnd: '2026-11-29T00:00:00.000Z' }), '2026-11-28');
   assert.equal(rateDateFor({ observedAt: '2026-11-27T00:00:01.000Z', periodEnd: '2026-12-01T00:00:00.000Z' }), '2026-11-27');
+  assert.equal(rateDateFor({ observedAt: 'unknown', periodEnd: null }), null);
 });
 
 test('fetches a direct rate on or before the observation, with provenance, and preserves source money', async () => {

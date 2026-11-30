@@ -141,6 +141,7 @@
     </dialog>
     <main id="main-content" class="app-main" tabindex="-1">
       <div class="app-content">
+        <p class="display-time-zone">{t(data.locale,'common.timeZone')} · {data.settings.timeZone}</p>
         {@render children()}
       </div>
     </main>

@@ -1,3 +1,4 @@
+import { preferenceCodes, preferredTimeZone } from '$lib/ui/preference-options';
 import { readForm } from '$lib/server/forms';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -6,8 +7,7 @@ import { validatePreferences } from '../../../../../../packages/core/src/prefere
 import { createToken, digestToken } from '../../../../../../packages/core/src/security.ts';
 
 export const load: PageServerLoad = async ({ locals }) => ({
-  timeZones: ['UTC', ...Intl.supportedValuesOf('timeZone').filter((zone) => zone !== 'UTC')],
-  currencies: Intl.supportedValuesOf('currency'),
+  ...preferenceCodes(locals.settings.timeZone, locals.settings.displayCurrency),
   tokens: (await locals.env.DB.prepare(`
     SELECT id, label, expires_at AS expiresAt FROM access_tokens WHERE expires_at > ? ORDER BY created_at DESC LIMIT 25
   `).bind(Date.now()).all<{ id: string; label: string; expiresAt: number }>()).results
@@ -18,6 +18,7 @@ export const actions: Actions = {
     const form = await readForm(request, locals.locale);
     const settings = validatePreferences(form.get('locale'), form.get('timeZone'), form.get('displayCurrency'));
     if (!settings || !settings.locale) return fail(400, { error: 'error.invalidForm' as const });
+    settings.timeZone = preferredTimeZone(settings.timeZone);
     await locals.env.DB.prepare('UPDATE admin SET locale = ?, time_zone = ?, display_currency = ? WHERE id = 1')
       .bind(settings.locale, settings.timeZone, settings.displayCurrency).run();
     persistLocale(cookies, settings.locale, url.protocol === 'https:');

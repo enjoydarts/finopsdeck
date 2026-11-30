@@ -8,11 +8,14 @@ export const messageParamNames = {
   "connectionGuide.run": ["value"],
   "connections.authorizeProvider": ["provider"],
   "connections.reauthorizeProvider": ["provider"],
+  "connections.resourceCount": ["count"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
+  "dashboard.seriesCount": ["count"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
   "providerDashboard.latestSamples": ["count"],
+  "usage.pageRange": ["first","last","page","pages","total"],
 } as const;
 
 export type MessageParams = { [Key in keyof typeof messageParamNames]: (typeof messageParamNames)[Key][number] };

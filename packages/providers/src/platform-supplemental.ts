@@ -11,6 +11,7 @@ import {
 import { hetznerHistory } from './hetzner-history.ts'
 import { sentryExtraReports } from './report-adapters.ts'
 import { cloudinaryHistory } from './usage-expansion-adapters.ts'
+import { isUpstashCommandUpperBound } from '../upstash/limits.ts'
 import { supabaseUsageReads } from '../supabase/adapter.ts'
 
 type Details = NonNullable<RawMetric[2]>
@@ -76,8 +77,15 @@ function upstashPastDay(row: Record<string,unknown>, ctx: ReadContext): RawMetri
 
 function upstashLimits(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (typeof row.database_id !== 'string' || 'redis/' + row.database_id !== ctx.resourceId) throw new ProviderError('invalid_response')
+  // The API does not document a universal numeric sentinel. Require the same response
+  // to identify a plan with unlimited monthly commands (https://upstash.com/pricing/redis).
+  const requestLimit = row.db_request_limit == null ? null : decimal(row.db_request_limit, true)
+  const payg = row.database_type === 'Pay as You Go' || row.type === 'payg'
+  const upperBound = isUpstashCommandUpperBound('upstash.request_limit', requestLimit)
+  const quotaLimitKind = upperBound ? (payg ? 'unlimited' : 'unknown') : 'finite'
   return [
-    ...optionalFields(row,upstashLimitFields.filter(([field]) => field !== 'budget')),
+    ...optionalFields(row,upstashLimitFields.filter(([field]) => field !== 'budget' && field !== 'db_request_limit')),
+    ...(requestLimit === null ? [] : [['request_limit', requestLimit, {quotaLimitKind}]] as const),
     ...optionalFields(row,upstashLimitFields.filter(([field]) => field === 'budget'),{currency:'USD'})
   ]
 }

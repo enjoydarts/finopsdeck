@@ -90,7 +90,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     billing: states.billing === 'supported' || states.balance === 'supported', resources: states.resources === 'supported' };
   const view = (requestedView === 'usage' || requestedView === 'billing' || requestedView === 'resources')
     && views[requestedView] ? requestedView : 'overview';
-  const kinds = view === 'billing' ? ['cost', 'balance'] : view === 'usage' ? ['counter','delta','gauge','limit','period_total'] : undefined;
+  const usageKinds = ['counter','delta','gauge','period_total'];
+  const billingKinds = ['cost','balance'];
+  const kinds = view === 'billing' ? billingKinds : view === 'usage' ? usageKinds : [...usageKinds,...billingKinds];
   const [current, history, resources, costs] = await Promise.all([
     view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, limit: 500,
       ...(view === 'overview' && inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {}) }),
