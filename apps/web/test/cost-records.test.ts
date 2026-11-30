@@ -76,6 +76,16 @@ test('monthly aggregation keeps currencies separate and rejects unclassified Red
   assert.deepEqual(await mapCostRecords('upstash','up1',[{...usage,value:'2.54',currency:undefined}]),[]);
 });
 
+test('organization analytics amounts are reported costs in their original currency', async () => {
+  for (const [providerId,currency] of [['openai','EUR'],['anthropic','USD']]) {
+    const [record] = await mapCostRecords(providerId,'connection',[{
+      ...cloud,metricId:providerId + '.daily_cost',currency,value:'0',costEvidence:undefined
+    }]);
+    assert.deepEqual([record?.grain,record?.billingCurrency,record?.reportedCost,record?.billedCost,record?.effectiveCost],
+      ['daily',currency,'0',null,null]);
+  }
+});
+
 test('legacy migration retains Cloudflare reported amount with an unknown billing axis', () => {
   const db = new DatabaseSync(':memory:');
   const migrate = (file: string) => db.exec(readFileSync(new URL(`../../../packages/db/migrations/${file}.sql`,import.meta.url),'utf8'));
@@ -203,12 +213,17 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
 
   reportedCost.run('oci2','prior-month','999','2026-10-31T00:00:00.000Z',first,observedAt);
   reportedCost.run('oci2','open-day','100',observedAt,'2026-11-25T00:00:00.000Z',observedAt);
+  reportedCost.run('c','same-provider-invoice','90',start,end,observedAt);
   connection.run('synthetic','fixture','Sample',start);
   reportedCost.run('synthetic','fixture','500',start,end,observedAt);
   const overview = await loadMonthlyCosts(db,{now});
   assert.deepEqual(overview.totals,[{currency:'USD',amount:'5.55'}]);
   assert.equal(overview.byProvider.upstash,undefined);
-  assert.deepEqual(overview.reported.byProvider,{upstash:total.reportedTotals,oci:oci.reportedTotals});
+  assert.deepEqual(overview.reported.byProvider.upstash?.totals,total.reportedTotals);
+  assert.deepEqual(overview.reported.byProvider.oci?.totals,oci.reportedTotals);
+  assert.deepEqual(overview.reported.byProvider.example?.totals,[{currency:'USD',amount:'90'}]);
+  assert.equal(overview.reported.byProvider.fixture,undefined);
+  assert.deepEqual(overview.collected.totals,[{currency:'USD',amount:'10.790000000000000019'}]);
   assert.equal(overview.reported.partial,true);
   assert.equal(overview.reported.truncated,false);
 });
@@ -239,10 +254,19 @@ test('current billing cycle uses one account snapshot and is kept separate from 
   cycle('primary','d1_billed_usage_cost','0',active,observedAt);
   cycle('duplicate','current_period_billed_usage_cost','81',active,start);
   insert.run('primary','r2-daily','1.25',active,null,start,end,'cloudflare.daily_r2_billed_usage_cost','daily',observedAt);
+  const report = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,reported_cost,charge_period_start,charge_period_end,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('primary',?,'cloudflare/1','provider_api','provider-api',?,'USD',?,?,?,'cloudflare.daily_r2_billed_usage_cost',
+    'daily','account','complete',?)`);
+  report.run('same-day','same-account','99',start,end,observedAt);
+  report.run('separate-day','same-account','2.75',end,'2026-11-22T00:00:00.000Z',observedAt);
+  report.run('separate-account','another-account','0.30',start,end,observedAt);
 
   const now = new Date(observedAt);
   const provider = await loadProviderSpend(db,'cloudflare',['primary','duplicate'],{now});
   const overview = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(overview.collected.totals,[{currency:'USD',amount:'4.3'}]);
+  assert.equal(overview.collected.partial,true);
   for (const spend of [provider,overview]) {
     assert.deepEqual(spend.totals,[{currency:'USD',amount:'1.25'}]);
     assert.equal(spend.billingCycles.length,1);

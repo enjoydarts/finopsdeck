@@ -24,5 +24,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 1 | Cloudflare | [Audit](cloudflare.md) |
 | 1 | Upstash Redis | [Audit](upstash.md) |
 | 1 | Vast.ai | [Audit](vast_ai.md) |
+| 2 | Anthropic | [Audit](anthropic.md) |
+| 2 | OpenAI | [Audit](openai.md) |
+| 2 | Neon | [Audit](neon.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

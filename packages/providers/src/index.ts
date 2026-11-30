@@ -10,7 +10,7 @@ import { adapters, observations } from './collectors.ts'
 import { organizationBilling } from './organization-billing.ts'
 import { expansionAdapters } from '../expansion/adapters.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
-import {collectNeonAccountPage,neonAccountCredentials,neonHistoryDays,neonResourceManifest} from './neon-account.ts'
+import {collectNeonAccountPage,neonAccountCredentials,neonHistoryFloor,neonResourceManifest} from './neon-account.ts'
 export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
 import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManifest} from './qdrant-account.ts'
 export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
@@ -138,8 +138,14 @@ export function providerHistoryCadence(id: string): 'day' | 'month' | undefined 
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'neon') return neonHistoryFloor(now)
+  if (id === 'anthropic') {
+    const day = 86_400_000
+    const earliest = Math.max(Date.UTC(2026,0,1),Math.ceil((now - 365 * day) / day) * day)
+    return new Date(earliest).toISOString().slice(0,10)
+  }
   const documentedRetention: Record<string,number> = {
-    cloudflare:90, openrouter:30, neon:neonHistoryDays, upstash:upstashHistoryDays, cloudinary:90, mailersend:183
+    cloudflare:90, openrouter:30, upstash:upstashHistoryDays, cloudinary:90, mailersend:183
   }
   const days = documentedRetention[id]
   return days ? new Date(now - days * 86_400_000).toISOString().slice(0,10) : undefined

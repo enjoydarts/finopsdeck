@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "Rama secundaria almacenamiento (bytes-mes)",
   "instant_restore_bytes_month": "Restauración instantánea almacenamiento (bytes-mes)",
   "snapshot_storage_bytes_month": "Instantánea almacenamiento (bytes-mes)",
-  "extra_branches_month": "Ramas adicionales (ramas-mes)",
+  "extra_branches_month": "Uso de ramas secundarias (ramas-hora)",
   "functions_active_capacity_microseconds": "Functions activo capacidad (microsegundos)",
   "functions_waiting_capacity_microseconds": "Functions en espera capacidad (microsegundos)",
   "functions_invocations": "Functions invocaciones",

@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "子ブランチ ストレージ (バイト月)",
   "instant_restore_bytes_month": "即時復元 ストレージ (バイト月)",
   "snapshot_storage_bytes_month": "スナップショット ストレージ (バイト月)",
-  "extra_branches_month": "追加ブランチ (ブランチ月)",
+  "extra_branches_month": "子ブランチの使用量（ブランチ時間）",
   "functions_active_capacity_microseconds": "Functions アクティブ 容量 (マイクロ秒)",
   "functions_waiting_capacity_microseconds": "Functions 待機 容量 (マイクロ秒)",
   "functions_invocations": "Functions 呼び出し数",

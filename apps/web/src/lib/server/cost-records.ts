@@ -113,12 +113,27 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
 
 export function summarizeCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
   const {billable:selected} = selectMonthlyCostRows(rows.filter(row => row.billedCost !== null),connections);
+  return summarizeBilledRows(selected);
+}
+
+function summarizeBilledRows(selected: readonly MonthlyRow[]) {
   const byConnection = Object.fromEntries([...Map.groupBy(selected,row => row.connectionId)]
     .map(([id, costs]) => [id,sumCurrency(costs)]));
   const byProvider = Object.fromEntries([...Map.groupBy(selected,row => row.providerId)]
     .map(([id,costs]) => [id,sumCurrency(costs)]));
   const latest = selected.reduce<string | null>((value, row) => value === null || row.observedAt > value ? row.observedAt : value,null);
   return {totals:sumCurrency(selected),byConnection,byProvider,coveredConnections:Object.keys(byConnection).length,latest};
+}
+
+function mayDescribeSameCost(billed: MonthlyRow, reported: MonthlyRow) {
+  if (billed.billingAccountKey && reported.billingAccountKey && billed.billingAccountKey !== reported.billingAccountKey) return false;
+  if (billed.scope === 'resource' && reported.scope === 'resource' && billed.connectionId === reported.connectionId &&
+      billed.resourceId && reported.resourceId && billed.resourceId !== reported.resourceId) return false;
+  const billedStart = billed.chargePeriodStart ?? billed.billingPeriodStart;
+  const reportedStart = reported.chargePeriodStart ?? reported.billingPeriodStart;
+  const billedEnd = billed.chargePeriodEnd ?? billed.observedAt;
+  const reportedEnd = reported.chargePeriodEnd ?? reported.observedAt;
+  return (!billedStart || reportedEnd > billedStart) && (!reportedStart || billedEnd > reportedStart);
 }
 
 function latestFirst(a: MonthlyRow, b: MonthlyRow) {
@@ -186,26 +201,52 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
       ...(byResource ? [scope!.resourceId!] : [])).all<MonthlyRow>();
 }
 
-export async function loadMonthlyCosts(db: D1Database, {now = new Date(), includeReported = true} = {}) {
+export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) {
   const asOf = now.toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
   const [points, reportedPoints, connections, billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf),
-    includeReported ? monthlyCostQuery(db,periodStart,asOf,'reportedCost') : {results:[]},
+    monthlyCostQuery(db,periodStart,asOf,'reportedCost'),
     db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>(),
     loadBillingCycleCosts(db,asOf)
   ]);
   const truncated = points.results.length > 5000;
+  const billedSelection = selectMonthlyCostRows(truncated ? [] : points.results,connections.results);
+  const billed = summarizeBilledRows(billedSelection.billable);
   const reportedTruncated = reportedPoints.results.length > 5000;
   const reported = selectMonthlyCostRows(reportedTruncated ? [] : reportedPoints.results,connections.results);
+  const reportedByProvider = Object.fromEntries([...Map.groupBy(reported.billable,row => row.providerId)]
+    .map(([id,rows]) => [id,{
+      totals:sumCurrency(rows,'reportedCost'),
+      partial:rows.some(row => row.completeness === 'partial' || row.grain === 'daily')
+    }]));
+  const totals = new Map(billed.totals.map(({currency,amount}) => [currency,amount]));
+  const covered = new Set(Object.keys(billed.byConnection));
+  const providerCurrency = (row: MonthlyRow) => JSON.stringify([row.providerId,row.billingCurrency]);
+  const billedWindows = Map.groupBy(billedSelection.billable,providerCurrency);
+  let latest = billed.latest;
+  let overlap = false;
+  for (const row of reported.billable) {
+    // A reported amount may describe charges already in the provider's billed total.
+    if (billedWindows.get(providerCurrency(row))?.some(billedRow => mayDescribeSameCost(billedRow,row))) {
+      overlap = true;
+      continue;
+    }
+    totals.set(row.billingCurrency,addDecimal(totals.get(row.billingCurrency) ?? '0',row.reportedCost!));
+    covered.add(row.connectionId);
+    if (latest === null || row.observedAt > latest) latest = row.observedAt;
+  }
+  const partial = reported.ambiguous || Object.values(reportedByProvider).some(spend => spend.partial);
+  const billedPartial = billedSelection.ambiguous || billedSelection.billable.some(row => row.completeness === 'partial' || row.grain === 'daily');
   return {
-    ...summarizeCostRows(truncated ? [] : points.results,connections.results),
+    ...billed,
     reported:{
-      byProvider:Object.fromEntries([...Map.groupBy(reported.billable,row => row.providerId)]
-        .map(([id,rows]) => [id,sumCurrency(rows,'reportedCost')])),
-      partial:reported.ambiguous || reported.billable.some(row => row.completeness === 'partial' || row.grain === 'daily'),
+      byProvider:reportedByProvider,
+      partial,
       truncated:reportedTruncated
     },
+    collected:{totals:[...totals].sort(([a],[b]) => a.localeCompare(b)).map(([currency,amount]) => ({currency,amount})),
+      coveredConnections:covered.size,latest,partial:billedPartial || partial || overlap || truncated || reportedTruncated},
     truncated,periodStart,periodEnd,billingCycles,connections:connections.results.length
   };
 }

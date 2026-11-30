@@ -37,6 +37,11 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
     {feature:'quotas',source:'redis_detail',checkedAt:'2026-11-30',scope:'Redis database limits from the Management API',plan:null},
     {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null},
     {feature:'historicalUsage',source:'redis_stats',checkedAt:'2026-11-30',scope:'One closed UTC day of Redis requests by database',plan:null}
+  ],
+  openai:[
+    {feature:'billing',source:'organization_costs',checkedAt:'2026-11-30',scope:'One closed UTC day of reported organization costs',plan:null},
+    {feature:'usage',source:'organization_usage',checkedAt:'2026-11-30',scope:'Completions and embeddings on one closed UTC day',plan:null},
+    {feature:'quotas',source:'spend_alerts',checkedAt:'2026-11-30',scope:'Three configured monthly notification thresholds',plan:null}
   ]
 }
 type Metric = Manifest['metrics'][number]
@@ -59,6 +64,16 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   if (expansion) return {...fallback,scope:'account',grain:'instant',...expansion.metadata?.[key]}
   if (provider.id === 'oci') {
     return {...fallback,grain:'daily',scope:key === 'daily_cost' ? 'account' : 'resource',aggregation:'sum',history:true}
+  }
+  if (provider.id === 'openai') {
+    const docs = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/'
+    if (metric.kind === 'limit') {
+      const alert = key === 'monthly_spend_alert'
+      return {...fallback,grain:'instant',scope:alert ? 'resource' : 'account',
+        sourceDocsUrl:docs + (alert ? 'spend_alerts/methods/list' : 'spend_limit/methods/retrieve')}
+    }
+    return {...fallback,grain:'daily',scope:'account',aggregation:metric.kind === 'gauge' ? 'last' : 'sum',history:true,
+      sourceDocsUrl:metric.kind === 'cost' ? provider.docsUrl : docs + 'usage'}
   }
   if (provider.id === 'aiven') {
     return {...fallback,grain:'monthly',scope:key === 'invoice_total' || key === 'marketplace_cost' ? 'account' : 'resource',
@@ -185,7 +200,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (id === 'vast_ai') verificationByCapability.billing = 'planned'
+  if (id === 'vast_ai' || id === 'neon') verificationByCapability.billing = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',

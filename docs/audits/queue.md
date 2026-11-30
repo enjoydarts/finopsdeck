@@ -9,7 +9,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Aiven | Experimental | Pending | [Vendor documentation](https://api.aiven.io/doc/) |
 | Akamai Linode | Experimental | Pending | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
 | Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
-| Anthropic | Experimental | Pending | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
+| Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
 | Apify | Experimental | Pending | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
 | Atlas Cloud | Experimental | Pending | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
 | AWS | Experimental | Pending | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
@@ -63,10 +63,10 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |
 | NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
 | NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
-| Neon | Experimental | Pending | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
+| Neon | Experimental | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
 | Northflank | Experimental | Pending | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
 | Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
-| OpenAI | Experimental | Pending | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
+| OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
 | OpenRouter | Experimental | Pending | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
 | Oracle Cloud Infrastructure | Experimental | Pending | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
 | PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |

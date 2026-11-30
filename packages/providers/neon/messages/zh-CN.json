@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "子分支 存储 (字节月)",
   "instant_restore_bytes_month": "即时恢复 存储 (字节月)",
   "snapshot_storage_bytes_month": "快照 存储 (字节月)",
-  "extra_branches_month": "额外分支 (分支月)",
+  "extra_branches_month": "子分支用量（分支小时）",
   "functions_active_capacity_microseconds": "Functions 活跃 容量 (微秒)",
   "functions_waiting_capacity_microseconds": "Functions 等待 容量 (微秒)",
   "functions_invocations": "Functions 调用数",

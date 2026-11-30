@@ -168,11 +168,12 @@ test('Cloudflare caps the convenience collection at ten D1 pages plus two accoun
 test('incomplete or mismatched reporting windows cannot become an authoritative zero', async () => {
   for (const id of ['openai','anthropic']) {
     const body = JSON.parse(await readFile(new URL('./fixtures/' + id + '.json',import.meta.url),'utf8'))
-    for (const changed of [{...body, has_more:true}, {...body,data:[]}, {...body,next_page:'cursor'}]) {
+    const malformedData = id === 'anthropic' ? [body.data[0],body.data[0]] : []
+    for (const changed of [{...body, has_more:true}, {...body,data:malformedData}, {...body,next_page:'cursor'}]) {
       await assert.rejects(collectProvider(id,key,asOf,async()=>Response.json(changed)),{code:'invalid_response'})
     }
     if (id === 'anthropic') {
-      body.data_refreshed_at = '2026-11-28T12:00:00Z'
+      body.data[0].starting_at = '2026-11-28T12:00:00Z'
     } else {
       body.data[0].start_time--
     }

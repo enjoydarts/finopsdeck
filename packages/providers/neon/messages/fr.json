@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "Branche enfant stockage (octets-mois)",
   "instant_restore_bytes_month": "Restauration instantanée stockage (octets-mois)",
   "snapshot_storage_bytes_month": "Instantané stockage (octets-mois)",
-  "extra_branches_month": "Branches supplémentaires (branches-mois)",
+  "extra_branches_month": "Utilisation des branches enfants (branches-heures)",
   "functions_active_capacity_microseconds": "Functions actif capacité (microsecondes)",
   "functions_waiting_capacity_microseconds": "Functions en attente capacité (microsecondes)",
   "functions_invocations": "Functions appels",

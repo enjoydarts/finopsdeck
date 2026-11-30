@@ -85,10 +85,16 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         'cloudflare.r2_billed_usage_cost','billing_cycle','account','unknown','${observedAt}'),
         ('d1-fixture','current-workers','cloudflare/1','provider_api','fixture','known-account','USD','${currentCycle}', '3.50',
         'cloudflare.workers_billed_usage_cost','billing_cycle','account','unknown','${observedAt}');
-      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
         billing_period_start,billing_period_end,reported_cost,resource_id,metric_id,grain,scope,completeness,observed_at)
-      VALUES ('redis-fixture','calendar-redis','upstash/2','provider_api','fixture','USD','${monthStart}','${monthEnd}', '12.34',
-        'redis/example','upstash.monthly_cost','month_to_date','resource','complete','${observedAt}');`);
+      VALUES ('redis-fixture','calendar-redis','upstash/2','provider_api','fixture',NULL,'USD','${monthStart}','${monthEnd}', '12.34',
+        'redis/example','upstash.monthly_cost','month_to_date','resource','complete','${observedAt}'),
+        ('d1-fixture','calendar-overlap','cloudflare/1','provider_api','fixture','known-account','USD','${monthStart}','${monthEnd}', '99',
+        NULL,'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+        billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('d1-fixture','calendar-billed','cloudflare/1','provider_api','fixture','known-account','USD','${monthStart}','${monthEnd}', '5.66',
+        'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -181,13 +187,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(dashboard.includes('data-billing-cycle-start="' + currentCycle + '"'));
     const calendar = dashboard.match(/<article[^>]+data-calendar-month-costs[^>]*>([\s\S]*?)<\/article>/)?.[1];
     assert.ok(calendar);
-    const [billed, reported] = calendar.split('id="calendar-reported-costs-title"');
-    const redisAmount = formatMoney('ja','USD','12.34');
-    assert.match(billed, /請求額/);
-    assert.ok(!billed.includes(redisAmount));
-    assert.match(reported, /プロバイダー報告額/);
-    const redis = reported.match(/data-calendar-provider="upstash"[^>]*>([\s\S]*?)<\/li>/)?.[1];
-    assert.equal(redis?.match(/<strong[^>]*>([^<]+)<\/strong>/)?.[1],redisAmount);
+    assert.equal(calendar.match(/class="headline-value"[^>]*>([^<]+)<\/p>/)?.[1],formatMoney('ja','USD','18'));
     const firstProviderPage = await (await request('/api/v1/providers?limit=100')).json();
     assert.equal(firstProviderPage.data.length, 100);
     assert.equal(firstProviderPage.meta.nextCursor, '100');
@@ -337,6 +337,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboardList, /href="\/connections\/d1-fixture"/);
     assert.match(dashboardList, /href="\/connections\/paused-fixture"/);
     assert.ok(dashboardList.includes('data-billing-cycle-start="' + currentCycle + '"'));
+    const redisCard = dashboardList.match(/data-dashboard-provider="upstash"[^>]*>([\s\S]*?)<\/details>/)?.[1];
+    assert.ok(redisCard?.includes(formatMoney('ja','USD','12.34')));
+    assert.match(redisCard, /プロバイダー報告額/);
+    assert.match(redisCard, /tag-neutral/);
     assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);
     const catalog = await (await request('/providers')).text();
     assert.match(catalog, /href="\/connections\/new\/openrouter"/);

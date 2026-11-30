@@ -22,7 +22,9 @@ function openaiBucket(payload: Record<string,unknown>, ctx: ReadContext) {
 }
 function openai(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const window = previousUtcDay(ctx.asOf)
-  const result = singleRow(openaiBucket(payload,ctx).results)
+  const results = openaiBucket(payload,ctx).results
+  if (Array.isArray(results) && !results.length) return []
+  const result = singleRow(results)
   if (result.object !== 'organization.costs.result') throw new ProviderError('invalid_response')
   const amount = object(result.amount)
   return [['daily_cost',amount.value,{...window,currency:currency(amount.currency)}]]
@@ -54,14 +56,21 @@ export function openaiSpendLimit(row: Record<string,unknown>): RawMetric[] {
 }
 function anthropicRow(payload: Record<string,unknown>, ctx: ReadContext) {
   const window = previousUtcDay(ctx.asOf)
-  const row = onePage(payload)
+  if (payload.has_more !== false || payload.next_page !== null || !Array.isArray(payload.data) || payload.data.length > 1) {
+    throw new ProviderError('invalid_response')
+  }
+  const updated = payload.data_refreshed_at === null ? null : instant(payload.data_refreshed_at)
+  if (!payload.data.length) return
+  if (updated === null) throw new ProviderError('invalid_response')
+  const row = object(payload.data[0])
   if (instant(row.starting_at) !== window.periodStart || instant(row.ending_at) !== window.periodEnd) throw new ProviderError('invalid_response')
-  const updated = instant(payload.data_refreshed_at)
-  if (updated < window.periodEnd) throw new ProviderError('invalid_response')
+  if (updated < window.periodEnd) return
   return {row,details:{...window,providerUpdatedAt:updated}}
 }
 function anthropic(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const {row,details} = anthropicRow(payload,ctx)
+  const report = anthropicRow(payload,ctx)
+  if (!report) return []
+  const {row,details} = report
   const cost = object(row.cost)
   if (cost.currency !== 'USD') throw new ProviderError('invalid_response')
   // The endpoint returns decimal cents. Shift the decimal point exactly two places.
@@ -70,7 +79,9 @@ function anthropic(payload: Record<string,unknown>, ctx: ReadContext): RawMetric
 }
 
 export function anthropicUsage(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const {row,details} = anthropicRow(payload,ctx)
+  const report = anthropicRow(payload,ctx)
+  if (!report) return []
+  const {row,details} = report
   const usage = object(row.usage)
   const cache = usage.cache_creation == null ? {} : object(usage.cache_creation)
   const tools = usage.server_tool_use == null ? {} : object(usage.server_tool_use)
@@ -172,8 +183,8 @@ function sendgrid(row: Record<string,unknown>): RawMetric[] {
 export const additionalAdapters: [string,Adapter][] = [
   ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',decode:vercel}],
   ['sentry',sentryReport(['attachment'])],
-  ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1', window:'previous_utc_day_unix',history:'day',decode:openai}],
-  ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',decode:anthropic}],
+  ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
+  ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],
   ['twilio',{
     auth:'twilio',path:'/2010-04-01/Accounts/{accountSid}/Balance.json',
     decode(row) { return [['account_balance',row.balance,{currency:currency(row.currency)}]] }

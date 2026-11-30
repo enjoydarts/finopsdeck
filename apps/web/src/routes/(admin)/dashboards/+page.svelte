@@ -3,7 +3,7 @@
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
-  import { providerName } from '$lib/ui/measurements';
+  import { collectionError, metricName, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let {data}: PageProps = $props();
@@ -35,6 +35,11 @@
           <ProviderLogo providerId={group.providerId} />
           <h2>{providerName(locale,group.providerId)}</h2>
         </header>
+        <div class="tag-group flex flex-wrap items-center gap-1.5">
+          {#each group.statuses as status (status)}
+            <ConnectionStatus {locale} providerId={group.providerId} {status} />
+          {/each}
+        </div>
         {#if group.billingCycles.length || group.totals.length || group.reported?.totals.length}
           <div class="provider-spend">
             {#if group.billingCycles.length}
@@ -90,7 +95,30 @@
               </div>
             {/if}
           </div>
+        {:else if group.recentCost}
+          <div class="provider-spend">
+            <p class="table-secondary">{metricName(locale,group.recentCost)}</p>
+            <p class="provider-amounts"><strong>{formatMoney(locale,group.recentCost.currency,group.recentCost.value)}</strong>
+              <small>{group.recentCost.currency}</small></p>
+            {#if group.recentCost.periodStart}
+              <p class="table-secondary">{@render billingCyclePeriod(locale,group.recentCost.periodStart,group.recentCost.periodEnd)}</p>
+            {/if}
+          </div>
         {/if}
+        <div class="collection-summary">
+          {#if group.readings}
+            <p>{formatNumber(locale,group.readings)} · {t(locale,'dashboard.observations')}</p>
+          {:else}
+            <p>{t(locale,'dashboard.emptyTitle')}</p>
+          {/if}
+          {#if group.latest}
+            <p class="table-secondary">{t(locale,'connections.lastObservation')} ·
+              <time datetime={group.latest}>{formatDateTime(locale,timeZone,group.latest)}</time></p>
+          {/if}
+          {#each group.errors as error (error)}
+            <p class="table-secondary">{collectionError(locale,error)}</p>
+          {/each}
+        </div>
         <a class="button button-secondary button-compact" href={'/dashboards/' + encodeURIComponent(group.providerId)}>{t(locale,'providerDashboard.open')}</a>
         <details class="connection-coverage">
         <summary>{t(locale,'providerDashboard.connectionCount',{count:formatNumber(locale,group.connections.length)})}</summary>
@@ -130,6 +158,7 @@
   .dashboard-connections > li { padding-inline: 0; }
   .connection-coverage { font-size: .85rem; }
   .connection-coverage summary { cursor: pointer; color: var(--muted); }
+  .collection-summary { font-size: .85rem; overflow-wrap: anywhere; }
   .provider-spend { display: grid; gap: .65rem; }
   .billing-cycle-list, .provider-amounts { list-style: none; padding: 0; margin: 0; }
   .billing-cycle-list { display: grid; gap: .45rem; margin-block: .25rem .4rem; }

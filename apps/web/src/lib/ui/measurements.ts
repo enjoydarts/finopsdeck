@@ -71,6 +71,7 @@ const unitKeys = {
   compute_unit_seconds: 'metric.computeUnitSeconds',
   byte_hours: 'metric.byteHours',
   byte_months: 'metric.byteMonths',
+  branch_hours: 'metric.branchHours',
   branch_months: 'metric.branchMonths',
   capacity_microseconds: 'metric.capacityMicroseconds',
   rows: 'metric.rows',

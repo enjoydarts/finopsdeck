@@ -2,7 +2,7 @@ import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.t
 import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
-const dailyReportedCosts = new Set(['oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','runpod','venice']);
+const dailyReportedCosts = new Set(['anthropic','openai','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','runpod','venice']);
 
 type Amount = {currency:string; amount:string};
 interface ReportedReading {

@@ -14,7 +14,7 @@ export const neonConsumptionFields = [
   ['child_branch_bytes_month','child_branch_bytes_month','byte_months','period_total'],
   ['instant_restore_bytes_month','instant_restore_bytes_month','byte_months','period_total'],
   ['snapshot_storage_bytes_month','snapshot_storage_bytes_month','byte_months','period_total'],
-  ['extra_branches_month','extra_branches_month','branch_months','period_total'],
+  ['extra_branches_month','extra_branches_month','branch_hours','period_total'],
   ['functions_active_capacity_microseconds','functions_active_capacity_microseconds','capacity_microseconds','period_total'],
   ['functions_waiting_capacity_microseconds','functions_waiting_capacity_microseconds','capacity_microseconds','period_total'],
   ['functions_invocations','functions_invocations','requests','period_total'],

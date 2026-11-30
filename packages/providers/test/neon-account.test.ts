@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {readFileSync} from 'node:fs'
+import {DatabaseSync} from 'node:sqlite'
 import {collectProviderPage,findProvider,syncProviderPage} from '../src/index.ts'
 import {collectNeonResourcePage,listNeonResources} from '../src/neon-account.ts'
 
@@ -95,4 +97,68 @@ test('Neon rejects repeated cursors, wrong organizations, and timed-out inventor
   ]) await assert.rejects(listNeonResources(manifest(),credentials,asOf,async () => response(inventory),'again'),{code:'invalid_response'})
   await assert.rejects(listNeonResources(manifest(),credentials,asOf,async () => response({projects:[],unavailable_project_ids:['two']})),
     {code:'upstream_error'})
+})
+
+test('Neon inventory ends on an empty page even when Neon echoes the previous cursor', async () => {
+  const list = await listNeonResources(manifest(),credentials,asOf,async () =>
+    response({projects:[],pagination:{cursor:'last-seen'}}),'last-seen')
+  assert.deepEqual(list,{resources:[]})
+})
+
+test('Neon history retains raw child branch-hours including the plan allowance', async () => {
+  const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{
+    date:'2026-11-20',fetcher:async () => {
+      const row = usage('one','2026-11-20',288)
+      row.periods[0]!.consumption[0]!.metrics[0]!.metric_name = 'extra_branches_month'
+      return response({projects:[row]})
+    }
+  })
+  assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.unit]),
+    [['neon.extra_branches_month','288','branch_hours']])
+})
+
+test('Neon skips expired complete UTC days and accepts the exact 60-day boundary', async () => {
+  const day = '2026-10-01'
+  let reads = 0
+  const fetcher: typeof fetch = async () => {
+    reads++
+    return response({projects:[usage('one',day,1)]})
+  }
+  const expired = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{date:day,fetcher})
+  assert.deepEqual(expired,{observations:[]})
+  assert.equal(reads,0)
+  const first = await collectNeonResourcePage(manifest(),credentials,['project/one'],'2026-11-30T00:00:00Z',{date:day,fetcher})
+  assert.equal(first.observations[0]?.value,'1')
+  assert.equal(reads,1)
+})
+
+test('Neon retains successful gauges and the latest retry deadline from rate-limited requests', async () => {
+  const later = 'Sat, 01 Dec 2029 08:01:30 GMT'
+  const page = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+    fetcher:async input => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/two')) return response({project:{...project('two'),synthetic_storage_size:7}})
+      return new Response(null,{status:429,headers:{'Retry-After':path.endsWith('/one') ? later : 'Sat, 01 Dec 2029 08:00:00 GMT'}})
+    }
+  })
+  assert.deepEqual(page.observations.map(point => point.value),['7'])
+  assert.equal(page.error,'rate_limited')
+  assert.equal(page.retryAt,Date.parse(later))
+})
+
+test('Neon unit correction preserves exact raw values in current and historical readings on replay', () => {
+  const db = new DatabaseSync(':memory:')
+  const migration = (name: string) => readFileSync(new URL('../../db/migrations/' + name + '.sql',import.meta.url),'utf8')
+  try {
+    db.exec(migration('0001_initial'))
+    db.exec("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('c','neon','Neon','connected','2026-01-01',0)")
+    for (const table of ['observations','metric_current']) db.exec(`INSERT INTO ${table}
+      (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at)
+      VALUES ('c','project/one','neon.extra_branches_month','period_total','9007199254740993','branch_months','api','actual','resource','complete','2026-01-01')`)
+    for (let i = 0; i < 2; i++) db.exec(migration('0025_neon_branch_hours'))
+    for (const table of ['observations','metric_current']) {
+      const row = db.prepare('SELECT unit,value FROM ' + table).get()
+      assert.deepEqual({...row},{unit:'branch_hours',value:'9007199254740993'})
+    }
+  } finally { db.close() }
 })

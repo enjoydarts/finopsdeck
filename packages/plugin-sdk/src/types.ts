@@ -5,7 +5,7 @@ export type MetricKind = 'period_total' | 'counter' | 'gauge' | 'balance' | 'lim
 export const metricUnits = [
   'money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows', 'ms',
   'units', 'tokens', 'credits', 'count', 'percent', 'seconds', 'minutes', 'cores',
-  'requests_per_second', 'commands_per_second', 'compute_unit_seconds', 'byte_hours', 'byte_months', 'branch_months',
+  'requests_per_second', 'commands_per_second', 'compute_unit_seconds', 'byte_hours', 'byte_months', 'branch_months', 'branch_hours',
   'capacity_microseconds', 'bytes_per_second', 'operations_per_second'
 ] as const
 export type Unit = typeof metricUnits[number]

@@ -33,7 +33,7 @@ Quota comparisons use daily bandwidth and instantaneous storage only with matchi
 
 FinOpsDeck reads `total_monthly_billing` and `dailybilling` as decimal USD amounts. The adapter uses the Redis statistics as reported spend, with no invoice provenance or native FOCUS data. Mapping version `upstash/2` keeps the reported amount and leaves BilledCost and EffectiveCost empty. The dashboard prefers the month-to-date reading for each database and excludes overlapping daily amounts and duplicate connections to the same database. When only part of the month is covered, the total is marked partial. Migration `0022` restores the currency on retained cost observations and rebuilds missing reported-cost records. The configured budget comes from a separate API field. [Stats schema](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) · [Redis pricing](https://upstash.com/pricing/redis) · [Cost mapping tests](../../apps/web/test/cost-records.test.ts)
 
-The overview lists the same calendar-month USD cost for Upstash Redis under provider-reported cost. The billed cost beside it remains available for invoice reconciliation. [FOCUS Billed Cost](https://focus.finops.org/docs/specification/v1-4/columns/cost-and-usage/billed-cost/)
+The overview includes the calendar-month USD figures in collected costs and gives billed records precedence where the periods and scopes can overlap. The connected-provider card and the cost records retain the reported amount's provenance. [FOCUS Billed Cost](https://focus.finops.org/docs/specification/v1-4/columns/cost-and-usage/billed-cost/)
 
 ## Failure handling and tests
 

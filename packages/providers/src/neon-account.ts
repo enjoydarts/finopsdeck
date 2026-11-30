@@ -6,12 +6,17 @@ import {neonProject} from './platform-supplemental.ts'
 import {neonProjectConsumption} from './usage-adapters.ts'
 
 export const neonPageSize = 4
-export const neonHistoryDays = 60
+const neonHistoryDays = 60
 const dayMilliseconds = 86_400_000
 const projectIdPattern = /^[a-z0-9-]{1,60}$/
 const cursorPattern = /^[\x21-\x7e]{1,256}$/
 const projectPath = '/api/v2/projects'
 const consumptionPath = '/api/v2/consumption_history/v2/projects'
+
+export function neonHistoryFloor(now: number) {
+  const firstMidnight = (Math.ceil(now / dayMilliseconds) - neonHistoryDays) * dayMilliseconds
+  return new Date(firstMidnight).toISOString().slice(0,10)
+}
 
 export function neonResourceManifest(manifest: Manifest): Manifest {
   return {...manifest,fields:[...manifest.fields,{id:'projectId',kind:'text',labelKey:'projectId',required:true}]}
@@ -55,8 +60,9 @@ export async function listNeonResources(manifest: Manifest, credentials: Record<
     return {id:'project/' + row.id,name:row.name}
   })
   const next = payload.pagination == null ? null : object(payload.pagination).cursor
-  if (next == null || next === '') return {resources}
-  if (typeof next !== 'string' || !cursorPattern.test(next) || next === cursor || !resources.length) throw new ProviderError('invalid_response')
+  // The Neon SDK terminates on an empty list even when the server returns a cursor.
+  if (!resources.length || next == null || next === '') return {resources}
+  if (typeof next !== 'string' || !cursorPattern.test(next) || next === cursor) throw new ProviderError('invalid_response')
   return {resources,nextCursor:next}
 }
 
@@ -110,7 +116,7 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
     const start = instant(date + 'T00:00:00Z',true)
     asOf = new Date(Date.parse(start) + dayMilliseconds).toISOString()
     if (asOf > now) throw new ProviderError('invalid_timestamp')
-    if (date < new Date(Date.parse(now) - neonHistoryDays * dayMilliseconds).toISOString().slice(0,10)) return {observations:[]}
+    if (date < neonHistoryFloor(Date.parse(now))) return {observations:[]}
   }
 
   // Four project-detail reads and one bulk consumption read fit the runtime's simultaneous connection limits.
@@ -120,6 +126,7 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
   ]
   const points: ProviderObservation[] = []
   const sources: CollectionSource[] = []
+  let retryAt = 0
   const results = await Promise.allSettled(requests.map(([,request]) => request))
   for (const [i,result] of results.entries()) {
     const id = requests[i]![0]
@@ -128,11 +135,12 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
       sources.push({id,status:result.value.length ? 'available' : 'no_data'})
     } else {
       const error = result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'
+      if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
       sources.push({id,status:'unavailable',error})
     }
   }
   const error = sources.find(source => source.error)?.error
-  return {observations:points,sources,...(error ? {error} : {})}
+  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }
 
 export async function collectNeonAccountPage(manifest: Manifest, credentials: Record<string,string>, observedAt: string,

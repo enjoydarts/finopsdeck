@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "Ramificação secundária armazenamento (bytes-mês)",
   "instant_restore_bytes_month": "Restauração instantânea armazenamento (bytes-mês)",
   "snapshot_storage_bytes_month": "Snapshot armazenamento (bytes-mês)",
-  "extra_branches_month": "Ramificações adicionais (ramificações-mês)",
+  "extra_branches_month": "Uso de ramificações filhas (ramos-hora)",
   "functions_active_capacity_microseconds": "Functions ativo capacidade (microssegundos)",
   "functions_waiting_capacity_microseconds": "Functions em espera capacidade (microssegundos)",
   "functions_invocations": "Functions invocações",

@@ -8,7 +8,7 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.ok(providerCatalog.filter(provider => !provider.synthetic).length >= 100);
   for (const provider of providerCatalog) {
     const contract = findProviderContract(provider.id)!
-    const hasLiveEvidence = ['cloudflare','upstash'].includes(provider.id)
+    const hasLiveEvidence = ['cloudflare','openai','upstash'].includes(provider.id)
     assert.equal(contract.verification,hasLiveEvidence ? 'beta' : 'experimental')
     assert.equal(Boolean(contract.verificationEvidence.length),hasLiveEvidence)
     for (const evidence of contract.verificationEvidence) {
@@ -36,6 +36,9 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.equal(metric('upstash.daily_commands').aggregation,'last')
   assert.equal(findProviderContract('upstash')?.verificationByCapability.historicalUsage,'beta')
   assert.equal(findProviderContract('upstash')?.verificationByCapability.billing,'beta')
+  assert.deepEqual(findProviderContract('openai')?.verificationByCapability,
+    {billing:'beta',usage:'beta',quotas:'beta',historicalUsage:'experimental'})
+  assert.equal(findProviderContract('neon')?.verificationByCapability.billing,'planned')
   assert.deepEqual(findProviderContract('vast_ai')?.verificationByCapability,{balance:'experimental',billing:'planned'})
 })
 

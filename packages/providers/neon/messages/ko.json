@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "하위 브랜치 스토리지 (바이트 월)",
   "instant_restore_bytes_month": "즉시 복원 스토리지 (바이트 월)",
   "snapshot_storage_bytes_month": "스냅샷 스토리지 (바이트 월)",
-  "extra_branches_month": "추가 브랜치 (브랜치 월)",
+  "extra_branches_month": "하위 브랜치 사용량(브랜치 시간)",
   "functions_active_capacity_microseconds": "Functions 활성 용량 (마이크로초)",
   "functions_waiting_capacity_microseconds": "Functions 대기 용량 (마이크로초)",
   "functions_invocations": "Functions 호출 수",

@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "Ramo secondario storage (byte-mese)",
   "instant_restore_bytes_month": "Ripristino istantaneo storage (byte-mese)",
   "snapshot_storage_bytes_month": "Snapshot storage (byte-mese)",
-  "extra_branches_month": "Rami aggiuntivi (rami-mese)",
+  "extra_branches_month": "Utilizzo dei rami figli (rami-ora)",
   "functions_active_capacity_microseconds": "Functions attivo capacità (microsecondi)",
   "functions_waiting_capacity_microseconds": "Functions in attesa capacità (microsecondi)",
   "functions_invocations": "Functions invocazioni",

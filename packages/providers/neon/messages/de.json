@@ -12,7 +12,7 @@
   "child_branch_bytes_month": "Unterverzweigung Speicher (Byte-Monate)",
   "instant_restore_bytes_month": "Sofortwiederherstellung Speicher (Byte-Monate)",
   "snapshot_storage_bytes_month": "Snapshot Speicher (Byte-Monate)",
-  "extra_branches_month": "Zusätzliche Verzweigungen (Verzweigungsmonate)",
+  "extra_branches_month": "Nutzung untergeordneter Branches (Branch-Stunden)",
   "functions_active_capacity_microseconds": "Functions aktiv Kapazität (Mikrosekunden)",
   "functions_waiting_capacity_microseconds": "Functions wartend Kapazität (Mikrosekunden)",
   "functions_invocations": "Functions Aufrufe",

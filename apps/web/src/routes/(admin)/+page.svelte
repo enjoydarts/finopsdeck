@@ -28,8 +28,6 @@
   let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
   let calendarMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
     .format(new Date(data.monthlyCosts.periodStart)));
-  let reportedByProvider = $derived(Object.entries(data.monthlyCosts.reported.byProvider)
-    .sort(([a], [b]) => providerName(locale,a).localeCompare(providerName(locale,b),locale)));
 
   let headlines = $derived([
     { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'),
@@ -55,42 +53,25 @@
   <article class="panel headline" data-calendar-month-costs>
     <h2>{t(locale, 'dashboard.collectedCosts')}</h2>
     <p class="headline-period">{calendarMonth} · {billingTimeZone}</p>
-    <h3 class="cost-axis-title">{t(locale, 'providerDashboard.billed')}</h3>
-    {#each data.monthlyCosts.totals as total (total.currency)}
-      <p class="headline-value">{formatMoney(locale, total.currency, total.amount)}</p>
+    {#each data.monthlyCosts.collected.totals as total (total.currency)}
+      <p class="headline-value" data-calendar-currency={total.currency}>{formatMoney(locale, total.currency, total.amount)}</p>
     {:else}
       <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
-      <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? 'dashboard.noBilledCosts' : 'connections.empty')}</p>
+      <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? 'dashboard.noCollectedCosts' : 'connections.empty')}</p>
     {/each}
     <p class="headline-caption">{t(locale, 'dashboard.billingCoverage', {
-      covered: formatNumber(locale, data.monthlyCosts.coveredConnections), all: formatNumber(locale, data.monthlyCosts.connections)
+      covered: formatNumber(locale, data.monthlyCosts.collected.coveredConnections), all: formatNumber(locale, data.monthlyCosts.connections)
     })}</p>
-    {#if data.monthlyCosts.latest}
+    {#if data.monthlyCosts.collected.latest}
       <p class="headline-period">
-        {t(locale, 'dashboard.latest')} · <time datetime={data.monthlyCosts.latest}>{formatDateTime(locale, timeZone, data.monthlyCosts.latest)}</time>
+        {t(locale, 'dashboard.latest')} · <time datetime={data.monthlyCosts.collected.latest}>{formatDateTime(locale, timeZone, data.monthlyCosts.collected.latest)}</time>
       </p>
     {/if}
-    {#if reportedByProvider.length || data.monthlyCosts.reported.partial || data.monthlyCosts.reported.truncated}
-      <section class="reported-costs" aria-labelledby="calendar-reported-costs-title">
-        <h3 class="cost-axis-title" id="calendar-reported-costs-title">{t(locale, 'providerDashboard.reported')}</h3>
-        {#if reportedByProvider.length}
-          <ul class="calendar-provider-costs">
-            {#each reportedByProvider as [providerId, totals] (providerId)}
-              <li data-calendar-provider={providerId}>
-                <a href={'/dashboards/' + encodeURIComponent(providerId) + '#provider-spend-summary'}>{providerName(locale,providerId)}</a>
-                {#each totals as total (total.currency)}
-                  <strong>{formatMoney(locale,total.currency,total.amount)}</strong>
-                {/each}
-              </li>
-            {/each}
-          </ul>
-          {#if data.monthlyCosts.reported.partial}
-            <p class="headline-caption">{t(locale,'providerDashboard.partialSpend')}</p>
-          {/if}
-        {:else}
-          <p class="headline-caption">{t(locale,'common.unavailable')}</p>
-        {/if}
-      </section>
+    {#if data.monthlyCosts.collected.totals.length}
+      <a class="headline-caption" href="/dashboards">{t(locale,'dashboard.collectedCostSources')}</a>
+      {#if data.monthlyCosts.collected.partial}
+        <p class="headline-caption">{t(locale,'providerDashboard.partialSpend')}</p>
+      {/if}
     {/if}
   </article>
   {#each headlines as item (item.label)}
@@ -291,11 +272,6 @@
 
 
 <style>
-  .cost-axis-title { font-size: .86rem; font-weight: 600; }
-  .reported-costs { border-top: 1px solid var(--border); margin-top: .7rem; padding-top: .65rem; }
-  .calendar-provider-costs { list-style: none; padding: 0; margin-block: .45rem; display: grid; gap: .48rem; }
-  .calendar-provider-costs li { display: grid; gap: .15rem; overflow-wrap: anywhere; }
-  .calendar-provider-costs strong { font-variant-numeric: tabular-nums; }
   .billing-cycles > li { flex-wrap: wrap; }
   .cycle-totals { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
   .cycle-totals strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }

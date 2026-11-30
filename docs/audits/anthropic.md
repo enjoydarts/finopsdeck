@@ -1,0 +1,41 @@
+# Anthropic
+
+Reviewed on 2026-11-30 for adapter `anthropic`. [Verification criteria](README.md)
+
+## Capability evidence
+
+| Capability | Status | Scope and evidence |
+| --- | --- | --- |
+| Daily provider-reported cost | Experimental | Synthetic responses exercise the organization total, exact USD conversion and export watermark. A comparison with the organization's original report is pending. |
+| Daily organization usage | Experimental | Synthetic responses exercise token counts, web searches and the separate request totals returned by the usage and cost endpoints. |
+| Prepaid balance, free allowances, spend limits and resource inventory | Unassessed | The two analytics reads expose organization consumption. Enterprise spend limits require a distinct API and scope. [Spend Limits API](https://platform.claude.com/docs/en/manage-claude/spend-limits-api) |
+| Invoice amounts and native FOCUS | Planned | Analytics supplies a discounted, pre-credit usage charge. The integration has no invoice or native FOCUS input. |
+
+At 11:31 UTC on November 30, the staging connection reported `partial` and `upstream_error`, with no successful collection timestamp or stored observations. There was no amount in the dashboard to reconcile. The original decoder also reproduced a separate `invalid_response` on a valid empty export. These error codes identify different failure paths. [Collection tests](../../packages/providers/test/anthropic-analytics.test.ts)
+
+## API contract
+
+Two HTTPS GETs to `api.anthropic.com` read the previous closed UTC day. Each sends `starting_at` inclusive, `ending_at` exclusive and `limit=1`. Omitting grouping and time buckets requests a single total for the range. No actor identifiers, workspace inventory or model-level details are collected. [Request and response contract](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+
+| Endpoint | Observation fields |
+| --- | --- |
+| `/v1/organizations/analytics/cost` | `cost.amount` and `cost.currency` supply daily USD cost. `cost.requests` supplies its associated request count, which includes execution spans for sandbox activity. [Cost schema](https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list) |
+| `/v1/organizations/analytics/usage` | `usage` supplies total, uncached input, output and cache-read tokens, cache-write tokens at five-minute and one-hour retention, web searches and usage request counts. Total tokens already include component counts. [Usage schema](https://platform.claude.com/docs/en/api/beta/organization/analytics/usage/list) |
+
+The header set is `x-api-key`, `anthropic-version: 2026-10-21` and `anthropic-beta: analytics-usage-cost-2026-08-24`. Claude Console accepts an Admin API key. An Enterprise primary owner enables analytics and creates a key with `read:analytics`. Seat-based Enterprise plans expose usage-credit spending, and the beta excludes HIPAA-ready organizations. A parent report may omit HIPAA-ready children. [Authentication and plan coverage](https://platform.claude.com/docs/en/manage-claude/analytics-api) · [Beta availability](https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list)
+
+The legacy Admin endpoints `/v1/organizations/usage_report/messages` and `/v1/organizations/cost_report` return buckets containing results. The legacy Enterprise endpoints `/v1/organizations/analytics/usage_report` and `/v1/organizations/analytics/cost_report` also return buckets. Their coverage and key requirements differ, so treating those payloads as the present flat analytics rows would misstate the source. [Admin reports](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) · [Enterprise reports and migration](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+
+## Freshness, paging and failures
+
+History accepts starts from January 1, 2026 within a rolling 365 days, for at most 31 days per request. The adapter reads one UTC day. Anthropic exports typically refresh within four hours, sometimes taking up to 24 hours. Reconciliation can revise a month through about the seventh day of the next month. The adapter retains the provider timestamp on accepted observations. [Time windows and freshness](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+
+A null watermark with an empty data array means no export covers the request. A watermark earlier than day-end means a published row can be incomplete. Both yield no daily reading. An empty final page produces no numeric observation. A reported zero on a complete row survives. Malformed dates, contradictory metadata, multiple rows or a continuation on the ungrouped total fail validation. For grouped reports the API uses an opaque `next_page` cursor. A 410 on an expired cursor requires restarting the query. [Export and cursor schema](https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list)
+
+HTTP 401 and 403 map to `unauthorized`, 429 to `rate_limited` with the provider's Retry-After deadline when supplied, and other unsuccessful statuses to `upstream_error`. Enterprise analytics defaults to 60 requests per minute shared by the organization. A failure in one read preserves observations from the other when available. The collector emits neither substitute costs nor inferred counts for a failed report. [Enterprise rate limits](https://platform.claude.com/docs/en/manage-claude/analytics-api) · [Claude API errors](https://platform.claude.com/docs/en/api/errors) · [Collector implementation](../../packages/providers/src/collection-reports.ts)
+
+## Financial treatment
+
+Anthropic sends the post-discount amount as decimal cents. FinOpsDeck shifts the decimal two places, preserving the sign and fractional cents. A reported `0.000001` cents is `0.00000001` USD. The list-price amount is a separate field. Priority Tier commitment fees are billed separately, and credits can change the customer's payable amount. Accordingly the daily amount is eligible for provider-reported spending only. BilledCost and EffectiveCost require additional billing evidence. [Cost definition and Priority Tier coverage](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) · [FOCUS BilledCost](https://focus.finops.org/docs/specification/v1-4/columns/cost-and-usage/billed-cost/)
+
+Synthetic tests cover the exact URL and auth headers, fractional cents, signed amounts, zero and missing readings, partial refreshes, malformed or nonterminal pages, UTC day boundaries, permission errors, rate-limit deadlines and upstream errors. The staging connection and the provider Console still require a same-period comparison of both cost and usage before promotion. [Analytics regressions](../../packages/providers/test/anthropic-analytics.test.ts) · [Report fixtures](../../packages/providers/test/reports.test.ts)

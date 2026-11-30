@@ -3,6 +3,7 @@ import {currency, decimal, instant, ProviderError, type CostRecord, type Provide
 const sourceRefs: Readonly<Record<string,string>> = {
   aiven:'https://api.aiven.io/doc/',
   aircloud:'https://docs.aircloud.dev/account/billing',
+  anthropic:'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list',
   apify:'https://docs.apify.com/api/v2/users-me-usage-monthly-get',
   atlas_cloud:'https://www.atlascloud.ai/docs/public-api/model-costs',
   brightdata:'https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown',
@@ -19,6 +20,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   northflank:'https://northflank.com/docs/v1/api/billing-api',
   novita:'https://novita.ai/docs/api-reference/basic-query-monthly-bill',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
+  openai:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
   posthog:'https://posthog.com/docs/api/organizations',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
@@ -43,7 +45,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['northflank.daily_cost','daily'],['runpod.daily_cost','daily'],
   ['novita.invoice_payable','billing_cycle'],['upcloud.monthly_usage_cost','billing_cycle'],
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
-  ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
+  ['anthropic.daily_cost','daily'], ['oci.daily_cost','daily'], ['openai.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
   ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
 ])
