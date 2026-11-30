@@ -58,6 +58,7 @@
 <section class="panel form-panel" aria-labelledby="tokens-heading">
   <h2 id="tokens-heading">{t(locale, 'settings.tokens')}</h2>
   <p class="page-description">{t(locale, 'settings.tokensDescription')}</p>
+  <a class="button button-secondary" href="/settings/mcp">{t(locale, 'mcpOAuth.title')}</a>
   {#if form?.token}
     <div class="new-token">
       <label class="field">

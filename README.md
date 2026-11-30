@@ -38,7 +38,7 @@ Use **Settings** to change the language, time zone, or display currency independ
 
 Enroll a passkey from **Settings → Passkeys**. Keep your administrator access key for recovery and for confirming changes to passkeys.
 
-To connect an API or MCP client, create an expiring read-only access token in **Settings**. Save it when it is shown and send it in the `Authorization: Bearer` header. REST endpoints are under `/api/v1` and the MCP endpoint is `/mcp`. See [API and MCP usage](docs/api.md).
+To connect an API or MCP client, create an expiring read-only access token in **Settings**. Save it when it is shown and send it in the `Authorization: Bearer` header. REST endpoints are under `/api/v1` and the MCP endpoint is `/mcp`. An instance with a dedicated Workers KV binding can also [authorize preregistered MCP clients with OAuth](docs/mcp-oauth.md). See [API and MCP usage](docs/api.md).
 
 ## Deploy to your Cloudflare account
 

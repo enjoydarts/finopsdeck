@@ -26,4 +26,4 @@ Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocation
 
 Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
 
-Client-managed static bearer tokens are supported in this cut. OAuth registration and consent, and compatibility with clients that require them, are tracked in the [implementation status](../IMPLEMENTATION_STATUS.md).
+Instances with a dedicated Workers KV binding also support OAuth through a preregistered public client. Follow the [MCP OAuth guide](mcp-oauth.md) to register a callback, request `mcp:read`, and approve the connection. The OAuth token grants access to MCP. A Settings access token grants read access to both REST and MCP.

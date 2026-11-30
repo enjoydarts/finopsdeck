@@ -11,6 +11,15 @@ const cloudflare = adapter({ platformProxy: { remoteBindings: false } });
 export default defineConfig({
   plugins: [
     tailwindcss(),
+    {
+      name: 'finopsdeck-mcp-protocol',
+      apply: 'build',
+      applyToEnvironment: (environment) => environment.name === 'ssr',
+      buildStart() {
+        this.emitFile({ type: 'chunk', fileName: 'mcp-oauth-protocol.js', preserveSignature: 'strict',
+          id: fileURLToPath(new URL('./src/mcp-oauth-protocol.ts', import.meta.url)) });
+      }
+    },
     sveltekit({
       compilerOptions: { runes: true },
       alias: { $lib: 'src/lib' },
@@ -43,7 +52,7 @@ export default defineConfig({
           });
 
           await writeFile(join(directory, 'finopsdeck.js'),
-            `import web from ${entry};\nimport collector from './collector.js';\nexport * from ${entry};\nexport default { ...web, ...collector };\n`);
+            `import web from ${entry};\nimport collector from './collector.js';\nimport { oauthProtocol } from './server/mcp-oauth-protocol.js';\nexport * from ${entry};\nexport default { ...web, ...collector, fetch(request, env, ctx) { return oauthProtocol(request, env, ctx, () => web.fetch(request, env, ctx)); } };\n`);
           config.main = 'finopsdeck.js';
           await writeFile(configPath, JSON.stringify(config, null, 2) + '\n');
         }

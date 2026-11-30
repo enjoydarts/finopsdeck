@@ -4,6 +4,7 @@ import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
 import { findAdmin, hasReadToken, hasSession, localeCookie, sessionCookie } from '$lib/server/auth';
+import { authorizationServer, hasOAuthStorage, readChallenge, readScope } from '$lib/server/mcp-oauth';
 import { themeCookie, themePreference } from '$lib/server/theme';
 
 const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/language', '/theme']);
@@ -27,7 +28,35 @@ export const handle: Handle = async ({ event, resolve }) => {
   const admin = await findAdmin(env.DB);
   const session = admin ? await hasSession(env.DB, cookies.get(sessionCookie)) : false;
   const machineRoute = url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp';
-  const authenticated = session || Boolean(machineRoute && admin && await hasReadToken(env.DB, request));
+  const mcpOAuth = Boolean(admin && hasOAuthStorage(env) && url.origin === admin.canonicalOrigin);
+  if (url.pathname === '/authorize') {
+    if (!mcpOAuth) return new Response(null, { status: 404 });
+    if (!session && request.method === 'GET') {
+      if (encodeURIComponent(url.search).length > 3000) return new Response(null, { status: 414 });
+      cookies.set('finopsdeck_authorize_query', url.search, { path: '/', httpOnly: true, secure: url.protocol === 'https:', sameSite: 'lax', maxAge: 600 });
+      redirect(303, '/login');
+    }
+  }
+  if (session && mcpOAuth && url.pathname === '/' && request.method === 'GET') {
+    const query = cookies.get('finopsdeck_authorize_query');
+    if (query) {
+      cookies.delete('finopsdeck_authorize_query', { path: '/' });
+      if (query.startsWith('?')) redirect(303, '/authorize' + new URL('/authorize' + query, url.origin).search);
+    }
+  }
+  let authenticated = session || Boolean(machineRoute && admin && await hasReadToken(env.DB, request));
+  if (!authenticated && mcpOAuth && url.pathname === '/mcp') {
+    const bearer = request.headers.get('authorization')?.match(/^Bearer ([^\s]{1,1024})$/i)?.[1];
+    if (bearer) {
+      const server = await authorizationServer(url.origin);
+      const validated = await server.validateToken(url.origin + '/mcp', bearer, env);
+      if (validated && !validated.scope.includes(readScope)) {
+        const { insufficientScope } = await import('@cloudflare/workers-oauth-provider');
+        return insufficientScope({ ...validated, token: bearer }, [readScope]);
+      }
+      authenticated = Boolean(validated && validated.userId === 'admin' && validated.expiresAt > Date.now() / 1000);
+    }
+  }
   locals.authenticated = authenticated;
   locals.setupComplete = Boolean(admin);
   locals.settings = session && admin
@@ -37,7 +66,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 
   if (machineRoute && !authenticated) {
     return json({ error: { code: 'unauthorized', message: t(locals.locale, 'error.unauthorized') } }, {
-      status: 401, headers: { 'www-authenticate': 'Bearer realm="FinOpsDeck"', 'cache-control': 'no-store' }
+      status: 401, headers: { 'www-authenticate': mcpOAuth && url.pathname === '/mcp' ? readChallenge(url.origin) : 'Bearer realm="FinOpsDeck"', 'cache-control': 'no-store' }
     });
   }
   if (!publicRoutes.has(url.pathname) && !authenticated) redirect(303, admin ? '/login' : '/setup');

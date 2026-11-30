@@ -25,6 +25,12 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 
 The initial queue budget reserves twelve operations per collection, including possible retries. The reservation limit is 6,000 operations per UTC day. All instances sharing the same Cloudflare account also share the account's Cloudflare quotas. The [implementation status](../IMPLEMENTATION_STATUS.md) records the scope of performance verification.
 
+## Local capacity check
+
+A local Wrangler Worker served 50 synthetic connections and 100 distinct metric IDs with one observation per series per hour for 365 days. The 876,000 observations and their indexes occupied 439,037,952 bytes of local SQLite storage. Eight sequential, authenticated loopback requests were measured for each route, from request to receipt of the full body. The overview took 19 ms at the median and 33 ms at the slowest. A 30-day project cost page took 103 ms at the median and 106 ms at the slowest.
+
+Cloudflare currently limits each Free D1 database to 500 MB. The measured data set leaves limited space for additional metrics or longer history. With the initial reservation limit, the scheduler can reserve 500 collections per UTC day. Fifty hourly connections would request 1,200 collections per day, so the queue budget would defer some rounds. Hosted Worker CPU time, D1 database size and row counts, and account-level Queue operations still need separate measurement on the Free plan. [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+
 ## Project cost history
 
 In **Projects**, choose an inclusive UTC date range of up to 366 days. An ended billing period uses its last included instant for attribution, even when a provider reports it later. A period still in progress uses the observation instant. The report picks the latest available revision for a source and billing period and calculates shares in the original currency. Rules begin recording when the history migration is applied. Observations before a rule starts are unassigned.
@@ -72,5 +78,7 @@ Select DigitalOcean under **Connections** and use its OAuth option to grant `bil
 Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.
 
 Test upgrades and restoration against a separate D1 database. Apply migrations against the intended database before serving the matching Worker build. Check the schema, then exercise setup or sign-in, connection details, and collection. Cloudflare's Worker code rollback operates separately from database rollback.
+
+For a restore rehearsal, import the SQL export into a new, empty test database using `wrangler d1 execute`. First restore into local SQLite or local D1 and run `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Confirm the expected migration level and administrator record. Use the matching Worker build and original credential encryption key only in an isolated test instance. Start with the synthetic connection. If you enabled MCP OAuth, plan separately for the KV grants or have clients authorize again.
 
 See [D1 imports and exports](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
