@@ -7,6 +7,7 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connection, connections, queryMetrics } from '$lib/server/data';
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
+import { loadCurrentForecasts } from '$lib/server/forecasts';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const pageSize = z.number().int().min(1).max(100).default(50);
@@ -52,6 +53,8 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     async ({ limit }) => toolResult(await alerts(db, limit)));
   server.registerTool('get_connection_health', { inputSchema: { connectionId: z.uuid() }, annotations },
     async ({ connectionId }) => toolResult(await connection(db, connectionId)));
+  server.registerTool('get_forecast', { inputSchema: { connectionId: z.uuid().optional() }, annotations },
+    async ({ connectionId }) => toolResult(await loadCurrentForecasts(db, { connectionId })));
 
   for (const [name, kinds] of [
     ['get_usage', ['period_total', 'counter', 'gauge']],

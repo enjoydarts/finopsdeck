@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatNumber, t } from '$lib/i18n';
+  import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
   import Observations from '$lib/ui/Observations.svelte';
   import { connectionStatus, metricValue, providerName } from '$lib/ui/measurements';
@@ -20,11 +20,11 @@
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
   let connected = $derived(data.connections.filter((connection) => connection.status === 'connected').length);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
+  let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
 
   let headlines = $derived([
     { label: 'dashboard.actual', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'actual') },
     { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated') },
-    { label: 'dashboard.forecast', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'forecast') },
     { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance') }
   ] as const);
 </script>
@@ -82,6 +82,13 @@
       </a>
     </article>
   {/each}
+  <article class="panel headline">
+    <h2>{t(locale, 'forecast.title')}</h2>
+    <p class="headline-value">{loneForecast
+      ? formatMoney(locale, loneForecast.currency, loneForecast.amount)
+      : t(locale, 'common.emptyValue')}</p>
+    <a href="/costs#forecast-title" class="headline-caption">{t(locale, 'forecast.details')}</a>
+  </article>
 </section>
 
 <div class="dashboard-grid">

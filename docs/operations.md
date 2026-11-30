@@ -35,6 +35,12 @@ Open **Settings → Exchange rates** to add a rate for a source currency, target
 
 For an ended reporting period, lookups use its last included UTC day. During an active period, lookups use the UTC observation date. The application uses the newest matching rate on or before that date and labels prior rates. Missing pairs stay in their original currency.
 
+## Monthly usage forecast
+
+Open **Costs** without a date filter to see the current UTC month's usage projections. The application keeps each connection, metric, resource, and source currency separate. It needs a run of at least three complete days from the start of the month. Missing or incomplete days suppress the projection. An upstream reporting lag of up to one day is allowed and the table shows the last included UTC day.
+
+Anthropic's API usage cost is the initial supported series. The projection covers the discounted usage that the API reports before credits. Fixed charges billed separately, including Priority Tier commitments, remain outside the calculation. [Anthropic cost analytics](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+
 ## Connection alerts
 
 Open **Alerts → Notification channels** to configure a Slack or Discord incoming webhook. Enable a destination to receive new connection-failure alerts. URLs are encrypted before storage, and `Queue test notification` requests an example delivery. A test is limited to one per five minutes per channel.

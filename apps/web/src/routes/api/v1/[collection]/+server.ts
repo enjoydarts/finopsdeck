@@ -4,6 +4,7 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
+import { loadCurrentForecasts } from '$lib/server/forecasts';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
   const db = locals.env.DB;
@@ -22,6 +23,15 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     case 'providers': return paginate(providerCatalog, page, asOf);
     case 'connections': return paginate(await connections(db), page, asOf);
     case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
+    case 'forecast': {
+      if (window) return invalid();
+      const { rows, ...summary } = await loadCurrentForecasts(db, { connectionId });
+      const end = page.offset + page.limit;
+      return json({
+        data: rows.slice(page.offset, end),
+        meta: { ...summary, asOf, nextCursor: end < rows.length ? String(end) : null }
+      });
+    }
     case 'usage':
     case 'quotas':
     case 'costs':

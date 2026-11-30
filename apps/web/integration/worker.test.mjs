@@ -164,6 +164,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(balances[0].source, 'fixture');
     assert.equal((await request('/alerts/rules')).status, 200);
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
+    assert.match(await (await request('/costs')).text(), /id="forecast-title"/);
 
     const fx = await request('/settings/fx?/save', { data: {
       base: 'USD', quote: 'JPY', date: '2001-01-01', rate: '150', source: 'FX fixture rate'
@@ -188,13 +189,30 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const bearer = { authorization: 'Bearer ' + readToken };
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
+    const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });
+    assert.equal(forecast.status, 200);
+    const forecastResult = await forecast.json();
+    assert.deepEqual(forecastResult.data, []);
+    assert.match(forecastResult.meta.periodStart, /^\d{4}-\d{2}-01$/);
     const mcp = await request('/mcp', {
       authenticated: false,
       headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
     });
     assert.equal(mcp.status, 200);
-    assert.ok((await mcp.json()).result.tools.some(({ name, annotations }) => name === 'get_balances' && annotations.readOnlyHint));
+    const tools = (await mcp.json()).result.tools;
+    for (const name of ['get_balances', 'get_forecast']) {
+      assert.ok(tools.some(tool => tool.name === name && tool.annotations.readOnlyHint));
+    }
+    const mcpForecast = await request('/mcp', {
+      authenticated: false,
+      headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_forecast', arguments: {} } })
+    });
+    assert.equal(mcpForecast.status, 200);
+    const forecastTool = (await mcpForecast.json()).result.structuredContent.data;
+    assert.equal(forecastTool.periodStart, forecastResult.meta.periodStart);
+    assert.deepEqual(forecastTool.rows, forecastResult.data);
 
     const settings = await (await request('/settings')).text();
     const tokenId = settings.match(/name="tokenId" value="([0-9a-f-]{36})"/i)?.[1];

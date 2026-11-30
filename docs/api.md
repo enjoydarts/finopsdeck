@@ -11,14 +11,17 @@ Create an access token in Settings to read data from another client. Pass it in 
 - `GET /api/v1/quotas`
 - `GET /api/v1/costs`
 - `GET /api/v1/balances`
+- `GET /api/v1/forecast`
 - `GET /api/v1/alerts`
 - `GET /api/v1/exports?format=csv`
 - `GET /api/v1/exports?format=json`
 
 List requests accept a `limit` from 1 to 100 and the `meta.nextCursor` value from the previous response. Observation requests can select a connection with `connectionId` and a UTC date range with `from` and `to`. The end is exclusive. Exports contain up to 1,000 retained observations. JSON reports truncation in `meta.truncated`. CSV reports it in the `X-FinOpsDeck-Truncated` response header. Monetary values use decimal strings and ISO currency codes.
 
+The forecast endpoint reports the current UTC calendar month and accepts `connectionId`. Its metadata gives the month boundaries. Each series has a source metric, coverage, currency, method, and end-exclusive `observedThrough` date. Unavailable projections carry a reason and a null amount. If the forecast scan exceeds 100 series, query one connection at a time.
+
 ## MCP
 
-Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_alerts`, `get_cost_history`, and `get_connection_health`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
+Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_forecast`, `get_alerts`, `get_cost_history`, and `get_connection_health`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
 
 Client-managed static bearer tokens are supported in this cut. OAuth registration and consent, and compatibility with clients that require them, are tracked in the [implementation status](../IMPLEMENTATION_STATUS.md).

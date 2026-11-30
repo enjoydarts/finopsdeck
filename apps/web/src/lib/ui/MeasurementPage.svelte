@@ -1,16 +1,18 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import type { Snippet } from 'svelte';
   import { t, type Locale } from '$lib/i18n';
   import ObservationChart from './ObservationChart.svelte';
   import Observations from './Observations.svelte';
   import type { Measurement } from './measurements';
 
-  let { section, locale, timeZone, rows, invalidRange }: {
+  let { section, locale, timeZone, rows, invalidRange, children }: {
     section: 'usage' | 'costs';
     locale: Locale;
     timeZone: string;
     rows: Measurement[];
     invalidRange: boolean;
+    children?: Snippet;
   } = $props();
 
   const dates = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -61,6 +63,8 @@
 {#if invalidRange}
   <p class="panel-note" role="alert">{t(locale, 'error.invalidForm')}</p>
 {/if}
+
+{@render children?.()}
 
 {#if isCost}
   <ObservationChart {locale} {timeZone} {rows} />
