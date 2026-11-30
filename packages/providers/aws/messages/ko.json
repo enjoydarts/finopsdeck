@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "AWS 무료 계정 플랜을 사용 중인 계정의 남은 크레딧을 미국 달러로 조회합니다.",
+  "description": "AWS 프리 티어 혜택별 월간 사용량과 한도를 확인하세요. 활성 무료 계정 플랜에서는 남은 크레딧(USD)과 플랜 만료까지 남은 시간도 확인할 수 있습니다.",
   "permissions": "리소스 *에 freetier:GetAccountPlanState, freetier:GetFreeTierUsage 권한만 허용하세요. 임시 자격 증명을 사용하는 경우 해당 세션 토큰도 입력하세요.",
   "accessKeyId": "액세스 키 ID",
   "secretAccessKey": "보안 액세스 키",

@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "查询有效 AWS 免费账户计划的剩余美元抵扣额度。",
+  "description": "查看 AWS 免费套餐各项优惠的每月用量和限额。使用有效的免费账户计划时，还可查看剩余美元抵扣额度和计划到期前的剩余时间。",
   "permissions": "仅对资源 * 授予 freetier:GetAccountPlanState, freetier:GetFreeTierUsage。使用临时凭证时，还需输入对应的会话令牌。",
   "accessKeyId": "访问密钥 ID",
   "secretAccessKey": "秘密访问密钥",

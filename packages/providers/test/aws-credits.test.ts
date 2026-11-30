@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { awsSignature, awsAccountPlanRequest } from '../../plugin-sdk/src/aws-freetier.ts';
-import { collectProvider } from '../src/index.ts';
+import { mapProviderQuotaWindows } from '../src/quota-mapping.ts';
+import { collectProvider, collectProviderPage } from '../src/index.ts';
 
 const timestamp = '20150830T123600Z';
 const secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
@@ -97,15 +98,14 @@ test('AWS free-plan credits retain exact USD decimals and real zero through norm
   assert.equal((await collect(fixture.replace('25.00000000000000001', '0')))[0]?.value, '0');
 });
 
-test('ineligible, expired, ambiguous or absent credit data cannot produce a balance', async () => {
+test('invalid balances, inconsistent active expiry and invalid credentials are rejected', async () => {
   for (const body of [
-    fixture.replace('"FREE"', '"PAID"'),
-    fixture.replace('"ACTIVE"', '"EXPIRED"'),
     fixture.replace('2027-01-31', '2026-01-31'),
     fixture.replace('"USD"', '"EUR"'),
     fixture.replace('25.00000000000000001', '-5'),
     fixture.replace('25.00000000000000001', '"20"'),
-    fixture.replace('"accountPlanRemainingCredits"', '"other"')
+    fixture.replace('"2027-01-31T23:59:59Z"', '1801439999'),
+    fixture.replace('"ACTIVE"', '"UNKNOWN"')
   ]) {
     await assert.rejects(collect(body), { code: 'invalid_response' });
   }
@@ -140,4 +140,145 @@ test('AWS JSON 1.0 namespaced errors in the body map to a sanitized credential f
   await assert.rejects(collectProvider('aws', credentials, observed, async () => new Response(JSON.stringify({
     __type:'com.amazon.coral.service#MissingAuthenticationTokenException', message:'private diagnostic'
   }), {status:400,headers:{'content-type':'application/x-amz-json-1.0'}})), {code:'unauthorized',message:'unauthorized'});
+});
+
+type UsageRead = (token: string | undefined) => unknown;
+function awsResponse(payload: unknown) {
+  return new Response(JSON.stringify(payload), {headers:{'content-type':'application/x-amz-json-1.0'}});
+}
+const freePlan = {accountId:'111122223333', accountPlanType:'FREE', accountPlanStatus:'ACTIVE'};
+const usedOffer = {service:'AWS Glue', unit:'Obj-Month', usageType:'Catalog-Storage', actualUsageAmount:2.125};
+
+function readPage(plan: unknown, usage: UsageRead) {
+  return collectProviderPage('aws', credentials, observed, undefined, async (input, init) => {
+    assert.equal(String(input), url.href);
+    const body = JSON.parse(String(init?.body));
+    const target = new Headers(init?.headers).get('x-amz-target');
+    if (target === 'AWSFreeTierService.GetAccountPlanState') {
+      assert.deepEqual(body, {});
+      return plan instanceof Response ? plan : awsResponse(plan);
+    }
+    assert.equal(target, 'AWSFreeTierService.GetFreeTierUsage');
+    assert.equal(body.maxResults, 1000);
+    const payload = usage(body.nextToken);
+    return payload instanceof Response ? payload : awsResponse(payload);
+  });
+}
+
+test('optional free-plan fields are independent and an ineligible plan is a successful empty read', async () => {
+  const until = await readPage({...freePlan,accountPlanExpirationDate:'2026-11-30T02:00:03+02:00'}, () => ({freeTierUsages:[]}));
+  assert.equal(until.error, undefined);
+  assert.deepEqual(until.observations.map(p => [p.metricId,p.value]), [['aws.plan_seconds_remaining','3']]);
+  for (const plan of [freePlan,{...freePlan,accountPlanType:'PAID'}, {...freePlan,accountPlanStatus:'NOT_STARTED'},
+    {...freePlan,accountPlanStatus:'EXPIRED',accountPlanRemainingCredits:{amount:5,unit:'USD'}}]) {
+    const page = await readPage(plan, () => ({freeTierUsages:[usedOffer]}));
+    assert.equal(page.error, undefined);
+    assert.deepEqual(page.sources, [{id:'account_plan',status:'no_data'}, {id:'free_tier_usage',status:'available'}]);
+    assert.deepEqual(page.observations.map(p => [p.metricId,p.value]), [['aws.free_tier_used','2.125']]);
+    assert.ok(page.refreshMetricIds?.includes('aws.free_plan_credits'));
+  }
+});
+
+test('signed usage pages preserve opaque tokens, dimensions, units and source precision across a UTC month', async () => {
+  const token = '  +=/"\n opaque ?# ';
+  const calls: (string | undefined)[] = [];
+  const page = await readPage(freePlan, value => {
+    calls.push(value);
+    return value === undefined ? {freeTierUsages:[{...usedOffer,limit:3,forecastedUsageAmount:4.625}],nextToken:token}
+      : {freeTierUsages:[{service:'AWS Glue',unit:'Request',actualUsageAmount:0,limit:1000}]};
+  });
+  assert.deepEqual(calls, [undefined,token]);
+  assert.equal(page.error, undefined);
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]), [
+    ['aws.free_tier_used','2.125'],['aws.free_tier_limit','3'],['aws.free_tier_remaining','0.875'],['aws.free_tier_forecast','4.625'],
+    ['aws.free_tier_used','0'],['aws.free_tier_limit','1000'],['aws.free_tier_remaining','1000']
+  ]);
+  for (const point of page.observations) {
+    assert.equal(point.periodStart,'2026-11-01T00:00:00.000Z');
+    assert.equal(point.periodEnd,'2026-12-01T00:00:00.000Z');
+    assert.equal(point.coverage,'resource');
+    assert.equal(point.quality,point.metricId === 'aws.free_tier_limit' ? 'actual' : 'estimated');
+    assert.equal(point.currency,undefined);
+  }
+  assert.match(page.resources![0]!.name,/AWS Glue/);
+  assert.match(page.resources![0]!.name,/Obj-Month/);
+  assert.match(page.resources![1]!.name,/Request/);
+});
+
+test('a plan failure preserves completed offers, and confirmed empty offers retire stale readings', async () => {
+  for (const list of [[usedOffer],[]]) {
+    const page = await readPage(new Response(null,{status:403}), () => ({freeTierUsages:list}));
+    assert.equal(page.error,'unauthorized');
+    assert.ok(page.refreshMetricIds?.includes('aws.free_tier_limit'));
+    assert.ok(!page.refreshMetricIds?.includes('aws.free_plan_credits'));
+    assert.equal(page.resources?.length,list.length);
+    assert.equal(page.observations.length,list.length);
+  }
+});
+
+test('malformed, repeated and unbounded continuations or duplicated offers never publish a partial inventory', async () => {
+  const scenarios: [UsageRead, string, number][] = [
+    [() => ({freeTierUsages:[usedOffer],nextToken:''}), 'invalid_response',1],
+    [() => ({freeTierUsages:[usedOffer],nextToken:'x'.repeat(8193)}), 'invalid_response',1],
+    [() => ({freeTierUsages:[],nextToken:'same'}), 'invalid_response',2],
+    [value => ({freeTierUsages:[usedOffer],...(value === undefined ? {nextToken:'last'} : {})}), 'invalid_response',2],
+    [value => ({freeTierUsages:[],nextToken:String(Number(value ?? '0') + 1)}), 'response_too_large',7],
+    [value => value ? new Response(null,{status:429, headers:{'retry-after':'60'}})
+      : {freeTierUsages:[usedOffer],nextToken:'last'}, 'rate_limited',2],
+    [() => ({freeTierUsages:[{...usedOffer,limit:'10'}]}), 'invalid_response',1]
+  ];
+  for (const [usage,expectedError,expectedCalls] of scenarios) {
+    let calls = 0;
+    const page = await readPage({...freePlan,accountPlanRemainingCredits:{amount:0,unit:'USD'}}, token => {
+      calls++;
+      assert.ok(calls <= 7);
+      return usage(token);
+    });
+    assert.deepEqual(page.observations.map(p => [p.metricId,p.value]), [['aws.free_plan_credits','0']]);
+    assert.equal(page.error,expectedError);
+    assert.equal(calls,expectedCalls);
+    assert.equal(page.resources,undefined);
+    assert.ok(!page.refreshMetricIds?.includes('aws.free_tier_used'));
+    if (expectedError === 'rate_limited') assert.ok(page.retryAt);
+  }
+});
+
+test('documented optional identity fields preserve measured siblings and protect an incomplete inventory', async () => {
+  const page = await readPage(freePlan, () => ({freeTierUsages:[
+    {...usedOffer,description:'a'.repeat(1024)}, {service:'',unit:'Request',actualUsageAmount:1}
+  ]}));
+  assert.deepEqual(page.observations.map(p => p.value), ['2.125']);
+  assert.equal(page.resources,undefined);
+  assert.ok(!page.refreshMetricIds?.includes('aws.free_tier_used'));
+});
+
+test('an identifiable offer with no numeric fields still appears in a complete inventory', async () => {
+  const page = await readPage(freePlan, () => ({freeTierUsages:[{service:'AWS Glue',unit:'Request'}]}));
+  assert.deepEqual(page.observations,[]);
+  assert.equal(page.resources?.length,1);
+  assert.ok(page.refreshMetricIds?.includes('aws.free_tier_used'));
+});
+
+test('MTD utilization uses the AWS estimate and the limit for the same offer, excluding forecasts', async () => {
+  const page = await readPage({...freePlan,accountPlanRemainingCredits:{unit:'USD',amount:0}}, () => ({freeTierUsages:[
+    {...usedOffer,limit:3,forecastedUsageAmount:4.625}, {service:'AWS Glue',unit:'Request',limit:1000}
+  ]}));
+  const used = page.observations.find(p => p.metricId === 'aws.free_tier_used')!;
+  assert.equal(used.quality,'estimated');
+  const windows = mapProviderQuotaWindows('aws','connection',page.observations);
+  assert.deepEqual(windows.map(w => [w.used,w.limit,w.scopeId,w.quality,w.kind]),
+    [['2.125','3',used.resourceId,'estimated','free_tier']]);
+});
+
+test('each region keeps its own offer and remaining allowance is bounded at zero', async () => {
+  const offer = {service:'EC2',unit:'Hrs',usageType:'BoxUsage',limit:4};
+  const page = await readPage(freePlan, () => ({freeTierUsages:[
+    {...offer,region:'us-east-1',actualUsageAmount:3.875},
+    {...offer,region:'eu-west-1',actualUsageAmount:4},
+    {...offer,region:'us-west-1',actualUsageAmount:5}
+  ]}));
+  const remaining = page.observations.filter(p => p.metricId === 'aws.free_tier_remaining');
+  assert.deepEqual(remaining.map(p => p.value),['0.125','0','0']);
+  assert.equal(new Set(remaining.map(p => p.resourceId)).size,3);
+  assert.match(remaining[0]!.resourceId,/EC2\/Hrs/);
 });

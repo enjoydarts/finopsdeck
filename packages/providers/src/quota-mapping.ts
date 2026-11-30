@@ -6,6 +6,7 @@ interface Rule {
   limit: string;
   kind: QuotaWindow['kind'];
   usageKind: ProviderObservation['kind'];
+  usageQuality?: 'estimated';
   unit: Unit;
   currency?: string;
   resourcePattern?: RegExp;
@@ -26,6 +27,10 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['aws', [{
+    used:'free_tier_used',limit:'free_tier_limit',kind:'free_tier',usageKind:'period_total',usageQuality:'estimated',unit:'units',
+    scope:'resource',resourcePattern:/^free-tier\//,windowType:'calendar',cadence:'month',sourceRef:'aws.freetier.usage'
+  }]],
   // PayGo v1 reports the billing start. Self-serve allowances are attached by the billing decoder
   // only for the named Standard meter and one identified subscription in that billing period.
   // https://developers.cloudflare.com/api/python/resources/billing/subresources/usage/methods/paygo/
@@ -79,17 +84,18 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const byMetric = Map.groupBy(points.filter((point) => point.source === 'api' && point.quality === 'actual'), (point) => point.metricId);
+  const requiresWindow = providerId === 'aws' || providerId === 'posthog';
+  const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
-    const readings = (metric: string, kind: ProviderObservation['kind']) => Map.groupBy(
+    const readings = (metric: string, kind: ProviderObservation['kind'], quality: 'actual' | 'estimated') => Map.groupBy(
       (byMetric.get(providerId + '.' + metric) ?? []).filter((point) => point.kind === kind && point.unit === rule.unit &&
-        (point.currency ?? undefined) === rule.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
-        (providerId !== 'posthog' || Boolean(point.periodStart && point.periodEnd)) &&
+        point.quality === quality && (point.currency ?? undefined) === rule.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
+        (!requiresWindow || Boolean(point.periodStart && point.periodEnd)) &&
         (rule.windowType !== 'instant' || (!point.periodStart && !point.periodEnd && !point.resetAt))), sampleKey
     );
-    const limits = readings(rule.limit, 'limit');
-    for (const [key, usage] of readings(rule.used, rule.usageKind)) {
+    const limits = readings(rule.limit, 'limit', 'actual');
+    for (const [key, usage] of readings(rule.used, rule.usageKind, rule.usageQuality ?? 'actual')) {
       const allowance = limits.get(key);
       if (usage.length !== 1 || allowance?.length !== 1) continue;
       const used = usage[0]!;
@@ -100,7 +106,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
           kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
           windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
-          timezone: null, observedAt: used.observedAt, sourceRef: rule.sourceRef, quality: 'actual',
+          timezone: null, observedAt: used.observedAt, sourceRef: rule.sourceRef, quality: rule.usageQuality ?? 'actual',
           coverage: used.completeness === 'complete' && limit.completeness === 'complete' ? 'complete' : 'unknown'
         }));
       } catch (error) {
@@ -110,7 +116,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   }
   if (providerId === 'upstash') {
     for (const point of byMetric.get('upstash.request_limit') ?? []) {
-      if (!point.quotaLimitKind || point.kind !== 'limit' || point.unit !== 'commands' || point.coverage !== 'resource' ||
+      if (point.quality !== 'actual' || !point.quotaLimitKind || point.kind !== 'limit' || point.unit !== 'commands' || point.coverage !== 'resource' ||
         !/^redis\/[a-zA-Z0-9_-]+$/.test(point.resourceId)) continue;
       windows.push(normalizeQuotaWindow({
         connectionId, metricKey: point.metricId, scopeId: point.resourceId, scope: 'resource', used: null,

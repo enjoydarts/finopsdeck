@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "Créditos restantes em USD para um plano gratuito ativo da conta AWS.",
+  "description": "Acompanhe o uso mensal e os limites das ofertas do nível gratuito. Para um plano gratuito ativo, veja também o saldo de créditos em USD e o tempo até o vencimento do plano.",
   "permissions": "Conceda apenas freetier:GetAccountPlanState, freetier:GetFreeTierUsage no recurso *. Para credenciais temporárias, informe também o token de sessão correspondente.",
   "accessKeyId": "ID da chave de acesso",
   "secretAccessKey": "Chave de acesso secreta",

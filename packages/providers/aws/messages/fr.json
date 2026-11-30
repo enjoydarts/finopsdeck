@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "Crédits restants en USD pour un compte AWS dont le forfait gratuit est actif.",
+  "description": "Suivez la consommation mensuelle et les plafonds des offres gratuites. Pour un forfait gratuit actif, consultez aussi les crédits restants en USD et le temps restant avant son expiration.",
   "permissions": "Accordez uniquement freetier:GetAccountPlanState, freetier:GetFreeTierUsage sur la ressource *. Si vous utilisez des identifiants temporaires, saisissez également le jeton de session associé.",
   "accessKeyId": "Identifiant de la clé d’accès",
   "secretAccessKey": "Clé d’accès secrète",

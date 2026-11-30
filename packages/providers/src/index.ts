@@ -3,10 +3,12 @@ export { ProviderError, type CollectionPage, type CollectionResource, type Provi
 export { cloudflareAccountMetricIds } from '../cloudflare/finops.ts'
 import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
 import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } from '../cloudflare/adapter.ts'
+import { collectAwsFreeTier } from '../aws/adapter.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 import { adapters, observations } from './collectors.ts'
+import { isCostObservation } from './observations.ts'
 import { organizationBilling } from './organization-billing.ts'
 import { expansionAdapters } from '../expansion/adapters.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
@@ -63,9 +65,9 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
       const observed = await snapshot(ctx)
       const capabilities = manifest.capabilities.filter(cap => observed.some(row => {
         if (cap === 'balance') return row.kind === 'balance'
-        if (cap === 'cost') return row.kind === 'cost'
+        if (cap === 'cost') return isCostObservation(row)
         if (cap === 'quota') return row.kind === 'limit'
-        return ['counter','period_total','gauge'].includes(row.kind)
+        return !isCostObservation(row) && ['counter','period_total','gauge'].includes(row.kind)
       }))
       return {capabilities, resources:observed.length ? [{id:ctx.resourceId, coverage:observed[0]!.coverage}] : []}
     },
@@ -82,6 +84,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'aws') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectAwsFreeTier(plugin.manifest,credentials,now,fetcher)
+  }
   const billing = organizationBilling.get(id)
   if (billing) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -242,7 +248,11 @@ export async function collectProvider(id: string, credentials: Record<string,str
     if (!points.length && failure) throw new ProviderError(failure)
     return points
   }
-  if (id !== 'cloudflare') return (await collectProviderPage(id,credentials,asOf,undefined,fetcher)).observations
+  if (id !== 'cloudflare') {
+    const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
+    if (id === 'aws' && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    return page.observations
+  }
 
   const points: ProviderObservation[] = []
   const seen = new Set<string>()

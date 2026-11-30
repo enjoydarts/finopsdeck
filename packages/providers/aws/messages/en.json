@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "Remaining USD credits on an active AWS Free account plan.",
+  "description": "Track monthly Free Tier offer usage and allowances, plus remaining USD credits and time to expiration for an active Free plan.",
   "permissions": "Grant only freetier:GetAccountPlanState, freetier:GetFreeTierUsage on resource *. For temporary credentials, also enter the matching session token.",
   "accessKeyId": "Access key ID",
   "secretAccessKey": "Secret access key",

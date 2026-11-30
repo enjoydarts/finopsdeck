@@ -12,7 +12,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
 | Apify | Experimental | Pending | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
 | Atlas Cloud | Experimental | Pending | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
-| AWS | Experimental | Pending | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
+| AWS | Experimental | [Batch 3](aws.md) | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
 | Bannerbear | Experimental | Pending | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
 | Better Stack | Experimental | Pending | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/per-product/) |
 | Bird (MessageBird) | Experimental | Pending | [Vendor documentation](https://developers.messagebird.com/api/balance/) |
@@ -30,7 +30,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Cloudinary | Experimental | Pending | [Vendor documentation](https://cloudinary.com/documentation/provisioning_api) |
 | Compute Network | Experimental | Pending | [Vendor documentation](https://docs.compute.tech/api#balance) |
 | ConvertAPI | Experimental | Pending | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
-| Datadog | Experimental | Pending | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
+| Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
 | DataForSEO | Experimental | Pending | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
 | DeepSeek | Experimental | Pending | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
 | DigitalOcean | Experimental | Pending | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
@@ -101,6 +101,6 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
 | Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |
 | Venice | Experimental | Pending | [Vendor documentation](https://docs.venice.ai/api-reference/endpoint/billing/balance) |
-| Vercel | Experimental | Pending | [Vendor documentation](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) |
+| Vercel | Experimental | [Batch 3](vercel.md) | [Vendor documentation](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) |
 | Vultr | Experimental | Pending | [Vendor documentation](https://docs.vultr.com/platform/billing/view-payment-history) |
 | Wasabi | Experimental | Pending | [Vendor documentation](https://docs.wasabi.com/apidocs/stats-api-get-v1standalone-utilizations) |

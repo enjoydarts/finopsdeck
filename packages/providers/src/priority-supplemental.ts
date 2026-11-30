@@ -1,6 +1,5 @@
 import { object, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
-import { decodeFreeTierUsage } from '../aws/adapter.ts'
 import { betterstackCost, betterstackPricing } from './organization-usage-adapters.ts'
 import { anthropicUsage, openaiSpendLimit, openaiUsage } from './report-adapters.ts'
 import { openaiSpendAlerts, githubBudgets, digitaloceanPrepayment, digitaloceanLedger } from './budget-reports.ts'
@@ -40,7 +39,6 @@ function mistralRates(row: Record<string,unknown>): RawMetric[] {
 }
 
 export const prioritySupplemental = new Map<string,readonly SupplementalAdapter[]>([
-  ['aws',[{path:'/',auth:'aws-freetier',responseFormat:'aws-json',awsOperation:'GetFreeTierUsage',decode:decodeFreeTierUsage}]],
   ['openai',[{path:'/v1/organization/spend_limit',auth:'bearer',decode:openaiSpendLimit},{path:'/v1/organization/spend_alerts?limit=100',auth:'bearer',decode:openaiSpendAlerts},...Object.keys(openaiUsageFields).map(openaiUsage)]],
   ['anthropic',[{path:'/v1/organizations/analytics/usage?limit=1',auth:'anthropic',window:'previous_utc_day_iso',history:'day',decode:anthropicUsage}]],
   ['github',[{path:'/organizations/{organization}/settings/billing/usage/summary',auth:'github',window:'previous_utc_day_parts',history:'day',decode:githubSummary},

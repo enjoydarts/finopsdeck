@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "查詢有效 AWS 免費帳戶方案剩餘的美元抵用額度。",
+  "description": "查看 AWS 免費方案各項優惠的每月用量與額度。使用有效的免費帳戶方案時，還可查看剩餘的美元抵用額度及方案到期前的剩餘時間。",
   "permissions": "僅對資源 * 授予 freetier:GetAccountPlanState, freetier:GetFreeTierUsage。使用臨時憑證時，請一併輸入對應的工作階段權杖。",
   "accessKeyId": "存取金鑰 ID",
   "secretAccessKey": "秘密存取金鑰",

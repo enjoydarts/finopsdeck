@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "有効な AWS 無料アカウントプランの残りクレジットを米ドルで取得します。",
+  "description": "AWS 無料利用枠の月間使用量と上限を確認できます。有効な無料アカウントプランでは、残りの米ドルクレジットと有効期限までの時間も表示します。",
   "permissions": "リソース * に対して freetier:GetAccountPlanState, freetier:GetFreeTierUsage のみを許可してください。一時認証情報の場合は、対応するセッショントークンも入力します。",
   "accessKeyId": "アクセスキー ID",
   "secretAccessKey": "シークレットアクセスキー",

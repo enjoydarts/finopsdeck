@@ -5,6 +5,7 @@ import {findProvider,isPrimaryMetric} from './catalog.ts'
 import {utcDailyVariableCostMetrics} from './forecast-sources.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
+import {isCostObservation} from './observations.ts'
 import {expansionById} from '../expansion/definitions.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
@@ -65,6 +66,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   const fallback: MetricMetadata = {serviceKey:provider.id,grain:'unknown',scope:'unknown',history:false,
     aggregation:metric.kind === 'period_total' || metric.kind === 'cost' ? 'none' : 'last',
     sourceDocsUrl:isPrimaryMetric(metric.id) && provider.docsUrl ? provider.docsUrl : null}
+  if (provider.id === 'aws') {
+    const offer = key.startsWith('free_tier_')
+    return {...fallback,scope:offer ? 'resource' : 'account',grain:offer ? 'monthly' : 'instant',aggregation:'last',
+      sourceDocsUrl:offer ? 'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetFreeTierUsage.html' : provider.docsUrl}
+  }
   const expansion = expansionById.get(provider.id)
   if (expansion) return {...fallback,scope:'account',grain:'instant',...expansion.metadata?.[key]}
   if (provider.id === 'oci') {
@@ -111,8 +117,10 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   if (provider.id === 'datadog') {
     const historical = key.startsWith('historical_')
+    const report = historical ? 'historical' : key === 'estimated_cost' ? 'estimated' : 'projected'
     return {...fallback,grain:'monthly',
-      scope:historical && key !== 'historical_cost' ? 'resource' : 'account',aggregation:'last',history:historical}
+      scope:historical && key !== 'historical_cost' ? 'resource' : 'account',aggregation:'last',history:historical,
+      sourceDocsUrl:`https://docs.datadoghq.com/api/latest/usage-metering/get-${report}-cost-across-your-account/`}
   }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
@@ -192,7 +200,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
-    ['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
+    ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
@@ -205,7 +213,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (id === 'vast_ai' || id === 'neon') verificationByCapability.billing = 'planned'
+  if (id === 'aws' || id === 'vast_ai' || id === 'neon') verificationByCapability.billing = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -233,8 +241,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     else if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
   }
-  if (id === 'clickhouse_cloud' || id === 'elastic_cloud') {
-    const keys = id === 'clickhouse_cloud' ? ['usage_cost','inference_usage_cost'] : ['consumption','invoices']
+  if (id === 'clickhouse_cloud' || id === 'elastic_cloud' || id === 'datadog') {
+    const keys = id === 'clickhouse_cloud' ? ['usage_cost','inference_usage_cost'] : id === 'elastic_cloud'
+      ? ['consumption','invoices'] : ['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']
     const billing = page.sources?.filter(source => keys.includes(source.id)) ?? []
     if (billing.some(source => source.status !== 'unavailable')) states.billing = 'supported'
     else if (billing.some(source => source.error === 'unauthorized')) states.billing = 'permission_required'
@@ -251,7 +260,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const point of page.observations) {
     if (point.unit === 'money' && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
-    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' ? 'balance' : point.kind === 'cost' ? 'billing' : 'usage'
+    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' ? 'balance' : isCostObservation(point) ? 'billing' : 'usage'
     states[key] = 'supported'
     if (point.coverage === 'resource') states.resources = 'supported'
     if (kind === 'history') states.historicalUsage = 'supported'

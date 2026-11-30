@@ -6,6 +6,7 @@ import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts'
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
 import { loadMonthlyCosts, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { queryMetrics } from '../src/lib/server/data.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
 const end = '2026-11-21T00:00:00.000Z';
@@ -83,6 +84,56 @@ test('organization analytics amounts are reported costs in their original curren
     }]);
     assert.deepEqual([record?.grain,record?.billingCurrency,record?.reportedCost,record?.billedCost,record?.effectiveCost],
       ['daily',currency,'0',null,null]);
+  }
+});
+
+test('Datadog estimate migration preserves values and changes the estimates only', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (file:string) => db.exec(readFileSync(new URL(`../../../packages/db/migrations/${file}.sql`,import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES ('dd','datadog','Datadog','connected','2026-11-24T00:00:00.000Z',0),
+      ('another','cloudflare','Cloudflare','connected','2026-11-24T00:00:00.000Z',0);`);
+  const insert = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,
+    source_ref,billing_currency,estimated_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?, 'test/1','estimate','previous-source','EUR',?,?,'billing_cycle','account','complete',?)`);
+  insert.run('dd','estimate','2.123456789012345678','datadog.estimated_cost',observedAt);
+  insert.run('dd','other','8','datadog.historical_cost',observedAt);
+  insert.run('another','different-connection','10','datadog.estimated_cost',observedAt);
+  migrate('0026_datadog_estimate_provenance');
+  migrate('0026_datadog_estimate_provenance');
+  assert.deepEqual(db.prepare(`SELECT source_record_key,source_ref,grain,estimated_cost,billing_currency,billed_cost
+    FROM cost_records ORDER BY source_record_key`).all().map(row => Object.values(row)),[
+    ['different-connection','previous-source','billing_cycle','10','EUR',null],
+    ['estimate','https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/',
+      'month_to_date','2.123456789012345678','EUR',null],
+    ['other','previous-source','billing_cycle','8','EUR',null]
+  ]);
+});
+
+test('connection metric tabs separate monetary forecasts from usage in current and historical readings', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0020_observation_period_identity']) {
+    sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
+  }
+  sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES ('dd','datadog','Datadog','connected','2026-11-24T00:00:00.000Z',0),
+      ('vc','vercel','Vercel','connected','2026-11-24T00:00:00.000Z',0);`);
+  for (const table of ['metric_current','observations']) {
+    const insert = sql.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+      quality,coverage,completeness,observed_at) VALUES (?,'account',?,?,'1',?,?,'api','actual','account','complete',?)`);
+    insert.run('dd','datadog.projected_cost','gauge','money','EUR',observedAt);
+    insert.run('vc','vercel.daily_effective_cost','gauge','money','USD',observedAt);
+    insert.run('vc','vercel.daily_consumed_quantity','period_total','units','',observedAt);
+  }
+  const db = {prepare(query:string) { return {bind(...args:Array<string|number>) {
+    return {all:async () => ({results:sql.prepare(query).all(...args)})};
+  }}; }} as unknown as D1Database;
+  for (const history of [false,true]) {
+    const rows = (kinds:readonly string[]) => queryMetrics(db,{history,limit:10,kinds,financialKinds:true});
+    assert.deepEqual((await rows(['cost'])).map(row => row.metricId),['datadog.projected_cost','vercel.daily_effective_cost']);
+    assert.deepEqual((await rows(['gauge','period_total'])).map(row => row.metricId),['vercel.daily_consumed_quantity']);
   }
 });
 

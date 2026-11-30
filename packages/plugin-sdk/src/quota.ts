@@ -44,7 +44,9 @@ export function normalizeQuotaWindow(window: QuotaWindow): QuotaWindow {
   const { connectionId, metricKey, scopeId, scope, kind, limitKind, unit, windowType, windowCadence,
     coverage, quality, sourceRef, timezone } = window;
   const identifier = /^[a-zA-Z0-9._:/-]{1,256}$/;
-  if (![connectionId, metricKey, scopeId].every((value) => typeof value === 'string' && identifier.test(value)) ||
+  const resourceId = /^(?:[a-zA-Z0-9._:/!~*'()-]|%[0-9A-Fa-f]{2}){1,4096}$/;
+  if (![connectionId, metricKey].every((value) => typeof value === 'string' && identifier.test(value)) ||
+    typeof scopeId !== 'string' || scopeId.length > 4096 || !(scope === 'resource' ? resourceId : identifier).test(scopeId) ||
     (scope !== 'account' && scope !== 'resource') || !kinds.includes(kind) || !limitKinds.includes(limitKind) ||
     !metricUnits.includes(unit) || !windowTypes.includes(windowType) || (windowCadence != null && !cadences.includes(windowCadence)) ||
     !coverages.includes(coverage) || !['actual', 'estimated', 'manual'].includes(quality) ||

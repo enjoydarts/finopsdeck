@@ -26,6 +26,14 @@ test('a provider without a custom layout uses standard sections and charts', () 
   assert.equal(supabase.sections.find(section => section.label === 'usage')?.metrics[0]?.chart, 'point')
 })
 
+test('Vercel groups both financial axes outside the usage quantities', () => {
+  const sections = findProviderDashboard('vercel')!.sections
+  assert.deepEqual(sections.find(section => section.id === 'billing')?.metrics.map(metric => metric.id),
+    ['vercel.daily_billed_cost','vercel.daily_effective_cost'])
+  assert.deepEqual(sections.find(section => section.id === 'usage')?.metrics.map(metric => metric.id),
+    ['vercel.daily_consumed_quantity','vercel.daily_pricing_quantity'])
+})
+
 test('Cloudflare puts overall billing first and groups metrics by Cloudflare service', () => {
   const {sections} = findProviderDashboard('cloudflare')!
   assert.deepEqual(sections.map(({label}) => label), [

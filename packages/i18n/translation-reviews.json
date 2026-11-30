@@ -448,7 +448,7 @@
     ]
   },
   "provider/aws": {
-    "revision": "f86d7bb63555c0b1cfb0e146bac6d8e19dcb6678fdf7165363bb18172d1fc9a6",
+    "revision": "98626e8c7973d85a804678be44f172f9ab6f5d3a8a7c5a01617c6589536b952c",
     "locales": [
       "de",
       "es",

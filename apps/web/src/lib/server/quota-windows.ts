@@ -101,21 +101,27 @@ export async function listQuotaWindows(db: D1Database, options: QuotaReadScope):
       NULLIF(q.window_cadence, '') AS windowCadence, q.window_id AS windowId, q.used, q.quota_limit AS "limit",
       q.limit_kind AS limitKind, q.window_start AS windowStart, q.window_end AS windowEnd, q.reset_at AS resetAt,
       q.timezone, q.observed_at AS observedAt, q.quality, q.coverage, q.source_ref AS sourceRef, c.status AS connectionStatus,
-      c.label AS connectionLabel, c.provider_id AS providerId, r.name AS resourceName
+      c.label AS connectionLabel, c.provider_id AS providerId, c.resource_inventory_at AS inventoryAt, r.name AS resourceName
     FROM latest q JOIN connections c ON c.id = q.connection_id
     LEFT JOIN collection_resources r ON r.connection_id = q.connection_id AND r.resource_id = q.scope_id
     WHERE q.rank = 1
     ORDER BY q.connection_id, q.scope, q.scope_id, q.metric_key, q.kind, q.unit, q.currency, q.window_type, q.window_cadence, q.origin
-  `).bind(...args).all<QuotaWindow & { windowId: string; connectionStatus: string; connectionLabel: string; providerId: string; resourceName: string | null }>();
+  `).bind(...args).all<QuotaWindow & { windowId: string; connectionStatus: string; connectionLabel: string; providerId: string;
+    inventoryAt: string | null; resourceName: string | null }>();
 
   const staleBefore = Date.parse(asOf) - maxSnapshotAgeMs;
-  return results.map(({ connectionStatus, ...row }) => ({
-    ...row,
-    remaining: remainingQuota(row),
-    utilizationPercent: quotaUtilizationPercent(row),
-    availability: connectionStatus === 'paused' || Date.parse(row.observedAt) <= staleBefore ||
-      (row.windowEnd !== null && row.windowEnd <= asOf) || (row.resetAt !== null && row.resetAt <= asOf) ? 'stale' : 'available'
-  }));
+  return results.map(({ connectionStatus, inventoryAt, ...row }) => {
+    // A complete newer AWS offer list either writes a new matching usage and limit or retires the pair.
+    const retiredOffer = row.providerId === 'aws' && row.sourceRef === 'aws.freetier.usage' &&
+      inventoryAt !== null && inventoryAt <= asOf && inventoryAt > row.observedAt;
+    return {
+      ...row,
+      remaining: remainingQuota(row),
+      utilizationPercent: quotaUtilizationPercent(row),
+      availability: connectionStatus === 'paused' || retiredOffer || Date.parse(row.observedAt) <= staleBefore ||
+        (row.windowEnd !== null && row.windowEnd <= asOf) || (row.resetAt !== null && row.resetAt <= asOf) ? 'stale' : 'available'
+    };
+  });
 }
 
 function remainingQuota(row: QuotaWindow): string | null {

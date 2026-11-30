@@ -27,5 +27,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 2 | Anthropic | [Audit](anthropic.md) |
 | 2 | OpenAI | [Audit](openai.md) |
 | 2 | Neon | [Audit](neon.md) |
+| 3 | Vercel | [Audit](vercel.md) |
+| 3 | AWS | [Audit](aws.md) |
+| 3 | Datadog | [Audit](datadog.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

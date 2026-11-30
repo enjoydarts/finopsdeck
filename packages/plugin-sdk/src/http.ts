@@ -12,6 +12,7 @@ export interface Endpoint {
   readonly json?: (asOf: string) => Readonly<Record<string,unknown>>
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
+  readonly awsNextToken?: string
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
@@ -144,24 +145,34 @@ export function createMongoAtlasBillingReader(manifest: Manifest, credentials: R
   }
 }
 
-function rateLimitError(response: Response) {
+function rateLimitError(response: Response, reset?: 'relative' | 'unix') {
+  const now = Date.now();
   const value = response.headers.get('retry-after')?.trim();
-  const retryAt = !value ? undefined : /^\d+$/.test(value) ? Date.now() + Number(value) * 1_000 : Date.parse(value);
+  let retryAt = !value ? undefined : /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
+  if (!Number.isSafeInteger(retryAt) && reset) {
+    const seconds = response.headers.get('x-ratelimit-reset')?.trim();
+    if (seconds && /^\d+$/.test(seconds)) retryAt = (reset === 'relative' ? now : 0) + Number(seconds) * 1_000;
+  }
   return new ProviderError('rate_limited', Number.isSafeInteger(retryAt) ? retryAt : undefined);
+}
+
+function awsResponseError(response: Response, type: unknown) {
+  const error = awsFreeTierError(type)
+  return error.code === 'rate_limited' ? rateLimitError(response) : error
 }
 
 async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
-    if (type) throw awsFreeTierError(type)
+    if (type) throw awsResponseError(response,type)
   } else if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized',undefined,response.status)
-    if (response.status === 429) throw rateLimitError(response)
     throw new ProviderError('upstream_error',undefined,response.status)
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
   const isExpectedMedia = format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
-  if (!isExpectedMedia || !response.body) throw new ProviderError('invalid_response')
+  if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
+  if (!response.body) return {rows:[]}
   if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
   const reader = response.body.getReader()
   const cancelRead = () => { void reader.cancel().catch(() => {}) }
@@ -181,11 +192,12 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
     body += decoder.decode()
     if (format === 'jsonl') {
       // Expose report rows only after the entire bounded stream has arrived and parsed.
-      const lines = body.trimEnd().split(/\r?\n/)
+      const content = body.trimEnd()
+      const lines = content ? content.split(/\r?\n/) : []
       return {rows:lines.map(line => object(parseLosslessJson(line)))}
     }
     const parsed = parseLosslessJson(body)
-    if (format === 'aws-json' && !response.ok) throw awsFreeTierError(object(parsed).__type)
+    if (format === 'aws-json' && !response.ok) throw awsResponseError(response,object(parsed).__type)
     return parsed
   } catch (error) {
     if (error instanceof ProviderError) throw error
@@ -211,7 +223,11 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-      if (auth === 'oci-usage' && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      const completeOnly = auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' || format === 'jsonl'
+      if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if (response.status === 429) {
+        throw rateLimitError(response,auth === 'datadog' ? 'relative' : requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
+      }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
       return {payload:await readJson(response,controller.signal,format),headers:response.headers}
     })()])
@@ -229,6 +245,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
   validateCredentials(manifest, credentials)
+  if (endpoint.awsNextToken !== undefined && (manifest.id !== 'aws' || endpoint.auth !== 'aws-freetier' ||
+      endpoint.awsOperation !== 'GetFreeTierUsage')) throw new ProviderError('invalid_manifest')
   if (endpoint.emptyPost && (manifest.id !== 'nanogpt' || endpoint.path !== '/api/check-balance' || endpoint.auth !== 'x-api-key' ||
     endpoint.json || endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation)) {
     throw new ProviderError('invalid_manifest')
@@ -532,7 +550,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth !== 'aws-freetier') headers.authorization = 'Bearer ' + credentials.apiKey
       if (body !== undefined) headers['content-type'] = 'application/json'
       const result = await fetchProviderJson(requestUrl,() => endpoint.auth === 'aws-freetier'
-        ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
+        ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation, endpoint.awsNextToken)
         : {method:body === undefined && !endpoint.emptyPost ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
       return result.payload
     }

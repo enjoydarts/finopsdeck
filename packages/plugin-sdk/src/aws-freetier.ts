@@ -39,12 +39,19 @@ export async function awsAccountPlanRequest(
   url: URL,
   credentials: Record<string, string>,
   now = new Date(),
-  operation: 'GetAccountPlanState' | 'GetFreeTierUsage' = 'GetAccountPlanState'
+  operation: 'GetAccountPlanState' | 'GetFreeTierUsage' = 'GetAccountPlanState',
+  nextToken?: string
 ): Promise<RequestInit> {
   if (url.href !== awsFreeTierOrigin + '/') throw new ProviderError('invalid_manifest');
   if (operation !== 'GetAccountPlanState' && operation !== 'GetFreeTierUsage') throw new ProviderError('invalid_manifest');
+  if (nextToken !== undefined) {
+    if (operation !== 'GetFreeTierUsage') throw new ProviderError('invalid_manifest');
+    if (typeof nextToken !== 'string' || !nextToken.isWellFormed() || !nextToken.length || [...nextToken].length > 8192) {
+      throw new ProviderError('unsupported_cursor');
+    }
+  }
   const target = 'AWSFreeTierService.' + operation;
-  const body = operation === 'GetFreeTierUsage' ? '{"maxResults":1000}' : '{}';
+  const body = operation === 'GetFreeTierUsage' ? JSON.stringify({maxResults:1000,nextToken}) : '{}';
   const { accessKeyId, secretAccessKey, sessionToken } = credentials;
   if (
     typeof accessKeyId !== 'string' ||

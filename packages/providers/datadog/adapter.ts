@@ -36,15 +36,15 @@ function identifier(value: unknown) {
   return value
 }
 
-function accountTotal(rows: Row[], route: Endpoint, period: Period, unit?: string, account?: string): RawMetric[] {
+function accountTotal(rows: Row[], route: Endpoint, period: Period, unit?: string): RawMetric[] {
   const value = rows[0]?.[route === 'projected_cost' ? 'projected_total_cost' : 'total_cost']
   if (value == null) return []
   if (!unit) throw new ProviderError('invalid_credentials')
   return [[route,amount(value),{...period,currency:currency(unit),quality:route === 'historical_cost' ? 'actual' : 'estimated',
-    resourceId:'account',coverage:'account',costEvidence:{billingAccountId:account}}]]
+    resourceId:'account',coverage:'account'}]]
 }
 
-function productCharges(summary: Row[], period: Period, unit: string, account?: string): RawMetric[] {
+function productCharges(summary: Row[], period: Period, unit: string): RawMetric[] {
   const lines = summary[0]?.charges
   if (lines == null) return []
   if (!Array.isArray(lines)) throw new ProviderError('invalid_response')
@@ -60,7 +60,7 @@ function productCharges(summary: Row[], period: Period, unit: string, account?: 
   }
   return Array.from(totals).flatMap(([id,{name,value}]):RawMetric[] => value === null ? [] : [
     ['historical_product_cost',value,{...period,currency:unit,coverage:'resource',resourceId:id,
-      costEvidence:{billingAccountId:account,serviceName:name}}]
+      costEvidence:{serviceName:name}}]
   ])
 }
 
@@ -111,25 +111,22 @@ export async function collectDatadogBilling(
     const http = createProviderHttp(manifest,{auth:'datadog',path:base + route + '?' + params},credentials,fetcher,undefined,asOf)
     const rows = rowsOf(object(await http.get()),route,period,subOrgs)
     const accountIds = new Set(rows.filter(row => row.account_public_id != null).map(row => identifier(row.account_public_id)))
-    if (accountId) accountIds.add(accountId)
     if (accountIds.size > 1) throw new ProviderError('invalid_response')
-    if (!subOrgs && rows[0]?.public_id != null) {
-      const org = identifier(rows[0].public_id)
-      if (parentOrg && parentOrg !== org) throw new ProviderError('invalid_response')
-      parentOrg = org
-    }
-    accountId = accountIds.values().next().value
-    return rows
+    const parent = !subOrgs && rows[0]?.public_id != null ? identifier(rows[0].public_id) : undefined
+    return {rows,account:accountIds.values().next().value,parent}
   }
-  // The summary's organization ID remains stable even when the API omits its optional account ID.
-  function billingAccount() {
-    const id = parentOrg ?? accountId
-    return id ? credentials.site + '/' + id : undefined
-  }
-  async function collect(metric: Metric, get: () => Promise<RawMetric[]>) {
+  async function collect(metric: Metric, report: ReturnType<typeof read>, decode: (rows: Row[]) => RawMetric[]) {
     try {
-      const raw = await get()
-      if (raw.length) points.push(...observations(ctx,raw))
+      const {rows,account,parent} = await report
+      if ((account && accountId && account !== accountId) || (parent && parentOrg && parent !== parentOrg)) {
+        throw new ProviderError('invalid_response')
+      }
+      const raw = decode(rows)
+      if (raw.length) {
+        points.push(...observations(ctx,raw))
+        accountId ??= account
+        parentOrg ??= parent
+      }
       sources.push({id:metric,status:raw.length ? 'available' : 'no_data'})
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause
@@ -139,10 +136,9 @@ export async function collectDatadogBilling(
   }
 
   const summary = read('historical_cost',historical)
-  await collect('historical_cost',async () => accountTotal(await summary,'historical_cost',historical,unit,billingAccount()))
-  await collect('historical_product_cost',async () => productCharges(await summary,historical,unit,billingAccount()))
-  await collect('historical_org_cost',async () => {
-    const rows = await read('historical_cost',historical,true)
+  await collect('historical_cost',summary,rows => accountTotal(rows,'historical_cost',historical,unit))
+  await collect('historical_product_cost',summary,rows => productCharges(rows,historical,unit))
+  await collect('historical_org_cost',read('historical_cost',historical,true),rows => {
     const seen = new Set<string>()
     const raw: RawMetric[] = []
     for (const row of rows) {
@@ -154,18 +150,22 @@ export async function collectDatadogBilling(
       if (typeof row.org_name === 'string' && row.org_name.trim() && row.org_name.length <= 512 && !/[\x00-\x1f\x7f]/.test(row.org_name)) {
         names.set(resourceId,row.org_name)
       }
-      raw.push(['historical_org_cost',amount(row.total_cost),{...historical,currency:unit,coverage:'resource',resourceId,
-        costEvidence:{billingAccountId:billingAccount()}}])
+      raw.push(['historical_org_cost',amount(row.total_cost),{...historical,currency:unit,coverage:'resource',resourceId}])
     }
     return raw
   })
   if (date === undefined) {
     for (const route of ['estimated_cost','projected_cost'] as const) {
-      await collect(route,async () => accountTotal(await read(route,current),route,current,unit,billingAccount()))
+      await collect(route,read(route,current),rows => accountTotal(rows,route,current,unit))
     }
   }
   const error = sources.find(source => source.error)?.error
   if (error && sources.every(source => source.status === 'unavailable')) throw new ProviderError(error,retryAt || undefined)
+  // A later summary may supply the parent ID omitted by an earlier report.
+  if (parentOrg) {
+    const billingAccountId = credentials.site + '/' + parentOrg
+    for (const point of points) point.costEvidence = {...point.costEvidence,billingAccountId}
+  }
   const resources = points.filter(p => p.coverage === 'resource').map(({resourceId:id}) =>
     ({id,name:names.get(id) ?? id.split('/').slice(1).map(decodeURIComponent).join(' / ')}))
   return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),

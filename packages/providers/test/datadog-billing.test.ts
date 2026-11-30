@@ -3,6 +3,8 @@ import {test} from 'node:test'
 import {collectDatadogBilling} from '../datadog/adapter.ts'
 import {findProvider} from '../src/catalog.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
+import {discoverConnectionCapabilities,findPlugin,providerHistoryCadence} from '../src/index.ts'
+import {parseLosslessJson} from '../../plugin-sdk/src/index.ts'
 
 const now = '2026-11-30T12:00:00Z'
 const credentials = {apiKey:'fixture',site:'datadoghq.eu',billingCurrency:'EUR'}
@@ -125,8 +127,6 @@ test('Datadog requires a real source currency and an exact provider site before 
 })
 
 test('Datadog registered SDK projection requires a source currency and preserves estimated quality',async () => {
-  const {findPlugin,providerHistoryCadence} = await import('../src/index.ts')
-  const {parseLosslessJson} = await import('../../plugin-sdk/src/index.ts')
   assert.equal(providerHistoryCadence('datadog'),'month')
   const plugin = findPlugin('datadog')!
   const ctx = {now,resourceId:'account',http:{get:async () => parseLosslessJson(JSON.stringify({data:[
@@ -135,4 +135,80 @@ test('Datadog registered SDK projection requires a source currency and preserves
   await assert.rejects(plugin.collect(ctx,'snapshot'),{code:'invalid_credentials'})
   const page = await plugin.collect({...ctx,billingCurrency:'JPY'},'snapshot')
   assert.deepEqual(page.observations.map(p => [p.kind,p.value,p.currency,p.quality]),[['gauge','23.5','JPY','estimated']])
+})
+
+test('Datadog identifies the MTD estimate and its exact API source in the cost record',async () => {
+  const page = await run(url => url.pathname.endsWith('/estimated_cost') ?
+    {data:[row(dates.current,{total_cost:25})]} : {data:[]})
+  const [cost] = await mapCostRecords('datadog','test',page.observations)
+  assert.equal(cost?.grain,'month_to_date')
+  assert.equal(cost.sourceRef,'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/')
+  assert.equal(cost.estimatedCost,'25')
+  assert.equal(cost.billedCost,null)
+  assert.equal(cost.effectiveCost,null)
+})
+
+test('Datadog defers retry until its rate limit reset measured in seconds',async () => {
+  const before = Date.now()
+  const page = await run(url => url.pathname.endsWith('/projected_cost') ?
+    new Response('',{status:429,headers:{'X-RateLimit-Reset':'120'}}) : {data:[]})
+  assert.equal(page.error,'rate_limited')
+  assert.ok(page.retryAt && page.retryAt >= before + 120_000 && page.retryAt <= Date.now() + 120_000)
+})
+
+test('Datadog uses one confirmed summary organization across a collection when the historical summary omits its optional organization ID',async () => {
+  const page = await run(url => {
+    if (url.searchParams.get('view') === 'sub-org') {
+      return {data:[row(dates.previous,{public_id:'child',account_public_id:'account1',total_cost:5})]}
+    }
+    if (url.pathname.endsWith('/historical_cost')) {
+      return {data:[row(dates.previous,{public_id:undefined,account_public_id:'account1',total_cost:5})]}
+    }
+    if (url.pathname.endsWith('/estimated_cost')) return {data:[row(dates.current,{account_public_id:'account1',total_cost:7})]}
+    return {data:[]}
+  })
+  assert.deepEqual(page.observations.map(p => p.costEvidence?.billingAccountId),
+    ['datadoghq.eu/parent','datadoghq.eu/parent','datadoghq.eu/parent'])
+})
+
+test('Datadog keeps an unavailable allocation report from constraining an independent estimate',async () => {
+  const page = await run(url => {
+    if (url.searchParams.get('view') === 'sub-org') {
+      const child = row(dates.previous,{public_id:'child',account_public_id:'foreign',total_cost:3})
+      return {data:[child,child]}
+    }
+    if (url.pathname.endsWith('/estimated_cost')) return {data:[row(dates.current,{account_public_id:'ours',total_cost:7})]}
+    return {data:[]}
+  })
+  assert.equal(page.error,'invalid_response')
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]),[['datadog.estimated_cost','7']])
+})
+
+test('Datadog leaves cross-connection identity unknown when every summary omits its parent organization ID',async () => {
+  const page = await run(url => url.searchParams.get('view') === 'summary' ?
+    {data:[row(dates.previous,{public_id:undefined,account_public_id:'account1',total_cost:5})]} : {data:[]},'2026-10-31')
+  const [cost] = await mapCostRecords('datadog','test',page.observations)
+  assert.equal(cost?.reportedCost,'5')
+  assert.equal(cost.billingAccountKey,null)
+})
+
+test('Datadog treats a projected cost as billing evidence in both discovery entry points',async () => {
+  const response = {data:[row(dates.current,{projected_total_cost:3},true)]}
+  const page = await run(url => url.pathname.endsWith('/projected_cost') ? response : {data:[]})
+  const capabilities = discoverConnectionCapabilities('datadog',page)
+  assert.equal(capabilities.billing,'supported')
+  assert.equal(capabilities.usage,'unknown')
+  const plugin = findPlugin('datadog')!
+  const discovered = await plugin.discover({now,resourceId:'account',billingCurrency:'EUR',
+    http:{get:async () => parseLosslessJson(JSON.stringify(response))}})
+  assert.deepEqual(discovered.capabilities,['cost'])
+})
+
+test('Datadog distinguishes accessible empty billing reports from explicit access denial',async () => {
+  const empty = await run(() => ({data:[]}))
+  assert.equal(discoverConnectionCapabilities('datadog',empty).billing,'supported')
+  const denied = discoverConnectionCapabilities('datadog',{
+    observations:[],sources:[{id:'historical_cost',status:'unavailable',error:'unauthorized'}]})
+  assert.equal(denied.billing,'permission_required')
+  assert.equal(denied.usage,'unknown')
 })

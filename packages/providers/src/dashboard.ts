@@ -19,6 +19,9 @@ const layouts = new Map<string, ProviderDashboardLayout>([
   ['datadog', {
     sections: [{id:'billing',label:'billing',metricIds:['datadog.estimated_cost','datadog.projected_cost','datadog.historical_cost']}]
   }],
+  ['vercel', {
+    sections: [{id:'billing',label:'billing',metricIds:['vercel.daily_billed_cost','vercel.daily_effective_cost']}]
+  }],
   ['cloudflare', {
     sections: [
       {id:'billing', label:'billing', metricIds:[

@@ -40,7 +40,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],['apify.monthly_usage_cost','billing_cycle'],
   ['atlas_cloud.daily_model_cost','daily'],['brightdata.daily_cost','daily'],
   ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
-  ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','billing_cycle'],
+  ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','month_to_date'],
   ['dnsimple.daily_issued_charges','daily'],
   ['elastic_cloud.paid_invoice_total','billing_cycle'],
   ['fastly.invoiced_amount','billing_cycle'],['heroku.invoice_total','billing_cycle'],
@@ -107,7 +107,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         mappingVersion:providerId + (providerId === 'upstash' ? '/2' : '/1'),focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
-        sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] : sourceRef,
+        sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :
+          point.metricId === 'datadog.estimated_cost' ? 'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/' : sourceRef,
         billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
         chargePeriodEnd:grain === 'daily' ? end : null,

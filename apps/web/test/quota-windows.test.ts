@@ -221,3 +221,55 @@ test('quota reads are authenticated and connection scoped, with idempotent corre
   const withManual = await listQuotaWindows(db, { ...auth, connectionId: 'first', scopeId: 'account' });
   assert.deepEqual(withManual.map((row) => [row.quality, row.used]), [['manual', '9'], ['actual', '1']]);
 });
+
+test('a completed AWS inventory retires a quota when no newer offer pair is available', async () => {
+  using sqlite = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial.sql','0013_collection_inventory.sql','0016_quota_windows.sql']) {
+    sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}`,import.meta.url),'utf8'));
+  }
+  const newerScan = '2026-11-30T00:55:00.000Z';
+  const observedAt = '2026-11-30T00:30:00.000Z';
+  sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at,generation,lease_token,resource_inventory_at)
+    VALUES ('aws','aws','AWS','connected','',0,1,'lease',?)`).run(observedAt);
+  function prepare(query: string, args: SQLInputValue[] = []) {
+    const stmt = sqlite.prepare(query);
+    return {bind:(...values:SQLInputValue[]) => prepare(query,values),run:() => stmt.run(...args),all:() => ({results:stmt.all(...args)})};
+  }
+  const db = {prepare} as unknown as D1Database;
+  const offer = {...quota,connectionId:'aws',scope:'resource',scopeId:'free-tier/AWS%20Glue/Obj-Month',
+    metricKey:'aws.free_tier_used',unit:'units',sourceRef:'aws.freetier.usage',quality:'estimated',observedAt} satisfies QuotaWindow;
+  const lease = {connectionId:'aws',generation:1,leaseToken:'lease'};
+  for (const stmt of quotaWindowWrites(db,lease,[offer])) await stmt.run();
+  const near = {authenticated:true,connectionId:'aws',asOf:'2026-11-30T01:00:00.000Z'};
+  assert.equal((await listQuotaWindows(db,near))[0]?.availability,'available');
+  sqlite.prepare("UPDATE connections SET resource_inventory_at = ? WHERE id = 'aws'").run(newerScan);
+  assert.equal((await listQuotaWindows(db,near))[0]?.availability,'stale');
+  assert.equal((await listQuotaWindows(db,{...near,asOf:'2026-11-30T00:40:00.000Z'}))[0]?.availability,'available');
+  for (const stmt of quotaWindowWrites(db,lease,[{...offer,observedAt:newerScan}])) await stmt.run();
+  assert.equal((await listQuotaWindows(db,near))[0]?.availability,'available');
+});
+
+test('AWS estimate migration reclassifies retained usage and headroom without changing observations', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (file:string) => db.exec(readFileSync(new URL(`../../../packages/db/migrations/${file}.sql`,import.meta.url),'utf8'));
+  migrate('0001_initial');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('aws','aws','AWS','connected','',0),('cf','cloudflare','Cloudflare','connected','',0);`);
+  for (const table of ['metric_current','observations']) {
+    const insert = db.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,source,quality,
+      coverage,completeness,observed_at) VALUES (?,'offer',?,?,?,?,?,'actual','resource','complete',?)`);
+    insert.run('aws','aws.free_tier_used','period_total','2.125','units','api',observedAt);
+    insert.run('aws','aws.free_tier_remaining','gauge','0.875','units','api',observedAt);
+    insert.run('aws','aws.free_tier_limit','limit','3','units','api',observedAt);
+    insert.run('cf','aws.free_tier_used','period_total','7','units','api',observedAt);
+  }
+  migrate('0027_aws_free_tier_usage_quality');
+  migrate('0027_aws_free_tier_usage_quality');
+  for (const table of ['metric_current','observations']) {
+    const rows = db.prepare(`SELECT connection_id,metric_id,value,quality FROM ${table} ORDER BY connection_id,metric_id`).all();
+    assert.deepEqual(rows.map(row => Object.values(row)),[
+      ['aws','aws.free_tier_limit','3','actual'],['aws','aws.free_tier_remaining','0.875','estimated'],
+      ['aws','aws.free_tier_used','2.125','estimated'],['cf','aws.free_tier_used','7','actual']
+    ]);
+  }
+});

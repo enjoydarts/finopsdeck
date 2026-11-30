@@ -590,3 +590,78 @@ test('compacted quota readings still evaluate thresholds and retain reported res
     ]);
   } finally { sqlite.close(); }
 });
+
+const awsCredentials = {accessKeyId:'AKIA' + 'A'.repeat(16),secretAccessKey:'s'.repeat(40)};
+const awsPlan = {accountId:'111122223333', accountPlanType:'FREE', accountPlanStatus:'ACTIVE',
+  accountPlanExpirationDate:'2026-12-10T00:00:00Z',accountPlanRemainingCredits:{unit:'USD',amount:15}};
+function awsFetch(usage: (token?:string) => Record<string,unknown>): typeof fetch {
+  return async (_input,init) => {
+    const target = new Headers(init?.headers).get('x-amz-target');
+    const output = target === 'AWSFreeTierService.GetAccountPlanState' ? awsPlan : usage(JSON.parse(String(init?.body)).nextToken);
+    return new Response(JSON.stringify(output),{headers:{'content-type':'application/x-amz-json-1.0'}});
+  };
+}
+
+test('delayed AWS snapshot dates the live month, expiration and inventory from dispatch', async t => {
+  const dispatch = '2026-12-01T00:00:01.000Z';
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(dispatch)});
+  const {sqlite,all,collect} = await fixture('aws',awsCredentials);
+  try {
+    await collect('2026-11-30T23:59:59.000Z',awsFetch(() => ({freeTierUsages:[
+      {service:'EC2',unit:'Hrs',actualUsageAmount:2,limit:5}
+    ]})));
+    assert.deepEqual(all("SELECT observed_at,period_start,period_end FROM metric_current WHERE metric_id='aws.free_tier_used'"),[
+      {observed_at:dispatch,period_start:'2026-12-01T00:00:00.000Z',period_end:'2027-01-01T00:00:00.000Z'}
+    ]);
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE metric_id='aws.plan_seconds_remaining'"),[{value:'777599'}]);
+    assert.deepEqual(all('SELECT seen_at FROM collection_resources'),[{seen_at:dispatch}]);
+    assert.deepEqual(all('SELECT last_collected_at,resource_inventory_at FROM connections'),[
+      {last_collected_at:dispatch,resource_inventory_at:dispatch}
+    ]);
+  } finally { sqlite.close(); }
+});
+
+test('AWS aborts a read straddling the UTC month before publishing either page or cleaning prior data', async t => {
+  const before = '2026-11-30T23:59:58.000Z';
+  t.mock.timers.enable({apis:['Date'],now:Date.parse(before)});
+  const {sqlite,all,collect} = await fixture('aws',awsCredentials);
+  try {
+    const offer = {service:'EC2',unit:'Hrs',actualUsageAmount:1};
+    await collect(before,awsFetch(() => ({freeTierUsages:[offer]})));
+    t.mock.timers.tick(1000);
+    await collect('2026-11-30T23:59:59.000Z',awsFetch(token => {
+      if (!token) return {freeTierUsages:[{...offer,service:'Page One'}],nextToken:'second'};
+      t.mock.timers.tick(2000);
+      return {freeTierUsages:[{...offer,service:'Page Two'}]};
+    }));
+    assert.deepEqual(all('SELECT seen_at FROM collection_resources'),[{seen_at:before}]);
+    assert.deepEqual(all('SELECT DISTINCT observed_at FROM observations'),[{observed_at:before}]);
+    assert.deepEqual(all('SELECT status,last_collected_at FROM connections'),[{status:'partial',last_collected_at:before}]);
+    assert.ok(Number(all('SELECT retry_not_before AS retry FROM connections')[0]!.retry) > Date.now());
+  } finally { sqlite.close(); }
+});
+
+for (const measured of [false,true]) {
+  test('AWS saves a multi-megabyte ' + (measured ? 'metric and inventory' : 'inventory-only') + ' report inside D1 binding limits',async t => {
+    t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-01T00:00:00Z')});
+    const {sqlite,all,collect} = await fixture('aws',awsCredentials);
+    try {
+      sqlite.limits.length = 2_000_000;
+      // Eight offers fit a 256 KiB wire page. Percent-encoding their identity expands each code point to 12 bytes.
+      const component = '🌐'.repeat(1024);
+      await collect(new Date().toISOString(),awsFetch(token => {
+        const page = Number(token ?? '0');
+        const offers = Array.from({length:8},(_,index) => ({
+          service:component,unit:component,region:component,freeTierType:component,operation:component,
+          description:component,usageType:String(page * 8 + index) + component.slice(8),
+          ...(measured ? {actualUsageAmount:1} : {})
+        }));
+        return {freeTierUsages:offers,...(page < 2 ? {nextToken:String(page + 1)} : {})};
+      }));
+      assert.deepEqual(all('SELECT status,last_error FROM connections'),[{status:'connected',last_error:null}]);
+      assert.deepEqual(all('SELECT COUNT(*) AS n FROM collection_resources'),[{n:24}]);
+      assert.deepEqual(all("SELECT COUNT(*) AS n FROM metric_current WHERE metric_id='aws.free_tier_used'"),[{n:measured ? 24 : 0}]);
+      assert.deepEqual(all("SELECT value FROM metric_current WHERE metric_id='aws.free_plan_credits'"),[{value:'15'}]);
+    } finally { sqlite.close(); }
+  });
+}

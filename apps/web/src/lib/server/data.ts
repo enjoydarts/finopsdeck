@@ -33,6 +33,9 @@ export interface Metric {
   resetAt: string | null;
 }
 
+export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost')
+  THEN 'cost' ELSE m.kind END`;
+
 export interface Alert {
   id: string;
   connectionId: string;
@@ -112,6 +115,7 @@ interface MetricQuery {
   resourceId?: string;
   resourceScoped?: boolean;
   kinds?: readonly string[];
+  financialKinds?: boolean;
   metricId?: string;
   excludeMetricId?: string;
   window?: { from?: string; to?: string };
@@ -164,7 +168,8 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
     args.push(options.excludeMetricId);
   }
   if (options.kinds?.length) {
-    conditions.push(`m.kind IN (${options.kinds.map(() => '?').join(', ')})`);
+    const kind = options.financialKinds ? financialMetricKind : 'm.kind';
+    conditions.push(`${kind} IN (${options.kinds.map(() => '?').join(', ')})`);
     args.push(...options.kinds);
   }
   if (options.history && options.reportingWindow) {

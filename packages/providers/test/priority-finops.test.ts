@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseLosslessJson, type Manifest } from '../../plugin-sdk/src/index.ts'
-import { awsAccountPlanRequest } from '../../plugin-sdk/src/aws-freetier.ts'
 import { priorityMetrics } from '../src/priority-metrics.ts'
 import { prioritySupplemental } from '../src/priority-supplemental.ts'
 import { observations } from '../src/collectors.ts'
@@ -15,24 +14,6 @@ function points(id: string, path: string, payload: unknown, resourceId = 'accoun
   const raw = adapter.decode(parseLosslessJson(JSON.stringify(payload)) as Record<string,unknown>,ctx)
   return raw.length ? observations(ctx,raw) : []
 }
-
-test('AWS Free Tier signs the exact separate operation and keeps native offers and forecasts distinct',async () => {
-  const req = await awsAccountPlanRequest(new URL('https://freetier.us-east-1.api.aws/'),{
-    accessKeyId:'AKIA0000000000000000',secretAccessKey:'0'.repeat(40)
-  },new Date(asOf),'GetFreeTierUsage')
-  assert.equal(new Headers(req.headers).get('x-amz-target'),'AWSFreeTierService.GetFreeTierUsage')
-  assert.deepEqual(JSON.parse(String(req.body)),{maxResults:1000})
-  const offer = {service:'EC2',region:'us-east-1',unit:'Hrs',usageType:'BoxUsage',actualUsageAmount:3.875,limit:4,forecastedUsageAmount:6}
-  const result = points('aws','/',{freeTierUsages:[offer,{...offer,region:'eu-west-1',actualUsageAmount:5}]})
-  assert.equal(result.length,8)
-  assert.equal(result[2]?.value,'0.125')
-  assert.equal(result[3]?.quality,'estimated')
-  assert.equal(result[6]?.value,'0')
-  assert.match(result[0]!.resourceId,/EC2\/Hrs/)
-  for (const body of [{freeTierUsages:[offer,offer]}, {freeTierUsages:[offer],nextToken:'page2'}]) {
-    assert.throws(()=>points('aws','/',body),{code:'invalid_response'})
-  }
-})
 
 test('OpenAI preserves explicit zeroes in a single daily bucket and reads its enforced USD limit in cents',() => {
   const payload = {object:'page',has_more:false,next_page:null,data:[{

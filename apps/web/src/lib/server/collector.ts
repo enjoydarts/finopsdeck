@@ -181,15 +181,33 @@ const upsertMetric = `
       AND COALESCE(excluded.period_end, '') >= COALESCE(metric_current.period_end, ''))
 `;
 
+// D1 limits each bound string to 2,000,000 bytes. Count serialized UTF-8, including JSON delimiters.
+function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRows = Infinity) {
+  const encoder = new TextEncoder();
+  let entries: string[] = [];
+  let bytes = 2;
+  for (const row of rows) {
+    const entry = JSON.stringify(encode(row));
+    const size = encoder.encode(entry).byteLength;
+    if (entries.length && (entries.length >= maxRows || bytes + 1 + size > 1_900_000)) {
+      yield '[' + entries.join(',') + ']';
+      entries = [];
+      bytes = 2;
+    }
+    bytes += size + (entries.length ? 1 : 0);
+    entries.push(entry);
+  }
+  if (entries.length) yield '[' + entries.join(',') + ']';
+}
+
 function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[], archive = false) {
   const statements: D1PreparedStatement[] = [];
-  // Bound the number of encoded rows per statement. Both tables still update in one D1 batch.
-  for (let offset = 0; offset < points.length; offset += 64) {
-    const encoded = JSON.stringify(points.slice(offset,offset + 64).map(point => [
-      point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
-      point.source,point.quality,point.coverage,point.completeness,point.observedAt,point.periodStart ?? null,
-      point.periodEnd ?? null,point.providerUpdatedAt ?? null,point.resetAt ?? null,point.reportedDate ?? null
-    ]));
+  const batches = jsonBatches(points,point => [
+    point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
+    point.source,point.quality,point.coverage,point.completeness,point.observedAt,point.periodStart ?? null,
+    point.periodEnd ?? null,point.providerUpdatedAt ?? null,point.resetAt ?? null,point.reportedDate ?? null
+  ],64);
+  for (const encoded of batches) {
     const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
     statements.push(archive
       ? db.prepare(insertArchived).bind(...args,job.historyDate)
@@ -279,7 +297,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
 
 export async function runCollection(env: Env, input: unknown): Promise<void> {
   if (!isJob(input)) return;
-  const job = input;
+  let job = input;
   const { DB } = env;
   const now = Date.now();
   const claim = await DB.prepare(`
@@ -303,17 +321,24 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     return;
   }
 
-  const scanStartedAt = target.scanStartedAt ?? job.observedAt;
+  let scanStartedAt: string;
   let resourceCollection: ReturnType<typeof accountResourceCollection>;
   let page: CollectionPage;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
     const adapter = outboundProviders.get(target.providerId);
     resourceCollection = accountResourceCollection(target.providerId,values);
+    // Free Tier always reports the live month, including when the queue delivered an older job.
+    if (target.providerId === 'aws') job = {...job,observedAt:new Date(Date.now()).toISOString()};
+    scanStartedAt = target.scanStartedAt ?? job.observedAt;
     page = adapter && values.transport === adapter.transport
       ? { observations: await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt) }
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined});
+    if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
+      // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
+      throw new ProviderError('upstream_error',page.retryAt);
+    }
     if (target.cursor && page.resources?.length) {
       const repeated = await DB.prepare(`
         SELECT 1 FROM collection_resources
@@ -359,7 +384,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     thresholdAlertWrites(DB, job, target.providerId, points)
   ]);
   writes.push(...balanceWrites, ...thresholdWrites);
-  if (resources?.length) {
+  for (const encoded of jsonBatches(resources ?? [],resource => resource)) {
     writes.push(DB.prepare(`
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
       SELECT c.id, json_extract(r.value, '$.id'), json_extract(r.value, '$.name'), ?
@@ -367,7 +392,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
       ON CONFLICT (connection_id, resource_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at
       WHERE excluded.seen_at >= collection_resources.seen_at
-    `).bind(job.observedAt, JSON.stringify(resources), ...lease));
+    `).bind(job.observedAt, encoded, ...lease));
   }
   const fullResourceList = resourceCollection && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix);
   if (fullResourceList && resourceCollection) {
@@ -421,7 +446,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
     );
   }
-  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error)) {
+  // AWS returns an inventory only after all offer pages have completed. The plan read can fail independently.
+  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error || target.providerId === 'aws')) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

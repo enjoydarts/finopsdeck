@@ -3,7 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { decryptCredentials } from '../../../../../../../packages/core/src/security.ts';
 import { cardDefinitions } from './card-definitions.server';
 import { t } from '$lib/i18n';
-import { collectionInventory, connection, queryMetrics } from '$lib/server/data';
+import { collectionInventory, connection, financialMetricKind, queryMetrics } from '$lib/server/data';
 import { loadConnectionCostRecords } from '$lib/server/cost-records';
 import { loadConnectionCapabilities } from '$lib/server/capabilities';
 import { listQuotaWindows } from '$lib/server/quota-windows';
@@ -63,7 +63,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     cadence ? getBackfill(db,found.id) : null,
     cadence ? authorizationAllowsHistory(locals.env,found.id,found.providerId) : false,
     loadConnectionCapabilities(db, found.id),
-    db.prepare("SELECT DISTINCT kind FROM metric_current WHERE connection_id = ? AND (unit <> 'money' OR length(currency) = 3)")
+    db.prepare(`SELECT DISTINCT ${financialMetricKind} AS kind FROM metric_current m
+      WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)`)
       .bind(found.id).all<{kind: string}>(),
     db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
       OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
@@ -96,9 +97,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const billingKinds = ['cost','balance'];
   const kinds = view === 'billing' ? billingKinds : view === 'usage' ? usageKinds : [...usageKinds,...billingKinds];
   const [current, history, resources, costs] = await Promise.all([
-    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, limit: 500,
+    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, financialKinds:true, limit: 500,
       ...(view === 'overview' && inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {}) }),
-    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, history: true, limit: 168 }),
+    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, financialKinds:true, history: true, limit: 168 }),
     view === 'resources' ? resourceList(db, found.id, /^[1-9]\d{0,5}$/.test(resourcePage) ? Number(resourcePage) : 1) : null,
     view === 'billing' ? loadConnectionCostRecords(db, found.id) : []
   ]);

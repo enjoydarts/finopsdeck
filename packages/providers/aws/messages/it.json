@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "Crediti residui in USD di un piano gratuito attivo dell’account AWS.",
+  "description": "Controlla i consumi mensili e i limiti delle offerte del piano gratuito. Per un piano gratuito attivo sono disponibili anche i crediti residui in USD e il tempo alla scadenza del piano.",
   "permissions": "Concedi solo freetier:GetAccountPlanState, freetier:GetFreeTierUsage sulla risorsa *. Se utilizzi credenziali temporanee, inserisci anche il token di sessione corrispondente.",
   "accessKeyId": "ID chiave di accesso",
   "secretAccessKey": "Chiave di accesso segreta",

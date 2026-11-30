@@ -94,6 +94,11 @@ export function anthropicUsage(payload: Record<string,unknown>, ctx: ReadContext
   return metrics
 }
 
+function vercelDayBoundary(value: unknown, expected: string): boolean {
+  // Midnight has no fractional seconds, including precision finer than Date's milliseconds.
+  return typeof value === 'string' && !/\.\d*[1-9]/.test(value) && instant(value) === expected
+}
+
 function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
   const window = previousUtcDay(ctx.asOf)
@@ -104,16 +109,18 @@ function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   const priced = new Map<string,string>()
   for (const entry of payload.rows) {
     const row = object(entry)
-    if (instant(row.ChargePeriodStart) !== window.periodStart || instant(row.ChargePeriodEnd) !== window.periodEnd) {
+    if (!vercelDayBoundary(row.ChargePeriodStart,window.periodStart) || !vercelDayBoundary(row.ChargePeriodEnd,window.periodEnd)) {
       throw new ProviderError('invalid_response')
     }
-    const unit = currency(row.BillingCurrency)
+    if (row.BillingCurrency !== 'USD') throw new ProviderError('invalid_response')
+    const unit = row.BillingCurrency
     addValue(totals,unit,row.BilledCost)
     if (row.EffectiveCost != null) addValue(effective,unit,row.EffectiveCost)
     else missingEffective.add(unit)
     for (const [field,quantityUnit,values] of [
       ['ConsumedQuantity','ConsumedUnit',consumed],['PricingQuantity','PricingUnit',priced]
     ] as const) {
+      if ((row[field] == null) !== (row[quantityUnit] == null)) throw new ProviderError('invalid_response')
       if (row[field] != null) addValue(values,dimensionId(ctx.resourceId,row.SkuId,row[quantityUnit]),row[field])
     }
   }
@@ -181,7 +188,7 @@ function sendgrid(row: Record<string,unknown>): RawMetric[] {
 }
 
 export const additionalAdapters: [string,Adapter][] = [
-  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',decode:vercel}],
+  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
   ['sentry',sentryReport(['attachment'])],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],

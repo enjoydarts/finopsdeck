@@ -22,7 +22,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
       ['open', 'AWS IAM → Policies → Create policy → JSON'],
       ['policy', JSON.stringify({
         Version: '2012-10-17',
-        Statement: [{ Effect: 'Allow', Action: 'freetier:GetAccountPlanState', Resource: '*' }]
+        Statement: [{ Effect: 'Allow', Action: ['freetier:GetAccountPlanState','freetier:GetFreeTierUsage'], Resource: '*' }]
       }, null, 2)],
       ['choose', 'Next → Policy name: FinOpsDeckRead → Create policy'],
       ['open', 'IAM → Users → Create user'],

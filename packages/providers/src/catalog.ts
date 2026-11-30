@@ -60,7 +60,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'aws', name:'AWS', category:'cloud', docsUrl:'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html',
-    origin:'https://freetier.us-east-1.api.aws', capabilities:['balance'], auth:'aws_sigv4', risk:'read_only', scopes:['freetier:GetAccountPlanState'],
+    origin:'https://freetier.us-east-1.api.aws', capabilities:['balance'], auth:'aws_sigv4', risk:'read_only', maxRequests:8, scopes:['freetier:GetAccountPlanState'],
     fields:[{id:'accessKeyId',kind:'text',labelKey:'accessKeyId',required:true},
       {id:'secretAccessKey',kind:'secret',labelKey:'secretAccessKey',required:true},
       {id:'sessionToken',kind:'secret',labelKey:'sessionToken',required:false}],

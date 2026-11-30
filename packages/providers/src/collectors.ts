@@ -11,6 +11,8 @@ import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts'
 import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
+export { observations } from './observations.ts'
+
 type Details = Partial<Pick<ProviderObservation,
   'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'reportedDate' | 'resetAt' | 'resourceId' | 'coverage' | 'quality' | 'unit' | 'quotaLimitKind' | 'costEvidence'
 >>
@@ -111,24 +113,3 @@ export const adapters = new Map<string,Adapter>([
   ['digitalocean', {path:'/v2/customers/my/balance', auth:'bearer', decode:digitalocean}],
   ['elevenlabs', {path:'/v1/user/subscription', auth:'xi-api-key', decode:elevenlabsSubscription}]
 ])
-
-export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderObservation[] {
-  const {manifest, asOf, resourceId} = ctx
-  if (!metrics.length) throw new ProviderError('invalid_response')
-  return metrics.map(([key, rawValue, details]) => {
-    const metric = manifest.metrics.find(m => m.id === manifest.id + '.' + key)
-    if (!metric) throw new ProviderError('invalid_manifest')
-    const id = details?.resourceId ?? resourceId
-    const unit = details?.unit ?? metric.unit
-    const count = ['emails','requests','commands','characters','bytes','rows','tokens','count'].includes(unit)
-    const value = decimal(rawValue,count)
-    if (value.startsWith('-') && unit !== 'money') throw new ProviderError('invalid_response')
-    return {
-      metricId:metric.id, kind:metric.kind, unit, value, resourceId:id,
-      observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
-      coverage:id === 'account' || id.startsWith('organization/') || id.startsWith('workspace/')
-        ? 'account' : 'resource',
-      completeness:'complete', ...details
-    }
-  })
-}

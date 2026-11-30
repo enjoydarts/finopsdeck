@@ -1,6 +1,6 @@
 {
   "name": "AWS",
-  "description": "Verbleibendes Guthaben in USD für einen aktiven kostenlosen AWS-Kontoplan.",
+  "description": "Zeigt die monatliche Nutzung und die Limits der Free-Tier-Angebote. Für einen aktiven kostenlosen Kontoplan werden auch das Restguthaben in USD und die verbleibende Laufzeit angezeigt.",
   "permissions": "Erteilen Sie für die Ressource * ausschließlich freetier:GetAccountPlanState, freetier:GetFreeTierUsage. Geben Sie bei temporären Anmeldeinformationen auch das zugehörige Sitzungstoken ein.",
   "accessKeyId": "Zugriffsschlüssel-ID",
   "secretAccessKey": "Geheimer Zugriffsschlüssel",
