@@ -572,5 +572,47 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/clickhouse_cloud": {
+    "revision": "1742e61abf05077d83360dbd737c7f75cda7e59d9a4ac2f3142b99de81273e72",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/datadog": {
+    "revision": "0096d247fcc5c5c81d7a2f838c75c0069d673235ac5eb4a4d58760f2decfe8cd",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/elastic_cloud": {
+    "revision": "81dd00d3d299003f0a4295d67fc8fa234cca0d88e4b38f39c749d49945caae36",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

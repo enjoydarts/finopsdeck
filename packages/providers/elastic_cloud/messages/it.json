@@ -1,0 +1,13 @@
+{
+  "name": "Elastic Cloud",
+  "description": "Consumo giornaliero di Elastic Cloud per istanza e SKU, crediti prepagati attivi e fatture pagate con valuta confermata.",
+  "permissions": "Assegna il ruolo Billing admin a una chiave API Elastic Cloud per questa organizzazione.",
+  "organizationId": "ID organizzazione",
+  "apiKey": "Chiave API Elastic Cloud",
+  "daily_consumption": "Consumo giornaliero dell’organizzazione (ECU)",
+  "daily_instance_consumption": "Consumo giornaliero per istanza (ECU)",
+  "daily_sku_consumption": "Consumo giornaliero per SKU (ECU)",
+  "prepaid_quantity": "Crediti acquistati sulle righe attive (ECU)",
+  "prepaid_balance": "Saldo dei crediti attivi (ECU)",
+  "paid_invoice_total": "Totale della fattura pagata"
+}

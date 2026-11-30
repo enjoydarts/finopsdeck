@@ -1,5 +1,6 @@
 import { metricUnits, ProviderError, type Manifest } from './types.ts'
 import { ociUsageOrigins } from './oci-usage.ts'
+import { datadogOrigins } from './datadog-sites.ts'
 
 const units = new Set(metricUnits)
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
@@ -19,7 +20,8 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(m.verification === 'fixture_tested' && typeof m.synthetic === 'boolean')
       check(m.synthetic ? m.docsUrl === '' : new URL(m.docsUrl).protocol === 'https:')
       check(m.synthetic ? m.allowedOrigins.length === 0 : m.allowedOrigins.length >= 1 && unique(m.allowedOrigins) &&
-        (m.id === 'oci' ? m.allowedOrigins.every(origin => ociUsageOrigins.includes(origin)) : m.allowedOrigins.length <= 4))
+        (m.id === 'oci' ? m.allowedOrigins.every(origin => ociUsageOrigins.includes(origin)) :
+          m.id === 'datadog' ? m.allowedOrigins.every(origin => datadogOrigins.includes(origin)) : m.allowedOrigins.length <= 4))
       check(m.allowedOrigins.every(origin => new URL(origin).origin === origin && origin.startsWith('https://')))
       check(m.capabilities.length > 0 && m.capabilities.every(c => capabilities.has(c)))
       check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)

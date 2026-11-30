@@ -41,7 +41,7 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
     if (typeof value === 'string' && value.trim() && value.length <= limit) values[field.id] = value.trim();
     else if (field.required) return fail(400, { error: 'error.missingCredential' as const });
   }
-  if (['oci','aiven','mongodb_atlas','posthog'].includes(provider.id)) {
+  if (['oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'].includes(provider.id)) {
     try { validateCredentials(provider,values); }
     catch { return fail(400, {error:'connections.failedCredential' as const}); }
   }

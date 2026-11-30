@@ -19,6 +19,7 @@ export interface ReadContext {
   readonly asOf: string
   readonly resourceId: string
   readonly tenancyOcid?: string
+  readonly billingCurrency?: string
 }
 export type RawMetric = readonly [key: string, value: unknown, details?: Details]
 type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[]

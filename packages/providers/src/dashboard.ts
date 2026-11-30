@@ -3,8 +3,22 @@ import {
 } from '../../plugin-sdk/src/dashboard.ts'
 import {findProvider} from './catalog.ts'
 import {findProviderContract} from './provider-contract.ts'
+import {clickHouseCloudMetrics} from '../clickhouse_cloud/metrics.ts'
 
 const layouts = new Map<string, ProviderDashboardLayout>([
+  ['clickhouse_cloud', {
+    sections: [{id:'billing',label:'billing',metricIds:clickHouseCloudMetrics
+      .filter(([,unit,kind]) => unit === 'credits' && kind === 'period_total').map(([id]) => 'clickhouse_cloud.' + id)}]
+  }],
+  ['elastic_cloud', {
+    sections: [{id:'billing',label:'billing',metricIds:[
+      'elastic_cloud.paid_invoice_total','elastic_cloud.daily_consumption',
+      'elastic_cloud.daily_instance_consumption','elastic_cloud.daily_sku_consumption'
+    ]}]
+  }],
+  ['datadog', {
+    sections: [{id:'billing',label:'billing',metricIds:['datadog.estimated_cost','datadog.projected_cost','datadog.historical_cost']}]
+  }],
   ['cloudflare', {
     sections: [
       {id:'billing', label:'billing', metricIds:[

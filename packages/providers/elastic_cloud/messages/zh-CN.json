@@ -1,0 +1,13 @@
+{
+  "name": "Elastic Cloud",
+  "description": "按实例和 SKU 查看 Elastic Cloud 的每日用量、有效的预付额度以及币种已确认的已付款发票。",
+  "permissions": "请为该组织的 Elastic Cloud API 密钥分配 Billing admin 角色。",
+  "organizationId": "组织 ID",
+  "apiKey": "Elastic Cloud API 密钥",
+  "daily_consumption": "组织每日用量（ECU）",
+  "daily_instance_consumption": "各实例每日用量（ECU）",
+  "daily_sku_consumption": "各 SKU 每日用量（ECU）",
+  "prepaid_quantity": "有效额度条目中的已购额度（ECU）",
+  "prepaid_balance": "有效额度余额（ECU）",
+  "paid_invoice_total": "已付款发票总额"
+}

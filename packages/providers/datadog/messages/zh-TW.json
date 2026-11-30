@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "查看依帳戶、組織及產品收費類型細分的最終每月費用，以及本月估算費用與月底預測費用。",
+  "permissions": "使用上層組織的個人或服務存取權杖，並授予 billing_read 與 usage_read 權限。請輸入此帳戶 Datadog 費用報表中顯示的幣別。",
+  "site": "Datadog 站台（DD_SITE）",
+  "billingCurrency": "費用報表幣別（三字母代碼）",
+  "apiKey": "個人或服務存取權杖",
+  "historical_cost": "帳戶最終每月費用",
+  "historical_org_cost": "分攤至組織的每月費用",
+  "historical_product_cost": "依收費類型區分的產品每月費用",
+  "estimated_cost": "帳戶本月至今估算費用",
+  "projected_cost": "帳戶月底預測費用"
+}

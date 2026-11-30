@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "確定した月額費用をアカウント、組織、製品の料金種別ごとに確認できます。当月の見積額と月末予測額も表示します。",
+  "permissions": "親組織の個人用またはサービス用アクセストークンに billing_read と usage_read を付与してください。このアカウントの Datadog 費用レポートに表示される通貨を入力します。",
+  "site": "Datadog サイト（DD_SITE）",
+  "billingCurrency": "費用レポートの通貨（3文字コード）",
+  "apiKey": "個人用またはサービス用アクセストークン",
+  "historical_cost": "確定したアカウント月額費用",
+  "historical_org_cost": "組織に配賦された月額費用",
+  "historical_product_cost": "料金種別ごとの製品月額費用",
+  "estimated_cost": "当月累計のアカウント費用見積額",
+  "projected_cost": "月末時点のアカウント費用予測額"
+}

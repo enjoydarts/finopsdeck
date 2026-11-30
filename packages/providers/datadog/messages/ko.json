@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "계정, 조직, 제품 요금 유형별로 확정된 월별 비용과 이번 달 누적 추정 비용 및 월말 예상 비용을 확인합니다.",
+  "permissions": "상위 조직에서 billing_read 및 usage_read 권한이 있는 개인 또는 서비스 액세스 토큰을 사용하세요. 이 계정의 Datadog 비용 보고서에 표시된 통화를 입력하세요.",
+  "site": "Datadog 사이트(DD_SITE)",
+  "billingCurrency": "비용 보고서 통화(세 글자 코드)",
+  "apiKey": "개인 또는 서비스 액세스 토큰",
+  "historical_cost": "확정된 계정 월별 비용",
+  "historical_org_cost": "조직에 배분된 월별 비용",
+  "historical_product_cost": "요금 유형별 제품 월별 비용",
+  "estimated_cost": "이번 달 누적 계정 추정 비용",
+  "projected_cost": "월말 계정 예상 비용"
+}

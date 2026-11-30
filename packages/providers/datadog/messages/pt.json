@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "Custos mensais finais por conta, organização e tipo de cobrança do produto, com estimativas e projeções para o mês atual.",
+  "permissions": "Use um token de acesso pessoal ou de serviço da organização principal com billing_read e usage_read. Informe a moeda exibida no relatório de custos desta conta Datadog.",
+  "site": "Site do Datadog (DD_SITE)",
+  "billingCurrency": "Moeda do relatório de custos (código de três letras)",
+  "apiKey": "Token de acesso pessoal ou de serviço",
+  "historical_cost": "Custo mensal final da conta",
+  "historical_org_cost": "Custo mensal atribuído à organização",
+  "historical_product_cost": "Custo mensal do produto por tipo de cobrança",
+  "estimated_cost": "Custo estimado da conta desde o início do mês",
+  "projected_cost": "Custo projetado da conta ao fim do mês"
+}

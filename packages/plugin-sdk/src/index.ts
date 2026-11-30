@@ -1,6 +1,7 @@
 export * from './types.ts'
 export * from './validation.ts'
 export * from './http.ts'
+export * from './datadog-sites.ts'
 export * from './declarative.ts'
 export * from './time.ts'
 export * from './cost.ts'

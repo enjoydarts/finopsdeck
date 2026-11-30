@@ -3,6 +3,8 @@ import {currency, decimal, instant, ProviderError, type CostRecord, type Provide
 const sourceRefs: Readonly<Record<string,string>> = {
   aiven:'https://api.aiven.io/doc/',
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
+  datadog:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
+  elastic_cloud:'https://www.elastic.co/docs/deploy-manage/cloud-organization/billing/view-billing-history',
   mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
@@ -13,6 +15,8 @@ const sourceRefs: Readonly<Record<string,string>> = {
 
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
+  ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','billing_cycle'],
+  ['elastic_cloud.paid_invoice_total','billing_cycle'],
   ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
   ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],

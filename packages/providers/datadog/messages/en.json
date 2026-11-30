@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "Finalized monthly costs by account, organization, and product charge type, plus current estimates and projections.",
+  "permissions": "Use a parent-organization personal or service access token with billing_read and usage_read. Enter the currency shown for this account’s Datadog cost report.",
+  "site": "Datadog site (DD_SITE)",
+  "billingCurrency": "Cost report currency (three-letter code)",
+  "apiKey": "Personal or service access token",
+  "historical_cost": "Finalized monthly account cost",
+  "historical_org_cost": "Monthly cost allocated to the organization",
+  "historical_product_cost": "Monthly product cost by charge type",
+  "estimated_cost": "Estimated month-to-date account cost",
+  "projected_cost": "Projected end-of-month account cost"
+}

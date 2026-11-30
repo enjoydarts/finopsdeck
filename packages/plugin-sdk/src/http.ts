@@ -1,8 +1,9 @@
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
+import { datadogSites } from './datadog-sites.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
-import { instant, object, parseLosslessJson } from './validation.ts'
+import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
@@ -12,10 +13,11 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
+    | 'previous_utc_day_inclusive_dates_from_to'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -24,6 +26,9 @@ export interface Endpoint {
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
+const clickHouseOrigin = 'https://api.clickhouse.cloud'
+const elasticCloudOrigin = 'https://cloud.elastic.co'
 
 export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
   if (credentials === null || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
@@ -44,6 +49,12 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'posthog' && credentials.region !== 'us' && credentials.region !== 'eu') throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'clickhouse_cloud' && !uuid.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'datadog') {
+    if (!datadogSites.some(site => site === credentials.site)) throw new ProviderError('invalid_credentials')
+    try { currency(credentials.billingCurrency) }
+    catch { throw new ProviderError('invalid_credentials') }
+  }
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
@@ -57,10 +68,10 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
   if (credentials.serverId !== undefined && (typeof credentials.serverId !== 'string' || !/^[1-9]\d{0,18}$/.test(credentials.serverId))) throw new ProviderError('invalid_credentials')
-  if (credentials.organizationUuid && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
-  if (credentials.workspaceId && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
+  if (credentials.organizationUuid && !uuid.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
+  if (credentials.workspaceId && !uuid.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
   for (const id of [credentials.accountUuid, credentials.clusterId]) {
-    if (id !== undefined && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) throw new ProviderError('invalid_credentials')
+    if (id !== undefined && !uuid.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
 }
@@ -218,9 +229,13 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return reader.pending()
     }}
   }
-  const posthogOrigin = manifest.id === 'posthog' ? 'https://' + credentials.region + '.posthog.com' : undefined
-  const origin = endpoint.origin ?? posthogOrigin ?? manifest.allowedOrigins[0]
-  if (posthogOrigin && origin !== posthogOrigin) throw new ProviderError('invalid_manifest')
+  if ((manifest.id === 'clickhouse_cloud' && endpoint.auth !== 'clickhouse-cloud') ||
+      (manifest.id === 'datadog' && endpoint.auth !== 'datadog') ||
+      (manifest.id === 'elastic_cloud' && endpoint.auth !== 'elastic-api-key')) throw new ProviderError('invalid_manifest')
+  const connectionOrigin = manifest.id === 'posthog' ? 'https://' + credentials.region + '.posthog.com' :
+    manifest.id === 'datadog' ? 'https://api.' + credentials.site : undefined
+  const origin = endpoint.origin ?? connectionOrigin ?? manifest.allowedOrigins[0]
+  if (connectionOrigin && origin !== connectionOrigin) throw new ProviderError('invalid_manifest')
   if (!origin || !manifest.allowedOrigins.includes(origin) || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) {
     throw new ProviderError('invalid_manifest')
   }
@@ -258,6 +273,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const date = periodStart.slice(0,10)
       url.searchParams.set('from',date)
       url.searchParams.set('to',date)
+    } else if (endpoint.window === 'previous_utc_day_inclusive_dates_from_to') {
+      const date = periodStart.slice(0,10)
+      url.searchParams.set('from_date',date)
+      url.searchParams.set('to_date',date)
     } else if (endpoint.window === 'previous_utc_day_date') {
       url.searchParams.set('date',periodStart.slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_twilio' || endpoint.window === 'previous_utc_day_sendgrid') {
@@ -350,6 +369,29 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'x-api-key') headers['x-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'qdrant') headers.authorization = 'apikey ' + credentials.apiKey
+      else if (endpoint.auth === 'clickhouse-cloud') {
+        const [,version,scope,organization,route,...suffix] = requestUrl.pathname.split('/')
+        if (manifest.id !== 'clickhouse_cloud' || requestUrl.origin !== clickHouseOrigin || version !== 'v1' ||
+          scope !== 'organizations' || organization?.toLowerCase() !== credentials.organizationId?.toLowerCase() ||
+          !['usageCost','inferenceUsageCost','creditBalances'].includes(route ?? '') || suffix.length ||
+          body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      }
+      else if (endpoint.auth === 'datadog') {
+        if (manifest.id !== 'datadog' || body !== undefined ||
+          !/^\/api\/v2\/usage\/(?:historical_cost|estimated_cost|projected_cost)$/.test(requestUrl.pathname)) {
+          throw new ProviderError('invalid_manifest')
+        }
+        headers.authorization = 'Bearer ' + credentials.apiKey
+      }
+      else if (endpoint.auth === 'elastic-api-key') {
+        const organization = credentials.organizationId
+        const v1 = '/api/v1/billing/organization/' + organization
+        const instances = '/api/v2/billing/organizations/' + organization + '/costs/instances'
+        if (manifest.id !== 'elastic_cloud' || requestUrl.origin !== elasticCloudOrigin || body !== undefined ||
+          ![v1 + '/history',v1 + '/line_items',instances].includes(requestUrl.pathname)) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'ApiKey ' + credentials.apiKey
+      }
       else if (endpoint.auth === 'aivenv1') {
         if (manifest.id !== 'aiven' || requestUrl.origin !== 'https://api.aiven.io' ||
           !requestUrl.pathname.startsWith('/v1/organization/') || body !== undefined) throw new ProviderError('invalid_manifest')

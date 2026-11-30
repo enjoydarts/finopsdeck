@@ -2,6 +2,9 @@ import supabase from '../supabase/messages/index.ts'
 import aws from '../aws/messages/index.ts'
 import oci from '../oci/messages/index.ts'
 import aiven from '../aiven/messages/index.ts'
+import clickhouse_cloud from '../clickhouse_cloud/messages/index.ts'
+import datadog from '../datadog/messages/index.ts'
+import elastic_cloud from '../elastic_cloud/messages/index.ts'
 import mongodb_atlas from '../mongodb_atlas/messages/index.ts'
 import posthog from '../posthog/messages/index.ts'
 import { providerCatalog } from './catalog.ts'
@@ -47,7 +50,7 @@ export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','k
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   supabase,
-  aws, oci, aiven, mongodb_atlas, posthog, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
+  aws, oci, aiven, clickhouse_cloud, datadog, elastic_cloud, mongodb_atlas, posthog, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
   mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway,
   railway, algolia, mailjet, grafana, betterstack, mistral, qdrant

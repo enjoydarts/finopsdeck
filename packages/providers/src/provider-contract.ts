@@ -13,7 +13,7 @@ const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const forecastMetrics = new Set<string>(utcDailyVariableCostMetrics)
 const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
-const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog'])
+const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'])
 // Grain and scope of each primary adapter that reads a historical partition.
 // The registry test checks these declarations against executable history routes.
 const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricDefinition['scope']]>> = {
@@ -56,6 +56,25 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     const account = key === 'daily_spend' || key.startsWith('current_period_')
     return {...fallback,grain:daily ? 'daily' : 'monthly',scope:account ? 'account' : 'resource',
       aggregation:daily ? 'sum' : 'last',history:daily}
+  }
+  if (provider.id === 'clickhouse_cloud') {
+    const balance = metric.kind === 'balance'
+    const account = ['daily_usage_cost','daily_inference_usage_cost','current_remaining_credits'].includes(key)
+    return {...fallback,grain:balance ? 'instant' : 'daily',scope:account ? 'account' : 'resource',
+      aggregation:metric.kind === 'period_total' ? 'sum' : 'last',history:!balance,
+      ...(balance ? {semantic:'gauge' as const} : {})}
+  }
+  if (provider.id === 'elastic_cloud') {
+    const daily = key.startsWith('daily_')
+    return {...fallback,grain:daily ? 'daily' : key === 'paid_invoice_total' ? 'monthly' : 'instant',
+      scope:['daily_consumption','prepaid_balance','prepaid_quantity'].includes(key) ? 'account' : 'resource',
+      aggregation:daily ? 'sum' : 'last',history:daily || key === 'paid_invoice_total',
+      ...(key === 'prepaid_balance' ? {semantic:'gauge' as const} : {})}
+  }
+  if (provider.id === 'datadog') {
+    const historical = key.startsWith('historical_')
+    return {...fallback,grain:'monthly',
+      scope:historical && key !== 'historical_cost' ? 'resource' : 'account',aggregation:'last',history:historical}
   }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
@@ -171,6 +190,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const source = page.sources?.find(({id}) => id === 'consumption')
     if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
+  }
+  if (id === 'clickhouse_cloud' || id === 'elastic_cloud') {
+    const keys = id === 'clickhouse_cloud' ? ['usage_cost','inference_usage_cost'] : ['consumption','invoices']
+    const billing = page.sources?.filter(source => keys.includes(source.id)) ?? []
+    if (billing.some(source => source.status !== 'unavailable')) states.billing = 'supported'
+    else if (billing.some(source => source.error === 'unauthorized')) states.billing = 'permission_required'
   }
   if (id === 'cloudflare') {
     const sources: Readonly<Record<string,CapabilityKey>> = {inventory:'resources',analytics:'usage',billing:'billing'}

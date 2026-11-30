@@ -199,6 +199,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(await rejectedOci.text(),/test material/);
     const organizationBillingProviders = [
       ['aiven', 'Aiven', ['organizationId', 'apiKey'], /organization:billing:read/],
+      ['clickhouse_cloud', 'ClickHouse Cloud', ['organizationId', 'keyId', 'apiKey'], /control-plane:organization:view-billing/],
+      ['datadog', 'Datadog', ['site', 'billingCurrency', 'apiKey'], /billing_read and usage_read/],
+      ['elastic_cloud', 'Elastic Cloud', ['organizationId', 'apiKey'], /Billing admin/],
       ['mongodb_atlas', 'MongoDB Atlas', ['organizationId', 'clientId', 'clientSecret'], /Organization Billing Viewer/],
       ['posthog', 'PostHog', ['organizationUuid', 'region', 'apiKey'], /organization-billing-api/]
     ];
@@ -218,6 +221,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(invalidAtlas.status, 400);
     assert.doesNotMatch(await invalidAtlas.text(), /synthetic-atlas-secret/);
+    const invalidDatadog = await request('/connections/new/datadog?/connect', {
+      data: { label: 'Invalid site fixture', site: 'example.test', billingCurrency: 'USD', apiKey: 'synthetic-datadog-token' }
+    });
+    assert.equal(invalidDatadog.status, 400);
+    assert.doesNotMatch(await invalidDatadog.text(), /synthetic-datadog-token/);
     const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
     const gitHubForm = await (await request('/connections/new/github')).text();

@@ -1,0 +1,13 @@
+{
+  "name": "Elastic Cloud",
+  "description": "Täglicher Elastic-Cloud-Verbrauch nach Instanz und SKU, aktives Prepaid-Guthaben und bezahlte Rechnungen mit bestätigter Währung.",
+  "permissions": "Weisen Sie einem Elastic-Cloud-API-Schlüssel für die Organisation die Rolle Billing admin zu.",
+  "organizationId": "Organisations-ID",
+  "apiKey": "Elastic-Cloud-API-Schlüssel",
+  "daily_consumption": "Täglicher Verbrauch der Organisation (ECU)",
+  "daily_instance_consumption": "Täglicher Verbrauch je Instanz (ECU)",
+  "daily_sku_consumption": "Täglicher Verbrauch je SKU (ECU)",
+  "prepaid_quantity": "Gekaufte Credits aus aktiven Vertragspositionen (ECU)",
+  "prepaid_balance": "Verbleibendes aktives Guthaben (ECU)",
+  "paid_invoice_total": "Betrag der bezahlten Rechnung"
+}

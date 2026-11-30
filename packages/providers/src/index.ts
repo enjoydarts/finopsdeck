@@ -45,7 +45,7 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   const adapter = providerAdapter(id)
   if (!manifest.synthetic && !adapter) throw new ProviderError('invalid_manifest')
   async function snapshot(ctx: ProviderContext) {
-    const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId}
+    const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId, billingCurrency:ctx.billingCurrency}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
     const payload = object(await ctx.http.get())
     const metrics = adapter!.decode(payload, read)

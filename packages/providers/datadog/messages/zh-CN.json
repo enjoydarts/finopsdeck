@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "查看按账户、组织和产品收费类型细分的最终月度费用，以及本月估算费用和月末预测费用。",
+  "permissions": "使用父组织的个人或服务访问令牌，并授予 billing_read 和 usage_read 权限。请输入该账户 Datadog 费用报告中显示的币种。",
+  "site": "Datadog 站点（DD_SITE）",
+  "billingCurrency": "费用报告币种（三字母代码）",
+  "apiKey": "个人或服务访问令牌",
+  "historical_cost": "账户最终月度费用",
+  "historical_org_cost": "分摊给组织的月度费用",
+  "historical_product_cost": "按收费类型划分的产品月度费用",
+  "estimated_cost": "账户本月至今估算费用",
+  "projected_cost": "账户月末预测费用"
+}

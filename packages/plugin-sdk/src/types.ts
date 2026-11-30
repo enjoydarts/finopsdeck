@@ -87,6 +87,8 @@ export class ProviderError extends Error {
 export interface ProviderContext {
   readonly now: string
   readonly resourceId: string
+  /** Confirmed source currency, for reports whose API omits their denomination. */
+  readonly billingCurrency?: string
   /** Bound to this connection and one statically reviewed route. */
   readonly http: {get(page?: number): Promise<unknown>}
 }

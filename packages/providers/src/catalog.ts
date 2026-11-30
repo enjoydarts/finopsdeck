@@ -1,6 +1,8 @@
 import type { Capability, CredentialField, Manifest, MetricKind, Unit, ConnectionDefinition } from '../../plugin-sdk/src/types.ts'
 import { validateManifests } from '../../plugin-sdk/src/validation.ts'
 import { ociUsageOrigins } from '../../plugin-sdk/src/oci-usage.ts'
+import { datadogOrigins } from '../../plugin-sdk/src/datadog-sites.ts'
+import { clickHouseCloudMetrics } from '../clickhouse_cloud/metrics.ts'
 import { platformMetrics } from './platform-metrics.ts'
 import { priorityMetrics } from './priority-metrics.ts'
 import { serviceMetrics } from './service-metrics.ts'
@@ -114,6 +116,33 @@ export const providerCatalog: readonly Manifest[] = [
       ['current_period_spend','money','cost'],['current_period_spend_after_discount','money','gauge'],
       ['product_spend','money','gauge'],['product_spend_limit','money','limit'],['product_next_period_spend_limit','money','limit'],
       ['daily_spend','money','cost'],['daily_project_spend','money','cost']]
+  }),
+  manifest({
+    id:'clickhouse_cloud',name:'ClickHouse Cloud',category:'database',
+    docsUrl:'https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs',
+    origin:'https://api.clickhouse.cloud',capabilities:['cost','usage','balance'],auth:'basic',risk:'read_only',maxRequests:3,
+    scopes:['control-plane:organization:view','control-plane:organization:view-billing'],
+    fields:[{id:'organizationId',labelKey:'organizationId',kind:'text',required:true},
+      {id:'keyId',labelKey:'keyId',kind:'text',required:true},apiKey],
+    metrics:[...clickHouseCloudMetrics]
+  }),
+  manifest({
+    id:'elastic_cloud',name:'Elastic Cloud',category:'data',docsUrl:'https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis',
+    origin:'https://cloud.elastic.co',capabilities:['cost','usage','balance'],auth:'api_key',risk:'broad',scopes:['Billing admin'],maxRequests:3,
+    fields:[{id:'organizationId',labelKey:'organizationId',kind:'text',required:true},apiKey],
+    metrics:[['daily_consumption','credits','period_total'],['daily_instance_consumption','credits','period_total'],
+      ['daily_sku_consumption','credits','period_total'],['prepaid_balance','credits','balance'],['prepaid_quantity','credits','gauge'],
+      ['paid_invoice_total','money','cost']]
+  }),
+  manifest({
+    id:'datadog',name:'Datadog',category:'developer_tools',
+    docsUrl:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
+    origin:datadogOrigins,capabilities:['cost'],auth:'api_token',risk:'read_only',
+    scopes:['billing_read','usage_read'],maxRequests:4,
+    fields:[{id:'site',labelKey:'site',kind:'text',required:true},
+      {id:'billingCurrency',labelKey:'billingCurrency',kind:'text',required:true},apiKey],
+    metrics:[['historical_cost','money','cost'],['historical_org_cost','money','cost'],['historical_product_cost','money','cost'],
+      ['estimated_cost','money','cost'],['projected_cost','money','gauge']]
   }),
   manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',

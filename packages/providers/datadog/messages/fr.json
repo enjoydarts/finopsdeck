@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "Coûts mensuels définitifs par compte, organisation et type de frais du produit, avec les estimations et projections du mois en cours.",
+  "permissions": "Utilisez un jeton d’accès personnel ou de service de l’organisation parente doté des droits billing_read et usage_read. Saisissez la devise indiquée dans le rapport de coûts de ce compte Datadog.",
+  "site": "Site Datadog (DD_SITE)",
+  "billingCurrency": "Devise du rapport de coûts (code à trois lettres)",
+  "apiKey": "Jeton d’accès personnel ou de service",
+  "historical_cost": "Coût mensuel définitif du compte",
+  "historical_org_cost": "Coût mensuel attribué à l’organisation",
+  "historical_product_cost": "Coût mensuel du produit par type de frais",
+  "estimated_cost": "Coût estimé du compte depuis le début du mois",
+  "projected_cost": "Coût prévisionnel du compte à la fin du mois"
+}

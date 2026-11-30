@@ -1,4 +1,7 @@
 import { aivenConnectionGuide } from '../aiven/guide.ts'
+import { clickHouseCloudConnectionGuide } from '../clickhouse_cloud/guide.ts'
+import { datadogConnectionGuide } from '../datadog/connection-guide.ts'
+import { elasticCloudConnectionGuide } from '../elastic_cloud/guide.ts'
 import { mongodbAtlasConnectionGuide } from '../mongodb_atlas/connection-guide.ts'
 import { posthogConnectionGuide } from '../posthog/connection-guide.ts'
 
@@ -14,6 +17,9 @@ interface ConnectionGuide {
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
 export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
   ['aiven',aivenConnectionGuide],
+  ['clickhouse_cloud',clickHouseCloudConnectionGuide],
+  ['datadog',datadogConnectionGuide],
+  ['elastic_cloud',elasticCloudConnectionGuide],
   ['mongodb_atlas',mongodbAtlasConnectionGuide],
   ['posthog',posthogConnectionGuide],
   ['aws', {

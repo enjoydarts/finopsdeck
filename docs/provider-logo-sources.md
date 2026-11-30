@@ -16,10 +16,13 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `betterstack.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/betterstack.svg) | CC0 collection |
 | `brevo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/brevo.svg) | CC0 collection |
 | `bunny.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/bunny-net-icon.svg) | CC0 collection |
+| `clickhouse_cloud.svg` | [ClickHouse Design](https://clickhouse.design/brand/logo-usage) | Original logomark for light backgrounds. |
 | `cloudflare.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudflare-icon.svg) | CC0 collection |
 | `cloudinary.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudinary-icon.svg) | CC0 collection |
+| `datadog.svg` | [Datadog Logos & Press Kit](https://www.datadoghq.com/about/resources/) | RGB icon from the official logo archive. |
 | `deepseek.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/deepseek-icon.svg) | CC0 collection |
 | `digitalocean.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/digital-ocean-icon.svg) | CC0 collection |
+| `elastic_cloud.svg` | [Elastic UI](https://github.com/elastic/eui/blob/main/packages/eui/src/components/icon/svgs/logo_cloud.svg) | Original Elastic Cloud icon. [Elastic logo guidance](https://eui.elastic.co/docs/components/display/icons/) |
 | `elevenlabs.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/elevenlabs-icon.svg) | CC0 collection |
 | `fal.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/fal-icon.svg) | CC0 collection |
 | `github.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/github-icon.svg) | CC0 collection |
@@ -47,6 +50,8 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `twilio.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/twilio-icon.svg) | CC0 collection |
 | `upstash.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/upstash-icon.svg) | CC0 collection |
 | `vercel.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/vercel-icon.svg) | CC0 collection |
+
+ClickHouse, the ClickHouse logo, and related marks are trademarks or registered trademarks of ClickHouse, Inc. or its affiliates.
 
 ## Turso documentation license
 

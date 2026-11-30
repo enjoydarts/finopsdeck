@@ -1,0 +1,13 @@
+{
+  "name": "Elastic Cloud",
+  "description": "Elastic Cloud の日別消費量をインスタンス・SKU 別に表示し、有効な前払いクレジットと通貨を確認できた支払済み請求書を取得します。",
+  "permissions": "組織の Elastic Cloud API キーに Billing admin ロールを付与してください。",
+  "organizationId": "組織 ID",
+  "apiKey": "Elastic Cloud API キー",
+  "daily_consumption": "組織の日別消費量（ECU）",
+  "daily_instance_consumption": "インスタンス別の日別消費量（ECU）",
+  "daily_sku_consumption": "SKU 別の日別消費量（ECU）",
+  "prepaid_quantity": "有効な契約明細の購入クレジット（ECU）",
+  "prepaid_balance": "有効なクレジット残高（ECU）",
+  "paid_invoice_total": "支払済み請求書の金額"
+}

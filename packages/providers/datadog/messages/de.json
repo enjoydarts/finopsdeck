@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "Endgültige Monatskosten nach Konto, Organisation und Gebührenart je Produkt sowie Schätzungen und Prognosen für den laufenden Monat.",
+  "permissions": "Verwenden Sie ein persönliches oder dienstbezogenes Zugriffstoken der übergeordneten Organisation mit billing_read und usage_read. Geben Sie die Währung aus dem Kostenbericht dieses Datadog-Kontos ein.",
+  "site": "Datadog-Standort (DD_SITE)",
+  "billingCurrency": "Währung des Kostenberichts (Dreibuchstabencode)",
+  "apiKey": "Persönliches oder dienstbezogenes Zugriffstoken",
+  "historical_cost": "Endgültige Monatskosten des Kontos",
+  "historical_org_cost": "Der Organisation zugeordnete Monatskosten",
+  "historical_product_cost": "Monatliche Produktkosten nach Gebührenart",
+  "estimated_cost": "Geschätzte Kontokosten seit Monatsbeginn",
+  "projected_cost": "Prognostizierte Kontokosten zum Monatsende"
+}

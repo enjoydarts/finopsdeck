@@ -1,0 +1,13 @@
+{
+  "name": "Datadog",
+  "description": "Costi mensili definitivi per account, organizzazione e tipo di addebito del prodotto, con stime e proiezioni per il mese in corso.",
+  "permissions": "Usa un token di accesso personale o di servizio dell’organizzazione principale con billing_read e usage_read. Inserisci la valuta indicata nel report dei costi dell’account Datadog.",
+  "site": "Sito Datadog (DD_SITE)",
+  "billingCurrency": "Valuta del report dei costi (codice di tre lettere)",
+  "apiKey": "Token di accesso personale o di servizio",
+  "historical_cost": "Costo mensile definitivo dell’account",
+  "historical_org_cost": "Costo mensile attribuito all’organizzazione",
+  "historical_product_cost": "Costo mensile del prodotto per tipo di addebito",
+  "estimated_cost": "Costo stimato dell’account da inizio mese",
+  "projected_cost": "Costo previsto dell’account a fine mese"
+}
