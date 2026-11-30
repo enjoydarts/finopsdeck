@@ -5,6 +5,7 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { queryProjectCosts } from '$lib/server/project-history';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
   const db = locals.env.DB;
@@ -18,6 +19,12 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
   const window = from !== null && to !== null ? parseWindow(from, to) : null;
   if ((from !== null || to !== null) && !window) return invalid();
   const asOf = new Date().toISOString();
+  const projectId = query.get('projectId');
+  if (params.collection === 'costs' && projectId !== null) {
+    if (!window || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(projectId)) return invalid();
+    const rows = await queryProjectCosts(db, projectId.toLowerCase(), window, { ...page, connectionId, limit: page.limit + 1 });
+    return queryPage(rows, page, asOf);
+  }
 
   switch (params.collection) {
     case 'providers': return paginate(providerCatalog, page, asOf);

@@ -8,6 +8,7 @@ import { alerts, connection, connections, queryMetrics } from '$lib/server/data'
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { queryProjectCosts } from '$lib/server/project-history';
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const pageSize = z.number().int().min(1).max(100).default(50);
@@ -55,6 +56,18 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     async ({ connectionId }) => toolResult(await connection(db, connectionId)));
   server.registerTool('get_forecast', { inputSchema: { connectionId: z.uuid().optional() }, annotations },
     async ({ connectionId }) => toolResult(await loadCurrentForecasts(db, { connectionId })));
+  server.registerTool('get_project_costs', {
+    inputSchema: {
+      projectId: z.uuid(), from: z.string().max(30), to: z.string().max(30), limit: pageSize,
+      cursor: z.number().int().min(0).max(50_000).default(0)
+    },
+    annotations
+  }, async ({ projectId, from, to, limit, cursor }) => {
+    const window = parseWindow(from, to);
+    if (!window) return invalidToolInput(locals.locale);
+    const rows = await queryProjectCosts(db, projectId.toLowerCase(), window, { offset: cursor, limit: limit + 1 });
+    return toolResult({ costs: rows.slice(0, limit), nextCursor: rows.length > limit ? cursor + limit : null });
+  });
 
   for (const [name, kinds] of [
     ['get_usage', ['period_total', 'counter', 'gauge']],
@@ -67,7 +80,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       async ({ connectionId, metricId, from, to, limit }) => {
         const window = from && to ? parseWindow(from, to) : null;
         if ((from !== undefined || to !== undefined) && !window) {
-          return { isError: true, content: [{ type: 'text' as const, text: t(locals.locale, 'error.invalidForm') }] };
+          return invalidToolInput(locals.locale);
         }
         const history = name === 'get_cost_history' || Boolean(window);
         const data = await queryMetrics(db, { connectionId, metricId, window: window ?? undefined, history, kinds, limit });
@@ -78,3 +91,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   await server.connect(transport);
   return transport.handleRequest(request, { parsedBody });
 };
+
+function invalidToolInput(locale: Parameters<typeof t>[0]) {
+  return { isError: true, content: [{ type: 'text' as const, text: t(locale, 'error.invalidForm') }] };
+}

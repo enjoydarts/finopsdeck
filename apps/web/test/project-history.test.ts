@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { loadProjectHistory } from '../src/lib/server/project-history.ts';
+import { loadProjectHistory, queryProjectCosts } from '../src/lib/server/project-history.ts';
 
 const migration = (name: string) => readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8');
 const historyMigration = '0008_project_allocation_history';
@@ -19,16 +19,45 @@ function database() {
   return db;
 }
 
-function history(db: DatabaseSync, query = 'from=2026-02-01&to=2026-02-28') {
-  const adapter = {
+function adapter(db: DatabaseSync) {
+  return {
     prepare(sql: string) {
       return { bind(...params: (string | number)[]) {
         return { all: async () => ({ results: db.prepare(sql).all(...params) }) };
       } };
     }
   } as unknown as D1Database;
-  return loadProjectHistory(adapter, new URLSearchParams(query), new Date('2026-02-28T00:00:00Z'));
 }
+
+function history(db: DatabaseSync, query = 'from=2026-02-01&to=2026-02-28') {
+  return loadProjectHistory(adapter(db), new URLSearchParams(query), new Date('2026-02-28T00:00:00Z'));
+}
+
+test('project lookup filters before pagination and uses the weight in force at the observation cutoff', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('a','p','Build',2500,'2026-02-01T00:00:00.000Z','2026-02-08T00:00:00.000Z'),
+    ('a','p','New Build',5000,'2026-02-08T00:00:00.000Z',NULL),
+    ('a','q','Run',2500,'2026-02-01T00:00:00.000Z',NULL),
+    ('b','q','Run',2500,'2026-02-01T00:00:00.000Z',NULL)`);
+  const insert = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,'account','charge','cost',?,'money','USD','api','actual','account','complete',?,?,?)`);
+  const put = (id: string, value: string, start: string, end: string) =>
+    insert.run(id, value, '2026-02-25T12:00:00.000Z', start + 'T00:00:00.000Z', end + 'T00:00:00.000Z');
+  put('a', '-7.50', '2026-02-06', '2026-02-07');
+  put('b', '15', '2026-02-19', '2026-02-20');
+
+  const window = { from: '2026-02-01T00:00:00.000Z', to: '2026-03-01T00:00:00.000Z' };
+  const rows = await queryProjectCosts(adapter(db), 'p', window, { offset: 0, limit: 1 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].projectName, 'Build');
+  assert.equal(rows[0].weightBps, 2500);
+  assert.equal(rows[0].point.value, '-7.50');
+  assert.equal(rows[0].amount, '-1.875');
+  assert.equal(rows[0].currency, 'USD');
+});
 
 test('migration records legacy rules at migration time and keeps only the last same-instant edit active', () => {
   using db = database();

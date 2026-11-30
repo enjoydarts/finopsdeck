@@ -20,8 +20,10 @@ List requests accept a `limit` from 1 to 100 and the `meta.nextCursor` value fro
 
 The forecast endpoint reports the current UTC calendar month and accepts `connectionId`. Its metadata gives the month boundaries. Each series has a source metric, coverage, currency, method, and end-exclusive `observedThrough` date. Unavailable projections carry a reason and a null amount. If the forecast scan exceeds 100 series, query one connection at a time.
 
+Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
+
 ## MCP
 
-Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_forecast`, `get_alerts`, `get_cost_history`, and `get_connection_health`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
+Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
 
 Client-managed static bearer tokens are supported in this cut. OAuth registration and consent, and compatibility with clients that require them, are tracked in the [implementation status](../IMPLEMENTATION_STATUS.md).

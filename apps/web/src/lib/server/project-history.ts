@@ -12,6 +12,9 @@ interface SnapshotWithRules extends CostSnapshot {
   rules: string;
 }
 
+type CostWindow = { from: string; to: string };
+type Page = { offset: number; limit: number; connectionId?: string };
+
 const pageSize = 50;
 const day = 86_400_000;
 const liveProviders = JSON.stringify(providerCatalog.filter(provider => !provider.synthetic).map(provider => provider.id));
@@ -26,7 +29,9 @@ function attribute({ rules, ...point }: SnapshotWithRules) {
   const { projects, unallocated } = allocateMoney({ amount: point.value, currency: point.currency }, weights);
   return {
     point, unallocated,
-    projects: projects.map((share, index) => ({ ...share, projectName: weights[index]!.projectName }))
+    projects: projects.map((share, index) => ({
+      ...share, projectName: weights[index]!.projectName, weightBps: weights[index]!.weightBps
+    }))
   };
 }
 
@@ -40,6 +45,29 @@ export async function loadProjectHistory(db: D1Database, params: URLSearchParams
     return { from, to, page, hasNext: false, invalidRange: true, costs: [] };
   }
 
+  const rows = await queryCostSnapshots(db, { from: bounds.from, to: bounds.to }, { offset: (page - 1) * pageSize, limit: pageSize + 1 });
+  return {
+    from, to, page, invalidRange: false, hasNext: rows.length > pageSize,
+    costs: rows.slice(0, pageSize).map(attribute)
+  };
+}
+
+export async function queryProjectCosts(db: D1Database, projectId: string, window: CostWindow, page: Page) {
+  const rows = await queryCostSnapshots(db, window, page, projectId);
+  return rows.flatMap(row => {
+    const { point, projects } = attribute(row);
+    const share = projects.find(project => project.projectId === projectId);
+    return share ? [{ ...share, point }] : [];
+  });
+}
+
+async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page, projectId?: string) {
+  const projectFilter = projectId ? `
+    AND EXISTS (SELECT 1 FROM project_allocation_history h
+      WHERE h.connection_id = ranked.connection_id AND h.project_id = ?
+        AND h.effective_from <= ranked.cutoff AND (h.effective_until IS NULL OR h.effective_until > ranked.cutoff))
+  ` : '';
+  const connectionFilter = page.connectionId ? 'AND m.connection_id = ?' : '';
   const result = await db.prepare(`
     WITH ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
@@ -47,9 +75,9 @@ export async function loadProjectHistory(db: D1Database, params: URLSearchParams
           ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC) AS revision
       FROM observations m INDEXED BY project_cost_cutoff JOIN connections c ON c.id = m.connection_id
       WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
-        AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
+        AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?)) ${connectionFilter}
     ), page AS (
-      SELECT * FROM ranked WHERE revision = 1
+      SELECT * FROM ranked WHERE revision = 1 ${projectFilter}
       ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end
       LIMIT ? OFFSET ?
     )
@@ -63,10 +91,8 @@ export async function loadProjectHistory(db: D1Database, params: URLSearchParams
            AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(bounds.from, bounds.to, liveProviders, pageSize + 1, (page - 1) * pageSize).all<SnapshotWithRules>();
-
-  return {
-    from, to, page, invalidRange: false, hasNext: result.results.length > pageSize,
-    costs: result.results.slice(0, pageSize).map(attribute)
-  };
+    .bind(window.from, window.to, liveProviders, ...(page.connectionId ? [page.connectionId] : []),
+      ...(projectId ? [projectId] : []), page.limit, page.offset)
+    .all<SnapshotWithRules>();
+  return result.results;
 }

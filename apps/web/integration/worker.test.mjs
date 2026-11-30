@@ -229,7 +229,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(mcp.status, 200);
     const tools = (await mcp.json()).result.tools;
-    for (const name of ['get_balances', 'get_forecast']) {
+    for (const name of ['get_balances', 'get_forecast', 'get_project_costs']) {
       assert.ok(tools.some(tool => tool.name === name && tool.annotations.readOnlyHint));
     }
     const mcpForecast = await request('/mcp', {
@@ -241,6 +241,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const forecastTool = (await mcpForecast.json()).result.structuredContent.data;
     assert.equal(forecastTool.periodStart, forecastResult.meta.periodStart);
     assert.deepEqual(forecastTool.rows, forecastResult.data);
+
+    const project = { projectId: '0e984e8d-e2a8-40f4-8256-f0f2cacacc16', from: '2026-02-01', to: '2026-03-01' };
+    const projectCosts = await request('/api/v1/costs?' + new URLSearchParams(project), { authenticated: false, headers: bearer });
+    assert.equal(projectCosts.status, 200);
+    const projectTool = await request('/mcp', {
+      authenticated: false,
+      headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_project_costs', arguments: project } })
+    });
+    assert.equal(projectTool.status, 200);
+    assert.deepEqual((await projectTool.json()).result.structuredContent.data.costs, (await projectCosts.json()).data);
 
     const settings = await (await request('/settings')).text();
     const tokenId = settings.match(/name="tokenId" value="([0-9a-f-]{36})"/i)?.[1];
