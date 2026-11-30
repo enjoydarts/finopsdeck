@@ -162,3 +162,71 @@ test('Neon unit correction preserves exact raw values in current and historical 
     }
   } finally { db.close() }
 })
+
+test('a paid-history 403 is expected only with matching Free plan evidence', async () => {
+  for (const [status,subscription,expected] of [[403,'free_v2',true],[403,'free_v3',true],[401,'free_v3',false],[403,'scale_v3',false]] as const) {
+    const paths: string[] = []
+    const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{fetcher:async input => {
+      const path = new URL(String(input)).pathname
+      paths.push(path)
+      if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:subscription},synthetic_storage_size:0}})
+      return new Response(null,{status})
+    }})
+    assert.equal(paths.length,2)
+    assert.equal(page.observations[0]?.value,'0')
+    assert.equal(page.error,expected ? undefined : 'unauthorized')
+    assert.deepEqual(page.sources?.[0],expected
+      ? {id:'consumption',status:'unavailable',restriction:'plan_required'}
+      : {id:'consumption',status:'unavailable',error:'unauthorized'})
+  }
+})
+
+test('Neon checks organization plan once after an ambiguous history 403 and verifies its identity', async () => {
+  for (const [id,plan,restricted] of [[credentials.organizationId,'free',true],[credentials.organizationId,'scale',false],
+    [credentials.organizationId,'unrecognized-plan',false],['different-org','free',false]] as const) {
+    let lookups = 0
+    const page = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+      date:'2026-11-20',fetcher:async input => {
+        const path = new URL(String(input)).pathname
+        if (path.endsWith('/organizations/' + credentials.organizationId)) {
+          lookups++
+          return response({id,plan})
+        }
+        return new Response(null,{status:403})
+      }
+    })
+    assert.equal(lookups,1)
+    assert.deepEqual(page.observations,[])
+    assert.equal(page.sources?.[0]?.restriction,restricted ? 'plan_required' : undefined)
+    assert.equal(page.error,restricted ? undefined : 'unauthorized')
+  }
+})
+
+test('a confirmed Free organization leaves independent project failures visible', async () => {
+  const page = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{fetcher:async input => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:'free_v3'},synthetic_storage_size:12}})
+    if (path.endsWith('/two')) return new Response(null,{status:503})
+    return new Response(null,{status:403})
+  }})
+  assert.equal(page.error,'upstream_error')
+  assert.equal(page.observations[0]?.value,'12')
+})
+
+test('Neon snapshot including inventory and plan confirmation stays within its request budget', async () => {
+  let requests = 0
+  const page = await collectProviderPage('neon',credentials,asOf,undefined,async input => {
+    requests++
+    const url = new URL(String(input))
+    if (url.pathname === '/api/v2/projects') {
+      const entries = ['one','two','three','four'].slice(0,Number(url.searchParams.get('limit')))
+      return response({projects:entries.map(id => project(id))})
+    }
+    if (url.pathname.endsWith('/organizations/' + credentials.organizationId)) return response({id:credentials.organizationId,plan:'free'})
+    if (url.pathname.includes('/consumption_history/')) return new Response(null,{status:403})
+    return response({project:{...project(url.pathname.split('/').at(-1)!),synthetic_storage_size:1}})
+  })
+  assert.ok(requests <= manifest().jobs[0]!.maxRequests)
+  assert.ok(page.observations.length > 0)
+  assert.equal(page.error,undefined)
+})

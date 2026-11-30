@@ -76,11 +76,13 @@ export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'in
 export class ProviderError extends Error {
   readonly code: ProviderErrorCode
   readonly retryAt?: number
-  constructor(code: ProviderErrorCode, retryAt?: number) {
+  readonly httpStatus?: number
+  constructor(code: ProviderErrorCode, retryAt?: number, httpStatus?: number) {
     super(code)
     this.name = 'ProviderError'
     this.code = code
     this.retryAt = retryAt
+    this.httpStatus = httpStatus
   }
 }
 
@@ -116,6 +118,7 @@ export interface CollectionPage {
 export interface CollectionSource {
   readonly id: string
   readonly status: 'available' | 'no_data' | 'unavailable'
+  readonly restriction?: 'plan_required'
   readonly error?: ProviderErrorCode
 }
 export interface ProviderPlugin {

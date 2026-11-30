@@ -62,7 +62,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('paused-fixture', 'cloudflare', 'Paused connection fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
-      VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
+      VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
+        ('neon-fixture', 'neon', 'Neon Free fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
+      INSERT INTO connection_capabilities (connection_id,checked_at,report)
+      VALUES ('neon-fixture','${observedAt}','{"historicalUsage":"plan_required"}');
       WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
       SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
@@ -341,6 +344,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(redisCard?.includes(formatMoney('ja','USD','12.34')));
     assert.match(redisCard, /プロバイダー報告額/);
     assert.match(redisCard, /tag-neutral/);
+    const restrictedHistory = await request('/connections/neon-fixture?/history', {data:{from:fxDate,to:fxDate}});
+    assert.equal(restrictedHistory.status,409);
     assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);
     const catalog = await (await request('/providers')).text();
     assert.match(catalog, /href="\/connections\/new\/openrouter"/);
@@ -535,7 +540,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
-    const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,97);
+    const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,96);
     await writeFile(capacityFixture,namedConnections.map(({id}) => `
       INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
       VALUES ('capacity-${id}','${id}','Capacity fixture','paused','${observedAt}',${Date.now()+3600000});

@@ -219,6 +219,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   let error: string | null = null;
   let retryAt: number | undefined;
   let afterResource: string | null = null;
+  let planRestricted = false;
   let page: CollectionPage = {observations:[]};
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
@@ -244,7 +245,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     } else {
       page = await syncProviderPage(target.providerId,credentials,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
     }
-    error = page.error ?? null;
+    planRestricted = page.sources?.some(source => source.restriction === 'plan_required') ?? false;
+    error = planRestricted ? 'plan_required' : page.error ?? null;
+    if (planRestricted) status = 'failed';
     retryAt = page.retryAt;
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
@@ -262,7 +265,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,true),
     ...costRecordWrites(DB,job,records),
-    ...(page.observations.length ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
+    ...(page.observations.length || planRestricted
+      ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
       UPDATE connection_backfills SET next_date = ?, status = ?, last_error = COALESCE(?,last_error), after_resource = ?
       WHERE connection_id = ? AND next_date = ? AND status = 'pending'

@@ -212,7 +212,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'anthropic', name:'Anthropic', category:'ai', docsUrl:'https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api',
-    origin:'https://api.anthropic.com', capabilities:['cost','usage'], auth:'api_key', risk:'broad',
+    origin:'https://api.anthropic.com', capabilities:['cost','usage'], auth:'api_key', risk:'broad', maxRequests:4,
     metrics:[['daily_cost','money','cost'],['daily_requests','requests','period_total']]
   }),
   manifest({

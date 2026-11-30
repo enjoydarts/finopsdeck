@@ -106,6 +106,7 @@ const collectionErrorKeys = {
   timeout: 'connections.failedTimeout',
   invalid_response: 'connections.failedResponse',
   rate_limited: 'connections.failedRateLimit',
+  plan_required: 'providerDashboard.plan',
   unauthorized: 'connections.failedPermission',
   invalid_timestamp: 'connections.failedResponse',
   response_too_large: 'connections.failedResponse',

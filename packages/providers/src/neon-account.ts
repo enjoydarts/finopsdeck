@@ -36,15 +36,16 @@ function validateOrganization(project: Record<string,unknown>, orgId: string | u
 
 // https://neon.com/docs/reference/api/projects/list-projects (checked 2026-11-30)
 export async function listNeonResources(manifest: Manifest, credentials: Record<string,string>, observedAt: string,
-  fetcher: typeof fetch = fetch, cursor?: string): Promise<{resources:CollectionResource[]; nextCursor?:string}> {
+  fetcher: typeof fetch = fetch, cursor?: string, limit = neonPageSize): Promise<{resources:CollectionResource[]; nextCursor?:string}> {
   const account = neonAccountCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   if (cursor !== undefined && !cursorPattern.test(cursor)) throw new ProviderError('unsupported_cursor')
-  const params = new URLSearchParams({org_id:account.organizationId!,limit:String(neonPageSize)})
+  if (!Number.isInteger(limit) || limit < 1 || limit > neonPageSize) throw new ProviderError('invalid_response')
+  const params = new URLSearchParams({org_id:account.organizationId!,limit:String(limit)})
   if (cursor) params.set('cursor',cursor)
   const payload = object(await createProviderHttp(manifest,{auth:'bearer',path:projectPath + '?' + params},
     account,fetcher,undefined,now).get())
-  if (!Array.isArray(payload.projects) || payload.projects.length > neonPageSize) throw new ProviderError('invalid_response')
+  if (!Array.isArray(payload.projects) || payload.projects.length > limit) throw new ProviderError('invalid_response')
   if (payload.unavailable_project_ids != null) {
     if (!Array.isArray(payload.unavailable_project_ids)) throw new ProviderError('invalid_response')
     // Neon timed out on some inventory entries. Retry without authoritatively removing prior resources.
@@ -93,13 +94,24 @@ async function readConsumption(manifest: Manifest, credentials: Record<string,st
 
 // https://neon.com/docs/reference/api/projects/get-project (checked 2026-11-30)
 async function readProject(manifest: Manifest, credentials: Record<string,string>, resourceId: string,
-  asOf: string, fetcher: typeof fetch): Promise<ProviderObservation[]> {
+  asOf: string, fetcher: typeof fetch) {
   const endpoint = {auth:'bearer',path:projectPath + '/' + resourceId.slice(8)} as const
   const payload = object(await createProviderHttp(manifest,endpoint,credentials,fetcher,undefined,asOf).get())
-  validateOrganization(object(payload.project),credentials.organizationId)
+  const project = object(payload.project)
+  validateOrganization(project,credentials.organizationId)
   const ctx = {manifest,resourceId,asOf}
   const values = neonProject(payload,ctx)
-  return values.length ? observations(ctx,values) : []
+  const owner = project.owner
+  const subscription = project.org_id === credentials.organizationId && owner && typeof owner === 'object' && 'subscription_type' in owner
+    ? owner.subscription_type : undefined
+  return {points:values.length ? observations(ctx,values) : [],subscription}
+}
+
+// GET /organizations/{org_id} returns the organization's display plan (e.g. free, launch, scale).
+async function isFreeOrganization(manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch) {
+  const path = '/api/v2/organizations/' + credentials.organizationId
+  const organization = object(await createProviderHttp(manifest,{auth:'bearer',path},credentials,fetcher,undefined,asOf).get())
+  return organization.id === credentials.organizationId && organization.plan === 'free'
 }
 
 /** Read the authorized organization projects in the supplied partition. Daily history uses just the bulk endpoint. */
@@ -120,20 +132,35 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
   }
 
   // Four project-detail reads and one bulk consumption read fit the runtime's simultaneous connection limits.
-  const requests: readonly [string,Promise<ProviderObservation[]>][] = [
-    ['consumption',readConsumption(manifest,account,resourceIds,asOf,now,fetcher)],
-    ...(date === undefined ? resourceIds.map(id => [id,readProject(manifest,account,id,now,fetcher)] as [string,Promise<ProviderObservation[]>]) : [])
-  ]
+  const [consumption,...projects] = await Promise.allSettled([
+    readConsumption(manifest,account,resourceIds,asOf,now,fetcher).then(points => ({points,subscription:undefined})),
+    ...(date === undefined ? resourceIds.map(id => readProject(manifest,account,id,now,fetcher)) : [])
+  ])
+  const results = [consumption,...projects]
   const points: ProviderObservation[] = []
   const sources: CollectionSource[] = []
   let retryAt = 0
-  const results = await Promise.allSettled(requests.map(([,request]) => request))
   for (const [i,result] of results.entries()) {
-    const id = requests[i]![0]
+    const id = i === 0 ? 'consumption' : resourceIds[i - 1]!
     if (result.status === 'fulfilled') {
-      points.push(...result.value)
-      sources.push({id,status:result.value.length ? 'available' : 'no_data'})
+      points.push(...result.value.points)
+      sources.push({id,status:result.value.points.length ? 'available' : 'no_data'})
     } else {
+      if (i === 0 && result.reason instanceof ProviderError && result.reason.httpStatus === 403) {
+        const plans = new Set(projects.flatMap(project => project.status === 'fulfilled' && typeof project.value.subscription === 'string' &&
+          project.value.subscription !== 'UNKNOWN' ? [project.value.subscription] : []))
+        let free = plans.size === 1 && (plans.has('free_v2') || plans.has('free_v3'))
+        if (!plans.size) {
+          try { free = await isFreeOrganization(manifest,account,now,fetcher) }
+          catch (cause) {
+            if (cause instanceof ProviderError && cause.retryAt) retryAt = Math.max(retryAt,cause.retryAt)
+          }
+        }
+        if (free) {
+          sources.push({id,status:'unavailable',restriction:'plan_required'})
+          continue
+        }
+      }
       const error = result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'
       if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
       sources.push({id,status:'unavailable',error})
@@ -145,7 +172,9 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
 
 export async function collectNeonAccountPage(manifest: Manifest, credentials: Record<string,string>, observedAt: string,
   fetcher: typeof fetch, cursor?: string, date?: string): Promise<CollectionPage> {
-  const inventory = await listNeonResources(manifest,credentials,observedAt,fetcher,cursor)
+  // This SDK entry point includes inventory in the same six-request budget as the reads and possible plan lookup.
+  const limit = date === undefined ? neonPageSize - 1 : neonPageSize
+  const inventory = await listNeonResources(manifest,credentials,observedAt,fetcher,cursor,limit)
   const page = await collectNeonResourcePage(manifest,credentials,inventory.resources.map(({id}) => id),observedAt,{date,fetcher})
   return {...page,...inventory,sources:[{id:'inventory',status:inventory.resources.length ? 'available' : 'no_data'},...(page.sources ?? [])]}
 }

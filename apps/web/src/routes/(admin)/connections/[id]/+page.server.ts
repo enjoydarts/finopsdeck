@@ -104,7 +104,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   ]);
   return {
     connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
-    cadence: canImport ? cadence : null, verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
+    cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
+    verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: new Date(Date.now() - 86_400_000).toISOString().slice(0,10)
   };
 };
@@ -114,6 +115,9 @@ export const actions: Actions = {
     const { DB } = locals.env;
     const found = await connection(DB,params.id);
     if (!found) return fail(404,{error:'error.connectionNotFound' as const});
+    if ((await loadConnectionCapabilities(DB,found.id))?.historicalUsage === 'plan_required') {
+      return fail(409,{error:'providerDashboard.plan' as const});
+    }
     const form = await readForm(request,locals.locale);
     const range = historyRange(form.get('from'),form.get('to'),found.providerId);
     if (!range || !await authorizationAllowsHistory(locals.env,found.id,found.providerId)) {

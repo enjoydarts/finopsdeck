@@ -7,6 +7,7 @@ export interface CostAmounts {
 }
 
 export interface CostEvidence extends CostAmounts {
+  reportSource?: 'anthropic-console-cost-report';
   billingAccountId?: string;
   billingPeriodStart?: string;
   billingPeriodEnd?: string;

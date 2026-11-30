@@ -14,7 +14,7 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -155,9 +155,9 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
     const type = response.headers.get('x-amzn-errortype')
     if (type) throw awsFreeTierError(type)
   } else if (!response.ok) {
-    if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized')
+    if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized',undefined,response.status)
     if (response.status === 429) throw rateLimitError(response)
-    throw new ProviderError('upstream_error')
+    throw new ProviderError('upstream_error',undefined,response.status)
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
   const isExpectedMedia = format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
@@ -519,6 +519,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         headers['x-api-key'] = credentials.apiKey!
         headers['anthropic-version'] = '2026-10-21'
         headers['anthropic-beta'] = 'analytics-usage-cost-2026-08-24'
+      } else if (endpoint.auth === 'anthropic-legacy') {
+        if (manifest.id !== 'anthropic') throw new ProviderError('invalid_manifest')
+        headers['x-api-key'] = credentials.apiKey!
+        headers['anthropic-version'] = '2023-06-01'
       } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
       else if (endpoint.auth === 'basic') {
         const username = credentials.email ?? credentials.username ?? credentials.keyId ?? credentials.authId

@@ -2,6 +2,7 @@ import {
   createProviderHttp, object, ProviderError, type CollectionPage, type CollectionSource, type Manifest, type ProviderErrorCode
 } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from './collectors.ts'
+import { anthropicLegacyCost, anthropicLegacyUsage } from './anthropic-legacy.ts'
 
 export interface CollectionReport {
   adapter: Adapter
@@ -10,42 +11,60 @@ export interface CollectionReport {
 }
 
 const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
+const anthropicCompatibility = new Map<string,Adapter>([
+  ['/v1/organizations/analytics/cost',anthropicLegacyCost],
+  ['/v1/organizations/analytics/usage',anthropicLegacyUsage]
+])
 
 export async function collectReports(
   manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch
 ): Promise<CollectionPage> {
-  if (!reports.length || reports.length > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
+  const consoleAdmin = manifest.id === 'anthropic' && values.apiKey?.startsWith('sk-ant-admin01-')
+  const possibleFallbacks = consoleAdmin ? reports.filter(({adapter}) => anthropicCompatibility.has(adapter.path.split('?')[0]!)).length : 0
+  if (!reports.length || reports.length + possibleFallbacks > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
   const trackSources = manifest.id === 'openai' || manifest.id === 'anthropic'
   let error: ProviderErrorCode | undefined
   let retryAt = 0
   let completed = false
+  async function read({adapter,asOf,resourceId}: CollectionReport) {
+    let status: number | undefined
+    const observedFetch: typeof fetch = async (input,init) => {
+      const response = await fetcher(input,init)
+      status = response.status
+      return response
+    }
+    try {
+      const http = createProviderHttp(manifest,adapter,values,trackSources ? observedFetch : fetcher,undefined,asOf)
+      const payload = await http.get()
+      const ctx = {manifest,asOf,resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
+        ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
+      const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
+      return raw.length ? observations(ctx,raw) : []
+    } catch (cause) {
+      // Only reviewed paths, status and normalized codes are recorded for diagnostics.
+      if (trackSources) console.warn('provider_report_failed',manifest.id,adapter.path.split('?')[0],errorCode(cause),status ?? null)
+      throw cause
+    }
+  }
   // Keep simultaneous outbound connections below the Worker runtime limit.
   for (let offset = 0; offset < reports.length; offset += 4) {
     const batch = reports.slice(offset,offset + 4)
-    const results = await Promise.allSettled(batch.map(async ({adapter,asOf,resourceId}) => {
-      let status: number | undefined
-      const observedFetch: typeof fetch = async (input,init) => {
-        const response = await fetcher(input,init)
-        status = response.status
-        return response
-      }
+    const sourceIds = batch.map(({adapter}) => adapter.path.split('?')[0]!)
+    const results = await Promise.allSettled(batch.map(async (report,index) => {
       try {
-        const http = createProviderHttp(manifest,adapter,values,trackSources ? observedFetch : fetcher,undefined,asOf)
-        const payload = await http.get()
-        const ctx = {manifest,asOf,resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
-          ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
-        const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
-        return raw.length ? observations(ctx,raw) : []
+        return await read(report)
       } catch (cause) {
-        // The reviewed endpoint template and HTTP status contain no account IDs, secrets or response bodies.
-        if (trackSources) console.warn('provider_report_failed',manifest.id,adapter.path.split('?')[0],errorCode(cause),status ?? null)
-        throw cause
+        const legacy = consoleAdmin && cause instanceof ProviderError && cause.httpStatus === 404
+          ? anthropicCompatibility.get(sourceIds[index]!) : undefined
+        if (!legacy) throw cause
+        sourceIds[index] = legacy.path.split('?')[0]!
+        return read({...report,adapter:legacy})
       }
     }))
     for (const [index,result] of results.entries()) {
-      const id = batch[index]!.adapter.path.split('?')[0]!
+      const id = sourceIds[index]!
       if (result.status === 'fulfilled') {
         completed = true
         points.push(...result.value)

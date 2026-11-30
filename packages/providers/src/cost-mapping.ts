@@ -102,7 +102,9 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         mappingVersion:providerId + (providerId === 'upstash' ? '/2' : '/1'),focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
-        sourceRef,billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
+        sourceRef:providerId === 'anthropic' && evidence?.reportSource === 'anthropic-console-cost-report'
+          ? 'https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve' : sourceRef,
+        billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
         chargePeriodEnd:grain === 'daily' ? end : null,
         billedCost,effectiveCost:amount(evidence?.effectiveCost),

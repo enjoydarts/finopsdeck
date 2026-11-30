@@ -38,6 +38,11 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
     {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null},
     {feature:'historicalUsage',source:'redis_stats',checkedAt:'2026-11-30',scope:'One closed UTC day of Redis requests by database',plan:null}
   ],
+  neon:[
+    {feature:'resources',source:'inventory',checkedAt:'2026-11-30',scope:'One project in one organization',plan:null},
+    {feature:'usage',source:'project_details',checkedAt:'2026-11-30',scope:'Eight current project measurements',plan:null},
+    {feature:'quotas',source:'project_details',checkedAt:'2026-11-30',scope:'One reported project limit',plan:null}
+  ],
   openai:[
     {feature:'billing',source:'organization_costs',checkedAt:'2026-11-30',scope:'One closed UTC day of reported organization costs',plan:null},
     {feature:'usage',source:'organization_usage',checkedAt:'2026-11-30',scope:'Completions and embeddings on one closed UTC day',plan:null},
@@ -224,7 +229,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   if (id === 'neon') {
     const source = page.sources?.find(({id}) => id === 'consumption')
-    if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
+    if (source?.restriction === 'plan_required') states.historicalUsage = 'plan_required'
+    else if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
   }
   if (id === 'clickhouse_cloud' || id === 'elastic_cloud') {
