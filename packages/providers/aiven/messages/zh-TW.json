@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "查看 Aiven 已開立的帳單與每月雲端市集費用，並依專案和服務檢視明細。",
+  "permissions": "請授予應用程式使用者檢視組織帳單的權限（organization:billing:read）。",
+  "organizationId": "組織 ID",
+  "apiKey": "應用程式權杖",
+  "invoice_total": "含稅帳單總額",
+  "invoice_project_cost": "依專案彙總的帳單明細金額",
+  "invoice_service_cost": "依服務彙總的帳單明細金額",
+  "marketplace_cost": "雲端市集費用（計稅及折抵前）",
+  "marketplace_project_cost": "各專案的雲端市集費用",
+  "marketplace_service_cost": "各服務的雲端市集費用"
+}

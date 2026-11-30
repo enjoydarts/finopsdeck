@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Factures émises par Aiven et frais mensuels de la place de marché par projet et par service.",
+  "permissions": "Accordez à l’utilisateur d’application le droit de consulter la facturation de l’organisation (organization:billing:read).",
+  "organizationId": "Identifiant de l’organisation",
+  "apiKey": "Jeton d’application",
+  "invoice_total": "Total facturé toutes taxes comprises",
+  "invoice_project_cost": "Montant des lignes de facture par projet",
+  "invoice_service_cost": "Montant des lignes de facture par service",
+  "marketplace_cost": "Frais de la place de marché avant taxes et crédits",
+  "marketplace_project_cost": "Frais de la place de marché par projet",
+  "marketplace_service_cost": "Frais de la place de marché par service"
+}

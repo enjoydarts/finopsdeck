@@ -498,6 +498,7 @@
   "providers.authAwsSigv4": "Firma AWS SigV4",
   "providers.authBasic": "Autenticación básica",
   "providers.authManual": "Manual",
+  "providers.authOAuthClientCredentials": "Credenciales de cliente de OAuth",
   "providers.authOciSigningKey": "Clave de firma de OCI",
   "providers.browserAuthorization": "Autorización en el navegador",
   "providers.capability": "Función",

@@ -86,6 +86,36 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['daily_cost','money','cost'],['daily_service_cost','money','cost'],['daily_resource_cost','money','cost']]
   }),
   manifest({
+    id:'aiven',name:'Aiven',category:'database',docsUrl:'https://api.aiven.io/doc/',origin:'https://api.aiven.io',
+    capabilities:['cost'],auth:'api_token',risk:'read_only',scopes:['organization:billing:read'],maxRequests:16,
+    fields:[{id:'organizationId',labelKey:'organizationId',kind:'text',required:true},apiKey],
+    metrics:[['invoice_total','money','cost'],['invoice_project_cost','money','cost'],['invoice_service_cost','money','cost'],
+      ['marketplace_cost','money','cost'],['marketplace_project_cost','money','cost'],['marketplace_service_cost','money','cost']]
+  }),
+  manifest({
+    id:'mongodb_atlas',name:'MongoDB Atlas',category:'database',origin:'https://cloud.mongodb.com',
+    docsUrl:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
+    capabilities:['cost'],auth:'oauth_client_credentials',risk:'read_only',scopes:['Organization Billing Viewer'],maxRequests:8,
+    fields:[{id:'organizationId',labelKey:'organizationId',kind:'text',required:true},
+      {id:'clientId',labelKey:'clientId',kind:'text',required:true},
+      {id:'clientSecret',labelKey:'clientSecret',kind:'secret',required:true}],
+    metrics:[['pending_charges','money','cost'],['pending_credits','money','period_total'],
+      ['issued_charges','money','cost'],['issued_credits','money','period_total'],
+      ['pending_project_charges','money','cost'],['pending_cluster_charges','money','cost'],
+      ['issued_project_charges','money','cost'],['issued_cluster_charges','money','cost']]
+  }),
+  manifest({
+    id:'posthog',name:'PostHog',category:'developer_tools',docsUrl:'https://posthog.com/docs/api/organizations',
+    origin:['https://us.posthog.com','https://eu.posthog.com'],capabilities:['cost','quota'],auth:'api_token',
+    risk:'read_only',scopes:['billing:read'],maxRequests:16,
+    fields:[{id:'organizationUuid',labelKey:'organizationUuid',kind:'text',required:true},
+      {id:'region',labelKey:'region',kind:'text',required:true},apiKey],
+    metrics:[['invoice_total','money','cost'],['invoice_amount_due','money','gauge'],['invoice_amount_paid','money','gauge'],
+      ['current_period_spend','money','cost'],['current_period_spend_after_discount','money','gauge'],
+      ['product_spend','money','gauge'],['product_spend_limit','money','limit'],['product_next_period_spend_limit','money','limit'],
+      ['daily_spend','money','cost'],['daily_project_spend','money','cost']]
+  }),
+  manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
     origin:'https://api.cloudflare.com', capabilities:['usage','cost','quota'], auth:'api_token', risk:'read_only', maxRequests:3,
     scopes:['Account Analytics Read','Billing Read','D1 Metadata Read'],

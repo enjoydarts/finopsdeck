@@ -26,7 +26,7 @@ pnpm preview
 
 Select **Configure connection** in the provider catalog to open that provider's setup page. It shows the data FinOpsDeck collects, the menu steps and permissions for issuing credentials, and where to enter each value. A provider-hosted authorization option appears first when FinOpsDeck supports it. The application encrypts provider credentials and makes read-only collection requests. The [provider matrix](docs/provider-matrix.md) records endpoints, coverage and verification. The provider logos are [served from local assets](docs/provider-logo-sources.md).
 
-Current coverage is 36 external providers and 597 metric definitions covering reported spending, usage, balances, and allowances. Historical import is available for 31 providers. See the [provider matrix](docs/provider-matrix.md) for coverage, retention, and verification details.
+Current coverage is 39 external providers and 621 metric definitions covering reported spending, usage, balances, and allowances. Historical import is available for 34 providers. See the [provider matrix](docs/provider-matrix.md) for coverage, retention, and verification details.
 
 Supported account connections discover accessible databases, projects, clusters, or servers automatically. The [account scope guide](docs/account-scopes.md) explains the credential boundaries and supported discovery for each resource-based integration.
 

@@ -18,7 +18,7 @@ export interface CredentialField {
 }
 export interface ConnectionDefinition {
   readonly id: string
-  readonly kind: 'aws_sigv4' | 'oci_signing_key' | 'manual' | 'api_key' | 'api_token' | 'basic'
+  readonly kind: 'aws_sigv4' | 'oci_signing_key' | 'oauth_client_credentials' | 'manual' | 'api_key' | 'api_token' | 'basic'
   readonly recommended: boolean
   readonly fields: readonly CredentialField[]
   readonly scopes: readonly string[]
@@ -107,6 +107,7 @@ export interface CollectionPage {
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode
   readonly retryAt?: number
+  /** Metric families completely refreshed by this page, including confirmed empty results. */
   readonly refreshMetricIds?: readonly string[]
   readonly sources?: readonly CollectionSource[]
 }

@@ -498,6 +498,7 @@
   "providers.authAwsSigv4": "AWS SigV4 签名",
   "providers.authBasic": "基本认证",
   "providers.authManual": "手动",
+  "providers.authOAuthClientCredentials": "OAuth 客户端凭据",
   "providers.authOciSigningKey": "OCI 签名密钥",
   "providers.browserAuthorization": "浏览器授权",
   "providers.capability": "功能",

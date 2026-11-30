@@ -9,6 +9,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | Local asset | Source | Attribution or guidance |
 | --- | --- | --- |
 | `oci.svg` | FinOpsDeck | Text badge using the provider abbreviation. Oracle publishes separate usage terms for its official logos. [Oracle logo guidelines](https://www.oracle.com/legal/logos/) |
+| `aiven.svg` | [Aiven documentation](https://github.com/aiven/aiven-docs/blob/main/static/images/logo-crabby.svg) | Crabby mark from the official documentation. |
 | `algolia.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/algolia.svg) | CC0 collection |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
 | `aws.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/aws.svg) | CC0 collection |
@@ -28,10 +29,12 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `mailjet.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mailjet-icon.svg) | CC0 collection |
 | `mailersend.svg` | [MailerSend brand assets](https://www.mailersend.com/brand-assets) | Color symbol for light backgrounds from the official symbol archive. |
 | `mistral.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mistral-ai-icon.svg) | CC0 collection |
+| `mongodb_atlas.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mongodb-icon.svg) | MongoDB leaf symbol. [MongoDB brand resources](https://www.mongodb.com/company/newsroom/brand-resources) |
 | `moonshot.svg` | [Moonshot AI brand guide](https://github.com/MoonshotAI/Branding-Guide/blob/main/scenarios/04-k-only/k-only-light.svg) | The Kimi symbol for light backgrounds. |
 | `neon.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/neon-icon.svg) | CC0 collection |
 | `openai.svg` | [OpenAI logo kit](https://cdn.openai.com/brand/openai-logos.zip) | The black Blossom from the official logo kit. [OpenAI brand guidelines](https://openai.com/brand/) |
 | `openrouter.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/openrouter-icon.svg) | CC0 collection |
+| `posthog.svg` | [PostHog brand assets](https://brand.posthog.com/logo) | Official square logomark. |
 | `postmark.svg` | [Postmark’s stamp asset](https://postmarkapp.com/images/logo-stamp-simple.svg) | Postmark’s public site symbol. |
 | `qdrant.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/qdrant-icon.svg) | CC0 collection |
 | `railway.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/railway.svg) | CC0 collection |

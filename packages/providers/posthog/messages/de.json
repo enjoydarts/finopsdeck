@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "Ausgestellte Rechnungen, Ausgaben im Abrechnungszeitraum, Ausgabenlimits pro Produkt und tägliche Ausgaben pro Projekt für eine PostHog-Cloud-Organisation.",
+  "permissions": "Bitte den PostHog-Support, die Beta organization-billing-api zu aktivieren. Verwende einen persönlichen API-Schlüssel mit der Berechtigung billing:read für die gesamte Organisation, den ein Benutzer mit vollständigem Abrechnungszugriff erstellt hat.",
+  "organizationUuid": "Organisations-ID (UUID)",
+  "region": "Cloud-Region (us oder eu)",
+  "apiKey": "Persönlicher API-Schlüssel",
+  "invoice_total": "Gesamtbetrag der ausgestellten Rechnung",
+  "invoice_amount_due": "Fälliger Rechnungsbetrag",
+  "invoice_amount_paid": "Bezahlter Rechnungsbetrag",
+  "current_period_spend": "Ausgaben im aktuellen Abrechnungszeitraum",
+  "current_period_spend_after_discount": "Ausgaben im aktuellen Abrechnungszeitraum nach Rabatten",
+  "product_spend": "Produktausgaben",
+  "product_spend_limit": "Ausgabenlimit für das Produkt",
+  "product_next_period_spend_limit": "Ausgabenlimit für das Produkt im nächsten Zeitraum",
+  "daily_spend": "Gemeldete tägliche Ausgaben",
+  "daily_project_spend": "Gemeldete tägliche Ausgaben pro Projekt"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "Aufgelaufene Kosten und Gutschriften, ausgestellte Rechnungen und Rechnungspositionen je Projekt und Cluster.",
+  "permissions": "Verwenden Sie ein Dienstkonto der Atlas-Organisation mit der Rolle Organization Billing Viewer.",
+  "organizationId": "Organisations-ID",
+  "clientId": "Client-ID",
+  "clientSecret": "Client-Secret",
+  "pending_charges": "Aufgelaufene Kosten",
+  "pending_credits": "Gutschriften der laufenden Periode",
+  "issued_charges": "Kosten laut ausgestellten Rechnungen",
+  "issued_credits": "Gutschriften laut ausgestellten Rechnungen",
+  "pending_project_charges": "Laufende Kosten je Projekt",
+  "pending_cluster_charges": "Laufende Kosten je Cluster",
+  "issued_project_charges": "Abgerechnete Positionen je Projekt",
+  "issued_cluster_charges": "Abgerechnete Positionen je Cluster"
+}

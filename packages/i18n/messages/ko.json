@@ -498,6 +498,7 @@
   "providers.authAwsSigv4": "AWS SigV4 서명",
   "providers.authBasic": "기본 인증",
   "providers.authManual": "수동",
+  "providers.authOAuthClientCredentials": "OAuth 클라이언트 자격 증명",
   "providers.authOciSigningKey": "OCI 서명 키",
   "providers.browserAuthorization": "브라우저에서 승인",
   "providers.capability": "지원 기능",

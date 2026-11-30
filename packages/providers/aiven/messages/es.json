@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Facturas emitidas por Aiven y cargos mensuales del marketplace por proyecto y servicio.",
+  "permissions": "Concede al usuario de aplicación el permiso de organización para ver la facturación (organization:billing:read).",
+  "organizationId": "ID de organización",
+  "apiKey": "Token de aplicación",
+  "invoice_total": "Total facturado con impuestos",
+  "invoice_project_cost": "Importe facturado por proyecto",
+  "invoice_service_cost": "Importe facturado por servicio",
+  "marketplace_cost": "Cargos del marketplace antes de impuestos y créditos",
+  "marketplace_project_cost": "Cargos del marketplace por proyecto",
+  "marketplace_service_cost": "Cargos del marketplace por servicio"
+}

@@ -32,6 +32,25 @@ test('cost axes keep zero and negative adjustments while missing billed amounts 
   assert.equal(estimate?.effectiveCost,null);
 });
 
+test('organization billing stores invoice and accrued axes independently of resource allocations', async () => {
+  const accrued = {...cloud,metricId:'mongodb_atlas.pending_charges',value:'8.25',costEvidence:undefined};
+  const [pending,revision,issued] = await mapCostRecords('mongodb_atlas','atlas',[
+    accrued,
+    {...accrued,value:'9.25',periodEnd:observedAt},
+    {...cloud,metricId:'mongodb_atlas.issued_charges',value:'4.5',costEvidence:{billedCost:'4.5'}},
+    {...accrued,metricId:'mongodb_atlas.issued_cluster_charges',coverage:'resource'}
+  ]);
+  assert.equal(pending?.reportedCost,'8.25');
+  assert.equal(pending?.billedCost,null);
+  assert.equal(revision?.sourceRecordKey,pending?.sourceRecordKey);
+  assert.equal(revision?.billingPeriodEnd,observedAt);
+  assert.equal(issued?.billedCost,'4.5');
+  assert.notEqual(issued?.sourceRecordKey,pending?.sourceRecordKey);
+  assert.equal((await mapCostRecords('aiven','aiven',[
+    {...cloud,metricId:'aiven.invoice_project_cost',coverage:'resource'}
+  ])).length,0);
+});
+
 test('monthly aggregation keeps currencies separate and reconciles duplicate DBs and overlapping reports', async () => {
   async function add(providerId: string, connectionId: string, point: ProviderObservation) {
     const [record] = await mapCostRecords(providerId,connectionId,[point]);

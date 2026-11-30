@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "Cobranças e créditos do período atual, faturas emitidas e valores discriminados por projeto e cluster.",
+  "permissions": "Use uma conta de serviço da organização do Atlas com a função Organization Billing Viewer.",
+  "organizationId": "ID da organização",
+  "clientId": "ID do cliente",
+  "clientSecret": "Segredo do cliente",
+  "pending_charges": "Cobranças acumuladas no período",
+  "pending_credits": "Créditos da fatura atual",
+  "issued_charges": "Cobranças nas faturas emitidas",
+  "issued_credits": "Créditos nas faturas emitidas",
+  "pending_project_charges": "Valor atual por projeto",
+  "pending_cluster_charges": "Valor atual por cluster",
+  "issued_project_charges": "Valor faturado por projeto",
+  "issued_cluster_charges": "Valor faturado por cluster"
+}

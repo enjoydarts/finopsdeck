@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "取得單一 PostHog Cloud 組織的已開立帳單、帳單週期支出、產品支出上限及各專案的每日支出。",
+  "permissions": "請聯絡 PostHog 支援團隊啟用 organization-billing-api 測試版。由具備完整帳務存取權限的使用者建立涵蓋整個組織且具備 billing:read 權限的個人 API 金鑰。",
+  "organizationUuid": "組織 ID（UUID）",
+  "region": "雲端區域（us 或 eu）",
+  "apiKey": "個人 API 金鑰",
+  "invoice_total": "已開立帳單總額",
+  "invoice_amount_due": "帳單應付金額",
+  "invoice_amount_paid": "帳單已付金額",
+  "current_period_spend": "目前帳單週期支出",
+  "current_period_spend_after_discount": "目前帳單週期折扣後支出",
+  "product_spend": "產品支出",
+  "product_spend_limit": "產品支出上限",
+  "product_next_period_spend_limit": "下一帳單週期產品支出上限",
+  "daily_spend": "已回報的每日支出",
+  "daily_project_spend": "已回報的專案每日支出"
+}

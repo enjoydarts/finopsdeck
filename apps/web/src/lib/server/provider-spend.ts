@@ -37,7 +37,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
-  const reportedMonth = providerId === 'oci' && resourceId === undefined;
+  const reportedMonth = (providerId === 'oci' || providerId === 'posthog') && resourceId === undefined;
   const [points,billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId,axis:reportedMonth ? 'reported' : undefined}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []

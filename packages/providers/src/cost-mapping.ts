@@ -1,21 +1,29 @@
 import {currency, decimal, instant, ProviderError, type CostRecord, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
+  aiven:'https://api.aiven.io/doc/',
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
+  mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
+  posthog:'https://posthog.com/docs/api/organizations',
   upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
 }
+
+const recordedGrains = new Map<string,CostRecord['grain']>([
+  ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
+  ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
+  ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
+  ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
+  ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
+])
 
 function grainOf(providerId: string, key: string): CostRecord['grain'] | undefined {
   if (providerId === 'cloudflare' && key.endsWith('_billed_usage_cost')) {
     return key.startsWith('daily_') ? 'daily' : 'billing_cycle'
   }
-  if ((providerId === 'openrouter' && key === 'daily_inference_cost') ||
-    (providerId === 'upstash' && key === 'previous_day_cost') ||
-    (providerId === 'vercel' && key === 'daily_billed_cost') || (providerId === 'oci' && key === 'daily_cost')) return 'daily'
-  if (providerId === 'upstash' && key === 'monthly_cost') return 'month_to_date'
+  return recordedGrains.get(providerId + '.' + key)
 }
 
 async function accountKey(providerId: string, accountId: string) {
@@ -43,7 +51,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billingPeriodStart = evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
       const billingPeriodEnd = evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
-        grain === 'month_to_date' ? end : null
+        grain === 'daily' ? null : end
       const observedAt = instant(point.observedAt)
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
@@ -56,7 +64,9 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' ? point.resourceId : null
       out.push({
-        connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,start,end]),
+        // Atlas uses the observation time as the open invoice end when Atlas omits it.
+        connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,start,
+          point.metricId === 'mongodb_atlas.pending_charges' ? null : end]),
         sourceRevision:point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null,
         mappingVersion:providerId + '/1',focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :

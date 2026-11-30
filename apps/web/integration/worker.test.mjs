@@ -197,6 +197,27 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const rejectedOci = await request('/connections/new/oci?/connect',{body:rejectedKey,headers:{accept:'text/html'}});
     assert.equal(rejectedOci.status,400);
     assert.doesNotMatch(await rejectedOci.text(),/test material/);
+    const organizationBillingProviders = [
+      ['aiven', 'Aiven', ['organizationId', 'apiKey'], /organization:billing:read/],
+      ['mongodb_atlas', 'MongoDB Atlas', ['organizationId', 'clientId', 'clientSecret'], /Organization Billing Viewer/],
+      ['posthog', 'PostHog', ['organizationUuid', 'region', 'apiKey'], /organization-billing-api/]
+    ];
+    for (const [id, name, fields, guide] of organizationBillingProviders) {
+      const wizard = await request('/connections/new/' + id);
+      assert.equal(wizard.status, 200, name);
+      const form = await wizard.text();
+      for (const field of fields) assert.ok(form.includes('name="' + field + '"'), name + ' ' + field);
+      assert.match(form, guide, name);
+      assert.doesNotMatch(form, /name="(?:databaseId|projectId|clusterId)"/, name);
+      const providerDashboard = await request('/dashboards/' + id);
+      assert.equal(providerDashboard.status, 200, name);
+      assert.ok((await providerDashboard.text()).includes(name), name);
+    }
+    const invalidAtlas = await request('/connections/new/mongodb_atlas?/connect', {
+      data: { label: 'Invalid Atlas fixture', organizationId: 'invalid', clientId: 'fixture', clientSecret: 'synthetic-atlas-secret' }
+    });
+    assert.equal(invalidAtlas.status, 400);
+    assert.doesNotMatch(await invalidAtlas.text(), /synthetic-atlas-secret/);
     const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
     const gitHubForm = await (await request('/connections/new/github')).text();

@@ -7,6 +7,8 @@ interface Rule {
   kind: QuotaWindow['kind'];
   usageKind: ProviderObservation['kind'];
   unit: Unit;
+  currency?: string;
+  resourcePattern?: RegExp;
   scope: QuotaWindow['scope'];
   windowType: QuotaWindow['windowType'];
   cadence?: QuotaWindow['windowCadence'];
@@ -50,14 +52,20 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
       used: 'current_storage_bytes', limit: 'disk_limit_bytes', kind: 'hard_limit', usageKind: 'gauge',
       unit: 'bytes', scope: 'resource', windowType: 'instant', sourceRef: 'upstash.redis.current-storage'
     }
-  ]]
+  ]],
+  ['posthog', [{
+    used:'product_spend',limit:'product_spend_limit',kind:'hard_limit',usageKind:'gauge',unit:'money',currency:'USD',
+    scope:'resource',resourcePattern:/^product\/[a-zA-Z0-9_.%~-]+$/,windowType:'billing',
+    sourceRef:'posthog.organization-billing.limits'
+  }]]
 ]);
 
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     return point.periodStart && point.resourceId === 'account/billing-period/' + point.periodStart ? 'account' : null;
   }
-  return /^redis\/[a-zA-Z0-9_-]+$/.test(point.resourceId) ? point.resourceId : null;
+  const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
+  return pattern.test(point.resourceId) ? point.resourceId : null;
 }
 
 function sampleKey(point: ProviderObservation): string {
@@ -76,7 +84,8 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   for (const rule of providerRules) {
     const readings = (metric: string, kind: ProviderObservation['kind']) => Map.groupBy(
       (byMetric.get(providerId + '.' + metric) ?? []).filter((point) => point.kind === kind && point.unit === rule.unit &&
-        !point.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
+        (point.currency ?? undefined) === rule.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
+        (providerId !== 'posthog' || Boolean(point.periodStart && point.periodEnd)) &&
         (rule.windowType !== 'instant' || (!point.periodStart && !point.periodEnd && !point.resetAt))), sampleKey
     );
     const limits = readings(rule.limit, 'limit');
@@ -88,7 +97,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       try {
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
-          used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: null,
+          used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
           kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
           windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
           timezone: null, observedAt: used.observedAt, sourceRef: rule.sourceRef, quality: 'actual',

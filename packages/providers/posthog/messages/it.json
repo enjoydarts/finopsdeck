@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "Fatture emesse, spesa del periodo di fatturazione, limiti di spesa per prodotto e spesa giornaliera per progetto di un’organizzazione PostHog Cloud.",
+  "permissions": "Chiedi all’assistenza PostHog di abilitare la beta organization-billing-api. Usa una chiave API personale con autorizzazione billing:read per l’intera organizzazione, creata da un utente con accesso completo alla fatturazione.",
+  "organizationUuid": "ID dell’organizzazione (UUID)",
+  "region": "Regione cloud (us o eu)",
+  "apiKey": "Chiave API personale",
+  "invoice_total": "Totale della fattura emessa",
+  "invoice_amount_due": "Importo dovuto della fattura",
+  "invoice_amount_paid": "Importo pagato della fattura",
+  "current_period_spend": "Spesa del periodo di fatturazione attuale",
+  "current_period_spend_after_discount": "Spesa del periodo di fatturazione attuale dopo gli sconti",
+  "product_spend": "Spesa del prodotto",
+  "product_spend_limit": "Limite di spesa del prodotto",
+  "product_next_period_spend_limit": "Limite di spesa del prodotto per il prossimo periodo",
+  "daily_spend": "Spesa giornaliera comunicata",
+  "daily_project_spend": "Spesa giornaliera per progetto comunicata"
+}

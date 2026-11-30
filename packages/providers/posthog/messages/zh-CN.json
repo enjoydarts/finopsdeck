@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "获取单个 PostHog Cloud 组织的已开具账单、账单周期支出、产品支出上限以及各项目的每日支出。",
+  "permissions": "请联系 PostHog 支持团队启用 organization-billing-api 测试版。由拥有完整账单访问权限的用户创建具有 billing:read 权限且覆盖整个组织的个人 API 密钥。",
+  "organizationUuid": "组织 ID（UUID）",
+  "region": "云区域（us 或 eu）",
+  "apiKey": "个人 API 密钥",
+  "invoice_total": "已开具账单总额",
+  "invoice_amount_due": "账单应付金额",
+  "invoice_amount_paid": "账单已付金额",
+  "current_period_spend": "当前账单周期支出",
+  "current_period_spend_after_discount": "当前账单周期折后支出",
+  "product_spend": "产品支出",
+  "product_spend_limit": "产品支出上限",
+  "product_next_period_spend_limit": "下个账单周期的产品支出上限",
+  "daily_spend": "报告的每日支出",
+  "daily_project_spend": "报告的项目每日支出"
+}

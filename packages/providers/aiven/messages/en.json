@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Issued Aiven invoices and monthly marketplace charges by project and service.",
+  "permissions": "Grant the application user View billing (organization:billing:read) for the organization.",
+  "organizationId": "Organization ID",
+  "apiKey": "Application token",
+  "invoice_total": "Invoice total including tax",
+  "invoice_project_cost": "Invoice lines by project",
+  "invoice_service_cost": "Invoice lines by service",
+  "marketplace_cost": "Marketplace charges before tax and credits",
+  "marketplace_project_cost": "Marketplace charges by project",
+  "marketplace_service_cost": "Marketplace charges by service"
+}

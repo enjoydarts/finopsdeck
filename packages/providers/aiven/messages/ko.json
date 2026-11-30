@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Aiven에서 발행한 청구서와 월별 마켓플레이스 요금을 프로젝트 및 서비스별로 확인합니다.",
+  "permissions": "애플리케이션 사용자에게 조직의 결제 정보 조회 권한(organization:billing:read)을 부여하세요.",
+  "organizationId": "조직 ID",
+  "apiKey": "애플리케이션 토큰",
+  "invoice_total": "세금 포함 청구 총액",
+  "invoice_project_cost": "프로젝트별 청구 명세 금액",
+  "invoice_service_cost": "서비스별 청구 명세 금액",
+  "marketplace_cost": "세금 및 크레딧 적용 전 마켓플레이스 요금",
+  "marketplace_project_cost": "프로젝트별 마켓플레이스 요금",
+  "marketplace_service_cost": "서비스별 마켓플레이스 요금"
+}

@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "c22d1840879247cdf7418d1d54a250d42df612603e30544c718137463ba2b19c",
+    "revision": "72775728d0cf8ffa1b9a613d258dbd09cd6345df29f681223204f77a2247e002",
     "locales": [
       "de",
       "es",
@@ -519,6 +519,48 @@
   },
   "provider/oci": {
     "revision": "a6fc1c802e2c8bb1fd5bc2b2b638174ce5476f2903e39efa19297f520cbca700",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/aiven": {
+    "revision": "7af51ce89a84a302feb5949ebf558ba8e212609837b713fbd75dc450e3ddbc04",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mongodb_atlas": {
+    "revision": "acaae40f6f022394dfdced5f5db6fa8507b47f20d6d956df45b4da1af2332a08",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/posthog": {
+    "revision": "41d2cd6a2d73b6c01ec866eee15615dc8c6c616369c623532d1b889273bfc8df",
     "locales": [
       "de",
       "es",

@@ -498,6 +498,7 @@
   "providers.authAwsSigv4": "AWS SigV4 署名",
   "providers.authBasic": "Basic 認証",
   "providers.authManual": "手動",
+  "providers.authOAuthClientCredentials": "OAuth クライアント資格情報",
   "providers.authOciSigningKey": "OCI署名キー",
   "providers.browserAuthorization": "画面認証",
   "providers.capability": "対応機能",

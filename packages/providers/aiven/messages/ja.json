@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Aiven の発行済み請求書と月ごとのマーケットプレイス利用額を、プロジェクト別・サービス別に確認できます。",
+  "permissions": "アプリケーションユーザーに、組織の請求情報を閲覧する権限（organization:billing:read）を付与してください。",
+  "organizationId": "組織 ID",
+  "apiKey": "アプリケーショントークン",
+  "invoice_total": "請求書合計（税込）",
+  "invoice_project_cost": "プロジェクト別の請求明細額",
+  "invoice_service_cost": "サービス別の請求明細額",
+  "marketplace_cost": "マーケットプレイス利用額（税・クレジット適用前）",
+  "marketplace_project_cost": "プロジェクト別のマーケットプレイス利用額",
+  "marketplace_service_cost": "サービス別のマーケットプレイス利用額"
+}

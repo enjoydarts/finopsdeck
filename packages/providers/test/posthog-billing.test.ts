@@ -1,0 +1,187 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {findProvider, providerHistoryCadence, syncProviderPage} from '../src/index.ts'
+
+const organizationUuid = '497f6eca-6276-4993-bfeb-53cbbbba6f08'
+const credentials = {organizationUuid,region:'eu',apiKey:'phx_fixture'}
+const now = '2026-11-30T09:30:00.000Z'
+const date = '2026-11-27'
+const origin = 'https://eu.posthog.com'
+const path = '/api/organizations/' + organizationUuid + '/billing/'
+const manifest = findProvider('posthog')!
+const snapshot = {kind:'snapshot',observedAt:now} as const
+const history = {kind:'history',observedAt:now,date} as const
+const invoice = {
+  id:'in_paid',number:'PH-42', status:'paid', currency:'eur', subtotal:'9999999999999999.70', total:'9999999999999999.81',
+  amount_due:'8.25', amount_paid:'8.25', period_start:'2026-10-01T00:00:00Z', period_end:'2026-11-01T00:00:00Z',
+  created:'2026-11-02T00:15:00+01:00',due_date:null
+}
+const spend = {
+  billing_period:{current_period_start:'2026-11-01T00:00:00Z',current_period_end:'2026-12-01T00:00:00Z',interval:'month'},
+  usage_reported_through:'2026-11-28',current_total_amount_usd:'42.70',current_total_amount_usd_after_discount:'37.60',products:[]
+}
+function series(date: string, breakdown?: string, value = 2.5) {
+  return {id:12,label:breakdown ? 'Project ' + breakdown : 'Total',data:[value],dates:[date],
+    breakdown_type:breakdown === undefined ? null : 'team',breakdown_value:breakdown ?? null}
+}
+function api(request: (route:string,url:URL) => Response) {
+  return async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    assert.ok(manifest.allowedOrigins.includes(url.origin))
+    assert.ok(url.pathname.startsWith(path))
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer phx_fixture')
+    return request(url.pathname.slice(path.length),url)
+  }
+}
+
+test('PostHog preserves issued invoice currency and date, current spend, and explicit caps', async () => {
+  const page = await syncProviderPage('posthog',credentials,snapshot,api((route,url) => {
+    assert.equal(url.origin,origin)
+    if (route === 'invoices/') {
+      if (url.searchParams.has('cursor')) {
+        assert.deepEqual([...url.searchParams], [['limit','100'],['cursor','p+/=?&junk']])
+        return Response.json({next:null,previous:null,results:[
+          {...invoice,id:'in_void',status:'void'},
+          {...invoice,id:'in_void_no_currency',status:'void',currency:null},
+          {...invoice,id:'in_void_no_period',status:'void',period_start:null},
+          {...invoice,id:'in_open',number:null,status:'open',currency:'usd',total:'12.33',amount_due:'12.33',amount_paid:'0',created:null}
+        ]})
+      }
+      const next = new URL(url)
+      next.searchParams.set('limit','1')
+      next.searchParams.set('status','paid')
+      next.searchParams.set('cursor','p+/=?&junk')
+      return Response.json({next,previous:null,results:[invoice]})
+    }
+    if (route === 'spend/') return Response.json(spend)
+    if (route === 'limits/') return Response.json({results:[
+      {key:'events',limit_usd:0,next_period_limit_usd:100,spend_usd:'0',reached:true},
+      {key:'recordings',limit_usd:null,next_period_limit_usd:null,spend_usd:'3.50',reached:false}
+    ]})
+    if (route === 'projects/') return Response.json({count:1,next:null,previous:null,results:[{id:12,name:'Production',deleted:false}]})
+    assert.equal(route,'spend/timeseries/')
+    assert.equal(url.searchParams.get('start_date'),'2026-11-29')
+    return Response.json({count:1,next:null,previous:null,results:[series('2026-11-29',url.searchParams.has('breakdowns') ? '12' : undefined)]})
+  }))
+  assert.equal(page.error,undefined)
+  assert.deepEqual(page.refreshMetricIds,[
+    'posthog.invoice_total','posthog.invoice_amount_due','posthog.invoice_amount_paid',
+    'posthog.current_period_spend','posthog.current_period_spend_after_discount',
+    'posthog.product_spend','posthog.product_spend_limit','posthog.product_next_period_spend_limit',
+    'posthog.daily_spend','posthog.daily_project_spend'
+  ])
+  const metric = (name: string, resourceId?: string) => page.observations.find(point =>
+    point.metricId === 'posthog.' + name && (!resourceId || point.resourceId === resourceId))
+  assert.equal(metric('invoice_total','invoice/in_paid')?.value,'9999999999999999.81')
+  assert.equal(metric('invoice_total','invoice/in_paid')?.currency,'EUR')
+  assert.equal(metric('invoice_total','invoice/in_paid')?.reportedDate,'2026-11-01')
+  assert.equal(metric('invoice_total','invoice/in_paid')?.periodEnd,'2026-11-01T00:00:00.000Z')
+  assert.equal(metric('invoice_total','invoice/in_paid')?.costEvidence?.billedCost,'9999999999999999.81')
+  assert.equal(metric('invoice_amount_due','invoice/in_paid')?.value,'8.25')
+  assert.equal(metric('invoice_amount_paid','invoice/in_paid')?.value,'8.25')
+  assert.equal(metric('invoice_amount_paid','invoice/in_open')?.value,'0')
+  assert.equal(metric('invoice_total','invoice/in_void'),undefined)
+  assert.deepEqual(page.costObservations?.map(point => [point.resourceId,point.value,point.currency,point.periodStart,
+    point.periodEnd,point.costEvidence?.billedCost]),[
+    ['invoice/in_void','0','EUR','2026-10-01T00:00:00.000Z','2026-11-01T00:00:00.000Z','0']
+  ])
+  assert.equal(metric('current_period_spend')?.value,'42.7')
+  assert.equal(metric('current_period_spend_after_discount')?.value,'37.6')
+  assert.equal(metric('current_period_spend_after_discount')?.reportedDate,'2026-11-28')
+  assert.equal(metric('product_spend_limit','product/events')?.value,'0')
+  assert.equal(metric('product_spend_limit','product/events')?.periodStart,'2026-11-01T00:00:00.000Z')
+  assert.equal(metric('product_spend_limit','product/events')?.periodEnd,'2026-12-01T00:00:00.000Z')
+  assert.equal(metric('product_spend','product/events')?.periodStart,metric('product_spend_limit','product/events')?.periodStart)
+  assert.equal(metric('product_spend','product/events')?.periodEnd,metric('product_spend_limit','product/events')?.periodEnd)
+  assert.equal(metric('product_spend','product/events')?.currency,metric('product_spend_limit','product/events')?.currency)
+  assert.equal(metric('product_next_period_spend_limit','product/events')?.value,'100')
+  assert.equal(metric('product_next_period_spend_limit','product/events')?.periodStart,undefined)
+  assert.equal(metric('product_spend_limit','product/recordings'),undefined)
+  assert.equal(metric('daily_project_spend','project/12')?.value,'2.5')
+  assert.ok(page.resources?.some(resource => resource.id === 'project/12' && resource.name === 'Production'))
+})
+
+test('PostHog reads only the requested historical UTC day and retains real project IDs', async () => {
+  assert.equal(providerHistoryCadence('posthog'),'day')
+  const reads: string[] = []
+  const page = await syncProviderPage('posthog',{...credentials,region:'us'},history,api((route,url) => {
+    assert.equal(url.origin,'https://us.posthog.com')
+    reads.push(route)
+    if (route === 'spend/') return Response.json(spend)
+    assert.equal(route,'spend/timeseries/')
+    assert.equal(url.searchParams.get('start_date'),date)
+    assert.equal(url.searchParams.get('end_date'),date)
+    assert.equal(url.searchParams.get('interval'),'day')
+    if (!url.searchParams.has('breakdowns')) return Response.json({
+      count:1,next:null,previous:null,results:[series(date,undefined,14.8)]
+    })
+    assert.equal(url.searchParams.get('breakdowns'),'["team"]')
+    return Response.json({count:2,next:null,previous:null,results:[series(date,'12'),series(date,'17',12.3)]})
+  }))
+  assert.deepEqual(reads.sort(),['spend/','spend/timeseries/','spend/timeseries/'])
+  assert.equal(page.refreshMetricIds,undefined)
+  assert.equal(page.observations[0]?.costEvidence?.billingAccountId,'us/' + organizationUuid)
+  assert.deepEqual(page.observations.map(p => [p.metricId,p.resourceId,p.value,p.reportedDate,p.periodEnd,p.currency,p.observedAt]),[
+    ['posthog.daily_spend','organization/' + organizationUuid,'14.8',date,'2026-11-28T00:00:00.000Z','USD',now],
+    ['posthog.daily_project_spend','project/12','2.5',date,'2026-11-28T00:00:00.000Z','USD',now],
+    ['posthog.daily_project_spend','project/17','12.3',date,'2026-11-28T00:00:00.000Z','USD',now]
+  ])
+})
+
+test('PostHog never presents a project-scoped result as an organization total', async () => {
+  const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
+    if (route === 'spend/') return new Response(null,{status:403})
+    assert.ok(url.searchParams.has('breakdowns'))
+    return Response.json({count:1,next:null,previous:null,results:[series(date,'12')]})
+  }))
+  assert.deepEqual(page.observations.map(p => p.metricId),['posthog.daily_project_spend'])
+  assert.equal(page.error,'unauthorized')
+})
+
+test('PostHog refuses unexpected links and repeated cursors without accepting partial invoice rows', async () => {
+  for (const next of [
+    'https://attacker.invalid' + path + 'invoices/?cursor=x',
+    origin + path + 'limits/?cursor=x',
+    origin + path + 'invoices/?cursor=x&cursor=y',
+    origin + path + 'invoices/?cursor=x#x',
+    origin + path + 'invoices/?cursor=x'
+  ]) {
+    let calls = 0
+    const page = await syncProviderPage('posthog',credentials,snapshot,api((route) => {
+      if (route === 'invoices/') {
+        calls++
+        return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls}]})
+      }
+      if (route === 'spend/') return Response.json(spend)
+      return Response.json({count:0,results:[],next:null,previous:null})
+    }))
+    assert.ok(calls <= 2)
+    assert.equal(page.sources?.find(item => item.id === 'invoices')?.status,'unavailable')
+    assert.equal(page.error,'invalid_response')
+    assert.ok(page.observations.every(p => !p.resourceId.startsWith('invoice/')))
+    assert.ok(page.refreshMetricIds?.includes('posthog.current_period_spend'))
+    assert.ok(!page.refreshMetricIds?.includes('posthog.invoice_total'))
+  }
+})
+
+test('PostHog bounds pagination and blocks unsupported regions and dates before sending credentials', async () => {
+  let calls = 0
+  const page = await syncProviderPage('posthog',credentials,snapshot,api((route,url) => {
+    if (route === 'invoices/') {
+      const next = new URL(url)
+      next.searchParams.set('cursor','page_' + ++calls)
+      return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls}]})
+    }
+    if (route === 'spend/') return Response.json(spend)
+    return Response.json({count:0,results:[],next:null,previous:null})
+  }))
+  assert.equal(calls,4)
+  assert.equal(page.sources?.find(item => item.id === 'invoices')?.status,'unavailable')
+  assert.ok(page.observations.every(point => !point.resourceId.startsWith('invoice/')))
+  const network = async () => { assert.fail('No upstream request should be sent') }
+  await assert.rejects(syncProviderPage('posthog',{...credentials,region:'https://attacker.invalid'},snapshot,network),{code:'invalid_credentials'})
+  await assert.rejects(syncProviderPage('posthog',{...credentials,organizationUuid:'../../billing'},snapshot,network),{code:'invalid_credentials'})
+  await assert.rejects(syncProviderPage('posthog',credentials,{...history,date:'2026-11-30'},network),{code:'invalid_timestamp'})
+})

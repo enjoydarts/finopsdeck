@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "Current invoice charges and credits, issued invoices, and project and cluster line items.",
+  "permissions": "Use an Atlas organization service account with the Organization Billing Viewer role.",
+  "organizationId": "Organization ID",
+  "clientId": "Client ID",
+  "clientSecret": "Client secret",
+  "pending_charges": "Current accrued charges",
+  "pending_credits": "Current invoice credits",
+  "issued_charges": "Issued invoice charges",
+  "issued_credits": "Issued invoice credits",
+  "pending_project_charges": "Current project line items",
+  "pending_cluster_charges": "Current cluster line items",
+  "issued_project_charges": "Invoiced project line items",
+  "issued_cluster_charges": "Invoiced cluster line items"
+}

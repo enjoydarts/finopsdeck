@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Fatture emesse da Aiven e addebiti mensili del marketplace per progetto e servizio.",
+  "permissions": "Concedi all’utente applicativo il permesso di visualizzare la fatturazione dell’organizzazione (organization:billing:read).",
+  "organizationId": "ID organizzazione",
+  "apiKey": "Token applicativo",
+  "invoice_total": "Totale fatturato incluse le imposte",
+  "invoice_project_cost": "Importo delle voci in fattura per progetto",
+  "invoice_service_cost": "Importo delle voci in fattura per servizio",
+  "marketplace_cost": "Addebiti del marketplace prima di imposte e crediti",
+  "marketplace_project_cost": "Addebiti del marketplace per progetto",
+  "marketplace_service_cost": "Addebiti del marketplace per servizio"
+}

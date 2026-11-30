@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "查看本期累計費用與折抵金額、已開立帳單，以及各專案與叢集的費用明細。",
+  "permissions": "請使用具備 Organization Billing Viewer 角色的 Atlas 組織服務帳戶。",
+  "organizationId": "組織 ID",
+  "clientId": "用戶端 ID",
+  "clientSecret": "用戶端密鑰",
+  "pending_charges": "本期累計費用",
+  "pending_credits": "本期帳單折抵金額",
+  "issued_charges": "已開立帳單費用",
+  "issued_credits": "已開立帳單折抵金額",
+  "pending_project_charges": "本期專案明細金額",
+  "pending_cluster_charges": "本期叢集明細金額",
+  "issued_project_charges": "已開立帳單的專案明細金額",
+  "issued_cluster_charges": "已開立帳單的叢集明細金額"
+}

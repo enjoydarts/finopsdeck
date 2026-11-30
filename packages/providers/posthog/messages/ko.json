@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "PostHog Cloud 조직 하나의 발행된 청구서, 청구 기간 지출, 제품별 지출 한도, 프로젝트별 일일 지출을 가져옵니다.",
+  "permissions": "PostHog 지원팀에 organization-billing-api 베타 활성화를 요청하세요. 청구 정보에 대한 전체 접근 권한이 있는 사용자가 조직 전체를 대상으로 billing:read 권한이 있는 개인 API 키를 만들어야 합니다.",
+  "organizationUuid": "조직 ID(UUID)",
+  "region": "클라우드 리전(us 또는 eu)",
+  "apiKey": "개인 API 키",
+  "invoice_total": "발행된 청구서 총액",
+  "invoice_amount_due": "청구서 납부 금액",
+  "invoice_amount_paid": "청구서 납부 완료 금액",
+  "current_period_spend": "현재 청구 기간 지출",
+  "current_period_spend_after_discount": "할인 적용 후 현재 청구 기간 지출",
+  "product_spend": "제품별 지출",
+  "product_spend_limit": "제품별 지출 한도",
+  "product_next_period_spend_limit": "다음 청구 기간의 제품별 지출 한도",
+  "daily_spend": "보고된 일일 지출",
+  "daily_project_spend": "보고된 프로젝트별 일일 지출"
+}

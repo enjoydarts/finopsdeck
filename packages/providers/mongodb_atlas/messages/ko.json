@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "이번 청구 기간의 누적 요금과 크레딧, 발행된 청구서 및 프로젝트와 클러스터별 청구 내역을 확인합니다.",
+  "permissions": "Organization Billing Viewer 역할이 있는 Atlas 조직 서비스 계정을 사용하세요.",
+  "organizationId": "조직 ID",
+  "clientId": "클라이언트 ID",
+  "clientSecret": "클라이언트 시크릿",
+  "pending_charges": "이번 기간 누적 요금",
+  "pending_credits": "이번 청구서 크레딧",
+  "issued_charges": "발행된 청구서 요금",
+  "issued_credits": "발행된 청구서 크레딧",
+  "pending_project_charges": "이번 기간 프로젝트별 항목 금액",
+  "pending_cluster_charges": "이번 기간 클러스터별 항목 금액",
+  "issued_project_charges": "청구서의 프로젝트별 항목 금액",
+  "issued_cluster_charges": "청구서의 클러스터별 항목 금액"
+}

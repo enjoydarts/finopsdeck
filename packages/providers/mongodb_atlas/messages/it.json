@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "Addebiti e crediti del periodo in corso, fatture emesse e voci di spesa per progetto e cluster.",
+  "permissions": "Usa un account di servizio dell’organizzazione Atlas con il ruolo Organization Billing Viewer.",
+  "organizationId": "ID organizzazione",
+  "clientId": "ID client",
+  "clientSecret": "Segreto client",
+  "pending_charges": "Addebiti maturati nel periodo",
+  "pending_credits": "Crediti della fattura in corso",
+  "issued_charges": "Addebiti delle fatture emesse",
+  "issued_credits": "Crediti delle fatture emesse",
+  "pending_project_charges": "Importo corrente per progetto",
+  "pending_cluster_charges": "Importo corrente per cluster",
+  "issued_project_charges": "Importo fatturato per progetto",
+  "issued_cluster_charges": "Importo fatturato per cluster"
+}

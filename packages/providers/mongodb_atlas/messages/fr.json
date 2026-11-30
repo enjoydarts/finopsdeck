@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "Frais et crédits de la période en cours, factures émises et détail des frais par projet et par cluster.",
+  "permissions": "Utilisez un compte de service de l’organisation Atlas doté du rôle Organization Billing Viewer.",
+  "organizationId": "ID de l’organisation",
+  "clientId": "ID client",
+  "clientSecret": "Secret client",
+  "pending_charges": "Frais cumulés de la période",
+  "pending_credits": "Crédits de la facture en cours",
+  "issued_charges": "Frais des factures émises",
+  "issued_credits": "Crédits des factures émises",
+  "pending_project_charges": "Montant en cours par projet",
+  "pending_cluster_charges": "Montant en cours par cluster",
+  "issued_project_charges": "Montant facturé par projet",
+  "issued_cluster_charges": "Montant facturé par cluster"
+}

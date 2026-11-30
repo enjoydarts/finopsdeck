@@ -2,7 +2,7 @@ import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oc
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
-import { object, parseLosslessJson } from './validation.ts'
+import { instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
@@ -12,7 +12,7 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -39,6 +39,11 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
+  if (manifest.id === 'mongodb_atlas' && (!/^[a-f\d]{24}$/.test(credentials.organizationId ?? '') ||
+    !/^[a-zA-Z0-9_-]+$/.test(credentials.clientId ?? '') || !/^[a-zA-Z0-9_-]+$/.test(credentials.clientSecret ?? ''))) {
+    throw new ProviderError('invalid_credentials')
+  }
+  if (manifest.id === 'posthog' && credentials.region !== 'us' && credentials.region !== 'eu') throw new ProviderError('invalid_credentials')
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
@@ -58,6 +63,54 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (id !== undefined && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
+}
+
+const atlasOrigin = 'https://cloud.mongodb.com'
+export const atlasPendingInvoicePath = '/api/atlas/v2/orgs/{organizationId}/invoices/pending'
+
+/** A token is reused only within this collection's bounded set of organization invoice reads. */
+export function createMongoAtlasBillingReader(manifest: Manifest, credentials: Record<string,string>, fetcher: typeof fetch,
+  deadline = timeoutMs) {
+  validateCredentials(manifest,credentials)
+  if (manifest.id !== 'mongodb_atlas' || !manifest.allowedOrigins.includes(atlasOrigin)) throw new ProviderError('invalid_manifest')
+  const path = '/api/atlas/v2/orgs/' + credentials.organizationId + '/invoices'
+  let remaining = manifest.jobs[0]!.maxRequests
+  let token: Promise<string> | undefined
+
+  async function read(path: string, init: RequestInit) {
+    if (remaining-- <= 0) throw new ProviderError('upstream_error')
+    return (await fetchProviderJson(new URL(path,atlasOrigin),() => init,fetcher,deadline,'atlas-billing')).payload
+  }
+  async function exchange() {
+    const data = object(await read('/api/oauth/token',{
+      method:'POST',body:'grant_type=client_credentials',headers:{accept:'application/json',
+        'content-type':'application/x-www-form-urlencoded',authorization:'Basic ' + btoa(credentials.clientId + ':' + credentials.clientSecret)}
+    }))
+    if (typeof data.token_type !== 'string' || data.token_type.toLowerCase() !== 'bearer' || typeof data.access_token !== 'string' ||
+      !/^[a-zA-Z0-9._~+/-]{1,4096}={0,2}$/.test(data.access_token)) throw new ProviderError('invalid_response')
+    return data.access_token
+  }
+  async function get(suffix: string) {
+    const bearer = await (token ??= exchange())
+    return read(path + suffix,{method:'GET',headers:{authorization:'Bearer ' + bearer,accept:'application/vnd.atlas.2025-03-12+json'}})
+  }
+  function checkedDate(date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new ProviderError('invalid_timestamp')
+    return instant(date + 'T00:00:00Z',true).slice(0,10)
+  }
+  return {
+    pending: () => get('/pending'),
+    issued(fromDate: string, toDate: string) {
+      const from = checkedDate(fromDate)
+      const to = checkedDate(toDate)
+      if (from > to) throw new ProviderError('invalid_timestamp')
+      return get('?' + new URLSearchParams({fromDate:from,toDate:to,pageNum:'1',itemsPerPage:'20',viewLinkedInvoices:'false'}))
+    },
+    invoice(invoiceId: string) {
+      if (!/^[a-f\d]{24}$/.test(invoiceId)) throw new ProviderError('invalid_response')
+      return get('/' + invoiceId)
+    }
+  }
 }
 
 function rateLimitError(response: Response) {
@@ -154,7 +207,20 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     return createOciUsageReader(credentials,manifest.allowedOrigins,asOf,manifest.jobs[0]!.maxRequests,
       (url,init) => fetchProviderJson(url,() => init,fetcher,deadline,endpoint.auth))
   }
-  const origin = endpoint.origin ?? manifest.allowedOrigins[0]
+  if (endpoint.auth === 'atlas-billing' || manifest.id === 'mongodb_atlas') {
+    if (endpoint.auth !== 'atlas-billing' || endpoint.path !== atlasPendingInvoicePath || endpoint.origin || endpoint.json ||
+      endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation) {
+      throw new ProviderError('invalid_manifest')
+    }
+    const reader = createMongoAtlasBillingReader(manifest,credentials,fetcher,deadline)
+    return {async get(page?: number) {
+      if (page !== undefined) throw new ProviderError('unsupported_cursor')
+      return reader.pending()
+    }}
+  }
+  const posthogOrigin = manifest.id === 'posthog' ? 'https://' + credentials.region + '.posthog.com' : undefined
+  const origin = endpoint.origin ?? posthogOrigin ?? manifest.allowedOrigins[0]
+  if (posthogOrigin && origin !== posthogOrigin) throw new ProviderError('invalid_manifest')
   if (!origin || !manifest.allowedOrigins.includes(origin) || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) {
     throw new ProviderError('invalid_manifest')
   }
@@ -284,6 +350,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'x-api-key') headers['x-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'qdrant') headers.authorization = 'apikey ' + credentials.apiKey
+      else if (endpoint.auth === 'aivenv1') {
+        if (manifest.id !== 'aiven' || requestUrl.origin !== 'https://api.aiven.io' ||
+          !requestUrl.pathname.startsWith('/v1/organization/') || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'aivenv1 ' + credentials.apiKey
+      }
       else if (endpoint.auth === 'algolia') {
         headers['x-algolia-api-key'] = credentials.apiKey!
         headers['x-algolia-application-id'] = credentials.applicationId!

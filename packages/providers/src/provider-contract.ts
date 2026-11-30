@@ -13,6 +13,7 @@ const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const forecastMetrics = new Set<string>(utcDailyVariableCostMetrics)
 const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
+const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog'])
 // Grain and scope of each primary adapter that reads a historical partition.
 // The registry test checks these declarations against executable history routes.
 const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricDefinition['scope']]>> = {
@@ -40,6 +41,21 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     sourceDocsUrl:isPrimaryMetric(metric.id) && provider.docsUrl ? provider.docsUrl : null}
   if (provider.id === 'oci') {
     return {...fallback,grain:'daily',scope:key === 'daily_cost' ? 'account' : 'resource',aggregation:'sum',history:true}
+  }
+  if (provider.id === 'aiven') {
+    return {...fallback,grain:'monthly',scope:key === 'invoice_total' || key === 'marketplace_cost' ? 'account' : 'resource',
+      aggregation:key.startsWith('invoice_') ? 'sum' : 'last',history:true}
+  }
+  if (provider.id === 'mongodb_atlas') {
+    const issued = key.startsWith('issued_')
+    return {...fallback,grain:'monthly',scope:/_(project|cluster)_/.test(key) ? 'resource' : 'account',
+      aggregation:issued ? 'sum' : 'last',history:issued}
+  }
+  if (provider.id === 'posthog') {
+    const daily = key.startsWith('daily_')
+    const account = key === 'daily_spend' || key.startsWith('current_period_')
+    return {...fallback,grain:daily ? 'daily' : 'monthly',scope:account ? 'account' : 'resource',
+      aggregation:daily ? 'sum' : 'last',history:daily}
   }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
@@ -118,10 +134,12 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
+  if (organizationBillingProviders.has(id) ||
+    ['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
-  if (id === 'cloudflare' || id === 'oci' || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
+  if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
+    Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,

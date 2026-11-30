@@ -1,0 +1,13 @@
+{
+  "name": "Aiven",
+  "description": "Ausgestellte Aiven-Rechnungen und monatliche Marketplace-Kosten nach Projekt und Dienst.",
+  "permissions": "Erteilen Sie dem Anwendungsbenutzer die Organisationsberechtigung zum Einsehen der Abrechnung (organization:billing:read).",
+  "organizationId": "Organisations-ID",
+  "apiKey": "Anwendungstoken",
+  "invoice_total": "Rechnungssumme einschließlich Steuern",
+  "invoice_project_cost": "Rechnungspositionen nach Projekt",
+  "invoice_service_cost": "Rechnungspositionen nach Dienst",
+  "marketplace_cost": "Marketplace-Kosten vor Steuern und Gutschriften",
+  "marketplace_project_cost": "Marketplace-Kosten nach Projekt",
+  "marketplace_service_cost": "Marketplace-Kosten nach Dienst"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "今期の利用額とクレジット、発行済み請求書の金額、プロジェクト別・クラスター別の明細を表示します。",
+  "permissions": "Organization Billing Viewer ロールを持つ Atlas 組織のサービスアカウントを使用してください。",
+  "organizationId": "組織 ID",
+  "clientId": "クライアント ID",
+  "clientSecret": "クライアントシークレット",
+  "pending_charges": "今期の累計利用額",
+  "pending_credits": "今期の請求書のクレジット",
+  "issued_charges": "発行済み請求書の利用額",
+  "issued_credits": "発行済み請求書のクレジット",
+  "pending_project_charges": "今期のプロジェクト別明細額",
+  "pending_cluster_charges": "今期のクラスター別明細額",
+  "issued_project_charges": "発行済み請求書のプロジェクト別明細額",
+  "issued_cluster_charges": "発行済み請求書のクラスター別明細額"
+}

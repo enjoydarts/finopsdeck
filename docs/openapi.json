@@ -1242,6 +1242,7 @@
             "enum": [
               "aws_sigv4",
               "oci_signing_key",
+              "oauth_client_credentials",
               "manual",
               "api_key",
               "api_token",

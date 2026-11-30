@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "Faturas emitidas, gastos do período de faturamento, limites de gastos por produto e gastos diários por projeto de uma organização do PostHog Cloud.",
+  "permissions": "Peça ao suporte do PostHog para ativar a versão beta organization-billing-api. Use uma chave de API pessoal com a permissão billing:read para toda a organização, criada por um usuário com acesso completo ao faturamento.",
+  "organizationUuid": "ID da organização (UUID)",
+  "region": "Região da nuvem (us ou eu)",
+  "apiKey": "Chave de API pessoal",
+  "invoice_total": "Total da fatura emitida",
+  "invoice_amount_due": "Valor a pagar da fatura",
+  "invoice_amount_paid": "Valor pago da fatura",
+  "current_period_spend": "Gastos do período de faturamento atual",
+  "current_period_spend_after_discount": "Gastos do período de faturamento atual após descontos",
+  "product_spend": "Gastos do produto",
+  "product_spend_limit": "Limite de gastos do produto",
+  "product_next_period_spend_limit": "Limite de gastos do produto no próximo período",
+  "daily_spend": "Gastos diários informados",
+  "daily_project_spend": "Gastos diários informados por projeto"
+}

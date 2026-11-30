@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "PostHog Cloud の 1 組織について、発行済み請求書、請求期間の利用額、製品別の利用上限、プロジェクト別の日次利用額を取得します。",
+  "permissions": "PostHog サポートに organization-billing-api ベータ版の有効化を依頼してください。請求情報へのフルアクセスを持つユーザーが、組織全体を対象とする billing:read 権限付きの個人 API キーを作成します。",
+  "organizationUuid": "組織 ID（UUID）",
+  "region": "クラウドリージョン（us または eu）",
+  "apiKey": "個人 API キー",
+  "invoice_total": "発行済み請求書の合計額",
+  "invoice_amount_due": "請求書の支払期日までの請求額",
+  "invoice_amount_paid": "請求書の支払済み額",
+  "current_period_spend": "現在の請求期間の利用額",
+  "current_period_spend_after_discount": "現在の請求期間の割引後利用額",
+  "product_spend": "製品別利用額",
+  "product_spend_limit": "製品別利用上限",
+  "product_next_period_spend_limit": "次の請求期間の製品別利用上限",
+  "daily_spend": "報告された日次利用額",
+  "daily_project_spend": "報告されたプロジェクト別の日次利用額"
+}

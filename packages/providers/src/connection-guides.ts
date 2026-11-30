@@ -1,3 +1,7 @@
+import { aivenConnectionGuide } from '../aiven/guide.ts'
+import { mongodbAtlasConnectionGuide } from '../mongodb_atlas/connection-guide.ts'
+import { posthogConnectionGuide } from '../posthog/connection-guide.ts'
+
 type Step =
   | readonly [action: 'open' | 'choose' | 'assign' | 'run' | 'policy', label: string]
   | readonly [action: 'copy', source: string, field: string];
@@ -8,7 +12,10 @@ interface ConnectionGuide {
 }
 
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
-export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
+export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
+  ['aiven',aivenConnectionGuide],
+  ['mongodb_atlas',mongodbAtlasConnectionGuide],
+  ['posthog',posthogConnectionGuide],
   ['aws', {
     url: 'https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys_update.html',
     steps: [

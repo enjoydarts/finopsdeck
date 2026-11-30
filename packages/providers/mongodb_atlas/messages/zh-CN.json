@@ -1,0 +1,16 @@
+{
+  "name": "MongoDB Atlas",
+  "description": "查看本期累计费用和抵扣额、已开账单，以及各项目和集群的费用明细。",
+  "permissions": "使用具有 Organization Billing Viewer 角色的 Atlas 组织服务账户。",
+  "organizationId": "组织 ID",
+  "clientId": "客户端 ID",
+  "clientSecret": "客户端密钥",
+  "pending_charges": "本期累计费用",
+  "pending_credits": "本期账单抵扣额",
+  "issued_charges": "已开账单费用",
+  "issued_credits": "已开账单抵扣额",
+  "pending_project_charges": "本期项目明细金额",
+  "pending_cluster_charges": "本期集群明细金额",
+  "issued_project_charges": "已开账单项目明细金额",
+  "issued_cluster_charges": "已开账单集群明细金额"
+}

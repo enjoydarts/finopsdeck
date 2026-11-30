@@ -389,13 +389,22 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   }
 
   const seconds = findProvider(target.providerId)?.jobs[0]?.intervalSeconds ?? 3600;
+  // Incremental Cloudflare inventory has its own cleanup rules.
+  const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
   // A listed resource may omit its latest measurement. Keep its last measured value.
   const inventoryFilter = resources === undefined ? '' : `
     AND NOT EXISTS (
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (!resourceCollection && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
+  if (refreshed?.length) {
+    writes.push(DB.prepare(`
+      DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
+      AND metric_id IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(job.connectionId,scanStartedAt,JSON.stringify(refreshed),...lease));
+  }
+  if (refreshed === undefined && !resourceCollection && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(
       DB.prepare(`
@@ -406,7 +415,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
     );
   }
-  if (resources !== undefined && !resourceCollection) {
+  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error)) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

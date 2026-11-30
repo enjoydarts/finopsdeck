@@ -64,6 +64,28 @@ test('Cloudflare allowance pairs must match account scope, metering unit and bil
   assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used]), []);
 });
 
+test('PostHog pairs USD spending with the current product cap from the same explicit billing period', () => {
+  const used = observation('posthog.product_spend', '31.25', {
+    kind: 'gauge', resourceId: 'product/analytics', unit: 'money', currency: 'USD', coverage: 'resource', periodEnd: end
+  });
+  const limit = { ...used, metricId: 'posthog.product_spend_limit', kind: 'limit' as const, value: '50' };
+  const [window] = mapProviderQuotaWindows('posthog', 'first', [used, limit]);
+  assert.equal(window?.scopeId, 'product/analytics');
+  assert.equal(window?.currency, 'USD');
+  assert.equal(window?.windowStart, start);
+  assert.equal(window?.windowEnd, end);
+  assert.equal(window?.kind, 'hard_limit');
+  assert.equal(quotaUtilizationPercent(window!), '62.5');
+  for (const change of [
+    { resourceId: 'product/replay' }, { currency: 'EUR' }, { periodEnd: later }, { metricId: 'posthog.product_next_period_spend_limit' }
+  ]) {
+    assert.deepEqual(mapProviderQuotaWindows('posthog', 'first', [used, { ...limit, ...change }]), []);
+  }
+  assert.deepEqual(mapProviderQuotaWindows('posthog', 'first', [
+    { ...used, periodEnd: undefined }, { ...limit, periodEnd: undefined }
+  ]), []);
+});
+
 test('only same-database documented Upstash units and measurement bases are paired', () => {
   const redis = (id: string, value: string, details: Partial<ProviderObservation> = {}) => observation('upstash.' + id, value, {
     resourceId: 'redis/one', periodStart: undefined, coverage: 'resource', unit: 'bytes', ...details

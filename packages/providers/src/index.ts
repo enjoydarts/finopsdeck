@@ -7,6 +7,7 @@ import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 import { adapters, observations } from './collectors.ts'
+import { organizationBilling } from './organization-billing.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
 import {collectNeonAccountPage,neonAccountCredentials,neonHistoryDays,neonResourceManifest} from './neon-account.ts'
 export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
@@ -33,18 +34,22 @@ function resourceFor(id: string, credentials: Record<string,string>) {
   return 'account'
 }
 
+function providerAdapter(id: string) {
+  return organizationBilling.get(id)?.adapter ?? adapters.get(id)
+}
+
 export function findPlugin(id: string): ProviderPlugin | undefined {
   const manifest = findProvider(id)
   if (!manifest) return undefined
   if (id === 'cloudflare') return cloudflarePlugin(manifest)
-  const adapter = adapters.get(id)
+  const adapter = providerAdapter(id)
   if (!manifest.synthetic && !adapter) throw new ProviderError('invalid_manifest')
   async function snapshot(ctx: ProviderContext) {
     const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
     const payload = object(await ctx.http.get())
     const metrics = adapter!.decode(payload, read)
-    return id === 'oci' && metrics.length === 0 ? [] : observations(read,metrics)
+    return metrics.length === 0 && (id === 'oci' || organizationBilling.has(id)) ? [] : observations(read,metrics)
   }
   return {
     manifest,
@@ -76,6 +81,11 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  const billing = organizationBilling.get(id)
+  if (billing) {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return billing.collect(plugin.manifest,credentials,now,fetcher)
+  }
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectCloudinaryAccount(plugin.manifest,credentials,now,fetcher)
@@ -91,7 +101,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const manifest = id === 'neon' ? neonResourceManifest(plugin.manifest) : id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
     id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
-  const adapter = adapters.get(id)
+  const adapter = providerAdapter(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
   if (adapter && (supplemental.length || id === 'oci') && cursor === undefined) {
     validateCredentials(manifest,credentials)
@@ -116,7 +126,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
 }
 
 function historyAdapters(id: string) {
-  const primary = adapters.get(id)
+  const primary = providerAdapter(id)
   return [...(primary ? [primary] : []), ...(supplementalAdapters.get(id) ?? [])].filter(report => report.history)
 }
 
@@ -152,6 +162,12 @@ export async function collectProviderHistory(
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+  const billing = organizationBilling.get(id)
+  if (billing) {
+    const cadence = billing.adapter.history
+    if (!cadence || (cadence === 'month' && end.slice(8,10) !== '01')) return {observations:[]}
+    return billing.collect(declared,credentials,now,fetcher,date)
+  }
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountReports(declared,credentials,now,{date,fetcher})
   const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) : id === 'neon' ? neonResourceManifest(declared) :
     id === 'upstash' ? upstashResourceManifest(declared) : id === 'postmark' ? postmarkServerManifest(declared) :

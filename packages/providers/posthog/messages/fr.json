@@ -1,0 +1,18 @@
+{
+  "name": "PostHog",
+  "description": "Factures émises, dépenses de la période de facturation, plafonds par produit et dépenses quotidiennes par projet pour une organisation PostHog Cloud.",
+  "permissions": "Demandez à l’assistance PostHog d’activer la bêta organization-billing-api. Utilisez une clé API personnelle avec l’autorisation billing:read pour toute l’organisation, créée par un utilisateur disposant d’un accès complet à la facturation.",
+  "organizationUuid": "Identifiant de l’organisation (UUID)",
+  "region": "Région cloud (us ou eu)",
+  "apiKey": "Clé API personnelle",
+  "invoice_total": "Total de la facture émise",
+  "invoice_amount_due": "Montant dû sur la facture",
+  "invoice_amount_paid": "Montant payé sur la facture",
+  "current_period_spend": "Dépenses de la période de facturation en cours",
+  "current_period_spend_after_discount": "Dépenses de la période de facturation en cours après remises",
+  "product_spend": "Dépenses du produit",
+  "product_spend_limit": "Plafond de dépenses du produit",
+  "product_next_period_spend_limit": "Plafond de dépenses du produit pour la prochaine période",
+  "daily_spend": "Dépenses quotidiennes déclarées",
+  "daily_project_spend": "Dépenses quotidiennes déclarées par projet"
+}
