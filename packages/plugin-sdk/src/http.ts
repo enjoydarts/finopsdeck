@@ -1,12 +1,12 @@
 import { ProviderError, type Manifest } from './types.ts'
-import { previousUtcDay } from './time.ts'
+import { previousEstDay, previousUtcDay } from './time.ts'
 import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
   readonly responseFormat?: 'jsonl'
-  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end'
+  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates'
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
@@ -19,7 +19,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     const v = credentials[f.id]
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
-  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId]) {
+  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'sentry' && !/^[1-9]\d{0,19}$/.test(credentials.projectId!)) throw new ProviderError('invalid_credentials')
@@ -80,6 +80,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     .replace('{organization}', credentials.organization ?? '')
     .replace('{organizationId}', credentials.organizationId ?? '')
     .replace('{projectId}', credentials.projectId ?? '')
+    .replace('{cloudName}', credentials.cloudName ?? '')
     .replace('{databaseId}', credentials.databaseId ?? '')
     .replace('{accountId}', credentials.accountId ?? '')
     .replace('{accountSid}', credentials.accountSid ?? '')
@@ -101,6 +102,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_from_to') {
       url.searchParams.set('from',periodStart)
       url.searchParams.set('to',periodEnd)
+    } else if (endpoint.window === 'previous_est_day_dates') {
+      const {date} = previousEstDay(asOf)
+      url.searchParams.set('fromdate',date)
+      url.searchParams.set('todate',date)
     } else {
       url.searchParams.set('starting_at',periodStart)
       url.searchParams.set('ending_at',periodEnd)
@@ -114,6 +119,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
+      else if (endpoint.auth === 'cloudinary') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'postmark') headers['x-postmark-server-token'] = credentials.apiKey!
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'github') {
         headers.authorization = 'Bearer ' + credentials.apiKey
@@ -139,6 +146,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       try {
         return await Promise.race([timeout, (async () => {
           response = await fetcher(url, {method:'GET', headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+          if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')
           return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])
       } catch (error) {

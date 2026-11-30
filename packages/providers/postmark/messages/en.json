@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "Outbound email volume for one Postmark server over the previous complete reporting day.",
+  "permissions": "Use the API token for the Postmark server. This token can also send email.",
+  "daily_emails_sent": "Daily emails sent",
+  "apiKey": "Server API token"
+}

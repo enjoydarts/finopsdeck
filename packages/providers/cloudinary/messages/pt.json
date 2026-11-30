@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "Uso de armazenamento e largura de banda de entrega de um ambiente de produto do Cloudinary no endpoint padrão da API.",
+  "permissions": "Use a chave e o segredo de API do ambiente de produto. Essas credenciais também permitem outras operações da API de administração.",
+  "storage_bytes": "Armazenamento usado",
+  "storage_limit_bytes": "Limite de armazenamento",
+  "bandwidth_bytes": "Largura de banda de entrega usada",
+  "bandwidth_limit_bytes": "Limite da largura de banda de entrega",
+  "cloudName": "Nome da nuvem",
+  "keyId": "Chave de API",
+  "apiKey": "Segredo de API"
+}

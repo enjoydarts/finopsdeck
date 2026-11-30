@@ -1,6 +1,7 @@
 import { waveAdapters } from './usage-adapters.ts'
 import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
+import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
 import { decimal, instant, object, readDecimalFields, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 type Details = Pick<ProviderObservation,'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'resetAt'>
@@ -11,7 +12,10 @@ export interface ReadContext {
 }
 export type RawMetric = readonly [key: string, value: unknown, details?: Details]
 type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[]
-export interface Adapter extends Endpoint { decode: Decoder }
+export interface Adapter extends Endpoint {
+  decode: Decoder
+  resourceId?: (credentials: Readonly<Record<string,string>>) => string
+}
 
 function calendarMonth(reference: string) {
   const start = new Date(reference.slice(0,7) + '-01T00:00:00.000Z')
@@ -97,6 +101,7 @@ function elevenlabs(row: Record<string,unknown>): RawMetric[] {
 export const adapters = new Map<string,Adapter>([
   ...additionalAdapters,
   ...waveAdapters,
+  ...usageExpansionAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],

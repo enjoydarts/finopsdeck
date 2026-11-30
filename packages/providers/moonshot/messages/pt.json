@@ -1,0 +1,7 @@
+{
+  "name": "Moonshot AI / Kimi",
+  "description": "Saldo disponível na plataforma internacional da API do Kimi.",
+  "permissions": "Use uma chave de servidor dedicada, emitida pela plataforma internacional da API do Kimi. A chave também permite executar inferências.",
+  "available_balance": "Saldo disponível",
+  "apiKey": "Chave de API"
+}

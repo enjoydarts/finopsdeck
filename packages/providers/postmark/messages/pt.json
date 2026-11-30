@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "Volume de e-mails enviados por um servidor Postmark no último dia completo do relatório.",
+  "permissions": "Use o token da API do servidor Postmark. Esse token também permite enviar e-mails.",
+  "daily_emails_sent": "E-mails enviados por dia",
+  "apiKey": "Token da API do servidor"
+}

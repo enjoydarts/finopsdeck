@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "单个 Postmark 服务器在上一个完整报告日内发送的邮件数量。",
+  "permissions": "请使用对应 Postmark 服务器的 API 令牌。该令牌也可用于发送邮件。",
+  "daily_emails_sent": "每日发送邮件数",
+  "apiKey": "服务器 API 令牌"
+}

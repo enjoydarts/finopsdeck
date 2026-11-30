@@ -1,0 +1,1 @@
+{"database":{"uuid":"2bf12f67-992d-441d-b5fb-dcb5cc7012ea","instances":[{"uuid":"75a4c28d-67b5-42b6-9822-dafc2962d458","usage":{"rows_read":9007199254740993,"rows_written":0,"storage_bytes":8192,"bytes_synced":1250}}],"total":{"rows_read":9007199254740993,"rows_written":0,"storage_bytes":8192,"bytes_synced":1250}}}

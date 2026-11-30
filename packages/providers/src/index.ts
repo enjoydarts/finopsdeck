@@ -55,6 +55,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   if (id === 'github') resourceId = 'organization/' + credentials.organization!.toLowerCase()
   if (id === 'vercel') resourceId = 'organization/' + credentials.organizationId
   if (id === 'neon' || id === 'sentry') resourceId = 'project/' + credentials.projectId
+  if (adapter?.resourceId) resourceId = adapter.resourceId(credentials)
   const page = await plugin.collect({now,resourceId,http}, 'snapshot')
   return page.observations
 }

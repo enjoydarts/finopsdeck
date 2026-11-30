@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "Volume d’e-mails sortants d’un serveur Postmark sur le dernier jour complet de rapport.",
+  "permissions": "Utilisez le jeton d’API du serveur Postmark. Ce jeton permet aussi d’envoyer des e-mails.",
+  "daily_emails_sent": "E-mails envoyés par jour",
+  "apiKey": "Jeton d’API du serveur"
+}

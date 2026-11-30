@@ -17,6 +17,11 @@ import resend from '../resend/messages/index.ts'
 import upstash from '../upstash/messages/index.ts'
 import digitalocean from '../digitalocean/messages/index.ts'
 import elevenlabs from '../elevenlabs/messages/index.ts'
+import mailersend from '../mailersend/messages/index.ts'
+import moonshot from '../moonshot/messages/index.ts'
+import turso from '../turso/messages/index.ts'
+import cloudinary from '../cloudinary/messages/index.ts'
+import postmark from '../postmark/messages/index.ts'
 export { providerCatalog, findProvider } from './catalog.ts'
 export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
 
@@ -24,7 +29,8 @@ export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','k
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
-  cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry
+  cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
+  mailersend, moonshot, turso, cloudinary, postmark
 }))
 
 function localKey(id: string, key: string) {

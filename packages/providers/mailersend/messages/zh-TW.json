@@ -1,0 +1,8 @@
+{
+  "name": "MailerSend",
+  "description": "MailerSend API 的每日請求用量與額度。",
+  "permissions": "請使用具備讀取額度所需最低權限的專用 MailerSend API 權杖。",
+  "daily_requests_used": "今日已用 API 請求數",
+  "daily_request_limit": "每日 API 請求上限",
+  "apiKey": "API 權杖"
+}

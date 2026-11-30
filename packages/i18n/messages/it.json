@@ -238,6 +238,7 @@
   "metric.requests": "Richieste",
   "metric.resetAt": "Data di azzeramento",
   "metric.resource": "Risorsa",
+  "metric.rows": "Righe",
   "metric.source": "Fonte",
   "metric.tokens": "Token",
   "metric.unavailable": "Non disponibile",

@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "Rows read and written and bytes synced for one Turso database on the previous complete UTC day.",
+  "permissions": "Use a group-scoped Turso Platform API token with the read scope.",
+  "daily_rows_read": "Daily rows read",
+  "daily_rows_written": "Daily rows written",
+  "daily_bytes_synced": "Daily bytes synced",
+  "organization": "Organization slug",
+  "databaseId": "Database name",
+  "apiKey": "Platform API token"
+}

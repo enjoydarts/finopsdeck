@@ -238,6 +238,7 @@
   "metric.requests": "요청 수",
   "metric.resetAt": "재설정 시각",
   "metric.resource": "리소스",
+  "metric.rows": "행",
   "metric.source": "출처",
   "metric.tokens": "토큰 수",
   "metric.unavailable": "사용 불가",

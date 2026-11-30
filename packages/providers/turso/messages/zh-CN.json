@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "单个 Turso 数据库在上一个完整 UTC 日内读取和写入的行数及同步字节数。",
+  "permissions": "请使用限定于组且具有 read 权限范围的 Turso Platform API 令牌。",
+  "daily_rows_read": "每日读取行数",
+  "daily_rows_written": "每日写入行数",
+  "daily_bytes_synced": "每日同步字节数",
+  "organization": "组织标识符",
+  "databaseId": "数据库名称",
+  "apiKey": "Platform API 令牌"
+}

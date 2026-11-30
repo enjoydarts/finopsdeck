@@ -238,6 +238,7 @@
   "metric.requests": "リクエスト数",
   "metric.resetAt": "リセット予定日時",
   "metric.resource": "リソース",
+  "metric.rows": "行",
   "metric.source": "データソース",
   "metric.tokens": "トークン数",
   "metric.unavailable": "取得不可",

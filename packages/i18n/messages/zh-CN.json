@@ -238,6 +238,7 @@
   "metric.requests": "请求数",
   "metric.resetAt": "重置时间",
   "metric.resource": "资源",
+  "metric.rows": "行",
   "metric.source": "来源",
   "metric.tokens": "词元数",
   "metric.unavailable": "不可用",

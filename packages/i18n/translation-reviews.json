@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "b240568962c5413102de20897fe85b031291ff938cf0aabfb8765c91ff7281f4",
+    "revision": "d26f031a6b11c81c5954219db0340127dbb8830c9ae86ae4cd22419161122e77",
     "locales": [
       "de",
       "es",
@@ -253,6 +253,76 @@
   },
   "provider/vercel": {
     "revision": "6f9564cc77e257268e0ae025babe3a5a670fb8789a182fea1de7172d6fa1ce0e",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/cloudinary": {
+    "revision": "5a98992da85dd53c499fd2b1e1a925829fc28ff77e6e8039caf3c061e50b9bb0",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mailersend": {
+    "revision": "07893d9ef718f5ad05432feb081e8bf4ba5afd5077c45988ef98c2db7f40040e",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/moonshot": {
+    "revision": "27a697d54ad57b805d5ce9e0105a27565d5aa4175543b385d062fb0fe1b176e4",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/postmark": {
+    "revision": "c8caf6f0052a6c3510ab0f11cde2bc966afa3a766923b7853b9a577743af4682",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/turso": {
+    "revision": "b836a02b2a86f25015d7b11adee93a1425bb641fe8159d553c24313b685ea461",
     "locales": [
       "de",
       "es",

@@ -238,6 +238,7 @@
   "metric.requests": "請求數",
   "metric.resetAt": "重設時間",
   "metric.resource": "資源",
+  "metric.rows": "列",
   "metric.source": "來源",
   "metric.tokens": "詞元數",
   "metric.unavailable": "無法取得",

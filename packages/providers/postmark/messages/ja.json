@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "前回の集計日 1 日分の Postmark サーバー 1 台からのメール送信数。",
+  "permissions": "対象の Postmark サーバーの API トークンを使用してください。このトークンはメール送信にも使用できます。",
+  "daily_emails_sent": "日次メール送信数",
+  "apiKey": "サーバー API トークン"
+}

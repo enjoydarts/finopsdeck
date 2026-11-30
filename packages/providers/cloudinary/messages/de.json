@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "Speicher- und Auslieferungsbandbreite einer Cloudinary-Produktumgebung über den Standard-API-Endpunkt.",
+  "permissions": "Verwende den API-Schlüssel und das API-Geheimnis der Produktumgebung. Diese Zugangsdaten ermöglichen auch andere Vorgänge über die Admin-API.",
+  "storage_bytes": "Genutzter Speicher",
+  "storage_limit_bytes": "Speicherlimit",
+  "bandwidth_bytes": "Genutzte Auslieferungsbandbreite",
+  "bandwidth_limit_bytes": "Limit der Auslieferungsbandbreite",
+  "cloudName": "Cloud-Name",
+  "keyId": "API-Schlüssel",
+  "apiKey": "API-Geheimnis"
+}

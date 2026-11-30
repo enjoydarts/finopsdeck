@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "單一 Postmark 伺服器在上一個完整報表日內傳送的電子郵件數量。",
+  "permissions": "請使用該 Postmark 伺服器的 API 權杖。此權杖也可用於傳送電子郵件。",
+  "daily_emails_sent": "每日傳送郵件數",
+  "apiKey": "伺服器 API 權杖"
+}

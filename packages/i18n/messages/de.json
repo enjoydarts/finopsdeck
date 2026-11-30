@@ -238,6 +238,7 @@
   "metric.requests": "Anfragen",
   "metric.resetAt": "Zeitpunkt der Zurücksetzung",
   "metric.resource": "Ressource",
+  "metric.rows": "Zeilen",
   "metric.source": "Quelle",
   "metric.tokens": "Token",
   "metric.unavailable": "Nicht verfügbar",

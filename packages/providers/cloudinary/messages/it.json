@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "Utilizzo di archiviazione e larghezza di banda di distribuzione di un ambiente prodotto Cloudinary sull’endpoint API predefinito.",
+  "permissions": "Usa la chiave e il segreto API dell’ambiente prodotto. Queste credenziali consentono anche altre operazioni dell’API di amministrazione.",
+  "storage_bytes": "Spazio di archiviazione utilizzato",
+  "storage_limit_bytes": "Limite di archiviazione",
+  "bandwidth_bytes": "Larghezza di banda di distribuzione utilizzata",
+  "bandwidth_limit_bytes": "Limite di larghezza di banda di distribuzione",
+  "cloudName": "Nome del cloud",
+  "keyId": "Chiave API",
+  "apiKey": "Segreto API"
+}

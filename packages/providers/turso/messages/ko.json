@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "이전 UTC 하루 동안 단일 Turso 데이터베이스에서 읽고 쓴 행 수와 동기화한 바이트 수입니다.",
+  "permissions": "그룹으로 제한되고 read 범위가 부여된 Turso Platform API 토큰을 사용하세요.",
+  "daily_rows_read": "일일 읽은 행 수",
+  "daily_rows_written": "일일 쓴 행 수",
+  "daily_bytes_synced": "일일 동기화 바이트 수",
+  "organization": "조직 슬러그",
+  "databaseId": "데이터베이스 이름",
+  "apiKey": "Platform API 토큰"
+}

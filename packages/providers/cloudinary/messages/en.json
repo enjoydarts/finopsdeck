@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "Storage and delivered bandwidth usage for one Cloudinary product environment on the default API endpoint.",
+  "permissions": "Use the API key and secret for the product environment. These credentials also grant access to other Admin API operations.",
+  "storage_bytes": "Storage used",
+  "storage_limit_bytes": "Storage limit",
+  "bandwidth_bytes": "Delivered bandwidth used",
+  "bandwidth_limit_bytes": "Delivered bandwidth limit",
+  "cloudName": "Cloud name",
+  "keyId": "API key",
+  "apiKey": "API secret"
+}

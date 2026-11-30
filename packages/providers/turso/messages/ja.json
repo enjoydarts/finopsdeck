@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "UTC の前日 1 日分の Turso データベース 1 つに対する読み取り行数、書き込み行数、同期バイト数。",
+  "permissions": "read スコープを持つグループ限定の Turso Platform API トークンを使用してください。",
+  "daily_rows_read": "日次の読み取り行数",
+  "daily_rows_written": "日次の書き込み行数",
+  "daily_bytes_synced": "日次の同期バイト数",
+  "organization": "組織スラッグ",
+  "databaseId": "データベース名",
+  "apiKey": "Platform API トークン"
+}

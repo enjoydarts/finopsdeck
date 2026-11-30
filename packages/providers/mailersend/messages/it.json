@@ -1,0 +1,8 @@
+{
+  "name": "MailerSend",
+  "description": "Utilizzo e quota giornalieri delle richieste all’API di MailerSend.",
+  "permissions": "Usa un token dedicato dell’API di MailerSend con le autorizzazioni minime per leggere la quota.",
+  "daily_requests_used": "Richieste API utilizzate oggi",
+  "daily_request_limit": "Limite giornaliero delle richieste API",
+  "apiKey": "Token API"
+}

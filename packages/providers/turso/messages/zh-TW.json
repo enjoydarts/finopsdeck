@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "單一 Turso 資料庫在上一個完整 UTC 日內讀取與寫入的列數及同步位元組數。",
+  "permissions": "請使用限定於群組且具有 read 範圍的 Turso Platform API 權杖。",
+  "daily_rows_read": "每日讀取列數",
+  "daily_rows_written": "每日寫入列數",
+  "daily_bytes_synced": "每日同步位元組數",
+  "organization": "組織識別碼",
+  "databaseId": "資料庫名稱",
+  "apiKey": "Platform API 權杖"
+}

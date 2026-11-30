@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "Linhas lidas e gravadas e bytes sincronizados em um banco de dados Turso durante o último dia completo em UTC.",
+  "permissions": "Use um token da API da plataforma Turso restrito a um grupo e com o escopo read.",
+  "daily_rows_read": "Linhas lidas por dia",
+  "daily_rows_written": "Linhas gravadas por dia",
+  "daily_bytes_synced": "Bytes sincronizados por dia",
+  "organization": "Identificador da organização",
+  "databaseId": "Nome do banco de dados",
+  "apiKey": "Token da API da plataforma"
+}

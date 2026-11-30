@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "使用預設 API 端點的單一 Cloudinary 產品環境的儲存空間與傳送頻寬用量。",
+  "permissions": "請使用產品環境的 API 金鑰與機密。這些憑證也可存取其他 Admin API 操作。",
+  "storage_bytes": "已用儲存空間",
+  "storage_limit_bytes": "儲存空間上限",
+  "bandwidth_bytes": "已用傳送頻寬",
+  "bandwidth_limit_bytes": "傳送頻寬上限",
+  "cloudName": "雲端名稱",
+  "keyId": "API 金鑰",
+  "apiKey": "API 機密"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "기본 API 엔드포인트를 사용하는 단일 Cloudinary 제품 환경의 저장 공간 및 전송 대역폭 사용량입니다.",
+  "permissions": "제품 환경의 API 키와 시크릿을 사용하세요. 이 자격 증명으로 다른 Admin API 작업에도 접근할 수 있습니다.",
+  "storage_bytes": "사용한 저장 공간",
+  "storage_limit_bytes": "저장 공간 한도",
+  "bandwidth_bytes": "사용한 전송 대역폭",
+  "bandwidth_limit_bytes": "전송 대역폭 한도",
+  "cloudName": "클라우드 이름",
+  "keyId": "API 키",
+  "apiKey": "API 시크릿"
+}

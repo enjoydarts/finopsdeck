@@ -1,0 +1,8 @@
+{
+  "name": "MailerSend",
+  "description": "Tägliche Auslastung und Kontingent der MailerSend-API-Anfragen.",
+  "permissions": "Verwende ein separates MailerSend-API-Token mit den minimalen Rechten zum Abrufen des Kontingents.",
+  "daily_requests_used": "Heute genutzte API-Anfragen",
+  "daily_request_limit": "Tägliches Limit für API-Anfragen",
+  "apiKey": "API-Token"
+}

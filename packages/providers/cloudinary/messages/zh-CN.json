@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "使用默认 API 端点的单个 Cloudinary 产品环境的存储和分发带宽用量。",
+  "permissions": "请使用产品环境的 API 密钥和 API 机密。这些凭据还可用于其他 Admin API 操作。",
+  "storage_bytes": "已用存储量",
+  "storage_limit_bytes": "存储上限",
+  "bandwidth_bytes": "已用分发带宽",
+  "bandwidth_limit_bytes": "分发带宽上限",
+  "cloudName": "云名称",
+  "keyId": "API 密钥",
+  "apiKey": "API 机密"
+}

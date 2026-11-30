@@ -1,0 +1,7 @@
+{
+  "name": "Postmark",
+  "description": "이전 보고일 하루 동안 단일 Postmark 서버에서 발송한 이메일 수입니다.",
+  "permissions": "해당 Postmark 서버의 API 토큰을 사용하세요. 이 토큰으로 이메일도 발송할 수 있습니다.",
+  "daily_emails_sent": "일일 발송 이메일 수",
+  "apiKey": "서버 API 토큰"
+}

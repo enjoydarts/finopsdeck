@@ -1,0 +1,7 @@
+{
+  "name": "Moonshot AI / Kimi",
+  "description": "国際版 Kimi API Platform の利用可能残高。",
+  "permissions": "国際版 Kimi API Platform が発行した専用のサーバー API キーを使用してください。このキーは推論にも使用できます。",
+  "available_balance": "利用可能残高",
+  "apiKey": "API キー"
+}

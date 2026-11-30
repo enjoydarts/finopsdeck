@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "標準 API エンドポイントを使う Cloudinary 製品環境 1 つのストレージ使用量と配信帯域幅使用量。",
+  "permissions": "対象の製品環境の API キーとシークレットを使用してください。これらの認証情報は他の Admin API 操作にも使用できます。",
+  "storage_bytes": "ストレージ使用量",
+  "storage_limit_bytes": "ストレージ上限",
+  "bandwidth_bytes": "配信帯域幅使用量",
+  "bandwidth_limit_bytes": "配信帯域幅上限",
+  "cloudName": "クラウド名",
+  "keyId": "API キー",
+  "apiKey": "API シークレット"
+}

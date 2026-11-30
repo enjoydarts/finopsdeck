@@ -1,0 +1,8 @@
+{
+  "name": "MailerSend",
+  "description": "MailerSend API の日次リクエスト使用量と上限。",
+  "permissions": "利用枠を読み取れる最小限の権限を付与した専用の MailerSend API トークンを使用してください。",
+  "daily_requests_used": "本日の API リクエスト使用数",
+  "daily_request_limit": "1 日あたりの API リクエスト上限",
+  "apiKey": "API トークン"
+}

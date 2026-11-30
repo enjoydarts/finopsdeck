@@ -1,6 +1,6 @@
 import { ProviderError, type Manifest, type Unit } from './types.ts'
 
-const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes'])
+const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows'])
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
 const kinds = new Set(['period_total', 'counter', 'gauge', 'balance', 'limit', 'cost'])
 const idPattern = /^[a-z][a-z0-9_]{0,63}$/

@@ -132,6 +132,36 @@ export const providerCatalog: readonly Manifest[] = [
     id:'elevenlabs', name:'ElevenLabs', category:'ai', docsUrl:'https://elevenlabs.io/docs/api-reference/user/subscription/get',
     origin:'https://api.elevenlabs.io', capabilities:['usage','quota'], auth:'api_key', risk:'read_only', scopes:['user_read'],
     metrics:[['characters_used','characters','period_total'], ['character_limit','characters','limit']]
+  }),
+  manifest({
+    id:'mailersend', name:'MailerSend', category:'email', docsUrl:'https://developers.mailersend.com/guides/checking-api-quota',
+    origin:'https://api.mailersend.com', capabilities:['usage','quota'], auth:'api_token', risk:'broad',
+    metrics:[['daily_requests_used','requests','gauge'], ['daily_request_limit','requests','limit']]
+  }),
+  manifest({
+    id:'moonshot', name:'Moonshot AI / Kimi', category:'ai', docsUrl:'https://platform.kimi.ai/docs/api/balance',
+    origin:'https://api.moonshot.ai', capabilities:['balance'], auth:'api_key', risk:'broad',
+    metrics:[['available_balance','money','balance']]
+  }),
+  manifest({
+    id:'turso', name:'Turso', category:'database', docsUrl:'https://docs.turso.tech/api-reference/databases/usage',
+    origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read'],
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},
+      {id:'databaseId',kind:'text',labelKey:'databaseId',required:true}, apiKey],
+    metrics:[['daily_rows_read','rows','period_total'], ['daily_rows_written','rows','period_total'], ['daily_bytes_synced','bytes','period_total']]
+  }),
+  manifest({
+    id:'cloudinary', name:'Cloudinary', category:'platform', docsUrl:'https://cloudinary.com/documentation/admin_api#usage',
+    origin:'https://api.cloudinary.com', capabilities:['usage','quota'], auth:'basic', risk:'broad',
+    fields:[{id:'cloudName',kind:'text',labelKey:'cloudName',required:true},
+      {id:'keyId',kind:'text',labelKey:'keyId',required:true}, apiKey],
+    metrics:[['storage_bytes','bytes','gauge'], ['storage_limit_bytes','bytes','limit'],
+      ['bandwidth_bytes','bytes','gauge'], ['bandwidth_limit_bytes','bytes','limit']]
+  }),
+  manifest({
+    id:'postmark', name:'Postmark', category:'email', docsUrl:'https://postmarkapp.com/developer/api/stats-api#get-sent-counts',
+    origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad',
+    metrics:[['daily_emails_sent','emails','period_total']]
   })
 ]
 validateManifests(providerCatalog)

@@ -1,6 +1,6 @@
 export type Capability = 'usage' | 'quota' | 'cost' | 'balance' | 'subscription'
 export type MetricKind = 'period_total' | 'counter' | 'gauge' | 'balance' | 'limit' | 'cost'
-export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes'
+export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes' | 'rows'
 export interface CredentialField {
   readonly id: string
   readonly labelKey: string

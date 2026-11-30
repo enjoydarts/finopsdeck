@@ -238,6 +238,7 @@
   "metric.requests": "Solicitudes",
   "metric.resetAt": "Fecha de reinicio",
   "metric.resource": "Recurso",
+  "metric.rows": "Filas",
   "metric.source": "Fuente",
   "metric.tokens": "Tokens",
   "metric.unavailable": "No disponible",

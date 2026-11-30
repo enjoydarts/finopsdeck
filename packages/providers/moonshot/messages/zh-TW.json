@@ -1,0 +1,7 @@
+{
+  "name": "Moonshot AI / Kimi",
+  "description": "國際版 Kimi API 平台的可用餘額。",
+  "permissions": "請使用國際版 Kimi API 平台核發的專用伺服器 API 金鑰。此金鑰也可用於推論。",
+  "available_balance": "可用餘額",
+  "apiKey": "API 金鑰"
+}

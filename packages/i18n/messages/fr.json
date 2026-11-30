@@ -238,6 +238,7 @@
   "metric.requests": "Requêtes",
   "metric.resetAt": "Date de réinitialisation",
   "metric.resource": "Ressource",
+  "metric.rows": "Lignes",
   "metric.source": "Source",
   "metric.tokens": "Jetons",
   "metric.unavailable": "Indisponible",

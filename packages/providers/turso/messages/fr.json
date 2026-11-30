@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "Lignes lues et écrites et octets synchronisés pour une base Turso au cours du dernier jour UTC complet.",
+  "permissions": "Utilisez un jeton de l’API de plateforme Turso limité à un groupe et doté du périmètre read.",
+  "daily_rows_read": "Lignes lues par jour",
+  "daily_rows_written": "Lignes écrites par jour",
+  "daily_bytes_synced": "Octets synchronisés par jour",
+  "organization": "Identifiant de l’organisation",
+  "databaseId": "Nom de la base de données",
+  "apiKey": "Jeton d’API de plateforme"
+}

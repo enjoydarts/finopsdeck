@@ -1,0 +1,12 @@
+{
+  "name": "Cloudinary",
+  "description": "Utilisation du stockage et de la bande passante de diffusion d’un environnement produit Cloudinary sur le point de terminaison API par défaut.",
+  "permissions": "Utilisez la clé et le secret d’API de l’environnement produit. Ces identifiants autorisent aussi d’autres opérations de l’API d’administration.",
+  "storage_bytes": "Stockage utilisé",
+  "storage_limit_bytes": "Limite de stockage",
+  "bandwidth_bytes": "Bande passante de diffusion utilisée",
+  "bandwidth_limit_bytes": "Limite de bande passante de diffusion",
+  "cloudName": "Nom du cloud",
+  "keyId": "Clé d’API",
+  "apiKey": "Secret d’API"
+}

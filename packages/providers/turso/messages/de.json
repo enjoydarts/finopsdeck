@@ -1,0 +1,11 @@
+{
+  "name": "Turso",
+  "description": "Gelesene und geschriebene Zeilen sowie synchronisierte Bytes einer Turso-Datenbank am letzten vollständigen UTC-Tag.",
+  "permissions": "Verwende ein auf eine Gruppe beschränktes Turso-Plattform-API-Token mit dem Geltungsbereich read.",
+  "daily_rows_read": "Pro Tag gelesene Zeilen",
+  "daily_rows_written": "Pro Tag geschriebene Zeilen",
+  "daily_bytes_synced": "Pro Tag synchronisierte Bytes",
+  "organization": "Organisationskennung",
+  "databaseId": "Datenbankname",
+  "apiKey": "Plattform-API-Token"
+}

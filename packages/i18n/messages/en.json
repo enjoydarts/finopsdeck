@@ -238,6 +238,7 @@
   "metric.requests": "Requests",
   "metric.resetAt": "Resets at",
   "metric.resource": "Resource",
+  "metric.rows": "Rows",
   "metric.source": "Source",
   "metric.tokens": "Tokens",
   "metric.unavailable": "Unavailable",
