@@ -12,7 +12,7 @@ A self-hosted FinOpsDeck instance can issue OAuth credentials for its own `/mcp`
    ]
    ```
 
-2. Choose a client that supports a pre-registered OAuth client ID, PKCE S256, and Streamable HTTP. Copy the client's exact HTTPS callback URI, or its loopback callback for a local application. Sign in to FinOpsDeck and open **Settings → MCP OAuth clients**. Enter a recognizable client name and that URI. Register it and copy the displayed client ID.
+2. Choose a client that supports a pre-registered OAuth client ID, PKCE S256, and Streamable HTTP. Copy the client's exact HTTPS callback URI, or its loopback callback for a local application. Sign in to FinOpsDeck and open **Settings → MCP OAuth clients**. Enter a recognizable client name and that URI. Register it and copy the ID shown in the confirmation. The client list can take longer to reflect the new registration.
 3. Configure the client with `https://<your-instance>/mcp`, the displayed client ID, token endpoint authentication method `none`, and the scope `mcp:read`. The client leaves its secret empty. Its authorization-code and refresh requests must include the exact MCP URL as `resource`.
 4. Start the connection in the client. Sign in to FinOpsDeck, check the client name, callback host and data types on the consent page, then approve. The client can now list and call the read-only tools. To remove an integration, revoke the client in the same settings screen. A client can also revoke its grant at the discovered revocation endpoint.
 

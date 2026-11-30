@@ -68,7 +68,7 @@ test('local Worker OAuth discovery, explicit consent, PKCE, audience, refresh an
     assert.equal((await fetchPath('/settings/mcp')).headers.get('location'), '/login');
     const registered = await browser('/settings/mcp?/register', { name: 'Desktop calendar', redirectUri: callback });
     assert.equal(registered.status, 200);
-    const client = (await registered.text()).match(/<code>([A-Za-z0-9_-]{16})<\/code>/)?.[1];
+    const client = (await registered.text()).match(/<code data-created-client(?:="")?>([A-Za-z0-9_-]{16})<\/code>/)?.[1];
     assert.ok(client, 'the registration shows the public client ID');
 
     const verifier = random();

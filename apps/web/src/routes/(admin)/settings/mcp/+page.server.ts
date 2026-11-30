@@ -34,8 +34,8 @@ export const actions: Actions = {
     }
     const oauth = await helpers(locals.env, url);
     if ((await oauth.listClients({ limit: 25 })).items.length >= 25) return fail(429, { error: 'error.rateLimited' as const });
-    await oauth.createClient({ clientName: clientName.trim(), redirectUris: [redirectUri], tokenEndpointAuthMethod: 'none' });
-    return { success: 'settings.saved' as const };
+    const client = await oauth.createClient({ clientName: clientName.trim(), redirectUris: [redirectUri], tokenEndpointAuthMethod: 'none' });
+    return { success: 'settings.saved' as const, clientId: client.clientId };
   },
   revoke: async ({ locals, request, url }) => {
     const clientId = (await readForm(request, locals.locale)).get('clientId');

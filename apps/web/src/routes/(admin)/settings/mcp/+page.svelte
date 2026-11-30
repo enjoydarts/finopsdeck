@@ -14,6 +14,9 @@
 </header>
 <FormFeedback {locale} feedback={form} />
 {#if data.enabled}
+  {#if form?.clientId}
+    <p class="panel-note">{t(locale, 'mcpOAuth.clientId')} <code data-created-client>{form.clientId}</code></p>
+  {/if}
   <form class="panel form-panel stack-form" method="POST" action="?/register">
     <label class="field"><span>{t(locale, 'mcpOAuth.name')}</span><input name="name" maxlength="80" required /></label>
     <label class="field"><span>{t(locale, 'mcpOAuth.redirect')}</span><input type="url" name="redirectUri" maxlength="1024" required /></label>

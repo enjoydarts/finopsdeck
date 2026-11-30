@@ -245,3 +245,107 @@ test('custom quota settings, alert history and manual resolution share the outbo
     assert.deepEqual(all('SELECT alert_id, threshold_alert_id FROM notification_outbox'), [{ alert_id: null, threshold_alert_id: null }]);
   } finally { sqlite.close(); }
 });
+
+test('stable balances are stored once per UTC day while current freshness and counters advance', async () => {
+  const { sqlite, collect, all } = await fixture('openrouter');
+  const total = { data: { total_credits: '100', total_usage: '25' } };
+  try {
+    await collect('2026-11-29T10:00:00.000Z', total);
+    await collect('2026-11-29T11:00:00.000Z', total);
+    assert.deepEqual(all(`
+      SELECT kind, COUNT(*) AS samples FROM observations GROUP BY kind ORDER BY kind
+    `), [{ kind: 'balance', samples: 1 }, { kind: 'counter', samples: 4 }]);
+    assert.deepEqual(all("SELECT observed_at FROM metric_current WHERE kind = 'balance'"),
+      [{ observed_at: '2026-11-29T11:00:00.000Z' }]);
+
+    await collect('2026-11-30T00:00:00.000Z', total);
+    assert.deepEqual(all("SELECT observed_at FROM observations WHERE kind = 'balance' ORDER BY observed_at"), [
+      { observed_at: '2026-11-29T10:00:00.000Z' }, { observed_at: '2026-11-30T00:00:00.000Z' }
+    ]);
+  } finally { sqlite.close(); }
+});
+
+test('late snapshots remain in history and restore the latest compacted reading when needed', async () => {
+  const { sqlite, collect, all } = await fixture('openrouter');
+  const total = (value: string) => ({ data: { total_credits: '100', total_usage: value } });
+  try {
+    await collect('2026-11-29T10:00:00.000Z', total('25'));
+    await collect('2026-11-29T12:00:00.000Z', total('25'));
+    assert.deepEqual(all("SELECT value FROM observations WHERE kind = 'balance'"), [{ value: '75' }]);
+    await collect('2026-11-29T11:00:00.000Z', total('50'));
+
+    assert.deepEqual(all("SELECT observed_at, value FROM observations WHERE kind = 'balance' ORDER BY observed_at"), [
+      { observed_at: '2026-11-29T10:00:00.000Z', value: '75' },
+      { observed_at: '2026-11-29T11:00:00.000Z', value: '50' },
+      { observed_at: '2026-11-29T12:00:00.000Z', value: '75' }
+    ]);
+    assert.deepEqual(all("SELECT observed_at, value FROM metric_current WHERE kind = 'balance'"),
+      [{ observed_at: '2026-11-29T12:00:00.000Z', value: '75' }]);
+    assert.deepEqual(all('SELECT last_collected_at FROM connections'),
+      [{ last_collected_at: '2026-11-29T12:00:00.000Z' }]);
+    await collect('2026-11-29T10:30:00.000Z', total('25'));
+    assert.deepEqual(all("SELECT value FROM observations WHERE kind = 'balance' AND observed_at = '2026-11-29T10:30:00.000Z'"),
+      [{ value: '75' }]);
+  } finally { sqlite.close(); }
+});
+
+test('exact closed-period reports compact until the provider watermark or reporting window changes', async () => {
+  const { sqlite, db, collect, all } = await fixture('anthropic');
+  const report = (day: string, updatedAt: string) => {
+    const starting_at = day + 'T00:00:00.000Z';
+    const ending_at = new Date(Date.parse(starting_at) + 86_400_000).toISOString();
+    return {
+      has_more: false, next_page: null, data_refreshed_at: updatedAt,
+      data: [{ starting_at, ending_at, cost: { currency: 'USD', amount: '100', requests: '7' } }]
+    };
+  };
+  try {
+    await collect('2026-11-02T10:00:00.000Z', report('2026-11-01', '2026-11-02T08:00:00.000Z'));
+    await collect('2026-11-02T11:00:00.000Z', report('2026-11-01', '2026-11-02T08:00:00.000Z'));
+    const samples = () => all('SELECT kind, COUNT(*) AS samples FROM observations GROUP BY kind ORDER BY kind');
+    assert.deepEqual(samples(), [{ kind: 'cost', samples: 1 }, { kind: 'period_total', samples: 1 }]);
+
+    await collect('2026-11-02T12:00:00.000Z', report('2026-11-01', '2026-11-02T09:00:00.000Z'));
+    await collect('2026-11-03T10:00:00.000Z', report('2026-11-02', '2026-11-03T08:00:00.000Z'));
+    await collect('2026-11-04T10:00:00.000Z', report('2026-11-03', '2026-11-04T08:00:00.000Z'));
+    await collect('2026-11-04T11:00:00.000Z', report('2026-11-03', '2026-11-04T08:00:00.000Z'));
+    assert.deepEqual(samples(), [{ kind: 'cost', samples: 4 }, { kind: 'period_total', samples: 4 }]);
+    const { loadCurrentForecasts } = await import('../src/lib/server/forecasts.ts');
+    const forecasts = await loadCurrentForecasts(db, { now: new Date('2026-11-04T12:00:00.000Z') });
+    assert.deepEqual(forecasts.rows[0]?.forecast, { amount: '30', currency: 'USD' });
+  } finally { sqlite.close(); }
+});
+
+test('active cost readings retain distinct observation timestamps for project attribution', async () => {
+  const { sqlite, collect, all } = await fixture('digitalocean');
+  const payload = { account_balance: '50', month_to_date_usage: '8', generated_at: '2026-11-29T09:00:00.000Z' };
+  try {
+    await collect('2026-11-29T10:00:00.000Z', payload);
+    await collect('2026-11-29T11:00:00.000Z', payload);
+    assert.deepEqual(all('SELECT kind, COUNT(*) AS samples FROM observations GROUP BY kind ORDER BY kind'),
+      [{ kind: 'balance', samples: 1 }, { kind: 'cost', samples: 2 }]);
+  } finally { sqlite.close(); }
+});
+
+test('compacted quota readings still evaluate thresholds and retain reported reset boundaries', async () => {
+  const { sqlite, db, collect, all } = await fixture('resend');
+  const reset = '2026-11-29T12:00:00.000Z';
+  try {
+    await collect('2026-11-29T10:00:00.000Z', resend(25, reset));
+    assert.equal(await saveQuotaAlertSettings(db, 'initial', '20', false), 'saved');
+    await collect('2026-11-29T11:00:00.000Z', resend(25, reset));
+    assert.deepEqual(all('SELECT threshold, created_at AS createdAt FROM threshold_alerts'),
+      [{ threshold: '20', createdAt: '2026-11-29T11:00:00.000Z' }]);
+    await collect('2026-11-29T12:00:00.000Z', resend(25, reset));
+    await collect('2026-11-29T13:00:00.000Z', resend(25, '2026-11-30T12:00:00.000Z'));
+    assert.deepEqual(all(`
+      SELECT observed_at AS observedAt, COUNT(*) AS samples
+      FROM observations WHERE metric_id IN ('resend.daily_emails', 'resend.daily_limit')
+      GROUP BY observed_at ORDER BY observed_at
+    `), [
+      { observedAt: '2026-11-29T10:00:00.000Z', samples: 2 },
+      { observedAt: '2026-11-29T12:00:00.000Z', samples: 2 },
+      { observedAt: '2026-11-29T13:00:00.000Z', samples: 2 }
+    ]);
+  } finally { sqlite.close(); }
+});

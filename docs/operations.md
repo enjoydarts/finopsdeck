@@ -33,6 +33,10 @@ A local Wrangler Worker served 50 synthetic connections and 100 distinct metric 
 
 Cloudflare currently limits each Free D1 database to 500 MB. The measured data set leaves limited space for additional metrics or longer history. With the initial reservation limit, the scheduler can reserve 500 collections per UTC day. Fifty hourly connections would request 1,200 collections per day, so the queue budget would defer some rounds. Hosted Worker CPU time, D1 database size and row counts, and account-level Queue operations still need separate measurement on the Free plan. [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) · [Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
 
+New collections retain the first snapshot of each UTC day and later changes in value or metadata. Exact repeats of gauges, balances, limits, explicitly windowed totals, and closed costs update current freshness without adding a history row. Counters, late samples, and active or unwindowed costs retain their observation timestamps.
+
+In a separate matched SQLite test with 876,000 hourly attempts for 100 stable closed-cost series, this reduced history from 876,000 rows to 36,500. Allocated database pages fell from 738.5 MB to 30.9 MB. Savings depend on how often the provider changes a value, report, or source timestamp.
+
 ## Project cost history
 
 In **Projects**, choose an inclusive UTC date range of up to 366 days. An ended billing period uses its last included instant for attribution, even when a provider reports it later. A period still in progress uses the observation instant. The report picks the latest available revision for a source and billing period and calculates shares in the original currency. Rules begin recording when the history migration is applied. Observations before a rule starts are unassigned.

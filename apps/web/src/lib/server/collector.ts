@@ -75,26 +75,66 @@ export async function runScheduler(env: Env): Promise<void> {
   await drainNotificationOutbox(env, results.length >= 9 ? 1 : 3);
 }
 
+const metricColumns = [
+  'connection_id', 'resource_id', 'metric_id', 'kind', 'value', 'unit', 'currency', 'source', 'quality', 'coverage',
+  'completeness', 'observed_at', 'period_start', 'period_end', 'provider_updated_at', 'reset_at'
+];
+const metricKey = ['connection_id', 'resource_id', 'metric_id', 'currency'];
+const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
+  .map((column) => `p.${column} IS s.${column}`).join(' AND ');
+const inputMetric = `
+  SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM connections
+  WHERE id = ? AND generation = ? AND lease_token = ? AND status <> 'paused'
+`;
+
+// The write to history runs before the current row is replaced. Active costs keep
+// their observation timestamps because project allocation rules can change during a billing period.
+const compactableSnapshot = `(
+  p.kind IN ('gauge', 'balance', 'limit')
+  OR (p.kind = 'period_total' AND (p.period_start < p.period_end OR p.reset_at > p.observed_at))
+  OR (p.kind = 'cost' AND p.period_start < p.period_end AND p.period_end <= p.observed_at)
+)`;
+
+const insertObservation = `
+  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric}), latest AS (
+    SELECT ${metricColumns.map((column) => 'm.' + column).join(', ')}
+    FROM incoming JOIN metric_current m USING (${metricKey.join(', ')})
+  )
+  INSERT INTO observations (${metricColumns.join(', ')})
+  SELECT s.* FROM incoming s
+  WHERE NOT EXISTS (
+    SELECT 1 FROM latest p
+    WHERE p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
+      AND ${compactableSnapshot} AND ${metricPayloadMatch}
+      AND (p.period_end IS NULL OR p.period_end <= p.observed_at OR s.observed_at < p.period_end)
+      AND (p.reset_at IS NULL OR p.reset_at <= p.observed_at OR s.observed_at < p.reset_at)
+  )
+  -- A late change can make a previously skipped current sample relevant to history.
+  UNION ALL
+  SELECT p.* FROM latest p CROSS JOIN incoming s
+  WHERE p.observed_at > s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
+    AND ${compactableSnapshot} AND NOT (${metricPayloadMatch})
+  ON CONFLICT (${metricKey.join(', ')}, observed_at) DO NOTHING
+`;
+
+const upsertMetric = `
+  INSERT INTO metric_current (${metricColumns.join(', ')}) ${inputMetric}
+  ON CONFLICT (${metricKey.join(', ')}) DO UPDATE SET
+    kind = excluded.kind, value = excluded.value, unit = excluded.unit,
+    observed_at = excluded.observed_at, quality = excluded.quality,
+    coverage = excluded.coverage, completeness = excluded.completeness, source = excluded.source,
+    period_start = excluded.period_start, period_end = excluded.period_end,
+    provider_updated_at = excluded.provider_updated_at, reset_at = excluded.reset_at
+  WHERE excluded.observed_at >= metric_current.observed_at
+`;
+
 function persistMetric(
   db: D1Database, job: CollectionJob, point: ProviderObservation, table: 'observations' | 'metric_current'
 ): D1PreparedStatement {
-  const conflict = table === 'observations'
-    ? 'ON CONFLICT (connection_id, resource_id, metric_id, currency, observed_at) DO NOTHING'
-    : `ON CONFLICT (connection_id, resource_id, metric_id, currency) DO UPDATE SET
-         value = excluded.value, observed_at = excluded.observed_at, quality = excluded.quality,
-         coverage = excluded.coverage, completeness = excluded.completeness, source = excluded.source,
-         period_start = excluded.period_start, period_end = excluded.period_end,
-         provider_updated_at = excluded.provider_updated_at, reset_at = excluded.reset_at
-       WHERE excluded.observed_at >= metric_current.observed_at`;
-  return db.prepare(`
-    INSERT INTO ${table} (connection_id, resource_id, metric_id, kind, value, unit, currency, source, quality, coverage,
-      completeness, observed_at, period_start, period_end, provider_updated_at, reset_at)
-    SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM connections
-    WHERE id = ? AND generation = ? AND lease_token = ? AND status <> 'paused'
-    ${conflict}
-  `).bind(point.resourceId, point.metricId, point.kind, point.value, point.unit, point.currency ?? '',
-    point.source, point.quality, point.coverage, point.completeness, point.observedAt, point.periodStart ?? null,
-    point.periodEnd ?? null, point.providerUpdatedAt ?? null, point.resetAt ?? null, job.connectionId, job.generation, job.leaseToken);
+  return db.prepare(table === 'observations' ? insertObservation : upsertMetric)
+    .bind(point.resourceId, point.metricId, point.kind, point.value, point.unit, point.currency ?? '',
+      point.source, point.quality, point.coverage, point.completeness, point.observedAt, point.periodStart ?? null,
+      point.periodEnd ?? null, point.providerUpdatedAt ?? null, point.resetAt ?? null, job.connectionId, job.generation, job.leaseToken);
 }
 
 function isJob(value: unknown): value is CollectionJob {
@@ -171,7 +211,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.observedAt, job.connectionId, job.connectionId, job.generation, job.leaseToken),
     DB.prepare(`
-      UPDATE connections SET status = 'connected', last_collected_at = ?, last_error = NULL, due_at = ?,
+      UPDATE connections SET status = 'connected', last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
+        last_error = NULL, due_at = ?,
         lease_token = NULL, lease_until = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
     `).bind(job.observedAt, Date.now() + seconds * 1000, job.connectionId, job.generation, job.leaseToken)
