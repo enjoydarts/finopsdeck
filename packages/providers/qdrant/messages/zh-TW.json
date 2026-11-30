@@ -1,0 +1,10 @@
+{
+  "name": "Qdrant Cloud",
+  "description": "一個 Qdrant Cloud 叢集的最新實測磁碟和記憶體用量。",
+  "permissions": "請使用具備 read:clusters 權限的 Cloud Management Key，並輸入帳戶與叢集 UUID。",
+  "accountUuid": "帳戶 UUID",
+  "clusterId": "叢集 UUID",
+  "apiKey": "Cloud Management Key",
+  "cluster_disk_bytes": "叢集磁碟用量",
+  "cluster_ram_bytes": "叢集記憶體用量"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Qdrant Cloud",
+  "description": "Dernière mesure de l’utilisation du disque et de la RAM d’un cluster Qdrant Cloud.",
+  "permissions": "Utilisez une Cloud Management Key dotée de read:clusters et saisissez les UUID du compte et du cluster.",
+  "accountUuid": "UUID du compte",
+  "clusterId": "UUID du cluster",
+  "apiKey": "Clé de gestion Cloud",
+  "cluster_disk_bytes": "Utilisation du disque du cluster",
+  "cluster_ram_bytes": "Utilisation de la RAM du cluster"
+}

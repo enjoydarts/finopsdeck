@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "직전 보고일에 조직 전체에서 수집한 확정 로그 용량입니다.",
+  "permissions": "Better Stack 글로벌 API 토큰을 사용하세요. 조직 내 모든 팀을 관리할 수 있는 토큰입니다.",
+  "apiKey": "글로벌 API 토큰",
+  "previous_day_log_bytes": "직전 날짜의 로그 수집량"
+}

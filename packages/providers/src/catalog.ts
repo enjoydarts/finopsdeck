@@ -216,6 +216,24 @@ export const providerCatalog: readonly Manifest[] = [
     origin:'https://grafana.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['org-billing-info:read'],
     fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
     metrics:[['previous_month_logs_charge','money','cost'], ['previous_month_metrics_charge','money','cost']]
+  }),
+  manifest({
+    id:'betterstack', name:'Better Stack', category:'developer_tools',
+    docsUrl:'https://betterstack.com/docs/uptime/api/usage/per-product/',
+    origin:'https://betterstack.com', capabilities:['usage'], auth:'api_token', risk:'broad',
+    metrics:[['previous_day_log_bytes','bytes','period_total']]
+  }),
+  manifest({
+    id:'mistral', name:'Mistral AI', category:'ai', docsUrl:'https://docs.mistral.ai/admin/admin-api/usage-metrics',
+    origin:'https://api.mistral.ai', capabilities:['cost','quota'], auth:'api_key', risk:'broad',
+    metrics:[['current_spend_against_limit','money','cost'], ['monthly_spend_limit','money','limit']]
+  }),
+  manifest({
+    id:'qdrant', name:'Qdrant Cloud', category:'database', docsUrl:'https://qdrant.tech/documentation/cloud-automation/cloud-api/',
+    origin:'https://api.cloud.qdrant.io', capabilities:['usage'], auth:'api_key', risk:'read_only', scopes:['read:clusters'],
+    fields:[{id:'accountUuid',kind:'text',labelKey:'accountUuid',required:true},
+      {id:'clusterId',kind:'text',labelKey:'clusterId',required:true}, apiKey],
+    metrics:[['cluster_disk_bytes','bytes','gauge'], ['cluster_ram_bytes','bytes','gauge']]
   })
 ]
 validateManifests(providerCatalog)

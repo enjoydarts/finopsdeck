@@ -1,0 +1,15 @@
+{
+  "limits": {
+    "completion": {
+      "monthly_limit_reached": false,
+      "no_monthly_limit": false,
+      "total_usage": 12.34567890123456789,
+      "usage": 10,
+      "usage_limit": 250,
+      "vibe_usage": 2.34567890123456789
+    },
+    "currency": "EUR",
+    "last_payment_failure": false,
+    "last_payment_failure_protection": true
+  }
+}

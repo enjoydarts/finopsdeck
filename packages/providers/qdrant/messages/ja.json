@@ -1,0 +1,10 @@
+{
+  "name": "Qdrant Cloud",
+  "description": "1 つの Qdrant Cloud クラスターで直近に計測されたディスクと RAM の使用量です。",
+  "permissions": "read:clusters を持つ Cloud Management Key を使用し、アカウントとクラスターの UUID を入力します。",
+  "accountUuid": "アカウント UUID",
+  "clusterId": "クラスター UUID",
+  "apiKey": "Cloud Management Key",
+  "cluster_disk_bytes": "クラスターディスク使用量",
+  "cluster_ram_bytes": "クラスター RAM 使用量"
+}

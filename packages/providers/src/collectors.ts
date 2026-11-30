@@ -5,6 +5,7 @@ import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
 import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
 import { billingUsageAdapters } from './billing-usage-adapters.ts'
+import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 type Details = Pick<ProviderObservation,'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'resetAt'>
@@ -101,6 +102,7 @@ export const adapters = new Map<string,Adapter>([
   ...usageExpansionAdapters,
   ...cloudCdnAdapters,
   ...billingUsageAdapters,
+  ...organizationUsageAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],

@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "Spesa attuale di API e Vibe conteggiata ai fini del limite mensile dell’organizzazione.",
+  "permissions": "Usa una chiave dedicata della Admin API di Mistral. L’API in anteprima richiede un account Enterprise abilitato e la chiave consente di gestire le risorse dell’organizzazione.",
+  "apiKey": "Chiave Admin API",
+  "current_spend_against_limit": "Spesa corrente conteggiata nel limite",
+  "monthly_spend_limit": "Limite di spesa mensile"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Qdrant Cloud",
+  "description": "一个 Qdrant Cloud 集群的最新实测磁盘和内存用量。",
+  "permissions": "请使用具备 read:clusters 权限的 Cloud Management Key，并输入账户和集群 UUID。",
+  "accountUuid": "账户 UUID",
+  "clusterId": "集群 UUID",
+  "apiKey": "Cloud Management Key",
+  "cluster_disk_bytes": "集群磁盘用量",
+  "cluster_ram_bytes": "集群内存用量"
+}

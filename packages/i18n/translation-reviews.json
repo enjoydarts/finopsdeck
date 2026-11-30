@@ -460,5 +460,47 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/betterstack": {
+    "revision": "5be171a7025ec431f2121a4a47bc9fb4098c9f6082d0da3fa2f3b48b41a96125",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mistral": {
+    "revision": "56bf210cd8a4d9697a703bc0f88efb6f52392f0b83b4e3f4e14ad6b5a0e0a282",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/qdrant": {
+    "revision": "cbd5c5e48254f5c14b65bb74eba495c03dd7f04432607ef02405f52ff58211a3",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

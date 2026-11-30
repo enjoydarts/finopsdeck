@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "計入組織每月上限的目前 API 和 Vibe 支出。",
+  "permissions": "請使用專用 Mistral 管理 API 金鑰。預覽版管理 API 需要已啟用該功能的 Enterprise 帳戶，金鑰可管理組織資源。",
+  "apiKey": "管理 API 金鑰",
+  "current_spend_against_limit": "計入上限的目前支出",
+  "monthly_spend_limit": "每月支出上限"
+}

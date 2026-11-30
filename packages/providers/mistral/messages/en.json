@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "Current API and Vibe spending against the organization’s monthly cap.",
+  "permissions": "Use a dedicated Mistral Admin API key. The preview Admin API requires an enabled Enterprise account, and the key can manage organization resources.",
+  "apiKey": "Admin API key",
+  "current_spend_against_limit": "Current spend against limit",
+  "monthly_spend_limit": "Monthly spending limit"
+}

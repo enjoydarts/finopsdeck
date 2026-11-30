@@ -1,0 +1,10 @@
+{
+  "name": "Qdrant Cloud",
+  "description": "Qdrant Cloud 클러스터 하나에서 가장 최근에 측정한 디스크 및 RAM 사용량입니다.",
+  "permissions": "read:clusters 권한이 있는 Cloud Management Key를 사용하고 계정 및 클러스터 UUID를 입력하세요.",
+  "accountUuid": "계정 UUID",
+  "clusterId": "클러스터 UUID",
+  "apiKey": "Cloud Management Key",
+  "cluster_disk_bytes": "클러스터 디스크 사용량",
+  "cluster_ram_bytes": "클러스터 RAM 사용량"
+}

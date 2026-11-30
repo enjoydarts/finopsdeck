@@ -31,6 +31,9 @@ import railway from '../railway/messages/index.ts'
 import algolia from '../algolia/messages/index.ts'
 import mailjet from '../mailjet/messages/index.ts'
 import grafana from '../grafana/messages/index.ts'
+import betterstack from '../betterstack/messages/index.ts'
+import mistral from '../mistral/messages/index.ts'
+import qdrant from '../qdrant/messages/index.ts'
 export { providerCatalog, findProvider } from './catalog.ts'
 export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
 
@@ -40,7 +43,7 @@ const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   aws, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
   mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway,
-  railway, algolia, mailjet, grafana
+  railway, algolia, mailjet, grafana, betterstack, mistral, qdrant
 }))
 
 function localKey(id: string, key: string) {

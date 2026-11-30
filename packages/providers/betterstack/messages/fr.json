@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "Volume finalisé des journaux ingérés dans l’ensemble de l’organisation pour la date de rapport précédente.",
+  "permissions": "Utilisez un jeton API global Better Stack. Il donne accès à la gestion de toutes les équipes de l’organisation.",
+  "apiKey": "Jeton API global",
+  "previous_day_log_bytes": "Ingestion de journaux du jour précédent"
+}

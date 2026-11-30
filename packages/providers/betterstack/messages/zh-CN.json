@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "整个组织上一报告日的已确定日志摄入量。",
+  "permissions": "请使用 Better Stack 全局 API 令牌。该令牌可管理组织内的所有团队。",
+  "apiKey": "全局 API 令牌",
+  "previous_day_log_bytes": "上一日的日志摄入量"
+}

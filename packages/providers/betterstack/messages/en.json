@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "Finalized log ingestion volume across the organization for the previous reporting date.",
+  "permissions": "Use a Better Stack global API token. It grants management access across your organization’s teams.",
+  "apiKey": "Global API token",
+  "previous_day_log_bytes": "Previous-day log ingestion"
+}

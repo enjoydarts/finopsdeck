@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "Aktuelle API- und Vibe-Ausgaben, die auf das Monatslimit der Organisation angerechnet werden.",
+  "permissions": "Verwenden Sie einen dedizierten Admin-API-Schlüssel von Mistral. Die Vorschau-API erfordert ein freigeschaltetes Enterprise-Konto und der Schlüssel erlaubt die Verwaltung von Organisationsressourcen.",
+  "apiKey": "Admin-API-Schlüssel",
+  "current_spend_against_limit": "Aktuell auf das Limit angerechnete Ausgaben",
+  "monthly_spend_limit": "Monatliches Ausgabenlimit"
+}

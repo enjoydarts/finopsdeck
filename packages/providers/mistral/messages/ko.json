@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "조직의 월간 한도에 반영되는 현재 API 및 Vibe 지출입니다.",
+  "permissions": "전용 Mistral 관리 API 키를 사용하세요. 미리 보기 관리 API는 활성화된 Enterprise 계정이 필요하며 이 키로 조직 리소스를 관리할 수 있습니다.",
+  "apiKey": "관리 API 키",
+  "current_spend_against_limit": "한도에 반영되는 현재 지출",
+  "monthly_spend_limit": "월간 지출 한도"
+}

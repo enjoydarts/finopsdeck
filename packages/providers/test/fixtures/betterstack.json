@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "product": "logs",
+    "dimension": "volume",
+    "unit": "bytes",
+    "resolution": "day",
+    "from": "2026-11-29",
+    "to": "2026-11-29"
+  },
+  "data": [
+    {
+      "id": "142",
+      "type": "usage_logs_volume_item",
+      "attributes": {
+        "values": [{"date": "2026-11-29", "value": 9007199254740993, "finalized": true}]
+      }
+    },
+    {
+      "id": "167",
+      "type": "usage_logs_volume_item",
+      "attributes": {
+        "values": [{"date": "2026-11-29", "value": 2, "finalized": true}]
+      }
+    }
+  ]
+}

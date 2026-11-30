@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "組織の月次上限に対して計上された API と Vibe の現在の利用額です。",
+  "permissions": "Mistral 専用の管理 API キーを使用します。プレビューの管理 API は有効化済みの Enterprise アカウントが必要で、キーには組織リソースの管理権限があります。",
+  "apiKey": "管理 API キー",
+  "current_spend_against_limit": "上限に対する現在の利用額",
+  "monthly_spend_limit": "月次利用額上限"
+}

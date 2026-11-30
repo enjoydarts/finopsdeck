@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "Volumen definitivo de incorporación de logs de toda la organización en la fecha anterior del informe.",
+  "permissions": "Usa un token de API global de Better Stack. Permite gestionar todos los equipos de la organización.",
+  "apiKey": "Token de API global",
+  "previous_day_log_bytes": "Incorporación de logs del día anterior"
+}

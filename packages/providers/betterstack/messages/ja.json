@@ -1,0 +1,7 @@
+{
+  "name": "Better Stack",
+  "description": "前のレポート日の組織全体の確定済みログ取り込み量です。",
+  "permissions": "Better Stack のグローバル API トークンを使用します。組織内の全チームを管理できるトークンです。",
+  "apiKey": "グローバル API トークン",
+  "previous_day_log_bytes": "前日のログ取り込み量"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Mistral AI",
+  "description": "Dépenses actuelles pour l’API et Vibe comptabilisées dans le plafond mensuel de l’organisation.",
+  "permissions": "Utilisez une clé Admin API dédiée de Mistral. L’API en préversion nécessite un compte Enterprise activé et la clé permet de gérer les ressources de l’organisation.",
+  "apiKey": "Clé Admin API",
+  "current_spend_against_limit": "Dépenses actuelles comptabilisées dans le plafond",
+  "monthly_spend_limit": "Plafond mensuel de dépenses"
+}

@@ -6,8 +6,8 @@ import { object, parseLosslessJson } from './validation.ts'
 export interface Endpoint {
   readonly path: string
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts'
+  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -38,6 +38,9 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.serverId && !/^[1-9]\d{0,18}$/.test(credentials.serverId)) throw new ProviderError('invalid_credentials')
   if (credentials.organizationUuid && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
   if (credentials.workspaceId && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
+  for (const id of [credentials.accountUuid, credentials.clusterId]) {
+    if (id !== undefined && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)) throw new ProviderError('invalid_credentials')
+  }
   if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
 }
 
@@ -101,6 +104,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     .replace('{cloudName}', credentials.cloudName ?? '')
     .replace('{databaseId}', credentials.databaseId ?? '')
     .replace('{accountId}', credentials.accountId ?? '')
+    .replace('{accountUuid}', credentials.accountUuid ?? '')
+    .replace('{clusterId}', credentials.clusterId ?? '')
     .replace('{accountSid}', credentials.accountSid ?? '')
   const url = new URL(path, origin)
   if (endpoint.window) {
@@ -120,6 +125,13 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_from_to') {
       url.searchParams.set('from',periodStart)
       url.searchParams.set('to',periodEnd)
+    } else if (endpoint.window === 'previous_utc_day_dates_from_to') {
+      const date = periodStart.slice(0,10)
+      url.searchParams.set('from',date)
+      url.searchParams.set('to',date)
+    } else if (endpoint.window === 'recent_utc_hour_since_until') {
+      url.searchParams.set('since',new Date(Date.parse(asOf) - 3_600_000).toISOString())
+      url.searchParams.set('until',asOf)
     } else if (endpoint.window === 'previous_utc_day_inclusive') {
       url.searchParams.set('dateFrom',periodStart)
       url.searchParams.set('dateTo',new Date(Date.parse(periodEnd) - 1).toISOString())
@@ -161,6 +173,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'key') headers.authorization = 'Key ' + credentials.apiKey
       else if (endpoint.auth === 'accesskey' || endpoint.auth === 'x-auth-token') headers[endpoint.auth] = credentials.apiKey!
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
+      else if (endpoint.auth === 'x-api-key') headers['x-api-key'] = credentials.apiKey!
+      else if (endpoint.auth === 'qdrant') headers.authorization = 'apikey ' + credentials.apiKey
       else if (endpoint.auth === 'algolia') {
         headers['x-algolia-api-key'] = credentials.apiKey!
         headers['x-algolia-application-id'] = credentials.applicationId!
