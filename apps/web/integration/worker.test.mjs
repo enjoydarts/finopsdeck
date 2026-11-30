@@ -117,7 +117,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const theme = await request('/theme', { data: { theme: 'dark', returnTo: '/setup' } });
     assert.equal(theme.status, 303);
     assert.equal(theme.headers.get('location'), '/setup');
-    const setupPage = await (await request('/setup')).text();
+    const setupResponse = await request('/setup');
+    assert.equal(setupResponse.headers.get('referrer-policy'), 'same-origin');
+    const setupPage = await setupResponse.text();
     assert.match(setupPage, /data-theme="dark"/);
     assert.match(setupPage, /href="[^"]*\/brand\/favicon\.svg\?v=3"/);
     assert.match(setupPage, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
@@ -148,10 +150,19 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     const cloudflareWizard = await request('/connections?provider=cloudflare');
     assert.equal(cloudflareWizard.status, 200);
+    assert.equal(cloudflareWizard.headers.get('referrer-policy'), 'same-origin');
     const cloudflareForm = await cloudflareWizard.text();
     assert.match(cloudflareForm, /name="accountId"/);
     assert.match(cloudflareForm, /name="apiKey"/);
     assert.doesNotMatch(cloudflareForm, /name="databaseId"/);
+    const cloudflareCredentials = { providerId: 'cloudflare', label: 'D1 form test', accountId: 'a'.repeat(32) };
+    const connectPath = '/connections?/connect&provider=cloudflare';
+    const missingToken = await request(connectPath, { data: cloudflareCredentials });
+    assert.equal(missingToken.status, 400);
+    for (const origin of ['null', 'https://example.test']) {
+      const forbidden = await request(connectPath, { data: cloudflareCredentials, headers: { origin } });
+      assert.equal(forbidden.status, 403);
+    }
     const inventory = await request('/connections/d1-fixture');
     assert.equal(inventory.status, 200);
     const inventoryMarkup = (await inventory.text()).match(/<section[^>]+id="database-inventory"[\s\S]*?<\/section>/)?.[0] ?? '';

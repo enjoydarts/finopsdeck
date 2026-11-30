@@ -84,7 +84,8 @@ export const handle: Handle = async ({ event, resolve }) => {
   headers.set('cache-control', 'private, no-store');
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', 'DENY');
-  headers.set('referrer-policy', 'no-referrer');
+  // Native form POSTs need a non-null Origin to pass the same-origin check.
+  headers.set('referrer-policy', 'same-origin');
   headers.set('x-robots-tag', 'noindex, nofollow');
   if (url.protocol === 'https:') headers.set('strict-transport-security', 'max-age=31536000');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

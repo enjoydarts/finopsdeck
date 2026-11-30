@@ -26,7 +26,6 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     const locale = locals.locale;
     const title = escape(t(locale, 'mcpOAuth.approve'));
     consent.headers.set('content-type', 'text/html; charset=utf-8');
-    consent.headers.set('referrer-policy', 'no-referrer');
     consent.headers.set('cache-control', 'no-store');
     consent.headers.set('content-security-policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     return new Response(`<!doctype html><html lang="${escape(locale)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · FinOpsDeck</title><main>
