@@ -30,5 +30,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 3 | Vercel | [Audit](vercel.md) |
 | 3 | AWS | [Audit](aws.md) |
 | 3 | Datadog | [Audit](datadog.md) |
+| 4 | Oracle Cloud Infrastructure | [Audit](oci.md) |
+| 4 | MongoDB Atlas | [Audit](mongodb-atlas.md) |
+| 4 | PostHog | [Audit](posthog.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

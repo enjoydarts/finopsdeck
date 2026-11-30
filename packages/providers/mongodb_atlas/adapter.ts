@@ -6,11 +6,15 @@ type Phase = 'pending' | 'issued'
 type Period = ReturnType<typeof utcCalendarMonth>
 const atlasId = /^[a-f0-9]{24}$/
 const issuedStates = new Set(['CLOSED','FAILED','FORGIVEN','FREE','INVOICED','PAID','PREPAID'])
+const pageSize = 20
+const maxPages = 3
 const maxDetails = 5
+const retryableErrors = new Set(['rate_limited','timeout','upstream_error'])
 const invalid = () => new ProviderError('invalid_response')
 
 interface Invoice extends Period {
   id:string
+  hasReportedEnd:boolean
   charge:bigint
   credit?:bigint
   lineItems:unknown
@@ -35,28 +39,60 @@ function decodeInvoice(row:Record<string,unknown>, org:string, phase:Phase, now:
   // Open invoices may have no closing timestamp yet. The accrued value is known through this read.
   const periodEnd = phase === 'pending' && row.endDate == null ? now : instant(row.endDate)
   if (periodStart >= periodEnd || periodStart > now || (phase === 'issued' && periodEnd > now)) throw invalid()
-  return {id:row.id,periodStart,periodEnd,charge:cents(row.amountBilledCents),
+  return {id:row.id,periodStart,periodEnd,hasReportedEnd:row.endDate != null,charge:cents(row.amountBilledCents),
     credit:row.creditsCents == null ? undefined : cents(row.creditsCents),lineItems:row.lineItems}
 }
 
-function decodeList(value:unknown,org:string,phase:Phase,now:string,window?:Period) {
+function invoicePage(value:unknown,phase:Phase) {
   const payload = object(value)
   const rows = payload.results
-  if (!Array.isArray(rows) || (payload.totalCount !== undefined && cents(payload.totalCount) !== BigInt(rows.length)) ||
-    (phase === 'issued' && (rows.length > 20 || (rows.length === 20 && payload.totalCount === undefined))) ||
-    (payload.links != null && (!Array.isArray(payload.links) || payload.links.some(link => object(link).rel === 'next')))) throw invalid()
+  if (!Array.isArray(rows) || (phase === 'issued' && rows.length > pageSize)) throw invalid()
+  const links = payload.links ?? []
+  if (!Array.isArray(links)) throw invalid()
+  const relations = links.map(link => {
+    const {rel,href} = object(link)
+    if (typeof rel !== 'string' || typeof href !== 'string' || !rel || !href) throw invalid()
+    return rel
+  })
+  const next = relations.includes('next')
+  if (next && (phase === 'pending' || !rows.length)) throw invalid()
+  const count = payload.totalCount === undefined ? undefined : cents(payload.totalCount)
+  if (count !== undefined && (count < 0n || count > 2147483647n)) throw invalid()
+  // Atlas estimates totalCount. A self link with no next relation identifies the last page.
+  if (next || relations.includes('self')) return {rows,next}
+  // The invoice schema allows links to be omitted. Confirm any nonempty issued page by reading the next page.
+  return {rows,next:phase === 'issued' && rows.length > 0}
+}
+
+function decodeInvoices(rows:unknown[],org:string,phase:Phase,now:string,window?:Period) {
   const seen = new Set<string>()
   const invoices:Invoice[] = []
   for (const raw of rows) {
     const row = object(raw)
+    if (row.orgId !== org || typeof row.id !== 'string' || !atlasId.test(row.id) || seen.has(row.id)) throw invalid()
+    seen.add(row.id)
     // The generic list includes pending invoices. The dedicated pending endpoint is authoritative.
     if (phase === 'issued' && row.statusName === 'PENDING') continue
     const invoice = decodeInvoice(row,org,phase,now)
-    if (seen.has(invoice.id) || (window && (invoice.periodStart < window.periodStart || invoice.periodEnd > window.periodEnd))) throw invalid()
-    seen.add(invoice.id)
+    if (window && (invoice.periodStart < window.periodStart || invoice.periodEnd > window.periodEnd)) throw invalid()
     invoices.push(invoice)
   }
   return invoices
+}
+
+function pendingInvoices(payload:unknown,org:string,now:string) {
+  return decodeInvoices(invoicePage(payload,'pending').rows,org,'pending',now)
+}
+
+async function issuedInvoices(http:ReturnType<typeof createMongoAtlasBillingReader>,month:Period,org:string,now:string) {
+  const rows:unknown[] = []
+  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+    const response = await http.issued(month.periodStart.slice(0,10),month.periodEnd.slice(0,10),pageNum)
+    const page = invoicePage(response,'issued')
+    rows.push(...page.rows)
+    if (!page.next) return {invoices:decodeInvoices(rows,org,'issued',now,month),pages:pageNum}
+  }
+  throw new ProviderError('response_too_large')
 }
 
 function invoicePeriod(invoices:Invoice[]):Period {
@@ -69,9 +105,9 @@ function accountMetrics(invoices:Invoice[],org:string,phase:Phase):RawMetric[] {
   const period = invoicePeriod(invoices)
   const details = {currency:'USD',...period,resourceId:'organization/'+org,coverage:'account'} as const
   const amount = dollars(invoices.reduce((sum,row) => sum + row.charge,0n))
-  const metrics:RawMetric[] = [[phase+'_charges',amount,phase === 'issued' ? {...details,costEvidence:{
-    billedCost:amount,billingAccountId:org,billingPeriodStart:period.periodStart,billingPeriodEnd:period.periodEnd
-  }} : details]]
+  const costEvidence = {billingAccountId:org,
+    ...(invoices.every(invoice=>invoice.hasReportedEnd) ? {billingPeriodEnd:period.periodEnd} : {})}
+  const metrics:RawMetric[] = [[phase+'_charges',amount,{...details,costEvidence}]]
   if (invoices.every(row => row.credit !== undefined)) {
     metrics.push([phase+'_credits',dollars(invoices.reduce((sum,row) => sum + row.credit!,0n)),details])
   }
@@ -80,23 +116,31 @@ function accountMetrics(invoices:Invoice[],org:string,phase:Phase):RawMetric[] {
 
 function resourceMetrics(invoices:Invoice[], phase:Phase):RawMetric[] {
   if (!invoices.length) return []
-  const totals = new Map<string,bigint>()
-  const add = (id:string,value:bigint) => totals.set(id,(totals.get(id) ?? 0n) + value)
+  const totals = new Map<string,Period & {charge:bigint}>()
+  function add(id:string,value:bigint,invoice:Invoice) {
+    const total = totals.get(id)
+    if (!total) {
+      totals.set(id,{charge:value,periodStart:invoice.periodStart,periodEnd:invoice.periodEnd})
+      return
+    }
+    total.charge += value
+    if (invoice.periodStart < total.periodStart) total.periodStart = invoice.periodStart
+    if (invoice.periodEnd > total.periodEnd) total.periodEnd = invoice.periodEnd
+  }
   for (const invoice of invoices) {
     if (!Array.isArray(invoice.lineItems)) throw invalid()
     for (const raw of invoice.lineItems) {
       const line = object(raw)
-      if (!line.groupId) continue // Organization-wide costs cannot be assigned to a project or a cluster.
+      if (line.groupId == null) continue // Organization-wide costs cannot be assigned to a project or a cluster.
       if (typeof line.groupId !== 'string' || !atlasId.test(line.groupId)) throw invalid()
       const charge = cents(line.totalPriceCents)
-      add('project/'+line.groupId,charge)
+      add('project/'+line.groupId,charge,invoice)
       if (line.clusterName == null || line.clusterName === '') continue
       if (typeof line.clusterName !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,127}$/.test(line.clusterName)) throw invalid()
-      add('cluster/'+line.groupId+'/'+line.clusterName,charge)
+      add('cluster/'+line.groupId+'/'+line.clusterName,charge,invoice)
     }
   }
-  const period = invoicePeriod(invoices)
-  return Array.from(totals,([resourceId,charge]) => [
+  return Array.from(totals,([resourceId,{charge,...period}]) => [
     phase+(resourceId.startsWith('project/') ? '_project_charges' : '_cluster_charges'),dollars(charge),
     {currency:'USD',coverage:'resource',resourceId,...period}
   ])
@@ -108,7 +152,7 @@ export const mongodbAtlasAdapter:Adapter = {
   decode(payload,ctx) {
     const org = ctx.resourceId.slice('organization/'.length)
     if (!atlasId.test(org)) throw invalid()
-    const invoices = decodeList(payload,org,'pending',ctx.asOf)
+    const invoices = pendingInvoices(payload,org,ctx.asOf)
     return [...accountMetrics(invoices,org,'pending'),...resourceMetrics(invoices,'pending')]
   }
 }
@@ -127,9 +171,11 @@ export async function collectMongoAtlasBilling(manifest:Manifest,credentials:Rec
   const metrics:RawMetric[] = []
   const refreshed:string[] = []
   let error:ProviderError|undefined
+  let retryAt = 0
   function recordError(cause:unknown) {
     if (!(cause instanceof ProviderError)) throw cause
-    if (!error || (cause.retryAt ?? 0) > (error.retryAt ?? 0)) error = cause
+    retryAt = Math.max(retryAt,cause.retryAt ?? 0)
+    if (!error || cause.code === 'rate_limited' || (retryableErrors.has(cause.code) && !retryableErrors.has(error.code))) error = cause
   }
   function append(phase:Phase,part:'account'|'resources',values:RawMetric[]) {
     metrics.push(...values)
@@ -139,15 +185,16 @@ export async function collectMongoAtlasBilling(manifest:Manifest,credentials:Rec
 
   if (date === undefined) {
     try {
-      const pending = decodeList(await http.pending(),org,'pending',now)
+      const pending = pendingInvoices(await http.pending(),org,now)
       append('pending','account',accountMetrics(pending,org,'pending'))
       append('pending','resources',resourceMetrics(pending,'pending'))
     } catch (cause) { recordError(cause) }
   }
   try {
-    const issued = decodeList(await http.issued(month.periodStart.slice(0,10),month.periodEnd.slice(0,10)),org,'issued',now,month)
+    const {invoices:issued,pages} = await issuedInvoices(http,month,org,now)
     append('issued','account',accountMetrics(issued,org,'issued'))
-    if (issued.length > maxDetails) throw new ProviderError('response_too_large')
+    const detailBudget = manifest.jobs[0]!.maxRequests - 1 - Number(date === undefined) - pages
+    if (issued.length > Math.min(maxDetails,detailBudget)) throw new ProviderError('response_too_large')
     const details:Invoice[] = []
     for (const invoice of issued) {
       const detail = decodeInvoice(object(await http.invoice(invoice.id)),org,'issued',now)
@@ -157,11 +204,11 @@ export async function collectMongoAtlasBilling(manifest:Manifest,credentials:Rec
     }
     append('issued','resources',resourceMetrics(details,'issued'))
   } catch (cause) { recordError(cause) }
-  if (error && !metrics.length) throw error
+  if (error && !metrics.length) throw new ProviderError(error.code,retryAt || undefined,error.httpStatus)
   const points = metrics.length ? observations(ctx,metrics) : []
   const resources = new Map(points.filter(row=>row.coverage === 'resource').map(row=>[row.resourceId,
     {id:row.resourceId,name:row.resourceId.split('/').at(-1)!}]))
   return {observations:points,resources:[...resources.values()],refreshMetricIds:refreshed,
     sources:[{id:'billing',status:points.length ? 'available' : 'no_data'}],
-    ...(error ? {error:error.code,retryAt:error.retryAt} : {})}
+    ...(error ? {error:error.code,retryAt:retryAt || undefined} : {})}
 }

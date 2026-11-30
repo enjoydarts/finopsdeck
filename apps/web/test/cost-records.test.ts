@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { loadMonthlyCosts, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
@@ -35,21 +35,52 @@ test('cost axes keep zero and negative adjustments while missing billed amounts 
 
 test('organization billing stores invoice and accrued axes independently of resource allocations', async () => {
   const accrued = {...cloud,metricId:'mongodb_atlas.pending_charges',value:'8.25',costEvidence:undefined};
-  const [pending,revision,issued] = await mapCostRecords('mongodb_atlas','atlas',[
+  const [pending,revision,issued,lateInvoice] = await mapCostRecords('mongodb_atlas','atlas',[
     accrued,
-    {...accrued,value:'9.25',periodEnd:observedAt},
-    {...cloud,metricId:'mongodb_atlas.issued_charges',value:'4.5',costEvidence:{billedCost:'4.5'}},
+    {...accrued,value:'9.25',periodEnd:observedAt,costEvidence:{billingPeriodEnd:observedAt}},
+    {...cloud,metricId:'mongodb_atlas.issued_charges',value:'4.5',costEvidence:{billingAccountId:'atlas-org'}},
+    {...cloud,metricId:'mongodb_atlas.issued_charges',value:'6',periodEnd:observedAt,costEvidence:{billingAccountId:'atlas-org'}},
     {...accrued,metricId:'mongodb_atlas.issued_cluster_charges',coverage:'resource'}
   ]);
   assert.equal(pending?.reportedCost,'8.25');
   assert.equal(pending?.billedCost,null);
+  assert.equal(pending?.billingPeriodEnd,null);
   assert.equal(revision?.sourceRecordKey,pending?.sourceRecordKey);
   assert.equal(revision?.billingPeriodEnd,observedAt);
-  assert.equal(issued?.billedCost,'4.5');
+  assert.equal(issued?.billedCost,null);
+  assert.equal(issued?.reportedCost,'4.5');
+  assert.equal(issued?.mappingVersion,'mongodb_atlas/2');
+  assert.equal(lateInvoice?.sourceRecordKey,issued?.sourceRecordKey);
   assert.notEqual(issued?.sourceRecordKey,pending?.sourceRecordKey);
   assert.equal((await mapCostRecords('aiven','aiven',[
     {...cloud,metricId:'aiven.invoice_project_cost',coverage:'resource'}
   ])).length,0);
+});
+
+test('legacy Atlas invoice totals are reclassified without changing unrelated cost records', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('atlas','mongodb_atlas','Atlas','connected','2026-10-01',0), ('other','cloudflare','Other','connected','2026-10-01',0)`);
+  const add = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billed_cost,reported_cost,metric_id,grain,scope,completeness,observed_at,billing_period_start,billing_period_end)
+    VALUES (?,?,?,'provider_api','official-api','USD',?,?,?,'billing_cycle','account','complete',?,?,?)`);
+  const issued = 'mongodb_atlas.issued_charges';
+  const issuedKey = (periodEnd:string) => JSON.stringify([issued,'organization/test','USD',start,periodEnd]);
+  add.run('atlas',issuedKey(end),'mongodb_atlas/1','3',null,issued,end,start,end);
+  add.run('atlas',issuedKey(observedAt),'mongodb_atlas/1','0',null,issued,observedAt,start,observedAt);
+  add.run('atlas','pending','mongodb_atlas/1',null,'29.8','mongodb_atlas.pending_charges',observedAt,start,observedAt);
+  add.run('other','issued','cloudflare/1','8.7',null,'cloudflare.current_period_billed_usage_cost',observedAt,start,end);
+  migrate('0028_atlas_invoice_provenance');
+  migrate('0028_atlas_invoice_provenance');
+  const rows = db.prepare(`SELECT source_record_key,mapping_version,billed_cost,reported_cost,billing_period_end FROM cost_records
+    ORDER BY connection_id,source_record_key`).all();
+  assert.deepEqual(rows.map(row=>Object.values(row)),[
+    [JSON.stringify([issued,'organization/test','USD','2026-11',null]),'mongodb_atlas/2',null,'0',observedAt],
+    ['pending','mongodb_atlas/2',null,'29.8',null], ['issued','cloudflare/1','8.7',null,end]
+  ]);
 });
 
 test('monthly aggregation keeps currencies separate and rejects unclassified Redis stats', async () => {
@@ -85,6 +116,27 @@ test('organization analytics amounts are reported costs in their original curren
     assert.deepEqual([record?.grain,record?.billingCurrency,record?.reportedCost,record?.billedCost,record?.effectiveCost],
       ['daily',currency,'0',null,null]);
   }
+});
+
+test('OCI excludes same-day tenancy totals whose organizational coverage may overlap', async () => {
+  const nextDay = '2026-11-22T00:00:00.000Z';
+  const connections = ['parent','parent-copy','child'].map(id => ({id,providerId:'oci'}));
+  const reported = {...cloud,metricId:'oci.daily_cost',value:'10'};
+  const rows = (await Promise.all([
+    mapCostRecords('oci','parent',[{...reported,costEvidence:{billingAccountId:'parent'}}]),
+    mapCostRecords('oci','parent-copy',[{...reported,costEvidence:{billingAccountId:'parent'},observedAt:nextDay}]),
+    mapCostRecords('oci','child',[
+      {...reported,value:'2',costEvidence:{billingAccountId:'child'}},
+      {...reported,value:'4',periodStart:end,periodEnd:nextDay,costEvidence:{billingAccountId:'child'}}
+    ])
+  ])).flat().map(row => ({...row,providerId:'oci'}));
+  const combined = selectMonthlyCostRows(rows,connections);
+  assert.equal(combined.selected.length,3);
+  assert.equal(combined.ambiguous,true);
+  assert.deepEqual(combined.billable.map(row=>[row.connectionId,row.reportedCost]),[['child','4']]);
+  const parent = selectMonthlyCostRows(rows.filter(row=>row.connectionId.startsWith('parent')),connections.slice(0,2));
+  assert.equal(parent.ambiguous,false);
+  assert.deepEqual(parent.billable.map(row=>[row.connectionId,row.reportedCost]),[['parent','10']]);
 });
 
 test('Datadog estimate migration preserves values and changes the estimates only', () => {

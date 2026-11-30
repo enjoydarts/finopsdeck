@@ -45,8 +45,9 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
     {feature:'quotas',source:'project_details',checkedAt:'2026-11-30',scope:'One reported project limit',plan:null}
   ],
   openai:[
-    {feature:'billing',source:'organization_costs',checkedAt:'2026-11-30',scope:'One closed UTC day of reported organization costs',plan:null},
-    {feature:'usage',source:'organization_usage',checkedAt:'2026-11-30',scope:'Completions and embeddings on one closed UTC day',plan:null},
+    {feature:'billing',source:'organization_costs',checkedAt:'2026-11-30',scope:'Thirty closed UTC days of reported costs from one organization',plan:null},
+    {feature:'usage',source:'organization_usage',checkedAt:'2026-11-30',scope:'Completions and embeddings from one organization',plan:null},
+    {feature:'historicalUsage',source:'organization_usage',checkedAt:'2026-11-30',scope:'Automatic collection of thirty UTC days with Completions or embeddings readings',plan:null},
     {feature:'quotas',source:'spend_alerts',checkedAt:'2026-11-30',scope:'Three configured monthly notification thresholds',plan:null}
   ]
 }

@@ -37,7 +37,7 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.equal(findProviderContract('upstash')?.verificationByCapability.historicalUsage,'beta')
   assert.equal(findProviderContract('upstash')?.verificationByCapability.billing,'beta')
   assert.deepEqual(findProviderContract('openai')?.verificationByCapability,
-    {billing:'beta',usage:'beta',quotas:'beta',historicalUsage:'experimental'})
+    {billing:'beta',usage:'beta',quotas:'beta',historicalUsage:'beta'})
   assert.deepEqual(findProviderContract('neon')?.verificationByCapability,
     {usage:'beta',resources:'beta',quotas:'beta',historicalUsage:'experimental',billing:'planned'})
   assert.equal(discoverConnectionCapabilities('neon',{observations:[],sources:[

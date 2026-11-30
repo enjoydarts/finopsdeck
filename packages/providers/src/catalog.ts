@@ -69,7 +69,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'oci', name:'Oracle Cloud Infrastructure', category:'cloud',
     docsUrl:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
-    origin:ociUsageOrigins, capabilities:['cost'], auth:'oci_signing_key', risk:'broad', scopes:['USAGE_REPORT_READ'], maxRequests:8,
+    origin:ociUsageOrigins, capabilities:['cost'], auth:'oci_signing_key', risk:'broad', scopes:['USAGE_REPORT_READ'], maxRequests:9,
     fields:[...['tenancyOcid','userOcid','fingerprint','region'].map(id => ({id,labelKey:id,kind:'text' as const,required:true})),
       {id:'privateKey',labelKey:'privateKey',kind:'secret',required:true,format:'pem'}],
     metrics:[['daily_cost','money','cost'],['daily_service_cost','money','cost'],['daily_resource_cost','money','cost']]

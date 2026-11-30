@@ -71,11 +71,21 @@ async function readPages(
   const params = new URLSearchParams({...query,limit:String(pageSize)})
   const rows: unknown[] = []
   const seen = new Set<string>()
+  let expectedCount: bigint | undefined
   for (let page = 0; page < maxPages; page++) {
     const response = await reader.get(route,params)
     const results = entries(response,pageSize)
     rows.push(...results)
     const cursor = pageCursor(response.next,expected)
+    if (route === seriesRoute) {
+      const count = BigInt(decimal(response.count,true))
+      expectedCount ??= count
+      const collected = BigInt(rows.length)
+      const complete = cursor === undefined
+      if (count !== expectedCount || collected > count || complete !== (collected === count)) {
+        throw new ProviderError('invalid_response')
+      }
+    }
     if (cursor === undefined) return rows
     if (seen.has(cursor) || !results.length) throw new ProviderError('invalid_response')
     seen.add(cursor)
@@ -143,17 +153,19 @@ function readInvoices(rows: unknown[], billingAccountId: string) {
   return {metrics,resources,adjustments}
 }
 
-function readProductLimits(payload: Record<string,unknown>, period?: NonNullable<RawMetric[2]>) {
+function readProductLimits(payload: Record<string,unknown>, now: string, spend?: NonNullable<RawMetric[2]>) {
   const metrics: RawMetric[] = []
   const resources: CollectionResource[] = []
   const seen = new Set<string>()
+  const window = spend?.periodStart && spend.periodEnd && spend.periodStart <= now && now < spend.periodEnd
+    ? {periodStart:spend.periodStart,periodEnd:spend.periodEnd} : {}
   for (const entry of entries(payload)) {
     const row = object(entry)
     const key = identifier(row.key)
     const resourceId = 'product/' + key
     if (seen.has(resourceId) || typeof row.reached !== 'boolean') throw new ProviderError('invalid_response')
     seen.add(resourceId)
-    const current = {...period,resourceId,...money}
+    const current = {...window,resourceId,...money}
     if (row.spend_usd !== null) metrics.push(['product_spend',row.spend_usd,current])
     if (row.limit_usd !== null) metrics.push(['product_spend_limit',decimal(row.limit_usd,true),{...current,quotaLimitKind:'finite'}])
     if (row.next_period_limit_usd !== null) metrics.push(['product_next_period_spend_limit',decimal(row.next_period_limit_usd,true),{
@@ -244,8 +256,9 @@ export async function collectPosthogBilling(
     // The aggregate series alone accepts project-scoped keys. A whole-organization spend read
     // must succeed before this connection can label an unfiltered series as organization-wide.
     const response = await reader.get(seriesRoute,new URLSearchParams(dailyQuery))
-    if (response.next !== null) throw new ProviderError('invalid_response')
-    return {metrics:readDailySpend(entries(response,1),periodStart,periodEnd,reader,false)}
+    const rows = entries(response,1)
+    if (response.next !== null || decimal(response.count,true) !== String(rows.length)) throw new ProviderError('invalid_response')
+    return {metrics:readDailySpend(rows,periodStart,periodEnd,reader,false)}
   }))
   const projects = report('project_spend',ctx,readPages(reader,seriesRoute,{...dailyQuery,breakdowns:'["team"]'},projectPageLimit)
     .then(rows => ({metrics:readDailySpend(rows,periodStart,periodEnd,reader,true)})))
@@ -256,7 +269,7 @@ export async function collectPosthogBilling(
       key,value,{...details,costEvidence:{billingAccountId:reader.billingAccountId}}
     ])}))),
     report('limits',ctx,Promise.all([reader.get('limits/'),currentSpend.catch(() => undefined)]).then(([response,spend]) =>
-      readProductLimits(response,spend?.details))),
+      readProductLimits(response,now,spend?.details))),
     report('projects',ctx,reader.get('projects/').then(payload => ({metrics:[],resources:readProjects(payload)})))
   ] : []
   const results = await Promise.all([...snapshot,dailySpend,projects])

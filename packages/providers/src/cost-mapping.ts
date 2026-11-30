@@ -87,7 +87,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billingPeriodStart = evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
       const billingPeriodEnd = evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
-        grain === 'daily' ? null : end
+        grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
       const observedAt = instant(point.observedAt)
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
@@ -99,12 +99,15 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' ? point.resourceId : null
+      const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
+      const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
       out.push({
-        // Atlas uses the observation time as the open invoice end when Atlas omits it.
-        connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,start,
-          point.metricId === 'mongodb_atlas.pending_charges' ? null : end]),
+        // Issued Atlas rows are complete query-month revisions. The covered invoice span can change between reads.
+        connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,
+          atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]),
         sourceRevision:point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null,
-        mappingVersion:providerId + (providerId === 'upstash' ? '/2' : '/1'),focusInputVersion:evidence?.focusInputVersion ?? null,
+        mappingVersion:providerId + (providerId === 'upstash' || atlasIssued || atlasPending ? '/2' : '/1'),
+        focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :

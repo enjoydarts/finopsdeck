@@ -153,6 +153,7 @@ test('OCI snapshots allow the 48-hour reporting delay and backfill reads the req
   const snapshot = await collectProviderPage('oci',credentials,snapshotTime,undefined,capture)
   const history = await collectProviderHistory('oci',credentials,'2024-02-29',observedAt,capture)
   assert.equal(snapshot.observations.length,3)
+  assert.equal(history.resources,undefined)
   assert.deepEqual(history.observations,snapshot.observations.map(point => ({...point,observedAt})))
   for (const point of snapshot.observations) {
     assert.equal(point.observedAt,snapshotTime)
@@ -180,4 +181,69 @@ test('OCI rejects a partial HTTP response without publishing its rows', async ()
   const partial = new Response(JSON.stringify({items:[row]}),{status:206,headers:{'content-type':'application/json'}})
   const http = createProviderHttp(manifest,endpoint,credentials,async () => partial,undefined,asOf)
   await assert.rejects(http.get(),{code:'invalid_response'})
+})
+
+const snapshotTime = '2024-03-03T08:34:23.000Z'
+const summaryRow = {timeUsageStarted:periodStart,timeUsageEnded:periodEnd,currency:'USD',computedAmount:16.25}
+
+function oversizedDetail(summary: () => Response) {
+  let requests = 0
+  const fetcher: typeof fetch = async (input,init) => {
+    const body = JSON.parse(String(init?.body))
+    const url = new URL(String(input))
+    assert.equal(url.origin,origin)
+    assert.equal(url.pathname,'/20200107/usage')
+    assert.deepEqual([body.tenantId,body.timeUsageStarted,body.timeUsageEnded,body.queryType,body.granularity],
+      [credentials.tenancyOcid,periodStart,periodEnd,'COST','DAILY'])
+    requests++
+    if (requests <= 8) {
+      assert.deepEqual(body.groupBy,groups)
+      assert.equal(url.searchParams.get('page'),requests === 1 ? null : 'page-' + requests)
+      return page(Array.from({length:50},(_,i) => ({...row,resourceId:'resource-' + (requests * 50 + i)})),'page-' + (requests + 1))
+    }
+    assert.equal(requests,9)
+    assert.deepEqual(body.groupBy,['currency'])
+    assert.equal(url.searchParams.get('page'),null)
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get('x-content-sha256'),createHash('sha256').update(String(init?.body)).digest('base64'))
+    const auth = headers.get('authorization')!
+    const names = /headers="([^"]+)"/.exec(auth)![1]!.split(' ')
+    const signed = names.map(name => name + ': ' + (name === '(request-target)' ? 'post ' + url.pathname + url.search : headers.get(name))).join('\n')
+    assert.ok(verify('sha256',Buffer.from(signed),publicKey,Buffer.from(/signature="([^"]+)"/.exec(auth)![1]!,'base64')))
+    return summary()
+  }
+  return {fetcher,count:() => requests}
+}
+
+test('OCI snapshot and history retain only the independent currency totals when detail needs a ninth page', async () => {
+  const {collectProviderPage,collectProviderHistory} = await import('../src/index.ts')
+  const historyTime = '2024-03-12T10:00:00.000Z'
+  for (const historical of [false,true]) {
+    const source = oversizedDetail(() => Response.json({items:[summaryRow,{...summaryRow,currency:'JPY',computedAmount:0}],groupBy:['currency']}))
+    const result = historical
+      ? await collectProviderHistory('oci',credentials,'2024-02-29',historyTime,source.fetcher)
+      : await collectProviderPage('oci',credentials,snapshotTime,undefined,source.fetcher)
+    assert.equal(source.count(),9)
+    assert.equal(result.error,'response_too_large')
+    assert.equal(result.resources,undefined)
+    assert.deepEqual(result.refreshMetricIds,['oci.daily_cost'])
+    assert.deepEqual(result.observations.map(p => [p.metricId,p.resourceId,p.currency,p.value,p.completeness,p.observedAt,p.periodStart,p.periodEnd]),
+      ['USD','JPY'].map((currency,i) => ['oci.daily_cost','account',currency,i ? '0' : '16.25','complete',
+        historical ? historyTime : snapshotTime,periodStart,periodEnd]))
+  }
+})
+
+test('OCI rejects an incomplete fallback or a purported currency aggregate with detail rows', async () => {
+  const {collectProviderPage} = await import('../src/index.ts')
+  for (const [reply,code] of [
+    [() => Response.json({items:[summaryRow],groupBy:['currency']},{headers:{'opc-next-page':'next'}}),'response_too_large'],
+    [() => Response.json({items:[summaryRow,summaryRow],groupBy:['currency']}),'invalid_response'],
+    [() => Response.json({items:[row]}),'invalid_response'],
+    [() => Response.json({items:[summaryRow],groupBy:groups}),'invalid_response'],
+    [() => new Response(null,{status:429}),'rate_limited']
+  ] as const) {
+    const source = oversizedDetail(reply)
+    await assert.rejects(collectProviderPage('oci',credentials,snapshotTime,undefined,source.fetcher),{code})
+    assert.equal(source.count(),9)
+  }
 })

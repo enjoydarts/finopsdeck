@@ -4,6 +4,7 @@ export { cloudflareAccountMetricIds } from '../cloudflare/finops.ts'
 import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
 import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } from '../cloudflare/adapter.ts'
 import { collectAwsFreeTier } from '../aws/adapter.ts'
+import { collectOciUsage } from '../oci/adapter.ts'
 import { collectOpenAISnapshot } from '../openai/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
@@ -93,6 +94,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectAwsFreeTier(plugin.manifest,credentials,now,fetcher)
   }
+  if (id === 'oci') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    // Oracle's cost data can take up to 48 hours to appear.
+    const reportTime = new Date(Date.parse(now) - 2 * 86_400_000).toISOString()
+    return collectOciUsage(plugin.manifest,credentials,now,reportTime,fetcher,'snapshot')
+  }
   const billing = organizationBilling.get(id)
   if (billing) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -115,19 +122,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = providerAdapter(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
-  if (adapter && (supplemental.length || id === 'oci') && cursor === undefined) {
+  if (adapter && supplemental.length && cursor === undefined) {
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
-    // Oracle's cost data can take up to 48 hours to appear.
-    const reportTime = id === 'oci' ? new Date(Date.parse(now) - 2 * 86_400_000).toISOString() : now
-    const page = await collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:reportTime,resourceId
+    return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
+      adapter,asOf:now,resourceId
     })),fetcher)
-    if (id !== 'oci') return page
-    const resources = new Map(page.observations.filter(point => point.coverage === 'resource').map(point => [point.resourceId,{
-      id:point.resourceId,name:decodeURIComponent(point.resourceId.slice(point.resourceId.indexOf('/') + 1))
-    }]))
-    return {...page,observations:page.observations.map(point => ({...point,observedAt:now})),resources:[...resources.values()]}
   }
   const http = adapter
     ? createProviderHttp(manifest,adapter,credentials,fetcher,undefined,now)
@@ -180,6 +180,7 @@ export async function collectProviderHistory(
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+  if (id === 'oci') return collectOciUsage(declared,credentials,now,end,fetcher,'history')
   const billing = organizationBilling.get(id)
   if (billing) {
     const cadence = billing.adapter.history

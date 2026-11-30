@@ -59,7 +59,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Mailtrap | Experimental | Pending | [Vendor documentation](https://mailtrap.io/blog/email-sending-stats-api-launch/) |
 | MatMul Cloud | Experimental | Pending | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
 | Mistral AI | Experimental | Pending | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
-| MongoDB Atlas | Experimental | Pending | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
+| MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
 | Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |
 | NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
 | NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
@@ -68,12 +68,12 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
 | OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
 | OpenRouter | Experimental | Pending | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
-| Oracle Cloud Infrastructure | Experimental | Pending | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
+| Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
 | PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
 | PDF.co | Experimental | Pending | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
 | PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
 | Plivo | Experimental | Pending | [Vendor documentation](https://docs.plivo.com/docs/account/api/account) |
-| PostHog | Experimental | Pending | [Vendor documentation](https://posthog.com/docs/api/organizations) |
+| PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |
 | Postmark | Experimental | Pending | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
 | Qdrant Cloud | Experimental | Pending | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
 | Railway | Experimental | Pending | [Vendor documentation](https://docs.railway.com/integrations/api) |

@@ -2,16 +2,18 @@
 
 Reviewed on 2026-11-30 for one OpenAI API Platform organization. An authenticated collection at 11:30 UTC saved 19 usage readings, three spend alerts and one daily cost. At 12:05 UTC the organization cost report returned HTTP 429 and the hard-limit route returned HTTP 404. FinOpsDeck retained the earlier cost while updates from available sources continued. Plan eligibility and the live historical import remain unverified.
 
+At 13:03 UTC an authenticated snapshot requested 31 complete UTC days. The ledger held reported costs for 30 days. Completions or embeddings requests were recorded on 30 distinct days between October 30 and November 29. The provider dashboard rendered 22 series on its first page and displayed up to 30 distinct dates in a chart. The hard spend limit continued to return HTTP 404. Direct comparison with the provider's ledger and evidence for manual historical date selection remain open.
+
 ## Evidence by capability
 
 | Capability | Stage | Observed scope |
 | --- | --- | --- |
-| Daily cost | Beta | Staging persisted a daily organization cost. Independent reconciliation with the organization's Spend export or invoice remains open. |
+| Daily cost | Beta | Staging persisted 30 daily organization costs with their original UTC periods. Independent reconciliation with the organization's Spend export or invoice remains open. |
 | Completions and embeddings | Beta | Staging persisted 17 completion readings covering tokens and requests, plus embedding input tokens and requests. |
 | Other usage products | Experimental | The other nine product reports supplied no persisted readings in this collection. Source-level outcomes were unavailable. |
 | Configured spend alerts | Beta | Three distinct alert resources were present. |
 | Enforced monthly spend limit | Experimental | Fixtures cover enforced and inactive configurations. The collection contained no enforced-limit reading. |
-| Automatic 31-day collection | Experimental | The queue-to-database test verifies collection, daily history, and calendar-month aggregation across a UTC month boundary. |
+| Automatic 31-day collection | Beta | A real organization supplied 30 dated usage and cost readings over the requested window. Queue-to-database tests verify missing days, latest readings and calendar-month aggregation across a UTC month boundary. |
 | Historical date selection | Experimental | Tests request specific closed UTC days, preserve precision and reject wrong-day responses. |
 
 The organization's billing plan was unavailable. Scale Tier can produce model usage with zero project spend because the subscription charge is attributed to the organization. To compare values, use **Organization analytics → Spend** or **Usage**, select the same UTC date and clear project and API-source filters. Each organization has its own reports, and recent activity can arrive late. [Usage and Spend dashboard](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)

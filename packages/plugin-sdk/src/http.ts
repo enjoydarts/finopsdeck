@@ -6,6 +6,7 @@ import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly ociGrouping?: 'currency'
   readonly path: string
   readonly origin?: string
   readonly history?: 'day' | 'month'
@@ -132,11 +133,12 @@ export function createMongoAtlasBillingReader(manifest: Manifest, credentials: R
   }
   return {
     pending: () => get('/pending'),
-    issued(fromDate: string, toDate: string) {
+    issued(fromDate: string, toDate: string, pageNum = 1) {
+      if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > 3) throw new ProviderError('invalid_response')
       const from = checkedDate(fromDate)
       const to = checkedDate(toDate)
       if (from > to) throw new ProviderError('invalid_timestamp')
-      return get('?' + new URLSearchParams({fromDate:from,toDate:to,pageNum:'1',itemsPerPage:'20',viewLinkedInvoices:'false'}))
+      return get('?' + new URLSearchParams({fromDate:from,toDate:to,pageNum:String(pageNum),itemsPerPage:'20',viewLinkedInvoices:'false'}))
     },
     invoice(invoiceId: string) {
       if (!/^[a-f\d]{24}$/.test(invoiceId)) throw new ProviderError('invalid_response')
@@ -145,7 +147,7 @@ export function createMongoAtlasBillingReader(manifest: Manifest, credentials: R
   }
 }
 
-function rateLimitError(response: Response, reset?: 'relative' | 'unix') {
+function retryTimestamp(response: Response, reset?: 'relative' | 'unix') {
   const now = Date.now();
   const value = response.headers.get('retry-after')?.trim();
   let retryAt = !value ? undefined : /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
@@ -153,7 +155,11 @@ function rateLimitError(response: Response, reset?: 'relative' | 'unix') {
     const seconds = response.headers.get('x-ratelimit-reset')?.trim();
     if (seconds && /^\d+$/.test(seconds)) retryAt = (reset === 'relative' ? now : 0) + Number(seconds) * 1_000;
   }
-  return new ProviderError('rate_limited', Number.isSafeInteger(retryAt) ? retryAt : undefined);
+  return Number.isSafeInteger(retryAt) ? retryAt : undefined;
+}
+
+function rateLimitError(response: Response, reset?: 'relative' | 'unix') {
+  return new ProviderError('rate_limited',retryTimestamp(response,reset))
 }
 
 function awsResponseError(response: Response, type: unknown) {
@@ -223,8 +229,9 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-      const completeOnly = auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' || format === 'jsonl'
+      const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' || format === 'jsonl'
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.status === 429) {
         throw rateLimitError(response,auth === 'datadog' ? 'relative' : requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
@@ -245,6 +252,9 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
   validateCredentials(manifest, credentials)
+  if (endpoint.ociGrouping !== undefined && (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage')) {
+    throw new ProviderError('invalid_manifest')
+  }
   if (endpoint.awsNextToken !== undefined && (manifest.id !== 'aws' || endpoint.auth !== 'aws-freetier' ||
       endpoint.awsOperation !== 'GetFreeTierUsage')) throw new ProviderError('invalid_manifest')
   if (endpoint.emptyPost && (manifest.id !== 'nanogpt' || endpoint.path !== '/api/check-balance' || endpoint.auth !== 'x-api-key' ||
@@ -258,7 +268,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     }
     if (!asOf) throw new ProviderError('invalid_timestamp')
     return createOciUsageReader(credentials,manifest.allowedOrigins,asOf,manifest.jobs[0]!.maxRequests,
-      (url,init) => fetchProviderJson(url,() => init,fetcher,deadline,endpoint.auth))
+      (url,init) => fetchProviderJson(url,() => init,fetcher,deadline,endpoint.auth),endpoint.ociGrouping)
   }
   if (endpoint.auth === 'atlas-billing' || manifest.id === 'mongodb_atlas') {
     if (endpoint.auth !== 'atlas-billing' || endpoint.path !== atlasPendingInvoicePath || endpoint.origin || endpoint.json ||

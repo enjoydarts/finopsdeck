@@ -16,15 +16,17 @@ const lines = [{totalPriceCents:20,groupId:project,clusterName:'primary',note:'P
   {totalPriceCents:-2,groupId:project}, {totalPriceCents:10}]
 const pending = {...issued,id:'dddddddddddddddddddddddd',statusName:'PENDING',startDate:'2025-03-01T00:00:00Z',
   endDate:'2025-04-01T00:00:00Z',amountBilledCents:1102,creditsCents:0,lineItems:lines}
-const page = (...results:unknown[]) => ({results,totalCount:results.length})
+const self = {rel:'self',href:'https://cloud.mongodb.com'+base}
+const page = (...results:unknown[]) => ({results,totalCount:results.length,links:[self]})
 function network(replies:Record<string,unknown>) {
   const requests:Request[] = []
   const fetcher:typeof fetch = async (input,init) => {
     const req = new Request(input,init)
     requests.push(req)
-    const path = new URL(req.url).pathname
+    const url = new URL(req.url)
+    const path = url.pathname
     if (path === '/api/oauth/token') return Response.json({access_token:'ephemeral',token_type:'Bearer',expires_in:3600})
-    const reply = replies[path]
+    const reply = replies[path+'?pageNum='+url.searchParams.get('pageNum')] ?? replies[path]
     if (reply === undefined) return new Response(null,{status:404})
     return reply instanceof Response ? reply : Response.json(reply)
   }
@@ -59,7 +61,8 @@ test('Atlas preserves USD cents, separates pending and issued charges, and group
   assert.equal(by.issued_project_charges.resourceId,'project/'+project)
   assert.ok(!JSON.stringify(result).includes('PII@example.com'))
   const records = await mapCostRecords('mongodb_atlas','billing',result.observations)
-  assert.deepEqual(records.flatMap(r=>r.billedCost === null ? [] : [r.billedCost]),['32.25'])
+  assert.ok(records.every(r=>r.billedCost === null && r.focusInputVersion === null))
+  assert.deepEqual(records.map(r=>r.reportedCost).sort(),['11.02','32.25'])
 })
 
 test('Atlas archives only issued charges for the requested calendar month and aggregates matching invoices exactly',async()=>{
@@ -87,7 +90,7 @@ test('Atlas keeps invoice totals when a detail request fails and never publishes
 })
 
 test('Atlas rejects duplicate invoices, truncated pages, and foreign invoice details without misattributing charges',async()=>{
-  for(const list of [page(issued,issued),{...page(issued),totalCount:2},page({...issued,orgId:project}),
+  for(const list of [page(issued,issued),{...page(issued),links:[{rel:'next'}]},page({...issued,orgId:project}),
     page({...issued,amountBilledCents:1.2}),page({...issued,endDate:'2025-05-01T00:00:00Z'})]) {
     const {fetcher} = network({[base]:list})
     await assert.rejects(collectProviderHistory('mongodb_atlas',credentials,'2025-02-28',now,fetcher),{code:'invalid_response'})
@@ -130,4 +133,116 @@ test('Atlas leaves an empty month empty and never exchanges credentials at a dif
     return new Response(null,{status:307,headers:{location:'https://elsewhere.test/'}})
   }),{code:'upstream_error'})
   assert.deepEqual(targets,['https://cloud.mongodb.com/api/oauth/token'])
+})
+
+const next = {rel:'next',href:'https://untrusted.invalid/ignore-me'}
+const history = (fetcher:typeof fetch) => collectProviderHistory('mongodb_atlas',credentials,'2025-02-28',now,fetcher)
+
+test('Atlas paginates at its own URL, trusts the last page link over the estimated count, and dates each resource by its invoices',async()=>{
+  const second = {...issued,id:'eeeeeeeeeeeeeeeeeeeeeeee',startDate:'2025-02-20T00:00:00Z',amountBilledCents:0,creditsCents:undefined}
+  const {fetcher,requests} = network({
+    [base]:{results:[issued],totalCount:9,links:[self,next]},
+    [base+'?pageNum=2']:{results:[second],totalCount:1,links:[self]},
+    [base+'/'+id]:{...issued,lineItems:[]},
+    [base+'/'+second.id]:{...second,lineItems:[{groupId:project,clusterName:'small',totalPriceCents:0}]}
+  })
+  const result = await history(fetcher)
+  assert.equal(result.error,undefined)
+  assert.deepEqual(requests.filter(r=>new URL(r.url).pathname===base).map(r=>new URL(r.url).searchParams.get('pageNum')),['1','2'])
+  assert.ok(requests.every(r=>new URL(r.url).origin==='https://cloud.mongodb.com'))
+  assert.deepEqual(result.observations.map(r=>[r.metricId,r.value,r.periodStart]),[
+    ['mongodb_atlas.issued_charges','32.25','2025-02-01T00:00:00.000Z'],
+    ['mongodb_atlas.issued_project_charges','0','2025-02-20T00:00:00.000Z'],
+    ['mongodb_atlas.issued_cluster_charges','0','2025-02-20T00:00:00.000Z']
+  ])
+})
+
+test('Atlas rejects repeated invoice identities across page boundaries and withholds a truncated month',async()=>{
+  const {fetcher} = network({[base]:{results:[issued],links:[self,next]},[base+'?pageNum=2']:{results:[issued],links:[self]}})
+  await assert.rejects(history(fetcher),{code:'invalid_response'})
+  const more = (n:number) => ({results:[{...issued,id:String(n).padStart(24,'0')}],links:[self,next]})
+  const capped = network({[base]:more(1),[base+'?pageNum=2']:more(2),[base+'?pageNum=3']:more(3)})
+  await assert.rejects(history(capped.fetcher),{code:'response_too_large'})
+  assert.equal(capped.requests.length,4)
+})
+
+test('Atlas preserves account charges when a present project identifier is malformed',async()=>{
+  const {fetcher} = network({[base]:page(issued),[base+'/'+id]:{...issued,lineItems:[...lines,{groupId:false,totalPriceCents:1}]}})
+  const result = await history(fetcher)
+  assert.equal(result.error,'invalid_response')
+  assert.ok(result.observations.every(r=>r.coverage==='account'))
+  assert.ok(result.refreshMetricIds?.every(key=>!key.includes('project') && !key.includes('cluster')))
+})
+
+test('Atlas withholds partial HTTP success and retains Retry-After when an invoice service is unavailable',async()=>{
+  const partial = network({[base]:Response.json(page(issued),{status:206}),[base+'/'+id]:{...issued,lineItems:[]}})
+  await assert.rejects(history(partial.fetcher),{code:'invalid_response'})
+  const delayed = network({[base]:page(issued),[base+'/'+id]:new Response(null,{status:503,headers:{'retry-after':'90'}})})
+  const before = Date.now()
+  const result = await history(delayed.fetcher)
+  assert.equal(result.error,'upstream_error')
+  assert.ok(result.retryAt && result.retryAt>=before+90000)
+  assert.ok(result.observations.every(row=>row.coverage==='account'))
+})
+
+test('Atlas rejects access and distinguishes missing charges from an explicit free invoice',async()=>{
+  for (const status of [401,403]) {
+    const {fetcher} = network({[base]:new Response(null,{status})})
+    await assert.rejects(history(fetcher),{code:'unauthorized'})
+  }
+  const missing = network({[base]:page({...issued,amountBilledCents:null})})
+  await assert.rejects(history(missing.fetcher),{code:'invalid_response'})
+  const free = {...issued,statusName:'FREE',amountBilledCents:0,creditsCents:undefined}
+  const paid = network({[base]:page(free),[base+'/'+id]:{...free,lineItems:[]}})
+  const result = await history(paid.fetcher)
+  assert.deepEqual(result.observations.map(r=>[r.metricId,r.value]),[['mongodb_atlas.issued_charges','0']])
+})
+
+test('Atlas pending observations preserve a known invoice end and distinguish an open-ended accrual from a closed billing period',async()=>{
+  const collect = async (invoice:unknown) => {
+    const {fetcher} = network({[base+'/pending']:page(invoice),[base]:page()})
+    const result = await collectProviderPage('mongodb_atlas',credentials,now,undefined,fetcher)
+    const charge = result.observations.find(r=>r.metricId.endsWith('.pending_charges'))!
+    const records = await mapCostRecords('mongodb_atlas','billing',[charge])
+    return {charge,record:records[0]!}
+  }
+  const scheduled = await collect(pending)
+  assert.equal(scheduled.charge.costEvidence?.billingPeriodEnd,'2025-04-01T00:00:00.000Z')
+  assert.equal(scheduled.record.billingPeriodEnd,'2025-04-01T00:00:00.000Z')
+  const open = await collect({...pending,endDate:null})
+  assert.equal(open.charge.periodEnd,now)
+  assert.equal(open.charge.costEvidence?.billingPeriodEnd,undefined)
+  assert.equal(open.record.billingPeriodEnd,null)
+})
+
+
+test('Atlas confirms linkless issued pages independently of estimated counts before publishing totals',async()=>{
+  const detail = {...issued,lineItems:[]}
+  for (const estimate of [0,1,2]) {
+    const {fetcher,requests} = network({[base]:{results:[issued],totalCount:estimate},
+      [base+'?pageNum=2']:{results:[],totalCount:9},[base+'/'+id]:detail})
+    const result = await history(fetcher)
+    assert.equal(result.error,undefined)
+    assert.equal(result.observations.find(r=>r.metricId.endsWith('.issued_charges'))?.value,'32.25')
+    assert.deepEqual(requests.filter(r=>new URL(r.url).pathname===base).map(r=>new URL(r.url).searchParams.get('pageNum')),['1','2'])
+  }
+  const blocked = network({[base]:{results:[issued],totalCount:1},[base+'?pageNum=2']:new Response(null,{status:503})})
+  await assert.rejects(history(blocked.fetcher),{code:'upstream_error'})
+})
+
+test('Atlas keeps retryable mixed-source errors even without Retry-After',async()=>{
+  for (const [first,second,code] of [[403,429,'rate_limited'],[403,503,'upstream_error'],[429,403,'rate_limited'],[503,403,'upstream_error']] as const) {
+    const {fetcher} = network({[base+'/pending']:new Response(null,{status:first}),[base]:new Response(null,{status:second})})
+    await assert.rejects(collectProviderPage('mongodb_atlas',credentials,now,undefined,fetcher),{code,retryAt:undefined})
+  }
+})
+
+test('Atlas uses the longest retry delay independently of the representative error code',async()=>{
+  const retry = new Date(Date.now()+90000).toUTCString()
+  const {fetcher} = network({[base+'/pending']:new Response(null,{status:429}),[base]:page(issued),
+    [base+'/'+id]:new Response(null,{status:503,headers:{'retry-after':retry}})})
+  const result = await collectProviderPage('mongodb_atlas',credentials,now,undefined,fetcher)
+  assert.equal(result.error,'rate_limited')
+  assert.equal(result.retryAt,Date.parse(retry))
+  assert.ok(result.observations.some(r=>r.metricId.endsWith('.issued_charges')))
 })

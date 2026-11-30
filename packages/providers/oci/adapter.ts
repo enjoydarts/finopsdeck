@@ -1,6 +1,8 @@
-import { combineDecimals, currency, decimal, instant, JsonNumber, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
-import { isOciTenancyOcid, ociUsagePath } from '../../plugin-sdk/src/oci-usage.ts'
+import { combineDecimals, createProviderHttp, currency, decimal, instant, JsonNumber, object, previousUtcDay, ProviderError,
+  type CollectionPage, type Manifest } from '../../plugin-sdk/src/index.ts'
+import { isOciTenancyOcid, OciPageLimit, ociUsagePath } from '../../plugin-sdk/src/oci-usage.ts'
 import type { Adapter, RawMetric, ReadContext } from '../src/collectors.ts'
+import { observations } from '../src/observations.ts'
 import { dimensionId } from '../src/usage-quantities.ts'
 
 type CostMetric = 'daily_cost' | 'daily_service_cost' | 'daily_resource_cost'
@@ -23,7 +25,7 @@ function dimension(value: unknown): string | undefined {
   return value
 }
 
-function decode(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+function decode(payload: Record<string,unknown>, ctx: ReadContext, grouping?: 'currency'): RawMetric[] {
   const tenancyOcid = ctx.tenancyOcid ?? payload.tenancyOcid
   if (!isOciTenancyOcid(tenancyOcid) || !Array.isArray(payload.items) ||
       (payload.tenancyOcid !== undefined && payload.tenancyOcid !== tenancyOcid)) throw new ProviderError('invalid_response')
@@ -51,6 +53,7 @@ function decode(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
     const value = decimal(row.computedAmount)
     const service = dimension(row.service)
     const resource = dimension(row.resourceId)
+    if (grouping === 'currency' && (service || resource)) throw new ProviderError('invalid_response')
     const group = JSON.stringify([service,resource,unit])
     if (rows.has(group)) throw new ProviderError('invalid_response')
     rows.add(group)
@@ -65,3 +68,29 @@ function decode(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
 }
 
 export const ociUsageAdapter: Adapter = {auth:'oci-usage',path:ociUsagePath,history:'day',decode}
+
+export async function collectOciUsage(manifest: Manifest, credentials: Record<string,string>, observedAt: string, reportTime: string,
+  fetcher: typeof fetch, mode: 'snapshot' | 'history'): Promise<CollectionPage> {
+  const job = manifest.jobs[0]!
+  if (job.maxRequests < 2) throw new ProviderError('invalid_manifest')
+  const ctx = {manifest,asOf:reportTime,resourceId:'account',tenancyOcid:credentials.tenancyOcid}
+  async function read(grouping?: 'currency') {
+    const maxRequests = grouping === 'currency' ? 1 : job.maxRequests - 1
+    const budget = {...manifest,jobs:[{...job,maxRequests}]}
+    const http = createProviderHttp(budget,{...ociUsageAdapter,ociGrouping:grouping},credentials,fetcher,undefined,reportTime)
+    const metrics = decode(object(await http.get()),ctx,grouping)
+    return metrics.length ? observations({...ctx,asOf:observedAt},metrics) : []
+  }
+  try {
+    const points = await read()
+    if (mode === 'history') return {observations:points}
+    const resources = new Map(points.filter(point => point.coverage === 'resource').map(point => [point.resourceId,{
+      id:point.resourceId,name:decodeURIComponent(point.resourceId.slice(point.resourceId.indexOf('/') + 1))
+    }]))
+    return {observations:points,resources:[...resources.values()]}
+  } catch (cause) {
+    if (!(cause instanceof OciPageLimit)) throw cause
+    // Query Oracle for its independent total. A prefix of a detailed report cannot supply the account total.
+    return {observations:await read('currency'),error:cause.code,refreshMetricIds:['oci.daily_cost']}
+  }
+}

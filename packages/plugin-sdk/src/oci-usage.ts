@@ -14,7 +14,6 @@ const regions = [
 ]
 export const ociUsageOrigins: readonly string[] = Object.freeze(regions.map(region => 'https://usageapi.' + region + '.oci.oraclecloud.com'))
 export const ociUsagePath = '/20200107/usage'
-const groupBy = ['service','resourceId','currency']
 const pageSize = 50
 const encoder = new TextEncoder()
 const algorithm = {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'}
@@ -67,11 +66,17 @@ function base64(bytes: ArrayBuffer) {
 
 type ReadPage = (url: URL, init: RequestInit) => Promise<{payload:unknown; headers:Headers}>
 
+export class OciPageLimit extends ProviderError {
+  constructor() { super('response_too_large') }
+}
+
 /** Signs only the reviewed daily Usage query. A pagination token can only become a query parameter. */
 export function createOciUsageReader(credentials: Record<string,string>, allowedOrigins: readonly string[], asOf: string,
-  maxRequests: number, readPage: ReadPage) {
+  maxRequests: number, readPage: ReadPage, grouping?: 'currency') {
   const origin = 'https://usageapi.' + credentials.region + '.oci.oraclecloud.com'
   if (!ociUsageOrigins.includes(origin) || !allowedOrigins.includes(origin)) throw new ProviderError('invalid_manifest')
+  if (grouping !== undefined && grouping !== 'currency') throw new ProviderError('invalid_manifest')
+  const groupBy = grouping === 'currency' ? ['currency'] : ['service','resourceId','currency']
   const tenancyOcid = credentials.tenancyOcid!
   const {periodStart, periodEnd} = previousUtcDay(instant(asOf,true))
   const body = JSON.stringify({tenantId:tenancyOcid,timeUsageStarted:periodStart,timeUsageEnded:periodEnd,
@@ -107,6 +112,7 @@ export function createOciUsageReader(credentials: Record<string,string>, allowed
         const token = result.headers.get('opc-next-page')
         if (token === null) return {items,tenancyOcid}
         if (!/^[\x21-\x7e]{1,4096}$/.test(token) || seen.has(token)) throw new ProviderError('invalid_response')
+        if (remaining === 0) throw new OciPageLimit()
         seen.add(token)
         url.searchParams.set('page',token)
       }

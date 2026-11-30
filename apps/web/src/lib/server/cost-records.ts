@@ -107,7 +107,16 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   // An account report and a resource report in the same currency may cover the same spend.
   const providerCurrency = (row: MonthlyRow) => JSON.stringify([row.providerId,row.billingCurrency]);
   const accounts = new Set(selected.filter(row => row.scope === 'account').map(providerCurrency));
-  const billable = selected.filter(row => row.scope === 'account' || !accounts.has(providerCurrency(row)));
+  // An OCI parent tenancy report can include child tenancy charges on the same day.
+  const ociWindows = Map.groupBy(selected.filter(row => row.providerId === 'oci' && row.scope === 'account' && row.grain === 'daily'),
+    row => JSON.stringify([row.billingCurrency,row.chargePeriodStart]));
+  const overlapping = new Set<MonthlyRow>();
+  for (const rows of ociWindows.values()) {
+    if (new Set(rows.map(row => row.billingAccountKey ?? row.connectionId)).size > 1) {
+      for (const row of rows) overlapping.add(row);
+    }
+  }
+  const billable = selected.filter(row => !overlapping.has(row) && (row.scope === 'account' || !accounts.has(providerCurrency(row))));
   return {selected,billable,ambiguous:ambiguous || billable.length < selected.length};
 }
 

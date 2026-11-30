@@ -9,9 +9,13 @@ export function readPosthogSpend(payload: Record<string,unknown>) {
   const period = payload.billing_period === null ? null : object(payload.billing_period)
   const details: NonNullable<RawMetric[2]> = {currency:'USD'}
   if (period) {
-    details.periodStart = instant(period.current_period_start)
-    details.periodEnd = instant(period.current_period_end)
-    if (details.periodStart >= details.periodEnd) throw new ProviderError('invalid_response')
+    const start = period.current_period_start === null ? undefined : instant(period.current_period_start)
+    const end = period.current_period_end === null ? undefined : instant(period.current_period_end)
+    if (start && end) {
+      if (start >= end) throw new ProviderError('invalid_response')
+      details.periodStart = start
+      details.periodEnd = end
+    }
   }
   const reportedDate = payload.usage_reported_through
   if (reportedDate != null) {
