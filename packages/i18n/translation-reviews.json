@@ -502,5 +502,19 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/supabase": {
+    "revision": "d62a270bc29467e58dd57e2168912d422b5367ced36300df49ef8c761c8b6d96",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

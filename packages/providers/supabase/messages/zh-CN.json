@@ -1,0 +1,10 @@
+{
+  "name": "Supabase",
+  "description": "项目数据库文件系统的已用、可用和总字节数。",
+  "permissions": "创建仅限此项目的个人访问令牌，只授予 Disk Config → Read（infra_disk_config_read） 权限。",
+  "projectId": "项目引用 ID",
+  "apiKey": "限定权限的个人访问令牌",
+  "filesystem_used_bytes": "文件系统已用空间",
+  "filesystem_available_bytes": "文件系统可用空间",
+  "filesystem_total_bytes": "文件系统总容量"
+}

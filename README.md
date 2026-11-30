@@ -26,7 +26,7 @@ pnpm preview
 
 The [provider matrix](docs/provider-matrix.md) lists implemented adapters, supported metrics, permissions, API endpoints, and the level of verification. The application stores provider credentials encrypted and makes read-only collection requests. When your provider exposes different scopes or plans, confirm access before adding the connection. The provider logos displayed in the dashboard and connection screens are [served from local assets](docs/provider-logo-sources.md).
 
-Current coverage is 34 external providers and 66 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live collection verification requires authorized provider accounts and is still pending.
+Current coverage is 35 external providers and 69 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live collection verification requires authorized provider accounts and is still pending.
 
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 

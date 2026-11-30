@@ -38,6 +38,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `scaleway.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/scaleway.svg) | CC0 collection |
 | `sendgrid.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sendgrid-icon.svg) | CC0 collection |
 | `sentry.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sentry-icon.svg) | CC0 collection |
+| `supabase.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/supabase-icon.svg) | CC0 collection |
 | `turso.svg` | [Turso documentation favicon](https://github.com/tursodatabase/turso-docs/blob/main/favicon.svg) | Official source. [MIT license](https://github.com/tursodatabase/turso-docs/blob/main/LICENSE) |
 | `twilio.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/twilio-icon.svg) | CC0 collection |
 | `upstash.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/upstash-icon.svg) | CC0 collection |

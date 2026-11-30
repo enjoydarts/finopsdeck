@@ -1,0 +1,10 @@
+{
+  "name": "Supabase",
+  "description": "プロジェクトのデータベースファイルシステムの使用量、空き容量、総容量をバイト単位で表示します。",
+  "permissions": "このプロジェクトを対象に、Disk Config → Read（infra_disk_config_read） 権限だけを付与した個人アクセストークンを作成してください。",
+  "projectId": "プロジェクト参照 ID",
+  "apiKey": "権限を限定した個人アクセストークン",
+  "filesystem_used_bytes": "ファイルシステムの使用量",
+  "filesystem_available_bytes": "ファイルシステムの空き容量",
+  "filesystem_total_bytes": "ファイルシステムの総容量"
+}

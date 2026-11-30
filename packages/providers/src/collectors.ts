@@ -1,3 +1,4 @@
+import { supabaseAdapter } from '../supabase/adapter.ts'
 import { awsAdapter } from '../aws/adapter.ts'
 import { waveAdapters } from './usage-adapters.ts'
 import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
@@ -96,6 +97,7 @@ function elevenlabs(row: Record<string,unknown>): RawMetric[] {
 }
 
 export const adapters = new Map<string,Adapter>([
+  ['supabase', supabaseAdapter],
   ['aws', awsAdapter],
   ...additionalAdapters,
   ...waveAdapters,

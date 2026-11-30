@@ -1,0 +1,10 @@
+{
+  "name": "Supabase",
+  "description": "專案資料庫檔案系統的已用、可用和總位元組數。",
+  "permissions": "建立僅限此專案的個人存取權杖，僅授予 Disk Config → Read（infra_disk_config_read） 權限。",
+  "projectId": "專案參照 ID",
+  "apiKey": "限定權限的個人存取權杖",
+  "filesystem_used_bytes": "檔案系統已用空間",
+  "filesystem_available_bytes": "檔案系統可用空間",
+  "filesystem_total_bytes": "檔案系統總容量"
+}

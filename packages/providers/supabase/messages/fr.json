@@ -1,0 +1,10 @@
+{
+  "name": "Supabase",
+  "description": "Octets utilisés, disponibles et totaux sur le système de fichiers de la base de données du projet.",
+  "permissions": "Créez un jeton d’accès personnel limité à ce projet avec la seule autorisation Disk Config → Read (infra_disk_config_read).",
+  "projectId": "Référence du projet",
+  "apiKey": "Jeton d’accès personnel à portée limitée",
+  "filesystem_used_bytes": "Espace utilisé sur le système de fichiers",
+  "filesystem_available_bytes": "Espace disponible sur le système de fichiers",
+  "filesystem_total_bytes": "Taille totale du système de fichiers"
+}

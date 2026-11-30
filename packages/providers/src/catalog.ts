@@ -67,6 +67,12 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['accepted_attachment_bytes','bytes','period_total'],['rate_limited_attachment_bytes','bytes','period_total']]
   }),
   manifest({
+    id:'supabase', name:'Supabase', category:'database', docsUrl:'https://supabase.com/docs/reference/api/v1-get-disk-utilization',
+    origin:'https://api.supabase.com', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['infra_disk_config_read'],
+    fields:[{id:'projectId',kind:'text',labelKey:'projectId',required:true},apiKey],
+    metrics:[['filesystem_used_bytes','bytes','gauge'],['filesystem_available_bytes','bytes','gauge'],['filesystem_total_bytes','bytes','gauge']]
+  }),
+  manifest({
     id:'neon', name:'Neon', category:'database', docsUrl:'https://neon.com/docs/guides/consumption-metrics',
     origin:'https://console.neon.tech', capabilities:['usage'], auth:'api_key', risk:'broad', minIntervalSeconds:900,
     fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true},

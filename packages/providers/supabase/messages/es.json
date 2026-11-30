@@ -1,0 +1,10 @@
+{
+  "name": "Supabase",
+  "description": "Bytes usados, disponibles y totales del sistema de archivos de la base de datos del proyecto.",
+  "permissions": "Crea un token de acceso personal limitado a este proyecto con el permiso Disk Config → Read (infra_disk_config_read) únicamente.",
+  "projectId": "Referencia del proyecto",
+  "apiKey": "Token de acceso personal con alcance limitado",
+  "filesystem_used_bytes": "Espacio usado en el sistema de archivos",
+  "filesystem_available_bytes": "Espacio disponible en el sistema de archivos",
+  "filesystem_total_bytes": "Tamaño total del sistema de archivos"
+}
