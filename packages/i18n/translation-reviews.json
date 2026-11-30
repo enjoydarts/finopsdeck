@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "f94e2af041d29560a6da07f64deffd2e8404ea8bb086b134f4b66d0cccb232d5",
+    "revision": "d7b3204d44d394ca642d41a5cdf3329321ee52c6095f6c5c25a9351f38840e64",
     "locales": [
       "de",
       "es",
@@ -28,17 +28,17 @@
     ]
   },
   "provider/cloudflare": {
-    "revision": "24bbaf03a73ca5c86ebaee82cc20d236a9e5140bf47fddc67ab4e2b84c716341",
+    "revision": "a1713522142e0febe1128efb35489396ce8c4e754ef67249d733928492a88f13",
     "locales": [
-      "ja",
-      "zh-CN",
-      "zh-TW",
-      "es",
-      "it",
-      "fr",
       "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
       "ko",
-      "pt"
+      "pt",
+      "zh-CN",
+      "zh-TW"
     ]
   },
   "provider/deepseek": {

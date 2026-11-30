@@ -1,4 +1,4 @@
-import { collectProvider, findProvider, ProviderError, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
+import { collectProviderPage, findProvider, ProviderError, type CollectionPage, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { balanceAlertWrites } from './balance-rules.ts';
@@ -18,6 +18,8 @@ export interface CollectionJob {
 interface CollectionTarget {
   providerId: string;
   encrypted: string;
+  cursor: string | null;
+  scanStartedAt: string | null;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
 
@@ -159,19 +161,28 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   if (!claim) return;
 
   const target = await DB.prepare(`
-    SELECT c.provider_id AS providerId, k.encrypted
+    SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor, c.collection_started_at AS scanStartedAt
     FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
   if (!target) return;
 
-  let points: readonly ProviderObservation[];
+  const scanStartedAt = target.scanStartedAt ?? job.observedAt;
+  let page: CollectionPage;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
     const adapter = outboundProviders.get(target.providerId);
-    points = adapter && values.transport === adapter.transport
-      ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt)
-      : await collectProvider(target.providerId, values, job.observedAt);
+    page = adapter && values.transport === adapter.transport
+      ? { observations: await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt) }
+      : await collectProviderPage(target.providerId, values, job.observedAt, target.cursor ?? undefined);
+    if (target.cursor && page.resources?.length) {
+      const repeated = await DB.prepare(`
+        SELECT 1 FROM collection_resources
+        WHERE connection_id = ? AND seen_at >= ? AND resource_id IN (SELECT value FROM json_each(?))
+        LIMIT 1
+      `).bind(job.connectionId, scanStartedAt, JSON.stringify(page.resources.map(({ id }) => id))).first();
+      if (repeated) throw new ProviderError('invalid_response');
+    }
   } catch (cause) {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
     await DB.batch([
@@ -182,15 +193,16 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
         ON CONFLICT DO NOTHING
       `).bind(crypto.randomUUID(), job.observedAt, job.connectionId, job.generation, job.leaseToken),
       DB.prepare(`
-        UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL
+        UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL,
+          collection_cursor = NULL, collection_started_at = NULL
         WHERE id = ? AND generation = ? AND lease_token = ?
       `).bind(cause instanceof ReauthorizationRequired ? 'paused' : 'partial', code, Date.now() + 30 * 60 * 1000, job.connectionId, job.generation, job.leaseToken)
     ]);
     return;
   }
 
-  const definition = findProvider(target.providerId);
-  const seconds = definition?.jobs[0]?.intervalSeconds ?? 3600;
+  const { observations: points, resources, nextCursor } = page;
+  const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   const writes = points.flatMap((point) => [
     persistMetric(DB, job, point, 'observations'),
     persistMetric(DB, job, point, 'metric_current')
@@ -199,23 +211,60 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     balanceAlertWrites(DB, job, points),
     thresholdAlertWrites(DB, job, target.providerId, points)
   ]);
+  writes.push(...balanceWrites, ...thresholdWrites);
+  if (resources?.length) {
+    writes.push(DB.prepare(`
+      INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
+      SELECT c.id, json_extract(r.value, '$.id'), json_extract(r.value, '$.name'), ?
+      FROM connections c CROSS JOIN json_each(?) r
+      WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
+      ON CONFLICT (connection_id, resource_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at
+      WHERE excluded.seen_at >= collection_resources.seen_at
+    `).bind(job.observedAt, JSON.stringify(resources), ...lease));
+  }
+
+  if (nextCursor) {
+    writes.push(DB.prepare(`
+      UPDATE connections SET status = 'pending', last_error = NULL, due_at = ?, collection_cursor = ?,
+        collection_started_at = ?, lease_token = NULL, lease_until = NULL
+      WHERE id = ? AND generation = ? AND lease_token = ?
+    `).bind(Date.now(), nextCursor, scanStartedAt, ...lease));
+    const results = await DB.batch(writes);
+    if (results.at(-1)?.meta.changes) await enqueueConnection(env, job.connectionId);
+    return;
+  }
+
+  const seconds = findProvider(target.providerId)?.jobs[0]?.intervalSeconds ?? 3600;
+  // A listed resource may omit its latest measurement. Keep its last measured value.
+  const inventoryFilter = resources === undefined ? '' : `
+    AND NOT EXISTS (
+      SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
+      AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
+    )`;
   writes.push(
-    ...balanceWrites,
-    ...thresholdWrites,
     DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
+      ${inventoryFilter}
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.connectionId, job.observedAt, job.connectionId, job.generation, job.leaseToken),
+    `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
+  );
+  if (resources !== undefined) {
+    writes.push(DB.prepare(`
+      DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
+      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(job.connectionId, scanStartedAt, ...lease));
+  }
+  writes.push(
     DB.prepare(`
       UPDATE alerts SET resolved_at = ? WHERE connection_id = ? AND kind = 'connection_failed' AND resolved_at IS NULL
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.observedAt, job.connectionId, job.connectionId, job.generation, job.leaseToken),
     DB.prepare(`
       UPDATE connections SET status = 'connected', last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
-        last_error = NULL, due_at = ?,
-        lease_token = NULL, lease_until = NULL
+        last_error = NULL, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
+        lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(job.observedAt, Date.now() + seconds * 1000, job.connectionId, job.generation, job.leaseToken)
+    `).bind(job.observedAt, Date.now() + seconds * 1000, resources === undefined ? null : job.observedAt, ...lease)
   );
   await DB.batch(writes);
 }

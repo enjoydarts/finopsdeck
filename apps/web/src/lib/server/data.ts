@@ -65,6 +65,31 @@ export function connection(db: D1Database, id: string): Promise<Connection | nul
   return db.prepare(`SELECT ${connectionColumns} FROM connections WHERE id = ?`).bind(id).first<Connection>();
 }
 
+export async function collectionInventory(db: D1Database, connectionId: string, metricId: string, page: number) {
+  const pageSize = 50;
+  const { results } = await db.prepare(`
+    WITH inventory_page AS (
+      SELECT resource_id, name, seen_at FROM collection_resources WHERE connection_id = ?
+      ORDER BY name COLLATE NOCASE, resource_id LIMIT ? OFFSET ?
+    )
+    SELECT c.resource_inventory_at AS completedAt, r.resource_id AS id, r.name, m.value
+    FROM connections c LEFT JOIN inventory_page r ON TRUE
+    LEFT JOIN metric_current m ON m.connection_id = c.id AND m.resource_id = r.resource_id
+      AND m.metric_id = ? AND m.currency = '' AND m.observed_at >= r.seen_at
+    WHERE c.id = ? ORDER BY r.name COLLATE NOCASE, r.resource_id
+  `).bind(connectionId, pageSize + 1, (page - 1) * pageSize, metricId, connectionId)
+    .all<{ completedAt: string | null; value: string | null } & (
+      { id: string; name: string } | { id: null; name: null }
+    )>();
+  const rows = results.flatMap(({ id, name, value }) => id === null ? [] : [{ id, name, value }]);
+  return {
+    available: Boolean(results[0]?.completedAt || results[0]?.id),
+    rows: rows.slice(0, pageSize),
+    page,
+    hasNext: results.length > pageSize
+  };
+}
+
 interface MetricQuery {
   connectionId?: string;
   kinds?: readonly string[];

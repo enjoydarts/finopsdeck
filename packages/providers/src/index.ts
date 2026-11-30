@@ -1,12 +1,14 @@
 export * from './public.ts'
-export { ProviderError, type ProviderErrorCode } from '../../plugin-sdk/src/types.ts'
-import { createProviderHttp, instant, object, ProviderError, validateCredentials, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
+export { ProviderError, type CollectionPage, type CollectionResource, type ProviderErrorCode } from '../../plugin-sdk/src/types.ts'
+import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
+import { cloudflareCredentials, cloudflareEndpoint, cloudflarePlugin } from '../cloudflare/adapter.ts'
 import { findProvider } from './catalog.ts'
 import { adapters, observations } from './collectors.ts'
 
 export function findPlugin(id: string): ProviderPlugin | undefined {
   const manifest = findProvider(id)
   if (!manifest) return undefined
+  if (id === 'cloudflare') return cloudflarePlugin(manifest)
   const adapter = adapters.get(id)
   if (!manifest.synthetic && !adapter) throw new ProviderError('invalid_manifest')
   async function snapshot(ctx: ProviderContext) {
@@ -40,22 +42,43 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   }
 }
 
-/** Collect a single snapshot, with a new request budget for this connection and run. */
-export async function collectProvider(id: string, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch): Promise<readonly ProviderObservation[]> {
+/** Collect one snapshot page using only the provider's reviewed route. */
+export async function collectProviderPage(id: string, credentials: Record<string,string>, asOf: string, cursor?: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
   const adapter = adapters.get(id)
-  const http = adapter
-    ? createProviderHttp(plugin.manifest,adapter,credentials,fetcher,undefined,now)
+  const endpoint = id === 'cloudflare' ? cloudflareEndpoint : adapter
+  const values = id === 'cloudflare' ? cloudflareCredentials(credentials) : credentials
+  const http = endpoint
+    ? createProviderHttp(plugin.manifest,endpoint,values,fetcher,undefined,now)
     : {get:async () => { throw new ProviderError('invalid_manifest') }}
-  if (!adapter) validateCredentials(plugin.manifest,credentials)
+  if (!endpoint) validateCredentials(plugin.manifest,values)
   let resourceId = 'account'
-  if (credentials.databaseId) resourceId = (id === 'cloudflare' ? 'd1/' : 'redis/') + credentials.databaseId
-  if (id === 'github') resourceId = 'organization/' + credentials.organization!.toLowerCase()
-  if (id === 'vercel') resourceId = 'organization/' + credentials.organizationId
-  if (id === 'neon' || id === 'sentry') resourceId = 'project/' + credentials.projectId
-  if (adapter?.resourceId) resourceId = adapter.resourceId(credentials)
-  const page = await plugin.collect({now,resourceId,http}, 'snapshot')
-  return page.observations
+  if (values.databaseId) resourceId = 'redis/' + values.databaseId
+  if (id === 'github') resourceId = 'organization/' + values.organization!.toLowerCase()
+  if (id === 'vercel') resourceId = 'organization/' + values.organizationId
+  if (id === 'neon' || id === 'sentry') resourceId = 'project/' + values.projectId
+  if (adapter?.resourceId) resourceId = adapter.resourceId(values)
+  return plugin.collect({now,resourceId,http}, 'snapshot',cursor)
+}
+
+/** Collect observations for a snapshot within a bounded number of requests. */
+export async function collectProvider(id: string, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch): Promise<readonly ProviderObservation[]> {
+  if (id !== 'cloudflare') return (await collectProviderPage(id,credentials,asOf,undefined,fetcher)).observations
+
+  const points: ProviderObservation[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  for (let request = 0; request < 10; request++) {
+    const page = await collectProviderPage(id,credentials,asOf,cursor,fetcher)
+    for (const resource of page.resources ?? []) {
+      if (seen.has(resource.id)) throw new ProviderError('invalid_response')
+      seen.add(resource.id)
+    }
+    points.push(...page.observations)
+    cursor = page.nextCursor
+    if (cursor === undefined) return points
+  }
+  throw new ProviderError('upstream_error')
 }

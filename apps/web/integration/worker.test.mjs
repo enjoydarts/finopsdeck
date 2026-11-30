@@ -49,7 +49,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
-      INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});`);
+      INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});
+      INSERT INTO connections (id, provider_id, label, status, created_at, due_at, resource_inventory_at)
+      VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'paused', '${fxDate}', 0, '${fxDate}');
+      WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
+      INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
+      SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
+      INSERT INTO metric_current (connection_id, resource_id, metric_id, kind, value, unit, source, quality, coverage, completeness, observed_at)
+      VALUES ('d1-fixture', 'd1/a0000000-0000-0000-0000-000000000001', 'cloudflare.d1_storage', 'gauge', '1048576',
+        'bytes', 'fixture', 'actual', 'resource', 'complete', '${fxDate}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -137,6 +145,26 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboard, /<html lang="ja"(?:\s|>)/);
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
+
+    const cloudflareWizard = await request('/connections?provider=cloudflare');
+    assert.equal(cloudflareWizard.status, 200);
+    const cloudflareForm = await cloudflareWizard.text();
+    assert.match(cloudflareForm, /name="accountId"/);
+    assert.match(cloudflareForm, /name="apiKey"/);
+    assert.doesNotMatch(cloudflareForm, /name="databaseId"/);
+    const inventory = await request('/connections/d1-fixture');
+    assert.equal(inventory.status, 200);
+    const inventoryMarkup = (await inventory.text()).match(/<section[^>]+id="database-inventory"[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(inventoryMarkup, /database-001/);
+    assert.match(inventoryMarkup, /1,048,576/);
+    assert.match(inventoryMarkup, /database-002[\s\S]*?—/);
+    assert.match(inventoryMarkup, /href="\?databases=2#database-inventory"/);
+    assert.doesNotMatch(inventoryMarkup, /database-051/);
+    const nextPage = await request('/connections/d1-fixture?databases=2');
+    assert.equal(nextPage.status, 200);
+    const nextMarkup = await nextPage.text();
+    assert.match(nextMarkup, /database-051/);
+    assert.match(nextMarkup, /href="\?databases=1#database-inventory"/);
 
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);

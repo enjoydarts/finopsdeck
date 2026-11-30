@@ -73,14 +73,21 @@ export interface ProviderContext {
   readonly now: string
   readonly resourceId: string
   /** Bound to this connection and one statically reviewed route. */
-  readonly http: {get(): Promise<unknown>}
+  readonly http: {get(page?: number): Promise<unknown>}
 }
 export interface DiscoveryPage {
   readonly capabilities: readonly Capability[]
   readonly resources: readonly {id: string; coverage: 'account' | 'resource'}[]
+  readonly nextCursor?: string
+}
+export interface CollectionResource {
+  readonly id: string
+  readonly name: string
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  readonly resources?: readonly CollectionResource[]
+  readonly nextCursor?: string
 }
 export interface ProviderPlugin {
   readonly manifest: Manifest

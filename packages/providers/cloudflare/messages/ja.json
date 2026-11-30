@@ -1,9 +1,8 @@
 {
   "name": "Cloudflare",
-  "description": "D1 データベース1件のストレージ使用量（バイト）。",
+  "description": "アカウント内のすべての D1 データベースの使用容量（バイト）。後から追加したデータベースも自動で収集します。",
   "permissions": "対象アカウントに限り D1 Metadata Read 権限を付与してください。",
   "accountId": "アカウント ID",
-  "databaseId": "D1 データベース ID",
   "apiKey": "API トークン",
   "d1_storage": "D1 データベース使用容量"
 }

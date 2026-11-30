@@ -1,9 +1,8 @@
 {
   "name": "Cloudflare",
-  "description": "Speicher einer D1-Datenbank in Bytes.",
+  "description": "Speicher in Bytes für alle D1-Datenbanken im Konto. Neue Datenbanken werden automatisch erkannt.",
   "permissions": "Token auf D1 Metadata Read im ausgewählten Konto beschränken.",
   "accountId": "Konto-ID",
-  "databaseId": "D1-Datenbank-ID",
   "apiKey": "API-Token",
   "d1_storage": "D1-Datenbankspeicher"
 }

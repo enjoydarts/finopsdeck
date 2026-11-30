@@ -1,9 +1,8 @@
 {
   "name": "Cloudflare",
-  "description": "Armazenamento em bytes de um banco de dados D1.",
+  "description": "Armazenamento em bytes de todos os bancos de dados D1 da conta, incluindo os adicionados posteriormente.",
   "permissions": "Restrinja o token a D1 Metadata Read na conta selecionada.",
   "accountId": "ID da conta",
-  "databaseId": "ID do banco D1",
   "apiKey": "Token de API",
   "d1_storage": "Armazenamento do banco D1"
 }

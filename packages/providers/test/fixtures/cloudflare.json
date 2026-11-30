@@ -1,1 +1,1 @@
-{"success":true,"errors":[],"messages":[],"result":{"file_size":143360}}
+{"success":true,"errors":[],"messages":[],"result":[{"uuid":"00000000-0000-4000-8000-000000000001","name":"test-db","file_size":143360}],"result_info":{"count":1,"page":1,"per_page":100,"total_count":1}}

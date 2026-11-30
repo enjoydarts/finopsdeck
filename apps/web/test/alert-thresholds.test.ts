@@ -44,7 +44,8 @@ async function fixture(provider: string, credentials: Record<string, string> = {
   sqlite.exec("INSERT INTO admin VALUES (1,'hash','https://admin.example','en','UTC','USD','2026-01-01')");
   sqlite.prepare("INSERT INTO connections(id, provider_id, label, status, created_at, due_at) VALUES ('c', ?, 'Private account', 'connected', '2026-01-01', 0)").run(provider);
   sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run('c', await encryptCredentials(key, 'c', credentials));
-  const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key } as Env;
+  const queued: unknown[] = [];
+  const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key, COLLECT_QUEUE: { send: async (job: unknown) => { queued.push(job); } } } as unknown as Env;
 
   async function collect(observedAt: string, response: unknown, newLease?: () => void) {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
@@ -58,10 +59,67 @@ async function fixture(provider: string, credentials: Record<string, string> = {
     }
   }
   return {
-    sqlite, db, env, collect,
+    sqlite, db, env, collect, queued,
     all: (sql: string) => sqlite.prepare(sql).all().map((row) => ({ ...row }))
   };
 }
+
+const d1Id = (index: number) => 'a0000000-0000-0000-0000-' + String(index).padStart(12, '0');
+const d1Row = (index: number) => ({ uuid: d1Id(index), name: 'database-' + index, file_size: index * 4096 });
+const d1List = (page: number, total: number, rows: object[]) => ({
+  success: true, errors: [], result: rows,
+  result_info: { page, per_page: 100, total_count: total, count: rows.length }
+});
+
+test('a D1 account scan continues across jobs and removes obsolete current data only after its last page', async () => {
+  const { sqlite, all, collect, queued } = await fixture('cloudflare', {
+    accountId: 'a'.repeat(32), apiKey: 'fixture', databaseId: d1Id(101)
+  });
+  try {
+    await collect('2026-11-29T10:00:00.000Z', d1List(1, 2, [d1Row(101), d1Row(102)]));
+    const current = () => all('SELECT resource_id FROM metric_current').map(row => row.resource_id);
+    const status = () => all('SELECT status, collection_cursor AS cursor FROM connections')[0]!;
+    assert.equal(status().status, 'connected');
+    assert.equal(current().length, 2);
+
+    await collect('2026-11-29T11:00:00.000Z', d1List(1, 101, Array.from({ length: 100 }, (_, i) => d1Row(i + 1))));
+    assert.equal(status().status, 'pending');
+    assert.ok(status().cursor);
+    assert.equal(queued.length, 1);
+    assert.ok(current().includes('d1/' + d1Id(102)));
+
+    const { uuid, name } = d1Row(101);
+    await collect('2026-11-29T11:01:00.000Z', d1List(2, 101, [{ uuid, name: name + '-renamed' }]));
+    assert.deepEqual(status(), { status: 'connected', cursor: null });
+    assert.equal(current().length, 101);
+    assert.ok(current().includes('d1/' + d1Id(101)));
+    assert.ok(!current().includes('d1/' + d1Id(102)));
+    assert.deepEqual(all("SELECT name FROM collection_resources WHERE resource_id = 'd1/" + d1Id(101) + "'"), [
+      { name: 'database-101-renamed' }
+    ]);
+
+    await collect('2026-11-29T12:00:00.000Z', d1List(1, 0, []));
+    assert.equal(status().status, 'connected');
+    assert.equal(current().length, 0);
+    assert.equal(all('SELECT * FROM collection_resources').length, 0);
+    assert.equal(all('SELECT * FROM observations').length, 102);
+  } finally { sqlite.close(); }
+});
+
+test('a failed D1 continuation preserves previous data and restarts inventory from the first page', async () => {
+  const { sqlite, all, collect } = await fixture('cloudflare', { accountId: 'a'.repeat(32), apiKey: 'fixture' });
+  try {
+    await collect('2026-11-29T10:00:00.000Z', d1List(1, 1, [d1Row(102)]));
+    await collect('2026-11-29T11:00:00.000Z', d1List(1, 101, Array.from({ length: 100 }, (_, i) => d1Row(i + 1))));
+    await collect('2026-11-29T11:01:00.000Z', d1List(2, 101, [d1Row(1)]));
+    assert.deepEqual(all('SELECT status, last_error AS error, collection_cursor AS cursor FROM connections'), [
+      { status: 'partial', error: 'invalid_response', cursor: null }
+    ]);
+    assert.equal(all("SELECT value FROM metric_current WHERE resource_id = 'd1/" + d1Id(102) + "'").length, 1);
+    await collect('2026-11-29T12:00:00.000Z', d1List(1, 1, [d1Row(103)]));
+    assert.deepEqual(all('SELECT resource_id FROM metric_current'), [{ resource_id: 'd1/' + d1Id(103) }]);
+  } finally { sqlite.close(); }
+});
 
 function resend(used: number, dailyReset: string | null, dailyLimit = 100) {
   return {

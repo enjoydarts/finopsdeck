@@ -1,9 +1,8 @@
 {
   "name": "Cloudflare",
-  "description": "單一 D1 資料庫的儲存用量（位元組）。",
+  "description": "帳戶內所有 D1 資料庫的儲存用量（位元組），包含之後新增的資料庫。",
   "permissions": "請將權杖限制為所選帳戶的 D1 Metadata Read 權限。",
   "accountId": "帳戶 ID",
-  "databaseId": "D1 資料庫 ID",
   "apiKey": "API 權杖",
   "d1_storage": "D1 資料庫儲存用量"
 }

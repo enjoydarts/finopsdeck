@@ -90,7 +90,8 @@ export const actions: Actions = {
     if (typeof id !== 'string') return fail(400, { error: 'error.invalidForm' as const });
     const result = await locals.env.DB.prepare(`
       UPDATE connections SET status = 'paused',
-        generation = generation + 1, lease_token = NULL, lease_until = NULL, due_at = ?
+        generation = generation + 1, lease_token = NULL, lease_until = NULL, due_at = ?,
+        collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ?
     `).bind(Date.now(), id).run();
     if (!result.meta.changes) return fail(404, { error: 'error.connectionNotFound' as const });

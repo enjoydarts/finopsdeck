@@ -5,6 +5,7 @@ import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
+  readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -31,7 +32,6 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   }
   if (manifest.id === 'sentry' && !/^[1-9]\d{0,19}$/.test(credentials.projectId!)) throw new ProviderError('invalid_credentials')
   if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
-  if (manifest.id === 'cloudflare' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.databaseId!)) throw new ProviderError('invalid_credentials')
   if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
   if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
@@ -163,7 +163,13 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   }
   let remaining = manifest.jobs[0]!.maxRequests
   return {
-    async get(): Promise<unknown> {
+    async get(page?: number): Promise<unknown> {
+      let requestUrl = url
+      if (page !== undefined) {
+        if (endpoint.pageParameter !== 'page' || !Number.isSafeInteger(page) || page < 1) throw new ProviderError('unsupported_cursor')
+        requestUrl = new URL(url)
+        requestUrl.searchParams.set(endpoint.pageParameter, String(page))
+      }
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
@@ -204,9 +210,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       try {
         return await Promise.race([timeout, (async () => {
           const init = endpoint.auth === 'aws-freetier'
-            ? await awsAccountPlanRequest(url, credentials)
+            ? await awsAccountPlanRequest(requestUrl, credentials)
             : {method:body === undefined ? 'GET' : 'POST', body, headers}
-          response = await fetcher(url, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+          response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
           if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')
           return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])

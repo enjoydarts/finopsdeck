@@ -47,10 +47,9 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['free_plan_credits','money','balance']]
   }),
   manifest({
-    id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/get/',
+    id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/',
     origin:'https://api.cloudflare.com', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['D1 Metadata Read'],
-    fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true},
-      {id:'databaseId', kind:'text', labelKey:'databaseId', required:true}, apiKey],
+    fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true}, apiKey],
     metrics:[['d1_storage','bytes','gauge']]
   }),
   manifest({

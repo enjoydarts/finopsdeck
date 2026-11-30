@@ -80,13 +80,6 @@ export const additionalAdapters: [string,Adapter][] = [
   ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',decode:vercel}],
   ['sentry',{auth:'bearer',path:'/api/0/organizations/{organization}/stats_v2/?project={projectId}&category=attachment&field=sum(quantity)&groupBy=category&groupBy=outcome&interval=1d',
     window:'previous_utc_day_start_end',decode:sentry}],
-  ['cloudflare',{
-    auth:'bearer',path:'/client/v4/accounts/{accountId}/d1/database/{databaseId}?fields=file_size',
-    decode(payload) {
-      if (payload.success !== true || !Array.isArray(payload.errors) || payload.errors.length) throw new ProviderError('invalid_response')
-      return [['d1_storage',object(payload.result).file_size]]
-    }
-  }],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1', window:'previous_utc_day_unix',decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',decode:anthropic}],
   ['twilio',{

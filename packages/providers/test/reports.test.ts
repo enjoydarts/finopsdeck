@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { collectProvider } from '../src/index.ts'
+import { collectProvider, collectProviderPage } from '../src/index.ts'
 
 const asOf = '2026-11-29T17:55:24.000Z'
 const key = {apiKey:'test-reports-only'}
 const account = '00000000000000000000000000000000'
 const database = '00000000-0000-4000-8000-000000000001'
+const cloudflareCredentials = {...key,accountId:account}
+const cloudflareURL = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/d1/database'
+type Database = {uuid:string; name:string; file_size?:number | null}
+
+function d1Response(result: Database[], page: number, total: number) {
+  return {success:true, errors:[], messages:[], result,
+    result_info:{count:result.length,page,per_page:100,total_count:total}}
+}
+
+function d1Rows(offset: number, count: number): Database[] {
+  return Array.from({length:count}, (_, index) => {
+    const id = offset + index + 1
+    return {uuid:'00000000-0000-4000-8000-' + String(id).padStart(12,'0'),name:'test-db-' + id,file_size:id}
+  })
+}
 interface Example {
   id: string
   url: string
@@ -15,7 +30,6 @@ interface Example {
   values: string[]
 }
 const examples: Example[] = [
-  {id:'cloudflare',url:'https://api.cloudflare.com/client/v4/accounts/' + account + '/d1/database/' + database + '?fields=file_size',credentials:{...key,accountId:account,databaseId:database},values:['143360']},
   {id:'twilio',url:'https://api.twilio.com/2010-04-01/Accounts/AC' + account + '/Balance.json',credentials:{...key,accountSid:'AC' + account},auth:['authorization','Basic ' + btoa('AC' + account + ':' + key.apiKey)],values:['48.23']},
   {id:'openai',url:'https://api.openai.com/v1/organization/costs?bucket_width=1d&limit=1&start_time=1795824000&end_time=1795910400',values:['0.000000000000000123']},
   {id:'anthropic',url:'https://api.anthropic.com/v1/organizations/analytics/cost?limit=1&starting_at=2026-11-28T00%3A00%3A00.000Z&ending_at=2026-11-29T00%3A00%3A00.000Z',auth:['x-api-key',key.apiKey],values:['-12.34000001','50']},
@@ -41,10 +55,6 @@ for (const example of examples) {
     })
     assert.equal(calls,1)
     assert.deepEqual(rows.map(row => row.value),example.values)
-    if (example.id === 'cloudflare') {
-      assert.equal(rows[0]?.resourceId,'d1/' + database)
-      assert.equal(rows[0]?.unit,'bytes')
-    }
     if (['openai','anthropic'].includes(example.id)) {
       assert.equal(rows[0]?.periodStart,'2026-11-28T00:00:00.000Z')
       assert.equal(rows[0]?.periodEnd,'2026-11-29T00:00:00.000Z')
@@ -53,6 +63,95 @@ for (const example of examples) {
     if (example.id === 'twilio') assert.equal(rows[0]?.currency,'EUR')
   })
 }
+
+test('Cloudflare obtains storage from the account list with legacy saved credentials', async () => {
+  const body = await readFile(new URL('./fixtures/cloudflare.json',import.meta.url),'utf8')
+  let calls = 0
+  const rows = await collectProvider('cloudflare',{...cloudflareCredentials,databaseId:'obsolete-value'},asOf,
+    async (input, init) => {
+      calls++
+      const url = new URL(String(input))
+      assert.equal(url.origin + url.pathname,cloudflareURL)
+      assert.deepEqual(Object.fromEntries(url.searchParams),{fields:'uuid,name,file_size',per_page:'100',page:'1'})
+      assert.equal(init?.method,'GET')
+      assert.equal(init?.redirect,'manual')
+      assert.equal(new Headers(init?.headers).get('authorization'),'Bearer ' + key.apiKey)
+      return new Response(body,{headers:{'content-type':'application/json'}})
+    })
+  assert.equal(calls,1)
+  assert.deepEqual(rows.map(row => [row.resourceId,row.value,row.unit,row.coverage]),[
+    ['d1/' + database,'143360','bytes','resource']
+  ])
+})
+
+test('Cloudflare collection returns one page at a time and includes names without sizes', async () => {
+  const first = d1Rows(0,100)
+  const last = d1Rows(100,3)
+  delete last[0]!.file_size
+  last[1]!.file_size = null
+  last[2]!.file_size = 0
+  const requests: string[] = []
+  const fetcher: typeof fetch = async input => {
+    const page = new URL(String(input)).searchParams.get('page')!
+    requests.push(page)
+    return Response.json(page === '1' ? d1Response(first,1,103) : d1Response(last,2,103))
+  }
+  const page = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,fetcher)
+  assert.deepEqual(requests,['1'])
+  assert.equal(page.observations.length,100)
+  assert.equal(page.resources?.length,100)
+  assert.equal(typeof page.nextCursor,'string')
+  const next = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,page.nextCursor,fetcher)
+  assert.deepEqual(requests,['1','2'])
+  assert.deepEqual(next.resources,last.map(row => ({id:'d1/' + row.uuid,name:row.name})))
+  assert.deepEqual(next.observations.map(row => [row.resourceId,row.value]),[
+    ['d1/00000000-0000-4000-8000-000000000103','0']
+  ])
+  assert.equal(next.nextCursor,undefined)
+  requests.length = 0
+  const all = await collectProvider('cloudflare',cloudflareCredentials,asOf,fetcher)
+  assert.deepEqual(requests,['1','2'])
+  assert.deepEqual(all,[...page.observations,...next.observations])
+})
+
+test('Cloudflare reports a confirmed empty inventory', async () => {
+  const page = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
+    async () => Response.json(d1Response([],1,0)))
+  assert.deepEqual(page,{resources:[],observations:[]})
+})
+
+test('Cloudflare rejects incomplete pages and changes to the total during pagination', async () => {
+  const records = d1Rows(0,100)
+  const first = d1Response(records,1,101)
+  const page = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
+    async () => Response.json(first))
+  await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,page.nextCursor,
+    async () => Response.json(d1Response(d1Rows(100,2),2,102))),{code:'invalid_response'})
+  for (const invalid of [
+    {...first,result:records.slice(0,99)},
+    {...first,result:[...records.slice(0,99),records[0]]},
+    {...first,result_info:{...first.result_info,page:2}},
+    {...first,result_info:{...first.result_info,per_page:10000}},
+    {...first,result_info:{...first.result_info,total_count:-1}},
+    {...first,result_info:{...first.result_info,total_count:100.25}},
+    {...first,result_info:undefined}
+  ]) {
+    await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
+      async () => Response.json(invalid)),{code:'invalid_response'})
+  }
+  await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,'https://example.com',
+    async () => assert.fail('A malformed cursor must never issue a request')),{code:'unsupported_cursor'})
+})
+
+test('Cloudflare caps the convenience collection at ten external reads', async () => {
+  let calls = 0
+  const fetcher: typeof fetch = async () => {
+    const page = ++calls
+    return Response.json(d1Response(d1Rows((page - 1) * 100,100),page,1001))
+  }
+  await assert.rejects(collectProvider('cloudflare',cloudflareCredentials,asOf,fetcher),{code:'upstream_error'})
+  assert.equal(calls,10)
+})
 test('incomplete or mismatched reporting windows cannot become an authoritative zero', async () => {
   for (const id of ['openai','anthropic']) {
     const body = JSON.parse(await readFile(new URL('./fixtures/' + id + '.json',import.meta.url),'utf8'))

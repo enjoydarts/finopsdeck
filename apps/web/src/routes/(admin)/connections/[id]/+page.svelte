@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatDateTime, t } from '$lib/i18n';
-  import { findProvider } from '$lib/providers';
+  import { formatDateTime, formatNumber, t } from '$lib/i18n';
+  import { findProvider, providerText } from '$lib/providers';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import Observations from '$lib/ui/Observations.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
@@ -66,8 +66,58 @@
   {/if}
 </section>
 
-<Observations {locale} {timeZone} rows={data.metrics}
-  title={t(locale, 'dashboard.metrics')} emptyText={t(locale, 'dashboard.emptyTitle')} detailed linkConnections={false} />
+{#if data.inventory?.available}
+  <section class="panel observations" id="database-inventory" aria-labelledby="database-inventory-title">
+    <header class="panel-heading">
+      <h2 id="database-inventory-title">{t(locale, 'connections.databases')}</h2>
+    </header>
+    {#if data.inventory.rows.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+      <div class="table-scroll" role="region" aria-labelledby="database-inventory-title" tabindex="0">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">{t(locale, 'common.name')}</th>
+              <th scope="col">{providerText(locale, connection.providerId, 'd1_storage')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each data.inventory.rows as row (row.id)}
+              <tr>
+                <th scope="row">
+                  <span class="table-title">{row.name}</span>
+                  <span class="table-secondary">{row.id}</span>
+                </th>
+                <td class="numeric-value">
+                  {#if row.value !== null}
+                    {formatNumber(locale, row.value)} <small>{t(locale, 'metric.bytes')}</small>
+                  {:else}
+                    {t(locale, 'common.emptyValue')}
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}
+      <p class="panel-empty">{t(locale, 'connections.noDatabases')}</p>
+    {/if}
+    {#if data.inventory.page > 1 || data.inventory.hasNext}
+      <nav class="filter-bar" aria-labelledby="database-inventory-title">
+        {#if data.inventory.page > 1}
+          <a class="button button-secondary" href={'?databases=' + (data.inventory.page - 1) + '#database-inventory'}>{t(locale, 'projects.previous')}</a>
+        {/if}
+        {#if data.inventory.hasNext}
+          <a class="button button-secondary" href={'?databases=' + (data.inventory.page + 1) + '#database-inventory'}>{t(locale, 'projects.next')}</a>
+        {/if}
+      </nav>
+    {/if}
+  </section>
+{:else}
+  <Observations {locale} {timeZone} rows={data.metrics}
+    title={t(locale, 'dashboard.metrics')} emptyText={t(locale, 'dashboard.emptyTitle')} detailed linkConnections={false} />
+{/if}
 
 <Observations {locale} {timeZone} rows={data.history}
   title={t(locale, 'connections.collectionHistory')} emptyText={t(locale, 'dashboard.emptyTitle')}
