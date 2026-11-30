@@ -1,6 +1,7 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
+import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
 import {
   channelKinds, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
 } from '../../../../../packages/notifications/src/index.ts';
@@ -92,6 +93,8 @@ interface ClaimedDelivery {
   currency: string | null;
   amount: string | null;
   threshold: string | null;
+  thresholdUnit: string | null;
+  limitValue: string | null;
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
@@ -99,21 +102,31 @@ function deliveryMessage(job: ClaimedDelivery): string {
   const provider = job.providerId ? findProvider(job.providerId) : undefined;
   const service = provider?.synthetic ? t(job.locale, 'connections.synthetic') : provider?.name ?? t(job.locale, 'common.unknown');
   const low = job.alertKind === 'low_balance';
+  const quota = job.alertKind === 'quota_threshold';
+  const budget = job.alertKind === 'budget_threshold';
   const details: string[] = [];
-  const { currency, metricId, amount, threshold } = job;
+  const { currency, metricId, amount, threshold, thresholdUnit, limitValue } = job;
+  if (provider && metricId && provider.metrics.some((metric) => metric.id === metricId)) {
+    details.push(providerText(job.locale, provider.id, metricId));
+  }
   if (low && currency && amount !== null && threshold !== null) {
     // Keep sub-cent differences visible without converting either decimal string to Number.
     const money = (value: string) => formatNumber(job.locale, value, {
       style: 'currency', currency, maximumFractionDigits: Math.min(100, Math.max(3, value.split('.')[1]?.length ?? 0))
     });
-    if (provider && metricId && provider.metrics.some((metric) => metric.id === metricId)) {
-      details.push(providerText(job.locale, provider.id, metricId));
-    }
     details.push(t(job.locale, 'balanceRules.observed') + ' · ' + money(amount),
       t(job.locale, 'balanceRules.threshold') + ' · ' + money(threshold));
   }
+  if ((quota || budget) && amount !== null && limitValue !== null && thresholdUnit) {
+    const value = (input: string) => formatAlertValue(job.locale, input, currency, thresholdUnit);
+    details.push(t(job.locale, 'metric.value') + ' · ' + value(amount),
+      t(job.locale, budget ? 'alertRules.budgetAmount' : 'metric.limit') + ' · ' + value(limitValue));
+    if (quota && threshold !== null) details.push(formatQuotaThreshold(job.locale, threshold));
+  }
+  const title = quota ? 'alerts.quotaThreshold' : budget ? 'alerts.budgetThreshold'
+    : low ? 'alerts.lowBalance' : 'alerts.connectionFailed';
   return [
-    t(job.locale, 'brand.name') + ' · ' + t(job.locale, low ? 'alerts.lowBalance' : 'alerts.connectionFailed'),
+    t(job.locale, 'brand.name') + ' · ' + t(job.locale, title),
     service, ...details, formatDateTime(job.locale, job.timeZone, job.observedAt) + ' (' + job.timeZone + ')', job.origin + '/alerts'
   ].join('\n');
 }
@@ -146,11 +159,16 @@ export async function drainNotificationOutbox(
     if (!claim) continue;
     const job = await db.prepare(`
       SELECT n.kind, n.revision, n.encrypted, o.locale, c.provider_id AS providerId,
-        a.kind AS alertKind, d.metric_id AS metricId, d.currency, d.amount, d.threshold,
-        a.created_at AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
+        COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id) AS metricId,
+        COALESCE(d.currency, NULLIF(v.currency, '')) AS currency,
+        COALESCE(d.amount, v.amount) AS amount, COALESCE(d.threshold, v.threshold) AS threshold,
+        v.unit AS thresholdUnit, v.limit_value AS limitValue,
+        COALESCE(a.created_at, v.created_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
       FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
       JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
-      LEFT JOIN connections c ON c.id = a.connection_id LEFT JOIN balance_alert_details d ON d.alert_id = a.id
+      LEFT JOIN threshold_alerts v ON v.id = o.threshold_alert_id
+      LEFT JOIN connections c ON c.id = COALESCE(a.connection_id, v.connection_id)
+      LEFT JOIN balance_alert_details d ON d.alert_id = a.id
       WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
     `).bind(id, token).first<ClaimedDelivery>();
     if (!job) continue;

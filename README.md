@@ -32,6 +32,8 @@ Use **Projects** to assign a percentage of a connection's reported costs to a pr
 
 Use **Costs** to view the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
 
+Use **Alerts → Rules** to set quota and spending thresholds. For DigitalOcean, the connection form offers OAuth for read-only billing collection through its Accounts MCP server. See the [operations guide](docs/operations.md) for supported scopes and verification.
+
 Use **Settings** to change the language, time zone, or display currency independently. Add dated reference rates in **Settings → Exchange rates** to show a display equivalent beside source amounts. Use the theme control to choose system, light, or dark for this browser. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
 
 Enroll a passkey from **Settings → Passkeys**. Keep your administrator access key for recovery and for confirming changes to passkeys.

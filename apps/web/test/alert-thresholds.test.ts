@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
+import { runCollection } from '../src/lib/server/collector.ts';
+import { alerts, resolveAlert } from '../src/lib/server/data.ts';
+import { budgetRuleSettings, quotaAlertSettings, saveBudgetRule, saveQuotaAlertSettings } from '../src/lib/server/alert-thresholds.ts';
+import { drainNotificationOutbox, queueNotificationTest, saveNotificationChannel } from '../src/lib/server/notifications.ts';
+
+const slack = 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repeat(24);
+
+const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+
+async function fixture(provider: string, credentials: Record<string, string> = { apiKey: 'fixture' }) {
+  const sqlite = new DatabaseSync(':memory:');
+  for (const migration of readdirSync(migrations).filter((file) => file.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
+  }
+  function prepare(query: string, args: SQLInputValue[] = []) {
+    const stmt = sqlite.prepare(query);
+    return {
+      bind: (...values: SQLInputValue[]) => prepare(query, values),
+      run: () => ({ meta: stmt.run(...args) }),
+      first: () => stmt.get(...args) ?? null,
+      all: () => ({ results: stmt.all(...args) })
+    };
+  }
+  const db = {
+    prepare,
+    batch(stmts: ReturnType<typeof prepare>[]) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = stmts.map((stmt) => stmt.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  } as unknown as D1Database;
+  const key = createToken();
+  sqlite.exec("INSERT INTO admin VALUES (1,'hash','https://admin.example','en','UTC','USD','2026-01-01')");
+  sqlite.prepare("INSERT INTO connections(id, provider_id, label, status, created_at, due_at) VALUES ('c', ?, 'Private account', 'connected', '2026-01-01', 0)").run(provider);
+  sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run('c', await encryptCredentials(key, 'c', credentials));
+  const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key } as Env;
+
+  async function collect(observedAt: string, response: unknown, newLease?: () => void) {
+    const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
+    sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
+    const fetcher = globalThis.fetch;
+    globalThis.fetch = async () => { newLease?.(); return Response.json(response); };
+    try {
+      await runCollection(env, job);
+    } finally {
+      globalThis.fetch = fetcher;
+    }
+  }
+  return {
+    sqlite, db, env, collect,
+    all: (sql: string) => sqlite.prepare(sql).all().map((row) => ({ ...row }))
+  };
+}
+
+function resend(used: number, dailyReset: string | null, dailyLimit = 100) {
+  return {
+    object: 'usage',
+    emails: {
+      daily: { used, limit: dailyLimit, resets_at: dailyReset },
+      monthly: { used: 100, limit: null }
+    }
+  };
+}
+
+test('Resend quota uses provider resets and deduplicates each threshold for the entire window', async () => {
+  const { sqlite, all, collect } = await fixture('resend');
+  try {
+    const reset = '2026-11-29T18:00:00.000Z';
+    const events = () => all('SELECT threshold, amount, resolved_at AS resolvedAt FROM threshold_alerts ORDER BY CAST(threshold AS INTEGER), created_at');
+    await collect('2026-11-29T10:00:00.000Z', resend(100, null));
+    const observations = all('SELECT metric_id FROM metric_current');
+    assert.equal(observations.length, 3);
+    await collect('2026-11-29T11:00:00.000Z', resend(100, reset));
+    assert.deepEqual(events(), [
+      { threshold: '70', amount: '100', resolvedAt: null },
+      { threshold: '90', amount: '100', resolvedAt: null },
+      { threshold: '100', amount: '100', resolvedAt: null }
+    ]);
+
+    await collect('2026-11-29T12:00:00.000Z', resend(96, reset));
+    assert.equal(events().filter((row) => row.resolvedAt === null).length, 3);
+    await collect('2026-11-29T13:00:00.000Z', resend(94, reset));
+    assert.equal(events().filter((row) => row.resolvedAt === null).length, 2);
+    await collect('2026-11-29T14:00:00.000Z', resend(0, null));
+    assert.equal(events().filter((row) => row.resolvedAt === null).length, 2);
+    await collect('2026-11-29T15:00:00.000Z', resend(100, reset));
+    assert.equal(events().length, 3);
+    await collect('2026-11-29T18:10:00.000Z', resend(72, '2026-11-30T18:00:00.000Z'));
+    assert.equal(events().length, 4);
+    assert.equal(events().filter((row) => row.resolvedAt === null).length, 1);
+  } finally { sqlite.close(); }
+});
+
+test('a stale lease cannot send or persist a quota threshold', async () => {
+  const { sqlite, all, collect } = await fixture('resend');
+  try {
+    await collect('2026-11-29T11:00:00.000Z', resend(100, '2026-11-30T00:00:00.000Z'),
+      () => sqlite.exec("UPDATE connections SET generation=1, lease_token='newer'"));
+    assert.deepEqual(all('SELECT * FROM threshold_alerts'), []);
+    assert.deepEqual(all('SELECT * FROM notification_outbox'), []);
+  } finally { sqlite.close(); }
+});
+
+test('MailerSend requests and ElevenLabs characters use the provider-specific quota pair', async () => {
+  const reset = '2026-11-30T00:00:00.000Z';
+  const observedAt = '2026-11-29T11:00:00.000Z';
+  const cases = [
+    {
+      provider: 'mailersend', response: { quota: 1000, remaining: 250, reset },
+      metric: 'mailersend.daily_requests_used', unit: 'requests'
+    },
+    {
+      provider: 'elevenlabs',
+      response: { character_count: 750, character_limit: 1000, next_character_count_reset_unix: Date.parse(reset) / 1000 },
+      metric: 'elevenlabs.characters_used', unit: 'characters'
+    }
+  ];
+  for (const { provider, response, metric, unit } of cases) {
+    const { sqlite, all, collect } = await fixture(provider);
+    try {
+      await collect(observedAt, response);
+      assert.deepEqual(all('SELECT metric_id AS metric, unit, amount, period_end AS reset, threshold FROM threshold_alerts'),
+        [{ metric, unit, amount: '750', reset, threshold: '70' }]);
+    } finally { sqlite.close(); }
+  }
+});
+
+test('budget alerts use an exact actual month-to-date series and identify the currency in the outbox', async () => {
+  const { sqlite, db, env, all, collect } = await fixture('digitalocean');
+  try {
+    const report = (value: string, generated_at: string) => ({ month_to_date_usage: value, generated_at });
+    await collect('2026-11-29T10:00:00.000Z', report('9', '2026-11-29T09:00:00.000Z'));
+    const [target] = await budgetRuleSettings(db);
+    assert.equal(target.currency, 'USD');
+    assert.equal(await saveBudgetRule(db, { ...target, currency: 'JPY' }, '', '10', true), 'changed');
+    assert.equal(await saveBudgetRule(db, target, '', '10.000000000000000001', true), 'saved');
+    await saveNotificationChannel(env, 'slack', '', slack, true);
+    await collect('2026-11-29T11:00:00.000Z', report('10.000000000000000000', '2026-11-29T10:00:00.000Z'));
+    assert.deepEqual(all('SELECT * FROM threshold_alerts'), []);
+    await collect('2026-11-29T12:00:00.000Z', report('10.000000000000000001', '2026-11-29T11:00:00.000Z'));
+    assert.deepEqual(all('SELECT currency, amount, limit_value AS budget, resolved_at AS resolvedAt FROM threshold_alerts'), [
+      { currency: 'USD', amount: '10.000000000000000001', budget: '10.000000000000000001', resolvedAt: null }
+    ]);
+    assert.equal(all('SELECT * FROM notification_outbox').length, 1);
+    let message = '';
+    await drainNotificationOutbox(env, 3, async (_url, init) => {
+      message = JSON.parse(String(init!.body)).text;
+      return new Response(null, { status: 204 });
+    }, () => Date.parse('2026-11-29T12:00:00.000Z'));
+    assert.match(message, /DigitalOcean/);
+    assert.match(message, /USD\s10\.000000000000000001/);
+    assert.match(message, /https:\/\/admin\.example\/alerts/);
+    await collect('2026-11-29T13:00:00.000Z', { account_balance: '50' });
+    assert.deepEqual(all('SELECT resolved_at FROM threshold_alerts'), [{ resolved_at: null }]);
+    await collect('2026-11-29T14:00:00.000Z', report('9.49', '2026-11-29T13:00:00.000Z'));
+    assert.deepEqual(all('SELECT resolved_at FROM threshold_alerts'), [{ resolved_at: '2026-11-29T14:00:00.000Z' }]);
+    await collect('2026-12-01T11:00:00.000Z', report('11', '2026-11-30T23:00:00.000Z'));
+    assert.equal(all('SELECT * FROM threshold_alerts').length, 1);
+    await collect('2026-12-01T12:00:00.000Z', report('11', '2026-12-01T11:00:00.000Z'));
+    assert.equal(all('SELECT * FROM threshold_alerts').length, 2);
+  } finally { sqlite.close(); }
+});
+
+function openaiCost(date: string, value: string, currency = 'usd') {
+  const start_time = Date.parse(date + 'T00:00:00.000Z') / 1_000;
+  return {
+    object: 'page', has_more: false, next_page: null, data: [
+      { object: 'bucket', start_time, end_time: start_time + 86_400, results: [
+        { object: 'organization.costs.result', amount: { value, currency } }
+      ] }
+    ]
+  };
+}
+
+test('daily billing replaces repeat samples and stops at a missing day, independently per currency', async () => {
+  const { sqlite, db, all, collect } = await fixture('openai');
+  try {
+    await collect('2026-11-02T10:00:00.000Z', openaiCost('2026-11-01', '30'));
+    const [target] = await budgetRuleSettings(db);
+    assert.equal(await saveBudgetRule(db, target, '', '80', false), 'saved');
+
+    await collect('2026-11-02T11:00:00.000Z', openaiCost('2026-11-01', '40'));
+    await collect('2026-11-03T10:00:00.000Z', openaiCost('2026-11-02', '75', 'eur'));
+    await collect('2026-11-04T10:00:00.000Z', openaiCost('2026-11-03', '100'));
+    assert.deepEqual(all('SELECT * FROM threshold_alerts'), []);
+
+    await collect('2026-12-02T10:00:00.000Z', openaiCost('2026-12-01', '40'));
+    await collect('2026-12-02T11:00:00.000Z', openaiCost('2026-12-01', '45'));
+    await collect('2026-12-03T10:00:00.000Z', openaiCost('2026-12-02', '36'));
+    assert.deepEqual(all('SELECT currency, amount, period_start AS periodStart FROM threshold_alerts'), [
+      { currency: 'USD', amount: '81', periodStart: '2026-12-01T00:00:00.000Z' }
+    ]);
+  } finally { sqlite.close(); }
+});
+
+test('backdated provider snapshots cannot resolve a monthly budget alert', async () => {
+  const { sqlite, db, all, collect } = await fixture('digitalocean');
+  try {
+    const report = (value: string, generated_at: string) => ({ month_to_date_usage: value, generated_at });
+    await collect('2026-11-29T10:00:00.000Z', report('9', '2026-11-29T09:00:00.000Z'));
+    const [target] = await budgetRuleSettings(db);
+    assert.equal(await saveBudgetRule(db, target, '', '10', false), 'saved');
+    await collect('2026-11-29T12:00:00.000Z', report('11', '2026-11-29T11:00:00.000Z'));
+    await collect('2026-11-29T13:00:00.000Z', report('2', '2026-11-29T09:00:00.000Z'));
+    await collect('2026-11-29T14:00:00.000Z', report('2', '2026-11-29T10:00:00.000Z'));
+    assert.deepEqual(all('SELECT amount, resolved_at AS resolvedAt FROM threshold_alerts'), [{ amount: '11', resolvedAt: null }]);
+  } finally { sqlite.close(); }
+});
+
+test('custom quota settings, alert history and manual resolution share the outbox without consuming the test slot', async () => {
+  const { sqlite, db, env, all, collect } = await fixture('resend');
+  try {
+    const initial = await quotaAlertSettings(db);
+    assert.equal(await saveQuotaAlertSettings(db, initial.revision, '80,80', true), 'invalid');
+    assert.equal(await saveQuotaAlertSettings(db, initial.revision, '80', true), 'saved');
+    assert.equal(await saveQuotaAlertSettings(db, initial.revision, '100', true), 'changed');
+    await saveNotificationChannel(env, 'slack', '', slack, true);
+    const [{ revision }] = all("SELECT revision FROM notification_channels WHERE kind = 'slack'");
+    const reset = '2026-11-30T00:00:00.000Z';
+    const observedAt = '2026-11-29T11:00:00.000Z';
+    await collect(observedAt, resend(82, reset));
+    const [event] = await alerts(db);
+    assert.equal(event.kind, 'quota_threshold');
+    assert.deepEqual(event.details, {
+      providerId: 'resend', metricId: 'resend.daily_emails', resourceId: 'account', currency: null,
+      unit: 'emails', amount: '82', limit: '100', threshold: '80', periodStart: null, periodEnd: reset
+    });
+    assert.equal(await queueNotificationTest(db, 'slack', String(revision), Date.parse(observedAt)), 'queued');
+    assert.equal(all('SELECT * FROM notification_outbox').length, 2);
+    await resolveAlert(db, event.id, '2026-11-29T11:10:00.000Z');
+    await collect('2026-11-29T12:00:00.000Z', resend(94, reset));
+    assert.equal((await alerts(db)).length, 1);
+    assert.equal((await alerts(db))[0].resolvedAt, '2026-11-29T11:10:00.000Z');
+    assert.deepEqual(all('SELECT alert_id, threshold_alert_id FROM notification_outbox'), [{ alert_id: null, threshold_alert_id: null }]);
+  } finally { sqlite.close(); }
+});

@@ -33,9 +33,21 @@ export interface Alert {
   id: string;
   connectionId: string;
   connectionLabel: string;
-  kind: 'connection_failed' | 'low_balance' | 'no_data';
+  kind: 'connection_failed' | 'low_balance' | 'no_data' | 'quota_threshold' | 'budget_threshold';
   createdAt: string;
   resolvedAt: string | null;
+  details?: {
+    providerId: string;
+    resourceId: string;
+    metricId: string;
+    currency: string | null;
+    unit: string;
+    amount: string;
+    limit: string;
+    threshold: string;
+    periodStart: string | null;
+    periodEnd: string;
+  };
 }
 
 const connectionColumns = `id, provider_id AS providerId, label, status, last_collected_at AS lastCollectedAt,
@@ -100,12 +112,27 @@ export function metrics(db: D1Database, connectionId?: string, history = false, 
 }
 
 export async function alerts(db: D1Database, limit = 100, offset = 0): Promise<Alert[]> {
-  return (await db.prepare(`
-    SELECT a.id, a.connection_id AS connectionId, c.label AS connectionLabel, a.kind,
-      a.created_at AS createdAt, a.resolved_at AS resolvedAt
+  const { results } = await db.prepare(`
+    SELECT a.id AS id, a.connection_id AS connectionId, c.label AS connectionLabel, a.kind,
+      a.created_at AS createdAt, a.resolved_at AS resolvedAt, a.resolved_at IS NOT NULL AS resolved, NULL AS detailsJson
     FROM alerts a JOIN connections c ON c.id = a.connection_id
-    ORDER BY a.resolved_at IS NOT NULL, a.created_at DESC, a.id LIMIT ? OFFSET ?
-  `).bind(limit, offset).all<Alert>()).results;
+    UNION ALL
+    SELECT a.id AS id, a.connection_id, c.label, a.kind, a.created_at, a.resolved_at, a.resolved_at IS NOT NULL AS resolved,
+      json_object('providerId', c.provider_id, 'resourceId', a.resource_id, 'metricId', a.metric_id,
+        'currency', NULLIF(a.currency, ''), 'unit', a.unit, 'amount', a.amount, 'limit', a.limit_value,
+        'threshold', a.threshold, 'periodStart', a.period_start, 'periodEnd', a.period_end)
+    FROM threshold_alerts a JOIN connections c ON c.id = a.connection_id
+    ORDER BY resolved, createdAt DESC, id LIMIT ? OFFSET ?
+  `).bind(limit, offset).all<Alert & { detailsJson: string | null; resolved: number }>();
+  return results.map(({ detailsJson, resolved: _resolved, ...event }) =>
+    detailsJson ? { ...event, details: JSON.parse(detailsJson) as Alert['details'] } : event);
+}
+
+export async function resolveAlert(db: D1Database, id: string, resolvedAt: string): Promise<void> {
+  await db.batch([
+    db.prepare('UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL').bind(resolvedAt, id),
+    db.prepare('UPDATE threshold_alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL').bind(resolvedAt, id)
+  ]);
 }
 
 export async function dashboard(db: D1Database) {

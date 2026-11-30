@@ -55,6 +55,16 @@ Open **Alerts → Balance rules** and choose an observed balance and threshold i
 
 Sharing the observed balance and threshold with Slack or Discord requires enabling notifications on that balance rule. Changing or removing the rule resolves its old episode and cancels queued delivery.
 
+## Quota and cost alerts
+
+Open **Alerts → Rules** to set quota thresholds and monthly budgets. The default quota thresholds are 70%, 90%, and 100%. The Resend, ElevenLabs, and MailerSend quota checks require a matching upstream reset, measurement scope, and unit. A monthly budget uses a single observed cost series in its source currency. Daily costs need a complete sequence from the start of the UTC month.
+
+Alert history records the affected metric, time window, and threshold. Rule and per-channel choices control which values are sent to Slack and Discord.
+
+## DigitalOcean sign-in
+
+Select DigitalOcean under **Connections** and use its OAuth option to grant `billing:read` for the team you want to monitor. DigitalOcean requires a public HTTPS callback at your instance's setup origin. This transport uses the official read-only Accounts MCP tool to collect the account balance and month-to-date usage. See the [connection decision record](decisions/0002-outbound-digitalocean.md) for fixture coverage and current live verification.
+
 ## Backups and upgrades
 
 Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.

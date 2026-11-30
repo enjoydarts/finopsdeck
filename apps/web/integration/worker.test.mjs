@@ -162,7 +162,27 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(balances.length, 1);
     assert.equal(balances[0].value, '42.5');
     assert.equal(balances[0].source, 'fixture');
-    assert.equal((await request('/alerts/rules')).status, 200);
+    const alertRules = await request('/alerts/rules');
+    assert.equal(alertRules.status, 200);
+    const rulesMarkup = await alertRules.text();
+    assert.match(rulesMarkup, /id="quota-rules"/);
+    assert.match(rulesMarkup, /id="budget-rules"/);
+    assert.match(rulesMarkup, /name="thresholds"[^>]*value="70, 90, 100"/);
+    const savedQuota = await request('/alerts/rules?/saveQuota', {
+      data: { revision: 'initial', thresholds: '75,95' }
+    });
+    assert.equal(savedQuota.status, 200);
+    assert.match(await savedQuota.text(), /name="thresholds"[^>]*value="75, 95"/);
+    const staleQuota = await request('/alerts/rules?/saveQuota', {
+      data: { revision: 'initial', thresholds: '80' }
+    });
+    assert.equal(staleQuota.status, 409);
+    const alertHistory = await request('/alerts');
+    assert.equal(alertHistory.status, 200);
+    assert.match(await alertHistory.text(), /id="alerts-history"/);
+    const alertHistoryApi = await request('/api/v1/alerts');
+    assert.equal(alertHistoryApi.status, 200);
+    assert.deepEqual((await alertHistoryApi.json()).data, []);
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
     assert.match(await (await request('/costs')).text(), /id="forecast-title"/);
 

@@ -28,6 +28,14 @@
 </header>
 
 <FormFeedback {locale} feedback={form} />
+{#if page.url.searchParams.get('oauth') === 'canceled'}
+  <p role="status">{t(locale, 'connections.oauthCanceled')}</p>
+{:else if page.url.searchParams.get('oauth') === 'failed'}
+  <p role="alert">{t(locale, 'connections.oauthFailed')}</p>
+{/if}
+{#if form?.manageGrant}
+  <a href="https://cloud.digitalocean.com/account/api" rel="noreferrer">{t(locale, 'connections.oauthManage')}</a>
+{/if}
 
 <div class="split-grid">
   <section class="panel connection-list" aria-label={t(locale, 'connections.title')}>
@@ -65,6 +73,13 @@
               {/if}
             </dl>
             <div class="inline-actions">
+              {#if data.oauthIds.includes(connection.id)}
+                <form method="POST" action="?/oauth">
+                  <input type="hidden" name="connectionId" value={connection.id} />
+                  <input type="hidden" name="label" value={connection.label} />
+                  <button class="button button-secondary button-compact" type="submit">{t(locale, 'connections.oauthReconnect')}</button>
+                </form>
+              {/if}
               {#if connection.status !== 'paused'}
                 <form method="POST" action="?/collect">
                   <input type="hidden" name="connectionId" value={connection.id} />
@@ -78,7 +93,7 @@
                     {t(locale, 'connections.pause')}
                   </button>
                 </form>
-              {:else}
+              {:else if !(data.oauthIds.includes(connection.id) && connection.lastError === 'unauthorized')}
                 <form method="POST" action="?/resume">
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <button type="submit" class="button button-secondary button-compact">
@@ -129,6 +144,16 @@
           <span class="tag tag-neutral">{t(locale, 'connections.fixtureTested')}</span>
         {/if}
         <p>{providerText(locale, provider.id, 'description')}</p>
+        {#if provider.id === 'digitalocean'}
+          <form method="POST" action="?/oauth" class="stack-form">
+            <p>{t(locale, 'connections.oauthPermissions')}</p>
+            <label class="field">
+              <span>{t(locale, 'connections.label')}</span>
+              <input name="label" type="text" maxlength="80" value={providerName(locale, provider.id)} required />
+            </label>
+            <div><button type="submit" class="button button-primary">{t(locale, 'connections.oauthConnect')}</button></div>
+          </form>
+        {/if}
         <h3>{t(locale, 'connections.permissions')}</h3>
         <p>{provider.fields.length
           ? providerText(locale, provider.id, 'permissions')

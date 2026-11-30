@@ -1,6 +1,8 @@
 import { collectProvider, findProvider, ProviderError, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
+import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { balanceAlertWrites } from './balance-rules.ts';
+import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
@@ -127,7 +129,10 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   let points: readonly ProviderObservation[];
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
-    points = await collectProvider(target.providerId, values, job.observedAt);
+    const adapter = outboundProviders.get(target.providerId);
+    points = adapter && values.transport === adapter.transport
+      ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt)
+      : await collectProvider(target.providerId, values, job.observedAt);
   } catch (cause) {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
     await DB.batch([
@@ -138,9 +143,9 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
         ON CONFLICT DO NOTHING
       `).bind(crypto.randomUUID(), job.observedAt, job.connectionId, job.generation, job.leaseToken),
       DB.prepare(`
-        UPDATE connections SET status = 'partial', last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL
+        UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL
         WHERE id = ? AND generation = ? AND lease_token = ?
-      `).bind(code, Date.now() + 30 * 60 * 1000, job.connectionId, job.generation, job.leaseToken)
+      `).bind(cause instanceof ReauthorizationRequired ? 'paused' : 'partial', code, Date.now() + 30 * 60 * 1000, job.connectionId, job.generation, job.leaseToken)
     ]);
     return;
   }
@@ -151,8 +156,13 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     persistMetric(DB, job, point, 'observations'),
     persistMetric(DB, job, point, 'metric_current')
   ]);
+  const [balanceWrites, thresholdWrites] = await Promise.all([
+    balanceAlertWrites(DB, job, points),
+    thresholdAlertWrites(DB, job, target.providerId, points)
+  ]);
   writes.push(
-    ...await balanceAlertWrites(DB, job, points),
+    ...balanceWrites,
+    ...thresholdWrites,
     DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

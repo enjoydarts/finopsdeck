@@ -2,6 +2,8 @@
   import { formatDateTime, t } from '$lib/i18n';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import { alertKind } from '$lib/ui/measurements';
+  import { formatAlertValue, formatQuotaThreshold } from '$lib/alert-values';
+  import { providerText } from '$lib/providers';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -20,7 +22,7 @@
     <p class="page-description">{t(locale, 'alerts.description')}</p>
   </div>
   <div class="flex flex-wrap gap-2">
-    <a class="button button-secondary" href="/alerts/rules">{t(locale, 'balanceRules.title')}</a>
+    <a class="button button-secondary" href="/alerts/rules">{t(locale, 'alertRules.title')}</a>
     <a class="button button-secondary" href="/alerts/channels">{t(locale, 'notifications.title')}</a>
   </div>
 </header>
@@ -39,6 +41,7 @@
           <tr>
             <th scope="col">{t(locale, 'alerts.rule')}</th>
             <th scope="col">{t(locale, 'common.connection')}</th>
+            <th scope="col">{t(locale, 'alerts.details')}</th>
             <th scope="col">{t(locale, 'common.status')}</th>
             <th scope="col">{t(locale, 'alerts.detected')}</th>
             <th scope="col">{t(locale, 'alerts.resolvedAt')}</th>
@@ -47,10 +50,30 @@
         </thead>
         <tbody>
           {#each data.alerts as alert (alert.id)}
+            {@const details = alert.details}
             <tr>
               <th scope="row">{alertKind(locale, alert.kind)}</th>
               <td>
                 <a href={'/connections/' + encodeURIComponent(alert.connectionId)}>{alert.connectionLabel}</a>
+              </td>
+              <td>
+                {#if details}
+                  <div>{providerText(locale, details.providerId, details.metricId)} · {details.resourceId}</div>
+                  <div>
+                    {formatAlertValue(locale, details.amount, details.currency, details.unit)}
+                    /
+                    {formatAlertValue(locale, details.limit, details.currency, details.unit)}
+                    {#if alert.kind === 'quota_threshold'}
+                      ({formatQuotaThreshold(locale, details.threshold)})
+                    {/if}
+                  </div>
+                  <div>
+                    {t(locale, alert.kind === 'quota_threshold' ? 'metric.resetAt' : 'metric.periodEnd')}
+                    <time datetime={details.periodEnd}>{formatDateTime(locale, timeZone, details.periodEnd)}</time>
+                  </div>
+                {:else}
+                  {t(locale, 'common.emptyValue')}
+                {/if}
               </td>
               <td>
                 <span class={['tag', alert.resolvedAt ? 'tag-good' : 'tag-warning']}>

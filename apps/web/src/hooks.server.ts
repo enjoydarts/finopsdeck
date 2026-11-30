@@ -55,7 +55,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   headers.set('cache-control', 'private, no-store');
   headers.set('x-content-type-options', 'nosniff');
   headers.set('x-frame-options', 'DENY');
-  headers.set('referrer-policy', 'same-origin');
+  headers.set('referrer-policy', 'no-referrer');
   headers.set('x-robots-tag', 'noindex, nofollow');
   if (url.protocol === 'https:') headers.set('strict-transport-security', 'max-age=31536000');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

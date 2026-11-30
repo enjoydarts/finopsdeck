@@ -95,7 +95,9 @@ const collectionErrorKeys = {
 const alertKindKeys = {
   connection_failed: 'alerts.connectionFailed',
   low_balance: 'alerts.lowBalance',
-  no_data: 'alerts.noData'
+  no_data: 'alerts.noData',
+  quota_threshold: 'alerts.quotaThreshold',
+  budget_threshold: 'alerts.budgetThreshold'
 } as const;
 
 export const categoryKeys = {
