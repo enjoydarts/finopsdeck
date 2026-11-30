@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { costRecordWrites, loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
@@ -328,6 +328,96 @@ test('Vercel FOCUS counts each billed organization and UTC day once, independent
   ])).flat().map(row => ({...row,providerId:'vercel'}));
   assert.deepEqual(summarizeCostRows(rows,connections).byProvider.vercel,[{currency:'USD',amount:'10'}]);
   assert.equal(rows[1]?.effectiveCost,'50');
+  assert.equal(rows[1]?.focusInputVersion,'1.3');
+  assert.equal(rows[1]?.sourceType,'native_focus');
+});
+
+test('Scaleway, Grafana Cloud and Qdrant Cloud preserve the original scope and amount on the reported axis', async () => {
+  const november = {periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'};
+  const october = {periodStart:'2026-10-01T00:00:00.000Z',periodEnd:november.periodStart};
+  const evidence = {billingAccountId:'synthetic-organization',billedCost:'42',effectiveCost:'13',
+    contractedCost:'22',listCost:'50',focusInputVersion:'1.2'};
+  const consumption: ProviderObservation = {...cloud,...november,metricId:'scaleway.current_month_consumption',
+    resourceId:'organization/synthetic-organization',currency:'EUR',value:'-0.000000007',costEvidence:evidence};
+  const qdrant: ProviderObservation = {...cloud,...november,metricId:'qdrant.monthly_metered_cost',
+    resourceId:'account/synthetic-organization',value:'0',costEvidence:evidence};
+  const [scaleway,grafana,qdrantRows] = await Promise.all([
+    mapCostRecords('scaleway','s',[consumption,
+      {...consumption,...october,metricId:'scaleway.invoice_taxed_total',resourceId:'organization/synthetic-organization/invoice/9',coverage:'resource',value:'18.5'},
+      {...consumption,...october,value:'9.25'}]),
+    mapCostRecords('grafana','g',[{...cloud,...october,metricId:'grafana.previous_month_product_charge',
+      resourceId:'organization/synthetic-organization/hg',value:'3.25',coverage:'resource',costEvidence:{...evidence,serviceName:'Traces'}}]),
+    mapCostRecords('qdrant','q',[qdrant,{...qdrant,...october,value:'1.23456'},
+      {...qdrant,metricId:'qdrant.monthly_net_usage_cost',value:'9'},
+      {...qdrant,periodStart:start},{...qdrant,costEvidence:undefined},{...qdrant,currency:undefined}])
+  ]);
+  assert.equal(scaleway.length,3);
+  assert.equal(grafana.length,1);
+  assert.equal(qdrantRows.length,2);
+  for (const row of [...scaleway,...grafana,...qdrantRows]) {
+    assert.equal(row.sourceType,'provider_api');
+    assert.deepEqual([row.billedCost,row.effectiveCost,row.listCost,row.contractedCost,row.focusInputVersion],Array(5).fill(null));
+    assert.match(row.billingAccountKey ?? '',/^[a-f0-9]{64}$/);
+    assert.match(row.sourceRef,/^https:\/\//);
+  }
+  assert.notEqual(scaleway[0]?.billingAccountKey,qdrantRows[0]?.billingAccountKey);
+  assert.deepEqual([...scaleway,...grafana,...qdrantRows].map(row => [row.grain,row.reportedCost,row.billingCurrency,row.billingPeriodStart,row.billingPeriodEnd]),[
+    ['month_to_date','-0.000000007','EUR',november.periodStart,november.periodEnd],
+    ['billing_cycle','18.5','EUR',october.periodStart,october.periodEnd],
+    ['billing_cycle','9.25','EUR',october.periodStart,october.periodEnd],
+    ['billing_cycle','3.25','USD',october.periodStart,october.periodEnd],
+    ['month_to_date','0','USD',november.periodStart,november.periodEnd],
+    ['billing_cycle','1.23456','USD',october.periodStart,october.periodEnd]
+  ]);
+  assert.equal(grafana[0]?.serviceName,'Traces');
+  assert.equal(grafana[0]?.resourceId,'organization/synthetic-organization/hg');
+});
+
+test('the calendar-month overview deduplicates account meters and excludes closed provider reports and ambiguous Qdrant accounts', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
+    }};
+  }} as unknown as D1Database;
+  const november = {periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'};
+  const october = {periodStart:'2026-10-01T00:00:00.000Z',periodEnd:november.periodStart};
+  const scaleway = {...cloud,...november,metricId:'scaleway.current_month_consumption',currency:'EUR',value:'7',
+    costEvidence:{billingAccountId:'fixture-scaleway'}};
+  const qdrant = {...cloud,...november,metricId:'qdrant.monthly_metered_cost',value:'0',
+    costEvidence:{billingAccountId:'fixture-qdrant'}};
+  const connection = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
+  const write = async (id:string,providerId:string,observations:ProviderObservation[]) => {
+    connection.run(id,providerId,id,start);
+    const records = await mapCostRecords(providerId,id,observations);
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'fixture-lease'},records)) await statement.run();
+  };
+  await write('s1','scaleway',[{...scaleway,value:'80',observedAt:start}]);
+  await write('s2','scaleway',[scaleway,{...scaleway,...october,metricId:'scaleway.invoice_taxed_total',value:'80',coverage:'resource'}]);
+  await write('g','grafana',[{...cloud,...october,metricId:'grafana.previous_month_logs_charge',value:'200'}]);
+  await write('q','qdrant',[qdrant,{...qdrant,...october,value:'90'}]);
+  const now = new Date(observedAt);
+  const totals = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(totals.totals,[]);
+  assert.deepEqual(totals.collected.totals,[{currency:'EUR',amount:'7'},{currency:'USD',amount:'0'}]);
+  assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now})).reportedTotals,[{currency:'EUR',amount:'7'}]);
+  assert.deepEqual((await loadProviderSpend(db,'qdrant',['q'],{now})).reportedTotals,[{currency:'USD',amount:'0'}]);
+  await write('other','qdrant',[{...qdrant,currency:'GBP',value:'21',costEvidence:{billingAccountId:'another-qdrant-account'}}]);
+  const ambiguous = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(ambiguous.collected.totals,[{currency:'EUR',amount:'7'}]);
+  assert.equal(ambiguous.collected.partial,true);
+  assert.deepEqual((await loadProviderSpend(db,'qdrant',['q','other'],{now})).reportedTotals,[]);
+  const revisedAt = '2026-11-25T00:00:00.000Z';
+  await write('s2','scaleway',[{...scaleway,currency:'USD',value:'10',observedAt:revisedAt},
+    {...scaleway,currency:'CHF',value:'11',observedAt:revisedAt}]);
+  await write('q','qdrant',[{...qdrant,currency:'EUR',value:'2',observedAt:revisedAt}]);
+  assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now:new Date(revisedAt)})).reportedTotals,
+    [{currency:'CHF',amount:'11'},{currency:'USD',amount:'10'}]);
+  assert.deepEqual((await loadProviderSpend(db,'qdrant',['q'],{now:new Date(revisedAt)})).reportedTotals,[{currency:'EUR',amount:'2'}]);
 });
 
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {

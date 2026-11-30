@@ -11,6 +11,7 @@ import { serviceMetrics } from './service-metrics.ts'
 import { mailAccountMetrics } from './mail-account-metrics.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import { digitalOceanBillingRequestBudget } from './digitalocean-billing.ts'
+import { scalewayBillingRequestBudget } from '../scaleway/billing.ts'
 import { githubMaxSnapshotRequests } from '../github/billing.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
@@ -309,6 +310,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'scaleway', name:'Scaleway', category:'cloud', docsUrl:'https://www.scaleway.com/en/developers/api/billing/consumption',
     origin:'https://api.scaleway.com', capabilities:['cost'], auth:'api_key', risk:'read_only', scopes:['BillingReadOnly'],
+    maxRequests:scalewayBillingRequestBudget,
     fields:[{id:'organizationUuid',kind:'text',labelKey:'organizationId',required:true}, apiKey],
     metrics:[['current_month_consumption','money','cost']]
   }),

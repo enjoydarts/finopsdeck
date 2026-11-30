@@ -1,6 +1,6 @@
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
 import type { Metric } from './data.ts';
 
@@ -70,15 +70,24 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
   ` : '';
   const connectionFilter = page.connectionId ? 'AND m.connection_id = ?' : '';
   const result = await db.prepare(`
-    WITH ranked AS (
+    WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
-        ROW_NUMBER() OVER (PARTITION BY connection_id, resource_id, metric_id, currency, period_start, period_end
-          ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC) AS revision
+        DENSE_RANK() OVER (PARTITION BY connection_id, resource_id, metric_id, period_start, period_end,
+          CASE WHEN m.metric_id IN (SELECT metric_id FROM account_reports) THEN '' ELSE currency END
+          ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC,
+            CASE WHEN m.metric_id NOT IN (SELECT metric_id FROM account_reports) THEN m.rowid END DESC) AS revision
       FROM observations m INDEXED BY project_cost_cutoff JOIN connections c ON c.id = m.connection_id
       WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
+        AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) OR NOT EXISTS (
+          SELECT 1 FROM connections q JOIN observations other ON other.connection_id = q.id
+          WHERE q.provider_id = c.provider_id AND q.id <> m.connection_id
+            AND other.metric_id = m.metric_id AND other.period_start = m.period_start
+            AND (q.provider_id = 'qdrant' OR other.resource_id = m.resource_id)
+            AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account'
+        ))
         AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL) ${connectionFilter}
     ), page AS (
       SELECT * FROM ranked WHERE revision = 1 ${projectFilter}
@@ -97,7 +106,8 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
            AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(window.from, window.to, liveProviders, JSON.stringify(nonAdditiveSpendMetrics), ...(page.connectionId ? [page.connectionId] : []),
+    .bind(JSON.stringify([...calendarMonthSnapshotMetrics]), window.from, window.to, liveProviders,
+      JSON.stringify(nonAdditiveSpendMetrics), ...(page.connectionId ? [page.connectionId] : []),
       ...(projectId ? [projectId] : []), page.limit, page.offset)
     .all<SnapshotWithRules>();
   return result.results;

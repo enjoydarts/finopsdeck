@@ -132,7 +132,7 @@ test('historical Scaleway reads consumption, taxes and issued invoices with thei
   const organizationUuid='86abe6a1-4671-4d24-86a8-c4bddda985b3'
   const page=await collectProviderHistory('scaleway',{apiKey:'fixture',organizationUuid},'2026-10-31',asOf,async input=>{
     const path=new URL(String(input))
-    if(path.pathname.endsWith('/invoices')) return Response.json({total_count:1,invoices:[{id:'i',organization_id:organizationUuid,
+    if(path.pathname.endsWith('/invoices')) return Response.json({total_count:1,invoices:[{id:'cad21a54-77e7-46fa-9628-000000000001',organization_id:organizationUuid,
       billing_period:'2026-10',issued_date:'2026-11-02T00:00:00Z',total_taxed:{currency_code:'EUR',units:1,nanos:900000000}}]})
     assert.equal(path.searchParams.get('billing_period'),'2026-10')
     if(path.pathname.endsWith('/taxes')) return Response.json({total_count:1,taxes:[{currency:'EUR',total_tax_value:'0.14'}]})

@@ -252,9 +252,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await outbound.collectHistory(values,job.historyDate,job.observedAt);
     } else if (resourceCollection) {
       const manifest = findProvider(target.providerId)!;
-      const accountReports = resourceCollection.account && !history.afterResource
+      const accountReports: CollectionPage | null = resourceCollection.account && !history.afterResource
         ? await resourceCollection.account(manifest,values,job.observedAt,{date:job.historyDate}).catch(cause => ({
-          observations:[],error:providerFailure(cause)
+          observations:[],error:providerFailure(cause),retryAt:cause instanceof ProviderError ? cause.retryAt : undefined
         })) : null;
       if (target.inventoryAt === null && !accountReports) throw new ProviderError(target.lastError === 'unauthorized' ? 'unauthorized' : 'upstream_error');
       if (target.inventoryAt !== null && resourceCollection.historyResources !== false) {
@@ -263,7 +263,11 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
         afterResource = batch.after;
         if (afterResource) status = 'pending';
       }
-      if (accountReports) page = {...page,observations:[...accountReports.observations,...page.observations],error:page.error ?? accountReports.error};
+      if (accountReports) {
+        page = {...page,observations:[...accountReports.observations,...page.observations],
+          sources:[...(accountReports.sources ?? []),...(page.sources ?? [])],error:page.error ?? accountReports.error,
+          retryAt:Math.max(page.retryAt ?? 0,accountReports.retryAt ?? 0) || undefined};
+      }
     } else {
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
     }

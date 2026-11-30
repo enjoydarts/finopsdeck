@@ -9,6 +9,12 @@ type Options = {date?:string;fetcher?:typeof fetch}
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 const cursorPattern = /^[\x21-\x7e]{1,1024}$/
 
+function collectionError(sources: readonly Pick<CollectionPage,'error'>[]) {
+  return sources.find(source => source.error === 'rate_limited')?.error ??
+    sources.find(source => source.error === 'timeout' || source.error === 'upstream_error')?.error ??
+    sources.find(source => source.error)?.error
+}
+
 function accountCredentials(manifest: Manifest, credentials: Record<string,string>) {
   if (manifest.id !== 'qdrant' || manifest.allowedOrigins[0] !== 'https://api.cloud.qdrant.io') throw new ProviderError('invalid_manifest')
   const {clusterId: _legacyCluster,...account} = credentials
@@ -62,6 +68,7 @@ export async function collectQdrantResourcePage(manifest: Manifest,credentials: 
   const routes = [adapters.get('qdrant')!,...supplementalAdapters.get('qdrant')!.filter(adapter => adapter.path.includes('{clusterId}'))]
   const sources: CollectionSource[] = []
   const observations: ProviderObservation[] = []
+  let retryAt = 0
   for (let i = 0; i < ids.length; i += 2) {
     const batch = ids.slice(i,i+2)
     const results = await Promise.allSettled(batch.map(id => collectReports(scoped,{...account,clusterId:id.slice(8)},
@@ -69,16 +76,19 @@ export async function collectQdrantResourcePage(manifest: Manifest,credentials: 
     for (const [index,result] of results.entries()) {
       const id = batch[index]!
       if (result.status === 'rejected') {
-        sources.push({id,status:'unavailable',error:result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'})
+        const cause = result.reason
+        if (cause instanceof ProviderError && cause.retryAt) retryAt = Math.max(retryAt,cause.retryAt)
+        sources.push({id,status:'unavailable',error:cause instanceof ProviderError ? cause.code : 'upstream_error'})
         continue
       }
       const page = result.value
+      if (page.retryAt) retryAt = Math.max(retryAt,page.retryAt)
       observations.push(...page.observations)
       sources.push({id,status:page.observations.length ? 'available' : 'no_data',...(page.error ? {error:page.error} : {})})
     }
   }
-  const error = sources.find(source => source.error)?.error
-  return {observations,sources,...(error ? {error} : {})}
+  const error = collectionError(sources)
+  return {observations,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }
 
 export async function collectQdrantAccountReports(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
@@ -102,7 +112,8 @@ export async function collectQdrantAccountReports(manifest: Manifest,credentials
       sources:[{id,status:page.observations.length ? 'available' : 'no_data',...(page.error ? {error:page.error} : {})}]}
   } catch (cause) {
     const error = cause instanceof ProviderError ? cause.code : 'upstream_error'
-    return {observations:[],sources:[{id,status:'unavailable',error}],error}
+    const retryAt = cause instanceof ProviderError ? cause.retryAt : undefined
+    return {observations:[],sources:[{id,status:'unavailable',error}],error,...(retryAt ? {retryAt} : {})}
   }
 }
 
@@ -112,7 +123,8 @@ export async function collectQdrantAccountPage(manifest: Manifest,credentials: R
   const clusters = await collectQdrantResourcePage(manifest,credentials,inventory.resources.map(row => row.id),observedAt,{fetcher})
   if (cursor !== undefined) return {...clusters,...inventory}
   const account = await collectQdrantAccountReports(manifest,credentials,observedAt,{fetcher})
-  const error = clusters.error ?? account.error
+  const error = collectionError([clusters,account])
+  const retryAt = Math.max(clusters.retryAt ?? 0,account.retryAt ?? 0)
   return {...inventory,observations:[...clusters.observations,...account.observations],sources:[...(clusters.sources ?? []),...(account.sources ?? [])],
-    ...(error ? {error} : {})}
+    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }

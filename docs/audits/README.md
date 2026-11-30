@@ -39,5 +39,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 6 | OpenRouter | [Audit](openrouter.md) |
 | 6 | GitHub | [Audit](github.md) |
 | 6 | DigitalOcean | [Audit](digitalocean.md) |
+| 7 | Scaleway | [Audit](scaleway.md) |
+| 7 | Grafana Cloud | [Audit](grafana.md) |
+| 7 | Qdrant Cloud | [Audit](qdrant.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

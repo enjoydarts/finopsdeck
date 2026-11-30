@@ -6,6 +6,7 @@ import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
 import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
+import { scalewayConsumption } from '../scaleway/billing.ts'
 import { billingUsageAdapters } from './billing-usage-adapters.ts'
 import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts'
@@ -87,6 +88,7 @@ export const adapters = new Map<string,Adapter>([
   ...waveAdapters,
   ...usageExpansionAdapters,
   ...cloudCdnAdapters,
+  ['scaleway', scalewayConsumption],
   ...billingUsageAdapters,
   ...organizationUsageAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],

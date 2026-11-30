@@ -57,6 +57,54 @@ test('project attribution uses canonical reported spending instead of overlappin
   ]);
 });
 
+test('project attribution withholds a Qdrant month when distinct connections may describe the same charges', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
+    ('qa','qdrant','Account A','connected','2026-01-01',0),('qb','qdrant','Account B','connected','2026-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('qa','p','Build',10000,'2026-02-01T00:00:00.000Z',NULL),('qb','p','Build',10000,'2026-02-01T00:00:00.000Z',NULL);`);
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,'account','qdrant.monthly_metered_cost','cost','5','money',?,'api','actual','account','complete',?,?,?)`);
+  put.run('qa','USD','2026-02-20T12:00:00.000Z','2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z');
+  put.run('qb','EUR','2026-02-20T12:00:00.000Z','2026-01-01T00:00:00.000Z','2026-02-01T00:00:00.000Z');
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  assert.deepEqual((await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10})).map(({amount}) => amount),['5']);
+  put.run('qb','EUR','2026-02-21T12:00:00.000Z','2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z');
+  assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10}),[]);
+});
+
+test('project attribution keeps all currencies from the latest Scaleway snapshot and withholds duplicate organization reports', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
+    ('sa','scaleway','Scaleway A','connected','2026-01-01',0),('sb','scaleway','Scaleway B','connected','2026-01-01',0);`);
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?,'scaleway.current_month_consumption','cost','5','money',?,'api','actual','account','complete',?,
+      '2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z')`);
+  put.run('sa','organization/one','EUR','2026-02-19T12:00:00.000Z');
+  put.run('sa','organization/one','USD','2026-02-20T12:00:00.000Z');
+  put.run('sa','organization/one','CHF','2026-02-20T12:00:00.000Z');
+  put.run('sb','organization/two','GBP','2026-02-21T12:00:00.000Z');
+  const currencies = async () => (await history(db)).costs.map(({point}) => point.currency).sort();
+  assert.deepEqual(await currencies(),['CHF','GBP','USD']);
+  put.run('sb','organization/one','USD','2026-02-22T12:00:00.000Z');
+  assert.deepEqual(await currencies(),['GBP']);
+});
+
+test('project attribution keeps a single revision when ordinary cost observations tie', async () => {
+  using db = database();
+  for (const name of [historyMigration,'0014_collection_history','0020_observation_period_identity']) db.exec(migration(name));
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,reported_date)
+    VALUES ('a','account','charge','cost','6','money','USD','api','actual','account','complete','2026-02-20T12:00:00.000Z',?)`);
+  put.run('2026-02-18');
+  put.run('2026-02-19');
+  assert.equal((await history(db)).costs.length,1);
+});
+
 test('project lookup filters before pagination and uses the weight in force at the observation cutoff', async () => {
   using db = database();
   db.exec(migration(historyMigration));

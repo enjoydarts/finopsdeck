@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "上一完整 UTC 月的组织级 Logs 和 Metrics 费用。",
+  "description": "上一完整 UTC 自然月的组织级产品费用、用量、包含额度和超额用量。",
   "permissions": "请使用在所选组织中拥有 org-billing-info:read 权限的 Grafana Cloud Access Policy 令牌。",
   "organization": "组织标识",
   "apiKey": "Cloud Access Policy 令牌",

@@ -13,6 +13,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   dnsimple:'https://developer.dnsimple.com/v2/billing-charges/',
   elastic_cloud:'https://www.elastic.co/docs/api/cloud-billing/operation/operation-gethistoryv1',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
+  grafana:'https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage',
   github:'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
   heroku:'https://devcenter.heroku.com/articles/platform-api-reference#invoice',
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
@@ -25,7 +26,9 @@ const sourceRefs: Readonly<Record<string,string>> = {
   openai:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint',
   posthog:'https://posthog.com/docs/api/organizations',
+  qdrant:'https://github.com/qdrant/qdrant-cloud-public-api/blob/main/proto/qdrant/cloud/metering/v1/metering.proto',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
+  scaleway:'https://www.scaleway.com/en/developers/api/billing/consumption#get-monthly-consumption',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
   upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   venice:'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics',
@@ -41,13 +44,22 @@ const anthropicReportRefs = {
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
   'digitalocean.invoice_total':'https://docs.digitalocean.com/reference/api/reference/billing/#invoices_list',
-  'datadog.estimated_cost':'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/'
+  'datadog.estimated_cost':'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/',
+  'scaleway.invoice_taxed_total':'https://www.scaleway.com/en/developers/api/billing/invoices#list-invoices'
 }
 
 /** Report-level details and funding documents can overlap the account's reported spend. */
 export const nonAdditiveSpendMetrics = [
-  'digitalocean.invoice_total','github.daily_ai_credit_cost','github.daily_net_cost','openrouter.daily_byok_inference_cost'
+  'digitalocean.invoice_total','github.daily_ai_credit_cost','github.daily_net_cost','openrouter.daily_byok_inference_cost',
+  'grafana.previous_month_logs_charge','grafana.previous_month_metrics_charge','grafana.previous_month_product_charge',
+  'qdrant.monthly_gross_usage_cost','qdrant.monthly_net_usage_cost','qdrant.monthly_usage_discount','qdrant.monthly_prepaid_credits_used',
+  'scaleway.invoice_taxed_total'
 ] as const
+
+const reportedOnlyProviders = new Set(['digitalocean','github','grafana','openrouter','qdrant','scaleway'])
+export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
+  'qdrant.monthly_metered_cost','scaleway.current_month_consumption'
+])
 
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],['apify.monthly_usage_cost','billing_cycle'],
@@ -58,6 +70,8 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['dnsimple.daily_issued_charges','daily'],
   ['elastic_cloud.paid_invoice_total','billing_cycle'],
   ['fastly.invoiced_amount','billing_cycle'],['heroku.invoice_total','billing_cycle'],
+  ['grafana.previous_month_logs_charge','billing_cycle'], ['grafana.previous_month_metrics_charge','billing_cycle'],
+  ['grafana.previous_month_product_charge','billing_cycle'],
   ['github.daily_metered_cost','daily'],
   ['ionos_cloud.monthly_invoice_total','billing_cycle'],
   ['leaseweb.monthly_invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
@@ -67,6 +81,8 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['anthropic.daily_cost','daily'], ['oci.daily_cost','daily'], ['openai.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
+  ['qdrant.monthly_metered_cost','month_to_date'],
+  ['scaleway.current_month_consumption','month_to_date'], ['scaleway.invoice_taxed_total','billing_cycle'],
   ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
 ])
 
@@ -92,18 +108,25 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
     if (point.source !== 'api' || point.kind !== 'cost' || point.unit !== 'money' || !point.currency ||
         !point.metricId.startsWith(providerId + '.')) continue
     const key = point.metricId.slice(providerId.length + 1)
-    const grain = grainOf(providerId,key)
-    if (!grain) continue
+    const configuredGrain = grainOf(providerId,key)
+    if (!configuredGrain) continue
     try {
       const evidence = point.costEvidence
       const billingCurrency = currency(point.currency)
       const start = point.periodStart ? instant(point.periodStart) : null
       const end = point.periodEnd ? instant(point.periodEnd) : null
+      const observedAt = instant(point.observedAt)
+      const isCalendarMonthSnapshot = calendarMonthSnapshotMetrics.has(point.metricId)
+      if (isCalendarMonthSnapshot) {
+        if (!start || !end || observedAt < start || point.coverage !== 'account' || !evidence?.billingAccountId) continue
+        const period = utcCalendarMonth(start)
+        if (start !== period.periodStart || end !== period.periodEnd) continue
+      }
+      const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
       const billingPeriodStart = evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
       const billingPeriodEnd = evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
         grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
-      const observedAt = instant(point.observedAt)
       const sourceRevision = point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
@@ -115,7 +138,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reported = decimal(point.value)
       const actual = point.quality === 'actual'
       const elasticPayment = point.metricId === 'elastic_cloud.paid_invoice_total'
-      const reportedOnly = providerId === 'openrouter' || providerId === 'github' || providerId === 'digitalocean' || elasticPayment
+      const reportedOnly = reportedOnlyProviders.has(providerId) || elasticPayment
       const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
       const billedCost = amount(evidence?.billedCost)
       const focusInputVersion = reportedOnly ? null : evidence?.focusInputVersion ?? null

@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "Frais de Logs et Metrics de l’organisation pour le dernier mois UTC complet.",
+  "description": "Frais par produit, consommation, quotas inclus et dépassements de l’organisation pour le dernier mois UTC complet.",
   "permissions": "Utilisez un jeton de politique d’accès Grafana Cloud doté de la permission org-billing-info:read dans l’organisation choisie.",
   "organization": "Identifiant de l’organisation",
   "apiKey": "Jeton de politique d’accès Cloud",

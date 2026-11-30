@@ -5,7 +5,7 @@ import { openaiSpendAlerts } from './budget-reports.ts'
 import { digitalOceanBillingReports } from './digitalocean-billing.ts'
 import { railwayDaily, railwayAgent, mistralUsage } from './workspace-usage-reports.ts'
 import { openaiUsageFields } from './priority-metrics.ts'
-import { scalewayInvoices, scalewayTaxes } from './cloud-cdn-adapters.ts'
+import { scalewayBillingReports } from '../scaleway/billing.ts'
 import { githubBudgetsAdapter, githubUsageSummaryAdapter } from '../github/billing.ts'
 import { dimensionId } from './usage-quantities.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
@@ -32,10 +32,7 @@ export const prioritySupplemental = new Map<string,readonly SupplementalAdapter[
     {path:'/api/v2/pricing',auth:'bearer',decode:betterstackPricing}
   ]],
   ['digitalocean',digitalOceanBillingReports],
-  ['scaleway',[
-    {path:'/billing/v2beta1/taxes?organization_id={organizationUuid}&page=1&page_size=100',auth:'x-auth-token',window:'current_utc_billing_month',history:'month',decode:scalewayTaxes},
-    {path:'/billing/v2beta1/invoices?organization_id={organizationUuid}&page=1&page_size=100',auth:'x-auth-token',history:'month',decode:scalewayInvoices}
-  ]],
+  ['scaleway',scalewayBillingReports],
   ['railway',[railwayDaily,railwayAgent]],
   ['mistral',[mistralUsage,{path:'/v1/admin/rate-limit',auth:'x-api-key',decode:mistralRates}]]
 ])

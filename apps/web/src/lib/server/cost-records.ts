@@ -1,5 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { calendarMonthSnapshotMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -75,9 +76,21 @@ export function sumCurrency(rows: readonly MonthlyRow[], axis: CostAxis = 'bille
 
 export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
   const providers = Map.groupBy(connections,connection => connection.providerId);
+  // A complete account report replaces its earlier currency partition.
+  const snapshots = Map.groupBy(rows.filter(row => row.billingAccountKey && calendarMonthSnapshotMetrics.has(row.metricId)),
+    row => JSON.stringify([row.metricId,row.billingAccountKey,row.billingPeriodStart]));
+  const superseded = new Set<MonthlyRow>();
+  for (const group of snapshots.values()) {
+    const latest = group.sort(latestFirst)[0]!;
+    for (const row of group) {
+      if (row.connectionId !== latest.connectionId || row.observedAt !== latest.observedAt ||
+          row.sourceRevision !== latest.sourceRevision) superseded.add(row);
+    }
+  }
   const scoped = new Map<string,MonthlyRow[]>();
   let ambiguous = false;
   for (const row of rows) {
+    if (superseded.has(row)) continue;
     const identity = row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
@@ -107,11 +120,14 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   // An account report and a resource report in the same currency may cover the same spend.
   const providerCurrency = (row: MonthlyRow) => JSON.stringify([row.providerId,row.billingCurrency]);
   const accounts = new Set(selected.filter(row => row.scope === 'account').map(providerCurrency));
-  // An OCI parent tenancy report can include child tenancy charges on the same day.
-  const ociWindows = Map.groupBy(selected.filter(row => row.providerId === 'oci' && row.scope === 'account' && row.grain === 'daily'),
-    row => JSON.stringify([row.billingCurrency,row.chargePeriodStart]));
+  // OCI daily reports can include child tenancies. Qdrant monthly summaries do not identify covered child accounts.
+  const accountWindows = Map.groupBy(selected.filter(row => row.scope === 'account' &&
+    ((row.providerId === 'oci' && row.grain === 'daily') || row.metricId === 'qdrant.monthly_metered_cost')),
+    row => row.providerId === 'oci'
+      ? JSON.stringify([row.providerId,row.billingCurrency,row.chargePeriodStart])
+      : JSON.stringify([row.providerId,row.billingPeriodStart]));
   const overlapping = new Set<MonthlyRow>();
-  for (const rows of ociWindows.values()) {
+  for (const rows of accountWindows.values()) {
     if (new Set(rows.map(row => row.billingAccountKey ?? row.connectionId)).size > 1) {
       for (const row of rows) overlapping.add(row);
     }

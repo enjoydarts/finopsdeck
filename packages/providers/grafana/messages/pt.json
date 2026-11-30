@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "Cobranças de Logs e Metrics da organização no mês UTC completo anterior.",
+  "description": "Encargos por produto, utilização, franquias e excedentes informados para a organização no último mês UTC completo.",
   "permissions": "Use um token de política de acesso do Grafana Cloud com org-billing-info:read na organização selecionada.",
   "organization": "Identificador da organização",
   "apiKey": "Token de política de acesso do Cloud",

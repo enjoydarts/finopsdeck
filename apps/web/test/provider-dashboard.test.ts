@@ -97,6 +97,28 @@ test('one noisy metric does not crowd out other metric series, including undecla
   } finally { sql.close(); }
 });
 
+test('Qdrant charts exclude legacy credit drawdowns with inferred currency after migration', async () => {
+  const {db,record,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'qdrant' WHERE id = 'one'");
+  const metricId = 'qdrant.monthly_prepaid_credits_used';
+  const visible = 'qdrant.monthly_metered_cost';
+  const resource = 'account/00000000-0000-4000-8000-000000000001';
+  record({metricId,value:'30',coverage:'account',kind:'period_total',resource});
+  record({metricId:visible,value:'42',coverage:'account',resource});
+  sql.exec(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+    coverage,completeness,observed_at,reported_date) SELECT connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,reported_date FROM observations`);
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0031_qdrant_funding_provenance.sql',import.meta.url),'utf8'));
+  const resources = await loadProviderDashboardResources(db,'qdrant',[{id:'one'}]);
+  const result = await loadDashboardSeries(db,{resources,sections:[],interval,page:1});
+  assert.deepEqual(result.series.map(series => series.metricId),[visible]);
+  for (const table of ['observations','metric_current']) {
+    assert.deepEqual({...sql.prepare(`SELECT value,quality,completeness FROM ${table} WHERE metric_id = ?`).get(metricId)},
+      {value:'30',quality:'unavailable',completeness:'unknown'});
+  }
+});
+
 test('Upstash combines matching database IDs and their history across allowed connections only', async () => {
   const {db,record,sql} = fixture();
   try {

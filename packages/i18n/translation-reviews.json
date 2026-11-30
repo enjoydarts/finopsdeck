@@ -406,7 +406,7 @@
     ]
   },
   "provider/grafana": {
-    "revision": "db652738c894dd297d9e5b325e1ece9e55992aa724255159406d7c714f6ba8b8",
+    "revision": "cdf61df0c6c6fb8ad30f0c3681c4eb17eb4562847a09298b7a0c3075a83f0207",
     "locales": [
       "de",
       "es",

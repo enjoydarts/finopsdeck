@@ -336,6 +336,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     steps: [
       ['open', 'Grafana Cloud Portal → Organization → Security → Access Policies'],
       ['choose', 'Create access policy'],
+      ['choose', 'Realm → Organization (all stacks)'],
       ['assign', 'org-billing-info:read'],
       ['choose', 'Add token'],
       ['copy', 'Access Policy token', 'apiKey'],

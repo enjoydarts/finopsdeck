@@ -43,9 +43,14 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const timeZone = locals.settings.timeZone;
   const now = new Date();
   const today = dateIn(timeZone,now);
-  const defaultFrom = provider.id === 'openai'
+  const rollingFrom = provider.id === 'openai'
     ? dateIn(timeZone,new Date((Math.floor(now.getTime() / dayMs) - openaiSnapshotDays) * dayMs))
     : new Date(Date.parse(today) - 29 * dayMs).toISOString().slice(0,10);
+  // Closed monthly observations are charted at their period start.
+  const priorMonth = definition.sections.some(section => section.metrics.some(metric => metric.grain === 'monthly'))
+    ? dateIn(timeZone,new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth() - 1,1)))
+    : rollingFrom;
+  const defaultFrom = priorMonth < rollingFrom ? priorMonth : rollingFrom;
   const fromDate = url.searchParams.get('from') || defaultFrom;
   const toDate = url.searchParams.get('to') || today;
   const window = measurementWindow(fromDate,toDate,timeZone);

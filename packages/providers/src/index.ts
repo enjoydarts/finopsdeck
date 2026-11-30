@@ -54,7 +54,7 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   async function snapshot(ctx: ProviderContext) {
     const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId, billingCurrency:ctx.billingCurrency}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
-    const payload = await ctx.http.get()
+    const payload = await (adapter!.pagination ? adapter!.pagination.read(ctx.http) : ctx.http.get())
     const metrics = adapter!.decodeResponse ? adapter!.decodeResponse(payload,read) : adapter!.decode(object(payload),read)
     return metrics.length === 0 && (adapter!.allowEmpty || id === 'oci' || organizationBilling.has(id)) ? [] : observations(read,metrics)
   }
@@ -71,6 +71,7 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
         if (cap === 'balance') return row.kind === 'balance'
         if (cap === 'cost') return isCostObservation(row)
         if (cap === 'quota') return row.kind === 'limit'
+        if (id === 'scaleway') return row.metricId === 'scaleway.current_month_billed_quantity'
         return !isCostObservation(row) && ['counter','period_total','gauge'].includes(row.kind)
       }))
       return {capabilities, resources:observed.length ? [{id:ctx.resourceId, coverage:observed[0]!.coverage}] : []}

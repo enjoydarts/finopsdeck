@@ -207,6 +207,40 @@ test('upstream Retry-After delays scheduled and manual collection on the same co
   } finally { sqlite.close(); }
 });
 
+test('Qdrant history retains the monthly metering report when the usage breakdown is rate-limited', async (t) => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  const retryAt = new Date(now + 600_000);
+  t.mock.method(Date,'now',() => now);
+  const accountUuid = '00000000-0000-4000-8000-000000000001';
+  const {all,db,env,sqlite,queued} = await fixture('qdrant',{accountUuid,apiKey:'fixture-key'});
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  sqlite.prepare('UPDATE connections SET due_at=? WHERE id=?').run(now + 3_600_000,'c');
+  const requests: string[] = [];
+  t.mock.method(globalThis,'fetch',async (input: URL) => {
+    const path = input.pathname;
+    requests.push(path);
+    if (path.endsWith('/meterings')) {
+      return Response.json({items:[{year:2026,month:10,currency:'EUR',amountMillicents:'499901'}]});
+    }
+    assert.ok(path.endsWith('/usage-breakdown'));
+    return new Response(null,{status:429,headers:{'Retry-After':retryAt.toUTCString()}});
+  });
+  assert.equal(await queueBackfill(db,'c',{first:'2026-10-31',last:'2026-10-31'}),true);
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  assert.equal((queued[0] as {historyDate:string}).historyDate,'2026-10-31');
+  await runCollection(env,queued[0]);
+  assert.equal(requests.length,2);
+  const history = await getBackfill(db,'c');
+  assert.equal(history?.status,'pending');
+  assert.equal(history?.error,'rate_limited');
+  assert.deepEqual(all('SELECT retry_count,retry_not_before FROM connections'),[
+    {retry_count:1,retry_not_before:+retryAt}
+  ]);
+  assert.deepEqual(all('SELECT grain,reported_cost,billed_cost,billing_currency FROM cost_records'),[
+    {grain:'billing_cycle',reported_cost:'4.99901',billed_cost:null,billing_currency:'EUR'}
+  ]);
+});
+
 test('a D1 account scan continues across jobs and removes obsolete current data only after its last page', async () => {
   const { sqlite, all, collect, queued } = await fixture('cloudflare', {
     accountId: 'a'.repeat(32), apiKey: 'fixture', databaseId: d1Id(101)

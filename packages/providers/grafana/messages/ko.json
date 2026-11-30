@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "직전 완료 UTC 월의 조직별 Logs 및 Metrics 청구 금액입니다.",
+  "description": "직전 완료된 UTC 월의 조직별 제품 요금, 사용량, 포함 한도, 초과 사용량을 조회합니다.",
   "permissions": "선택한 조직의 org-billing-info:read 권한이 있는 Grafana Cloud Access Policy 토큰을 사용하세요.",
   "organization": "조직 슬러그",
   "apiKey": "Cloud Access Policy 토큰",

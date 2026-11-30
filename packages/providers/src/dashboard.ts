@@ -19,6 +19,13 @@ const layouts = new Map<string, ProviderDashboardLayout>([
   ['datadog', {
     sections: [{id:'billing',label:'billing',metricIds:['datadog.estimated_cost','datadog.projected_cost','datadog.historical_cost']}]
   }],
+  ['scaleway', {
+    sections: [{id:'billing',label:'billing',metricIds:[
+      'scaleway.current_month_consumption','scaleway.current_month_discount','scaleway.current_month_tax',
+      'scaleway.invoice_taxed_total','scaleway.invoice_untaxed_total','scaleway.invoice_tax',
+      'scaleway.invoice_discount','scaleway.invoice_before_discount'
+    ]}]
+  }],
   ['vercel', {
     sections: [{id:'billing',label:'billing',metricIds:['vercel.daily_billed_cost','vercel.daily_effective_cost']}]
   }],

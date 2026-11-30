@@ -29,9 +29,10 @@ export async function collectReports(
   if (!reports.length || requestBudget > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
-  const digitalOcean = manifest.id === 'digitalocean'
+  const trackBillingSources = manifest.id === 'digitalocean' || manifest.id === 'scaleway'
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
-  const trackSources = logResponseStatus || digitalOcean
+  const trackSources = logResponseStatus || trackBillingSources
+  const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
   let error: ProviderErrorCode | undefined
   let errorHttpStatus: number | undefined
   let retryAt = 0
@@ -89,7 +90,7 @@ export async function collectReports(
         if (trackSources) sources.push({id,status:result.value.length ? 'available' : 'no_data'})
       } else {
         const code = errorCode(result.reason)
-        if (!error || ((manifest.id === 'anthropic' || digitalOcean) && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
+        if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
           error = code
           errorHttpStatus = result.reason instanceof ProviderError ? result.reason.httpStatus : undefined
         }
@@ -99,6 +100,6 @@ export async function collectReports(
     }
   }
   if (!completed || (!points.length && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
-    errorHttpStatus,digitalOcean ? sources : undefined)
+    errorHttpStatus,trackBillingSources ? sources : undefined)
   return {observations:points, ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {})}
 }

@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "前の UTC 月の組織単位の Logs と Metrics の請求額です。",
+  "description": "直近の完了済み UTC 月について、組織の製品別料金、使用量、利用枠、超過量を取得します。",
   "permissions": "対象組織で org-billing-info:read を持つ Grafana Cloud Access Policy トークンを使用します。",
   "organization": "組織スラッグ",
   "apiKey": "Cloud Access Policy トークン",

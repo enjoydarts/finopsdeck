@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "Logs- und Metrics-Gebühren der Organisation für den letzten vollständigen UTC-Monat.",
+  "description": "Gemeldete Produktgebühren, Nutzung, Inklusivmengen und Mehrverbrauch der Organisation für den letzten vollständigen UTC-Monat.",
   "permissions": "Verwenden Sie ein Grafana Cloud Access Policy-Token mit org-billing-info:read in der ausgewählten Organisation.",
   "organization": "Organisationskennung",
   "apiKey": "Cloud Access Policy-Token",

@@ -1,6 +1,6 @@
 {
   "name": "Grafana Cloud",
-  "description": "Organization-level Logs and Metrics charges for the previous complete UTC month.",
+  "description": "Reported product charges, usage, included allowances and overages for the organization’s previous complete UTC month.",
   "permissions": "Use a Grafana Cloud Access Policy token with org-billing-info:read in the selected organization.",
   "organization": "Organization slug",
   "apiKey": "Cloud Access Policy token",

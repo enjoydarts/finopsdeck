@@ -242,16 +242,29 @@ function monthPieces(period: {periodStart: string}) {
   return {year,month:String(Number(month))}
 }
 
-function qdrantMonthly(row: Record<string,unknown>, ctx: ReadContext, historical = false): RawMetric[] {
-  const period = historical ? previousUtcMonth(ctx.asOf) : utcCalendarMonth(ctx.asOf)
+function qdrantMonthRows(row: Record<string,unknown>) {
+  if (row.nextPageToken !== undefined || row.next_page_token !== undefined) throw new ProviderError('invalid_response')
   if (row.items === undefined) return []
   if (!Array.isArray(row.items)) throw new ProviderError('invalid_response')
+  return row.items.map(object)
+}
+
+function qdrantMillicents(row: Record<string,unknown>, camel: string, snake: string) {
+  const raw = row[camel] === undefined ? row[snake] : row[camel]
+  // Non-optional scalar zero can be omitted by the ProtoJSON encoder.
+  const amount = BigInt(decimal(raw === undefined ? '0' : raw,true))
+  if (amount > 9_223_372_036_854_775_807n) throw new ProviderError('invalid_response')
+  return amount
+}
+
+function qdrantMonthly(row: Record<string,unknown>, ctx: ReadContext, historical = false): RawMetric[] {
+  const period = historical ? previousUtcMonth(ctx.asOf) : utcCalendarMonth(ctx.asOf)
   const {year,month} = monthPieces(period)
-  const matching = row.items.map(object).filter(item => decimal(item.year,true) === year && decimal(item.month,true) === month)
+  const matching = qdrantMonthRows(row).filter(item => decimal(item.year,true) === year && decimal(item.month,true) === month)
   if (matching.length > 1) throw new ProviderError('invalid_response')
   return matching.map(item => [
-    'monthly_metered_cost',shiftInteger(item.amountMillicents ?? item.amount_millicents ?? '0',5),
-    {...period,currency:currency(item.currency),coverage:'account'}
+    'monthly_metered_cost',shiftInteger(qdrantMillicents(item,'amountMillicents','amount_millicents').toString(),5),
+    {...period,currency:currency(item.currency),coverage:'account',costEvidence:{billingAccountId:ctx.resourceId.slice(8)}}
   ])
 }
 
@@ -265,7 +278,7 @@ function qdrantCapacity(row: Record<string,unknown>): RawMetric[] {
   if (!Array.isArray(row.nodes)) throw new ProviderError('invalid_response')
   const nodes = row.nodes.map(object)
   const nodeIds = nodes.map(node => node.nodeId ?? node.node_id)
-  if (nodeIds.some(id => typeof id !== 'string' || !id) || new Set(nodeIds).size !== nodeIds.length) {
+  if (nodeIds.some(id => typeof id !== 'string' || !id.trim()) || new Set(nodeIds).size !== nodeIds.length) {
     throw new ProviderError('invalid_response')
   }
   return qdrantCapacityFields.flatMap(([field,key]): RawMetric[] => {
@@ -275,8 +288,9 @@ function qdrantCapacity(row: Record<string,unknown>): RawMetric[] {
       const metric = node[field] ?? (field === 'gpuRam' ? node.gpu_ram : undefined)
       if (metric == null) continue
       const total = object(object(metric).total)
-      if (typeof total.unit !== 'string') throw new ProviderError('invalid_response')
-      const capacity = decimal(total.value ?? '0',field !== 'cpu')
+      const unit = field === 'cpu' ? 'vcpu/core' : 'bytes'
+      if (typeof total.unit !== 'string' || total.unit.toLowerCase() !== unit) throw new ProviderError('invalid_response')
+      const capacity = decimal(total.value === undefined ? '0' : total.value,field !== 'cpu')
       if (capacity.startsWith('-')) throw new ProviderError('invalid_response')
       value = combineDecimals(value,capacity,'add')
       measured++
@@ -286,18 +300,22 @@ function qdrantCapacity(row: Record<string,unknown>): RawMetric[] {
 }
 
 function qdrantBreakdown(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (row.items === undefined) return []
-  if (!Array.isArray(row.items) || row.items.length > 1) throw new ProviderError('invalid_response')
-  if (row.items.length === 0) return []
+  const rows = qdrantMonthRows(row)
+  if (rows.length > 1) throw new ProviderError('invalid_response')
+  const [bucket] = rows
+  if (!bucket) return []
   const period = previousUtcMonth(ctx.asOf)
   const {year,month} = monthPieces(period)
-  const bucket = object(row.items[0])
   if (decimal(bucket.year,true) !== year || decimal(bucket.month,true) !== month) throw new ProviderError('invalid_response')
   const totals = new Map<string,{gross: bigint,discount: bigint}>()
-  const value = (entry: Record<string,unknown>, camel: string, snake: string) => BigInt(decimal(entry[camel] ?? entry[snake] ?? '0',true))
+  const accountIds = new Set<string>()
   if (bucket.accounts !== undefined && !Array.isArray(bucket.accounts)) throw new ProviderError('invalid_response')
   for (const rawAccount of bucket.accounts ?? []) {
     const account = object(rawAccount)
+    const id = account.accountId ?? account.account_id
+    if (typeof id !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id) ||
+        accountIds.has(id.toLowerCase())) throw new ProviderError('invalid_response')
+    accountIds.add(id.toLowerCase())
     for (const field of ['clusters','spaces'] as const) {
       const items = account[field]
       if (items === undefined) continue
@@ -308,8 +326,8 @@ function qdrantBreakdown(row: Record<string,unknown>, ctx: ReadContext): RawMetr
         const end = instant(item.endTime ?? item.end_time)
         if (start < period.periodStart || end > period.periodEnd || end <= start) throw new ProviderError('invalid_response')
         const code = currency(item.currency)
-        const gross = value(item,'amountMillicents','amount_millicents')
-        const discount = value(item,'discountAmountMillicents','discount_amount_millicents')
+        const gross = qdrantMillicents(item,'amountMillicents','amount_millicents')
+        const discount = qdrantMillicents(item,'discountAmountMillicents','discount_amount_millicents')
         if (discount > gross) throw new ProviderError('invalid_response')
         const aggregate = totals.get(code) ?? {gross:0n,discount:0n}
         aggregate.gross += gross
@@ -327,14 +345,7 @@ function qdrantBreakdown(row: Record<string,unknown>, ctx: ReadContext): RawMetr
       ['monthly_net_usage_cost',shiftInteger((gross - discount).toString(),5),details]
     )
   }
-  if (bucket.funding != null && totals.size === 1) {
-    const code = [...totals.keys()][0]!
-    const funding = object(bucket.funding)
-    const credits = funding.creditsDrawn ?? funding.credits_drawn ?? []
-    if (!Array.isArray(credits)) throw new ProviderError('invalid_response')
-    const total = credits.reduce((sum,credit) => sum + value(object(credit),'amountMillicents','amount_millicents'),0n)
-    result.push(['monthly_prepaid_credits_used',shiftInteger(total.toString(),5),{...period,currency:code,coverage:'account'}])
-  }
+  // Credit drawdowns lack currency and may follow different contracts from the usage entries.
   return result
 }
 

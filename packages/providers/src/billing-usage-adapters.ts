@@ -75,9 +75,9 @@ function mailjet(row: Record<string,unknown>): RawMetric[] {
   return metrics
 }
 
-const grafanaMetrics = new Map([
-  ['hl','previous_month_logs_charge'],
-  ['hm','previous_month_metrics_charge']
+const grafanaMetrics = new Map<string, {id:string;name:string}>([
+  ['hl',{id:'previous_month_logs_charge',name:'Logs'}],
+  ['hm',{id:'previous_month_metrics_charge',name:'Metrics'}]
 ])
 
 function grafana(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
@@ -88,22 +88,27 @@ function grafana(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const seen = new Set<string>()
   for (const value of row.items) {
     const item = object(value)
-    if (typeof item.dimensionId !== 'string') throw new ProviderError('invalid_response')
-    const metric = grafanaMetrics.get(item.dimensionId)
+    const dimension = item.dimensionId
+    if (typeof dimension !== 'string' || !dimension.trim()) throw new ProviderError('invalid_response')
+    const resourceId = dimensionId(ctx.resourceId,dimension)
     const end = instant(item.periodEnd)
-    if (seen.has(item.dimensionId) || instant(item.periodStart) !== period.periodStart || (end !== inclusiveEnd && end !== period.periodEnd)) {
+    if (seen.has(dimension) || instant(item.periodStart) !== period.periodStart || (end !== inclusiveEnd && end !== period.periodEnd)) {
       throw new ProviderError('invalid_response')
     }
-    seen.add(item.dimensionId)
-    if (metric) metrics.push([metric,item.amountDue,{currency:'USD',...period}])
-    else {
-      const resourceId = dimensionId(ctx.resourceId,item.dimensionId)
-      metrics.push(['previous_month_product_charge',item.amountDue,{currency:'USD',...period,resourceId,coverage:'resource'}])
+    seen.add(dimension)
+    // Each top-level row is the organization result for this dimension. Its nested stack usage can overlap.
+    if (item.amountDue != null) {
+      const metric = grafanaMetrics.get(dimension)
+      const name = typeof item.dimensionName === 'string' ? item.dimensionName.trim() : ''
+      metrics.push([metric?.id ?? 'previous_month_product_charge',item.amountDue,{
+        ...period,currency:'USD',costEvidence:{billingAccountId:ctx.resourceId,serviceName:metric?.name ?? (name || dimension)},
+        ...(metric ? {} : {resourceId,coverage:'resource'})
+      }])
     }
     for (const [field,id] of [['includedUsage','previous_month_included'],['totalUsage','previous_month_used'],['overage','previous_month_overage']] as const) {
       if (item[field] == null) continue
-      const resourceId = dimensionId(ctx.resourceId,item.dimensionId,item.unit)
-      metrics.push([id,item[field],{...period,resourceId,coverage:'resource'}])
+      if (typeof item.unit !== 'string' || !item.unit.trim()) throw new ProviderError('invalid_response')
+      metrics.push([id,item[field],{...period,resourceId:dimensionId(resourceId,item.unit),coverage:'resource'}])
     }
   }
   return metrics
@@ -118,5 +123,5 @@ export const billingUsageAdapters: readonly (readonly [string,Adapter])[] = [
   ['mailjet',{path:'/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime',
     auth:'mailjet',decode:mailjet,resourceId:credentials => 'api-key/' + credentials.keyId}],
   ['grafana',{path:'/api/orgs/{organization}/billed-usage',auth:'bearer',window:'previous_utc_month_parts',history:'month',
-    decode:grafana,resourceId:credentials => 'organization/' + credentials.organization!.toLowerCase()}]
+    allowEmpty:true,decode:grafana,resourceId:credentials => 'organization/' + credentials.organization!.toLowerCase()}]
 ]

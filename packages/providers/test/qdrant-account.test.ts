@@ -82,3 +82,118 @@ test('all-page collector walks each cluster page but does not duplicate account 
   assert.equal(metering,1)
   assert.deepEqual(points.map(point => point.resourceId),['cluster/' + one,'account/' + accountUuid,'cluster/' + two])
 })
+
+test('monthly metering selects the UTC month and carries original currency and account evidence', async () => {
+  const page = await collectQdrantAccountReports(manifest,account,'2027-01-01T00:00:00Z',{fetcher:async (input,init) => {
+    assert.equal(new Headers(init?.headers).get('authorization'),'apikey fixture-key')
+    assert.equal(init?.method,'GET')
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/usage-breakdown')) {
+      assert.equal(url.searchParams.get('start_time'),'2026-12-01T00:00:00.000Z')
+      assert.equal(url.searchParams.get('end_time'),'2027-01-01T00:00:00.000Z')
+      return Response.json({})
+    }
+    assert.equal(url.href,'https://api.cloud.qdrant.io/api/metering/v1/accounts/' + accountUuid + '/meterings')
+    return Response.json({items:[{year:2026,month:12,amountMillicents:'854900',currency:'USD'},
+      {year:2027,month:1,amount_millicents:'499901',currency:'EUR'}]})
+  }})
+  assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.currency,point.periodStart,point.periodEnd,
+    point.coverage,point.costEvidence?.billingAccountId]),[['qdrant.monthly_metered_cost','4.99901','EUR',
+    '2027-01-01T00:00:00.000Z','2027-02-01T00:00:00.000Z','account',accountUuid]])
+})
+
+test('missing month and omitted ProtoJSON zero are distinct', async () => {
+  const noMonth = {year:2026,month:10,amountMillicents:'900000',currency:'USD'}
+  const zero = {year:2026,month:11,currency:'USD'}
+  for (const [items,expected] of [[[noMonth],[]],[[noMonth,zero],['0']]] as const) {
+    const page = await collectQdrantAccountReports(manifest,account,at,{fetcher:async input => Response.json(
+      new URL(String(input)).pathname.endsWith('/meterings') ? {items} : {})})
+    assert.deepEqual(page.observations.map(point => point.value),expected)
+    assert.equal(page.error,undefined)
+  }
+})
+
+test('monthly billing rejects partial HTTP and values outside its source contract', async () => {
+  const item = {year:2026,month:11,amountMillicents:'50',currency:'USD'}
+  const full = Response.json({items:[item]}, {status:206})
+  for (const response of [full,...[
+    {items:[{...item,amountMillicents:null}]}, {items:[{...item,amountMillicents:'-1'}]},
+    {items:[{...item,amountMillicents:'9223372036854775808'}]}, {items:[{...item,currency:undefined}]},
+    {items:[item,item]}, {items:[item],nextPageToken:'another-page'}
+  ].map(payload => Response.json(payload))]) {
+    const page = await collectQdrantAccountReports(manifest,account,at,{fetcher:async input =>
+      new URL(String(input)).pathname.endsWith('/meterings') ? response : Response.json({})})
+    assert.equal(page.error,'invalid_response')
+    assert.deepEqual(page.observations,[])
+  }
+})
+
+test('history aggregates child-account and serverless usage by currency without assigning one to funding', async () => {
+  const startTime = '2024-02-01T00:00:00Z'
+  const endTime = '2024-03-01T00:00:00Z'
+  const usd = {startTime,endTime,clusterId:one,billableEntityType:'Cluster',amountMillicents:'150900',currency:'USD',discountAmountMillicents:'50000'}
+  const eur = {startTime,endTime,spaceId:two,billableEntityType:'Serverless Updated Data (GiB)',amountMillicents:'90000',currency:'EUR'}
+  const request = async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/meterings')) return Response.json({items:[{year:2024,month:2,amountMillicents:'100900',currency:'USD'}]})
+    assert.equal(url.searchParams.get('start_time'),'2024-02-01T00:00:00.000Z')
+    assert.equal(url.searchParams.get('end_time'),'2024-03-01T00:00:00.000Z')
+    return Response.json({items:[{year:2024,month:2,accounts:[{accountId:accountUuid,clusters:[usd]},
+      {accountId:two,spaces:[eur]}],funding:{creditsDrawn:[{creditContractId:'credit-contract',amountMillicents:'10000'}]}}]})
+  }
+  const page = await collectQdrantAccountReports(manifest,account,at,{date:'2024-02-29',fetcher:request})
+  assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.currency]),[
+    ['qdrant.monthly_metered_cost','1.009','USD'],
+    ['qdrant.monthly_gross_usage_cost','1.509','USD'],['qdrant.monthly_usage_discount','0.5','USD'],['qdrant.monthly_net_usage_cost','1.009','USD'],
+    ['qdrant.monthly_gross_usage_cost','0.9','EUR'],['qdrant.monthly_usage_discount','0','EUR'],['qdrant.monthly_net_usage_cost','0.9','EUR']
+  ])
+  assert.ok(page.observations.every(point => point.resourceId === 'account/' + accountUuid && point.observedAt === at))
+  await assert.rejects(collectQdrantAccountReports(manifest,account,'2024-02-29T23:59:59Z',
+    {date:'2024-02-29',fetcher:async () => assert.fail('The requested month is still open')}),{code:'invalid_timestamp'})
+})
+
+test('closed-month breakdowns reject duplicate accounts and leave currency-free funding absent', async () => {
+  const row = {accountId:accountUuid,clusters:[{clusterId:one,billableEntityType:'Cluster',startTime:'2026-10-01T00:00:00Z',
+    endTime:'2026-11-01T00:00:00Z',amountMillicents:'40000',currency:'USD'}]}
+  for (const [accounts,error] of [[[row],undefined],[[row,row],'invalid_response']] as const) {
+    const page = await collectQdrantAccountReports(manifest,account,at,{fetcher:async input => Response.json(
+      new URL(String(input)).pathname.endsWith('/meterings') ? {} : {items:[{year:2026,month:10,accounts,
+        funding:{creditsDrawn:[{creditContractId:'credit-contract',amountMillicents:'10000'}]}}]})})
+    assert.equal(page.error,error)
+    assert.ok(!page.observations.some(point => point.metricId.endsWith('prepaid_credits_used')))
+    assert.equal(page.observations.length,error ? 0 : 3)
+  }
+})
+
+test('cluster summaries retain reported zero but reject capacities with incompatible units', async () => {
+  for (const [unit,expected] of [['bytes',undefined],['GiB','invalid_response']] as const) {
+    const page = await collectQdrantResourcePage(manifest,account,['cluster/' + one],at,{fetcher:async input => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/usage-metrics')) return Response.json({})
+      assert.equal(url.pathname,'/api/monitoring/v1/accounts/' + accountUuid + '/cluster/' + one + '/summary-metrics')
+      return Response.json({nodes:[{nodeId:'node-a',cpu:{total:{unit:'vcpu/core',value:0.25}},disk:{total:{unit,value:0}}},
+        {node_id:'node-b',cpu:{total:{unit:'vcpu/core',value:0.5}},disk:{total:{unit}}}]})
+    }})
+    assert.equal(page.error,expected)
+    assert.deepEqual(page.observations.map(point => [point.metricId,point.value]),expected ? [] : [
+      ['qdrant.cluster_cpu_capacity','0.75'],['qdrant.cluster_disk_capacity_bytes','0']
+    ])
+  }
+})
+
+test('partial snapshots preserve independent data and Qdrant retry deadlines', async () => {
+  const retryAfter = 'Wed, 01 Jan 2031 00:00:00 GMT'
+  const page = await syncProviderPage('qdrant',account,{kind:'snapshot',observedAt:at},async (input) => {
+    const path = new URL(String(input)).pathname
+    if (path.endsWith('/clusters')) return Response.json({items:[{id:one,accountId:accountUuid,name:'Cluster'}]})
+    if (path.endsWith('/usage-metrics')) return Response.json({gpu:[{timestamp:at,value:0}]})
+    if (path.endsWith('/usage-breakdown') || path.endsWith('/summary-metrics')) {
+      return new Response(null,{status:429,headers:{'Retry-After':retryAfter}})
+    }
+    return new Response(null,{status:403})
+  })
+  assert.deepEqual(page.observations.map(point => [point.metricId,point.value]),[['qdrant.cluster_gpu_utilization','0']])
+  assert.equal(page.error,'rate_limited')
+  assert.equal(page.retryAt,Date.parse(retryAfter))
+  assert.deepEqual(page.sources?.map(point => [point.status,point.error]),[['available','rate_limited'],['unavailable','rate_limited']])
+})

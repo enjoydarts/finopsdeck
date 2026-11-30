@@ -13,6 +13,8 @@ const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
 const inventoryDocs = 'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/'
 const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint'
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
+const scalewayConsumptionDocs = 'https://www.scaleway.com/en/developers/api/billing/consumption'
+const scalewayInvoiceDocs = 'https://www.scaleway.com/en/developers/api/billing/invoices'
 const forecastMetrics = new Set<string>(utcDailyVariableCostMetrics)
 const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
 const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'])
@@ -37,7 +39,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
-  openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']}
+  openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
+  scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
+    historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']}
 }
 const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
   cloudflare:[
@@ -163,6 +167,13 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     return {...fallback,grain:monthly ? 'monthly' : historical ? 'daily' : 'instant',scope:historical ? 'resource' : 'account',
       aggregation:'last',history:historical,sourceDocsUrl:'https://docs.digitalocean.com/reference/api/reference/billing/#' + report}
   }
+  if (provider.id === 'scaleway') {
+    const invoice = key.startsWith('invoice_')
+    const quantity = key === 'current_month_billed_quantity'
+    return {...fallback,grain:'monthly',scope:invoice || quantity ? 'resource' : 'account',aggregation:'last',history:true,
+      sourceDocsUrl:invoice ? scalewayInvoiceDocs : scalewayConsumptionDocs,
+      ...(quantity ? {semantic:'cumulative' as const} : {})}
+  }
   if (provider.id === 'cloudflare') {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
     const common = {...fallback,scope:'account' as const,serviceKey:service ?? provider.id}
@@ -182,6 +193,10 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     const service = cluster ? 'monitoring' : 'metering'
     return {...fallback,scope:cluster ? 'resource' : 'account',grain:cluster ? 'instant' : 'monthly',aggregation:'last',
       history:!cluster,sourceDocsUrl:'https://github.com/qdrant/qdrant-cloud-public-api/blob/main/proto/qdrant/cloud/' + service + '/v1/' + service + '.proto'}
+  }
+  if (provider.id === 'grafana') {
+    const account = key === 'previous_month_logs_charge' || key === 'previous_month_metrics_charge'
+    return {...fallback,grain:'monthly',scope:account ? 'account' : 'resource',history:true,sourceDocsUrl:provider.docsUrl}
   }
   if (provider.id === 'supabase') {
     const disk = key.startsWith('filesystem_')
@@ -244,6 +259,11 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
+  if (id === 'scaleway') {
+    capabilities.resources = 'unsupported'
+    capabilities.nativeFocus = 'unsupported'
+  }
+  if (id === 'grafana') capabilities.nativeFocus = 'unsupported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
@@ -255,6 +275,10 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
   if (id === 'aws' || id === 'vast_ai' || id === 'neon') verificationByCapability.billing = 'planned'
+  if (id === 'scaleway') {
+    for (const key of ['resources','quotas','balance','nativeFocus'] as const) verificationByCapability[key] = 'planned'
+  }
+  if (id === 'grafana') verificationByCapability.nativeFocus = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -284,7 +308,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys) continue
+    if (!keys || (id === 'scaleway' && key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
     // Prepaid credit lines and spending caps require evidence of the particular metric.
     const requiresMetric = id === 'digitalocean' && key === 'quotas'
@@ -305,9 +329,11 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (point.unit === 'money' && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used')
-    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' : isCostObservation(point) ? 'billing' : 'usage'
+    const billingDetail = id === 'scaleway' && point.unit === 'money'
+    const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' :
+      isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
-    if (point.coverage === 'resource' && id !== 'github') states.resources = 'supported'
+    if (point.coverage === 'resource' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
     if (kind === 'history') states.historicalUsage = 'supported'
     if (priceMetrics.has(point.metricId)) states.pricing = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'

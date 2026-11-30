@@ -243,15 +243,20 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
+        /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
-        auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || format === 'jsonl' || digitalOcean
+        auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
+        auth === 'x-auth-token' || format === 'jsonl' || digitalOcean || grafanaBilledUsage
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if (auth === 'github') {
+      if (response.ok && (grafanaBilledUsage || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
-        if (response.ok && !requestUrl.pathname.endsWith('/budgets') && /;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
+        if (/;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
         }
+      }
+      if (auth === 'github') {
         const rateLimit = await githubRateLimitError(response,controller.signal)
         if (rateLimit) throw rateLimit
       }

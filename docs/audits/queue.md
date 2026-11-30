@@ -45,7 +45,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
 | GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
-| Grafana Cloud | Experimental | Pending | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
+| Grafana Cloud | Experimental | [Batch 7](grafana.md) | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
 | Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
 | Heroku | Experimental | Pending | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
 | Hetzner Cloud | Experimental | Pending | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
@@ -75,12 +75,12 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Plivo | Experimental | Pending | [Vendor documentation](https://docs.plivo.com/docs/account/api/account) |
 | PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |
 | Postmark | Experimental | Pending | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
-| Qdrant Cloud | Experimental | Pending | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
+| Qdrant Cloud | Experimental | [Batch 7](qdrant.md) | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
 | Railway | Experimental | Pending | [Vendor documentation](https://docs.railway.com/integrations/api) |
 | Resend | Experimental | Pending | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
 | Runpod | Experimental | Pending | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
 | Sauce Labs | Experimental | Pending | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
-| Scaleway | Experimental | Pending | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
+| Scaleway | Experimental | [Batch 7](scaleway.md) | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
 | ScraperAPI | Experimental | Pending | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
 | ScrapingAnt | Experimental | Pending | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
 | ScrapingBee | Experimental | Pending | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
