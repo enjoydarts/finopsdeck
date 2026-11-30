@@ -5,13 +5,15 @@ import { providerConnections } from '$lib/server/data';
 import { measurementWindow } from '$lib/server/measurement-window';
 import { loadDashboardSeries, loadProviderDashboardResources } from '$lib/server/provider-dashboard';
 import { loadProviderSpend } from '$lib/server/provider-spend';
+import { openaiSnapshotDays } from '../../../../../../../packages/providers/openai/collection.ts';
 import type { PageServerLoad } from './$types';
 
-function todayIn(timeZone: string) {
+const dayMs = 86_400_000;
+function dateIn(timeZone: string, date: Date) {
   const format = new Intl.DateTimeFormat('en',{
     calendar:'iso8601',numberingSystem:'latn',timeZone,year:'numeric',month:'2-digit',day:'2-digit'
   });
-  const parts = new Map(format.formatToParts().map(({type,value}) => [type,value]));
+  const parts = new Map(format.formatToParts(date).map(({type,value}) => [type,value]));
   return [parts.get('year'),parts.get('month'),parts.get('day')].join('-');
 }
 
@@ -39,8 +41,12 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const resourceName = resource !== null && resources.length === 1 ? resources[0]!.resourceName : null;
 
   const timeZone = locals.settings.timeZone;
-  const today = todayIn(timeZone);
-  const fromDate = url.searchParams.get('from') || new Date(Date.parse(today) - 29 * 86_400_000).toISOString().slice(0,10);
+  const now = new Date();
+  const today = dateIn(timeZone,now);
+  const defaultFrom = provider.id === 'openai'
+    ? dateIn(timeZone,new Date((Math.floor(now.getTime() / dayMs) - openaiSnapshotDays) * dayMs))
+    : new Date(Date.parse(today) - 29 * dayMs).toISOString().slice(0,10);
+  const fromDate = url.searchParams.get('from') || defaultFrom;
   const toDate = url.searchParams.get('to') || today;
   const window = measurementWindow(fromDate,toDate,timeZone);
   const invalidRange = !window?.from || !window.to;

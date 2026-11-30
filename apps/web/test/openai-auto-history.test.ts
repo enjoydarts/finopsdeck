@@ -6,7 +6,9 @@ import { createToken, encryptCredentials } from '../../../packages/core/src/secu
 import { enqueueConnection, runCollection, type CollectionJob } from '../src/lib/server/collector.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { getBackfill, queueBackfill } from '../src/lib/server/history.ts';
+import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
+import { findProviderDashboard } from '../../../packages/providers/src/public.ts';
 
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 const costs = new Map([['2026-10-30','100'],['2026-11-01','1.25'],['2026-11-25','0'],['2026-11-28','0.75']]);
@@ -22,6 +24,7 @@ function migratedD1(sql: DatabaseSync): D1Database {
     return {
       bind: (...values: SQLInputValue[]) => prepare(query,values),
       run: () => ({meta:stmt.run(...args)}),
+      execute: () => stmt.columns().length ? {results:stmt.all(...args)} : {meta:stmt.run(...args)},
       first(column?: string) {
         const row = stmt.get(...args);
         return (column ? row?.[column] : row) ?? null;
@@ -34,7 +37,7 @@ function migratedD1(sql: DatabaseSync): D1Database {
     batch(statements: ReturnType<typeof prepare>[]) {
       sql.exec('BEGIN');
       try {
-        const result = statements.map(stmt => stmt.run());
+        const result = statements.map(stmt => stmt.execute());
         sql.exec('COMMIT');
         return result;
       } catch (error) {
@@ -111,6 +114,16 @@ test('automatic OpenAI collection publishes closed-day history, latest readings 
     assert.deepEqual(archived.map(row => [row.periodStart,row.value]),rows.map(([day,value]) => [midnight(day),String(value)]));
     const current = await queryMetrics(db,{connectionId:'c',metricId,limit:5});
     assert.deepEqual(current.map(row => [row.periodStart,row.value]),[[midnight(rows[0]![0]),String(rows[0]![1])]]);
+  }
+
+  const resources = await loadProviderDashboardResources(db,'openai',[{id:'c'}]);
+  const {series} = await loadDashboardSeries(db,{
+    resources, sections:findProviderDashboard('openai')!.sections, page:1,
+    interval:{from:midnight('2026-10-30'),to:midnight('2026-12-01'),fromDate:'2026-10-30',toDate:'2026-11-30'}
+  });
+  for (const [metricId,expected] of [['openai.daily_cost',costs],['openai.daily_completion_input_tokens',tokens]] as const) {
+    assert.deepEqual(series.find(row => row.metricId === metricId)?.samples.map(row => [row.at,row.value]),
+      [...expected].map(([day,value]) => [midnight(day),String(value)]));
   }
 
   now += 3_600_000;

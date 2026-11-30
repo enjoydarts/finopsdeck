@@ -6,7 +6,7 @@ import {openaiUsageFields} from '../src/priority-metrics.ts'
 import {openaiDailyMetrics,openaiSpendLimit,openaiUsagePath} from '../src/report-adapters.ts'
 
 const secondsPerDay = 86_400
-const days = 31
+export const openaiSnapshotDays = 31
 const maxContinuationRequests = 2
 const costPath = '/v1/organization/costs'
 const spendLimitPath = '/v1/organization/spend_limit'
@@ -21,13 +21,13 @@ const analytics = [
 type Read = (path:string,continuation?:boolean) => Promise<Record<string,unknown>>
 
 async function dailySeries(read:Read,ctx:ReadContext,report:string,path:string,start:number,end:number) {
-  const params = new URLSearchParams({bucket_width:'1d',limit:String(days),start_time:String(start),end_time:String(end)})
+  const params = new URLSearchParams({bucket_width:'1d',limit:String(openaiSnapshotDays),start_time:String(start),end_time:String(end)})
   const points:ProviderObservation[] = []
   const buckets = new Set<number>()
   const cursors = new Set<string>()
   for (;;) {
     const page = await read(path + '?' + params,cursors.size > 0)
-    if (page.object !== 'page' || !Array.isArray(page.data) || page.data.length > days ||
+    if (page.object !== 'page' || !Array.isArray(page.data) || page.data.length > openaiSnapshotDays ||
       typeof page.has_more !== 'boolean') throw new ProviderError('invalid_response')
     for (const raw of page.data) {
       const bucket = object(raw)
@@ -60,7 +60,7 @@ export async function collectOpenAISnapshot(manifest:Manifest,credentials:Record
   validateCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   const end = Date.parse(previousUtcDay(now).periodEnd) / 1000
-  const start = end - days * secondsPerDay
+  const start = end - openaiSnapshotDays * secondsPerDay
   const ctx = {manifest,resourceId:'account',asOf:now}
   // Reserve a first read for every source even if another source has multiple pages.
   let continuations = Math.min(maxContinuationRequests,manifest.jobs[0]!.maxRequests - initialRequests)
