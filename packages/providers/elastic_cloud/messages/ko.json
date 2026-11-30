@@ -1,6 +1,6 @@
 {
   "name": "Elastic Cloud",
-  "description": "Elastic Cloud의 인스턴스 및 SKU별 일일 사용량, 유효한 선불 크레딧, 통화가 확인된 결제 완료 청구서를 확인합니다.",
+  "description": "Elastic Cloud의 인스턴스 및 SKU별 일일 사용량, 유효한 선불 크레딧과 보고된 청구서 결제액을 표시합니다.",
   "permissions": "조직의 Elastic Cloud API 키에 Billing admin 역할을 부여하세요.",
   "organizationId": "조직 ID",
   "apiKey": "Elastic Cloud API 키",
@@ -9,5 +9,5 @@
   "daily_sku_consumption": "SKU별 일일 사용량(ECU)",
   "prepaid_quantity": "유효한 계약 항목의 구매 크레딧(ECU)",
   "prepaid_balance": "유효한 크레딧 잔액(ECU)",
-  "paid_invoice_total": "결제 완료 청구서 금액"
+  "paid_invoice_total": "보고된 청구서 결제액"
 }

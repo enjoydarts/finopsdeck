@@ -1,6 +1,6 @@
 {
   "name": "Elastic Cloud",
-  "description": "Daily Elastic Cloud consumption by instance and SKU, active prepaid credits, and paid invoices with a confirmed currency.",
+  "description": "Daily Elastic Cloud consumption by instance and SKU, active prepaid credits, and reported invoice payments.",
   "permissions": "Assign Billing admin to an Elastic Cloud API key for the organization.",
   "organizationId": "Organization ID",
   "apiKey": "Elastic Cloud API key",
@@ -9,5 +9,5 @@
   "daily_sku_consumption": "Daily SKU consumption (ECU)",
   "prepaid_quantity": "Purchased credits on active lines (ECU)",
   "prepaid_balance": "Remaining active credits (ECU)",
-  "paid_invoice_total": "Paid invoice total"
+  "paid_invoice_total": "Reported invoice payment"
 }

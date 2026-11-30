@@ -33,5 +33,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 4 | Oracle Cloud Infrastructure | [Audit](oci.md) |
 | 4 | MongoDB Atlas | [Audit](mongodb-atlas.md) |
 | 4 | PostHog | [Audit](posthog.md) |
+| 5 | Aiven | [Audit](aiven.md) |
+| 5 | ClickHouse Cloud | [Audit](clickhouse-cloud.md) |
+| 5 | Elastic Cloud | [Audit](elastic-cloud.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

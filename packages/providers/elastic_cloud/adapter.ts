@@ -22,7 +22,6 @@ function rows(value:unknown) {
 }
 
 function billingHistory(payload:Record<string,unknown>,organizationId:string) {
-  if (payload.invoices === undefined && payload.statements === undefined) throw new ProviderError('invalid_response')
   const invoices = payload.invoices === undefined ? [] : rows(payload.invoices)
   for (const row of invoices) {
     if (row.organization_id !== organizationId) throw new ProviderError('invalid_response')
@@ -54,15 +53,15 @@ function paidInvoices(invoices:Record<string,unknown>[],organizationId:string,da
     if (periodEnd <= periodStart) throw new ProviderError('invalid_response')
     const cents = decimal(row.invoiced_amount_in_cents)
     if (cents.includes('.')) throw new ProviderError('invalid_response')
-    const amount = decimal(cents + 'e-2')
-    // History only identifies the payment currency. Require its amount to corroborate the invoice.
-    if (amount !== decimal(payment.amount)) continue
+    const amount = decimal(payment.amount)
+    // Require the payment to match the invoice amount. Only the payment currency is reported.
+    if (decimal(cents + 'e-2') !== amount) continue
     const id = decimal(row.number,true)
     if (seen.has(id)) throw new ProviderError('invalid_response')
     seen.add(id)
     metrics.push(['paid_invoice_total',amount,{resourceId:'invoice/' + id,currency:currency(payment.currency),
       periodStart,periodEnd,reportedDate,
-      costEvidence:{billingAccountId:organizationId,billingPeriodStart:periodStart,billingPeriodEnd:periodEnd,billedCost:amount}}])
+      costEvidence:{billingAccountId:organizationId,billingPeriodStart:periodStart,billingPeriodEnd:periodEnd}}])
   }
   return metrics
 }
@@ -86,11 +85,11 @@ function allocations(payload:Record<string,unknown>,period:Day): Batch {
   const metrics:RawMetric[] = []
   const names = new Map<string,string>()
   const skuCosts = new Map<string,string>()
-  // Elastic's own billing integration accepts a null instances list when a date has no usage.
-  const instances = payload.instances === null && decimal(payload.total_ecu) === '0' ? [] : rows(payload.instances)
+  // Elastic's billing integration accepts an absent or null instances list on an empty report.
+  const instances = payload.instances == null && decimal(payload.total_ecu) === '0' ? [] : rows(payload.instances)
   for (const row of instances) {
     const instanceId = dimensionId('instance',row.type,row.id)
-    if (names.has(instanceId) || typeof row.name !== 'string') throw new ProviderError('invalid_response')
+    if (names.has(instanceId) || (row.name != null && typeof row.name !== 'string')) throw new ProviderError('invalid_response')
     const name = row.name || String(row.id)
     names.set(instanceId,name)
     metrics.push(['daily_instance_consumption',row.total_ecu,{...period,resourceId:instanceId}])
@@ -137,7 +136,13 @@ export async function collectElasticCloudBilling(
   }
 
   // Unlike costs/instances, billing history is restricted to organization owners and billing admins.
-  const invoices = billingHistory(object(await read(historyPath)),organizationId)
+  let invoices: ReturnType<typeof billingHistory>
+  try {
+    invoices = billingHistory(object(await read(historyPath)),organizationId)
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause
+    throw new ProviderError(cause.code,cause.retryAt,cause.httpStatus,[{id:'billing_access',status:'unavailable',error:cause.code}])
+  }
   const query = new URLSearchParams({from:start,to:end,include_names:'true'})
   const daily = read(instancesPath + '?' + query).then(object)
 
@@ -148,7 +153,7 @@ export async function collectElasticCloudBilling(
       return {id,status:points.length ? 'available' : 'no_data',points,resources:batch.resources} as const
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause
-      return {id,status:'unavailable',error:cause.code,retryAt:cause.retryAt,points:[] as ProviderObservation[]} as const
+      return {id,status:'unavailable',failure:cause,points:[] as ProviderObservation[]} as const
     }
   }
 
@@ -164,13 +169,17 @@ export async function collectElasticCloudBilling(
     report('instances',async () => allocations(await daily,period)),
     ...(date === undefined ? [report('prepaid_credits',async () => prepaidCredits(await read(creditsPath)))] : [])
   ])
-  const sources:CollectionSource[] = results.map(({id,status,error}) => ({id,status,...(error ? {error} : {})}))
-  const error = sources.find(s => s.error)?.error
-  const retryAt = Math.max(0,...results.map(r => r.retryAt ?? 0))
-  if (sources.every(s => s.status === 'unavailable')) throw new ProviderError(error ?? 'upstream_error',retryAt || undefined)
+  const sources:CollectionSource[] = results.map(({id,status,failure}) => ({id,status,...(failure ? {error:failure.code} : {})}))
+  const failures = results.flatMap(({failure}) => failure ? [failure] : [])
+  const error = failures.find(failure => failure.code === 'rate_limited') ??
+    failures.find(failure => failure.code === 'timeout' ||
+      (failure.code === 'upstream_error' && (failure.httpStatus === undefined || failure.httpStatus >= 500))) ??
+    failures[0]
+  const retryAt = Math.max(0,...failures.map(failure => failure.retryAt ?? 0))
+  if (error && failures.length === results.length) throw new ProviderError(error.code,retryAt || undefined,error.httpStatus,sources)
   const inventory = results.filter(r => r.id === 'instances' || r.id === 'invoices')
   const resources = inventory.every(r => r.resources !== undefined) ? inventory.flatMap(r => r.resources ?? []) : undefined
-  return {observations:results.flatMap(r => r.points),sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),
+  return {observations:results.flatMap(r => r.points),sources,...(error ? {error:error.code} : {}),...(retryAt ? {retryAt} : {}),
     ...(date === undefined ? {
       refreshMetricIds:results.flatMap(r => r.status === 'unavailable' ? [] : metricFamilies[r.id].map(key => manifest.id + '.' + key)),
       ...(resources === undefined ? {} : {resources})

@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { enqueueConnection, runScheduler, type CollectionJob } from '../src/lib/server/collector.ts';
+import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
+import { enqueueConnection, runCollection, runScheduler, type CollectionJob } from '../src/lib/server/collector.ts';
+import { loadConnectionCapabilities } from '../src/lib/server/capabilities.ts';
 import { getCollectionDiagnostics, saveDailyQueueLimit } from '../src/lib/server/collection-operations.ts';
+import { getBackfill, queueBackfill } from '../src/lib/server/history.ts';
 
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const morning = Date.parse('2026-11-29T11:00:00.000Z');
@@ -149,4 +152,43 @@ test('uncertain sends retain their reservations and diagnostics do not count lea
     assert.equal(lowered.queue.reservedOperations, 12);
     assert.equal(lowered.queue.remainingOperations, 0);
   } finally { sqlite.close(); }
+});
+
+test('an empty authorized history page records availability and a later denial replaces earlier capability evidence', async (t) => {
+  let now = morning;
+  t.mock.method(Date,'now',() => now);
+  const {sqlite,env,db,sent,add,snapshot} = fixture();
+  using close = { [Symbol.dispose]:() => sqlite.close() };
+  const id = 'clickhouse';
+  const organizationId = '00000000-0000-4000-8000-000000000001';
+  const encryptionKey = createToken();
+  env.DATA_ENCRYPTION_KEY_V1 = encryptionKey;
+  add(id,{due:morning+3_600_000});
+  sqlite.prepare("UPDATE connections SET provider_id='clickhouse_cloud' WHERE id=?").run(id);
+  const encrypted = await encryptCredentials(encryptionKey,id,{organizationId,keyId:'fixture-id',apiKey:'fixture-key'});
+  sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run(id,encrypted);
+  let denied = false;
+  t.mock.method(globalThis,'fetch',async () => denied ? new Response(null,{status:403}) :
+    Response.json({status:200,result:{grandTotalCHC:0,costs:[]}}));
+  assert.equal(await queueBackfill(db,id,{first:'2026-11-27',last:'2026-11-27'}),true);
+  assert.equal(await enqueueConnection(env,id),'queued');
+  assert.equal(sent[0]?.historyDate,'2026-11-27');
+  await runCollection(env,sent.shift());
+  assert.equal((await getBackfill(db,id))?.status,'completed');
+  assert.equal((await loadConnectionCapabilities(db,id))?.historicalUsage,'supported');
+  assert.equal((await loadConnectionCapabilities(db,id))?.billing,'supported');
+  assert.deepEqual(snapshot('SELECT metric_id FROM observations'),[]);
+
+  denied = true;
+  now += 3_600_000;
+  assert.equal(await enqueueConnection(env,id),'queued');
+  await runCollection(env,sent.shift());
+  const capabilities = await loadConnectionCapabilities(db,id);
+  for (const capability of ['billing','usage','historicalUsage','balance','resources'] as const) {
+    assert.equal(capabilities?.[capability],'permission_required',capability);
+  }
+  const [connection] = snapshot('SELECT status,last_error,collection_sources FROM connections');
+  assert.deepEqual([connection?.status,connection?.last_error],['partial','unauthorized']);
+  assert.deepEqual(JSON.parse(String(connection?.collection_sources)),['usage_cost','inference_usage_cost','credit_balances']
+    .map(id => ({id,status:'unavailable',error:'unauthorized'})));
 });

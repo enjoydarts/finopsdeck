@@ -1,7 +1,7 @@
 import {currency, decimal, instant, ProviderError, type CostRecord, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
-  aiven:'https://api.aiven.io/doc/',
+  aiven:'https://api.aiven.io/doc/#operation/OrganizationBillingInvoiceList',
   aircloud:'https://docs.aircloud.dev/account/billing',
   anthropic:'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list',
   apify:'https://docs.apify.com/api/v2/users-me-usage-monthly-get',
@@ -10,7 +10,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
   datadog:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
   dnsimple:'https://developer.dnsimple.com/v2/billing-charges/',
-  elastic_cloud:'https://www.elastic.co/docs/deploy-manage/cloud-organization/billing/view-billing-history',
+  elastic_cloud:'https://www.elastic.co/docs/api/cloud-billing/operation/operation-gethistoryv1',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
   heroku:'https://devcenter.heroku.com/articles/platform-api-reference#invoice',
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
@@ -35,6 +35,11 @@ const anthropicReportRefs = {
   'anthropic-console-cost-report':'https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve',
   'anthropic-enterprise-cost-report':'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost_report/list'
 } as const
+
+const costMetricRefs: Readonly<Record<string,string>> = {
+  'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
+  'datadog.estimated_cost':'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/'
+}
 
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],['apify.monthly_usage_cost','billing_cycle'],
@@ -95,7 +100,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const actual = point.quality === 'actual'
       const amount = (value: string | undefined) => actual && value !== undefined ? decimal(value) : null
       const legacyBilledAmount = providerId === 'openrouter' ? point.value : undefined
-      const billedCost = amount(evidence?.billedCost ?? legacyBilledAmount)
+      const elasticPayment = point.metricId === 'elastic_cloud.paid_invoice_total'
+      const billedCost = elasticPayment ? null : amount(evidence?.billedCost ?? legacyBilledAmount)
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' ? point.resourceId : null
@@ -106,12 +112,12 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,
           atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]),
         sourceRevision:point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null,
-        mappingVersion:providerId + (providerId === 'upstash' || atlasIssued || atlasPending ? '/2' : '/1'),
+        mappingVersion:providerId + (providerId === 'upstash' || atlasIssued || atlasPending || elasticPayment ? '/2' : '/1'),
         focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :
-          point.metricId === 'datadog.estimated_cost' ? 'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/' : sourceRef,
+          costMetricRefs[point.metricId] ?? sourceRef,
         billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
         chargePeriodEnd:grain === 'daily' ? end : null,

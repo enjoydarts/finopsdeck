@@ -7,6 +7,8 @@ const warehouseId = 'a0000000-1111-4111-8111-000000000002'
 const serviceId = 'a0000000-1111-4111-8111-000000000003'
 const clickPipeId = 'a0000000-1111-4111-8111-000000000004'
 const balanceId = 'a0000000-1111-4111-8111-000000000005'
+const trialBalanceId = 'a0000000-1111-4111-8111-000000000006'
+const requestId = 'a0000000-1111-4111-8111-000000000007'
 const credentials = {organizationId,keyId:'fixture-id',apiKey:'fixture-secret'}
 const now = '2026-11-30T08:00:00.000Z'
 const yesterday = '2026-11-29'
@@ -45,7 +47,7 @@ function collect(handler: (name: string, url: URL) => Response, date?: string, f
     collectProviderHistory('clickhouse_cloud',fields,date,now,fetcher)
 }
 
-const report = (result: unknown) => Response.json({status:200,result})
+const report = (result: unknown) => Response.json({status:200,requestId,result})
 
 test('collects authoritative daily CHC and every reported entity meter without adding inference', async () => {
   const paths = new Set<string>()
@@ -129,4 +131,134 @@ test('preserves an empty usage report without creating a daily zero', async () =
   assert.deepEqual(result.observations,[])
   assert.deepEqual(result.sources,[{id:'usage_cost',status:'no_data'},{id:'inference_usage_cost',status:'no_data'}])
   assert.ok(result.refreshMetricIds?.includes('clickhouse_cloud.daily_usage_cost'))
+})
+
+test('rejects an HTTP partial report even when its JSON envelope claims success', async () => {
+  const result = await collect(name => name === 'usageCost' ?
+    Response.json({status:200,requestId,result:usage()},{status:206}) : report(name === 'creditBalances' ? balances : inference()))
+  assert.deepEqual(result.sources,[{id:'usage_cost',status:'unavailable',error:'invalid_response'},
+    {id:'inference_usage_cost',status:'available'},{id:'credit_balances',status:'available'}])
+  assert.ok(!result.refreshMetricIds?.includes('clickhouse_cloud.daily_usage_cost'))
+  assert.ok(!result.observations.some(point => point.metricId === 'clickhouse_cloud.daily_usage_cost'))
+})
+
+test('emits explicit zero only for an applicable, reported usage meter', async () => {
+  const result = await collect(name => name === 'inferenceUsageCost' ? report(inference()) : report({grandTotalCHC:0,costs:[{
+    date:yesterday,dataWarehouseId:warehouseId,entityType:'datawarehouse',entityId:warehouseId,entityName:'Warehouse',serviceId:null,
+    totalCHC:0,locked:true,metrics:{storageCHC:0,computeCHC:0}
+  }]}),yesterday)
+  assert.deepEqual(result.observations.filter(point => !point.metricId.includes('inference') && !point.metricId.includes('model'))
+    .map(point => [point.metricId,point.value]),[
+    ['clickhouse_cloud.daily_usage_cost','0'],['clickhouse_cloud.daily_warehouse_usage_cost','0'],['clickhouse_cloud.daily_storage_cost','0']
+  ])
+})
+
+test('supports new inference meters and distinguishes reported zero from missing price', async () => {
+  const base = inference()
+  const [model] = base.costs
+  const meter = {metric:'new_cache_meter',tokensMillions:0,pricePerMillionTokensCHC:0,totalCHC:0}
+  const read = (change: Partial<typeof meter> = {}) => collect(name => name === 'inferenceUsageCost' ?
+    report({...base,costs:[{...model,metrics:[...model!.metrics,{...meter,...change}]}]}) : report(usage()),yesterday)
+  const complete = await read()
+  assert.deepEqual(complete.observations.filter(point => point.resourceId.endsWith('/new_cache_meter')).map(point => [point.metricId,point.value]),[
+    ['clickhouse_cloud.daily_inference_meter_cost','0'],['clickhouse_cloud.daily_inference_tokens','0'],
+    ['clickhouse_cloud.inference_price_per_million_tokens','0']
+  ])
+  for (const change of [{pricePerMillionTokensCHC:undefined},{pricePerMillionTokensCHC:0.25}]) {
+    const invalid = await read(change)
+    assert.deepEqual(invalid.sources,[{id:'usage_cost',status:'available'},
+      {id:'inference_usage_cost',status:'unavailable',error:'invalid_response'}])
+  }
+})
+
+test('timestamps active credit grants at the response time and daily usage at the queued time', async t => {
+  // A grant can activate after the job was queued and before ClickHouse answers the request.
+  const trial = {id:trialBalanceId,type:'trial',remainingCredits:2,totalAmount:2,amountSpent:0,startDate:'2026-11-30T08:00:01Z',
+    expirationDate:'2026-12-01T00:00:00Z'}
+  const receivedAt = '2026-11-30T08:00:02.000Z'
+  let clock = Date.parse(now)
+  t.mock.method(Date,'now',() => clock)
+  const result = await collect(name => {
+    if (name !== 'creditBalances') return report(name === 'usageCost' ? usage() : inference())
+    clock = Date.parse(receivedAt)
+    return report({totalRemainingCredits:9,balances:[trial,...balances.balances]})
+  })
+  assert.equal(result.observations.find(point => point.metricId === 'clickhouse_cloud.current_remaining_credits')?.value,'9')
+  assert.equal(result.observations.find(point => point.metricId === 'clickhouse_cloud.credit_balance_spent' &&
+    point.resourceId === `credit-balance/${trialBalanceId}`)?.value,'0')
+  assert.ok(result.resources?.some(resource => resource.name === `trial / ${trialBalanceId}`))
+  assert.deepEqual([...new Set(result.observations.filter(point => point.kind === 'balance').map(point => point.observedAt))],[receivedAt])
+  assert.deepEqual([...new Set(result.observations.filter(point => point.kind !== 'balance').map(point => point.observedAt))],[now])
+})
+
+test('withholds a credit report containing a malformed active grant', async () => {
+  const [grant] = balances.balances
+  for (const change of [{expirationDate:grant!.startDate},{remainingCredits:0},{type:'unknown'}]) {
+    const row = {...grant!,...change}
+    const result = await collect(name => name === 'creditBalances' ? report({totalRemainingCredits:row.remainingCredits,balances:[row]}) :
+      report(name === 'usageCost' ? usage() : inference()))
+    assert.equal(result.error,'invalid_response')
+    assert.deepEqual(result.sources?.at(-1),{id:'credit_balances',status:'unavailable',error:'invalid_response'})
+    assert.ok(!result.observations.some(point => point.kind === 'balance'))
+    assert.ok(result.observations.some(point => point.metricId === 'clickhouse_cloud.daily_usage_cost'))
+  }
+})
+
+test('shows an explicit zero active balance and preserves an authorization failure as unavailable', async () => {
+  const read = (response: Response) => collect(name => name === 'creditBalances' ? response : report(name === 'usageCost' ? usage() : inference()))
+  const zero = await read(report({totalRemainingCredits:0,balances:[]}))
+  assert.deepEqual(zero.observations.filter(point => point.kind === 'balance').map(point => [point.metricId,point.value]),
+    [['clickhouse_cloud.current_remaining_credits','0']])
+  const missing = await read(report({balances:[]}))
+  assert.equal(missing.error,'invalid_response')
+  assert.ok(!missing.observations.some(point => point.kind === 'balance'))
+  const denied = await read(Response.json({status:403,requestId,error:'Forbidden'},{status:403}))
+  assert.deepEqual(denied.sources?.at(-1),{id:'credit_balances',status:'unavailable',error:'unauthorized'})
+  assert.ok(!denied.refreshMetricIds?.includes('clickhouse_cloud.current_remaining_credits'))
+})
+
+test('prioritizes a retryable source failure over an earlier permission denial', async () => {
+  for (const [status,expected] of [[429,'rate_limited'],[500,'upstream_error']] as const) {
+    const result = await collect(name => name === 'creditBalances' ? report(balances) :
+      new Response(null,{status:name === 'usageCost' ? 403 : status}))
+    assert.equal(result.error,expected)
+    assert.deepEqual(result.sources,[{id:'usage_cost',status:'unavailable',error:'unauthorized'},
+      {id:'inference_usage_cost',status:'unavailable',error:expected},{id:'credit_balances',status:'available'}])
+  }
+  const transportFailure = await collect(name => {
+    if (name === 'inferenceUsageCost') throw new TypeError('Network request failed')
+    return name === 'creditBalances' ? report(balances) : new Response(null,{status:403})
+  })
+  assert.equal(transportFailure.error,'upstream_error')
+})
+
+test('reports a bad daily request as a durable failure alongside a permission denial', async () => {
+  const result = await collect(name => name === 'creditBalances' ? report(balances) :
+    new Response(null,{status:name === 'usageCost' ? 403 : 400}))
+  assert.equal(result.error,'unauthorized')
+  assert.deepEqual(result.sources,[{id:'usage_cost',status:'unavailable',error:'unauthorized'},
+    {id:'inference_usage_cost',status:'unavailable',error:'invalid_response'},{id:'credit_balances',status:'available'}])
+})
+
+test('does not assign transient priority to a later HTTP 404', async () => {
+  const result = await collect(name => name === 'creditBalances' ? report(balances) :
+    new Response(null,{status:name === 'usageCost' ? 403 : 404}))
+  assert.equal(result.error,'unauthorized')
+  assert.equal(result.sources?.[1]?.error,'upstream_error')
+})
+
+test('carries source outcomes and the HTTP status when all reports fail', async () => {
+  await assert.rejects(collect(name => new Response(null,{status:name === 'inferenceUsageCost' ? 503 : 403})),{
+    code:'upstream_error',httpStatus:503,sources:[{id:'usage_cost',status:'unavailable',error:'unauthorized'},
+      {id:'inference_usage_cost',status:'unavailable',error:'upstream_error'},
+      {id:'credit_balances',status:'unavailable',error:'unauthorized'}]
+  })
+})
+
+test('retains the latest delta-seconds retry deadline when all reports fail', async t => {
+  const requestedAt = Date.parse(now)
+  t.mock.method(Date,'now',() => requestedAt)
+  await assert.rejects(collect(name => name === 'usageCost' ? new Response(null,{status:403}) : new Response(null,{
+    status:429,headers:{'retry-after':name === 'creditBalances' ? '60' : '15'}
+  })),{code:'rate_limited',retryAt:requestedAt + 60_000})
 })

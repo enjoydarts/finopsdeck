@@ -6,7 +6,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | --- | --- | --- | --- |
 | AI/ML API | Experimental | Pending | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
 | Aircloud | Experimental | Pending | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
-| Aiven | Experimental | Pending | [Vendor documentation](https://api.aiven.io/doc/) |
+| Aiven | Experimental | [Batch 5](aiven.md) | [Vendor documentation](https://api.aiven.io/doc/) |
 | Akamai Linode | Experimental | Pending | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
 | Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
 | Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
@@ -24,7 +24,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | bunny.net | Experimental | Pending | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
 | CircleCI | Experimental | Pending | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
 | Civo | Experimental | Pending | [Vendor documentation](https://www.civo.com/api/quota) |
-| ClickHouse Cloud | Experimental | Pending | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
+| ClickHouse Cloud | Experimental | [Batch 5](clickhouse-cloud.md) | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
 | CloudConvert | Experimental | Pending | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
 | Cloudflare | Beta | [Batch 1](cloudflare.md) | [Vendor documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) |
 | Cloudinary | Experimental | Pending | [Vendor documentation](https://cloudinary.com/documentation/provisioning_api) |
@@ -36,7 +36,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | DigitalOcean | Experimental | Pending | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
 | DNSimple | Experimental | Pending | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
 | Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
-| Elastic Cloud | Experimental | Pending | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
+| Elastic Cloud | Experimental | [Batch 5](elastic-cloud.md) | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
 | ElevenLabs | Experimental | Pending | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
 | fal.ai | Experimental | Pending | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/billing) |
 | Fastly | Experimental | Pending | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |

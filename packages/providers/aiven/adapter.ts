@@ -1,6 +1,6 @@
 import {Amounts, invoiceTotals, issuedInvoices, orgPath, pathId, rows, type Invoice, type Period} from './invoices.ts'
 import {
-  createProviderHttp, currency, decimal, instant, object, previousUtcMonth, ProviderError, utcCalendarMonth,
+  combineDecimals, createProviderHttp, currency, decimal, instant, object, previousUtcMonth, ProviderError, utcCalendarMonth,
   validateCredentials, type CollectionPage, type CollectionSource, type Manifest, type ProviderObservation
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
@@ -14,9 +14,13 @@ type Read = (path:string) => Promise<Record<string,unknown>>
 
 async function invoiceDetails(read:Read,invoices:Invoice[],organizationId:string) {
   const totals = new Amounts()
+  const bucket = (invoice:Invoice) => JSON.stringify([invoice.currency,invoice.periodStart,invoice.periodEnd])
+  const unavailable = new Set(invoices.filter(invoice => invoice.downloadOnly).map(bucket))
   for (const invoice of invoices) {
-    if (invoice.downloadOnly) continue
+    // Sibling invoices can include the same projects. Omitting one would understate their allocations.
+    if (unavailable.has(bucket(invoice))) continue
     const payload = await read('invoice/' + invoice.id + '/lines')
+    if (payload.next != null) throw new ProviderError('invalid_response')
     for (const line of rows(payload.lines)) {
       const amount = decimal(line.total)
       const lineCurrency = line.currency == null ? invoice.currency : currency(line.currency)
@@ -61,21 +65,35 @@ async function marketplace(read:Read,organizationId:string,period:Period,current
   for (const [id,onMarketplace] of groups) {
     // A group can change payment method. Its present method cannot exclude historical marketplace charges.
     const payload = await read('billing-group/' + id + '/fee-breakdown?since=' + period.periodStart.slice(0,10))
-    if (payload.billing_group_id !== id || instant(payload.period_begin) !== period.periodStart || instant(payload.period_end) !== period.periodEnd) {
+    if (payload.next != null || payload.billing_group_id !== id ||
+      instant(payload.period_begin) !== period.periodStart || instant(payload.period_end) !== period.periodEnd) {
       throw new ProviderError('invalid_response')
     }
     const amount = decimal(payload.total_charges_usd)
     const projects = rows(payload.project_charges)
     const other = rows(payload.non_project_charges)
     if (amount === '0' && !projects.length && !other.length && !(current && onMarketplace)) continue
-    totals.add('marketplace_cost','organization/' + organizationId,period,'USD',amount)
+    let groupSum = other.reduce((sum,item) => combineDecimals(sum,decimal(item.item_price_usd),'add'),'0')
+    const seenProjects = new Set<string>()
     for (const project of projects) {
-      totals.add('marketplace_project_cost',dimensionId('project',project.project_name),period,'USD',project.total_project_charges_usd)
+      const projectId = dimensionId('project',project.project_name)
+      if (seenProjects.has(projectId)) throw new ProviderError('invalid_response')
+      seenProjects.add(projectId)
+      const projectAmount = decimal(project.total_project_charges_usd)
+      let serviceSum = '0'
       for (const service of rows(project.service_charges)) {
-        if (service.service_name == null) continue
-        totals.add('marketplace_service_cost',dimensionId('service',project.project_name,service.service_name),period,'USD',service.item_price_usd)
+        const serviceAmount = decimal(service.item_price_usd)
+        serviceSum = combineDecimals(serviceSum,serviceAmount,'add')
+        if (service.service_name != null) {
+          totals.add('marketplace_service_cost',dimensionId('service',project.project_name,service.service_name),period,'USD',serviceAmount)
+        }
       }
+      if (decimal(serviceSum) !== projectAmount) throw new ProviderError('invalid_response')
+      totals.add('marketplace_project_cost',projectId,period,'USD',projectAmount)
+      groupSum = combineDecimals(groupSum,projectAmount,'add')
     }
+    if (decimal(groupSum) !== amount) throw new ProviderError('invalid_response')
+    totals.add('marketplace_cost','organization/' + organizationId,period,'USD',amount)
   }
   return totals.metrics(organizationId)
 }
@@ -104,14 +122,23 @@ export async function collectAivenBilling(manifest:Manifest,credentials:Record<s
   const points: ProviderObservation[] = []
   const sources: CollectionSource[] = []
   let retryAt = 0
+  let throttled: ProviderError | undefined
+  let transient: ProviderError | undefined
+  let firstFailure: ProviderError | undefined
   async function collectSource(id:string,collect:() => Promise<RawMetric[]>) {
     try {
+      if (throttled) throw throttled
       const raw = await collect()
       if (raw.length) points.push(...observations(ctx,raw))
       sources.push({id,status:raw.length ? 'available' : 'no_data'})
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause
       sources.push({id,status:'unavailable',error:cause.code})
+      firstFailure ??= cause
+      if (cause.code === 'rate_limited') throttled = cause
+      if (cause.code === 'timeout' || (cause.code === 'upstream_error' && (cause.httpStatus === undefined || cause.httpStatus >= 500))) {
+        transient ??= cause
+      }
       if (cause.retryAt) retryAt = Math.max(retryAt,cause.retryAt)
     }
   }
@@ -125,8 +152,8 @@ export async function collectAivenBilling(manifest:Manifest,credentials:Record<s
   })
   await collectSource('marketplace',() => marketplace(read,organizationId,feePeriod,date === undefined))
   if (sources[0]?.status !== 'unavailable') await collectSource('invoice_lines',() => invoiceDetails(read,invoices,organizationId))
-  const error = sources.find(source => source.error)?.error
-  if (error && !points.length) throw new ProviderError(error,retryAt || undefined)
+  const failure = throttled ?? transient ?? firstFailure
+  if (failure && !points.length) throw new ProviderError(failure.code,retryAt || undefined,failure.httpStatus,sources)
   const resources = new Map(points.filter(point => point.coverage === 'resource').map(({resourceId}) =>
     [resourceId,{id:resourceId,name:resourceId.split('/').slice(1).map(decodeURIComponent).join(' / ')}]))
   const sourceMetrics: Record<string,string[]> = {
@@ -136,5 +163,5 @@ export async function collectAivenBilling(manifest:Manifest,credentials:Record<s
   const refreshMetricIds = sources.filter(source => source.status !== 'unavailable')
     .flatMap(source => sourceMetrics[source.id]!.map(id => 'aiven.' + id))
   return {observations:points,sources,resources:[...resources.values()],refreshMetricIds,
-    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
+    ...(failure ? {error:failure.code} : {}),...(retryAt ? {retryAt} : {})}
 }

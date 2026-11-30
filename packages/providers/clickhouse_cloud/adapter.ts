@@ -99,9 +99,11 @@ function usageReport(payload: Record<string,unknown>, day: Day): Report {
     totals.push(amount)
     metrics.push([entityCostMetrics[type],amount,details])
     resources.push({id:resourceId,name:label(row.entityName,entityId)})
-    for (const [field,metric] of Object.entries(entityMeterMetrics)) {
+    for (const [field,[metric,entityTypes]] of Object.entries(entityMeterMetrics)) {
       const meter = meters[field]
-      if (meter !== undefined) metrics.push([metric,quantity(meter),details])
+      if (meter !== undefined && entityTypes.some(entityType => entityType === type)) {
+        metrics.push([metric,quantity(meter),details])
+      }
     }
   }
   requireTotal(grandTotal,totals)
@@ -137,10 +139,12 @@ function inferenceReport(payload: Record<string,unknown>, day: Day): Report {
       resources.set(resourceId,`${name} / ${meterName}`)
       const details = {...period,resourceId}
       const cost = quantity(meter.totalCHC)
+      const tokens = quantity(meter.tokensMillions)
+      const price = quantity(meter.pricePerMillionTokensCHC)
+      if (tokens === '0' && price !== '0') throw new ProviderError('invalid_response')
       meterTotals.push(cost)
       metrics.push(['daily_inference_meter_cost',cost,details],
-        ['daily_inference_tokens',quantity(meter.tokensMillions),details],
-        ['inference_price_per_million_tokens',quantity(meter.pricePerMillionTokensCHC),details])
+        ['daily_inference_tokens',tokens,details],['inference_price_per_million_tokens',price,details])
     }
     requireTotal(amount,meterTotals)
   }
@@ -157,12 +161,14 @@ function balanceReport(payload: Record<string,unknown>): Report {
   const totals: string[] = []
   for (const row of rows) {
     const id = uuid(row.id)
+    const type = row.type
     const resourceId = dimensionId('credit-balance',id)
     const periodStart = instant(row.startDate)
     const periodEnd = instant(row.expirationDate)
-    if (resources.has(resourceId) || periodStart >= periodEnd) throw new ProviderError('invalid_response')
-    resources.set(resourceId,`${label(row.type)} / ${id}`)
     const remaining = quantity(row.remainingCredits)
+    if (resources.has(resourceId) || (type !== 'prepaid' && type !== 'trial') || remaining === '0' ||
+      Date.parse(periodStart) >= Date.parse(periodEnd)) throw new ProviderError('invalid_response')
+    resources.set(resourceId,`${type} / ${id}`)
     const granted = quantity(row.totalAmount)
     const spent = quantity(row.amountSpent)
     totals.push(remaining)
@@ -201,12 +207,14 @@ export async function collectClickHouseCloudBilling(
     try {
       if (requestsLeft-- <= 0) throw new ProviderError('response_too_large')
       const payload = object(await createProviderHttp(manifest,endpoint,credentials,fetcher,undefined,day.periodEnd).get())
+      const sourceContext = id === 'credit_balances' ? {...context,asOf:new Date(Date.now()).toISOString()} : context
       const {metrics,resources} = decode(payload)
-      const points = metrics.length ? observations(context,metrics) : []
+      const points = metrics.length ? observations(sourceContext,metrics) : []
       const source: CollectionSource = {id,status:points.length ? 'available' : 'no_data'}
       return {source,points,resources,metricIds}
-    } catch (error) {
-      if (!(error instanceof ProviderError)) throw error
+    } catch (cause) {
+      if (!(cause instanceof ProviderError)) throw cause
+      const error = cause.httpStatus === 400 ? new ProviderError('invalid_response',undefined,cause.httpStatus) : cause
       const source: CollectionSource = {id,status:'unavailable',error:error.code}
       return {source,error,points:[],resources:[],metricIds:[]}
     }
@@ -217,11 +225,13 @@ export async function collectClickHouseCloudBilling(
   const results = await Promise.all(date === undefined ?
     [usage,inference,collectSource('credit_balances',balanceEndpoint,creditBalanceMetrics,balanceReport)] : [usage,inference])
   const points = results.flatMap(report => report.points)
+  const sources = results.map(report => report.source)
   const failures = results.flatMap(report => report.error ? [report.error] : [])
-  const error = failures[0]?.code
+  const error = failures.find(failure => failure.code === 'rate_limited') ?? failures.find(failure => failure.code === 'timeout' ||
+    (failure.code === 'upstream_error' && (failure.httpStatus === undefined || failure.httpStatus >= 500))) ?? failures[0]
   const retryAt = Math.max(0,...failures.map(failure => failure.retryAt ?? 0))
-  if (error && failures.length === results.length) throw new ProviderError(error,retryAt || undefined)
-  return {observations:points,resources:results.flatMap(report => report.resources),sources:results.map(report => report.source),
+  if (error && failures.length === results.length) throw new ProviderError(error.code,retryAt || undefined,error.httpStatus,sources)
+  return {observations:points,resources:results.flatMap(report => report.resources),sources,
     refreshMetricIds:results.flatMap(report => report.metricIds.map(id => manifest.id + '.' + id)),
-    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
+    ...(error ? {error:error.code} : {}),...(retryAt ? {retryAt} : {})}
 }

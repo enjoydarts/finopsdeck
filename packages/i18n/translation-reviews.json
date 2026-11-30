@@ -602,7 +602,7 @@
     ]
   },
   "provider/elastic_cloud": {
-    "revision": "81dd00d3d299003f0a4295d67fc8fa234cca0d88e4b38f39c749d49945caae36",
+    "revision": "cb52d7f8bbf698d929521fb233866d361150c0326e1085fd47e58ff8dbbd5b58",
     "locales": [
       "de",
       "es",

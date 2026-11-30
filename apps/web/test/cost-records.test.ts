@@ -118,6 +118,52 @@ test('organization analytics amounts are reported costs in their original curren
   }
 });
 
+test('Aiven and Elastic ledger rows retain upstream report provenance and never normalize native credits as money', async () => {
+  const [invoice, marketplace] = await mapCostRecords('aiven','aiven',[
+    {...cloud,metricId:'aiven.invoice_total',currency:'EUR',costEvidence:{billedCost:'0'}},
+    {...cloud,metricId:'aiven.marketplace_cost',value:'4.25',costEvidence:undefined}
+  ]);
+  assert.deepEqual([invoice?.billingCurrency,invoice?.billedCost,invoice?.reportedCost],['EUR','0',null]);
+  assert.match(invoice?.sourceRef ?? '',/#operation\/OrganizationBillingInvoiceList$/);
+  assert.deepEqual([marketplace?.billingCurrency,marketplace?.billedCost,marketplace?.reportedCost],['USD',null,'4.25']);
+  assert.match(marketplace?.sourceRef ?? '',/#operation\/BillingGroupFeeBreakdownAggregate$/);
+  const [paid, ...other] = await mapCostRecords('elastic_cloud','elastic',[
+    {...cloud,metricId:'elastic_cloud.paid_invoice_total'},
+    {...cloud,metricId:'elastic_cloud.daily_consumption',unit:'credits'},
+    {...cloud,metricId:'elastic_cloud.prepaid_balance',unit:'credits'}
+  ]);
+  assert.equal(paid?.billedCost,null);
+  assert.equal(paid?.reportedCost,'0');
+  assert.equal(paid?.mappingVersion,'elastic_cloud/2');
+  assert.match(paid?.sourceRef ?? '',/\/operation-gethistoryv1$/);
+  assert.deepEqual(other,[]);
+  assert.deepEqual(await mapCostRecords('clickhouse_cloud','clickhouse',[
+    {...cloud,metricId:'clickhouse_cloud.daily_usage_cost',unit:'credits'}
+  ]),[]);
+});
+
+test('Elastic migration preserves the reported payment and stops treating it as invoice-currency billed cost', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('elastic','elastic_cloud','Elastic','connected','2026-10-01',0), ('other','test','Other','connected','2026-10-01',0)`);
+  const insert = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billed_cost,metric_id,grain,scope,resource_id,completeness,observed_at)
+    VALUES (?,'invoice','elastic_cloud/1','provider_api','official-api',?,'0','elastic_cloud.paid_invoice_total',
+      'billing_cycle','resource','invoice/1','complete',?)`);
+  insert.run('elastic','EUR',observedAt);
+  insert.run('other','USD',observedAt);
+  migrate('0029_elastic_payment_provenance');
+  migrate('0029_elastic_payment_provenance');
+  const rows = db.prepare(`SELECT source_record_key,mapping_version,billed_cost,reported_cost,billing_currency FROM cost_records
+    ORDER BY connection_id`).all();
+  assert.deepEqual(rows.map(row=>Object.values(row)),[
+    ['invoice','elastic_cloud/2',null,'0','EUR'], ['invoice','elastic_cloud/1','0',null,'USD']
+  ]);
+});
+
 test('OCI excludes same-day tenancy totals whose organizational coverage may overlap', async () => {
   const nextDay = '2026-11-22T00:00:00.000Z';
   const connections = ['parent','parent-copy','child'].map(id => ({id,providerId:'oci'}));

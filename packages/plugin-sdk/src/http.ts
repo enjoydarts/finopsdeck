@@ -229,7 +229,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-      const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' || format === 'jsonl'
+      const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
+        auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || format === 'jsonl'
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.status === 429) {

@@ -274,6 +274,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
     retryAt = cause instanceof ProviderError ? cause.retryAt : undefined;
+    if (cause instanceof ProviderError && cause.sources) page = {observations:[],sources:cause.sources};
     status = 'failed';
   }
   const retry = retryDelay(target.retryCount,error,retryAt);
@@ -287,7 +288,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
-    ...(page.observations.length || planRestricted
+    ...(page.observations.length || page.sources?.length
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
       UPDATE connection_backfills SET next_date = ?, status = ?, last_error = COALESCE(?,last_error), after_resource = ?
@@ -355,8 +356,12 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
     const retry = retryDelay(target.retryCount,code,cause instanceof ProviderError ? cause.retryAt : undefined);
     const inventoryError = resourceCollection && (!target.cursor || target.cursor.startsWith(inventoryCursorPrefix)) && code === 'unauthorized';
+    const sourceEvidence = cause instanceof ProviderError ? cause.sources : undefined;
+    const sources = mergeCollectionSources(target.cursor ? target.sources : null,sourceEvidence);
+    const capabilities = discoverConnectionCapabilities(target.providerId,{observations:[],sources:sourceEvidence});
     await DB.batch([
-      ...(inventoryError ? [capabilityWrite(DB,job,{...discoverConnectionCapabilities(target.providerId,{observations:[]}),resources:'permission_required'})] : []),
+      ...(inventoryError || sourceEvidence?.length
+        ? [capabilityWrite(DB,job,inventoryError ? {...capabilities,resources:'permission_required'} : capabilities)] : []),
       DB.prepare(`
         INSERT INTO alerts (id, connection_id, kind, created_at)
         SELECT ?, id, 'connection_failed', ? FROM connections
@@ -365,11 +370,12 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(crypto.randomUUID(), job.observedAt, job.connectionId, job.generation, job.leaseToken),
       DB.prepare(`
         UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL,
-          collection_cursor = ?, collection_started_at = ?, retry_not_before = ?, retry_count = ?
+          collection_cursor = ?, collection_started_at = ?, retry_not_before = ?, retry_count = ?,
+          collection_sources = COALESCE(?,collection_sources)
         WHERE id = ? AND generation = ? AND lease_token = ?
       `).bind(cause instanceof ReauthorizationRequired ? 'paused' : 'partial',code,retry.notBefore || Date.now() + 30 * 60 * 1000,
         retry.count && retry.count <= 3 ? target.cursor : null,retry.count && retry.count <= 3 ? target.scanStartedAt : null,
-        retry.notBefore,retry.count,job.connectionId,job.generation,job.leaseToken)
+        retry.notBefore,retry.count,sources,job.connectionId,job.generation,job.leaseToken)
     ]);
     return;
   }

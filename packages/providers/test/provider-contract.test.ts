@@ -4,6 +4,41 @@ import {discoverConnectionCapabilities,findProviderContract,providerCatalog,prov
 import {providerHistoryCadence,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 
+test('organization billing metrics link to their actual upstream report', () => {
+  const source = (key:string) => findProviderContract(key.split('.')[0]!)?.metrics.find(metric=>metric.key===key)?.sourceDocsUrl
+  assert.match(source('aiven.invoice_total') ?? '', /#operation\/OrganizationBillingInvoiceList$/)
+  assert.match(source('aiven.invoice_service_cost') ?? '', /#operation\/OrganizationBillingInvoiceLinesList$/)
+  assert.match(source('aiven.marketplace_project_cost') ?? '', /#operation\/BillingGroupFeeBreakdownAggregate$/)
+  assert.match(source('clickhouse_cloud.daily_usage_cost') ?? '', /\/get-organization-usage-costs$/)
+  assert.match(source('clickhouse_cloud.daily_inference_tokens') ?? '', /\/inference-usage-cost-get$/)
+  assert.match(source('clickhouse_cloud.credit_balance_remaining') ?? '', /\/credit-balances-get$/)
+  assert.match(source('elastic_cloud.paid_invoice_total') ?? '', /\/operation-gethistoryv1$/)
+  assert.match(source('elastic_cloud.daily_sku_consumption') ?? '', /\/operation-getcostsbyinstancesv2$/)
+  assert.match(source('elastic_cloud.prepaid_balance') ?? '', /\/credits\/agent\/stream\/cel\.yml\.hbs$/)
+})
+
+test('organization billing capabilities reflect successful empty and independently denied sources', () => {
+  const aiven = discoverConnectionCapabilities('aiven',{observations:[],sources:[{id:'invoices',status:'no_data'}]})
+  assert.equal(aiven.billing,'supported')
+  assert.equal(aiven.historicalUsage,'supported')
+  const clickhouse = discoverConnectionCapabilities('clickhouse_cloud',{observations:[],sources:[
+    {id:'usage_cost',status:'no_data'},{id:'credit_balances',status:'unavailable',error:'unauthorized'}
+  ]},'history')
+  assert.equal(clickhouse.usage,'supported')
+  assert.equal(clickhouse.historicalUsage,'supported')
+  assert.equal(clickhouse.balance,'permission_required')
+  const elastic = discoverConnectionCapabilities('elastic_cloud',{observations:[],sources:[
+    {id:'consumption',status:'no_data'},{id:'prepaid_credits',status:'no_data'}
+  ]})
+  assert.equal(elastic.usage,'supported')
+  assert.equal(elastic.historicalUsage,'supported')
+  assert.equal(elastic.balance,'unknown')
+  const blocked = discoverConnectionCapabilities('elastic_cloud',{observations:[],sources:[
+    {id:'billing_access',status:'unavailable',error:'unauthorized'}
+  ]})
+  assert.equal(blocked.resources,'permission_required')
+})
+
 test('catalog contract covers each registered metric and uses its translated label', () => {
   assert.ok(providerCatalog.filter(provider => !provider.synthetic).length >= 100);
   for (const provider of providerCatalog) {

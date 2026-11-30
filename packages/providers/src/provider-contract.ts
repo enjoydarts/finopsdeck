@@ -25,6 +25,14 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   betterstack:['daily','account']
 }
 const priceMetrics = new Set(['betterstack.plan_price','betterstack.price_quantity'])
+const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
+  aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
+  clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
+    historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
+  elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
+    historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
+  datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']}
+}
 const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
   cloudflare:[
     {feature:'billing',source:'billing',checkedAt:'2026-11-30',scope:'Account usage charges across two billing cycles',plan:null},
@@ -88,8 +96,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       sourceDocsUrl:metric.kind === 'cost' ? provider.docsUrl : docs + 'usage'}
   }
   if (provider.id === 'aiven') {
+    const operation = key === 'invoice_total' ? 'OrganizationBillingInvoiceList' : key.startsWith('invoice_')
+      ? 'OrganizationBillingInvoiceLinesList' : 'BillingGroupFeeBreakdownAggregate'
     return {...fallback,grain:'monthly',scope:key === 'invoice_total' || key === 'marketplace_cost' ? 'account' : 'resource',
-      aggregation:key.startsWith('invoice_') ? 'sum' : 'last',history:true}
+      aggregation:key.startsWith('invoice_') ? 'sum' : 'last',history:true,
+      sourceDocsUrl:'https://api.aiven.io/doc/#operation/' + operation}
   }
   if (provider.id === 'mongodb_atlas') {
     const issued = key.startsWith('issued_')
@@ -105,15 +116,21 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   if (provider.id === 'clickhouse_cloud') {
     const balance = metric.kind === 'balance'
     const account = ['daily_usage_cost','daily_inference_usage_cost','current_remaining_credits'].includes(key)
+    const inference = key.includes('inference') || key === 'daily_model_usage_cost'
+    const report = balance ? 'credit-balances-get' : inference ? 'inference-usage-cost-get' : 'get-organization-usage-costs'
     return {...fallback,grain:balance ? 'instant' : 'daily',scope:account ? 'account' : 'resource',
       aggregation:metric.kind === 'period_total' ? 'sum' : 'last',history:!balance,
+      sourceDocsUrl:'https://clickhouse.com/docs/products/cloud/api-reference/billing/' + report,
       ...(balance ? {semantic:'gauge' as const} : {})}
   }
   if (provider.id === 'elastic_cloud') {
     const daily = key.startsWith('daily_')
+    const report = daily ? 'getcostsbyinstancesv2' : 'gethistoryv1'
     return {...fallback,grain:daily ? 'daily' : key === 'paid_invoice_total' ? 'monthly' : 'instant',
       scope:['daily_consumption','prepaid_balance','prepaid_quantity'].includes(key) ? 'account' : 'resource',
       aggregation:daily ? 'sum' : 'last',history:daily || key === 'paid_invoice_total',
+      sourceDocsUrl:key.startsWith('prepaid_') ? 'https://github.com/elastic/integrations/blob/main/packages/ess_billing/data_stream/credits/agent/stream/cel.yml.hbs'
+        : 'https://www.elastic.co/docs/api/cloud-billing/operation/operation-' + report,
       ...(key === 'prepaid_balance' ? {semantic:'gauge' as const} : {})}
   }
   if (provider.id === 'datadog') {
@@ -242,12 +259,14 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     else if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
   }
-  if (id === 'clickhouse_cloud' || id === 'elastic_cloud' || id === 'datadog') {
-    const keys = id === 'clickhouse_cloud' ? ['usage_cost','inference_usage_cost'] : id === 'elastic_cloud'
-      ? ['consumption','invoices'] : ['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']
-    const billing = page.sources?.filter(source => keys.includes(source.id)) ?? []
-    if (billing.some(source => source.status !== 'unavailable')) states.billing = 'supported'
-    else if (billing.some(source => source.error === 'unauthorized')) states.billing = 'permission_required'
+  for (const key of capabilityKeys) {
+    const keys = billingSources[id]?.[key]
+    if (!keys) continue
+    const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
+    // Elastic's reachable prepaid report can be empty for organizations without a prepaid contract.
+    const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
+    if (reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
+    else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
   }
   if (id === 'cloudflare') {
     const sources: Readonly<Record<string,CapabilityKey>> = {inventory:'resources',analytics:'usage',billing:'billing'}

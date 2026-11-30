@@ -3,6 +3,7 @@ import type {Adapter, RawMetric} from '../src/collectors.ts'
 
 export const orgPath = '/v1/organization/{organizationId}/'
 const issuedStates = new Set(['paid','due','mailed','failed_credit_card_charge','failed_no_credit_card','uncollectible'])
+const excludedStates = new Set(['accrual','consolidated','estimate','no_payment_expected','partner_metering','waived'])
 export type Period = ReturnType<typeof utcCalendarMonth>
 export type Invoice = Period & {id:string; currency:string; total:string; downloadOnly:boolean}
 type Amount = Period & {key:string; resourceId:string; currency:string; value:string}
@@ -45,11 +46,13 @@ export class Amounts {
 }
 
 export function issuedInvoices(payload: Record<string,unknown>,organizationId:string,period:Period): Invoice[] {
+  if (payload.next != null) throw new ProviderError('invalid_response')
   const invoices: Invoice[] = []
   const seen = new Set<string>()
   for (const invoice of rows(payload.invoices)) {
     if (invoice.organization_id !== organizationId || typeof invoice.state !== 'string') throw new ProviderError('invalid_response')
-    if (!issuedStates.has(invoice.state)) continue
+    if (excludedStates.has(invoice.state)) continue
+    if (!issuedStates.has(invoice.state)) throw new ProviderError('invalid_response')
     const dates = object(invoice.invoice_period)
     const periodStart = boundary(dates.begin_time)
     const periodEnd = boundary(dates.end_time)

@@ -1,6 +1,6 @@
 {
   "name": "Elastic Cloud",
-  "description": "依執行個體和 SKU 查看 Elastic Cloud 每日用量、有效的預付額度，以及幣別已確認的已付款發票。",
+  "description": "查看依執行個體與 SKU 分列的 Elastic Cloud 每日用量、有效的預付額度，以及發票報告的付款金額。",
   "permissions": "請為組織的 Elastic Cloud API 金鑰指派 Billing admin 角色。",
   "organizationId": "組織 ID",
   "apiKey": "Elastic Cloud API 金鑰",
@@ -9,5 +9,5 @@
   "daily_sku_consumption": "各 SKU 每日用量（ECU）",
   "prepaid_quantity": "有效額度項目的已購額度（ECU）",
   "prepaid_balance": "有效額度餘額（ECU）",
-  "paid_invoice_total": "已付款發票總額"
+  "paid_invoice_total": "發票報告的付款金額"
 }

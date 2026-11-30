@@ -77,12 +77,15 @@ export class ProviderError extends Error {
   readonly code: ProviderErrorCode
   readonly retryAt?: number
   readonly httpStatus?: number
-  constructor(code: ProviderErrorCode, retryAt?: number, httpStatus?: number) {
+  /** Source evidence from a collection which could not publish observations. */
+  readonly sources?: readonly CollectionSource[]
+  constructor(code: ProviderErrorCode, retryAt?: number, httpStatus?: number, sources?: readonly CollectionSource[]) {
     super(code)
     this.name = 'ProviderError'
     this.code = code
     this.retryAt = retryAt
     this.httpStatus = httpStatus
+    this.sources = sources
   }
 }
 
