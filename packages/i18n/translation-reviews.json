@@ -28,7 +28,7 @@
     ]
   },
   "provider/cloudflare": {
-    "revision": "5d23a470433e0c3743e56c5d544aff176446fe6e71f1871b5953f18b3fd12385",
+    "revision": "2138017270ac67c67fbebca3119f5eb9a313d5dfb9233c64c2e976ac45684a11",
     "locales": [
       "de",
       "es",

@@ -14,5 +14,14 @@
   "kv_analytics_writes": "Scritture KV (analisi)",
   "kv_analytics_deletes": "Eliminazioni KV (analisi)",
   "kv_analytics_lists": "Operazioni di elenco KV (analisi)",
-  "current_period_billed_usage_cost": "Addebiti per l’utilizzo riportati nel periodo di fatturazione corrente"
+  "current_period_billed_usage_cost": "Addebiti per l’utilizzo riportati nel periodo di fatturazione corrente",
+  "workers_billed_usage_cost": "Addebiti per l’utilizzo riportati per Workers",
+  "d1_billed_usage_cost": "Addebiti per l’utilizzo riportati per D1",
+  "r2_billed_usage_cost": "Addebiti per l’utilizzo riportati per R2",
+  "kv_billed_usage_cost": "Addebiti per l’utilizzo riportati per KV",
+  "workers_ai_billed_usage_cost": "Addebiti per l’utilizzo riportati per Workers AI",
+  "vectorize_billed_usage_cost": "Addebiti per l’utilizzo riportati per Vectorize",
+  "stream_billed_usage_cost": "Addebiti per l’utilizzo riportati per Stream",
+  "images_billed_usage_cost": "Addebiti per l’utilizzo riportati per Images",
+  "other_billed_usage_cost": "Altri addebiti per l’utilizzo riportati da Cloudflare"
 }

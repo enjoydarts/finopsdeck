@@ -14,5 +14,14 @@
   "kv_analytics_writes": "KV 寫入次數（分析資料）",
   "kv_analytics_deletes": "KV 刪除次數（分析資料）",
   "kv_analytics_lists": "KV 列出操作次數（分析資料）",
-  "current_period_billed_usage_cost": "目前帳單週期內已回報的用量費用"
+  "current_period_billed_usage_cost": "目前帳單週期內已回報的用量費用",
+  "workers_billed_usage_cost": "Workers 已回報的用量費用",
+  "d1_billed_usage_cost": "D1 已回報的用量費用",
+  "r2_billed_usage_cost": "R2 已回報的用量費用",
+  "kv_billed_usage_cost": "KV 已回報的用量費用",
+  "workers_ai_billed_usage_cost": "Workers AI 已回報的用量費用",
+  "vectorize_billed_usage_cost": "Vectorize 已回報的用量費用",
+  "stream_billed_usage_cost": "Stream 已回報的用量費用",
+  "images_billed_usage_cost": "Images 已回報的用量費用",
+  "other_billed_usage_cost": "Cloudflare 已回報的其他用量費用"
 }

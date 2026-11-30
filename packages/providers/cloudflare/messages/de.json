@@ -14,5 +14,14 @@
   "kv_analytics_writes": "KV-Schreibvorgänge (Analyse)",
   "kv_analytics_deletes": "KV-Löschvorgänge (Analyse)",
   "kv_analytics_lists": "KV-Listenoperationen (Analyse)",
-  "current_period_billed_usage_cost": "Gemeldete Nutzungsentgelte im laufenden Abrechnungszeitraum"
+  "current_period_billed_usage_cost": "Gemeldete Nutzungsentgelte im laufenden Abrechnungszeitraum",
+  "workers_billed_usage_cost": "Gemeldete Nutzungsentgelte für Workers",
+  "d1_billed_usage_cost": "Gemeldete Nutzungsentgelte für D1",
+  "r2_billed_usage_cost": "Gemeldete Nutzungsentgelte für R2",
+  "kv_billed_usage_cost": "Gemeldete Nutzungsentgelte für KV",
+  "workers_ai_billed_usage_cost": "Gemeldete Nutzungsentgelte für Workers AI",
+  "vectorize_billed_usage_cost": "Gemeldete Nutzungsentgelte für Vectorize",
+  "stream_billed_usage_cost": "Gemeldete Nutzungsentgelte für Stream",
+  "images_billed_usage_cost": "Gemeldete Nutzungsentgelte für Images",
+  "other_billed_usage_cost": "Sonstige gemeldete Cloudflare-Nutzungsentgelte"
 }

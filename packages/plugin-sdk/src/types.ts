@@ -90,6 +90,12 @@ export interface CollectionPage {
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode
   readonly refreshMetricIds?: readonly string[]
+  readonly sources?: readonly CollectionSource[]
+}
+export interface CollectionSource {
+  readonly id: string
+  readonly status: 'available' | 'no_data' | 'unavailable'
+  readonly error?: ProviderErrorCode
 }
 export interface ProviderPlugin {
   readonly manifest: Manifest

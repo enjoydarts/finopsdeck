@@ -14,5 +14,14 @@
   "kv_analytics_writes": "Écritures KV (analyse)",
   "kv_analytics_deletes": "Suppressions KV (analyse)",
   "kv_analytics_lists": "Opérations de listage KV (analyse)",
-  "current_period_billed_usage_cost": "Frais d’utilisation déclarés pour la période de facturation en cours"
+  "current_period_billed_usage_cost": "Frais d’utilisation déclarés pour la période de facturation en cours",
+  "workers_billed_usage_cost": "Frais d’utilisation déclarés pour Workers",
+  "d1_billed_usage_cost": "Frais d’utilisation déclarés pour D1",
+  "r2_billed_usage_cost": "Frais d’utilisation déclarés pour R2",
+  "kv_billed_usage_cost": "Frais d’utilisation déclarés pour KV",
+  "workers_ai_billed_usage_cost": "Frais d’utilisation déclarés pour Workers AI",
+  "vectorize_billed_usage_cost": "Frais d’utilisation déclarés pour Vectorize",
+  "stream_billed_usage_cost": "Frais d’utilisation déclarés pour Stream",
+  "images_billed_usage_cost": "Frais d’utilisation déclarés pour Images",
+  "other_billed_usage_cost": "Autres frais d’utilisation déclarés par Cloudflare"
 }

@@ -60,7 +60,12 @@ export const providerCatalog: readonly Manifest[] = [
       ['r2_analytics_operations','requests','period_total'],
       ['kv_analytics_reads','requests','period_total'], ['kv_analytics_writes','requests','period_total'],
       ['kv_analytics_deletes','requests','period_total'], ['kv_analytics_lists','requests','period_total'],
-      ['current_period_billed_usage_cost','money','cost']
+      ['current_period_billed_usage_cost','money','cost'],
+      ['workers_billed_usage_cost','money','cost'], ['d1_billed_usage_cost','money','cost'],
+      ['r2_billed_usage_cost','money','cost'], ['kv_billed_usage_cost','money','cost'],
+      ['workers_ai_billed_usage_cost','money','cost'], ['vectorize_billed_usage_cost','money','cost'],
+      ['stream_billed_usage_cost','money','cost'], ['images_billed_usage_cost','money','cost'],
+      ['other_billed_usage_cost','money','cost']
     ]
   }),
   manifest({

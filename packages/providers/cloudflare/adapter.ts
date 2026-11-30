@@ -1,12 +1,10 @@
 import {
-  createProviderHttp, decimal, instant, JsonNumber, object, ProviderError, type CollectionPage, type CollectionResource,
-  type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type ProviderPlugin
+  createProviderHttp, decimal, instant, JsonNumber, object, ProviderError, type CollectionPage, type CollectionResource, type CollectionSource,
+  type Endpoint, type Manifest, type ProviderContext, type ProviderErrorCode, type ProviderObservation, type ProviderPlugin
 } from '../../plugin-sdk/src/index.ts'
 import { observations } from '../src/collectors.ts'
-import {
-  cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint,
-  cloudflareBillableUsage, cloudflareBillingEndpoint
-} from './finops.ts'
+import {cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint} from './finops.ts'
+import {cloudflareBillableUsage, cloudflareBillingEndpoint} from './billing.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -104,6 +102,29 @@ export function cloudflarePlugin(manifest: Manifest): ProviderPlugin {
   }
 }
 
+function sourceStatus(
+  id: 'inventory' | 'analytics' | 'billing', result: PromiseSettledResult<unknown>, count: number, partial?: ProviderErrorCode
+): CollectionSource {
+  const error = result.status === 'rejected'
+    ? result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'
+    : partial
+  return {
+    id,
+    status:count > 0 ? 'available' : error ? 'unavailable' : 'no_data',
+    ...(error ? {error} : {})
+  }
+}
+
+export async function collectCloudflareHistorical(
+  manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch
+): Promise<CollectionPage> {
+  const now = instant(asOf,true)
+  if (now.slice(11) !== '00:00:00.000Z') throw new ProviderError('invalid_timestamp')
+  const values = cloudflareCredentials(credentials)
+  const http = createProviderHttp(manifest,cloudflareAnalyticsEndpoint,values,fetcher,undefined,now)
+  return cloudflareAnalytics(await http.get(),values.accountId!,{manifest,asOf:now,resourceId:'account'})
+}
+
 export async function collectCloudflarePage(
   plugin: ProviderPlugin, credentials: Record<string,string>, now: string, cursor: string | undefined, fetcher: typeof fetch
 ): Promise<CollectionPage> {
@@ -112,29 +133,33 @@ export async function collectCloudflarePage(
   const get = (endpoint: Endpoint) => createProviderHttp(manifest,endpoint,values,fetcher,undefined,now)
   const job = manifest.jobs[0]!.id
   const ctx = {now,resourceId:'account',http:get(cloudflareEndpoint)}
-  if (cursor !== undefined) return plugin.collect(ctx,job,cursor)
+  if (cursor !== undefined) {
+    const page = await plugin.collect(ctx,job,cursor)
+    return {...page,sources:[{id:'inventory',status:page.resources?.length ? 'available' : 'no_data'}]}
+  }
   const read = {manifest,asOf:now,resourceId:ctx.resourceId}
   const [inventory, analytics, billing] = await Promise.allSettled([
     plugin.collect(ctx,job),
     get(cloudflareAnalyticsEndpoint).get().then(value => cloudflareAnalytics(value,values.accountId!,read)),
     get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read))
   ])
-  if (inventory.status === 'rejected' && analytics.status === 'rejected' && billing.status === 'rejected') {
-    throw inventory.reason
-  }
   const inventoryPage = inventory.status === 'fulfilled' ? inventory.value : undefined
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
-  const firstFailure = [inventory,analytics,billing].find(task => task.status === 'rejected')
-  const error = firstFailure
-    ? firstFailure.reason instanceof ProviderError ? firstFailure.reason.code : 'upstream_error'
-    : analyticsPage?.error
+  const billingPoints = billing.status === 'fulfilled' ? billing.value : []
+  const sources = [
+    sourceStatus('inventory',inventory,inventoryPage?.resources?.length ?? 0),
+    sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
+    sourceStatus('billing',billing,billingPoints.length)
+  ]
+  const error = sources.find(source => source.error)?.error
   return {
     ...inventoryPage,
     observations:[
       ...(inventoryPage?.observations ?? []),
       ...(analyticsPage?.observations ?? []),
-      ...(billing.status === 'fulfilled' ? billing.value : [])
+      ...billingPoints
     ],
+    sources,
     refreshMetricIds:cloudflareAccountMetricIds,
     ...(error === undefined ? {} : {error})
   }

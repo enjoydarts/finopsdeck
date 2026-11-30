@@ -144,7 +144,7 @@ function persistMetric(
 
 function clearMissingAccountMetrics(db: D1Database, job: CollectionJob, metricIds: readonly string[]) {
   return db.prepare(`
-    DELETE FROM metric_current WHERE connection_id = ? AND resource_id = 'account' AND observed_at < ?
+    DELETE FROM metric_current WHERE connection_id = ? AND coverage = 'account' AND observed_at < ?
     AND metric_id IN (SELECT value FROM json_each(?))
     AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
   `).bind(job.connectionId, job.observedAt, JSON.stringify(metricIds), job.connectionId, job.generation, job.leaseToken);

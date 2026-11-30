@@ -14,5 +14,14 @@
   "kv_analytics_writes": "KV 写入次数（分析数据）",
   "kv_analytics_deletes": "KV 删除次数（分析数据）",
   "kv_analytics_lists": "KV 列出操作次数（分析数据）",
-  "current_period_billed_usage_cost": "当前账单周期内已报告的用量费用"
+  "current_period_billed_usage_cost": "当前账单周期内已报告的用量费用",
+  "workers_billed_usage_cost": "Workers 已报告的用量费用",
+  "d1_billed_usage_cost": "D1 已报告的用量费用",
+  "r2_billed_usage_cost": "R2 已报告的用量费用",
+  "kv_billed_usage_cost": "KV 已报告的用量费用",
+  "workers_ai_billed_usage_cost": "Workers AI 已报告的用量费用",
+  "vectorize_billed_usage_cost": "Vectorize 已报告的用量费用",
+  "stream_billed_usage_cost": "Stream 已报告的用量费用",
+  "images_billed_usage_cost": "Images 已报告的用量费用",
+  "other_billed_usage_cost": "Cloudflare 已报告的其他用量费用"
 }

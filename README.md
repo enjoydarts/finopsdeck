@@ -26,7 +26,7 @@ pnpm preview
 
 Select **Configure connection** in the provider catalog to open that provider's setup page. It shows the data FinOpsDeck collects, the menu steps and permissions for issuing credentials, and where to enter each value. A provider-hosted authorization option appears first when FinOpsDeck supports it. The application encrypts provider credentials and makes read-only collection requests. The [provider matrix](docs/provider-matrix.md) records endpoints, coverage and verification. The provider logos are [served from local assets](docs/provider-logo-sources.md).
 
-Current coverage is 35 external providers and 79 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live verification varies by endpoint and is recorded in the provider matrix.
+Current coverage is 35 external providers and 88 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live verification varies by endpoint and is recorded in the provider matrix.
 
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 

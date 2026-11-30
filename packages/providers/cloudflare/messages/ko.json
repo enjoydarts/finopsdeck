@@ -14,5 +14,14 @@
   "kv_analytics_writes": "KV 쓰기 횟수(분석값)",
   "kv_analytics_deletes": "KV 삭제 횟수(분석값)",
   "kv_analytics_lists": "KV 목록 조회 횟수(분석값)",
-  "current_period_billed_usage_cost": "현재 청구 기간에 보고된 사용 요금"
+  "current_period_billed_usage_cost": "현재 청구 기간에 보고된 사용 요금",
+  "workers_billed_usage_cost": "보고된 Workers 사용 요금",
+  "d1_billed_usage_cost": "보고된 D1 사용 요금",
+  "r2_billed_usage_cost": "보고된 R2 사용 요금",
+  "kv_billed_usage_cost": "보고된 KV 사용 요금",
+  "workers_ai_billed_usage_cost": "보고된 Workers AI 사용 요금",
+  "vectorize_billed_usage_cost": "보고된 Vectorize 사용 요금",
+  "stream_billed_usage_cost": "보고된 Stream 사용 요금",
+  "images_billed_usage_cost": "보고된 Images 사용 요금",
+  "other_billed_usage_cost": "Cloudflare가 보고한 기타 사용 요금"
 }

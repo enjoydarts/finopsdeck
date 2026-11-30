@@ -14,5 +14,14 @@
   "kv_analytics_writes": "KV writes (analytics)",
   "kv_analytics_deletes": "KV deletes (analytics)",
   "kv_analytics_lists": "KV list operations (analytics)",
-  "current_period_billed_usage_cost": "Reported usage charges in the current billing period"
+  "current_period_billed_usage_cost": "Reported usage charges in the current billing period",
+  "workers_billed_usage_cost": "Reported Workers usage charges",
+  "d1_billed_usage_cost": "Reported D1 usage charges",
+  "r2_billed_usage_cost": "Reported R2 usage charges",
+  "kv_billed_usage_cost": "Reported KV usage charges",
+  "workers_ai_billed_usage_cost": "Reported Workers AI usage charges",
+  "vectorize_billed_usage_cost": "Reported Vectorize usage charges",
+  "stream_billed_usage_cost": "Reported Stream usage charges",
+  "images_billed_usage_cost": "Reported Images usage charges",
+  "other_billed_usage_cost": "Other reported Cloudflare usage charges"
 }

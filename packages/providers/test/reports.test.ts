@@ -141,9 +141,12 @@ test('Cloudflare rejects incomplete pages and changes to the total during pagina
     {...first,result_info:{...first.result_info,total_count:100.25}},
     {...first,result_info:undefined}
   ]) {
-    await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
+    const rejected = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
       async input => new URL(String(input)).pathname.endsWith('/d1/database')
-        ? Response.json(invalid) : new Response(null,{status:403})),{code:'invalid_response'})
+        ? Response.json(invalid) : new Response(null,{status:403}))
+    assert.equal(rejected.error,'invalid_response')
+    assert.equal(rejected.resources,undefined)
+    assert.deepEqual(rejected.observations,[])
   }
   await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,'https://example.com',
     async () => assert.fail('A malformed cursor must never issue a request')),{code:'unsupported_cursor'})

@@ -1,8 +1,9 @@
 import {
-  combineDecimals, currency, decimal, instant, JsonNumber, object, previousUtcDay, ProviderError,
+  decimal, JsonNumber, object, previousUtcDay, ProviderError,
   type Endpoint, type ProviderObservation
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
+import {cloudflareBillingMetricKeys} from './billing.ts'
 
 export const cloudflareAnalyticsEndpoint: Endpoint = {
   auth:'bearer',
@@ -35,11 +36,6 @@ export const cloudflareAnalyticsEndpoint: Endpoint = {
   }
 }
 
-export const cloudflareBillingEndpoint: Endpoint = {
-  auth:'bearer',
-  path:'/client/v4/accounts/{accountId}/billable-usage'
-}
-
 const workers = {requests:'workers_analytics_requests',cpuTimeUs:'workers_analytics_cpu_ms'}
 const d1 = {rowsRead:'d1_analytics_rows_read',rowsWritten:'d1_analytics_rows_written'}
 const r2 = {requests:'r2_analytics_operations'}
@@ -47,10 +43,8 @@ const kv = {
   read:'kv_analytics_reads', write:'kv_analytics_writes',
   delete:'kv_analytics_deletes', list:'kv_analytics_lists'
 }
-const billingCost = 'current_period_billed_usage_cost'
-
 export const cloudflareAccountMetricIds = [
-  ...Object.values(workers), ...Object.values(d1), ...Object.values(r2), ...Object.values(kv), billingCost
+  ...Object.values(workers), ...Object.values(d1), ...Object.values(r2), ...Object.values(kv), ...cloudflareBillingMetricKeys
 ].map(key => 'cloudflare.' + key)
 
 function numeric(value: unknown, integer = false) {
@@ -126,31 +120,4 @@ export function cloudflareAnalytics(value: unknown, accountId: string, ctx: Read
   decode(() => groupMetrics(account.r2,r2),undefined)
   decode(() => kvMetrics(account.kv),undefined)
   return {observations:points,...(error ? {error:'invalid_response' as const} : {})}
-}
-
-export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
-  const payload = object(value)
-  if (payload.success !== true || !Array.isArray(payload.errors) || payload.errors.length || !Array.isArray(payload.result)) {
-    throw new ProviderError('invalid_response')
-  }
-  if (!payload.result.length) return []
-
-  let periodStart: string | undefined
-  const totals = new Map<string,string>()
-  for (const entry of payload.result) {
-    const row = object(entry)
-    if (row.ChargeCategory !== 'Usage' || typeof row.BillingAccountId !== 'string' ||
-      row.BillingAccountId.toLowerCase() !== accountId.toLowerCase()) throw new ProviderError('invalid_response')
-    const start = instant(row.BillingPeriodStart)
-    const chargeStart = instant(row.ChargePeriodStart)
-    const chargeEnd = instant(row.ChargePeriodEnd)
-    if ((periodStart !== undefined && start !== periodStart) ||
-      chargeStart < start || chargeStart > ctx.asOf || chargeEnd <= chargeStart) throw new ProviderError('invalid_response')
-    periodStart = start
-    const curr = currency(row.BillingCurrency)
-    const amount = numeric(row.BilledCost)
-    totals.set(curr,combineDecimals(totals.get(curr) ?? '0',amount,'add'))
-  }
-  const points: RawMetric[] = [...totals].map(([curr,amount]) => [billingCost,amount,{currency:curr,periodStart}])
-  return observations(ctx,points).map(point => ({...point,completeness:'unknown'}))
 }
