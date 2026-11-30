@@ -12,6 +12,7 @@ export const messageParamNames = {
   "dashboard.chartShowing": ["count"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
+  "providerDashboard.latestSamples": ["count"],
 } as const;
 
 export type MessageParams = { [Key in keyof typeof messageParamNames]: (typeof messageParamNames)[Key][number] };

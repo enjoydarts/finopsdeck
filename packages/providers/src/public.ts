@@ -76,3 +76,7 @@ export function validateProviderTranslations(): void {
 }
 export {findProviderContract,discoverConnectionCapabilities} from './provider-contract.ts'
 export type {CapabilityKey,CapabilityReport,CapabilityState,MetricDefinition,ProviderContract,VerificationLevel} from '../../plugin-sdk/src/metric-definitions.ts'
+export {findProviderDashboard} from './dashboard.ts'
+export type {
+  DashboardChart, DashboardMetricDefinition, DashboardSectionDefinition, DashboardSectionLabel, ProviderDashboardDefinition
+} from '../../plugin-sdk/src/dashboard.ts'

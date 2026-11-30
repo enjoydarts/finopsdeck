@@ -1,0 +1,58 @@
+import {
+  createProviderDashboard, type ProviderDashboardDefinition, type ProviderDashboardLayout
+} from '../../plugin-sdk/src/dashboard.ts'
+import {findProvider} from './catalog.ts'
+import {findProviderContract} from './provider-contract.ts'
+
+const layouts = new Map<string, ProviderDashboardLayout>([
+  ['cloudflare', {
+    sections: [
+      {id:'billing', label:'billing', metricIds:[
+        'cloudflare.current_period_billed_usage_cost', 'cloudflare.daily_billed_usage_cost',
+        'cloudflare.other_billed_usage_cost', 'cloudflare.daily_other_billed_usage_cost'
+      ]},
+      {id:'workers', label:'workers', serviceKeys:['workers']},
+      {id:'d1', label:'d1', serviceKeys:['d1'], metricIds:[
+        'cloudflare.d1_analytics_rows_read', 'cloudflare.d1_analytics_rows_written', 'cloudflare.d1_storage'
+      ]},
+      {id:'r2', label:'r2', serviceKeys:['r2']},
+      {id:'kv', label:'kv', serviceKeys:['kv']},
+      {id:'workers-ai', label:'workersAi', serviceKeys:['workers_ai']},
+      {id:'vectorize', label:'vectorize', serviceKeys:['vectorize']},
+      {id:'images', label:'images', serviceKeys:['images']},
+      {id:'stream', label:'stream', serviceKeys:['stream']}
+    ],
+    charts: {'cloudflare.workers_analytics_cpu_ms':'line'}
+  }],
+  ['upstash', {
+    sections: [
+      {id:'usage', label:'redis', metricIds:['upstash.daily_commands', 'upstash.previous_day_requests']},
+      {id:'billing', label:'billing', metricIds:['upstash.previous_day_cost', 'upstash.monthly_cost']},
+      {id:'resources', label:'resources', metricIds:['upstash.current_storage_bytes', 'upstash.monthly_storage_bytes']},
+      {id:'limits', label:'limits'}
+    ],
+    charts: {'upstash.monthly_cost':'line'}
+  }],
+  ['openrouter', {
+    sections: [
+      {id:'usage', label:'activity', metricIds:['openrouter.daily_inference_cost', 'openrouter.daily_requests']},
+      {id:'balance', label:'balance', metricIds:[
+        'openrouter.remaining_credits', 'openrouter.credits_used', 'openrouter.credits_purchased'
+      ]}
+    ],
+    charts: {'openrouter.credits_used':'point', 'openrouter.credits_purchased':'point'}
+  }]
+])
+
+const dashboards = new Map<string, ProviderDashboardDefinition>()
+
+export function findProviderDashboard(providerId: string): ProviderDashboardDefinition | undefined {
+  const existing = dashboards.get(providerId)
+  if (existing) return existing
+  const provider = findProvider(providerId)
+  const contract = findProviderContract(providerId)
+  if (!provider || !contract) return undefined
+  const dashboard = createProviderDashboard(contract.metrics, provider.metrics, layouts.get(providerId))
+  dashboards.set(providerId, dashboard)
+  return dashboard
+}

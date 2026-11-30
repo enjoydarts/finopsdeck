@@ -213,6 +213,24 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(scopedMarkup, /Workers の CPU 時間|database-002/);
     assert.equal((await request('/connections/d1-fixture/resource?resource=account')).status, 404);
 
+    const chartsPath = '/providers/cloudflare?connection=d1-fixture';
+    assert.ok(connectionMarkup.includes(chartsPath));
+    const chartResponse = await request(chartsPath);
+    assert.equal(chartResponse.status, 200);
+    const charts = await chartResponse.text();
+    assert.match(charts, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
+    assert.match(charts, /data-metric-id="cloudflare\.d1_storage"/);
+    assert.match(charts, /<canvas[^>]*>/);
+    const scopedChartsPath = chartsPath + '&resource=d1%2Fa0000000-0000-0000-0000-000000000001';
+    const scopedCharts = await request(scopedChartsPath);
+    assert.equal(scopedCharts.status, 200);
+    const scopedChartMarkup = await scopedCharts.text();
+    assert.match(scopedChartMarkup, /data-metric-id="cloudflare\.d1_storage"/);
+    assert.doesNotMatch(scopedChartMarkup, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
+    assert.equal((await request('/providers/openrouter?connection=d1-fixture')).status, 404);
+    assert.equal((await request('/providers/cloudflare?connection=d1-fixture&resource=account')).status, 404);
+    assert.match(await (await request('/providers/openrouter')).text(), /href="\/connections\/new\/openrouter"/);
+
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);
     const challenge = await request('/settings/passkeys/ceremony', {

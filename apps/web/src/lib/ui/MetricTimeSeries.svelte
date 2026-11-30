@@ -1,0 +1,77 @@
+<script lang="ts">
+  import { t, type Locale } from '$lib/i18n';
+  import type { MetricChartOptions } from './metric-chart';
+
+  let { locale, timeZone, label, mode, grain, samples, formatValue }: MetricChartOptions & {
+    locale: Locale;
+    timeZone: string;
+  } = $props();
+
+  let day = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }));
+  let instant = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }));
+
+  function draw(canvas: HTMLCanvasElement) {
+    const options = { locale, timeZone, label, mode, grain, samples, formatValue };
+    let disposed = false;
+    let stop: (() => void) | undefined;
+
+    import('./metric-chart').then(({ renderMetricChart }) => {
+      if (!disposed) stop = renderMetricChart(canvas, options);
+    }).catch(() => {
+      // A missing canvas context or chart chunk leaves the server-rendered table available.
+      delete canvas.dataset.chartRendered;
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }
+</script>
+
+{#if samples.length}
+  <div class="metric-series">
+    <div class="plot" role="img" aria-label={label}>
+      <canvas {@attach draw} aria-hidden="true"></canvas>
+    </div>
+    <details>
+      <summary>{t(locale, 'connections.collectionHistory')}</summary>
+      <div class="readings">
+        <table aria-label={label}>
+          <thead>
+            <tr>
+              <th scope="col">{t(locale, 'dashboard.chartPeriod')}</th>
+              <th scope="col">{t(locale, 'metric.value')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each samples as sample (sample.at)}
+              <tr>
+                <th scope="row">
+                  <time datetime={sample.calendarDate ? sample.at.slice(0, 10) : sample.at}>
+                    {(sample.calendarDate ? day : instant).format(new Date(sample.at))}
+                  </time>
+                </th>
+                <td>{formatValue(sample.value)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+{/if}
+
+<style>
+  .metric-series { min-inline-size: 0; margin-block-start: .65rem; }
+  .plot { position: relative; block-size: 9rem; }
+  .plot:not(:has([data-chart-rendered])) { display: none; }
+  canvas { color: var(--chart-1); border-color: var(--border); background-color: var(--surface); }
+  .plot { color: var(--text-muted); }
+  details { font-size: .8rem; }
+  summary { cursor: pointer; padding-block: .35rem; }
+  .readings { max-block-size: 15rem; overflow: auto; }
+  table { border-collapse: collapse; inline-size: 100%; font-size: inherit; }
+  td, th { padding: .35rem .25rem; text-align: start; border-block-end: 1px solid var(--border); white-space: normal; }
+  tbody th { min-inline-size: 0; font-weight: normal; }
+  td, thead th:last-child { text-align: end; font-variant-numeric: tabular-nums; }
+</style>

@@ -30,6 +30,8 @@ Current coverage is 35 external providers and 594 metric definitions covering re
 
 Supported account connections discover accessible databases, projects, clusters, or servers automatically. The [account scope guide](docs/account-scopes.md) explains the credential boundaries and supported discovery for each resource-based integration.
 
+Open a dashboard from the provider catalog to chart the measurements for a connection. Filter by date range and metric group, or open the dashboard from a resource to see its own measurements. [Provider dashboards](docs/provider-dashboards.md)
+
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 
 Use **Costs** and **Usage** to filter measurements by reporting date. From a supported connection's detail page, use **Import history** to request past reports. Available dates and metrics depend on the provider, plan, and credential. **Costs** also shows the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
