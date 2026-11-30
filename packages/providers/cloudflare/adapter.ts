@@ -163,16 +163,7 @@ export async function collectCloudflarePage(
   const [inventory, analytics, billing] = await Promise.allSettled([
     plugin.collect(ctx,job),
     get(cloudflareAnalyticsEndpoint).get().then(value => cloudflareAnalytics(value,values.accountId!,read)),
-    get(cloudflareBillingEndpoint).get().then(value => {
-      const observations = cloudflareBillableUsage(value,values.accountId!,read)
-      try {
-        const daily = cloudflareHistoricalBillableUsage(value,values.accountId!,read)
-        return {observations,daily}
-      } catch (error) {
-        if (!(error instanceof ProviderError)) throw error
-        return {observations,daily:[]}
-      }
-    })
+    get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read))
   ])
   const inventoryPage = inventory.status === 'fulfilled' ? inventory.value : undefined
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined

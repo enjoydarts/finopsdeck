@@ -46,6 +46,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     execFileSync(wrangler, ['d1', 'migrations', 'apply', 'DB', '--local', '--config', configPath, '--persist-to', state],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const fxDate = new Date().toISOString().slice(0, 10);
+    const observedAt = new Date().toISOString();
+    const currentCycle = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+    const previousCycle = new Date(Date.now() - 44 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
@@ -61,7 +64,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('d1-fixture', 'd1/a0000000-0000-0000-0000-000000000001', 'cloudflare.d1_storage', 'gauge', '1048576',
         'bytes', 'fixture', 'actual', 'resource', 'complete', '${fxDate}'),
         ('d1-fixture', 'account', 'cloudflare.workers_analytics_cpu_ms', 'period_total', '2048',
-        'ms', 'fixture', 'estimated', 'account', 'unknown', '${fxDate}');`);
+        'ms', 'fixture', 'estimated', 'account', 'unknown', '${fxDate}');
+      INSERT INTO metric_current (connection_id, resource_id, metric_id, kind, value, unit, currency, source, quality, coverage,
+        completeness, observed_at, period_start)
+      VALUES ('d1-fixture','account/billing-period/${previousCycle}','cloudflare.r2_billed_usage_cost','cost','17','money','USD',
+        'api','actual','account','unknown','${observedAt}','${previousCycle}'),
+        ('d1-fixture','account/billing-period/${currentCycle}','cloudflare.r2_billed_usage_cost','cost','8.25','money','USD',
+        'api','actual','account','unknown','${observedAt}','${currentCycle}');
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+        billing_currency,billing_period_start,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('d1-fixture','old-r2','cloudflare/1','provider_api','fixture','known-account','USD','${previousCycle}', '17',
+        'cloudflare.r2_billed_usage_cost','billing_cycle','account','unknown','${observedAt}'),
+        ('d1-fixture','current-r2','cloudflare/1','provider_api','fixture','known-account','USD','${currentCycle}', '8.25',
+        'cloudflare.r2_billed_usage_cost','billing_cycle','account','unknown','${observedAt}'),
+        ('d1-fixture','current-workers','cloudflare/1','provider_api','fixture','known-account','USD','${currentCycle}', '3.50',
+        'cloudflare.workers_billed_usage_cost','billing_cycle','account','unknown','${observedAt}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -151,6 +168,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboard, /<html lang="ja"(?:\s|>)/);
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
+    assert.ok(dashboard.includes('data-billing-cycle-start="' + currentCycle + '"'));
 
     const oldCloudflareLink = await request('/connections?provider=cloudflare#add-connection');
     assert.equal(oldCloudflareLink.status, 303);
@@ -223,6 +241,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((dashboardList.match(/href="\/dashboards\/cloudflare"/g) ?? []).length, 1);
     assert.match(dashboardList, /href="\/connections\/d1-fixture"/);
     assert.match(dashboardList, /href="\/connections\/paused-fixture"/);
+    assert.ok(dashboardList.includes('data-billing-cycle-start="' + currentCycle + '"'));
     assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);
     const catalog = await (await request('/providers')).text();
     assert.match(catalog, /href="\/connections\/new\/openrouter"/);
@@ -241,6 +260,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(charts, /data-metric-id="cloudflare\.d1_storage"/);
     assert.ok(charts.indexOf('id="provider-spend-summary"') > -1);
     assert.ok(charts.indexOf('id="provider-spend-summary"') < charts.indexOf('data-resource-spend='));
+    assert.ok(charts.includes('data-billing-cycle-start="' + currentCycle + '"'));
+    assert.ok(!charts.includes('data-billing-cycle-start="' + previousCycle + '"'));
+    assert.ok(charts.includes('data-series-period-start="' + currentCycle + '"'));
+    assert.ok(charts.includes('data-series-period-start="' + previousCycle + '"'));
+    assert.match(charts, /11\.75/);
     assert.match(charts, /<canvas[^>]*>/);
     const scopedChartsPath = chartsPath + '&resource=d1%2Fa0000000-0000-0000-0000-000000000001';
     const scopedCharts = await request(scopedChartsPath);

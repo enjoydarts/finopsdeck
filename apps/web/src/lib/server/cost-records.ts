@@ -51,6 +51,17 @@ export interface MonthlyRow extends CostRecord {providerId:string}
 interface ConnectedScope {id:string;providerId:string}
 type Totals = {currency:string; amount:string}[];
 
+export interface BillingCycleSpend {
+  providerId: string;
+  connectionId: string;
+  periodStart: string;
+  periodEnd: string | null;
+  latest: string;
+  totals: Totals;
+  products: {metricId:string;currency:string;amount:string}[];
+  partial: boolean;
+}
+
 export function sumCurrency(rows: readonly MonthlyRow[]): Totals {
   const sums = new Map<string,string>();
   for (const { billedCost,billingCurrency } of rows) {
@@ -112,6 +123,45 @@ function latestFirst(a: MonthlyRow, b: MonthlyRow) {
     b.observedAt.localeCompare(a.observedAt) || a.connectionId.localeCompare(b.connectionId);
 }
 
+export async function loadBillingCycleCosts(db: D1Database, asOf: string,
+  scope?: {providerId:string;connectionIds:readonly string[]}): Promise<BillingCycleSpend[]> {
+  const result = await db.prepare(`WITH ranked AS (
+    SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select},
+      DENSE_RANK() OVER (PARTITION BY c.provider_id,m.billing_account_key,
+        CASE WHEN m.billing_account_key IS NULL THEN m.connection_id END ORDER BY m.billing_period_start DESC) AS cycleRank
+    FROM cost_records m JOIN connections c ON c.id = m.connection_id
+    WHERE m.grain = 'billing_cycle' AND m.scope = 'account' AND m.billing_period_start <= ? AND m.observed_at <= ?
+      AND (m.billed_cost IS NOT NULL OR m.reported_cost IS NOT NULL) AND c.provider_id <> 'fixture'
+      ${scope ? 'AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))' : ''}
+  ) SELECT * FROM ranked WHERE cycleRank = 1 LIMIT 5001`)
+    .bind(asOf,asOf,...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : [])).all<MonthlyRow>();
+  if (result.results.length > 5000) return [];
+
+  const cycles: BillingCycleSpend[] = [];
+  const accounts = Map.groupBy(result.results,row => JSON.stringify([row.providerId,row.billingAccountKey ?? row.connectionId]));
+  for (const account of accounts.values()) {
+    // A collection contains a complete partition of the products visible in that response.
+    // Replace it as a snapshot so older products or overlapping connections never inflate the total.
+    const latest = account.toSorted((a,b) => b.observedAt.localeCompare(a.observedAt) || latestFirst(a,b))[0]!;
+    if (latest.billingPeriodEnd && latest.billingPeriodEnd <= asOf) continue;
+    const snapshot = account.filter(row => row.connectionId === latest.connectionId && row.observedAt === latest.observedAt);
+    const selected = [...Map.groupBy(snapshot,row => row.billingCurrency).values()].flatMap(currency => {
+      const aggregate = currency.find(row => row.metricId === 'cloudflare.current_period_billed_usage_cost' && row.billedCost !== null);
+      return aggregate ? [aggregate] : currency;
+    });
+    const totals = sumCurrency(selected);
+    if (!totals.length) continue;
+    const products = selected.filter(row => row.billedCost !== null && row.metricId !== 'cloudflare.current_period_billed_usage_cost')
+      .sort((a,b) => a.metricId.localeCompare(b.metricId) || a.billingCurrency.localeCompare(b.billingCurrency))
+      .map(row => ({metricId:row.metricId,currency:row.billingCurrency,amount:row.billedCost!}));
+    cycles.push({providerId:latest.providerId,connectionId:latest.connectionId,periodStart:latest.billingPeriodStart!,
+      periodEnd:latest.billingPeriodEnd,latest:latest.observedAt,totals,products,
+      partial:selected.some(row => row.billedCost === null || row.completeness === 'partial')});
+  }
+  return cycles.sort((a,b) => a.providerId.localeCompare(b.providerId) || b.periodStart.localeCompare(a.periodStart) ||
+    a.connectionId.localeCompare(b.connectionId));
+}
+
 export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string,
   scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
   const filters = scope ? "AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))" : '';
@@ -129,13 +179,14 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
 export async function loadMonthlyCosts(db: D1Database, now = new Date()) {
   const asOf = now.toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
-  const [points, connections] = await Promise.all([
+  const [points, connections, billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf),
-    db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>()
+    db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>(),
+    loadBillingCycleCosts(db,asOf)
   ]);
   const truncated = points.results.length > 5000;
   return {
     ...summarizeCostRows(truncated ? [] : points.results,connections.results),
-    truncated,periodStart,periodEnd,connections:connections.results.length
+    truncated,periodStart,periodEnd,billingCycles,connections:connections.results.length
   };
 }

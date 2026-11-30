@@ -103,6 +103,8 @@ interface Sample {
   observedAt: string;
   completeness: string;
   resetAt: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
 }
 
 const cardsPerPage = 12;
@@ -195,7 +197,8 @@ function sampleArguments(series: Series, dates: string[]) {
 function dbPrepareSamples(db: D1Database) {
   const match = `m.connection_id IN (SELECT value FROM allowed) AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')} AND ${inWindow} AND ${hasReading}`;
   const fields = `m.connection_id,${timestamp} AS at,m.reported_date IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
-    COALESCE(m.provider_updated_at,m.observed_at) AS providerRevision,m.completeness,m.reset_at AS resetAt`;
+    COALESCE(m.provider_updated_at,m.observed_at) AS providerRevision,m.completeness,m.reset_at AS resetAt,
+    m.period_start AS periodStart,m.period_end AS periodEnd`;
   return db.prepare(`
     WITH allowed AS (SELECT value FROM json_each(?)), candidates AS (
       SELECT ${fields} FROM observations m WHERE ${match}
@@ -204,7 +207,7 @@ function dbPrepareSamples(db: D1Database) {
     ), ranked AS (
       SELECT *,ROW_NUMBER() OVER (PARTITION BY at ORDER BY providerRevision DESC,observedAt DESC,(connection_id = ?) DESC,connection_id) AS revision FROM candidates
     )
-    SELECT at,calendarDate,value,observedAt,completeness,resetAt FROM ranked WHERE revision = 1
+    SELECT at,calendarDate,value,observedAt,completeness,resetAt,periodStart,periodEnd FROM ranked WHERE revision = 1
     ORDER BY at DESC LIMIT ?
   `);
 }

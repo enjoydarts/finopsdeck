@@ -2,6 +2,7 @@
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
+  import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -34,13 +35,48 @@
           <ProviderLogo providerId={group.providerId} />
           <h2>{providerName(locale,group.providerId)}</h2>
         </header>
-        {#if group.totals.length}
-          <p class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {month} · {zone}</p>
-          <ul class="provider-amounts">
-            {#each group.totals as total (total.currency)}
-              <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
-            {/each}
-          </ul>
+        {#if group.billingCycles.length || group.totals.length}
+          <div class="provider-spend">
+            {#if group.billingCycles.length}
+              <div>
+                <p>{t(locale,'providerDashboard.billingCycleSpend')}</p>
+                <ul class="billing-cycle-list">
+                  {#each group.billingCycles as cycle (JSON.stringify([cycle.connectionId,cycle.periodStart]))}
+                    <li data-billing-cycle-start={cycle.periodStart}>
+                      <p class="table-secondary">
+                        {#if group.connections.length > 1}
+                          {group.connections.find(connection => connection.id === cycle.connectionId)?.label ?? cycle.connectionId}
+                          ·
+                        {/if}
+                        {@render billingCyclePeriod(locale,cycle.periodStart,cycle.periodEnd)}
+                      </p>
+                      <ul class="provider-amounts">
+                        {#each cycle.totals as total (total.currency)}
+                          <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
+                        {/each}
+                      </ul>
+                      {#if cycle.partial}
+                        <p class="table-secondary">{t(locale,'providerDashboard.partialSpend')}</p>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+                {#if group.providerId === 'cloudflare'}
+                  <p class="table-secondary">{t(locale,'providerDashboard.cloudflareBillingScope')}</p>
+                {/if}
+              </div>
+            {/if}
+            {#if group.totals.length}
+              <div class={{'calendar-spend':group.billingCycles.length > 0}}>
+                <p class="table-secondary">{t(locale,'providerDashboard.monthSpend')} · {month} · {zone}</p>
+                <ul class="provider-amounts">
+                  {#each group.totals as total (total.currency)}
+                    <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
         {/if}
         <a class="button button-secondary button-compact" href={'/dashboards/' + encodeURIComponent(group.providerId)}>{t(locale,'providerDashboard.open')}</a>
         <details class="connection-coverage">
@@ -81,7 +117,11 @@
   .dashboard-connections > li { padding-inline: 0; }
   .connection-coverage { font-size: .85rem; }
   .connection-coverage summary { cursor: pointer; color: var(--muted); }
-  .provider-amounts { list-style: none; padding: 0; margin: 0; }
+  .provider-spend { display: grid; gap: .65rem; }
+  .billing-cycle-list, .provider-amounts { list-style: none; padding: 0; margin: 0; }
+  .billing-cycle-list { display: grid; gap: .45rem; margin-block: .25rem .4rem; }
   .provider-amounts strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+  .calendar-spend { border-block-start: 1px solid var(--border); padding-block-start: .5rem; }
+  .calendar-spend .provider-amounts strong { font-size: 1.1rem; }
   h2 { font-size: 1rem; }
 </style>

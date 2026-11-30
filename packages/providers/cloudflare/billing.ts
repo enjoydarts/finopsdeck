@@ -37,6 +37,8 @@ interface Charge {
   billed?: string
   contracted?: string
   periodStart?: string
+  chargeStart?: string
+  chargeEnd?: string
   reading?: ReturnType<typeof cloudflareBillingMeter>
 }
 
@@ -66,7 +68,7 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   const reading = cloudflareBillingMeter(row)
   return {
     family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
-    currency:currency(row.BillingCurrency), amount:billed ?? contracted!, billed, contracted, periodStart, reading
+    currency:currency(row.BillingCurrency), amount:billed ?? contracted!, billed, contracted, periodStart, chargeStart, chargeEnd, reading
   }
 }
 
@@ -114,7 +116,10 @@ function costEvidence(group: readonly Charge[], accountId: string) {
 
 export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
   const window = previousUtcDay(ctx.asOf)
-  const charges = billableCharges(value,accountId,ctx.asOf,window)
+  return dailyBillingPoints(billableCharges(value,accountId,ctx.asOf,window),accountId,ctx,window)
+}
+
+function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext, window: ReturnType<typeof previousUtcDay>) {
   if (!charges.length) return []
   const partition = charges.some(entry => entry.family !== undefined)
   const rated = charges.map(charge => ({
@@ -129,9 +134,9 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
   })
 }
 
-export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
+export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext) {
   const charges = billableCharges(value,accountId,ctx.asOf)
-  if (!charges.length) return []
+  if (!charges.length) return {observations:[],daily:[]}
 
   // Publish a disjoint partition when product classification is available. The total is a fallback
   // for responses that don't carry any recognized product labels, never a second copy of spending.
@@ -151,5 +156,12 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   const meters = cloudflareBillingMeterTotals(charges.flatMap(({reading,periodStart}) =>
     reading && periodStart ? [{...reading,periodStart}] : []))
   const meterPoints = meters.length ? observations(ctx,meters) : []
-  return [...costPoints,...meterPoints].map(point => ({...point,coverage:'account',completeness:'unknown'}))
+  const byDay = Map.groupBy(charges.filter(({chargeStart,chargeEnd}) => chargeStart?.endsWith('T00:00:00.000Z') &&
+    chargeEnd && chargeEnd <= ctx.asOf && Date.parse(chargeEnd) - Date.parse(chargeStart) === 86_400_000),
+  row => row.chargeStart!)
+  const daily = [...byDay.keys()].sort().flatMap(periodStart => {
+    const rows = byDay.get(periodStart)!
+    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!})
+  })
+  return {observations:[...costPoints,...meterPoints].map(point => ({...point,coverage:'account' as const,completeness:'unknown' as const})),daily}
 }

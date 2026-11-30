@@ -119,6 +119,24 @@ test('Cloudflare historical billing reads an anchor window and only imports matc
   ])
 })
 
+test('Cloudflare preserves every completed UTC charge day returned by its regular billing read', async () => {
+  const earlierStart = '2026-11-15T00:00:00.000Z'
+  const earlierEnd = '2026-11-16T00:00:00.000Z'
+  const r2 = {...billingRow,ServiceName:'R2 Storage',ServiceFamilyName:'R2'}
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
+    if (!String(input).endsWith('/billable-usage')) return denied()
+    return billing([
+      r2,{...r2,BillingPeriodStart:'2026-10-10T00:00:00Z',ChargePeriodStart:earlierStart,ChargePeriodEnd:earlierEnd,BilledCost:0.2},
+      {...r2,ChargePeriodStart:earlierStart,ChargePeriodEnd:periodEnd,BilledCost:100},
+      {...r2,ChargePeriodStart:periodEnd,ChargePeriodEnd:'2026-12-01T00:00:00.000Z',BilledCost:9}
+    ])
+  })
+  assert.deepEqual(page.costObservations?.map(row => [row.metricId,row.periodStart,row.periodEnd,row.value]),[
+    ['cloudflare.daily_r2_billed_usage_cost',earlierStart,earlierEnd,'0.2'],
+    ['cloudflare.daily_r2_billed_usage_cost',periodStart,periodEnd,'0.1']
+  ])
+})
+
 test('Cloudflare rejects missing and mismatched billing data without fabricating zero or erasing valid analytics', async () => {
   for (const response of [
     () => billing([]),

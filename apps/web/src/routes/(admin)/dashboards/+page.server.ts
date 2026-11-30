@@ -8,5 +8,6 @@ export const load: PageServerLoad = async ({locals}) => {
   const grouped = Map.groupBy(connections.filter(connection => findProvider(connection.providerId)),
     connection => connection.providerId);
   return { periodStart:monthly.periodStart,
-    groups: [...grouped].map(([providerId,connections]) => ({providerId,connections,totals:monthly.byProvider[providerId] ?? []})) };
+    groups: [...grouped].map(([providerId,connections]) => ({providerId,connections,totals:monthly.byProvider[providerId] ?? [],
+      billingCycles:monthly.billingCycles.filter(cycle => cycle.providerId === providerId)})) };
 };

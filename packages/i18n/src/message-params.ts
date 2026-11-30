@@ -14,6 +14,8 @@ export const messageParamNames = {
   "dashboard.seriesCount": ["count"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
+  "providerDashboard.billingCycleRange": ["end","start"],
+  "providerDashboard.billingCycleStart": ["start"],
   "providerDashboard.connectionCount": ["count"],
   "providerDashboard.latestSamples": ["count"],
   "usage.pageRange": ["first","last","page","pages","total"],

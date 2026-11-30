@@ -4,6 +4,7 @@
   import Observations from '$lib/ui/Observations.svelte';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
+  import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { metricName, metricValue, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -103,6 +104,43 @@
   </article>
 </section>
 
+{#if data.billed.billingCycles.length}
+  <section class="panel" aria-labelledby="billing-cycles-title">
+    <header class="panel-heading">
+      <h2 id="billing-cycles-title">{t(locale,'providerDashboard.billingCycleSpend')}</h2>
+      {#if data.billed.billingCycles.some(cycle => cycle.providerId === 'cloudflare')}
+        <p>{t(locale,'providerDashboard.cloudflareBillingScope')}</p>
+      {/if}
+    </header>
+    <ul class="record-list billing-cycles">
+      {#each data.billed.billingCycles as cycle (JSON.stringify([cycle.providerId,cycle.connectionId,cycle.periodStart]))}
+        <li data-billing-cycle-start={cycle.periodStart}>
+          <div class="provider-identity">
+            <ProviderLogo providerId={cycle.providerId} size="small" />
+            <div>
+              <a class="record-name" href={'/dashboards/' + encodeURIComponent(cycle.providerId) + '#provider-spend-summary'}>
+                {providerName(locale,cycle.providerId)}
+              </a>
+              <p class="table-secondary">
+                {data.connections.find(connection => connection.id === cycle.connectionId)?.label ?? cycle.connectionId}
+                · {@render billingCyclePeriod(locale,cycle.periodStart,cycle.periodEnd)}
+              </p>
+              {#if cycle.partial}
+                <p class="table-secondary">{t(locale,'providerDashboard.partialSpend')}</p>
+              {/if}
+            </div>
+          </div>
+          <ul class="cycle-totals">
+            {#each cycle.totals as total (total.currency)}
+              <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
+            {/each}
+          </ul>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
 <dl class="panel overview-facts">
   <div>
     <dt>{t(locale, 'dashboard.latest')}</dt>
@@ -172,7 +210,7 @@
   {#if data.connections.length}
     <ul class="record-list health-list">
       {#each providerHealth as [providerId, connections] (providerId)}
-        <li class:synthetic-record={providerId === 'fixture'} data-health-provider={providerId}>
+        <li class={{'synthetic-record':providerId === 'fixture'}} data-health-provider={providerId}>
           <div class="provider-identity">
             <ProviderLogo {providerId} size="small" />
             <div>
@@ -228,6 +266,9 @@
 
 
 <style>
+  .billing-cycles > li { flex-wrap: wrap; }
+  .cycle-totals { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
+  .cycle-totals strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
   .health-list > li { display: grid; gap: .55rem; }
   .health-list summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
   .health-list details li { padding-inline: 0; }

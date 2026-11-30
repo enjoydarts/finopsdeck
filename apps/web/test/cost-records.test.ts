@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { loadMonthlyCosts, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
 const end = '2026-11-21T00:00:00.000Z';
@@ -125,4 +125,48 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
     ['shared-name','c','3.33'],['shared-name','d','2.22']
   ]);
   assert.deepEqual(separate.totals,[{currency:'USD',amount:'5.55'}]);
+});
+
+test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)})};
+    }};
+  }} as unknown as D1Database;
+  const connections = sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,'cloudflare',?,'connected',?,0)");
+  for (const id of ['primary','duplicate']) connections.run(id,id,start);
+  const insert = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,billed_cost,billing_period_start,billing_period_end,charge_period_start,charge_period_end,
+    metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'cloudflare/1','provider_api','provider-api','same-account','USD',?,?,?,?,?,?,?,'account','unknown',?)`);
+  const previous = '2026-10-16T00:00:00.000Z';
+  const active = '2026-11-16T00:00:00.000Z';
+  const cycle = (id: string, metric: string, amount: string | null, period: string, at: string) => insert.run(
+    id,metric+period,amount,period,null,null,null,'cloudflare.'+metric,'billing_cycle',at);
+  cycle('primary','r2_billed_usage_cost','999',previous,observedAt);
+  cycle('primary','r2_billed_usage_cost','10.125',active,observedAt);
+  cycle('primary','workers_billed_usage_cost','-0.125',active,observedAt);
+  cycle('primary','d1_billed_usage_cost','0',active,observedAt);
+  cycle('duplicate','current_period_billed_usage_cost','81',active,start);
+  insert.run('primary','r2-daily','1.25',active,null,start,end,'cloudflare.daily_r2_billed_usage_cost','daily',observedAt);
+
+  const now = new Date(observedAt);
+  const provider = await loadProviderSpend(db,'cloudflare',['primary','duplicate'],{now});
+  const overview = await loadMonthlyCosts(db,now);
+  for (const spend of [provider,overview]) {
+    assert.deepEqual(spend.totals,[{currency:'USD',amount:'1.25'}]);
+    assert.equal(spend.billingCycles.length,1);
+    const [cycle] = spend.billingCycles;
+    assert.equal(cycle?.periodStart,active);
+    assert.deepEqual(cycle?.totals,[{currency:'USD',amount:'10'}]);
+    assert.deepEqual(cycle?.products.map(row => [row.metricId,row.amount]),[
+      ['cloudflare.d1_billed_usage_cost','0'],['cloudflare.r2_billed_usage_cost','10.125'],['cloudflare.workers_billed_usage_cost','-0.125']
+    ]);
+    assert.ok(!JSON.stringify(spend).includes('same-account'));
+  }
+  assert.deepEqual((await loadProviderSpend(db,'cloudflare',['primary'],{now,resourceId:'r2/bucket'})).billingCycles,[]);
 });

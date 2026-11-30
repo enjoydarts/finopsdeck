@@ -3,7 +3,7 @@
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import ProviderSpendSummary from '$lib/ui/ProviderSpendSummary.svelte';
+  import ProviderSpendSummary, { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { measurementCompleteness, measurementQuality, measurementSource, metricName, metricUnit, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -81,7 +81,8 @@
 {#if !data.connections.length}
   <p class="panel panel-empty">{t(locale,'dashboard.emptyDescription')}</p>
 {:else}
-  <ProviderSpendSummary {locale} {timeZone} providerId={data.providerId} spend={data.spend} {resourceNames} />
+  <ProviderSpendSummary {locale} {timeZone} providerId={data.providerId} spend={data.spend}
+    connections={data.connections} {resourceNames} />
 
   {#if !data.resource && visibleResources.length}
     <section class="panel" aria-labelledby="resource-spend-title">
@@ -172,13 +173,17 @@
       <div class="chart-grid">
         {#each group.series as series (series.id)}
           {@const latest = series.samples.at(-1)}
+          {@const periodStart = series.kind === 'cost' && series.grain === 'monthly' ? latest?.periodStart : null}
           {@const name = metricName(locale,{providerId:data.providerId,metricId:series.metricId})}
           {@const unit = metricUnit(locale,series)}
           {@const binaryOrTime = !series.currency && (series.unit === 'bytes' || series.unit === 'ms') ? series.unit : null}
           <article class="panel chart-card" data-metric-id={series.metricId} data-currency={series.currency}
-            data-series-resource={series.resourceId}>
+            data-series-resource={series.resourceId} data-series-period-start={periodStart}>
             <header>
               <h3>{name}</h3>
+              {#if periodStart}
+                <p class="chart-meta">{@render billingCyclePeriod(locale,periodStart,latest?.periodEnd ?? null)}</p>
+              {/if}
               <p class="chart-meta">
                 {t(locale,sections.get(series.section) ?? 'providerDashboard.otherMetrics')}
                 · {measurementQuality(locale,series.quality)} · {measurementSource(locale,series.source)}

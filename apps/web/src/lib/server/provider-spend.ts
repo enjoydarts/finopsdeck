@@ -1,5 +1,5 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { monthlyCostQuery, selectMonthlyCostRows, sumCurrency } from './cost-records.ts';
+import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 type Amount = {currency:string; amount:string};
@@ -21,6 +21,7 @@ export interface ProviderSpend {
   periodEnd:string;
   latest:string | null;
   totals:Amount[];
+  billingCycles:BillingCycleSpend[];
   resources:{resourceId:string;connectionId:string;latest:string;totals:Amount[]}[];
   reported:ReportedReading[];
   partial:boolean;
@@ -30,12 +31,16 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   options: {resourceId?:string; now?:Date} = {}): Promise<ProviderSpend> {
   const asOf = (options.now ?? new Date()).toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
-  const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],resources:[],reported:[],partial:false};
+  const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],billingCycles:[],resources:[],reported:[],partial:false};
   if (!connectionIds.length) return spend;
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
-  const points = await monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId});
+  const [points,billingCycles] = await Promise.all([
+    monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId}),
+    resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
+  ]);
+  spend.billingCycles = billingCycles;
   if (points.results.length > 5000) return {...spend,partial:true};
   const {selected,billable,ambiguous} = selectMonthlyCostRows(points.results,ids.map(id => ({id,providerId})));
   spend.partial = ambiguous || selected.some(row => row.completeness === 'partial' || row.grain === 'daily');
@@ -52,6 +57,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
     spend.resources.sort((a,b) => a.resourceId.localeCompare(b.resourceId));
     return spend;
   }
+  if (billingCycles.length) return spend;
 
   const byResource = resourceId !== undefined;
   const reported = await db.prepare(`WITH ranked AS (
