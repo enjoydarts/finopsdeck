@@ -1,0 +1,68 @@
+<script lang="ts">
+  import { formatDateTime, t } from '$lib/i18n';
+  import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
+  import { providerName } from '$lib/ui/measurements';
+  import type { PageProps } from './$types';
+
+  let {data}: PageProps = $props();
+  let locale = $derived(data.locale);
+  let timeZone = $derived(data.settings.timeZone);
+  let groups = $derived(data.groups.toSorted((a,b) =>
+    providerName(locale,a.providerId).localeCompare(providerName(locale,b.providerId),locale)));
+</script>
+
+<svelte:head>
+  <title>{t(locale,'nav.providerDashboards')} · {t(locale,'brand.name')}</title>
+</svelte:head>
+
+<header class="page-header">
+  <div>
+    <h1>{t(locale,'nav.providerDashboards')}</h1>
+    <p class="page-description">{t(locale,'providerDashboard.indexDescription')}</p>
+  </div>
+  <a class="button button-secondary" href="/providers">{t(locale,'connections.add')}</a>
+</header>
+
+{#if groups.length}
+  <ul class="provider-grid">
+    {#each groups as group (group.providerId)}
+      <li class="panel provider-card" data-dashboard-provider={group.providerId}>
+        <header class="provider-identity">
+          <ProviderLogo providerId={group.providerId} />
+          <h2>{providerName(locale,group.providerId)}</h2>
+        </header>
+        <ul class="connection-records dashboard-connections">
+          {#each group.connections as connection (connection.id)}
+            <li>
+              <div class="connection-heading">
+                <a class="record-name" href={'/dashboards/' + encodeURIComponent(group.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
+                  {connection.label}
+                </a>
+                <div class="tag-group flex flex-wrap items-center gap-1.5">
+                  <ConnectionStatus {locale} providerId={group.providerId} status={connection.status} />
+                </div>
+              </div>
+              <p class="table-secondary">
+                {#if connection.lastCollectedAt}
+                  {t(locale,'connections.lastObservation')} · <time datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
+                {:else}
+                  {t(locale,'connections.noneCollected')}
+                {/if}
+              </p>
+            </li>
+          {/each}
+        </ul>
+      </li>
+    {/each}
+  </ul>
+{:else}
+  <p class="panel panel-empty">{t(locale,'connections.empty')}</p>
+{/if}
+
+<style>
+  .connection-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .3rem .65rem; }
+  .connection-heading a { overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: .16em; }
+  .dashboard-connections > li { padding-inline: 0; }
+  h2 { font-size: 1rem; }
+</style>

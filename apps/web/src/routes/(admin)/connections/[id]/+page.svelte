@@ -50,7 +50,7 @@
   <div class="tag-group flex flex-wrap items-start gap-1.5">
     <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
     <a class="button button-secondary button-compact"
-      href={'/providers/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
+      href={'/dashboards/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
       {t(locale,'providerDashboard.open')}
     </a>
   </div>

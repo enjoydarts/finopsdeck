@@ -22,7 +22,7 @@
     {#if data.name !== data.resourceId}<p class="page-description">{data.resourceId}</p>{/if}
   </div>
   <a class="button button-secondary"
-    href={'/providers/' + encodeURIComponent(data.connection.providerId) + '?' + new URLSearchParams({connection:data.connection.id,resource:data.resourceId})}>
+    href={'/dashboards/' + encodeURIComponent(data.connection.providerId) + '?' + new URLSearchParams({connection:data.connection.id,resource:data.resourceId})}>
     {t(locale,'providerDashboard.open')}
   </a>
 </header>

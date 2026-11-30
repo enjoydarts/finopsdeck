@@ -1,11 +1,49 @@
+import { t } from './catalog.ts';
 import type { Locale } from './locale.ts';
 
 type DecimalValue = number | bigint | string;
 
-export function formatDateTime(locale: Locale, timeZone: string, value: Date | number | string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
-    typeof value === 'string' ? new Date(value) : value,
-  );
+type DateValue = Date | number | string | null | undefined;
+
+function validDate(value: DateValue): Date | null {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    date.toISOString().slice(0, 10) !== value) return null;
+  return date;
+}
+
+export function formatCalendarDate(locale: Locale, value: DateValue): string {
+  const date = validDate(value);
+  return date ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
+    : t(locale, 'common.unknown');
+}
+
+export function formatDateTime(locale: Locale, timeZone: string, value: DateValue): string {
+  const date = validDate(value);
+  return date ? new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date)
+    : t(locale, 'common.unknown');
+}
+
+/** Storage uses IEC multiples of 1024; durations switch to seconds at 1000 ms. */
+export function formatQuantity(locale: Locale, value: DecimalValue, unit: 'bytes' | 'ms'): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || (typeof value === 'string' && !value.trim())) return t(locale, 'common.unknown');
+  if (unit === 'ms') {
+    const seconds = Math.abs(numeric) >= 1000;
+    return formatNumber(locale, seconds ? numeric / 1000 : value, {
+      style: 'unit', unit: seconds ? 'second' : 'millisecond', maximumFractionDigits: 3,
+    });
+  }
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB'];
+  let magnitude = 0;
+  let scaled = numeric;
+  while (Math.abs(scaled) >= 1024 && magnitude < units.length - 1) {
+    scaled /= 1024;
+    magnitude++;
+  }
+  return formatNumber(locale, magnitude ? scaled : value, { maximumFractionDigits: 2 }) + ' ' + units[magnitude];
 }
 
 export function formatNumber(locale: Locale, value: DecimalValue, options?: Intl.NumberFormatOptions): string {

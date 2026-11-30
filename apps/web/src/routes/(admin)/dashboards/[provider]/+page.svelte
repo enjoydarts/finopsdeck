@@ -10,7 +10,7 @@
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
   let provider = $derived(providerName(locale,data.providerId));
-  let route = $derived('/providers/' + encodeURIComponent(data.providerId));
+  let route = $derived('/dashboards/' + encodeURIComponent(data.providerId));
   let selected = $derived(data.selected);
   const sectionLabels = {
     billing:'providerDashboard.billing',balance:'providers.capabilityBalance',usage:'usage.title',resources:'providerDashboard.resources',
@@ -41,7 +41,7 @@
 
 <header class="page-header">
   <div>
-    <a class="back-link" href="/providers">{t(locale,'providers.title')}</a>
+    <a class="back-link" href="/dashboards">{t(locale,'nav.providerDashboards')}</a>
     <div class="provider-identity">
       <ProviderLogo providerId={data.providerId} size="large" />
       <div>

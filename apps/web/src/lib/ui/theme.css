@@ -404,6 +404,17 @@ html:has(.app-drawer[open]) {
   border-width: 1.5px 0 0 1.5px;
 }
 
+.nav-icon-dashboards::before {
+  inset: 1px;
+  border-width: 1.5px;
+  border-radius: 3px;
+}
+
+.nav-icon-dashboards::after {
+  inset: 5px 4px 5px;
+  border-width: 1.5px 0;
+}
+
 .nav-icon-usage::before {
   inset: 2px 1px 2px 2px;
   border-width: 0 0 1.5px 1.5px;

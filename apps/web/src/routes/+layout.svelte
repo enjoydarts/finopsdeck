@@ -11,6 +11,7 @@
 
   const links = [
     { href: '/', label: 'nav.dashboard', icon: 'overview' },
+    { href: '/dashboards', label: 'nav.providerDashboards', icon: 'dashboards' },
     { href: '/costs', label: 'nav.costs', icon: 'costs' },
     { href: '/usage', label: 'nav.usage', icon: 'usage' },
     { href: '/projects', label: 'nav.projects', icon: 'projects' },

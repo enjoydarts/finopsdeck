@@ -52,6 +52,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at, resource_inventory_at)
       VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}, '${fxDate}');
+      INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
+      VALUES ('paused-fixture', 'cloudflare', 'Paused connection fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
       SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
@@ -213,7 +215,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(scopedMarkup, /Workers の CPU 時間|database-002/);
     assert.equal((await request('/connections/d1-fixture/resource?resource=account')).status, 404);
 
-    const chartsPath = '/providers/cloudflare?connection=d1-fixture';
+    const dashboardIndex = await request('/dashboards');
+    assert.equal(dashboardIndex.status, 200);
+    const dashboardList = await dashboardIndex.text();
+    assert.equal((dashboardList.match(/data-dashboard-provider="cloudflare"/g) ?? []).length, 1);
+    assert.match(dashboardList, /href="\/dashboards\/cloudflare\?connection=d1-fixture"/);
+    assert.match(dashboardList, /href="\/dashboards\/cloudflare\?connection=paused-fixture"/);
+    assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);
+    const catalog = await (await request('/providers')).text();
+    assert.match(catalog, /href="\/connections\/new\/openrouter"/);
+    assert.doesNotMatch(catalog, /href="\/(?:dashboards|providers)\/(?:cloudflare|openrouter)[?"/]/);
+    const legacyDashboard = await request('/providers/cloudflare?connection=d1-fixture&section=d1');
+    assert.equal(legacyDashboard.status, 308);
+    assert.equal(legacyDashboard.headers.get('location'), '/dashboards/cloudflare?connection=d1-fixture&section=d1');
+
+    const chartsPath = '/dashboards/cloudflare?connection=d1-fixture';
     assert.ok(connectionMarkup.includes(chartsPath));
     const chartResponse = await request(chartsPath);
     assert.equal(chartResponse.status, 200);
@@ -227,9 +243,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const scopedChartMarkup = await scopedCharts.text();
     assert.match(scopedChartMarkup, /data-metric-id="cloudflare\.d1_storage"/);
     assert.doesNotMatch(scopedChartMarkup, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
-    assert.equal((await request('/providers/openrouter?connection=d1-fixture')).status, 404);
-    assert.equal((await request('/providers/cloudflare?connection=d1-fixture&resource=account')).status, 404);
-    assert.match(await (await request('/providers/openrouter')).text(), /href="\/connections\/new\/openrouter"/);
+    assert.equal((await request('/dashboards/openrouter?connection=d1-fixture')).status, 404);
+    assert.equal((await request('/dashboards/cloudflare?connection=d1-fixture&resource=account')).status, 404);
 
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);

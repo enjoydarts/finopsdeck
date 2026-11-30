@@ -1,6 +1,6 @@
 # Provider dashboards
 
-Open a provider dashboard from the provider catalog or a connection's detail page. Select a connection, date range and metric group. Opening the dashboard from a resource scopes it to that resource. The dashboard charts collected observations under their original scope.
+Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one card, with a dashboard link, status, and last collection time for each connection. Select a connection, date range and metric group. Opening the dashboard from a resource scopes it to that resource. The dashboard charts collected observations under their original scope.
 
 Charts use the provider's reporting date for reported periods and the sample timestamp for current values. Where a provider revises a report, the chart shows the latest revision for that period. The readings table gives the precise decimal values and their chart dates. An observed zero remains a data point, negative corrections retain their sign, and dates without observations remain empty. Each card displays up to the latest 120 samples within the date range. Narrow the range to inspect an older portion of a dense series.
 

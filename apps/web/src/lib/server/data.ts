@@ -63,9 +63,9 @@ export async function connections(db: D1Database): Promise<Connection[]> {
   return (await db.prepare(`SELECT ${connectionColumns} FROM connections ORDER BY created_at DESC, id LIMIT 100`).all<Connection>()).results;
 }
 
-export async function providerConnections(db: D1Database, providerId: string): Promise<Connection[]> {
-  return (await db.prepare(`SELECT ${connectionColumns} FROM connections WHERE provider_id = ?
-    ORDER BY label COLLATE NOCASE,id`).bind(providerId).all<Connection>()).results;
+export async function providerConnections(db: D1Database, providerId?: string): Promise<Connection[]> {
+  return (await db.prepare(`SELECT ${connectionColumns} FROM connections ${providerId ? 'WHERE provider_id = ?' : ''}
+    ORDER BY label COLLATE NOCASE,id`).bind(...(providerId ? [providerId] : [])).all<Connection>()).results;
 }
 
 export function connection(db: D1Database, id: string): Promise<Connection | null> {
