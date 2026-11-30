@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
@@ -177,6 +178,30 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const allProviders = [...firstProviderPage.data,...secondProviderPage.data].filter(provider => !provider.synthetic);
     assert.ok(allProviders.length >= 100);
     assert.equal(new Set(allProviders.map(provider => provider.id)).size,allProviders.length);
+    const providersHtml = await (await request('/providers')).text();
+    const catalogOrder = [...providersHtml.matchAll(/href="\/connections\/new\/([a-z0-9_]+)"/g)].map(match => match[1]);
+    const appOrder = new Intl.Collator('ja',{numeric:true,sensitivity:'base'});
+    const compareNames = (a,b) => appOrder.compare(providerText('ja',a,'name'),providerText('ja',b,'name')) || a.localeCompare(b,'en');
+    const expectedOrder = [...allProviders.map(({id})=>id).sort(compareNames),'fixture'];
+    assert.deepEqual(catalogOrder,expectedOrder);
+    const connectionsHtml = await (await request('/connections')).text();
+    const picker = connectionsHtml.match(/<select name="provider"[^>]*>(.*?)<\/select>/s)?.[1];
+    assert.ok(picker,'Add connection provider menu');
+    assert.deepEqual([...picker.matchAll(/<option value="([a-z0-9_]+)"/g)].map(match=>match[1]),expectedOrder);
+    for (let offset=0;offset<allProviders.length;offset+=6) {
+      await Promise.all(allProviders.slice(offset,offset+6).map(async ({id,fields}) => {
+        const response = await request('/connections/new/'+id);
+        assert.equal(response.status,200,id);
+        const form = await response.text();
+        const expected = providerText('ja',id,'name').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
+        const labels = [...form.matchAll(/<input name="label"[^>]*value="([^"]+)"[^>]*autocomplete="off"/g)];
+        assert.ok(labels.length,id + ' default connection name');
+        assert.ok(labels.every(match=>match[1]===expected),id);
+        assert.match(form,/id="credential-steps"/,id);
+        for (const field of fields) assert.ok(form.includes('name="' + field.id + '"'),id+' '+field.id);
+        assert.equal((await request('/dashboards/'+id)).status,200,id);
+      }));
+    }
 
     const oldCloudflareLink = await request('/connections?provider=cloudflare#add-connection');
     assert.equal(oldCloudflareLink.status, 303);
@@ -485,6 +510,26 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const revoked = await request('/settings?/revokeToken', { data: { tokenId } });
     assert.equal(revoked.status, 200);
     assert.equal((await request('/api/v1/balances', { authenticated: false, headers: bearer })).status, 401);
+
+    // Keep the demonstration record and reserve a target for one additional account.
+    const capacityFixture = join(directory,'connection-capacity.sql');
+    const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,98);
+    await writeFile(capacityFixture,namedConnections.map(({id}) => `
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('capacity-${id}','${id}','Capacity fixture','paused','${observedAt}',${Date.now()+3600000});
+    `).join('\n'));
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',capacityFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const additional = await request('/connections/new/fixture?/connect',{data:{label:'Beyond 100 connections'}});
+    assert.equal(additional.status,200);
+    const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
+    assert.equal(firstConnections.meta.nextCursor,'100');
+    const secondConnections = await (await request('/api/v1/connections?limit=100&cursor=100')).json();
+    assert.equal(secondConnections.data.length,2);
+    assert.equal(secondConnections.meta.nextCursor,null);
+    const connectionsList = await (await request('/connections')).text();
+    assert.match(connectionsList,/Beyond 100 connections/);
+    assert.match(connectionsList,/Capacity fixture/);
   } catch (error) {
     let safe = diagnostics;
     for (const secret of [setupToken, administrator, encryptionKey]) safe = safe.replaceAll(secret, '(redacted)');

@@ -2,13 +2,13 @@
 
 FinOpsDeck uses these marks beside provider names to identify the services it can monitor. The marks belong to their respective owners, including OpenAI's Blossom. The service list is independent of those companies.
 
-The [local assets](../apps/web/static/provider-logos/) retain the source artwork and proportions. Each mark sits on a neutral light surface so its original colors are visible in either theme. Browser requests stay on the FinOpsDeck origin. The synthetic fixture uses a generic symbol.
+The [local assets](../apps/web/static/provider-logos/) retain the source artwork and proportions. Each mark sits on a neutral light surface so its original colors are visible in either theme. Browser requests stay on the FinOpsDeck origin. The synthetic fixture uses a generic symbol. Where the vendor requires written authorization for its mark, FinOpsDeck displays the service name.
 
 SVG Logos and Simple Icons publish their collections under CC0. The collections describe the source artwork and separate trademark guidance. [SVG Logos license](https://github.com/gilbarbara/logos/blob/main/LICENSE.txt) · [Simple Icons license](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md) · [Simple Icons disclaimer](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md)
 
 | Local asset | Source | Attribution or guidance |
 | --- | --- | --- |
-| `oci.svg` | FinOpsDeck | Text badge using the provider abbreviation. Oracle publishes separate usage terms for its official logos. [Oracle logo guidelines](https://www.oracle.com/legal/logos/) |
+| — | Oracle name only | Written authorization is required for the logo. [Oracle logo guidelines](https://www.oracle.com/legal/logos/) |
 | `aiven.svg` | [Aiven documentation](https://github.com/aiven/aiven-docs/blob/main/static/images/logo-crabby.svg) | Crabby mark from the official documentation. |
 | `algolia.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/algolia.svg) | CC0 collection |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
@@ -53,21 +53,21 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `vultr.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/vultr.svg) | CC0 collection |
 | `linode.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/linode.svg) | CC0 collection |
 | `upcloud.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/upcloud.svg) | CC0 collection |
-| `leaseweb.svg` | FinOpsDeck | Text badge for provider identification. |
+| — | Leaseweb name only | Prior written permission is required. [Leaseweb website terms](https://nl.object-storage.io/legal-files/security-certifications/LSW_GL_v2024.1_Website_Terms_of_Use.pdf) |
 | `civo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/civo.svg) | CC0 collection |
 | `hostinger.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hostinger.svg) | CC0 collection |
 | `telnyx.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/telnyx.svg) | CC0 collection |
 | `bird.svg` | [Published SVG](https://bird.com/images/bird-logotype-navigation.svg) | Source artwork |
 | `plivo.svg` | [Published SVG](https://www.plivo.com/images/brand/plivo-logo-primary.svg) | Source artwork |
-| `bulksms.svg` | FinOpsDeck | Text badge for provider identification. |
+| — | BulkSMS name only | Public reuse of the site artwork requires written consent. [BulkSMS terms](https://www.bulksms.com/company/terms-and-conditions.htm) |
 | `mailtrap.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/mailtrap.svg) | CC0 collection |
 | `aimlapi.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/aimlapi.svg) | Provider brand asset |
 | `venice.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/venice-color.svg) | Provider brand asset |
 | `tavily.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/tavily-color.svg) | Provider brand asset |
 | `firecrawl.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/firecrawl-color.svg) | Provider brand asset |
 | `novita.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/novita-color.svg) | Provider brand asset |
-| `siliconflow.svg` | FinOpsDeck | Text badge for provider identification. |
-| `nanogpt.svg` | FinOpsDeck | Text badge for provider identification. |
+| `siliconflow.svg` | [SiliconFlow brand kit](https://www.siliconflow.cn/brand) | Original single graphic from the official SVG archive. |
+| `nanogpt.svg` | [NanoGPT integration brand kit](https://nano-gpt.com/brand) | Original filled mark. |
 | `browserstack.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/browserstack.svg) | CC0 collection |
 | `saucelabs.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/saucelabs.svg) | CC0 collection |
 | `circleci.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/circleci.svg) | CC0 collection |
@@ -86,37 +86,39 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `serpapi.svg` | [Published SVG](https://serpapi.com/favicon.svg) | Source artwork |
 | `searchapi.svg` | [Published SVG](https://www.searchapi.io/favicon.svg) | Source artwork |
 | `scrapingbee.svg` | [Published SVG](https://www.scrapingbee.com/images/logo.svg) | Source artwork |
-| `scrapingant.svg` | FinOpsDeck | Text badge for provider identification. |
-| `scraperapi.svg` | FinOpsDeck | Text badge for provider identification. |
-| `dataforseo.svg` | FinOpsDeck | Text badge for provider identification. |
+| `scrapingant.svg` | [ScrapingAnt integration](https://github.com/ScrapingAnt/n8n-nodes-scrapingant/blob/c13bbda2a81ca5ef908643efba7fa276b83c6afd/nodes/ScrapingAnt/scrapingant.svg) | Original from the vendor’s MIT-licensed repository. |
+| — | ScraperAPI name only | Prior written approval is required. [ScraperAPI terms, section 6.2](https://www.scraperapi.com/terms/) |
+| `dataforseo.svg` | [DataForSEO integration](https://github.com/dataforseo/n8n-nodes-dataforseo/blob/60a2f9be7a11221fbb2cd6693aaabe0b9d6d4f3c/icons/dataforseo.svg) | Original from the vendor’s MIT-licensed repository. |
 | `serpex.svg` | [Published SVG](https://serpex.dev) | Source artwork |
-| `brightdata.svg` | FinOpsDeck | Text badge for provider identification. |
+| — | Bright Data name only | Written consent is required. [Bright Data logo guidelines](https://media.brightdata.com/2022/12/Permitted-Use-of-Bright-Datas-Trademark-Name.pdf) |
 | `cloudconvert.svg` | [Published SVG](https://static.cloudconvert.com/build/assets/logo_without_border-BolpxNjG.svg) | Source artwork |
 | `pdfco.svg` | [Published SVG](https://pdf.co/_next/static/immutable/media/main_logo.20-meh3u918j3.svg) | Source artwork |
 | `pdfshift.svg` | [Published SVG](https://pdfshift.io/images/favicons/safari-pinned-tab.svg) | Source artwork |
 | `convertapi.svg` | [Published SVG](https://www.convertapi.com/static/img/branding/convertapi-icon.svg) | Source artwork |
-| `bannerbear.svg` | FinOpsDeck | Text badge for provider identification. |
+| `bannerbear.svg` | [Bannerbear developer site](https://developers.bannerbear.com/images/bannerbear_logo.svg) | The original bear symbol from the official SVG. |
 | `gitlab.svg` | [Published SVG](https://raw.githubusercontent.com/gilbarbara/logos/main/logos/gitlab-icon.svg) | Source artwork |
-| `fastly.svg` | [Published SVG](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/fastly.svg) | Source artwork |
-| `dynadot.svg` | FinOpsDeck | Text badge for provider identification. |
-| `namesilo.svg` | FinOpsDeck | Text badge for provider identification. |
+| `fastly.svg` | [Fastly homepage](https://www.fastly.com/) | Original inline logo from the official site header. |
+| `dynadot.svg` | [Dynadot brand kit](https://www.dynadot.com/media-resources) | Unmodified blue primary icon. |
+| `namesilo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/namesilo.svg) | CC0 collection, using the published brand color. |
 | `gandi.svg` | [Published SVG](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/gandi.svg) | Source artwork |
 | `dnsimple.svg` | [Published SVG](https://assets-production.dnsimple.com/assets/site/logos/dnsimple-logo-black-c5fb87fa.svg) | Source artwork |
-| `heroku.svg` | FinOpsDeck | Text badge for provider identification. |
+| `heroku.svg` | [Heroku brand kit](https://devcenter.heroku.com/articles/heroku-brand-guidelines) | Official mark linking to Heroku under the brand guidelines. |
 | `northflank.svg` | [Published SVG](https://northflank.com/images/logo/logo.svg) | Source artwork |
 | `matmul_cloud.svg` | [Published SVG](https://matmul.cloud/favicon.svg) | Source artwork |
-| `aircloud.svg` | FinOpsDeck | Text badge for provider identification. |
+| `aircloud.svg` | [Aircloud homepage icon](https://aircloud.dev/icon.svg?icon.45380e73.svg) | Original SVG with an embedded WebP. |
 | `getblock.svg` | [Published SVG](https://storage.getblock.io/web/getblock-ui-kit/logo_blue.svg) | Source artwork |
 | `hanzo.svg` | [Published SVG](https://hanzo.ai/icon.svg?icon.212g3xj6bfxv7.svg) | Source artwork |
 
 ClickHouse, the ClickHouse logo, and related marks are trademarks or registered trademarks of ClickHouse, Inc. or its affiliates.
 
-## Turso documentation license
+## MIT notices
 
 ```text
 MIT License
 
 Copyright (c) 2023 ChiselStrike
+Copyright (c) 2025 dataforseo
+Copyright (c) 2026 ScrapingAnt
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

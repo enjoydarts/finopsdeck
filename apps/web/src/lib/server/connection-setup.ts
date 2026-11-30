@@ -5,6 +5,7 @@ import { expansionById } from '../../../../../packages/providers/expansion/defin
 import { findProvider } from '$lib/providers';
 import { sessionCookie } from './auth';
 import { enqueueConnection } from './collector';
+import { connectionLimit } from './connection-limit.ts';
 import { readForm } from './forms';
 import { outboundProviders } from './outbound-providers';
 
@@ -56,8 +57,8 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   const [insert] = await env.DB.batch([
     env.DB.prepare(`
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
-      SELECT ?, ?, ?, 'pending', ?, ? WHERE (SELECT COUNT(*) FROM connections) < 100
-    `).bind(id, provider.id, label.trim() || provider.name, new Date(now).toISOString(), now),
+      SELECT ?, ?, ?, 'pending', ?, ? WHERE (SELECT COUNT(*) FROM connections) < ?
+    `).bind(id, provider.id, label.trim() || provider.name, new Date(now).toISOString(), now, connectionLimit),
     env.DB.prepare('INSERT INTO credentials SELECT id, ? FROM connections WHERE id = ?').bind(encrypted, id)
   ]);
   if (!insert?.meta.changes) return fail(429, { error: 'error.rateLimited' as const });

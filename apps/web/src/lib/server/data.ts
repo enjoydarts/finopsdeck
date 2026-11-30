@@ -1,3 +1,5 @@
+import { connectionLimit } from './connection-limit.ts';
+
 export interface Connection {
   id: string;
   providerId: string;
@@ -60,8 +62,9 @@ const metricColumns = `m.connection_id AS connectionId, c.label AS connectionLab
   m.period_start AS periodStart, m.period_end AS periodEnd, m.reported_date AS reportedDate,
   m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
 
-export async function connections(db: D1Database): Promise<Connection[]> {
-  return (await db.prepare(`SELECT ${connectionColumns} FROM connections ORDER BY created_at DESC, id LIMIT 100`).all<Connection>()).results;
+export async function connections(db: D1Database, limit = connectionLimit, offset = 0): Promise<Connection[]> {
+  return (await db.prepare(`SELECT ${connectionColumns} FROM connections ORDER BY created_at DESC, id LIMIT ? OFFSET ?`)
+    .bind(limit,offset).all<Connection>()).results;
 }
 
 export async function providerConnections(db: D1Database, providerId?: string): Promise<Connection[]> {

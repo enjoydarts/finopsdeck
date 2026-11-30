@@ -25,6 +25,8 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 
 Under **Settings → Diagnostics**, set a daily Queue reservation limit from 0 to 6,000 operations. The initial limit is 6,000 per UTC day. FinOpsDeck reserves 12 operations per collection, including possible retries. Reservations stay charged for the UTC day if a send reports an error. Ready connections wait when fewer than 12 operations remain. They can resume after a limit increase or the UTC reset.
 
+An instance supports up to 200 saved connections, including the demonstration connection. The queue reservation limit still applies across all connections.
+
 Diagnostics shows eligible connections, active collection leases, pauses, and the latest completed collection. Its Queue estimate covers this instance. Cloudflare quotas apply across all instances in the account. An administrator or a Settings read token can read those aggregates from `GET /api/v1/health`.
 
 ## Local capacity check

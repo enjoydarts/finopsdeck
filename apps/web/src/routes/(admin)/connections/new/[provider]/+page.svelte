@@ -54,7 +54,7 @@
         <p>{data.browserAuthorization.description}</p>
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
-          <input name="label" type="text" maxlength="80" value={name} required />
+          <input name="label" type="text" maxlength="80" value={name} autocomplete="off" required />
         </label>
         {#each data.browserAuthorization.fields as field (field.id)}
           <label class="field">
@@ -89,7 +89,7 @@
         enctype={provider.fields.some(field => field.format === 'pem') ? 'multipart/form-data' : undefined}>
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
-          <input name="label" type="text" maxlength="80" value={name} required />
+          <input name="label" type="text" maxlength="80" value={name} autocomplete="off" required />
         </label>
         {#if provider.fields.length}
           <fieldset class="credential-fields">

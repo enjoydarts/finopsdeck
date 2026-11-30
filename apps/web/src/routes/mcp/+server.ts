@@ -49,7 +49,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   server.registerTool('list_providers', { inputSchema: { limit: pageSize }, annotations },
     ({ limit }) => toolResult(providerCatalog.slice(0, limit)));
   server.registerTool('list_connections', { inputSchema: { limit: pageSize }, annotations },
-    async ({ limit }) => toolResult((await connections(db)).slice(0, limit)));
+    async ({ limit }) => toolResult(await connections(db,limit)));
   server.registerTool('get_alerts', { inputSchema: { limit: pageSize }, annotations },
     async ({ limit }) => toolResult(await alerts(db, limit)));
   server.registerTool('get_connection_health', { inputSchema: { connectionId: z.uuid() }, annotations },

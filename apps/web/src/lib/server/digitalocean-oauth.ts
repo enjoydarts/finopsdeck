@@ -6,6 +6,7 @@ import {
   isToken
 } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, object } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { connectionLimit } from './connection-limit.ts';
 import {
   authorizeEndpoint,
   issuer,
@@ -303,9 +304,9 @@ export async function finishDigitalOcean(
           db
             .prepare(
               `INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-      SELECT ?, 'digitalocean',?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections)<100`
+      SELECT ?, 'digitalocean',?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`
             )
-            .bind(id, attempt.label, new Date(now).toISOString(), now),
+            .bind(id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
           db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
           db
             .prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?')

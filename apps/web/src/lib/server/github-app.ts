@@ -2,6 +2,7 @@ import { createToken, decryptCredentials, digestToken, encryptCredentials, isTok
 import { decimal, object, previousUtcDay, ProviderError } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectProviderPage, findProvider } from '../../../../../packages/providers/src/index.ts';
 import { ReauthorizationRequired } from './digitalocean-oauth.ts';
+import { connectionLimit } from './connection-limit.ts';
 import { readBoundedBody } from './request-body.ts';
 
 const issuer = 'https://github.com';
@@ -262,8 +263,8 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
   const generation = attempt.expected_generation;
   const [saved] = await db.batch(generation === null ? [
     db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-      SELECT ?, 'github',?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections)<100`)
-      .bind(id, attempt.label, new Date(now).toISOString(), now),
+      SELECT ?, 'github',?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`)
+      .bind(id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
     db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
     db.prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?').bind(id)
   ] : [

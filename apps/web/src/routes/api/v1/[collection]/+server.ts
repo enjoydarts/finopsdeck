@@ -28,7 +28,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
 
   switch (params.collection) {
     case 'providers': return paginate(providerCatalog, page, asOf);
-    case 'connections': return paginate(await connections(db), page, asOf);
+    case 'connections': return queryPage(await connections(db,page.limit + 1,page.offset),page,asOf);
     case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
     case 'forecast': {
       if (window) return invalid();

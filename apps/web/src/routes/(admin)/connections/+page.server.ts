@@ -1,7 +1,8 @@
 import { readForm } from '$lib/server/forms';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { findProvider, providerCatalog } from '$lib/providers';
+import { findProvider } from '$lib/providers';
+import { sortedProviderCatalog } from '$lib/ui/provider-order';
 import { connectionResourceCounts, connections } from '$lib/server/data';
 import { enqueueConnection } from '$lib/server/collector';
 import { revokeDigitalOcean } from '$lib/server/digitalocean-oauth';
@@ -16,12 +17,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const db = locals.env.DB;
   const [activeConnections,resourceCounts,outbound] = await Promise.all([connections(db),connectionResourceCounts(db),db.prepare(`
     SELECT g.connection_id AS id, c.provider_id AS providerId
-    FROM outbound_oauth_grants g JOIN connections c ON c.id = g.connection_id LIMIT 100
+    FROM outbound_oauth_grants g JOIN connections c ON c.id = g.connection_id
   `).all<{ id: string; providerId: string }>()]);
   return {
     connections:activeConnections, resourceCounts,
     oauthActions: Object.fromEntries(outbound.results.map(({ id, providerId }) => [id, outboundProviders.get(providerId)?.setupAction ?? '?/oauth'])),
-    providers: providerCatalog
+    providers: sortedProviderCatalog(locals.locale)
   };
 };
 
