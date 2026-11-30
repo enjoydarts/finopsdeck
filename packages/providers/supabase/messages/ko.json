@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "프로젝트 데이터베이스 파일 시스템의 사용량, 가용 용량, 총용량을 바이트 단위로 표시합니다.",
-  "permissions": "이 프로젝트에만 적용되는 개인 액세스 토큰을 만들고 Disk Config → Read (infra_disk_config_read) 권한만 부여하세요.",
+  "description": "프로젝트 디스크 사용량과 Management API 요청 수입니다.",
+  "permissions": "infra_disk_config_read 및 요청 수를 읽는 analytics_usage_read 권한이 있는 프로젝트 토큰을 사용하세요.",
   "projectId": "프로젝트 참조 ID",
   "apiKey": "권한이 제한된 개인 액세스 토큰",
   "filesystem_used_bytes": "파일 시스템 사용량",
   "filesystem_available_bytes": "파일 시스템 가용 용량",
-  "filesystem_total_bytes": "파일 시스템 총용량"
+  "filesystem_total_bytes": "파일 시스템 총용량",
+  "auth_requests": "인증 요청",
+  "realtime_requests": "Realtime 요청",
+  "rest_requests": "REST 요청",
+  "storage_requests": "스토리지 요청",
+  "api_requests": "API 요청"
 }

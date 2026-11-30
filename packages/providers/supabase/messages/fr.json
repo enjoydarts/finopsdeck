@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "Octets utilisés, disponibles et totaux sur le système de fichiers de la base de données du projet.",
-  "permissions": "Créez un jeton d’accès personnel limité à ce projet avec la seule autorisation Disk Config → Read (infra_disk_config_read).",
+  "description": "Utilisation du disque du projet et nombre de requêtes de la Management API.",
+  "permissions": "Utilisez un jeton du projet avec infra_disk_config_read et analytics_usage_read pour les comptages.",
   "projectId": "Référence du projet",
   "apiKey": "Jeton d’accès personnel à portée limitée",
   "filesystem_used_bytes": "Espace utilisé sur le système de fichiers",
   "filesystem_available_bytes": "Espace disponible sur le système de fichiers",
-  "filesystem_total_bytes": "Taille totale du système de fichiers"
+  "filesystem_total_bytes": "Taille totale du système de fichiers",
+  "auth_requests": "Authentification requêtes",
+  "realtime_requests": "Realtime requêtes",
+  "rest_requests": "REST requêtes",
+  "storage_requests": "Stockage requêtes",
+  "api_requests": "API requêtes"
 }

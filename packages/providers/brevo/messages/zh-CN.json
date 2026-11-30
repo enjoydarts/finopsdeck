@@ -4,5 +4,7 @@
   "permissions": "使用仅具有事务邮件读取权限的受限 API 密钥。",
   "today_requests": "今日发送请求数",
   "today_delivered": "今日送达邮件数",
-  "apiKey": "API 密钥"
+  "apiKey": "API 密钥",
+  "account_plan_credits": "套餐额度",
+  "daily_event_count": "各类每日邮件事件数"
 }

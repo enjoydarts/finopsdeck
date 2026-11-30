@@ -4,5 +4,10 @@
   "permissions": "アカウントの Auth Token は広い権限を持ちます。FinOpsDeck は金銭残高のみを参照します。",
   "apiKey": "アカウントの Auth Token",
   "accountSid": "アカウント SID",
-  "account_balance": "アカウント残高"
+  "account_balance": "アカウント残高",
+  "daily_reported_usage_cost": "日次報告された利用料金",
+  "daily_sms": "日次SMS送信",
+  "daily_mms": "日次MMS送信",
+  "daily_calls": "日次通話回数",
+  "daily_call_minutes": "日次通話時間"
 }

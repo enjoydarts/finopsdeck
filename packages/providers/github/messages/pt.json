@@ -4,5 +4,18 @@
   "permissions": "Use um token de acesso granular de um administrador com permissão de leitura para a administração da organização.",
   "organization": "Nome da organização",
   "apiKey": "Token de acesso",
-  "daily_ai_credit_cost": "Custo líquido diário dos créditos de IA"
+  "daily_ai_credit_cost": "Custo líquido diário dos créditos de IA",
+  "daily_ai_gross_amount": "Dia anterior · AI · Bruto · Valor",
+  "daily_ai_discount_amount": "Dia anterior · AI · Desconto",
+  "daily_ai_gross_credits": "Dia anterior · AI · Bruto · Créditos",
+  "daily_ai_discount_credits": "Dia anterior · AI · Quantidade descontada · Créditos",
+  "daily_ai_net_credits": "Dia anterior · AI · Líquido · Créditos",
+  "daily_net_cost": "Dia anterior · Líquido · Custo",
+  "daily_gross_amount": "Dia anterior · Bruto · Valor",
+  "daily_discount_amount": "Dia anterior · Desconto",
+  "daily_gross_quantity": "Dia anterior · Bruto · Quantidade",
+  "daily_discount_quantity": "Dia anterior · Quantidade descontada",
+  "daily_net_quantity": "Dia anterior · Líquido · Quantidade",
+  "hard_budget": "Limite rígido de gastos",
+  "soft_budget": "Limiar de alerta de gastos"
 }

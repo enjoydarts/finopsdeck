@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "Tráfico saliente",
   "included_traffic_bytes": "Tráfico incluido",
   "serverId": "ID del servidor",
-  "apiKey": "Token de API"
+  "apiKey": "Token de API",
+  "inbound_traffic_bytes": "Tráfico entrante",
+  "daily_sampled_peak_cpu": "Pico diario de CPU muestreado (100 % por vCPU)",
+  "daily_sampled_peak_disk_read_operations": "Pico diario muestreado de operaciones de lectura de disco",
+  "daily_sampled_peak_disk_write_operations": "Pico diario muestreado de operaciones de escritura de disco",
+  "daily_sampled_peak_disk_read_bandwidth": "Pico diario muestreado de ancho de banda de lectura de disco",
+  "daily_sampled_peak_disk_write_bandwidth": "Pico diario muestreado de ancho de banda de escritura de disco",
+  "daily_sampled_peak_inbound_bandwidth": "Pico diario muestreado de ancho de banda entrante",
+  "daily_sampled_peak_outbound_bandwidth": "Pico diario muestreado de ancho de banda saliente"
 }

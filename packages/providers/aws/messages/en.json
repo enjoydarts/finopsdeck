@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "Remaining USD credits on an active AWS Free account plan.",
-  "permissions": "Grant only freetier:GetAccountPlanState on resource *. For temporary credentials, also enter the matching session token.",
+  "permissions": "Grant only freetier:GetAccountPlanState, freetier:GetFreeTierUsage on resource *. For temporary credentials, also enter the matching session token.",
   "accessKeyId": "Access key ID",
   "secretAccessKey": "Secret access key",
   "sessionToken": "Session token (temporary credentials only)",
-  "free_plan_credits": "Free account plan credits remaining"
+  "free_plan_credits": "Free account plan credits remaining",
+  "free_tier_used": "Free Tier · Usage",
+  "free_tier_forecast": "Free Tier · Forecast usage",
+  "free_tier_limit": "Free Tier · Limit",
+  "free_tier_remaining": "Free Tier · Remaining allowance",
+  "plan_seconds_remaining": "Time until plan expiration · (s)"
 }

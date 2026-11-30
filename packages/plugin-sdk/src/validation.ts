@@ -1,6 +1,6 @@
-import { ProviderError, type Manifest, type Unit } from './types.ts'
+import { metricUnits, ProviderError, type Manifest } from './types.ts'
 
-const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows', 'ms'])
+const units = new Set(metricUnits)
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
 const kinds = new Set(['period_total', 'counter', 'gauge', 'balance', 'limit', 'cost'])
 const currencies = new Set(Intl.supportedValuesOf('currency'))
@@ -17,7 +17,8 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(idPattern.test(m.id) && !!m.name && !!m.category && m.version === '1.0.0' && m.sdkVersion === '1')
       check(m.verification === 'fixture_tested' && typeof m.synthetic === 'boolean')
       check(m.synthetic ? m.docsUrl === '' : new URL(m.docsUrl).protocol === 'https:')
-      check(m.allowedOrigins.length === (m.synthetic ? 0 : 1))
+      check(m.synthetic ? m.allowedOrigins.length === 0 :
+        m.allowedOrigins.length >= 1 && m.allowedOrigins.length <= 4 && unique(m.allowedOrigins))
       check(m.allowedOrigins.every(origin => new URL(origin).origin === origin && origin.startsWith('https://')))
       check(m.capabilities.length > 0 && m.capabilities.every(c => capabilities.has(c)))
       check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)
@@ -29,7 +30,7 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))
       check(m.metrics.every(s => s.id.startsWith(m.id + '.') && idPattern.test(s.id.slice(m.id.length + 1)) && units.has(s.unit) && kinds.has(s.kind)))
       check(m.jobs.length === 1 && (m.synthetic ? m.jobs[0]!.maxRequests === 0 :
-        Number.isInteger(m.jobs[0]!.maxRequests) && m.jobs[0]!.maxRequests >= 1 && m.jobs[0]!.maxRequests <= 3))
+        Number.isInteger(m.jobs[0]!.maxRequests) && m.jobs[0]!.maxRequests >= 1 && m.jobs[0]!.maxRequests <= 16))
       const job = m.jobs[0]!
       check(idPattern.test(job.id) && Number.isSafeInteger(job.intervalSeconds) && Number.isSafeInteger(job.minIntervalSeconds))
       check(job.intervalSeconds >= job.minIntervalSeconds && job.minIntervalSeconds > 0 && job.capabilities.every(c => m.capabilities.includes(c)))

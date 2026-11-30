@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "MailerSend API의 일일 요청 사용량과 한도입니다.",
-  "permissions": "한도를 읽는 데 필요한 최소 권한을 가진 전용 MailerSend API 토큰을 사용하세요.",
+  "description": "요금제 한도, 메시지 및 API 사용량, 구매한 부가 기능과 일일 이메일 이벤트입니다.",
+  "permissions": "한도를 읽는 데 필요한 최소 권한을 가진 전용 MailerSend API 토큰을 사용하세요. (analytics_read)",
   "daily_requests_used": "오늘 사용한 API 요청 수",
   "daily_request_limit": "일일 API 요청 한도",
-  "apiKey": "API 토큰"
+  "apiKey": "API 토큰",
+  "cycle_sent": "이용 주기 발송 건수",
+  "cycle_received": "이용 주기 수신 건수",
+  "cycle_limit": "이용 주기 메시지 한도",
+  "cycle_remaining": "남은 메시지 한도",
+  "lifetime_emails_sent": "승인 전 누적 발송 이메일",
+  "resource_used": "사용 중인 리소스",
+  "resource_limit": "요금제 리소스 한도",
+  "resource_remaining": "남은 리소스 한도",
+  "requests_per_minute_limit": "분당 API 요청 한도",
+  "retention_days": "활동 데이터 보관 일수",
+  "purchased_addon": "구매한 부가 기능 수량",
+  "daily_event_count": "유형별 일일 이메일 이벤트 수"
 }

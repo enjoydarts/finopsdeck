@@ -3,5 +3,10 @@
   "description": "Volumen de correos salientes de un servidor de Postmark durante el último día completo de informes.",
   "permissions": "Usa el token de API del servidor de Postmark. El token también permite enviar correo.",
   "daily_emails_sent": "Correos enviados por día",
-  "apiKey": "Token de API del servidor"
+  "apiKey": "Token de API del servidor",
+  "daily_bounced": "Diario · Rebotes",
+  "daily_api_errors": "Diario · Errores de API",
+  "daily_spam_complaints": "Diario · Denuncias de spam",
+  "daily_opens": "Diario · Aperturas",
+  "daily_unique_opens": "Diario · Aperturas únicas"
 }

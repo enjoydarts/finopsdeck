@@ -116,6 +116,10 @@ async function mintInstallationToken(values: Values, fetcher: typeof fetch) {
   return response.token;
 }
 
+export async function githubReadCredentials(values: Values, fetcher: typeof fetch = fetch) {
+  return { organization: values.organization!, apiKey: await mintInstallationToken(values,fetcher) };
+}
+
 async function saveAttempt(env: Env, session: string, origin: string, stage: Stage, attempt: Attempt, values: Values) {
   const state = createToken();
   const stateHash = await digestToken(state);
@@ -275,9 +279,9 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
 }
 
 export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string, fetcher: typeof fetch = fetch) {
-  const apiKey = await mintInstallationToken(values, fetcher);
+  const credentials = await githubReadCredentials(values,fetcher);
   try {
-    const page = await collectProviderPage('github', { organization: values.organization!, apiKey }, asOf, undefined, fetcher);
+    const page = await collectProviderPage('github', credentials, asOf, undefined, fetcher);
     return page.observations;
   } catch (error) {
     if (error instanceof ProviderError && error.code === 'unauthorized') throw new ReauthorizationRequired();

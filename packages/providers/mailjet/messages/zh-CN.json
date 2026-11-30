@@ -4,5 +4,14 @@
   "permissions": "请使用 Mailjet 的公开 API 密钥及其私钥。这些凭据也可用于发送电子邮件。",
   "keyId": "公开 API 密钥",
   "apiKey": "私有 API 密钥",
-  "lifetime_messages_sent": "累计发送邮件数"
+  "lifetime_messages_sent": "累计发送邮件数",
+  "lifetime_messages_blocked": "累计拦截",
+  "lifetime_messages_bounced": "累计退信",
+  "lifetime_messages_clicked": "累计点击",
+  "lifetime_messages_opened": "累计打开",
+  "lifetime_messages_reported_spam": "累计垃圾邮件举报",
+  "lifetime_messages_unsubscribed": "累计退订",
+  "lifetime_messages_queued": "累计排队邮件",
+  "lifetime_messages_deferred": "累计延迟邮件",
+  "daily_event_count": "各类每日邮件事件数"
 }

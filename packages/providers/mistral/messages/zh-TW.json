@@ -4,5 +4,14 @@
   "permissions": "請使用專用 Mistral 管理 API 金鑰。預覽版管理 API 需要已啟用該功能的 Enterprise 帳戶，金鑰可管理組織資源。",
   "apiKey": "管理 API 金鑰",
   "current_spend_against_limit": "計入上限的目前支出",
-  "monthly_spend_limit": "每月支出上限"
+  "monthly_spend_limit": "每月支出上限",
+  "daily_api_requests": "前一天 · API · 請求數",
+  "daily_billing_quantity": "前一天 · 計費數量",
+  "daily_billing_requests": "前一天 · 依產品 · 請求數",
+  "requests_per_second_limit": "每秒 · 請求數 · 上限",
+  "tokens_per_minute_limit": "每分鐘 · 權杖數 · 上限",
+  "tokens_per_month_limit": "每月 · 權杖數 · 上限",
+  "api_spend_against_limit": "API · 支出",
+  "vibe_spend_against_limit": "Vibe · 支出",
+  "spend_limit_remaining": "剩餘額度"
 }

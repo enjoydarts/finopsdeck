@@ -80,7 +80,8 @@ test('SDK negotiates, paginates without executing advertised writes, then calls 
   assert.deepEqual(
     points.map((p) => [p.metricId, p.value]),
     [
-      ['digitalocean.account_balance', '-2.51'],
+    ['digitalocean.account_balance', '-2.51'],
+    ['digitalocean.month_to_date_balance', '6.49'],
       ['digitalocean.month_to_date_usage', '9']
     ]
   );
@@ -120,7 +121,7 @@ test('a missing session reinitializes once without following redirects', async (
     return s.fetcher(url, init);
   };
   const points = await digitalOceanBalance('demo', '2026-02-04T00:00:01Z', fetcher);
-  assert.equal(points.length, 2);
+  assert.equal(points.length, 3);
   assert.equal(s.calls.filter((method) => method === 'initialize').length, 2);
 });
 

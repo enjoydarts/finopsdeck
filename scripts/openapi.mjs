@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { parseWindow, readPage } from '../apps/web/src/lib/server/api-format.ts';
 import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
+import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
 
 const root = new URL('../', import.meta.url);
 const target = new URL('docs/openapi.json', root);
@@ -85,7 +86,15 @@ for (const [path, names] of Object.entries(dtoFiles)) {
       (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) && statement.name.text === name);
     assert.ok(node, 'Missing DTO ' + name);
     if (ts.isInterfaceDeclaration(node)) assert.ok(!node.heritageClauses, 'Review inherited fields on ' + name);
-    dtoSchemas[name] = ts.isTypeAliasDeclaration(node) ? schemaForType(node.type) : objectFromMembers(node.members);
+    if (name === 'Unit') dtoSchemas[name] = { type: 'string', enum: [...metricUnits] };
+    else if (ts.isTypeAliasDeclaration(node)) dtoSchemas[name] = schemaForType(node.type);
+    else {
+      // The REST metric is projected from stored observations. SDK-only evidence is internal.
+      const members = name === 'ProviderObservation'
+        ? node.members.filter(member => ['coverage','completeness','quality'].includes(member.name?.getText()))
+        : node.members;
+      dtoSchemas[name] = objectFromMembers(members);
+    }
   }
 }
 
@@ -102,7 +111,8 @@ const metric = refine(dtoSchemas.Metric, {
   kind: ref('MetricKind'), unit: ref('Unit'), value: decimal, currency: nullable(currency),
   coverage: { ...dtoSchemas.ProviderObservation.properties.coverage, description: 'Account or shared organization scope, or scope limited to the named resource.' },
   completeness: { ...dtoSchemas.ProviderObservation.properties.completeness, description: 'Whether the collector can establish completeness for this observation and its scope.' },
-  quality: { ...dtoSchemas.ProviderObservation.properties.quality, description: 'Provider-reported actual or manual fixture data.' },
+  quality: { ...dtoSchemas.ProviderObservation.properties.quality, description: 'Provider-reported actual, estimated or manual fixture data.' },
+  reportedDate: { ...nullable({ type: 'string', format: 'date' }), description: 'Provider calendar date when a reporting timezone is unspecified.' },
   observedAt: utc, periodStart: nullable(utc), periodEnd: nullable(utc), providerUpdatedAt: nullable(utc), resetAt: nullable(utc)
 });
 const alert = refine(dtoSchemas.Alert, {

@@ -5,5 +5,20 @@
   "applicationId": "Application ID",
   "apiKey": "Usage API key",
   "daily_search_requests": "Daily search requests",
-  "daily_index_data_size": "Daily reported index data size"
+  "daily_index_data_size": "Daily reported index data size",
+  "daily_records": "Daily records",
+  "daily_index_file_size": "Daily index file size",
+  "daily_search_operations": "Daily search operations",
+  "daily_recommend_requests": "Daily recommend requests",
+  "daily_query_suggestions_search_requests": "Daily query suggestions search requests",
+  "daily_query_suggestions_search_operations": "Daily query suggestions search operations",
+  "daily_acl_operations": "Daily ACL operations",
+  "daily_indexing_operations": "Daily indexing operations",
+  "daily_record_operations": "Daily record operations",
+  "daily_synonym_operations": "Daily synonym operations",
+  "daily_rule_operations": "Daily rule operations",
+  "daily_write_operations": "Daily write operations",
+  "daily_read_operations": "Daily read operations",
+  "daily_operations": "Daily operations",
+  "daily_billed_search_requests": "Daily billable search requests"
 }

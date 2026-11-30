@@ -5,5 +5,15 @@
   "workspaceId": "ワークスペース UUID",
   "apiKey": "ワークスペーストークン",
   "current_period_resource_cost": "今期のリソース費用",
-  "compute_hard_limit": "コンピューティングの強制上限"
+  "compute_hard_limit": "コンピューティングの強制上限",
+  "compute_soft_limit": "コンピュート · 支出アラートしきい値",
+  "agent_hard_limit": "Railway Agent · 支出の上限",
+  "agent_soft_limit": "Railway Agent · 支出アラートしきい値",
+  "agent_spend": "Railway Agent · 支出",
+  "agent_remaining_percent": "Railway Agent · 残り利用枠 · (%)",
+  "daily_memory_gb_minutes": "前日 · メモリ · (GB·min)",
+  "daily_vcpu_minutes": "前日 · CPU · (vCPU·min)",
+  "daily_egress_gb": "前日 · 送信トラフィック · (GB)",
+  "daily_disk_gb_minutes": "前日 · ボリュームストレージ · (GB·min)",
+  "daily_backup_gb_minutes": "前日 · バックアップストレージ · (GB·min)"
 }

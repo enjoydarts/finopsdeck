@@ -6,12 +6,14 @@
   import Observations from './Observations.svelte';
   import type { Measurement } from './measurements';
 
-  let { section, locale, timeZone, rows, invalidRange, children }: {
+  let { section, locale, timeZone, rows, invalidRange, currentPage, hasNext, children }: {
     section: 'usage' | 'costs';
     locale: Locale;
     timeZone: string;
     rows: Measurement[];
     invalidRange: boolean;
+    currentPage: number;
+    hasNext: boolean;
     children?: Snippet;
   } = $props();
 
@@ -24,6 +26,11 @@
   let route = $derived('/' + section);
   let title = $derived(t(locale, isCost ? 'costs.title' : 'usage.title'));
   let description = $derived(t(locale, isCost ? 'costs.description' : 'usage.description'));
+  function pageLink(index: number) {
+    const parameters = new URLSearchParams(page.url.search);
+    parameters.set('page',String(index));
+    return route + '?' + parameters.toString();
+  }
 
 </script>
 
@@ -73,3 +80,14 @@
 <Observations {locale} {timeZone} {rows}
   title={t(locale, isCost ? 'costs.observations' : 'usage.observations')}
   emptyText={t(locale, isCost ? 'costs.empty' : 'usage.empty')} detailed history={filtered} />
+
+{#if !invalidRange && (currentPage > 1 || hasNext)}
+  <nav class="filter-bar" aria-label={title}>
+    {#if currentPage > 1}
+      <a class="button button-secondary" href={pageLink(currentPage - 1)}>{t(locale, 'projects.previous')}</a>
+    {/if}
+    {#if hasNext}
+      <a class="button button-secondary" href={pageLink(currentPage + 1)}>{t(locale, 'projects.next')}</a>
+    {/if}
+  </nav>
+{/if}

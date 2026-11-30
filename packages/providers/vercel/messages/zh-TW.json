@@ -4,5 +4,8 @@
   "permissions": "請使用在含有 Enterprise 團隊的組織中具備 OrgViewer 角色的權杖。",
   "apiKey": "存取權杖",
   "organizationId": "組織 ID",
-  "daily_billed_cost": "每日計費金額"
+  "daily_billed_cost": "每日計費金額",
+  "daily_effective_cost": "前一天 · 攤銷成本",
+  "daily_consumed_quantity": "前一天 · 用量",
+  "daily_pricing_quantity": "前一天 · 計費數量"
 }

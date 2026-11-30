@@ -4,5 +4,13 @@
   "permissions": "선택한 조직에 대한 BillingReadOnly 권한이 있는 Scaleway API 키의 비밀 부분을 사용하세요.",
   "current_month_consumption": "이번 달 사용 비용",
   "organizationId": "조직 ID",
-  "apiKey": "API 비밀 키"
+  "apiKey": "API 비밀 키",
+  "current_month_billed_quantity": "청구 월 · 청구 수량",
+  "current_month_discount": "청구 월 · 할인액",
+  "invoice_taxed_total": "청구서 · 세금 포함 합계",
+  "invoice_untaxed_total": "청구서 · 세금 제외 합계",
+  "invoice_tax": "청구서 · 세금",
+  "invoice_discount": "청구서 · 할인액",
+  "invoice_before_discount": "청구서 · 할인 전 합계",
+  "current_month_tax": "청구 월 · 세금"
 }

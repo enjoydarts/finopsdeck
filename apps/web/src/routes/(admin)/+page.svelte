@@ -3,10 +3,11 @@
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
   import Observations from '$lib/ui/Observations.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
-  import { connectionStatus, metricValue, providerName } from '$lib/ui/measurements';
+  import { connectionStatus, metricName, metricValue, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
+  const billingTimeZone = 'UTC';
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
@@ -22,9 +23,10 @@
   let connected = $derived(data.connections.filter((connection) => connection.status === 'connected').length);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
   let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
+  let billedMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
+    .format(new Date(data.billed.periodStart)));
 
   let headlines = $derived([
-    { label: 'dashboard.actual', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'actual') },
     { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated') },
     { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance') }
   ] as const);
@@ -64,6 +66,23 @@
 </dl>
 
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
+  <article class="panel headline">
+    <h2>{t(locale, 'dashboard.collectedBilling')}</h2>
+    <p class="headline-period">{billedMonth} · {billingTimeZone}</p>
+    {#each data.billed.totals as total (total.currency)}
+      <p class="headline-value">{formatMoney(locale, total.currency, total.amount)}</p>
+    {:else}
+      <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
+    {/each}
+    <p class="headline-caption">{t(locale, 'dashboard.billingCoverage', {
+      covered: formatNumber(locale, data.billed.coveredConnections), all: formatNumber(locale, data.billed.connections)
+    })}</p>
+    {#if data.billed.latest}
+      <p class="headline-period">
+        {t(locale, 'dashboard.latest')} · <time datetime={data.billed.latest}>{formatDateTime(locale, timeZone, data.billed.latest)}</time>
+      </p>
+    {/if}
+  </article>
   {#each headlines as item (item.label)}
     {@const row = item.rows.length === 1 ? item.rows[0] : undefined}
     <article class="panel headline">
@@ -134,12 +153,29 @@
   {#if data.connections.length}
     <ul class="record-list">
       {#each data.connections as connection (connection.id)}
+        {@const quota = data.quotaLeaders[connection.id]}
         <li>
           <div class="provider-identity">
             <ProviderLogo providerId={connection.providerId} size="small" />
             <div>
               <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
               <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
+              {#if data.billed.byConnection[connection.id]?.length}
+                <span class="table-secondary">{t(locale, 'dashboard.collectedBilling')} · {data.billed.byConnection[connection.id]
+                  .map((total) => formatMoney(locale,total.currency,total.amount)).join(' · ')}</span>
+              {/if}
+              {#if quota?.utilizationPercent != null}
+                <span class="table-secondary">{t(locale, 'dashboard.highestUtilization')}
+                  · {metricName(locale, {providerId:connection.providerId,metricId:quota.metricKey})}
+                  · {formatNumber(locale,quota.utilizationPercent,{maximumFractionDigits:2})}%</span>
+                {#if quota.windowStart || quota.resetAt || quota.windowEnd}
+                  <span class="table-secondary">{[quota.windowStart, quota.resetAt ?? quota.windowEnd].filter(Boolean)
+                    .map((date) => formatDateTime(locale,timeZone,date!)).join(' – ')}</span>
+                {/if}
+              {/if}
+              {#if connection.lastCollectedAt}
+                <time class="table-secondary" datetime={connection.lastCollectedAt}>{formatDateTime(locale,timeZone,connection.lastCollectedAt)}</time>
+              {/if}
             </div>
           </div>
           <span class={['tag', connection.status === 'connected' ? 'tag-good' : 'tag-neutral']}>

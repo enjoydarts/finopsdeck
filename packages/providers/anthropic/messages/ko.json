@@ -4,5 +4,13 @@
   "permissions": "Console 관리자 API 키 또는 Enterprise의 read:analytics 키를 사용하세요.",
   "apiKey": "API 키",
   "daily_cost": "이전 UTC 일자의 비용",
-  "daily_requests": "이전 UTC 일자의 요청 수"
+  "daily_requests": "이전 UTC 일자의 요청 수",
+  "daily_uncached_input_tokens": "전날 · 캐시 미사용 · 입력 · 토큰 수",
+  "daily_cache_read_input_tokens": "전날 · 캐시 읽기 · 입력 · 토큰 수",
+  "daily_output_tokens": "전날 · 출력 · 토큰 수",
+  "daily_total_tokens": "전날 · 합계 · 토큰 수",
+  "daily_ephemeral_1h_input_tokens": "전날 · 캐시 쓰기 · (1h) · 입력 · 토큰 수",
+  "daily_ephemeral_5m_input_tokens": "전날 · 캐시 쓰기 · (5m) · 입력 · 토큰 수",
+  "daily_web_search_requests": "전날 · Web search · 요청 수",
+  "daily_usage_requests": "전날 · 사용량 · 요청 수"
 }

@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "Verfügbares fal-Guthaben und die zugehörige Währung.",
-  "permissions": "Verwende einen benutzerdefinierten fal-API-Schlüssel mit der Berechtigung billing:usage:read.",
+  "description": "Kontoguthaben und tägliche Modellkosten aus den Abrechnungs- und Schätzungs-APIs von fal.",
+  "permissions": "Nutze einen fal-Schlüssel mit billing:usage:read. Tagesberichte erfordern außerdem auth:keys:read und account:users:read.",
   "available_credits": "Verfügbares Guthaben",
-  "apiKey": "API-Schlüssel"
+  "apiKey": "API-Schlüssel",
+  "daily_billed_usage_cost": "Täglich abgerechnet Nutzung Kosten",
+  "daily_billed_usage_subtotal": "Täglich abgerechnet Kostenzwischensumme",
+  "daily_billed_usage_discount": "Täglich abgerechnet Nutzung Rabatt",
+  "daily_billing_events": "Täglich Abrechnungsereignisse",
+  "daily_estimated_usage_cost": "Täglich geschätzt Nutzung Kosten",
+  "daily_estimated_usage_subtotal": "Täglich geschätzt Kostenzwischensumme",
+  "daily_estimated_usage_discount": "Täglich geschätzt Nutzung Rabatt"
 }

@@ -3,5 +3,10 @@
   "description": "이전 보고일 하루 동안 단일 Postmark 서버에서 발송한 이메일 수입니다.",
   "permissions": "해당 Postmark 서버의 API 토큰을 사용하세요. 이 토큰으로 이메일도 발송할 수 있습니다.",
   "daily_emails_sent": "일일 발송 이메일 수",
-  "apiKey": "서버 API 토큰"
+  "apiKey": "서버 API 토큰",
+  "daily_bounced": "일일 · 반송",
+  "daily_api_errors": "일일 · API 오류",
+  "daily_spam_complaints": "일일 · 스팸 신고",
+  "daily_opens": "일일 · 열람",
+  "daily_unique_opens": "일일 · 고유 열람"
 }

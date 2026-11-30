@@ -5,5 +5,22 @@
   "apiKey": "API-Schlüssel",
   "emails_used": "Verbrauchte E-Mail-Credits",
   "email_limit": "Zugewiesene E-Mail-Credits",
-  "emails_remaining": "Verbleibende E-Mail-Credits"
+  "emails_remaining": "Verbleibende E-Mail-Credits",
+  "daily_requests": "Tageswerte · Anfragen",
+  "daily_processed": "Tageswerte · Verarbeitete Nachrichten",
+  "daily_delivered": "Tageswerte · Zugestellte Nachrichten",
+  "daily_bounces": "Tageswerte · Unzustellbarkeiten",
+  "daily_blocks": "Tageswerte · Blockierungen",
+  "daily_deferred": "Tageswerte · Zurückgestellte Nachrichten",
+  "daily_dropped": "Tageswerte · Verworfene Nachrichten",
+  "daily_invalid_emails": "Tageswerte · Ungültige Adressen",
+  "daily_bounce_drops": "Tageswerte · Verworfen wegen Unzustellbarkeit",
+  "daily_spam_report_drops": "Tageswerte · Verworfen wegen Spam-Meldung",
+  "daily_unsubscribe_drops": "Tageswerte · Verworfen wegen Abmeldung",
+  "daily_spam_reports": "Tageswerte · Spam-Meldungen",
+  "daily_unsubscribes": "Tageswerte · Abmeldungen",
+  "daily_opens": "Tageswerte · Öffnungen",
+  "daily_unique_opens": "Tageswerte · Eindeutige Öffnungen",
+  "daily_clicks": "Tageswerte · Klicks",
+  "daily_unique_clicks": "Tageswerte · Eindeutige Klicks"
 }

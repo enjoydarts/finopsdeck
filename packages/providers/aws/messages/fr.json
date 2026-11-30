@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "Crédits restants en USD pour un compte AWS dont le forfait gratuit est actif.",
-  "permissions": "Accordez uniquement freetier:GetAccountPlanState sur la ressource *. Si vous utilisez des identifiants temporaires, saisissez également le jeton de session associé.",
+  "permissions": "Accordez uniquement freetier:GetAccountPlanState, freetier:GetFreeTierUsage sur la ressource *. Si vous utilisez des identifiants temporaires, saisissez également le jeton de session associé.",
   "accessKeyId": "Identifiant de la clé d’accès",
   "secretAccessKey": "Clé d’accès secrète",
   "sessionToken": "Jeton de session (identifiants temporaires uniquement)",
-  "free_plan_credits": "Crédits restants du forfait gratuit"
+  "free_plan_credits": "Crédits restants du forfait gratuit",
+  "free_tier_used": "Offre gratuite · Utilisation",
+  "free_tier_forecast": "Offre gratuite · Utilisation prévue",
+  "free_tier_limit": "Offre gratuite · Plafond",
+  "free_tier_remaining": "Offre gratuite · Quota restant",
+  "plan_seconds_remaining": "Durée avant expiration du forfait · (s)"
 }

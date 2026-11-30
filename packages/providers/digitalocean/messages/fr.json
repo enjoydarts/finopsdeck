@@ -4,5 +4,12 @@
   "apiKey": "Jeton d’accès",
   "account_balance": "Solde du compte",
   "month_to_date_usage": "Frais cumulés du mois",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "Mois de facturation · Solde",
+  "invoice_total": "Facture · Total",
+  "prepaid_balance": "Prépaiement · Solde",
+  "prepaid_spend_limit": "Prépaiement · Plafond strict de dépenses",
+  "top_up_threshold": "Recharge automatique · Seuil",
+  "top_up_amount": "Recharge automatique · Montant",
+  "daily_ledger_amount": "Jour précédent · Écriture de facturation · Montant"
 }

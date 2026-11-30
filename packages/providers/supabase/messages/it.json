@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "Byte utilizzati, disponibili e totali nel file system del database del progetto.",
-  "permissions": "Crea un token di accesso personale limitato a questo progetto con il solo permesso Disk Config → Read (infra_disk_config_read).",
+  "description": "Utilizzo del disco del progetto e conteggi delle richieste della Management API.",
+  "permissions": "Usa un token del progetto con infra_disk_config_read e analytics_usage_read per i conteggi.",
   "projectId": "Riferimento del progetto",
   "apiKey": "Token di accesso personale con ambito limitato",
   "filesystem_used_bytes": "Spazio utilizzato nel file system",
   "filesystem_available_bytes": "Spazio disponibile nel file system",
-  "filesystem_total_bytes": "Dimensione totale del file system"
+  "filesystem_total_bytes": "Dimensione totale del file system",
+  "auth_requests": "Autenticazione richieste",
+  "realtime_requests": "Realtime richieste",
+  "rest_requests": "REST richieste",
+  "storage_requests": "Storage richieste",
+  "api_requests": "API richieste"
 }

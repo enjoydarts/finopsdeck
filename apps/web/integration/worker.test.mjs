@@ -51,7 +51,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
       INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at, resource_inventory_at)
-      VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'paused', '${fxDate}', 0, '${fxDate}');
+      VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}, '${fxDate}');
       WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
       SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
@@ -182,6 +182,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const inventory = await request('/connections/d1-fixture');
     assert.equal(inventory.status, 200);
     const connectionMarkup = await inventory.text();
+    assert.match(connectionMarkup, /action="\?\/history"/);
+    const invalidHistory = await request('/connections/d1-fixture?/history', {data:{from:'2026-02-30',to:'2026-03-01'}});
+    assert.equal(invalidHistory.status,400);
     const inventoryMarkup = connectionMarkup.match(/<section[^>]+id="database-inventory"[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.match(connectionMarkup, /Workers の CPU 時間/);
     assert.match(connectionMarkup, /ミリ秒/);
@@ -195,6 +198,20 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const nextMarkup = await nextPage.text();
     assert.match(nextMarkup, /database-051/);
     assert.match(nextMarkup, /href="\?databases=1#database-inventory"/);
+
+    const resourcesPath = '/connections/d1-fixture?view=resources';
+    assert.match(connectionMarkup, /href="\?view=resources"/);
+    const listed = await request(resourcesPath);
+    assert.equal(listed.status, 200);
+    const resourcePath = '/connections/d1-fixture/resource?resource=d1%2Fa0000000-0000-0000-0000-000000000001';
+    assert.ok((await listed.text()).includes(resourcePath));
+    const scoped = await request(resourcePath);
+    assert.equal(scoped.status, 200);
+    const scopedMarkup = await scoped.text();
+    assert.match(scopedMarkup, /database-001/);
+    assert.match(scopedMarkup, /1,048,576/);
+    assert.doesNotMatch(scopedMarkup, /Workers の CPU 時間|database-002/);
+    assert.equal((await request('/connections/d1-fixture/resource?resource=account')).status, 404);
 
     const passkeys = await request('/settings/passkeys');
     assert.equal(passkeys.status, 200);

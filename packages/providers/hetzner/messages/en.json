@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "Outbound traffic",
   "included_traffic_bytes": "Included traffic",
   "serverId": "Server ID",
-  "apiKey": "API token"
+  "apiKey": "API token",
+  "inbound_traffic_bytes": "Inbound traffic",
+  "daily_sampled_peak_cpu": "Daily sampled peak CPU (100% per vCPU)",
+  "daily_sampled_peak_disk_read_operations": "Daily sampled peak disk read rate",
+  "daily_sampled_peak_disk_write_operations": "Daily sampled peak disk write rate",
+  "daily_sampled_peak_disk_read_bandwidth": "Daily sampled peak disk read bandwidth",
+  "daily_sampled_peak_disk_write_bandwidth": "Daily sampled peak disk write bandwidth",
+  "daily_sampled_peak_inbound_bandwidth": "Daily sampled peak inbound bandwidth",
+  "daily_sampled_peak_outbound_bandwidth": "Daily sampled peak outbound bandwidth"
 }

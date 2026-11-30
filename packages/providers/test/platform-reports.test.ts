@@ -49,6 +49,9 @@ test('Sentry isolates attachment bytes by project, outcome and daily interval', 
     const url = new URL(String(input))
     assert.equal(url.origin + url.pathname,'https://sentry.io/api/0/organizations/example/stats_v2/')
     assert.deepEqual(url.searchParams.getAll('groupBy'),['category','outcome'])
+    if (url.searchParams.get('category') !== 'attachment' || url.searchParams.get('field') !== 'sum(quantity)') {
+      return new Response(null,{status:403})
+    }
     for (const [key,value] of Object.entries({field:'sum(quantity)',interval:'1d',category:'attachment',project:'123456',start,end})) {
       assert.equal(url.searchParams.get(key),value)
     }
@@ -57,7 +60,7 @@ test('Sentry isolates attachment bytes by project, outcome and daily interval', 
     assert.equal(new Headers(init?.headers).get('authorization'),'Bearer synthetic-sentry')
     return new Response(body,{headers:{'content-type':'application/json'}})
   })
-  assert.equal(calls,1)
+  assert.equal(calls,5)
   assert.deepEqual(rows.map(r=>[r.metricId,r.value]),[
     ['sentry.accepted_attachment_bytes','9007199254740993'],['sentry.rate_limited_attachment_bytes','0']
   ])
@@ -69,14 +72,21 @@ test('Sentry isolates attachment bytes by project, outcome and daily interval', 
     assert.equal(row.periodEnd,end)
   }
   const parsed = JSON.parse(body)
-  for (const patch of [{groups:[]},{end:start},{groups:[parsed.groups[0],parsed.groups[0]]},{intervals:[end]},
+  const attachments = (input: RequestInfo | URL, payload: unknown) => {
+    const query = new URL(String(input)).searchParams
+    return query.get('category') === 'attachment' && query.get('field') === 'sum(quantity)'
+      ? Response.json(payload) : new Response(null,{status:403})
+  }
+  const empty = await collectProvider('sentry',sentry,asOf,async()=>Response.json({...parsed,groups:[]}))
+  assert.deepEqual(empty,[])
+  for (const patch of [{end:start},{groups:[parsed.groups[0],parsed.groups[0]]},{intervals:[end]},
     {groups:[{by:{outcome:'accepted',category:'error'},series:{'sum(quantity)':[4]}}]}]) {
-    await assert.rejects(collectProvider('sentry',sentry,asOf,async()=>Response.json({...parsed,...patch})),{code:'invalid_response'})
+    await assert.rejects(collectProvider('sentry',sentry,asOf,async input=>attachments(input,{...parsed,...patch})),{code:'invalid_response'})
   }
   const inclusive = {...parsed,intervals:[start,end],groups:[
     {by:{category:'attachment',outcome:'accepted'},totals:{'sum(quantity)':87},series:{'sum(quantity)':[20,67]}}
   ]}
-  const explicit = await collectProvider('sentry',sentry,asOf,async()=>Response.json(inclusive))
+  const explicit = await collectProvider('sentry',sentry,asOf,async input=>attachments(input,inclusive))
   assert.deepEqual(explicit.map(r=>r.value),['20'])
   await assert.rejects(collectProvider('sentry',{...sentry,projectId:'-1'},asOf,async()=>assert.fail()),{code:'invalid_credentials'})
 })

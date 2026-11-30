@@ -5,5 +5,20 @@
   "applicationId": "アプリケーション ID",
   "apiKey": "Usage API キー",
   "daily_search_requests": "日次検索リクエスト数",
-  "daily_index_data_size": "日次インデックスデータサイズ"
+  "daily_index_data_size": "日次インデックスデータサイズ",
+  "daily_records": "日次 レコード数",
+  "daily_index_file_size": "日次 インデックスファイル容量",
+  "daily_search_operations": "日次 検索 操作数",
+  "daily_recommend_requests": "日次 レコメンド リクエスト数",
+  "daily_query_suggestions_search_requests": "日次 検索候補 検索 リクエスト数",
+  "daily_query_suggestions_search_operations": "日次 検索候補 検索 操作数",
+  "daily_acl_operations": "日次 ACL 操作数",
+  "daily_indexing_operations": "日次 インデックス作成 操作数",
+  "daily_record_operations": "日次 レコード 操作数",
+  "daily_synonym_operations": "日次 同義語 操作数",
+  "daily_rule_operations": "日次 ルール 操作数",
+  "daily_write_operations": "日次 書き込み 操作数",
+  "daily_read_operations": "日次 読み取り 操作数",
+  "daily_operations": "日次 操作数",
+  "daily_billed_search_requests": "日次 課金対象 検索 リクエスト数"
 }

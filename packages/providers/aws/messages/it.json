@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "Crediti residui in USD di un piano gratuito attivo dell’account AWS.",
-  "permissions": "Concedi solo freetier:GetAccountPlanState sulla risorsa *. Se utilizzi credenziali temporanee, inserisci anche il token di sessione corrispondente.",
+  "permissions": "Concedi solo freetier:GetAccountPlanState, freetier:GetFreeTierUsage sulla risorsa *. Se utilizzi credenziali temporanee, inserisci anche il token di sessione corrispondente.",
   "accessKeyId": "ID chiave di accesso",
   "secretAccessKey": "Chiave di accesso segreta",
   "sessionToken": "Token di sessione (solo per credenziali temporanee)",
-  "free_plan_credits": "Crediti residui del piano gratuito"
+  "free_plan_credits": "Crediti residui del piano gratuito",
+  "free_tier_used": "Piano gratuito · Utilizzo",
+  "free_tier_forecast": "Piano gratuito · Utilizzo previsto",
+  "free_tier_limit": "Piano gratuito · Limite",
+  "free_tier_remaining": "Piano gratuito · Quota residua",
+  "plan_seconds_remaining": "Tempo alla scadenza del piano · (s)"
 }

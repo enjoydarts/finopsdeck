@@ -6,5 +6,7 @@
   "daily_limit": "24시간 이메일 한도",
   "monthly_emails": "이번 달 이메일 수",
   "monthly_limit": "월간 이메일 한도",
-  "name": "Resend"
+  "name": "Resend",
+  "daily_remaining": "일일 남은 메시지",
+  "monthly_remaining": "월간 남은 메시지"
 }

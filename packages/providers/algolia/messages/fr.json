@@ -5,5 +5,20 @@
   "applicationId": "Identifiant de l’application",
   "apiKey": "Clé de l’API Usage",
   "daily_search_requests": "Requêtes de recherche quotidiennes",
-  "daily_index_data_size": "Taille quotidienne des données indexées"
+  "daily_index_data_size": "Taille quotidienne des données indexées",
+  "daily_records": "Quotidien enregistrements",
+  "daily_index_file_size": "Quotidien taille des fichiers d’index",
+  "daily_search_operations": "Quotidien recherche opérations",
+  "daily_recommend_requests": "Quotidien recommandation requêtes",
+  "daily_query_suggestions_search_requests": "Quotidien suggestions de recherche recherche requêtes",
+  "daily_query_suggestions_search_operations": "Quotidien suggestions de recherche recherche opérations",
+  "daily_acl_operations": "Quotidien ACL opérations",
+  "daily_indexing_operations": "Quotidien indexation opérations",
+  "daily_record_operations": "Quotidien enregistrement opérations",
+  "daily_synonym_operations": "Quotidien synonymes opérations",
+  "daily_rule_operations": "Quotidien règles opérations",
+  "daily_write_operations": "Quotidien écriture opérations",
+  "daily_read_operations": "Quotidien lecture opérations",
+  "daily_operations": "Quotidien opérations",
+  "daily_billed_search_requests": "Quotidien facturable recherche requêtes"
 }

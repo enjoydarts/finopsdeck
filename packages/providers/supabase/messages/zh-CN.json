@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "项目数据库文件系统的已用、可用和总字节数。",
-  "permissions": "创建仅限此项目的个人访问令牌，只授予 Disk Config → Read（infra_disk_config_read） 权限。",
+  "description": "项目磁盘利用情况和 Management API 请求数。",
+  "permissions": "使用项目范围的令牌，授予 infra_disk_config_read 和请求计数所需的 analytics_usage_read。",
   "projectId": "项目引用 ID",
   "apiKey": "限定权限的个人访问令牌",
   "filesystem_used_bytes": "文件系统已用空间",
   "filesystem_available_bytes": "文件系统可用空间",
-  "filesystem_total_bytes": "文件系统总容量"
+  "filesystem_total_bytes": "文件系统总容量",
+  "auth_requests": "身份验证 请求数",
+  "realtime_requests": "Realtime 请求数",
+  "rest_requests": "REST 请求数",
+  "storage_requests": "存储 请求数",
+  "api_requests": "API 请求数"
 }

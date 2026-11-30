@@ -6,5 +6,7 @@
   "daily_limit": "24 小时邮件限额",
   "monthly_emails": "本月邮件用量",
   "monthly_limit": "每月邮件限额",
-  "name": "Resend"
+  "name": "Resend",
+  "daily_remaining": "每日剩余邮件数",
+  "monthly_remaining": "每月剩余邮件数"
 }

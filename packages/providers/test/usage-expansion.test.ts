@@ -21,7 +21,7 @@ const snapshots = [
     expected:[['available_balance','49.00000000000000001']]},
   {id:'turso',credentials:turso,resource:'database/sample-org/sample-db',
     url:'https://api.turso.tech/v1/organizations/sample-org/databases/sample-db/usage?from=2026-11-28T00%3A00%3A00.000Z&to=2026-11-29T00%3A00%3A00.000Z',
-    expected:[['daily_rows_read','9007199254740993'],['daily_rows_written','0'],['daily_bytes_synced','1250']],period:utcDay},
+    expected:[['daily_rows_read','9007199254740993'],['daily_rows_written','0'],['daily_bytes_synced','1250'],['daily_storage_bytes','8192']],period:utcDay},
   {id:'cloudinary',credentials:cloudinary,resource:'environment/sample-cloud',
     url:'https://api.cloudinary.com/v1_1/sample-cloud/usage',
     expected:[['storage_bytes','30001234'],['storage_limit_bytes','100000000'],['bandwidth_bytes','3500098'],['bandwidth_limit_bytes','210000000']]},
@@ -35,6 +35,7 @@ for (const snapshot of snapshots) {
     let requests = 0
     const rows = await collectProvider(snapshot.id, snapshot.credentials, asOf, async (url, init) => {
       requests++
+      if (String(url) !== snapshot.url) return new Response(null,{status:403})
       assert.equal(String(url), snapshot.url)
       assert.equal(init?.method, 'GET')
       assert.equal(init?.redirect, 'manual')
@@ -50,7 +51,8 @@ for (const snapshot of snapshots) {
       }
       return new Response(body, {headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(requests, 1)
+    assert.equal(requests, { turso:5, postmark:2, mailersend:3, moonshot:1, cloudinary:1 }[snapshot.id as
+      'turso' | 'postmark' | 'mailersend' | 'moonshot' | 'cloudinary'])
     assert.deepEqual(rows.map(row => [row.metricId, row.value]), snapshot.expected.map(([id, value]) => [snapshot.id + '.' + id, value]))
     for (const row of rows) {
       assert.equal(row.resourceId, snapshot.resource)

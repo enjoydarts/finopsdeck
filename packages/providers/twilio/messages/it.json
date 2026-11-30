@@ -4,5 +4,10 @@
   "permissions": "L’Auth Token concede ampi permessi. FinOpsDeck legge solo il saldo monetario.",
   "apiKey": "Auth Token dell’account",
   "accountSid": "SID account",
-  "account_balance": "Saldo del conto"
+  "account_balance": "Saldo del conto",
+  "daily_reported_usage_cost": "Giornaliero · Costo di utilizzo riportato",
+  "daily_sms": "Giornaliero · Messaggi SMS",
+  "daily_mms": "Giornaliero · Messaggi MMS",
+  "daily_calls": "Giornaliero · Chiamate",
+  "daily_call_minutes": "Giornaliero · Durata delle chiamate"
 }

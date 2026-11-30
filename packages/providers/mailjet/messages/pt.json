@@ -4,5 +4,14 @@
   "permissions": "Use a chave pública de API do Mailjet e a chave privada correspondente. Essas credenciais também permitem enviar e-mails.",
   "keyId": "Chave pública de API",
   "apiKey": "Chave privada de API",
-  "lifetime_messages_sent": "Total acumulado de e-mails enviados"
+  "lifetime_messages_sent": "Total acumulado de e-mails enviados",
+  "lifetime_messages_blocked": "Acumulado · Bloqueios",
+  "lifetime_messages_bounced": "Acumulado · Devoluções",
+  "lifetime_messages_clicked": "Acumulado · Cliques",
+  "lifetime_messages_opened": "Acumulado · Aberturas",
+  "lifetime_messages_reported_spam": "Acumulado · Denúncias de spam",
+  "lifetime_messages_unsubscribed": "Acumulado · Cancelamentos de subscrição",
+  "lifetime_messages_queued": "Acumulado · Mensagens em fila",
+  "lifetime_messages_deferred": "Acumulado · Mensagens adiadas",
+  "daily_event_count": "Eventos diários de e-mail por tipo"
 }

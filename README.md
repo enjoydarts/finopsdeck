@@ -26,11 +26,11 @@ pnpm preview
 
 Select **Configure connection** in the provider catalog to open that provider's setup page. It shows the data FinOpsDeck collects, the menu steps and permissions for issuing credentials, and where to enter each value. A provider-hosted authorization option appears first when FinOpsDeck supports it. The application encrypts provider credentials and makes read-only collection requests. The [provider matrix](docs/provider-matrix.md) records endpoints, coverage and verification. The provider logos are [served from local assets](docs/provider-logo-sources.md).
 
-Current coverage is 35 external providers and 88 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live verification varies by endpoint and is recorded in the provider matrix.
+Current coverage is 35 external providers and 594 metric definitions covering reported spending, usage, balances, and allowances. Historical import is available for 30 providers. See the [provider matrix](docs/provider-matrix.md) for coverage, retention, and verification details.
 
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 
-Use **Costs** to view the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
+Use **Costs** and **Usage** to filter measurements by reporting date. From a supported connection's detail page, use **Import history** to request past reports. Available dates and metrics depend on the provider, plan, and credential. **Costs** also shows the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
 
 Use **Alerts → Rules** to set quota and spending thresholds. The DigitalOcean setup page offers read-only Accounts MCP OAuth. The GitHub setup page guides an organization owner through installing a private GitHub App for AI-credit billing. See the [operations guide](docs/operations.md) for setup and permissions.
 

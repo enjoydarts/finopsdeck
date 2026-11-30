@@ -4,5 +4,13 @@
   "permissions": "Usa la parte segreta di una chiave API Scaleway con BillingReadOnly per l’organizzazione selezionata.",
   "current_month_consumption": "Addebiti di consumo del mese corrente",
   "organizationId": "ID dell’organizzazione",
-  "apiKey": "Chiave segreta API"
+  "apiKey": "Chiave segreta API",
+  "current_month_billed_quantity": "Mese di fatturazione · Quantità fatturata",
+  "current_month_discount": "Mese di fatturazione · Sconto",
+  "invoice_taxed_total": "Fattura · Totale IVA inclusa",
+  "invoice_untaxed_total": "Fattura · Totale IVA esclusa",
+  "invoice_tax": "Fattura · Imposta",
+  "invoice_discount": "Fattura · Sconto",
+  "invoice_before_discount": "Fattura · Totale prima dello sconto",
+  "current_month_tax": "Mese di fatturazione · Imposta"
 }

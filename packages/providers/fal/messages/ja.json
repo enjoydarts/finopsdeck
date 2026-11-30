@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "fal アカウントの利用可能クレジットと通貨。",
-  "permissions": "billing:usage:read 権限を付与したカスタム fal API キーを使用してください。",
+  "description": "falのクレジット残高と、請求・見積もりAPIの日次モデル利用費を取得します。",
+  "permissions": "billing:usage:readのあるfalキーを使用してください。日次費用レポートにはauth:keys:readとaccount:users:readも必要です。",
   "available_credits": "利用可能クレジット",
-  "apiKey": "API キー"
+  "apiKey": "API キー",
+  "daily_billed_usage_cost": "日次 請求済み 使用量 費用",
+  "daily_billed_usage_subtotal": "日次 請求済み 費用小計",
+  "daily_billed_usage_discount": "日次 請求済み 使用量 割引",
+  "daily_billing_events": "日次 課金イベント数",
+  "daily_estimated_usage_cost": "日次 見積もり 使用量 費用",
+  "daily_estimated_usage_subtotal": "日次 見積もり 費用小計",
+  "daily_estimated_usage_discount": "日次 見積もり 使用量 割引"
 }

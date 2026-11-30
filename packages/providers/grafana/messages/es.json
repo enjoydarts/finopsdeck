@@ -5,5 +5,9 @@
   "organization": "Identificador de la organización",
   "apiKey": "Token de política de acceso de Cloud",
   "previous_month_logs_charge": "Cargo de Logs del mes anterior",
-  "previous_month_metrics_charge": "Cargo de Metrics del mes anterior"
+  "previous_month_metrics_charge": "Cargo de Metrics del mes anterior",
+  "previous_month_product_charge": "Mes anterior · Producto · Coste",
+  "previous_month_included": "Mes anterior · Cuota incluida",
+  "previous_month_used": "Mes anterior · Uso",
+  "previous_month_overage": "Mes anterior · Exceso"
 }

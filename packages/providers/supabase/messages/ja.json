@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "プロジェクトのデータベースファイルシステムの使用量、空き容量、総容量をバイト単位で表示します。",
-  "permissions": "このプロジェクトを対象に、Disk Config → Read（infra_disk_config_read） 権限だけを付与した個人アクセストークンを作成してください。",
+  "description": "プロジェクトのディスク使用状況とManagement APIのリクエスト数を取得します。",
+  "permissions": "infra_disk_config_readと、リクエスト数の取得に必要なanalytics_usage_readのあるプロジェクト用トークンを使用してください。",
   "projectId": "プロジェクト参照 ID",
   "apiKey": "権限を限定した個人アクセストークン",
   "filesystem_used_bytes": "ファイルシステムの使用量",
   "filesystem_available_bytes": "ファイルシステムの空き容量",
-  "filesystem_total_bytes": "ファイルシステムの総容量"
+  "filesystem_total_bytes": "ファイルシステムの総容量",
+  "auth_requests": "認証 リクエスト数",
+  "realtime_requests": "Realtime リクエスト数",
+  "rest_requests": "REST リクエスト数",
+  "storage_requests": "ストレージ リクエスト数",
+  "api_requests": "API リクエスト数"
 }

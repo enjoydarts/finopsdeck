@@ -1,5 +1,8 @@
-import { combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
+import { addValue, dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
+import { sentryEventCategories, sentryOutcomes } from './platform-metrics.ts'
 
 function singleRow(rows: unknown): Record<string,unknown> {
   if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError('invalid_response')
@@ -9,48 +12,112 @@ function onePage(payload: Record<string,unknown>) {
   if (payload.has_more !== false || payload.next_page !== null) throw new ProviderError('invalid_response')
   return singleRow(payload.data)
 }
-function openai(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+function openaiBucket(payload: Record<string,unknown>, ctx: ReadContext) {
   const window = previousUtcDay(ctx.asOf)
   const bucket = onePage(payload)
   if (payload.object !== 'page' || bucket.object !== 'bucket' ||
       decimal(bucket.start_time,true) !== String(Date.parse(window.periodStart) / 1000) ||
       decimal(bucket.end_time,true) !== String(Date.parse(window.periodEnd) / 1000)) throw new ProviderError('invalid_response')
-  const result = singleRow(bucket.results)
+  return bucket
+}
+function openai(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  const window = previousUtcDay(ctx.asOf)
+  const result = singleRow(openaiBucket(payload,ctx).results)
   if (result.object !== 'organization.costs.result') throw new ProviderError('invalid_response')
   const amount = object(result.amount)
   return [['daily_cost',amount.value,{...window,currency:currency(amount.currency)}]]
 }
-function anthropic(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+export function openaiUsage(report: string): Adapter {
+  const path = ({web_searches:'web_search_calls',file_searches:'file_search_calls'} as Record<string,string>)[report] ?? report
+  return {
+    path:'/v1/organization/usage/' + path + '?bucket_width=1d&limit=1',auth:'bearer',window:'previous_utc_day_unix',history:'day',
+    decode(payload,ctx) {
+      const results = openaiBucket(payload,ctx).results
+      if (Array.isArray(results) && !results.length) return []
+      const result = singleRow(results)
+      if (result.object !== 'organization.usage.' + report + '.result') throw new ProviderError('invalid_response')
+      const period = previousUtcDay(ctx.asOf)
+      return openaiUsageFields[report]!.flatMap(([field,key]): RawMetric[] => {
+        if (result[field] == null) return []
+        const value = decimal(result[field],true)
+        return [[key,field === 'seconds' ? decimal(value + 'e3') : value,period]]
+      })
+    }
+  }
+}
+export function openaiSpendLimit(row: Record<string,unknown>): RawMetric[] {
+  if (row.object !== 'organization.spend_limit' || row.interval !== 'month' || row.currency !== 'USD') throw new ProviderError('invalid_response')
+  const status = object(row.enforcement).status
+  if (status === 'inactive') return []
+  if (status !== 'enforcing') throw new ProviderError('invalid_response')
+  return [['monthly_spend_limit',decimal(decimal(row.threshold_amount,true) + 'e-2'),{currency:'USD'}]]
+}
+function anthropicRow(payload: Record<string,unknown>, ctx: ReadContext) {
   const window = previousUtcDay(ctx.asOf)
   const row = onePage(payload)
   if (instant(row.starting_at) !== window.periodStart || instant(row.ending_at) !== window.periodEnd) throw new ProviderError('invalid_response')
   const updated = instant(payload.data_refreshed_at)
   if (updated < window.periodEnd) throw new ProviderError('invalid_response')
+  return {row,details:{...window,providerUpdatedAt:updated}}
+}
+function anthropic(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  const {row,details} = anthropicRow(payload,ctx)
   const cost = object(row.cost)
   if (cost.currency !== 'USD') throw new ProviderError('invalid_response')
   // The endpoint returns decimal cents. Shift the decimal point exactly two places.
   const usd = decimal(decimal(cost.amount) + 'e-2')
-  const details = {...window,providerUpdatedAt:updated}
   return [['daily_cost',usd,{...details,currency:'USD'}], ['daily_requests',cost.requests,details]]
+}
+
+export function anthropicUsage(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  const {row,details} = anthropicRow(payload,ctx)
+  const usage = object(row.usage)
+  const cache = usage.cache_creation == null ? {} : object(usage.cache_creation)
+  const tools = usage.server_tool_use == null ? {} : object(usage.server_tool_use)
+  const metrics: RawMetric[] = anthropicUsageFields.flatMap((field): RawMetric[] => {
+    const source = field.startsWith('ephemeral_') ? cache : usage
+    return source[field] == null ? [] : [['daily_' + field,source[field],details]]
+  })
+  if (tools.web_search_requests != null) metrics.push(['daily_web_search_requests',tools.web_search_requests,details])
+  if (usage.requests != null) metrics.push(['daily_usage_requests',usage.requests,details])
+  return metrics
 }
 
 function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
   const window = previousUtcDay(ctx.asOf)
   const totals = new Map<string,string>()
+  const effective = new Map<string,string>()
+  const missingEffective = new Set<string>()
+  const consumed = new Map<string,string>()
+  const priced = new Map<string,string>()
   for (const entry of payload.rows) {
     const row = object(entry)
     if (instant(row.ChargePeriodStart) !== window.periodStart || instant(row.ChargePeriodEnd) !== window.periodEnd) {
       throw new ProviderError('invalid_response')
     }
     const unit = currency(row.BillingCurrency)
-    totals.set(unit,combineDecimals(totals.get(unit) ?? '0',decimal(row.BilledCost),'add'))
+    addValue(totals,unit,row.BilledCost)
+    if (row.EffectiveCost != null) addValue(effective,unit,row.EffectiveCost)
+    else missingEffective.add(unit)
+    for (const [field,quantityUnit,values] of [
+      ['ConsumedQuantity','ConsumedUnit',consumed],['PricingQuantity','PricingUnit',priced]
+    ] as const) {
+      if (row[field] != null) addValue(values,dimensionId(ctx.resourceId,row.SkuId,row[quantityUnit]),row[field])
+    }
   }
-  return [...totals].map(([unit,total]) => ['daily_billed_cost',total,{...window,currency:unit}])
+  const metrics: RawMetric[] = [...totals].map(([unit,total]) => ['daily_billed_cost',total,{...window,currency:unit}])
+  for (const [unit,total] of effective) if (!missingEffective.has(unit)) metrics.push(['daily_effective_cost',total,{...window,currency:unit}])
+  for (const [id,values] of [['daily_consumed_quantity',consumed],['daily_pricing_quantity',priced]] as const) {
+    for (const [resourceId,quantity] of values) metrics.push([id,quantity,{...window,resourceId,coverage:'resource'}])
+  }
+  return metrics
 }
 
-const attachmentMetrics = new Map([['accepted','accepted_attachment_bytes'],['rate_limited','rate_limited_attachment_bytes']])
-function sentry(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+function sentry(
+  payload: Record<string,unknown>, ctx: ReadContext, categories: readonly string[] = ['attachment'],
+  field = 'sum(quantity)', suffix = 'events'
+): RawMetric[] {
   const window = previousUtcDay(ctx.asOf)
   const intervals = payload.intervals
   if (instant(payload.start) !== window.periodStart || instant(payload.end) !== window.periodEnd ||
@@ -61,15 +128,37 @@ function sentry(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   for (const entry of payload.groups) {
     const group = object(entry)
     const by = object(group.by)
-    if (by.category !== 'attachment' || typeof by.outcome !== 'string') throw new ProviderError('invalid_response')
-    if (!attachmentMetrics.has(by.outcome)) continue
-    const series = object(group.series)['sum(quantity)']
-    if (values.has(by.outcome) || !Array.isArray(series) || series.length !== intervals.length) throw new ProviderError('invalid_response')
-    // An inclusive end can return a midnight bucket for the next day. Only the requested day's bucket counts.
-    values.set(by.outcome,series[0])
+    if (typeof by.category !== 'string' || !categories.includes(by.category) || typeof by.outcome !== 'string') {
+      throw new ProviderError('invalid_response')
+    }
+    if (!sentryOutcomes.some(outcome => outcome === by.outcome)) continue
+    const key = by.outcome + '_' + (by.category === 'attachment'
+      ? field === 'sum(quantity)' ? 'attachment_bytes' : 'attachments'
+      : by.category + '_' + suffix)
+    const series = object(group.series)[field]
+    if (values.has(key) || !Array.isArray(series) || series.length !== intervals.length) throw new ProviderError('invalid_response')
+    // An inclusive end can return a midnight bucket for the next day.
+    values.set(key,series[0])
   }
-  return [...attachmentMetrics].flatMap(([key,id]): RawMetric[] => values.has(key) ? [[id,values.get(key),window]] : [])
+  return [...values].map(([id,value]) => [id,value,window])
 }
+
+function sentryReport(categories: readonly string[], field = 'sum(quantity)', suffix = 'events'): Adapter {
+  return {
+    auth:'bearer',
+    path:'/api/0/organizations/{organization}/stats_v2/?project={projectId}&category=' + categories.join('&category=') +
+      '&field=' + field + '&groupBy=category&groupBy=outcome&interval=1d',
+    window:'previous_utc_day_start_end', history:'day',
+    decode:(payload, ctx) => sentry(payload,ctx,categories,field,suffix)
+  }
+}
+
+export const sentryExtraReports = [
+  sentryReport(['attachment'],'sum(times_seen)'),
+  sentryReport(sentryEventCategories),
+  sentryReport(['profile_duration'],'sum(quantity)','ms'),
+  sentryReport(['profile_duration_ui'],'sum(quantity)','ms')
+]
 
 const sendgridFields = [['emails_used','used'],['email_limit','total'],['emails_remaining','remain']] as const
 function sendgrid(row: Record<string,unknown>): RawMetric[] {
@@ -77,11 +166,10 @@ function sendgrid(row: Record<string,unknown>): RawMetric[] {
 }
 
 export const additionalAdapters: [string,Adapter][] = [
-  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',decode:vercel}],
-  ['sentry',{auth:'bearer',path:'/api/0/organizations/{organization}/stats_v2/?project={projectId}&category=attachment&field=sum(quantity)&groupBy=category&groupBy=outcome&interval=1d',
-    window:'previous_utc_day_start_end',decode:sentry}],
-  ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1', window:'previous_utc_day_unix',decode:openai}],
-  ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',decode:anthropic}],
+  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',decode:vercel}],
+  ['sentry',sentryReport(['attachment'])],
+  ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1', window:'previous_utc_day_unix',history:'day',decode:openai}],
+  ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',decode:anthropic}],
   ['twilio',{
     auth:'twilio',path:'/2010-04-01/Accounts/{accountSid}/Balance.json',
     decode(row) { return [['account_balance',row.balance,{currency:currency(row.currency)}]] }

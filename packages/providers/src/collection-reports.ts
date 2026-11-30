@@ -1,0 +1,40 @@
+import {
+  createProviderHttp, object, ProviderError, type CollectionPage, type Manifest, type ProviderErrorCode
+} from '../../plugin-sdk/src/index.ts'
+import { observations, type Adapter } from './collectors.ts'
+
+export interface CollectionReport {
+  adapter: Adapter
+  asOf: string
+  resourceId: string
+}
+
+const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
+
+export async function collectReports(
+  manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch
+): Promise<CollectionPage> {
+  if (!reports.length || reports.length > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
+  const points: CollectionPage['observations'][number][] = []
+  let error: ProviderErrorCode | undefined
+  let completed = false
+  // Keep simultaneous outbound connections below the Worker runtime limit.
+  for (let offset = 0; offset < reports.length; offset += 4) {
+    const results = await Promise.allSettled(reports.slice(offset,offset + 4).map(async ({adapter,asOf,resourceId}) => {
+      const http = createProviderHttp(manifest,adapter,values,fetcher,undefined,asOf)
+      const payload = await http.get()
+      const ctx = {manifest,asOf,resourceId:adapter.resourceId?.(values) ?? resourceId}
+      const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
+      return raw.length ? observations(ctx,raw) : []
+    }))
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        completed = true
+        points.push(...result.value)
+      } else error ??= errorCode(result.reason)
+    }
+  }
+  if (!completed) throw new ProviderError(error ?? 'invalid_response')
+  if (!points.length && error) throw new ProviderError(error)
+  return {observations:points, ...(error ? {error} : {})}
+}

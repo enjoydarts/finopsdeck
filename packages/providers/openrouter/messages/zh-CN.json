@@ -5,5 +5,12 @@
   "credits_purchased": "已购额度",
   "credits_used": "已用额度",
   "remaining_credits": "剩余额度",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "每日推理费用",
+  "daily_byok_inference_cost": "每日自带密钥推理费用",
+  "daily_requests": "每日请求",
+  "daily_prompt_tokens": "每日输入令牌",
+  "daily_completion_tokens": "每日输出令牌",
+  "daily_reasoning_tokens": "每日推理令牌",
+  "daily_cached_tokens": "每日缓存令牌"
 }

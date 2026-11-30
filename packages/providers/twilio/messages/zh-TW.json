@@ -4,5 +4,10 @@
   "permissions": "帳戶 Auth Token 具備廣泛權限。FinOpsDeck 僅讀取金額餘額。",
   "apiKey": "帳戶 Auth Token",
   "accountSid": "帳戶 SID",
-  "account_balance": "帳戶餘額"
+  "account_balance": "帳戶餘額",
+  "daily_reported_usage_cost": "每日回報的用量費用",
+  "daily_sms": "每日簡訊",
+  "daily_mms": "每日多媒體簡訊",
+  "daily_calls": "每日通話",
+  "daily_call_minutes": "每日通話時長"
 }

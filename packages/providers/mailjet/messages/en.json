@@ -4,5 +4,14 @@
   "permissions": "Use the public API key and its private key from Mailjet. These credentials can also send email.",
   "keyId": "Public API key",
   "apiKey": "Private API key",
-  "lifetime_messages_sent": "Lifetime emails sent"
+  "lifetime_messages_sent": "Lifetime emails sent",
+  "lifetime_messages_blocked": "Lifetime · Blocks",
+  "lifetime_messages_bounced": "Lifetime · Bounces",
+  "lifetime_messages_clicked": "Lifetime · Clicks",
+  "lifetime_messages_opened": "Lifetime · Opens",
+  "lifetime_messages_reported_spam": "Lifetime · Spam reports",
+  "lifetime_messages_unsubscribed": "Lifetime · Unsubscribes",
+  "lifetime_messages_queued": "Lifetime · Queued messages",
+  "lifetime_messages_deferred": "Lifetime · Deferred messages",
+  "daily_event_count": "Daily email events by type"
 }

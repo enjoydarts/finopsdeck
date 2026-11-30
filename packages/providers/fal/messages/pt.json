@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "Créditos disponíveis na conta fal e a moeda correspondente.",
-  "permissions": "Use uma chave de API fal personalizada com a permissão billing:usage:read.",
+  "description": "Créditos da conta e despesas diárias de modelos pelas APIs de faturamento e estimativa da fal.",
+  "permissions": "Use uma chave fal com billing:usage:read. Os relatórios diários também exigem auth:keys:read e account:users:read.",
   "available_credits": "Créditos disponíveis",
-  "apiKey": "Chave de API"
+  "apiKey": "Chave de API",
+  "daily_billed_usage_cost": "Diário faturado uso custo",
+  "daily_billed_usage_subtotal": "Diário faturado subtotal de custos",
+  "daily_billed_usage_discount": "Diário faturado uso desconto",
+  "daily_billing_events": "Diário eventos de faturamento",
+  "daily_estimated_usage_cost": "Diário estimado uso custo",
+  "daily_estimated_usage_subtotal": "Diário estimado subtotal de custos",
+  "daily_estimated_usage_discount": "Diário estimado uso desconto"
 }

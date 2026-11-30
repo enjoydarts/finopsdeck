@@ -1,0 +1,41 @@
+/** Internal monetary model informed by FOCUS 1.4. All values are exact decimal strings. */
+export interface CostAmounts {
+  billedCost?: string;
+  effectiveCost?: string;
+  listCost?: string;
+  contractedCost?: string;
+}
+
+export interface CostEvidence extends CostAmounts {
+  billingAccountId?: string;
+  billingPeriodStart?: string;
+  billingPeriodEnd?: string;
+  serviceName?: string;
+  focusInputVersion?: string;
+}
+
+export interface CostRecord extends Required<{[K in keyof CostAmounts]: string | null}> {
+  connectionId: string;
+  sourceRecordKey: string;
+  sourceRevision: string | null;
+  mappingVersion: string;
+  focusInputVersion: string | null;
+  sourceType: 'native_focus' | 'provider_api' | 'estimate' | 'manual';
+  sourceRef: string;
+  billingAccountKey: string | null;
+  billingCurrency: string;
+  billingPeriodStart: string | null;
+  billingPeriodEnd: string | null;
+  chargePeriodStart: string | null;
+  chargePeriodEnd: string | null;
+  reportedCost: string | null;
+  estimatedCost: string | null;
+  manualCost: string | null;
+  serviceName: string | null;
+  resourceId: string | null;
+  metricId: string;
+  grain: 'daily' | 'billing_cycle' | 'month_to_date';
+  scope: 'account' | 'resource';
+  completeness: 'complete' | 'partial' | 'unknown';
+  observedAt: string;
+}

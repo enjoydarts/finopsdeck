@@ -11,10 +11,10 @@ const json = (text: string) => new Response(text,{headers:{'content-type':'appli
 const fixture = (id: string) => readFile(new URL('./fixtures/' + id + '.json',import.meta.url),'utf8')
 const example = [
   {id:'neon',credentials:neon,origin:'https://console.neon.tech',path:'/api/v2/consumption_history/v2/projects',
-    params:{org_id:neon.organizationId,project_ids:neon.projectId,metrics:'public_network_transfer_bytes,private_network_transfer_bytes,functions_egress_bytes',granularity:'daily',from:'2026-11-28T00:00:00.000Z',to:'2026-11-29T00:00:00.000Z'},
+    params:{org_id:neon.organizationId,project_ids:neon.projectId,metrics:'public_network_transfer_bytes,private_network_transfer_bytes,functions_egress_bytes,compute_unit_seconds,root_branch_bytes_month,child_branch_bytes_month,instant_restore_bytes_month,snapshot_storage_bytes_month,extra_branches_month,functions_active_capacity_microseconds,functions_waiting_capacity_microseconds,functions_invocations,ai_gateway_input_tokens,ai_gateway_output_tokens,ai_gateway_total_tokens,ai_gateway_cached_input_tokens,ai_gateway_cache_creation_tokens,ai_gateway_reasoning_tokens,object_storage_bytes_month,object_storage_network_transfer_bytes',granularity:'daily',from:'2026-11-28T00:00:00.000Z',to:'2026-11-29T00:00:00.000Z'},
     ids:['public_network_transfer','private_network_transfer','functions_egress'],values:['9007199254740993','0','1024'],resource:'project/example-day-123'},
   {id:'github',credentials:github,origin:'https://api.github.com',path:'/organizations/example-org/settings/billing/ai_credit/usage',params:{year:'2026',month:'11',day:'28'},
-    ids:['daily_ai_credit_cost'],values:['1.00000000000000001'],resource:'organization/example-org'},
+    ids:['daily_ai_credit_cost','daily_ai_gross_amount','daily_ai_discount_amount','daily_ai_gross_credits','daily_ai_discount_credits','daily_ai_net_credits'],values:['1.00000000000000001','1.00000000000000001','0','100.000000000000001','0','100.000000000000001'],resource:'organization/example-org'},
   {id:'brevo',credentials:key,origin:'https://api.brevo.com',path:'/v3/smtp/statistics/aggregatedReport',params:{days:'1'},
     ids:['today_requests','today_delivered'],values:['950','918'],resource:'account'}
 ]
@@ -26,6 +26,7 @@ for (const value of example) {
       calls++
       const url = new URL(String(input))
       assert.equal(url.origin,value.origin)
+      if (url.pathname !== value.path) return new Response(null,{status:403})
       assert.equal(url.pathname,value.path)
       assert.deepEqual(Object.fromEntries(url.searchParams),value.params)
       assert.equal(init?.method,'GET')
@@ -42,7 +43,7 @@ for (const value of example) {
       } else assert.equal(headers.get('authorization'),'Bearer ' + key.apiKey)
       return json(payload)
     })
-    assert.equal(calls,1)
+    assert.equal(calls,value.id === 'github' ? 3 : 2)
     assert.deepEqual(observations.map(m => m.metricId),value.ids.map(id => value.id + '.' + id))
     assert.deepEqual(observations.map(m => m.value),value.values)
     for (const observation of observations) {
@@ -60,7 +61,7 @@ test('rejects mismatched resources, report dates and incomplete costs', async ()
   const report = JSON.parse(await fixture('github'))
   for (const invalid of [{...report,organization:'another-org'}, {...report,timePeriod:{year:2026}},
     {...report,usageItems:[{unitType:'credits'}]}, {...report,usageItems:[]}, {...report,usageItems:[{unitType:'minutes',netAmount:45}]}]) {
-    await assert.rejects(collectProvider('github',github,asOf,async()=>Response.json(invalid)),{code:'invalid_response'})
+    await assert.rejects(collectProvider('github',github,asOf,async input=>String(input).includes('/ai_credit/usage') ? Response.json(invalid) : new Response(null,{status:403})),{code:'invalid_response'})
   }
   const project = JSON.parse(await fixture('neon'))
   for (const change of ['id','date','duplicate','empty','ambiguousPeriod']) {
@@ -90,13 +91,13 @@ test('Mailgun reads the US account custom monthly sending limit', async () => {
   let calls = 0
   const rows = await collectProvider('mailgun',key,asOf,async(input,init) => {
     calls++
-    assert.equal(String(input),'https://api.mailgun.net/v5/accounts/limit/custom/monthly')
+    if (String(input) !== 'https://api.mailgun.net/v5/accounts/limit/custom/monthly') return new Response(null,{status:403})
     assert.equal(init?.method,'GET')
     assert.equal(init?.redirect,'manual')
     assert.equal(new Headers(init?.headers).get('authorization'),'Basic ' + btoa('api:' + key.apiKey))
     return json(text)
   })
-  assert.equal(calls,1)
+  assert.equal(calls,5)
   assert.deepEqual(rows.map(r=>[r.metricId,r.value,r.unit,r.kind]),[
     ['mailgun.monthly_messages_sent','1251','emails','period_total'],
     ['mailgun.monthly_custom_limit','16000','emails','limit']

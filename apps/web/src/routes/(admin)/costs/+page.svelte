@@ -7,7 +7,7 @@
 </script>
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
-  rows={data.rows} invalidRange={data.invalidRange}>
+  rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext}>
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} />
   {/if}

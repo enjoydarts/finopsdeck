@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "MailerSend API の日次リクエスト使用量と上限。",
-  "permissions": "利用枠を読み取れる最小限の権限を付与した専用の MailerSend API トークンを使用してください。",
+  "description": "プラン枠、メッセージと API の使用量、購入したアドオン、日次のメールイベント。",
+  "permissions": "利用枠を読み取れる最小限の権限を付与した専用の MailerSend API トークンを使用してください。 (analytics_read)",
   "daily_requests_used": "本日の API リクエスト使用数",
   "daily_request_limit": "1 日あたりの API リクエスト上限",
-  "apiKey": "API トークン"
+  "apiKey": "API トークン",
+  "cycle_sent": "利用期間内の送信数",
+  "cycle_received": "利用期間内の受信数",
+  "cycle_limit": "利用期間内のメッセージ上限",
+  "cycle_remaining": "メッセージの残り枠",
+  "lifetime_emails_sent": "承認前の累計メール送信数",
+  "resource_used": "使用中のリソース数",
+  "resource_limit": "プランのリソース上限",
+  "resource_remaining": "リソースの残り枠",
+  "requests_per_minute_limit": "1分あたりの API リクエスト上限",
+  "retention_days": "アクティビティの保持日数",
+  "purchased_addon": "購入したアドオンの数量",
+  "daily_event_count": "種類別の日次メールイベント数"
 }

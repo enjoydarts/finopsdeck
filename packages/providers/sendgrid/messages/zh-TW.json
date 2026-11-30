@@ -5,5 +5,22 @@
   "apiKey": "API 金鑰",
   "emails_used": "已用郵件額度",
   "email_limit": "已分配郵件額度",
-  "emails_remaining": "剩餘郵件額度"
+  "emails_remaining": "剩餘郵件額度",
+  "daily_requests": "每日請求",
+  "daily_processed": "每日已處理郵件",
+  "daily_delivered": "每日已送達郵件",
+  "daily_bounces": "每日退信",
+  "daily_blocks": "每日攔截",
+  "daily_deferred": "每日延遲郵件",
+  "daily_dropped": "每日捨棄郵件",
+  "daily_invalid_emails": "每日無效地址",
+  "daily_bounce_drops": "每日退信捨棄",
+  "daily_spam_report_drops": "每日垃圾郵件檢舉捨棄",
+  "daily_unsubscribe_drops": "每日取消訂閱捨棄",
+  "daily_spam_reports": "每日垃圾郵件檢舉",
+  "daily_unsubscribes": "每日取消訂閱",
+  "daily_opens": "每日開啟",
+  "daily_unique_opens": "每日不重複開啟",
+  "daily_clicks": "每日點擊",
+  "daily_unique_clicks": "每日不重複點擊"
 }

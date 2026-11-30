@@ -4,5 +4,10 @@
   "permissions": "Das Auth Token erlaubt weitreichenden Zugriff. FinOpsDeck liest nur den Geldsaldo.",
   "apiKey": "Auth Token des Kontos",
   "accountSid": "Konto-SID",
-  "account_balance": "Kontostand"
+  "account_balance": "Kontostand",
+  "daily_reported_usage_cost": "Tageswerte · Gemeldete Nutzungskosten",
+  "daily_sms": "Tageswerte · SMS",
+  "daily_mms": "Tageswerte · MMS",
+  "daily_calls": "Tageswerte · Anrufe",
+  "daily_call_minutes": "Tageswerte · Anrufdauer"
 }

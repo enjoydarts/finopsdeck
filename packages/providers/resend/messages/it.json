@@ -6,5 +6,7 @@
   "daily_limit": "Limite email nelle 24 ore",
   "monthly_emails": "Email del mese",
   "monthly_limit": "Limite mensile di email",
-  "name": "Resend"
+  "name": "Resend",
+  "daily_remaining": "Messaggi giornalieri rimanenti",
+  "monthly_remaining": "Messaggi mensili rimanenti"
 }

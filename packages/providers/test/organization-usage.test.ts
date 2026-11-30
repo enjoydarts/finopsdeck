@@ -14,6 +14,7 @@ const reply = (body: string) => new Response(body,{headers:{'Content-Type':'appl
 test('Better Stack sums finalized per-source log ingestion at source precision', async () => {
   const body = await readFixture('betterstack')
   const [point] = await collectProvider('betterstack',{apiKey},now,async (url,init) => {
+    if (!String(url).includes('/usage/logs?')) return new Response(null,{status:403})
     assert.equal(String(url),'https://betterstack.com/api/v2/usage/logs?dimension=volume&resolution=day&from=2026-11-29&to=2026-11-29')
     assert.equal(new Headers(init?.headers).get('authorization'),'Bearer ' + apiKey)
     assert.equal(init?.method,'GET')
@@ -26,11 +27,13 @@ test('Better Stack sums finalized per-source log ingestion at source precision',
   assert.equal(point?.unit,'bytes')
   assert.equal(point?.coverage,'account')
   assert.equal(point?.periodStart,undefined)
+  assert.equal(point?.reportedDate,'2026-11-29')
 })
 
 test('Mistral reports the current amount against the spending cap and its source currency', async () => {
   const body = await readFixture('mistral')
   const points = await collectProvider('mistral',{apiKey},now,async (url,init) => {
+    if (!String(url).endsWith('/spend-limit')) return new Response(null,{status:403})
     assert.equal(String(url),'https://api.mistral.ai/v1/admin/spend-limit')
     const headers = new Headers(init?.headers)
     assert.equal(headers.get('x-api-key'),apiKey)
@@ -41,13 +44,17 @@ test('Mistral reports the current amount against the spending cap and its source
   })
   assert.deepEqual(points.map(p => [p.metricId,p.value,p.unit,p.kind,p.currency,p.periodStart]),[
     ['mistral.current_spend_against_limit','12.34567890123456789','money','cost','EUR',undefined],
-    ['mistral.monthly_spend_limit','250','money','limit','EUR',undefined]
+    ['mistral.monthly_spend_limit','250','money','limit','EUR',undefined],
+    ['mistral.spend_limit_remaining','237.65432109876543211','money','gauge','EUR',undefined],
+    ['mistral.api_spend_against_limit','10','money','gauge','EUR',undefined],
+    ['mistral.vibe_spend_against_limit','2.34567890123456789','money','gauge','EUR',undefined]
   ])
 })
 
 test('Qdrant Cloud reads current cluster disk and RAM usage in bytes', async () => {
   const body = await readFixture('qdrant')
   const points = await collectProvider('qdrant',qdrantKey,now,async (url,init) => {
+    if (!new URL(String(url)).pathname.endsWith('/usage-metrics')) return new Response(null,{status:403})
     assert.equal(String(url),'https://api.cloud.qdrant.io/api/monitoring/v1/accounts/' + accountUuid +
       '/cluster/' + clusterId + '/usage-metrics?since=2026-11-30T14%3A00%3A00.000Z&until=2026-11-30T15%3A00%3A00.000Z')
     assert.equal(new Headers(init?.headers).get('authorization'),'apikey ' + apiKey)

@@ -4,5 +4,14 @@
   "permissions": "전용 Mistral 관리 API 키를 사용하세요. 미리 보기 관리 API는 활성화된 Enterprise 계정이 필요하며 이 키로 조직 리소스를 관리할 수 있습니다.",
   "apiKey": "관리 API 키",
   "current_spend_against_limit": "한도에 반영되는 현재 지출",
-  "monthly_spend_limit": "월간 지출 한도"
+  "monthly_spend_limit": "월간 지출 한도",
+  "daily_api_requests": "전날 · API · 요청 수",
+  "daily_billing_quantity": "전날 · 청구 수량",
+  "daily_billing_requests": "전날 · 제품별 · 요청 수",
+  "requests_per_second_limit": "초당 · 요청 수 · 한도",
+  "tokens_per_minute_limit": "분당 · 토큰 수 · 한도",
+  "tokens_per_month_limit": "월간 · 토큰 수 · 한도",
+  "api_spend_against_limit": "API · 지출",
+  "vibe_spend_against_limit": "Vibe · 지출",
+  "spend_limit_remaining": "잔여 할당량"
 }

@@ -5,5 +5,15 @@
   "workspaceId": "工作區 UUID",
   "apiKey": "工作區權杖",
   "current_period_resource_cost": "本期資源費用",
-  "compute_hard_limit": "運算費用硬上限"
+  "compute_hard_limit": "運算費用硬上限",
+  "compute_soft_limit": "運算 · 支出提醒門檻",
+  "agent_hard_limit": "Railway Agent · 支出硬上限",
+  "agent_soft_limit": "Railway Agent · 支出提醒門檻",
+  "agent_spend": "Railway Agent · 支出",
+  "agent_remaining_percent": "Railway Agent · 剩餘額度 · (%)",
+  "daily_memory_gb_minutes": "前一天 · 記憶體 · (GB·min)",
+  "daily_vcpu_minutes": "前一天 · CPU · (vCPU·min)",
+  "daily_egress_gb": "前一天 · 輸出流量 · (GB)",
+  "daily_disk_gb_minutes": "前一天 · 磁碟區儲存 · (GB·min)",
+  "daily_backup_gb_minutes": "前一天 · 備份儲存 · (GB·min)"
 }

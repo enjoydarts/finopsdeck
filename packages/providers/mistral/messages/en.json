@@ -4,5 +4,14 @@
   "permissions": "Use a dedicated Mistral Admin API key. The preview Admin API requires an enabled Enterprise account, and the key can manage organization resources.",
   "apiKey": "Admin API key",
   "current_spend_against_limit": "Current spend against limit",
-  "monthly_spend_limit": "Monthly spending limit"
+  "monthly_spend_limit": "Monthly spending limit",
+  "daily_api_requests": "Previous day · API · Requests",
+  "daily_billing_quantity": "Previous day · Billed quantity",
+  "daily_billing_requests": "Previous day · Product · Requests",
+  "requests_per_second_limit": "Per second · Requests · Limit",
+  "tokens_per_minute_limit": "Per minute · Tokens · Limit",
+  "tokens_per_month_limit": "Monthly · Tokens · Limit",
+  "api_spend_against_limit": "API · Spend",
+  "vibe_spend_against_limit": "Vibe · Spend",
+  "spend_limit_remaining": "Remaining allowance"
 }

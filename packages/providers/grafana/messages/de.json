@@ -5,5 +5,9 @@
   "organization": "Organisationskennung",
   "apiKey": "Cloud Access Policy-Token",
   "previous_month_logs_charge": "Logs-Gebühren des Vormonats",
-  "previous_month_metrics_charge": "Metrics-Gebühren des Vormonats"
+  "previous_month_metrics_charge": "Metrics-Gebühren des Vormonats",
+  "previous_month_product_charge": "Vormonat · Produkt · Kosten",
+  "previous_month_included": "Vormonat · Inklusivkontingent",
+  "previous_month_used": "Vormonat · Nutzung",
+  "previous_month_overage": "Vormonat · Mehrverbrauch"
 }

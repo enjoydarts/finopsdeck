@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "有効な AWS 無料アカウントプランの残りクレジットを米ドルで取得します。",
-  "permissions": "リソース * に対して freetier:GetAccountPlanState のみを許可してください。一時認証情報の場合は、対応するセッショントークンも入力します。",
+  "permissions": "リソース * に対して freetier:GetAccountPlanState, freetier:GetFreeTierUsage のみを許可してください。一時認証情報の場合は、対応するセッショントークンも入力します。",
   "accessKeyId": "アクセスキー ID",
   "secretAccessKey": "シークレットアクセスキー",
   "sessionToken": "セッショントークン（一時認証情報のみ）",
-  "free_plan_credits": "無料アカウントプランの残りクレジット"
+  "free_plan_credits": "無料アカウントプランの残りクレジット",
+  "free_tier_used": "無料利用枠 · 使用量",
+  "free_tier_forecast": "無料利用枠 · 予測使用量",
+  "free_tier_limit": "無料利用枠 · 上限",
+  "free_tier_remaining": "無料利用枠 · 残り利用枠",
+  "plan_seconds_remaining": "プラン終了までの時間 · (s)"
 }

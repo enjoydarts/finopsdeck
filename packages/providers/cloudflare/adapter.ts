@@ -4,7 +4,9 @@ import {
 } from '../../plugin-sdk/src/index.ts'
 import { observations } from '../src/collectors.ts'
 import {cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint} from './finops.ts'
-import {cloudflareBillableUsage, cloudflareBillingEndpoint} from './billing.ts'
+import {
+  cloudflareBillableUsage, cloudflareBillingEndpoint, cloudflareHistoricalBillableUsage, cloudflareHistoricalBillingEndpoint
+} from './billing.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -121,8 +123,23 @@ export async function collectCloudflareHistorical(
   const now = instant(asOf,true)
   if (now.slice(11) !== '00:00:00.000Z') throw new ProviderError('invalid_timestamp')
   const values = cloudflareCredentials(credentials)
-  const http = createProviderHttp(manifest,cloudflareAnalyticsEndpoint,values,fetcher,undefined,now)
-  return cloudflareAnalytics(await http.get(),values.accountId!,{manifest,asOf:now,resourceId:'account'})
+  const ctx = {manifest,asOf:now,resourceId:'account'}
+  const get = (endpoint: Endpoint) => createProviderHttp(manifest,endpoint,values,fetcher,undefined,now).get()
+  const [analytics,billing] = await Promise.allSettled([
+    get(cloudflareAnalyticsEndpoint).then(value => cloudflareAnalytics(value,values.accountId!,ctx)),
+    get(cloudflareHistoricalBillingEndpoint(now)).then(value => cloudflareHistoricalBillableUsage(value,values.accountId!,ctx))
+  ])
+  const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
+  const billingPoints = billing.status === 'fulfilled' ? billing.value : []
+  const sources = [
+    sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
+    sourceStatus('billing',billing,billingPoints.length)
+  ]
+  const error = sources.find(source => source.error)?.error
+  return {
+    observations:[...(analyticsPage?.observations ?? []),...billingPoints],
+    sources,...(error === undefined ? {} : {error})
+  }
 }
 
 export async function collectCloudflarePage(

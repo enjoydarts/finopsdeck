@@ -6,5 +6,7 @@
   "daily_limit": "24時間のメール上限",
   "monthly_emails": "当月のメール利用数",
   "monthly_limit": "月間メール上限",
-  "name": "Resend"
+  "name": "Resend",
+  "daily_remaining": "日次残枠",
+  "monthly_remaining": "月次残枠"
 }

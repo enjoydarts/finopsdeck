@@ -66,6 +66,10 @@ async function collect(body: string, credentialsOverride: Record<string, string>
     assert.equal(String(input), url.href);
     assert.equal(init?.redirect, 'manual');
     assert.equal(init?.method, 'POST');
+    if (new Headers(init.headers).get('x-amz-target') === 'AWSFreeTierService.GetFreeTierUsage') {
+      assert.equal(init.body, '{"maxResults":1000}');
+      return new Response('{"freeTierUsages":[]}',{headers:{'content-type':'application/x-amz-json-1.0'}});
+    }
     assert.equal(init.body, '{}');
     assert.equal(new Headers(init.headers).get('x-amz-target'), 'AWSFreeTierService.GetAccountPlanState');
     return new Response(body, { headers: { 'content-type': 'application/x-amz-json-1.0' } });
@@ -74,7 +78,9 @@ async function collect(body: string, credentialsOverride: Record<string, string>
 
 test('AWS free-plan credits retain exact USD decimals and real zero through normal collector dispatch', async () => {
   const result = await collect(fixture);
-  assert.equal(result.length, 1);
+  assert.equal(result.length, 2);
+  assert.equal(result[1]?.metricId, 'aws.plan_seconds_remaining');
+  assert.equal(result[1]?.value,String((Date.parse('2027-01-31T23:59:59Z')-Date.parse(observed))/1000));
   assert.deepEqual(result[0], {
     metricId: 'aws.free_plan_credits',
     kind: 'balance',
@@ -126,7 +132,7 @@ test('AWS failures preserve the egress boundary and redact upstream details', as
       }),
       { code, message: code }
     );
-    assert.equal(calls, 1);
+    assert.equal(calls, 2);
   }
 });
 

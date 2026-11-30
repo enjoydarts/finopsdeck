@@ -4,5 +4,8 @@
   "permissions": "使用在含 Enterprise 团队的组织中具有 OrgViewer 角色的令牌。",
   "apiKey": "访问令牌",
   "organizationId": "组织 ID",
-  "daily_billed_cost": "每日计费金额"
+  "daily_billed_cost": "每日计费金额",
+  "daily_effective_cost": "前一天 · 摊销成本",
+  "daily_consumed_quantity": "前一天 · 用量",
+  "daily_pricing_quantity": "前一天 · 计费数量"
 }

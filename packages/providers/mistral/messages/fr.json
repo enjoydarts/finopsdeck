@@ -4,5 +4,14 @@
   "permissions": "Utilisez une clé Admin API dédiée de Mistral. L’API en préversion nécessite un compte Enterprise activé et la clé permet de gérer les ressources de l’organisation.",
   "apiKey": "Clé Admin API",
   "current_spend_against_limit": "Dépenses actuelles comptabilisées dans le plafond",
-  "monthly_spend_limit": "Plafond mensuel de dépenses"
+  "monthly_spend_limit": "Plafond mensuel de dépenses",
+  "daily_api_requests": "Jour précédent · API · Requêtes",
+  "daily_billing_quantity": "Jour précédent · Quantité facturée",
+  "daily_billing_requests": "Jour précédent · Produit · Requêtes",
+  "requests_per_second_limit": "Par seconde · Requêtes · Plafond",
+  "tokens_per_minute_limit": "Par minute · Jetons · Plafond",
+  "tokens_per_month_limit": "Mensuel · Jetons · Plafond",
+  "api_spend_against_limit": "API · Dépenses",
+  "vibe_spend_against_limit": "Vibe · Dépenses",
+  "spend_limit_remaining": "Quota restant"
 }

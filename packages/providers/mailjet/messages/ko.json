@@ -4,5 +4,14 @@
   "permissions": "Mailjet의 공개 API 키와 비공개 키를 사용하세요. 이 자격 증명으로 이메일도 보낼 수 있습니다.",
   "keyId": "공개 API 키",
   "apiKey": "비공개 API 키",
-  "lifetime_messages_sent": "누적 발송 이메일 수"
+  "lifetime_messages_sent": "누적 발송 이메일 수",
+  "lifetime_messages_blocked": "누적 · 차단",
+  "lifetime_messages_bounced": "누적 · 반송",
+  "lifetime_messages_clicked": "누적 · 클릭",
+  "lifetime_messages_opened": "누적 · 열람",
+  "lifetime_messages_reported_spam": "누적 · 스팸 신고",
+  "lifetime_messages_unsubscribed": "누적 · 구독 취소",
+  "lifetime_messages_queued": "누적 · 대기 중인 메시지",
+  "lifetime_messages_deferred": "누적 · 지연된 메시지",
+  "daily_event_count": "유형별 일일 이메일 이벤트 수"
 }

@@ -4,5 +4,7 @@
   "permissions": "Usa una clave de API restringida con permiso de lectura para el correo transaccional.",
   "today_requests": "Solicitudes de envío de hoy",
   "today_delivered": "Correos entregados hoy",
-  "apiKey": "Clave de API"
+  "apiKey": "Clave de API",
+  "account_plan_credits": "Créditos del plan",
+  "daily_event_count": "Eventos diarios de correo por tipo"
 }

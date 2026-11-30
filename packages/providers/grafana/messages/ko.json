@@ -5,5 +5,9 @@
   "organization": "조직 슬러그",
   "apiKey": "Cloud Access Policy 토큰",
   "previous_month_logs_charge": "지난달 Logs 청구 금액",
-  "previous_month_metrics_charge": "지난달 Metrics 청구 금액"
+  "previous_month_metrics_charge": "지난달 Metrics 청구 금액",
+  "previous_month_product_charge": "지난달 · 제품별 · 비용",
+  "previous_month_included": "지난달 · 포함 할당량",
+  "previous_month_used": "지난달 · 사용량",
+  "previous_month_overage": "지난달 · 초과 사용량"
 }

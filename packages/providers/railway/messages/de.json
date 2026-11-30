@@ -5,5 +5,15 @@
   "workspaceId": "Arbeitsbereichs-UUID",
   "apiKey": "Arbeitsbereichstoken",
   "current_period_resource_cost": "Ressourcenkosten im Zeitraum",
-  "compute_hard_limit": "Hartes Compute-Limit"
+  "compute_hard_limit": "Hartes Compute-Limit",
+  "compute_soft_limit": "Compute · Ausgabenwarnschwelle",
+  "agent_hard_limit": "Railway Agent · Ausgabenobergrenze",
+  "agent_soft_limit": "Railway Agent · Ausgabenwarnschwelle",
+  "agent_spend": "Railway Agent · Ausgaben",
+  "agent_remaining_percent": "Railway Agent · Verbleibendes Kontingent · (%)",
+  "daily_memory_gb_minutes": "Vortag · Arbeitsspeicher · (GB·min)",
+  "daily_vcpu_minutes": "Vortag · CPU · (vCPU·min)",
+  "daily_egress_gb": "Vortag · Ausgehender Datenverkehr · (GB)",
+  "daily_disk_gb_minutes": "Vortag · Volume-Speicher · (GB·min)",
+  "daily_backup_gb_minutes": "Vortag · Backup-Speicher · (GB·min)"
 }

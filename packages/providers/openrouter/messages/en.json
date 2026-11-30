@@ -5,5 +5,12 @@
   "credits_purchased": "Purchased credits",
   "credits_used": "Used credits",
   "remaining_credits": "Remaining credits",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "Daily · Inference cost",
+  "daily_byok_inference_cost": "Daily · BYOK inference cost",
+  "daily_requests": "Daily · Requests",
+  "daily_prompt_tokens": "Daily · Prompt tokens",
+  "daily_completion_tokens": "Daily · Completion tokens",
+  "daily_reasoning_tokens": "Daily · Reasoning tokens",
+  "daily_cached_tokens": "Daily · Cached tokens"
 }

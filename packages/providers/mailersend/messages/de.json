@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "Tägliche Auslastung und Kontingent der MailerSend-API-Anfragen.",
-  "permissions": "Verwende ein separates MailerSend-API-Token mit den minimalen Rechten zum Abrufen des Kontingents.",
+  "description": "Tarifkontingente, Nachrichten- und API-Nutzung, Zusatzpakete und tägliche E-Mail-Ereignisse.",
+  "permissions": "Verwende ein separates MailerSend-API-Token mit den minimalen Rechten zum Abrufen des Kontingents. (analytics_read)",
   "daily_requests_used": "Heute genutzte API-Anfragen",
   "daily_request_limit": "Tägliches Limit für API-Anfragen",
-  "apiKey": "API-Token"
+  "apiKey": "API-Token",
+  "cycle_sent": "Im Nutzungszeitraum versendete Nachrichten",
+  "cycle_received": "Im Nutzungszeitraum empfangene Nachrichten",
+  "cycle_limit": "Nachrichtenlimit im Nutzungszeitraum",
+  "cycle_remaining": "Verbleibendes Nachrichtenkontingent",
+  "lifetime_emails_sent": "Vor Freigabe insgesamt gesendete E-Mails",
+  "resource_used": "Genutzte Ressourcen",
+  "resource_limit": "Ressourcenlimit des Tarifs",
+  "resource_remaining": "Übriges Ressourcenkontingent",
+  "requests_per_minute_limit": "API-Anfragenlimit pro Minute",
+  "retention_days": "Aufbewahrungsdauer der Aktivitäten in Tagen",
+  "purchased_addon": "Gekaufte Zusatzmenge",
+  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ"
 }

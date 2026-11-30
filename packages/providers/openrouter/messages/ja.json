@@ -5,5 +5,12 @@
   "credits_purchased": "購入済みクレジット",
   "credits_used": "使用済みクレジット",
   "remaining_credits": "クレジット残高",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "日次推論費用",
+  "daily_byok_inference_cost": "日次持ち込みキーの推論費用",
+  "daily_requests": "日次リクエスト",
+  "daily_prompt_tokens": "日次入力トークン",
+  "daily_completion_tokens": "日次出力トークン",
+  "daily_reasoning_tokens": "日次推論トークン",
+  "daily_cached_tokens": "日次キャッシュ済みトークン"
 }

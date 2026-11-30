@@ -1,8 +1,11 @@
 {
   "name": "Mailgun",
   "apiKey": "Clé API",
-  "description": "Courriels envoyés ce mois-ci et plafond personnalisé des domaines de la région américaine.",
+  "description": "Plafond mensuel d’envoi US, messages facturables, usage des produits et événements e-mail du compte et des sous-comptes.",
   "permissions": "Configurez un plafond mensuel personnalisé et utilisez une clé API de compte avec le rôle Analyst.",
   "monthly_messages_sent": "Courriels envoyés ce mois-ci",
-  "monthly_custom_limit": "Plafond mensuel personnalisé de courriels"
+  "monthly_custom_limit": "Plafond mensuel personnalisé de courriels",
+  "daily_billable_processed": "E-mails facturables traités par jour",
+  "daily_product_usage": "Usage quotidien par indicateur produit",
+  "daily_event_count": "Événements e-mail quotidiens par type"
 }

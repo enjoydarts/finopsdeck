@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "Ausgehender Traffic",
   "included_traffic_bytes": "Enthaltener Traffic",
   "serverId": "Server-ID",
-  "apiKey": "API-Token"
+  "apiKey": "API-Token",
+  "inbound_traffic_bytes": "Eingehender Datenverkehr",
+  "daily_sampled_peak_cpu": "Täglicher CPU-Spitzenmesswert (100 % pro vCPU)",
+  "daily_sampled_peak_disk_read_operations": "Täglicher Spitzenmesswert für Datenträgerlesevorgänge",
+  "daily_sampled_peak_disk_write_operations": "Täglicher Spitzenmesswert für Datenträgerschreibvorgänge",
+  "daily_sampled_peak_disk_read_bandwidth": "Täglicher Spitzenmesswert für den Datenträgerlesedurchsatz",
+  "daily_sampled_peak_disk_write_bandwidth": "Täglicher Spitzenmesswert für den Datenträgerschreibdurchsatz",
+  "daily_sampled_peak_inbound_bandwidth": "Täglicher Spitzenmesswert für die eingehende Bandbreite",
+  "daily_sampled_peak_outbound_bandwidth": "Täglicher Spitzenmesswert für die ausgehende Bandbreite"
 }

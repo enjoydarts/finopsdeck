@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "AWS 무료 계정 플랜을 사용 중인 계정의 남은 크레딧을 미국 달러로 조회합니다.",
-  "permissions": "리소스 *에 freetier:GetAccountPlanState 권한만 허용하세요. 임시 자격 증명을 사용하는 경우 해당 세션 토큰도 입력하세요.",
+  "permissions": "리소스 *에 freetier:GetAccountPlanState, freetier:GetFreeTierUsage 권한만 허용하세요. 임시 자격 증명을 사용하는 경우 해당 세션 토큰도 입력하세요.",
   "accessKeyId": "액세스 키 ID",
   "secretAccessKey": "보안 액세스 키",
   "sessionToken": "세션 토큰(임시 자격 증명 전용)",
-  "free_plan_credits": "무료 계정 플랜 잔여 크레딧"
+  "free_plan_credits": "무료 계정 플랜 잔여 크레딧",
+  "free_tier_used": "프리 티어 · 사용량",
+  "free_tier_forecast": "프리 티어 · 예상 사용량",
+  "free_tier_limit": "프리 티어 · 한도",
+  "free_tier_remaining": "프리 티어 · 잔여 할당량",
+  "plan_seconds_remaining": "요금제 만료까지 남은 시간 · (s)"
 }

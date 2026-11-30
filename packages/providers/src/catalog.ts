@@ -1,9 +1,13 @@
 import type { Capability, CredentialField, Manifest, MetricKind, Unit, ConnectionDefinition } from '../../plugin-sdk/src/types.ts'
 import { validateManifests } from '../../plugin-sdk/src/validation.ts'
+import { platformMetrics } from './platform-metrics.ts'
+import { priorityMetrics } from './priority-metrics.ts'
+import { serviceMetrics } from './service-metrics.ts'
+import { mailAccountMetrics } from './mail-account-metrics.ts'
+import { supplementalAdapters } from './supplemental-adapters.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
-const databaseFields: readonly CredentialField[] = [
-  {id:'databaseId', kind:'text', labelKey:'databaseId', required:true},
+const upstashFields: readonly CredentialField[] = [
   {id:'email', kind:'text', labelKey:'email', required:true}, apiKey
 ]
 type Metric = readonly [string, Unit, MetricKind]
@@ -22,16 +26,39 @@ interface Definition {
   maxRequests?: number
   metrics: Metric[]
 }
+const primaryMetrics = new Set<string>()
+export function isPrimaryMetric(key: string): boolean {
+  return primaryMetrics.has(key)
+}
 function manifest(def: Definition): Manifest {
+  for (const [key] of def.metrics) primaryMetrics.add(def.id + '.' + key)
   const synthetic = def.auth === 'manual'
   const fields = def.fields ?? (synthetic ? [] : [apiKey])
+  const reports = supplementalAdapters.get(def.id) ?? []
+  const metrics = [
+    ...def.metrics, ...(platformMetrics[def.id] ?? []), ...(priorityMetrics[def.id] ?? []),
+    ...(serviceMetrics[def.id] ?? []), ...(mailAccountMetrics[def.id] ?? [])
+  ]
+  const capabilities = [...new Set<Capability>([
+    ...def.capabilities,
+    ...metrics.map(([,unit,kind]): Capability =>
+      kind === 'limit' ? 'quota' : kind === 'cost' ? 'cost' : kind === 'balance' ? 'balance'
+        : unit === 'money' && def.capabilities.includes('cost') ? 'cost' : 'usage')
+  ])]
+  const additionalScopes: Record<string,readonly string[]> = {
+    aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'], supabase: ['analytics_usage_read'],
+    fal: ['auth:keys:read','account:users:read'], brevo: ['Account: Read'], sendgrid: ['stats.global.read'],
+    mailersend: ['analytics_read']
+  }
+  const allowedOrigins = def.origin ? [...new Set([def.origin,...reports.flatMap(report => report.origin ? [report.origin] : [])])] : []
   return {
     id:def.id, name:def.name, version:'1.0.0', sdkVersion:'1', category:def.category, docsUrl:def.docsUrl,
-    verification:'fixture_tested', synthetic, capabilities:def.capabilities, allowedOrigins:def.origin ? [def.origin] : [], fields,
-    connections:[{id:def.auth, kind:def.auth, recommended:true, fields, scopes:def.scopes ?? [], docsUrl:def.docsUrl, risk:def.risk}],
+    verification:'fixture_tested', synthetic, capabilities, allowedOrigins, fields,
+    connections:[{id:def.auth, kind:def.auth, recommended:true, fields, scopes:[...(def.scopes ?? []),...(additionalScopes[def.id] ?? [])],
+      docsUrl:def.docsUrl, risk:def.risk}],
     jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:def.minIntervalSeconds ?? 300,
-      maxRequests:synthetic ? 0 : def.maxRequests ?? 1, capabilities:def.capabilities}],
-    metrics:def.metrics.map(([key,unit,kind]) => ({id:def.id + '.' + key,unit,kind}))
+      maxRequests:synthetic ? 0 : def.maxRequests ?? 1 + reports.length, capabilities}],
+    metrics:metrics.map(([key,unit,kind]) => ({id:def.id + '.' + key,unit,kind}))
   }
 }
 
@@ -50,7 +77,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
-    origin:'https://api.cloudflare.com', capabilities:['usage','cost'], auth:'api_token', risk:'read_only', maxRequests:3,
+    origin:'https://api.cloudflare.com', capabilities:['usage','cost','quota'], auth:'api_token', risk:'read_only', maxRequests:3,
     scopes:['Account Analytics Read','Billing Read','D1 Metadata Read'],
     fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true}, apiKey],
     metrics:[
@@ -58,6 +85,7 @@ export const providerCatalog: readonly Manifest[] = [
       ['workers_analytics_requests','requests','period_total'], ['workers_analytics_cpu_ms','ms','period_total'],
       ['d1_analytics_rows_read','rows','period_total'], ['d1_analytics_rows_written','rows','period_total'],
       ['r2_analytics_operations','requests','period_total'],
+      ['r2_standard_class_a_analytics','requests','period_total'], ['r2_standard_class_b_analytics','requests','period_total'],
       ['kv_analytics_reads','requests','period_total'], ['kv_analytics_writes','requests','period_total'],
       ['kv_analytics_deletes','requests','period_total'], ['kv_analytics_lists','requests','period_total'],
       ['current_period_billed_usage_cost','money','cost'],
@@ -65,7 +93,18 @@ export const providerCatalog: readonly Manifest[] = [
       ['r2_billed_usage_cost','money','cost'], ['kv_billed_usage_cost','money','cost'],
       ['workers_ai_billed_usage_cost','money','cost'], ['vectorize_billed_usage_cost','money','cost'],
       ['stream_billed_usage_cost','money','cost'], ['images_billed_usage_cost','money','cost'],
-      ['other_billed_usage_cost','money','cost']
+      ['other_billed_usage_cost','money','cost'],
+      ['daily_billed_usage_cost','money','cost'],
+      ['daily_workers_billed_usage_cost','money','cost'], ['daily_d1_billed_usage_cost','money','cost'],
+      ['daily_r2_billed_usage_cost','money','cost'], ['daily_kv_billed_usage_cost','money','cost'],
+      ['daily_workers_ai_billed_usage_cost','money','cost'], ['daily_vectorize_billed_usage_cost','money','cost'],
+      ['daily_stream_billed_usage_cost','money','cost'], ['daily_images_billed_usage_cost','money','cost'],
+      ['daily_other_billed_usage_cost','money','cost'],
+      ['workers_standard_metered_requests','requests','period_total'], ['workers_standard_included_requests','requests','limit'],
+      ['workers_standard_metered_cpu_ms','ms','period_total'], ['workers_standard_included_cpu_ms','ms','limit'],
+      ['r2_standard_metered_class_a','requests','period_total'], ['r2_standard_included_class_a','requests','limit'],
+      ['r2_standard_metered_class_b','requests','period_total'], ['r2_standard_included_class_b','requests','limit'],
+      ['r2_standard_metered_storage','byte_months','period_total'], ['r2_standard_included_storage','byte_months','limit']
     ]
   }),
   manifest({
@@ -149,7 +188,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'upstash', name:'Upstash', category:'database', docsUrl:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
-    origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:databaseFields, scopes:['Read Only'],
+    origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:upstashFields, maxRequests:9, scopes:['Read Only'],
     metrics:[['daily_commands','commands','period_total'], ['daily_reads','requests','period_total'], ['daily_writes','requests','period_total']]
   }),
   manifest({

@@ -87,6 +87,9 @@
                 <td>{measurementCoverage(locale, row.coverage)}</td>
                 <td>{measurementCompleteness(locale, row.completeness)}</td>
                 <td class="cell-period">
+                  {#if row.reportedDate}
+                    <time datetime={row.reportedDate}>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(row.reportedDate))}</time>
+                  {/if}
                   {#if row.periodStart}
                     <span>{t(locale, 'common.from')}</span>
                     <time datetime={row.periodStart}>{formatDateTime(locale, timeZone, row.periodStart)}</time>
@@ -99,7 +102,7 @@
                     <span>{t(locale, 'metric.resetAt')}</span>
                     <time datetime={row.resetAt}>{formatDateTime(locale, timeZone, row.resetAt)}</time>
                   {/if}
-                  {#if !row.periodStart && !row.periodEnd && !row.resetAt}
+                  {#if !row.periodStart && !row.periodEnd && !row.resetAt && !row.reportedDate}
                     {t(locale, 'common.emptyValue')}
                   {/if}
                 </td>

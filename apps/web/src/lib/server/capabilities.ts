@@ -1,0 +1,33 @@
+import { capabilityKeys, type CapabilityReport, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
+
+export type ConnectionCapabilityReport = CapabilityReport;
+
+export async function loadConnectionCapabilities(db: D1Database, connectionId: string): Promise<ConnectionCapabilityReport | null> {
+  const row = await db.prepare('SELECT report FROM connection_capabilities WHERE connection_id = ?')
+    .bind(connectionId).first<{report:string}>();
+  if (!row) return null;
+  const stored = JSON.parse(row.report) as Partial<CapabilityReport>;
+  return Object.fromEntries(capabilityKeys.map(key => [key,stored[key] ?? 'unknown'])) as ConnectionCapabilityReport;
+}
+
+export function capabilityWrite(db: D1Database, job: {connectionId:string;generation:number;leaseToken:string;observedAt:string;historyDate?:string}, report: CapabilityReport) {
+  // Unknown means that this source was not tested. Retain earlier evidence until a scoped check changes it.
+  const evidence = Object.fromEntries(capabilityKeys.flatMap(key => report[key] === 'unknown' ? [] : [[key,report[key]]]));
+  const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
+    WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?)` : '';
+  return db.prepare(`INSERT INTO connection_capabilities (connection_id,checked_at,report)
+    SELECT c.id, ?, ? FROM connections c WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard}
+    ON CONFLICT (connection_id) DO UPDATE SET checked_at = excluded.checked_at,
+      report = json_patch(connection_capabilities.report,excluded.report)
+    WHERE excluded.checked_at >= connection_capabilities.checked_at
+  `).bind(job.observedAt,JSON.stringify(evidence),job.connectionId,job.generation,job.leaseToken,
+    ...(job.historyDate ? [job.historyDate] : []));
+}
+
+export function mergeCollectionSources(previous: string | null, current?: readonly CollectionSource[]) {
+  if (!current) return null;
+  const collected = previous ? JSON.parse(previous) as CollectionSource[] : [];
+  const byId = new Map(collected.map(source => [source.id, source]));
+  for (const source of current) byId.set(source.id,source);
+  return JSON.stringify([...byId.values()]);
+}

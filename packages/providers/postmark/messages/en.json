@@ -3,5 +3,10 @@
   "description": "Outbound email volume for one Postmark server over the previous complete reporting day.",
   "permissions": "Use the API token for the Postmark server. This token can also send email.",
   "daily_emails_sent": "Daily emails sent",
-  "apiKey": "Server API token"
+  "apiKey": "Server API token",
+  "daily_bounced": "Daily · Bounces",
+  "daily_api_errors": "Daily · API errors",
+  "daily_spam_complaints": "Daily · Spam reports",
+  "daily_opens": "Daily · Opens",
+  "daily_unique_opens": "Daily · Unique opens"
 }

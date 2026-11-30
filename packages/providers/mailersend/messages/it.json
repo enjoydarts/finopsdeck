@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "Utilizzo e quota giornalieri delle richieste all’API di MailerSend.",
-  "permissions": "Usa un token dedicato dell’API di MailerSend con le autorizzazioni minime per leggere la quota.",
+  "description": "Quote del piano, utilizzo di messaggi e API, componenti aggiuntivi e attività email giornaliera.",
+  "permissions": "Usa un token dedicato dell’API di MailerSend con le autorizzazioni minime per leggere la quota. (analytics_read)",
   "daily_requests_used": "Richieste API utilizzate oggi",
   "daily_request_limit": "Limite giornaliero delle richieste API",
-  "apiKey": "Token API"
+  "apiKey": "Token API",
+  "cycle_sent": "Messaggi inviati nel ciclo",
+  "cycle_received": "Messaggi ricevuti nel ciclo",
+  "cycle_limit": "Quota messaggi per ciclo",
+  "cycle_remaining": "Quota messaggi rimanente",
+  "lifetime_emails_sent": "Email inviate prima della verifica, totali",
+  "resource_used": "Risorse utilizzate",
+  "resource_limit": "Limite di risorse del piano",
+  "resource_remaining": "Risorse ancora disponibili",
+  "requests_per_minute_limit": "Limite richieste API al minuto",
+  "retention_days": "Giorni di conservazione delle attività",
+  "purchased_addon": "Quantità di componenti aggiuntivi acquistati",
+  "daily_event_count": "Eventi email giornalieri per tipo"
 }

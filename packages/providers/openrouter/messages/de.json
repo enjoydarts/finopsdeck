@@ -5,5 +5,12 @@
   "credits_purchased": "Gekaufte Credits",
   "credits_used": "Verbrauchte Credits",
   "remaining_credits": "Verbleibende Credits",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "Tageswerte · Inferenzkosten",
+  "daily_byok_inference_cost": "Tageswerte · Inferenzkosten mit eigenem Schlüssel",
+  "daily_requests": "Tageswerte · Anfragen",
+  "daily_prompt_tokens": "Tageswerte · Eingabetoken",
+  "daily_completion_tokens": "Tageswerte · Ausgabetoken",
+  "daily_reasoning_tokens": "Tageswerte · Reasoning-Token",
+  "daily_cached_tokens": "Tageswerte · Cache-Token"
 }

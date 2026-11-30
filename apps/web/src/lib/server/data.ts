@@ -25,6 +25,7 @@ export interface Metric {
   completeness: string;
   periodStart: string | null;
   periodEnd: string | null;
+  reportedDate?: string | null;
   providerUpdatedAt: string | null;
   resetAt: string | null;
 }
@@ -55,7 +56,8 @@ const connectionColumns = `id, provider_id AS providerId, label, status, last_co
 const metricColumns = `m.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId,
   m.metric_id AS metricId, m.resource_id AS resourceId, m.kind, m.value, m.unit, NULLIF(m.currency, '') AS currency,
   m.source, m.quality, m.observed_at AS observedAt, m.coverage, m.completeness,
-  m.period_start AS periodStart, m.period_end AS periodEnd, m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
+  m.period_start AS periodStart, m.period_end AS periodEnd, m.reported_date AS reportedDate,
+  m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
 
 export async function connections(db: D1Database): Promise<Connection[]> {
   return (await db.prepare(`SELECT ${connectionColumns} FROM connections ORDER BY created_at DESC, id LIMIT 100`).all<Connection>()).results;
@@ -92,11 +94,15 @@ export async function collectionInventory(db: D1Database, connectionId: string, 
 
 interface MetricQuery {
   connectionId?: string;
+  resourceId?: string;
+  resourceScoped?: boolean;
   kinds?: readonly string[];
   metricId?: string;
   excludeMetricId?: string;
   window?: { from?: string; to?: string };
   history?: boolean;
+  reportingWindow?: boolean;
+  reportedDays?: { from?: string; to?: string };
   limit: number;
   offset?: number;
 }
@@ -105,17 +111,33 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
   const table = options.history ? 'observations' : 'metric_current';
   const conditions: string[] = [];
   const args: Array<string | number> = [];
+  const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';
   if (options.connectionId) {
     conditions.push('m.connection_id = ?');
     args.push(options.connectionId);
   }
+  if (options.resourceId !== undefined) {
+    conditions.push('m.resource_id = ?');
+    args.push(options.resourceId);
+  }
+  if (options.resourceScoped) conditions.push("m.coverage = 'resource'");
   if (options.window?.from) {
-    conditions.push('m.observed_at >= ?');
-    args.push(options.window.from);
+    if (options.reportedDays?.from) {
+      conditions.push(`((m.reported_date IS NULL AND ${dateColumn} >= ?) OR m.reported_date >= ?)`);
+      args.push(options.window.from,options.reportedDays.from);
+    } else {
+      conditions.push(dateColumn + ' >= ?');
+      args.push(options.window.from);
+    }
   }
   if (options.window?.to) {
-    conditions.push('m.observed_at < ?');
-    args.push(options.window.to);
+    if (options.reportedDays?.to) {
+      conditions.push(`((m.reported_date IS NULL AND ${dateColumn} < ?) OR m.reported_date <= ?)`);
+      args.push(options.window.to,options.reportedDays.to);
+    } else {
+      conditions.push(dateColumn + ' < ?');
+      args.push(options.window.to);
+    }
   }
   if (options.metricId) {
     conditions.push('m.metric_id = ?');
@@ -129,10 +151,19 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
     conditions.push(`m.kind IN (${options.kinds.map(() => '?').join(', ')})`);
     args.push(...options.kinds);
   }
+  if (options.history && options.reportingWindow) {
+    conditions.push(`((m.period_start IS NULL AND m.reported_date IS NULL) OR m.observed_at = (
+      SELECT recent.observed_at FROM observations recent
+      WHERE recent.connection_id = m.connection_id AND recent.resource_id = m.resource_id
+        AND recent.metric_id = m.metric_id AND recent.currency = m.currency
+        AND recent.period_start IS m.period_start AND recent.period_end IS m.period_end AND recent.reported_date IS m.reported_date
+      ORDER BY COALESCE(recent.provider_updated_at,recent.observed_at) DESC, recent.observed_at DESC LIMIT 1
+    ))`);
+  }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const result = await db.prepare(`SELECT ${metricColumns} FROM ${table} m
     JOIN connections c ON c.id = m.connection_id ${where}
-    ORDER BY m.observed_at DESC, m.connection_id, m.resource_id, m.metric_id, m.currency LIMIT ? OFFSET ?`)
+    ORDER BY ${dateColumn} DESC, m.connection_id, m.resource_id, m.metric_id, m.currency LIMIT ? OFFSET ?`)
     .bind(...args, options.limit, options.offset ?? 0).all<Metric>();
   return result.results;
 }

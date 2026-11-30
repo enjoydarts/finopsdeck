@@ -4,5 +4,14 @@
   "permissions": "Verwenden Sie einen dedizierten Admin-API-Schlüssel von Mistral. Die Vorschau-API erfordert ein freigeschaltetes Enterprise-Konto und der Schlüssel erlaubt die Verwaltung von Organisationsressourcen.",
   "apiKey": "Admin-API-Schlüssel",
   "current_spend_against_limit": "Aktuell auf das Limit angerechnete Ausgaben",
-  "monthly_spend_limit": "Monatliches Ausgabenlimit"
+  "monthly_spend_limit": "Monatliches Ausgabenlimit",
+  "daily_api_requests": "Vortag · API · Anfragen",
+  "daily_billing_quantity": "Vortag · Abgerechnete Menge",
+  "daily_billing_requests": "Vortag · Produkt · Anfragen",
+  "requests_per_second_limit": "Pro Sekunde · Anfragen · Limit",
+  "tokens_per_minute_limit": "Pro Minute · Token · Limit",
+  "tokens_per_month_limit": "Monatlich · Token · Limit",
+  "api_spend_against_limit": "API · Ausgaben",
+  "vibe_spend_against_limit": "Vibe · Ausgaben",
+  "spend_limit_remaining": "Verbleibendes Kontingent"
 }

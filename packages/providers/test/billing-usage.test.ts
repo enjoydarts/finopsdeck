@@ -17,7 +17,7 @@ const fixtures = [
     metrics:[['current_period_resource_cost','18.1234567890123456789','money','cost','USD','2026-11-17T00:00:00.000Z','2026-12-17T00:00:00.000Z'],
       ['compute_hard_limit','50','money','limit','USD','2026-11-17T00:00:00.000Z','2026-12-17T00:00:00.000Z']]},
   {id:'algolia',credentials:{apiKey,applicationId},method:'GET',
-    url:'https://usage.algolia.com/1/usage/total_search_requests,data_size?granularity=daily&startDate=2026-11-29T00%3A00%3A00.000Z&endDate=2026-11-29T23%3A59%3A59.999Z',
+    url:'https://usage.algolia.com/1/usage/total_search_requests,data_size,records,file_size,total_search_operations,total_recommend_requests,querysuggestions_total_search_requests,querysuggestions_total_search_operations,total_acl_operations,total_indexing_operations,total_records_operations,total_synonym_operations,total_rules_operations,total_write_operations,total_read_operations,total_operations?granularity=daily&startDate=2026-11-29T00%3A00%3A00.000Z&endDate=2026-11-29T23%3A59%3A59.999Z',
     headers:{'x-algolia-api-key':apiKey,'x-algolia-application-id':applicationId},
     resourceId:'application/' + applicationId,coverage:'resource',
     metrics:[['daily_search_requests','120','requests','period_total',undefined,'2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z'],
@@ -44,6 +44,7 @@ for (const example of fixtures) {
     let reads = 0
     const result = await collectProvider(example.id,example.credentials,asOf,async (url,init) => {
       reads++
+      if (example.id === 'railway' && JSON.parse(String(init?.body)).operationName !== 'WorkspaceUsageContext') return new Response(null,{status:403})
       assert.equal(String(url),example.url)
       assert.equal(init?.method,example.method)
       assert.equal(init?.redirect,'manual')
@@ -60,7 +61,7 @@ for (const example of fixtures) {
       } else assert.equal(init?.body,undefined)
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,1)
+    assert.equal(reads,example.id === 'railway' ? 3 : 1)
     assert.deepEqual(result.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency,row.periodStart,row.periodEnd]),
       example.metrics.map(([id,...values]) => [example.id + '.' + id,...values]))
     for (const row of result) {

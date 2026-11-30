@@ -4,5 +4,10 @@
   "permissions": "账户 Auth Token 权限较广。FinOpsDeck 仅读取资金余额。",
   "apiKey": "账户 Auth Token",
   "accountSid": "账户 SID",
-  "account_balance": "账户余额"
+  "account_balance": "账户余额",
+  "daily_reported_usage_cost": "每日报告的使用费",
+  "daily_sms": "每日短信",
+  "daily_mms": "每日彩信",
+  "daily_calls": "每日通话",
+  "daily_call_minutes": "每日通话时长"
 }

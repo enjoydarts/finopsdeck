@@ -5,5 +5,9 @@
   "organization": "組織識別碼",
   "apiKey": "Cloud Access Policy 權杖",
   "previous_month_logs_charge": "上月 Logs 費用",
-  "previous_month_metrics_charge": "上月 Metrics 費用"
+  "previous_month_metrics_charge": "上月 Metrics 費用",
+  "previous_month_product_charge": "上月 · 依產品 · 費用",
+  "previous_month_included": "上月 · 方案內額度",
+  "previous_month_used": "上月 · 用量",
+  "previous_month_overage": "上月 · 超額用量"
 }

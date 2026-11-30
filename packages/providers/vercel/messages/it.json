@@ -4,5 +4,8 @@
   "permissions": "Usa un token con il ruolo OrgViewer per un’organizzazione con team Enterprise.",
   "apiKey": "Token di accesso",
   "organizationId": "ID organizzazione",
-  "daily_billed_cost": "Costo giornaliero fatturato"
+  "daily_billed_cost": "Costo giornaliero fatturato",
+  "daily_effective_cost": "Giorno precedente · Costo effettivo",
+  "daily_consumed_quantity": "Giorno precedente · Utilizzo",
+  "daily_pricing_quantity": "Giorno precedente · Quantità fatturata"
 }

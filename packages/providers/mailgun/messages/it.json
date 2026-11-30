@@ -1,8 +1,11 @@
 {
   "name": "Mailgun",
   "apiKey": "Chiave API",
-  "description": "Email inviate nel mese e limite personalizzato per i domini nella regione USA.",
+  "description": "Limite mensile USA, messaggi fatturabili, uso dei prodotti ed eventi email giornalieri dell’account e dei suoi sottoaccount.",
   "permissions": "Configura un limite mensile personalizzato e usa una chiave API dell’account con il ruolo Analyst.",
   "monthly_messages_sent": "Email inviate questo mese",
-  "monthly_custom_limit": "Limite mensile personalizzato di email"
+  "monthly_custom_limit": "Limite mensile personalizzato di email",
+  "daily_billable_processed": "Email fatturabili elaborate al giorno",
+  "daily_product_usage": "Utilizzo giornaliero per metrica prodotto",
+  "daily_event_count": "Eventi email giornalieri per tipo"
 }

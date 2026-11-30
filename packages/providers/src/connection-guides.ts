@@ -68,6 +68,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'Supabase → Account → Access Tokens'],
       ['choose', 'Generate new token'],
       ['assign', 'Disk Config Read (infra_disk_config_read)'],
+      ['assign', 'Analytics Usage Read (analytics_usage_read)'],
       ['choose', 'Generate token'],
       ['copy', 'Fine-grained personal access token', 'apiKey'],
       ['copy', '/dashboard/project/<project-ref>', 'projectId']
@@ -100,6 +101,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'Brevo → Settings → SMTP & API → API Keys & MCP'],
       ['choose', 'Generate API key → Verify → Name → Access: Restricted'],
       ['assign', 'Transactional email → Read'],
+      ['assign', 'Account → Read'],
       ['copy', 'API key', 'apiKey'],
       ['choose', 'I’ve saved my key']
     ]
@@ -142,6 +144,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'SendGrid → Settings → API Keys'],
       ['choose', 'Create API Key → Custom Access'],
       ['assign', 'user.credits.read'],
+      ['assign', 'stats.global.read'],
       ['choose', 'Create & View'],
       ['copy', 'API key', 'apiKey']
     ]
@@ -176,8 +179,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'Upstash Console → Account → Developer API'],
       ['choose', 'Create API Key → Read Only → Submit'],
       ['copy', 'Developer API key', 'apiKey'],
-      ['copy', 'Account → Email', 'email'],
-      ['copy', 'Redis → Database details → Database ID', 'databaseId']
+      ['copy', 'Account → Email', 'email']
     ]
   }],
   ['digitalocean', {
@@ -203,6 +205,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     url: 'https://www.mailersend.com/help/managing-api-tokens',
     steps: [
       ['open', 'MailerSend → Developer Tools → API tokens'],
+      ['assign', 'Custom access → Analytics → Read'],
       ['choose', 'Create new token → Expiration → Generate token'],
       ['copy', 'API token', 'apiKey']
     ]
@@ -247,6 +250,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'fal Dashboard → Keys'],
       ['choose', 'Account API key'],
       ['assign', 'billing:usage:read'],
+      ['assign', 'auth:keys:read + account:users:read'],
       ['copy', 'Account key (key ID and secret)', 'apiKey']
     ]
   }],
@@ -338,6 +342,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'Qdrant Cloud → Access Management → Cloud Management Keys'],
       ['choose', 'Create key'],
       ['assign', 'read:clusters'],
+      ['assign', 'read:payment_information'],
       ['copy', 'Cloud Management Key', 'apiKey'],
       ['copy', 'Cloud account UUID', 'accountUuid'],
       ['copy', 'Cluster ID', 'clusterId']

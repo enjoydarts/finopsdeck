@@ -1,7 +1,38 @@
-import { error } from '@sveltejs/kit';
-import type { PageServerLoad } from './$types';
+import { error, fail } from '@sveltejs/kit';
+import type { Actions, PageServerLoad } from './$types';
+import { cardDefinitions } from './card-definitions.server';
 import { t } from '$lib/i18n';
-import { collectionInventory, connection, metrics, queryMetrics } from '$lib/server/data';
+import { collectionInventory, connection, queryMetrics } from '$lib/server/data';
+import { loadConnectionCostRecords } from '$lib/server/cost-records';
+import { loadConnectionCapabilities } from '$lib/server/capabilities';
+import { listQuotaWindows } from '$lib/server/quota-windows';
+import { resourceList } from './resource-list.server';
+import { discoverConnectionCapabilities, findProviderContract } from '$lib/providers';
+import type { CapabilityKey } from '../../../../../../../packages/plugin-sdk/src/metric-definitions.ts';
+import { getBackfill, historyRange, queueBackfill } from '$lib/server/history';
+import { enqueueConnection } from '$lib/server/collector';
+import { readForm } from '$lib/server/forms';
+import { outboundProviders } from '$lib/server/outbound-providers';
+import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
+import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
+
+async function authorizationAllowsHistory(db: D1Database, id: string, providerId: string) {
+  const outbound = outboundProviders.get(providerId);
+  return !outbound || Boolean(outbound.historyCredentials) ||
+    !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
+}
+
+async function sourcesFor(db: D1Database,id: string): Promise<CollectionSource[]> {
+  const raw = await db.prepare('SELECT collection_sources FROM connections WHERE id = ?')
+    .bind(id).first<string>('collection_sources');
+  if (!raw) return [];
+  try {
+    return (JSON.parse(raw) as CollectionSource[]).filter(({id,status}) =>
+      ['billing','inventory','analytics'].includes(id) && ['available','no_data','unavailable'].includes(status));
+  } catch {
+    return [];
+  }
+}
 
 export const load: PageServerLoad = async ({ locals, params, url }) => {
   const db = locals.env.DB;
@@ -9,12 +40,74 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   if (!found) error(404, t(locals.locale, 'error.connectionNotFound'));
   const requestedPage = url.searchParams.get('databases') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(requestedPage) ? Number(requestedPage) : 1;
-  const [inventory, history] = await Promise.all([
+  const cadence = providerHistoryCadence(found.providerId);
+  const requestedView = url.searchParams.get('view');
+  const resourcePage = url.searchParams.get('resources') ?? '';
+  const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows] = await Promise.all([
     found.providerId === 'cloudflare' ? collectionInventory(db, found.id, 'cloudflare.d1_storage', page) : null,
-    metrics(db, found.id, true, 168)
+    found.providerId === 'cloudflare' ? sourcesFor(db,found.id) : [],
+    cadence ? getBackfill(db,found.id) : null,
+    cadence ? authorizationAllowsHistory(db,found.id,found.providerId) : false,
+    loadConnectionCapabilities(db, found.id),
+    db.prepare('SELECT DISTINCT kind FROM metric_current WHERE connection_id = ?').bind(found.id).all<{kind: string}>(),
+    db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
+      OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
+    listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id })
   ]);
-  const current = await queryMetrics(db, {
-    connectionId: found.id, limit: 500, ...(inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {})
-  });
-  return { connection: found, metrics: current, history, inventory };
+  const declared = findProviderContract(found.providerId)?.capabilities;
+  const states = { ...discoverConnectionCapabilities(found.providerId, { observations: [], sources }) };
+  const supportedByData = new Set<CapabilityKey>();
+  for (const {kind} of evidence.results) {
+    supportedByData.add(kind === 'limit' ? 'quotas' : kind === 'balance' ? 'balance' : kind === 'cost' ? 'billing' : 'usage');
+  }
+  if (hasResourceHistory || inventory?.available || windows.some((window) => window.scope === 'resource')) supportedByData.add('resources');
+  if (windows.length) supportedByData.add('quotas');
+  for (const key of ['billing','balance','usage','quotas','resources'] as const) {
+    const stored = report?.[key];
+    if (stored && stored !== 'unknown') states[key] = stored;
+    if (states[key] === 'unknown') {
+      if (supportedByData.has(key)) states[key] = 'supported';
+      else if (declared?.[key] === 'unsupported') states[key] = 'unsupported';
+    }
+  }
+  const views = { usage: states.usage === 'supported' || states.quotas === 'supported',
+    billing: states.billing === 'supported' || states.balance === 'supported', resources: states.resources === 'supported' };
+  const view = (requestedView === 'usage' || requestedView === 'billing' || requestedView === 'resources')
+    && views[requestedView] ? requestedView : 'overview';
+  const kinds = view === 'billing' ? ['cost', 'balance'] : view === 'usage' ? ['counter','delta','gauge','limit','period_total'] : undefined;
+  const [current, history, resources, costs] = await Promise.all([
+    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, limit: 500,
+      ...(view === 'overview' && inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {}) }),
+    view === 'resources' ? [] : queryMetrics(db, { connectionId: found.id, kinds, history: true, limit: 168 }),
+    view === 'resources' ? resourceList(db, found.id, /^[1-9]\d{0,5}$/.test(resourcePage) ? Number(resourcePage) : 1) : null,
+    view === 'billing' ? loadConnectionCostRecords(db, found.id) : []
+  ]);
+  return {
+    connection: found, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    cadence: canImport ? cadence : null,
+    latestDate: new Date(Date.now() - 86_400_000).toISOString().slice(0,10)
+  };
+};
+
+export const actions: Actions = {
+  history: async ({locals,params,request}) => {
+    const { DB } = locals.env;
+    const found = await connection(DB,params.id);
+    if (!found) return fail(404,{error:'error.connectionNotFound' as const});
+    const form = await readForm(request,locals.locale);
+    const range = historyRange(form.get('from'),form.get('to'),found.providerId);
+    if (!range || !await authorizationAllowsHistory(DB,found.id,found.providerId)) {
+      return fail(400,{error:'history.invalidRange' as const});
+    }
+    if (!await queueBackfill(DB,found.id,range)) return fail(409,{error:'error.conflict' as const});
+    await enqueueConnection(locals.env,found.id);
+    return {success:'history.queued' as const};
+  },
+  cancelHistory: async ({locals,params}) => {
+    const { meta } = await locals.env.DB.prepare(`
+      UPDATE connection_backfills SET status='canceled', last_error=NULL WHERE connection_id=? AND status='pending'
+    `).bind(params.id).run();
+    if (!meta.changes) return fail(409,{error:'error.conflict' as const});
+    return {success:'history.canceled' as const};
+  }
 };

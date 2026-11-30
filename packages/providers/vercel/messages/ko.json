@@ -4,5 +4,8 @@
   "permissions": "Enterprise 팀이 있는 조직에서 OrgViewer 역할의 토큰을 사용하세요.",
   "apiKey": "액세스 토큰",
   "organizationId": "조직 ID",
-  "daily_billed_cost": "일일 청구액"
+  "daily_billed_cost": "일일 청구액",
+  "daily_effective_cost": "전날 · 실효 비용",
+  "daily_consumed_quantity": "전날 · 사용량",
+  "daily_pricing_quantity": "전날 · 청구 수량"
 }

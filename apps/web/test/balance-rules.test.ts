@@ -13,7 +13,9 @@ const start = Date.parse('2026-11-29T10:00:00.000Z');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql', '0009_alert_thresholds.sql', '0013_collection_inventory.sql']) {
+  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
+    '0009_alert_thresholds.sql', '0013_collection_inventory.sql', '0014_collection_history.sql', '0015_cost_records.sql',
+    '0016_quota_windows.sql', '0017_upstash_account.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {
@@ -57,7 +59,11 @@ async function fixture() {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt: new Date(time).toISOString() };
     sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
     const fetcher = globalThis.fetch;
-    globalThis.fetch = async () => {
+    globalThis.fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/invoices')) return Response.json({invoices:[]});
+      if (path.endsWith('/billing_history')) return Response.json({billing_history:[],meta:{total:0}});
+      if (path.endsWith('/prepayment_config')) return Response.json({status:{eligible:false}});
       await hook?.();
       return Response.json(amount === null ? { month_to_date_usage: '7' } : { account_balance: amount });
     };

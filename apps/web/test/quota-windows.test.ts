@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../packages/plugin-sdk/src/quota.ts';
+import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
+import { collectProviderPage } from '../../../packages/providers/src/index.ts';
+import { mapProviderQuotaWindows } from '../../../packages/providers/src/quota-mapping.ts';
+import { listQuotaWindows, quotaWindowWrites } from '../src/lib/server/quota-windows.ts';
+
+const start = '2026-11-03T00:00:00.000Z';
+const observedAt = '2026-11-30T00:00:00.000Z';
+const end = '2026-12-03T00:00:00.000Z';
+const later = '2026-12-03T01:00:00.000Z';
+const auth = { authenticated: true, asOf: later };
+
+const quota: QuotaWindow = {
+  connectionId: 'first', scopeId: 'account', scope: 'account', metricKey: 'cloudflare.workers_standard_metered_requests',
+  used: '110', limit: '100', limitKind: 'finite', unit: 'requests', currency: null, kind: 'included',
+  windowType: 'billing', windowStart: start, windowEnd: end, resetAt: null, timezone: null,
+  observedAt, sourceRef: 'cloudflare.billable-usage.workers-standard-requests', quality: 'actual', coverage: 'unknown'
+};
+
+test('quota quantities preserve measured zero and exact overage without deriving ratios from missing or zero limits', () => {
+  assert.equal(quotaUtilizationPercent(quota), '110');
+  assert.equal(quotaUtilizationPercent({ ...quota, used: '0' }), '0');
+  assert.equal(quotaUtilizationPercent({ ...quota, used: null }), null);
+  assert.equal(quotaUtilizationPercent({ ...quota, limit: '0' }), null);
+  assert.equal(quotaUtilizationPercent({ ...quota, limit: null, limitKind: 'unlimited' }), null);
+  assert.equal(quotaUtilizationPercent({ ...quota, limit: null, limitKind: 'unknown' }), null);
+  assert.equal(quotaUtilizationPercent({ ...quota, used: '9007199254740993', limit: '9007199254740992' }), '100.00000000000001');
+  assert.equal(quotaUtilizationPercent({ ...quota, used: '79.999999999', limit: '100' }), '79.999999');
+  assert.throws(() => normalizeQuotaWindow({ ...quota, limit: null }));
+  assert.throws(() => normalizeQuotaWindow({ ...quota, limitKind: 'unlimited' }));
+  assert.throws(() => normalizeQuotaWindow({ ...quota, unit: 'money' }));
+  assert.throws(() => normalizeQuotaWindow({ ...quota, windowEnd: start }));
+});
+
+function observation(metricId: string, value: string, details: Partial<ProviderObservation> = {}): ProviderObservation {
+  return {
+    metricId, value, resourceId: 'account/billing-period/' + start, kind: 'period_total', unit: 'requests',
+    coverage: 'account', completeness: 'unknown', source: 'api', quality: 'actual', periodStart: start,
+    observedAt, ...details
+  };
+}
+
+test('Cloudflare allowance pairs must match account scope, metering unit and billing window', () => {
+  const used = observation('cloudflare.workers_standard_metered_requests', '12500000');
+  const limit = observation('cloudflare.workers_standard_included_requests', '10000000', { kind: 'limit' });
+  const r2Used = observation('cloudflare.r2_standard_metered_storage', '10125000000', { unit: 'byte_months' });
+  const r2Limit = observation('cloudflare.r2_standard_included_storage', '10000000000', { unit: 'byte_months', kind: 'limit' });
+  const windows = mapProviderQuotaWindows('cloudflare', 'first', [used, limit, r2Used, r2Limit]);
+  assert.deepEqual(windows.map((row) => [row.kind, row.scopeId, row.windowType, row.windowStart, row.windowEnd, row.resetAt,
+    row.unit, row.coverage, quotaUtilizationPercent(row)]), [
+    ['included', 'account', 'billing', start, null, null, 'requests', 'unknown', '125'],
+    ['free_tier', 'account', 'billing', start, null, null, 'byte_months', 'unknown', '101.25']
+  ]);
+  for (const mismatch of [
+    { resourceId: 'workers/script' }, { coverage: 'resource' }, { unit: 'count' }, { periodStart: end },
+    { periodEnd: end }, { observedAt: later }, { kind: 'balance' }
+  ] satisfies Partial<ProviderObservation>[]) {
+    assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used, { ...limit, ...mismatch }]), []);
+  }
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used]), []);
+});
+
+test('only same-database documented Upstash units and measurement bases are paired', () => {
+  const redis = (id: string, value: string, details: Partial<ProviderObservation> = {}) => observation('upstash.' + id, value, {
+    resourceId: 'redis/one', periodStart: undefined, coverage: 'resource', unit: 'bytes', ...details
+  });
+  const bandwidth = redis('daily_bandwidth_bytes', '0');
+  const bandwidthLimit = redis('daily_bandwidth_limit_bytes', '100', { kind: 'limit' });
+  const storage = redis('current_storage_bytes', '120', { kind: 'gauge' });
+  const diskLimit = redis('disk_limit_bytes', '100', { kind: 'limit' });
+  const lookalikes = [
+    redis('monthly_requests', '500000', { unit: 'requests' }),
+    redis('request_limit', '500000', { kind: 'limit', unit: 'commands' }),
+    redis('daily_commands', '500000', { unit: 'commands' }),
+    redis('configured_memory_limit_bytes', '100', { kind: 'limit' }),
+    redis('monthly_cost', '2', { kind: 'cost', unit: 'money', currency: 'USD' }),
+    redis('monthly_budget', '30', { kind: 'limit', unit: 'money', currency: 'USD' })
+  ];
+  const matched = mapProviderQuotaWindows('upstash', 'first', [bandwidth, bandwidthLimit, storage, diskLimit, ...lookalikes]);
+  assert.deepEqual(matched.map((row) => [row.metricKey, row.kind, row.scopeId, row.windowType, row.windowCadence, row.resetAt, row.used]), [
+    ['upstash.daily_bandwidth_bytes', 'hard_limit', 'redis/one', 'calendar', 'day', null, '0'],
+    ['upstash.current_storage_bytes', 'hard_limit', 'redis/one', 'instant', null, null, '120']
+  ]);
+  assert.deepEqual(mapProviderQuotaWindows('upstash', 'first', [bandwidth, { ...bandwidthLimit, resourceId: 'redis/two' }]), []);
+  assert.deepEqual(mapProviderQuotaWindows('upstash', 'first', [bandwidth, { ...bandwidthLimit, periodStart: start }]), []);
+  assert.deepEqual(mapProviderQuotaWindows('upstash', 'first', [bandwidth, { ...bandwidthLimit, quality: 'estimated' }]), []);
+  assert.deepEqual(mapProviderQuotaWindows('openrouter', 'first', [
+    observation('openrouter.credits_purchased', '100', { kind: 'limit', unit: 'money', currency: 'USD' }),
+    observation('openrouter.credits_used', '56', { unit: 'money', currency: 'USD' }),
+    observation('openrouter.remaining_credits', '44', { kind: 'balance', unit: 'money', currency: 'USD' })
+  ]), []);
+});
+
+test('fixture-backed P0 collector pages produce normalized quota windows without account identifiers in provenance', async () => {
+  const accountId = 'a'.repeat(32);
+  const cloudflare = await collectProviderPage('cloudflare', { accountId, apiKey: 'fixture' }, observedAt, undefined, async (input) => {
+    if (!String(input).endsWith('/billable-usage')) return new Response(null, { status: 403 });
+    return Response.json({ success: true, errors: [], result: [{
+      ChargeCategory: 'Usage', BillingAccountId: accountId, BillingCurrency: 'USD', BillingPeriodStart: start,
+      SubscriptionId: 'sample-subscription', ServiceName: 'Workers Standard Requests', ConsumedUnit: 'Requests',
+      ConsumedQuantity: 10_500_000, ContractedCost: 0.15
+    }] });
+  });
+  const upstash = await collectProviderPage('upstash', { email: 'fixture@example.com', apiKey: 'fixture' },
+    observedAt, undefined, async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v2/redis/databases') return Response.json([
+        { database_id: 'sample-db', database_name: 'Paired facts' },
+        { database_id: 'other-db', database_name: 'Missing limits' }
+      ]);
+      if (url.pathname === '/v2/redis/database/sample-db') {
+        assert.equal(url.searchParams.get('credentials'), 'hide');
+        return Response.json({ database_id: 'sample-db', db_daily_bandwidth_limit: 100, db_disk_threshold: 100 });
+      }
+      if (url.pathname === '/v2/redis/database/other-db') return Response.json({ database_id: 'other-db' });
+      return Response.json({ dailybandwidth: 0, current_storage: 25 });
+    });
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'cf', cloudflare.observations).map((row) => [
+    row.sourceRef, row.scopeId, quotaUtilizationPercent(row)
+  ]), [['cloudflare.billable-usage.workers-standard-requests', 'account', '105']]);
+  assert.deepEqual(mapProviderQuotaWindows('upstash', 'redis', upstash.observations).map((row) => [
+    row.sourceRef, row.scopeId, quotaUtilizationPercent(row)
+  ]), [['upstash.redis.daily-bandwidth', 'redis/sample-db', '0'], ['upstash.redis.current-storage', 'redis/sample-db', '25']]);
+});
+
+test('quota reads are authenticated and connection scoped, with idempotent corrections and no regression to an older window', async () => {
+  using sqlite = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial.sql', '0016_quota_windows.sql']) {
+    sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}`, import.meta.url), 'utf8'));
+  }
+  sqlite.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at, generation, lease_token) VALUES
+    ('first', 'cloudflare', 'First', 'connected', '', 0, 1, 'lease'),
+    ('second', 'cloudflare', 'Second', 'connected', '', 0, 1, 'lease')`);
+  function prepare(query: string, args: SQLInputValue[] = []) {
+    const stmt = sqlite.prepare(query);
+    return { bind: (...values: SQLInputValue[]) => prepare(query, values), run: () => stmt.run(...args), all: () => ({ results: stmt.all(...args) }) };
+  }
+  const db = { prepare } as unknown as D1Database;
+  async function write(connectionId: string, windows: QuotaWindow[], generation = 1) {
+    for (const statement of quotaWindowWrites(db, { connectionId, generation, leaseToken: 'lease' }, windows)) await statement.run();
+  }
+
+  await write('first', [quota]);
+  await write('first', [quota]);
+  await write('first', [{ ...quota, used: '98', observedAt: later }], 0);
+  await write('first', [{ ...quota, used: '0', observedAt: '2026-11-30T00:30:00.000Z' }]);
+  await write('first', [quota]);
+  await write('second', [{ ...quota, connectionId: 'second', used: '9007199254740993.125' }]);
+  const first = await listQuotaWindows(db, { ...auth, connectionId: 'first' });
+  assert.deepEqual(first.map((row) => [row.connectionId, row.used, row.utilizationPercent, row.availability]), [['first', '0', '0', 'stale']]);
+  assert.deepEqual(await listQuotaWindows(db, { ...auth, authenticated: false }), []);
+  assert.deepEqual(await listQuotaWindows(db, { ...auth, scopeId: 'account' }), []);
+  assert.deepEqual(await listQuotaWindows(db, { ...auth, connectionId: 'first', scopeId: 'redis/one' }), []);
+  assert.deepEqual((await listQuotaWindows(db, auth)).map((row) => [row.connectionId, row.used]), [
+    ['first', '0'], ['second', '9007199254740993.125']
+  ]);
+  const near = { ...auth, connectionId: 'first', asOf: '2026-11-30T01:00:00.000Z' };
+  assert.equal((await listQuotaWindows(db, near))[0]?.availability, 'available');
+  sqlite.exec("UPDATE connections SET status = 'paused' WHERE id = 'first'");
+  assert.equal((await listQuotaWindows(db, near))[0]?.availability, 'stale');
+  sqlite.exec("UPDATE connections SET status = 'connected' WHERE id = 'first'");
+
+  const next = { ...quota, windowStart: end, windowEnd: null, used: '1', observedAt: later };
+  await write('first', [next]);
+  await write('first', [{ ...quota, used: '22', observedAt: '2026-12-03T01:20:00.000Z' }]);
+  const current = await listQuotaWindows(db, { authenticated: true, connectionId: 'first', asOf: '2026-12-03T01:30:00.000Z' });
+  assert.deepEqual(current.map((row) => [row.windowStart, row.used, row.availability]), [[end, '1', 'available']]);
+  const stored = sqlite.prepare('SELECT window_start, used FROM quota_windows WHERE connection_id = ? ORDER BY window_start').all('first');
+  assert.deepEqual(stored.map((row) => [row.window_start, row.used]), [[start, '22'], [end, '1']]);
+  assert.throws(() => quotaWindowWrites(db, { connectionId: 'second', generation: 1, leaseToken: 'lease' }, [quota]));
+
+  await write('first', [{ ...next, quality: 'manual', used: '9' }]);
+  const withManual = await listQuotaWindows(db, { ...auth, connectionId: 'first', scopeId: 'account' });
+  assert.deepEqual(withManual.map((row) => [row.quality, row.used]), [['manual', '9'], ['actual', '1']]);
+});

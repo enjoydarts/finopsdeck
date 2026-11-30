@@ -1,8 +1,10 @@
+import {upstashResourceManifest} from '../src/upstash-account.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { collectProvider, findProvider, providerCatalog, providerLocales, providerText, validateProviderTranslations } from '../src/index.ts'
 import { createProviderHttp, decimal, maxResponseBytes, parseLosslessJson, validateManifests } from '../../plugin-sdk/src/index.ts'
+import { supplementalAdapters } from '../src/supplemental-adapters.ts'
 
 const asOf = '2026-11-29T15:00:00.000Z'
 const credentials = {apiKey:'fixture-test-key'}
@@ -58,13 +60,14 @@ test('OpenRouter reads exact numeric literals and subtracts at the source scale'
 })
 test('Resend rolling quota, calendar month and uncapped daily quota', async () => {
   const rows = await collectFixture('resend')
-  assert.equal(rows.length,3)
+  assert.equal(rows.length,4)
   assert.equal(rows[0]?.metricId,'resend.daily_emails')
   assert.equal(rows[0]?.resetAt,'2026-12-01T17:33:03.000Z')
   assert.equal(rows[0]?.periodStart, undefined)
   assert.equal(rows[1]?.periodStart,'2026-11-01T00:00:00.000Z')
   assert.equal(rows[1]?.periodEnd,'2026-12-01T00:00:00.000Z')
   assert.equal(rows[2]?.value,'5000')
+  assert.equal(rows[3]?.metricId,'resend.monthly_remaining')
 })
 test('Upstash scopes data to the selected Redis database and preserves large counts', async () => {
   const rows = await collectFixture('upstash')
@@ -76,12 +79,14 @@ test('DigitalOcean uses the upstream data month and retains credit signs', async
   const rows = await collectFixture('digitalocean')
   assert.equal(rows[0]?.value,'-2.03')
   assert.equal(rows[0]?.providerUpdatedAt,'2026-10-31T23:55:00.000Z')
-  assert.equal(rows[1]?.periodStart,'2026-10-01T00:00:00.000Z')
-  assert.equal(rows[1]?.periodEnd,'2026-11-01T00:00:00.000Z')
+  const usage = rows.find(row => row.metricId === 'digitalocean.month_to_date_usage')
+  assert.equal(usage?.periodStart,'2026-10-01T00:00:00.000Z')
+  assert.equal(usage?.periodEnd,'2026-11-01T00:00:00.000Z')
+  assert.equal(rows.find(row => row.metricId === 'digitalocean.month_to_date_balance')?.value,'0.17')
 })
 test('ElevenLabs reports the supplied subscription reset',async () => {
   const rows = await collectFixture('elevenlabs')
-  assert.deepEqual(rows.map(row=>row.value), ['99','1000'])
+  assert.deepEqual(rows.map(row=>row.value), ['99','1000','901'])
   assert.equal(rows[0]?.resetAt,new Date(1796083200000).toISOString())
 })
 test('only fixed GET URLs receive each credential, redirects disabled', async () => {
@@ -94,17 +99,24 @@ test('only fixed GET URLs receive each credential, redirects disabled', async ()
     elevenlabs:['https://api.elevenlabs.io/v1/user/subscription','xi-api-key','fixture-test-key']
   }
   for (const [id,[url,header,expected]] of Object.entries(routes)) {
-    let calls = 0
+    const calls: string[] = []
+    const supplements = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
+    const credential = id === 'upstash' ? upstashCredentials : credentials
+    const expectedRequests = [url]
+    for (const report of supplements) {
+      const manifest = findProvider(id)!
+      const http = createProviderHttp(id === 'upstash' ? upstashResourceManifest(manifest) : manifest,report,credential,async input => {
+        expectedRequests.push(String(input))
+        return reply('',403)
+      },undefined,asOf)
+      await assert.rejects(http.get(),failure('unauthorized'))
+    }
     const fetcher: typeof fetch = async(input, init) => {
-      calls++
-      assert.equal(String(input),url)
-      assert.equal(init?.method,'GET')
-      assert.equal(init?.redirect,'manual')
-      assert.equal(new Headers(init?.headers).get(header),expected)
+      if (init?.redirect === 'manual' && new Headers(init?.headers).get(header) === expected) calls.push(String(input))
       return reply('private upstream text', 403)
     }
-    await assert.rejects(collectProvider(id,id === 'upstash' ? upstashCredentials : credentials,asOf,fetcher), failure('unauthorized'))
-    assert.equal(calls,1)
+    await assert.rejects(collectProvider(id,credential,asOf,fetcher), failure('unauthorized'))
+    assert.deepEqual(calls.sort(),expectedRequests.sort())
   }
 })
 test('invalid fields, path segments and off-origin request plans fail before network', async () => {

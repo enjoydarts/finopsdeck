@@ -5,5 +5,22 @@
   "apiKey": "Clave de API",
   "emails_used": "Créditos de correo usados",
   "email_limit": "Créditos de correo asignados",
-  "emails_remaining": "Créditos de correo restantes"
+  "emails_remaining": "Créditos de correo restantes",
+  "daily_requests": "Diario · Solicitudes",
+  "daily_processed": "Diario · Mensajes procesados",
+  "daily_delivered": "Diario · Mensajes entregados",
+  "daily_bounces": "Diario · Rebotes",
+  "daily_blocks": "Diario · Bloqueos",
+  "daily_deferred": "Diario · Mensajes aplazados",
+  "daily_dropped": "Diario · Mensajes descartados",
+  "daily_invalid_emails": "Diario · Direcciones no válidas",
+  "daily_bounce_drops": "Diario · Descartes por rebote",
+  "daily_spam_report_drops": "Diario · Descartes por denuncias de spam",
+  "daily_unsubscribe_drops": "Diario · Descartes por baja",
+  "daily_spam_reports": "Diario · Denuncias de spam",
+  "daily_unsubscribes": "Diario · Bajas",
+  "daily_opens": "Diario · Aperturas",
+  "daily_unique_opens": "Diario · Aperturas únicas",
+  "daily_clicks": "Diario · Clics",
+  "daily_unique_clicks": "Diario · Clics únicos"
 }

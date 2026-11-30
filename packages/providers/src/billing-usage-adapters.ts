@@ -1,6 +1,9 @@
-import { decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
+import { dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
+import { algoliaUsageFields } from './platform-metrics.ts'
+import { mailjetCounters } from './service-metrics.ts'
 
 const railwayQuery = `query WorkspaceUsageContext($workspaceId: String!) {
   workspace(workspaceId: $workspaceId) {
@@ -8,7 +11,7 @@ const railwayQuery = `query WorkspaceUsageContext($workspaceId: String!) {
     customer {
       currentUsage
       billingPeriod { start end }
-      usageLimit { hardLimit }
+      usageLimit { hardLimit softLimit }
     }
   }
 }`
@@ -30,24 +33,20 @@ function railway(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (value.startsWith('-')) throw new ProviderError('invalid_response')
   const metrics: RawMetric[] = [['current_period_resource_cost',value,details]]
   if (customer.usageLimit != null) {
-    const cap = object(customer.usageLimit).hardLimit
-    if (cap != null) {
-      const limit = decimal(cap,true)
-      if (limit !== '0') metrics.push(['compute_hard_limit',limit,details])
+    const limits = object(customer.usageLimit)
+    for (const [field,id] of [['hardLimit','compute_hard_limit'],['softLimit','compute_soft_limit']] as const) {
+      if (limits[field] == null) continue
+      const limit = decimal(limits[field],true)
+      if (limit !== '0') metrics.push([id,limit,details])
     }
   }
   return metrics
 }
 
-const algoliaFields = [
-  ['total_search_requests','daily_search_requests'],
-  ['data_size','daily_index_data_size']
-] as const
-
 function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const period = previousUtcDay(ctx.asOf)
   const metrics: RawMetric[] = []
-  for (const [field,metric] of algoliaFields) {
+  for (const [field,metric] of algoliaUsageFields) {
     const points = row[field]
     // The API omits metrics for which it has no data.
     if (points === undefined) continue
@@ -57,6 +56,12 @@ function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
     if (time < Date.parse(period.periodStart) || time >= Date.parse(period.periodEnd)) throw new ProviderError('invalid_response')
     metrics.push([metric,point.v,period])
   }
+  const search = metrics.find(([id]) => id === 'daily_search_requests')
+  const suggestions = metrics.find(([id]) => id === 'daily_query_suggestions_search_requests')
+  if (search && suggestions) {
+    const billable = decimal(combineDecimals(decimal(search[1],true),decimal(suggestions[1],true),'subtract'),true)
+    metrics.push(['daily_billed_search_requests',billable,period])
+  }
   return metrics
 }
 
@@ -65,7 +70,9 @@ function mailjet(row: Record<string,unknown>): RawMetric[] {
       !Array.isArray(row.Data) || row.Data.length !== 1) throw new ProviderError('invalid_response')
   const counts = object(row.Data[0])
   if (counts.Timeslice !== '' || decimal(counts.APIKeyID,true) === '0') throw new ProviderError('invalid_response')
-  return [['lifetime_messages_sent',counts.MessageSentCount]]
+  const metrics: RawMetric[] = [['lifetime_messages_sent',counts.MessageSentCount]]
+  for (const [field,id] of mailjetCounters) if (counts[field] != null) metrics.push([id,counts[field]])
+  return metrics
 }
 
 const grafanaMetrics = new Map([
@@ -83,13 +90,21 @@ function grafana(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
     const item = object(value)
     if (typeof item.dimensionId !== 'string') throw new ProviderError('invalid_response')
     const metric = grafanaMetrics.get(item.dimensionId)
-    if (!metric) continue
     const end = instant(item.periodEnd)
-    if (seen.has(metric) || instant(item.periodStart) !== period.periodStart || (end !== inclusiveEnd && end !== period.periodEnd)) {
+    if (seen.has(item.dimensionId) || instant(item.periodStart) !== period.periodStart || (end !== inclusiveEnd && end !== period.periodEnd)) {
       throw new ProviderError('invalid_response')
     }
-    seen.add(metric)
-    metrics.push([metric,item.amountDue,{currency:'USD',...period}])
+    seen.add(item.dimensionId)
+    if (metric) metrics.push([metric,item.amountDue,{currency:'USD',...period}])
+    else {
+      const resourceId = dimensionId(ctx.resourceId,item.dimensionId)
+      metrics.push(['previous_month_product_charge',item.amountDue,{currency:'USD',...period,resourceId,coverage:'resource'}])
+    }
+    for (const [field,id] of [['includedUsage','previous_month_included'],['totalUsage','previous_month_used'],['overage','previous_month_overage']] as const) {
+      if (item[field] == null) continue
+      const resourceId = dimensionId(ctx.resourceId,item.dimensionId,item.unit)
+      metrics.push([id,item[field],{...period,resourceId,coverage:'resource'}])
+    }
   }
   return metrics
 }
@@ -98,10 +113,10 @@ export const billingUsageAdapters: readonly (readonly [string,Adapter])[] = [
   ['railway',{path:'/graphql/v2',auth:'bearer',
     graphql:{query:railwayQuery,operationName:'WorkspaceUsageContext',variables:['workspaceId']},
     decode:railway,resourceId:credentials => 'workspace/' + credentials.workspaceId!.toLowerCase()}],
-  ['algolia',{path:'/1/usage/total_search_requests,data_size?granularity=daily',auth:'algolia',
-    window:'previous_utc_day_start_end_date',decode:algolia,resourceId:credentials => 'application/' + credentials.applicationId}],
+  ['algolia',{path:'/1/usage/' + algoliaUsageFields.map(([field]) => field).join(',') + '?granularity=daily',auth:'algolia',
+    window:'previous_utc_day_start_end_date',history:'day',decode:algolia,resourceId:credentials => 'application/' + credentials.applicationId}],
   ['mailjet',{path:'/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime',
     auth:'mailjet',decode:mailjet,resourceId:credentials => 'api-key/' + credentials.keyId}],
-  ['grafana',{path:'/api/orgs/{organization}/billed-usage',auth:'bearer',window:'previous_utc_month_parts',
+  ['grafana',{path:'/api/orgs/{organization}/billed-usage',auth:'bearer',window:'previous_utc_month_parts',history:'month',
     decode:grafana,resourceId:credentials => 'organization/' + credentials.organization!.toLowerCase()}]
 ]

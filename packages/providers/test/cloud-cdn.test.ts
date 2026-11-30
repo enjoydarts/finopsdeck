@@ -16,10 +16,10 @@ const cases = [
     expected:[['available_credits','55.00000000000000001','money','balance','USD']]},
   {id:'hetzner',credentials:hetzner,url:'https://api.hetzner.cloud/v1/servers/128241',
     auth:['authorization','Bearer ' + key.apiKey], resource:'server/128241',
-    expected:[['outbound_traffic_bytes','129543','bytes','gauge',undefined],['included_traffic_bytes','21990232555520','bytes','limit',undefined]]},
-  {id:'bunny',credentials:key,url:'https://api.bunny.net/statistics?loadBandwidthUsed=true&loadRequestsServed=true&dateFrom=2026-11-29T00%3A00%3A00.000Z&dateTo=2026-11-29T23%3A59%3A59.999Z',
+    expected:[['outbound_traffic_bytes','129543','bytes','gauge',undefined],['included_traffic_bytes','21990232555520','bytes','limit',undefined],['inbound_traffic_bytes','35903','bytes','gauge',undefined]]},
+  {id:'bunny',credentials:key,url:'https://api.bunny.net/statistics?loadBandwidthUsed=true&loadRequestsServed=true&loadOriginTraffic=true&loadOriginResponseTimes=true&loadOriginShieldBandwidth=true&loadErrors=true&dateFrom=2026-11-29T00%3A00%3A00.000Z&dateTo=2026-11-29T23%3A59%3A59.999Z',
     auth:['accesskey',key.apiKey],resource:'account',period:daily,
-    expected:[['daily_bandwidth_bytes','345678','bytes','period_total',undefined],['daily_requests_served','1785','requests','period_total',undefined]]},
+    expected:[['daily_bandwidth_bytes','345678','bytes','period_total',undefined],['daily_requests_served','1785','requests','period_total',undefined],['daily_origin_traffic_bytes','0','bytes','period_total',undefined]]},
   {id:'scaleway',credentials:scaleway,url:'https://api.scaleway.com/billing/v2beta1/consumptions?organization_id=' + scaleway.organizationUuid + '&page=1&page_size=100&billing_period=2026-11',
     auth:['x-auth-token',key.apiKey],resource:'organization/' + scaleway.organizationUuid,period:monthly,
     expected:[['current_month_consumption','1.648','money','cost','EUR'],['current_month_consumption','0.000000001','money','cost','USD']]}
@@ -35,6 +35,10 @@ for (const example of cases) {
     let reads = 0
     const rows = await collectProvider(example.id,example.credentials,asOf,async (url,init) => {
       reads++
+      if (example.id === 'scaleway' && !String(url).includes('/consumptions?')) return new Response(null,{status:403})
+      const path = new URL(String(url)).pathname
+      if ((example.id === 'fal' && path !== '/v1/account/billing') ||
+          (example.id === 'bunny' && path !== '/statistics')) return new Response(null,{status:403})
       assert.equal(String(url),example.url)
       assert.equal(init?.method,'GET')
       assert.equal(init?.redirect,'manual')
@@ -44,7 +48,7 @@ for (const example of cases) {
       assert.equal(credentials.filter(header => headers.has(header)).length,1)
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,1)
+    assert.equal(reads,example.id === 'scaleway' || example.id === 'fal' ? 3 : example.id === 'bunny' ? 2 : 1)
     assert.deepEqual(rows.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency]),
       example.expected.map(([id,...rest]) => [example.id + '.' + id,...rest]))
     for (const row of rows) {
@@ -68,7 +72,7 @@ test('missing data, mismatched scope or incomplete pages fail safely', async () 
     ['hetzner',hetzner,{server:{id:1, included_traffic:1000, outgoing_traffic:0}}],
     ['bunny',key,{TotalBandwidthUsed:0}],
     ['scaleway',scaleway,{...scalewayBody,total_count:4}],
-    ['scaleway',scaleway,{...scalewayBody,consumptions:Array(100).fill(scalewayBody.consumptions[0]),total_count:100}],
+    ['scaleway',scaleway,{...scalewayBody,consumptions:Array(100).fill(scalewayBody.consumptions[0]),total_count:101}],
     ['scaleway',scaleway,{...scalewayBody,consumptions:[],total_count:0}],
     ['scaleway',scaleway,{...scalewayBody,consumptions:[{...scalewayBody.consumptions[0],consumer_id:'another-org'}],total_count:1}],
     ['scaleway',scaleway,{...scalewayBody,consumptions:[{...scalewayBody.consumptions[0],value:{currency_code:'EUR',units:1,nanos:-1}}],total_count:1}]

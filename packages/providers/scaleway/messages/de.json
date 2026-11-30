@@ -4,5 +4,13 @@
   "permissions": "Verwende den geheimen Teil eines Scaleway-API-Schlüssels mit BillingReadOnly für die ausgewählte Organisation.",
   "current_month_consumption": "Verbrauchskosten im laufenden Monat",
   "organizationId": "Organisations-ID",
-  "apiKey": "Geheimer API-Schlüssel"
+  "apiKey": "Geheimer API-Schlüssel",
+  "current_month_billed_quantity": "Abrechnungsmonat · Abgerechnete Menge",
+  "current_month_discount": "Abrechnungsmonat · Rabatt",
+  "invoice_taxed_total": "Rechnung · Summe inkl. Steuern",
+  "invoice_untaxed_total": "Rechnung · Summe ohne Steuern",
+  "invoice_tax": "Rechnung · Steuer",
+  "invoice_discount": "Rechnung · Rabatt",
+  "invoice_before_discount": "Rechnung · Summe vor Rabatt",
+  "current_month_tax": "Abrechnungsmonat · Steuer"
 }

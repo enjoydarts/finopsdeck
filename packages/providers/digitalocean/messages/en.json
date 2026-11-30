@@ -4,5 +4,12 @@
   "apiKey": "Access token",
   "account_balance": "Account balance",
   "month_to_date_usage": "Month-to-date charges",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "Billing month · Balance",
+  "invoice_total": "Invoice · Total",
+  "prepaid_balance": "Prepayment · Balance",
+  "prepaid_spend_limit": "Prepayment · Hard spend limit",
+  "top_up_threshold": "Auto top-up · Threshold",
+  "top_up_amount": "Auto top-up · Amount",
+  "daily_ledger_amount": "Previous day · Billing ledger · Amount"
 }

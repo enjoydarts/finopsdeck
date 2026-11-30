@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "Belegte, verfügbare und gesamte Bytes im Dateisystem der Projektdatenbank.",
-  "permissions": "Erstellen Sie ein persönliches Zugriffstoken für dieses Projekt mit der einzigen Berechtigung Disk Config → Read (infra_disk_config_read).",
+  "description": "Projektdisknutzung und Anfragen über die Management-API.",
+  "permissions": "Nutze ein Projekttoken mit infra_disk_config_read und analytics_usage_read für die Anfrageanzahl.",
   "projectId": "Projektreferenz",
   "apiKey": "Eingeschränktes persönliches Zugriffstoken",
   "filesystem_used_bytes": "Belegter Speicherplatz im Dateisystem",
   "filesystem_available_bytes": "Verfügbarer Speicherplatz im Dateisystem",
-  "filesystem_total_bytes": "Gesamtgröße des Dateisystems"
+  "filesystem_total_bytes": "Gesamtgröße des Dateisystems",
+  "auth_requests": "Authentifizierung Anfragen",
+  "realtime_requests": "Realtime Anfragen",
+  "rest_requests": "REST Anfragen",
+  "storage_requests": "Speicher Anfragen",
+  "api_requests": "API Anfragen"
 }

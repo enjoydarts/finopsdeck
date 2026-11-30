@@ -5,5 +5,15 @@
   "workspaceId": "工作区 UUID",
   "apiKey": "工作区令牌",
   "current_period_resource_cost": "本期资源费用",
-  "compute_hard_limit": "计算费用硬上限"
+  "compute_hard_limit": "计算费用硬上限",
+  "compute_soft_limit": "计算 · 支出提醒阈值",
+  "agent_hard_limit": "Railway Agent · 支出硬限额",
+  "agent_soft_limit": "Railway Agent · 支出提醒阈值",
+  "agent_spend": "Railway Agent · 支出",
+  "agent_remaining_percent": "Railway Agent · 剩余额度 · (%)",
+  "daily_memory_gb_minutes": "前一天 · 内存 · (GB·min)",
+  "daily_vcpu_minutes": "前一天 · CPU · (vCPU·min)",
+  "daily_egress_gb": "前一天 · 出站流量 · (GB)",
+  "daily_disk_gb_minutes": "前一天 · 卷存储 · (GB·min)",
+  "daily_backup_gb_minutes": "前一天 · 备份存储 · (GB·min)"
 }

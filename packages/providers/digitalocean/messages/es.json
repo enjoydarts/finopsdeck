@@ -4,5 +4,12 @@
   "apiKey": "Token de acceso",
   "account_balance": "Saldo de la cuenta",
   "month_to_date_usage": "Cargos acumulados del mes",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "Mes de facturación · Saldo",
+  "invoice_total": "Factura · Total",
+  "prepaid_balance": "Prepago · Saldo",
+  "prepaid_spend_limit": "Prepago · Límite estricto de gasto",
+  "top_up_threshold": "Recarga automática · Umbral",
+  "top_up_amount": "Recarga automática · Importe",
+  "daily_ledger_amount": "Día anterior · Movimiento contable · Importe"
 }

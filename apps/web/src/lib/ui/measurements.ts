@@ -19,6 +19,7 @@ export interface Measurement {
   completeness: string;
   periodStart: string | null;
   periodEnd: string | null;
+  reportedDate?: string | null;
   resetAt?: string | null;
   displayConversion?: Conversion & { target: string };
 }
@@ -55,6 +56,22 @@ const completenessKeys = {
 const unitKeys = {
   bytes: 'metric.bytes',
   ms: 'metric.milliseconds',
+  units: 'metric.units',
+  credits: 'metric.credits',
+  count: 'metric.count',
+  percent: 'metric.percent',
+  seconds: 'metric.seconds',
+  minutes: 'metric.minutes',
+  cores: 'metric.cores',
+  requests_per_second: 'metric.requestsPerSecond',
+  commands_per_second: 'metric.commandsPerSecond',
+  bytes_per_second: 'metric.bytesPerSecond',
+  operations_per_second: 'metric.operationsPerSecond',
+  compute_unit_seconds: 'metric.computeUnitSeconds',
+  byte_hours: 'metric.byteHours',
+  byte_months: 'metric.byteMonths',
+  branch_months: 'metric.branchMonths',
+  capacity_microseconds: 'metric.capacityMicroseconds',
   rows: 'metric.rows',
   requests: 'metric.requests',
   tokens: 'metric.tokens',
@@ -138,7 +155,7 @@ export function providerName(locale: Locale, id: string): string {
   return findProvider(id) ? providerText(locale, id, 'name') : id;
 }
 
-export function metricName(locale: Locale, row: Measurement): string {
+export function metricName(locale: Locale, row: Pick<Measurement,'providerId' | 'metricId'>): string {
   return providerText(locale, row.providerId, row.metricId);
 }
 
@@ -149,7 +166,7 @@ export function metricValue(locale: Locale, row: Measurement): string {
   return row.currency ? formatMoney(locale, row.currency, row.value) : formatNumber(locale, row.value);
 }
 
-export function metricUnit(locale: Locale, row: Measurement): string {
+export function metricUnit(locale: Locale, row: Pick<Measurement, 'unit' | 'currency'>): string {
   const key = lookup(unitKeys, row.unit);
   return row.currency || row.unit === 'money' ? '' : key ? t(locale, key) : row.unit;
 }

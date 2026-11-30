@@ -4,5 +4,12 @@
   "apiKey": "アクセストークン",
   "account_balance": "アカウント残高",
   "month_to_date_usage": "当月の累計利用料金",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "請求月 · 残高",
+  "invoice_total": "請求書 · 合計",
+  "prepaid_balance": "前払い · 残高",
+  "prepaid_spend_limit": "前払い · 支出の上限",
+  "top_up_threshold": "自動チャージ · しきい値",
+  "top_up_amount": "自動チャージ · 金額",
+  "daily_ledger_amount": "前日 · 請求元帳 · 金額"
 }

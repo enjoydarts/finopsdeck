@@ -4,5 +4,12 @@
   "apiKey": "存取權杖",
   "account_balance": "帳戶餘額",
   "month_to_date_usage": "本月累計費用",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "帳單月 · 餘額",
+  "invoice_total": "帳單 · 合計",
+  "prepaid_balance": "預付 · 餘額",
+  "prepaid_spend_limit": "預付 · 支出硬上限",
+  "top_up_threshold": "自動儲值 · 門檻",
+  "top_up_amount": "自動儲值 · 金額",
+  "daily_ledger_amount": "前一天 · 帳務明細 · 金額"
 }

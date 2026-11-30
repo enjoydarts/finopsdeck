@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "아웃바운드 트래픽",
   "included_traffic_bytes": "기본 제공 트래픽",
   "serverId": "서버 ID",
-  "apiKey": "API 토큰"
+  "apiKey": "API 토큰",
+  "inbound_traffic_bytes": "수신 트래픽",
+  "daily_sampled_peak_cpu": "일별 샘플 CPU 최댓값(가상 CPU당 100%)",
+  "daily_sampled_peak_disk_read_operations": "일별 샘플 디스크 읽기 작업률 최댓값",
+  "daily_sampled_peak_disk_write_operations": "일별 샘플 디스크 쓰기 작업률 최댓값",
+  "daily_sampled_peak_disk_read_bandwidth": "일별 샘플 디스크 읽기 대역폭 최댓값",
+  "daily_sampled_peak_disk_write_bandwidth": "일별 샘플 디스크 쓰기 대역폭 최댓값",
+  "daily_sampled_peak_inbound_bandwidth": "일별 샘플 수신 대역폭 최댓값",
+  "daily_sampled_peak_outbound_bandwidth": "일별 샘플 송신 대역폭 최댓값"
 }

@@ -4,5 +4,18 @@
   "permissions": "Usa un token de acceso detallado de un administrador con permiso de lectura para la administración de la organización.",
   "organization": "Nombre de la organización",
   "apiKey": "Token de acceso",
-  "daily_ai_credit_cost": "Coste neto diario de créditos de IA"
+  "daily_ai_credit_cost": "Coste neto diario de créditos de IA",
+  "daily_ai_gross_amount": "Día anterior · AI · Bruto · Importe",
+  "daily_ai_discount_amount": "Día anterior · AI · Descuento",
+  "daily_ai_gross_credits": "Día anterior · AI · Bruto · Créditos",
+  "daily_ai_discount_credits": "Día anterior · AI · Cantidad descontada · Créditos",
+  "daily_ai_net_credits": "Día anterior · AI · Neto · Créditos",
+  "daily_net_cost": "Día anterior · Neto · Coste",
+  "daily_gross_amount": "Día anterior · Bruto · Importe",
+  "daily_discount_amount": "Día anterior · Descuento",
+  "daily_gross_quantity": "Día anterior · Bruto · Cantidad",
+  "daily_discount_quantity": "Día anterior · Cantidad descontada",
+  "daily_net_quantity": "Día anterior · Neto · Cantidad",
+  "hard_budget": "Límite estricto de gasto",
+  "soft_budget": "Umbral de alerta de gasto"
 }

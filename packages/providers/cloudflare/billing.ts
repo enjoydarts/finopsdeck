@@ -1,11 +1,21 @@
 import {
-  combineDecimals, currency, decimal, instant, object, ProviderError, type Endpoint, type ProviderObservation
+  combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError, type Endpoint, type ProviderObservation
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
+import {cloudflareBillingMeter, cloudflareBillingMeterKeys, cloudflareBillingMeterTotals} from './billing-meters.ts'
 
 export const cloudflareBillingEndpoint: Endpoint = {
   auth:'bearer',
   path:'/client/v4/accounts/{accountId}/billable-usage'
+}
+
+export function cloudflareHistoricalBillingEndpoint(asOf: string): Endpoint {
+  const {periodStart,periodEnd} = previousUtcDay(asOf)
+  // V1 returns data only if the query includes the renewal anchor. This covers the preceding
+  // monthly anchor even in a 31-day month; the decoder still requires exact charge-day bounds.
+  const from = new Date(Date.parse(periodStart) - 31 * 86_400_000).toISOString().slice(0,10)
+  const params = new URLSearchParams({from,to:periodEnd.slice(0,10)})
+  return {...cloudflareBillingEndpoint,path:cloudflareBillingEndpoint.path + '?' + params}
 }
 
 type Family = 'workers' | 'd1' | 'r2' | 'kv' | 'workers_ai' | 'vectorize' | 'stream' | 'images'
@@ -17,14 +27,17 @@ const families = new Map<string,Family>([
 const totalMetric = 'current_period_billed_usage_cost'
 const costMetric = (family: Family | 'other') => family + '_billed_usage_cost'
 export const cloudflareBillingMetricKeys = [
-  totalMetric, costMetric('other'), ...[...new Set(families.values())].map(costMetric)
+  totalMetric, costMetric('other'), ...[...new Set(families.values())].map(costMetric), ...cloudflareBillingMeterKeys
 ]
 
 interface Charge {
   family: Family | undefined
   currency: string
   amount: string
+  billed?: string
+  contracted?: string
   periodStart?: string
+  reading?: ReturnType<typeof cloudflareBillingMeter>
 }
 
 function namedFamily(value: unknown) {
@@ -47,22 +60,77 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   if (chargeStart && chargeStart > asOf) return undefined
 
   // For PayGo the provider documents equality. Sum per-charge amounts, never cumulative columns.
-  const amount = decimal(row.BilledCost ?? row.ContractedCost)
+  const billed = row.BilledCost == null ? undefined : decimal(row.BilledCost)
+  const contracted = row.ContractedCost == null ? undefined : decimal(row.ContractedCost)
+  if (billed === undefined && contracted === undefined) throw new ProviderError('invalid_response')
+  const reading = cloudflareBillingMeter(row)
   return {
-    family:namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
-    currency:currency(row.BillingCurrency), amount, periodStart
+    family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
+    currency:currency(row.BillingCurrency), amount:billed ?? contracted!, billed, contracted, periodStart, reading
   }
 }
 
-export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
+function billableCharges(value: unknown, accountId: string, asOf: string, window?: ReturnType<typeof previousUtcDay>): Charge[] {
   const payload = object(value)
   if (payload.success !== true || !Array.isArray(payload.errors) || payload.errors.length || !Array.isArray(payload.result)) {
     throw new ProviderError('invalid_response')
   }
-  const charges = payload.result.flatMap(entry => {
-    const parsed = charge(object(entry),accountId,ctx.asOf)
+  return payload.result.flatMap(entry => {
+    const row = object(entry)
+    if (window && (!matchingInstant(row.ChargePeriodStart,window.periodStart) ||
+      !matchingInstant(row.ChargePeriodEnd,window.periodEnd))) return []
+    const parsed = charge(row,accountId,asOf)
     return parsed ? [parsed] : []
   })
+}
+
+function matchingInstant(value: unknown, expected: string): boolean {
+  if (typeof value !== 'string') return false
+  try {
+    return instant(value) === expected
+  } catch (cause) {
+    if (cause instanceof ProviderError) return false
+    throw cause
+  }
+}
+
+function amountTotal(group: readonly Charge[]): string {
+  return group.reduce((total,row) => combineDecimals(total,row.amount,'add'),'0')
+}
+
+function costEvidence(group: readonly Charge[], accountId: string) {
+  function sum(field: 'billed' | 'contracted') {
+    return group.every(row => row[field] !== undefined)
+      ? group.reduce((total,row) => combineDecimals(total,row[field]!,'add'),'0') : undefined
+  }
+  const start = group[0]!.periodStart
+  return {
+    billingAccountId:accountId.toLowerCase(),
+    billingPeriodStart:group.every(row => row.periodStart === start) ? start : undefined,
+    serviceName:group[0]!.family,
+    billedCost:sum('billed'), contractedCost:sum('contracted')
+  }
+}
+
+export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
+  const window = previousUtcDay(ctx.asOf)
+  const charges = billableCharges(value,accountId,ctx.asOf,window)
+  if (!charges.length) return []
+  const partition = charges.some(entry => entry.family !== undefined)
+  const rated = charges.map(charge => ({
+    ...charge, metric:partition ? 'daily_' + costMetric(charge.family ?? 'other') : 'daily_billed_usage_cost'
+  }))
+  const groups = Map.groupBy(rated,row => JSON.stringify([row.metric,row.currency]))
+  return [...groups.values()].flatMap(group => {
+    const {metric,currency:curr} = group[0]!
+    return observations(ctx,[[metric,amountTotal(group),{currency:curr,...window}]]).map(point => ({
+      ...point,completeness:'unknown' as const,costEvidence:costEvidence(group,accountId)
+    }))
+  })
+}
+
+export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
+  const charges = billableCharges(value,accountId,ctx.asOf)
   if (!charges.length) return []
 
   // Publish a disjoint partition when product classification is available. The total is a fallback
@@ -73,11 +141,15 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     ...charge, metric:partition ? costMetric(charge.family ?? 'other') : totalMetric
   }))
   const groups = Map.groupBy(rated, row => JSON.stringify([row.metric,row.currency,row.periodStart]))
-  return [...groups.values()].flatMap(group => {
+  const costPoints = [...groups.values()].flatMap(group => {
     const {metric,currency:curr,periodStart} = group[0]!
-    const amount = group.reduce((total,row) => combineDecimals(total,row.amount,'add'),'0')
+    const amount = amountTotal(group)
     const resourceId = needsPeriodResource && periodStart ? 'account/billing-period/' + periodStart : ctx.resourceId
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
-    return observations({...ctx,resourceId},metrics).map(point => ({...point,coverage:'account',completeness:'unknown'}))
+    return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:costEvidence(group,accountId)}))
   })
+  const meters = cloudflareBillingMeterTotals(charges.flatMap(({reading,periodStart}) =>
+    reading && periodStart ? [{...reading,periodStart}] : []))
+  const meterPoints = meters.length ? observations(ctx,meters) : []
+  return [...costPoints,...meterPoints].map(point => ({...point,coverage:'account',completeness:'unknown'}))
 }

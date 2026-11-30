@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "Utilisation et quota quotidiens des requêtes à l’API MailerSend.",
-  "permissions": "Utilisez un jeton dédié à l’API MailerSend avec les autorisations minimales pour consulter le quota.",
+  "description": "Quotas du forfait, usage des messages et de l’API, options souscrites et événements e-mail quotidiens.",
+  "permissions": "Utilisez un jeton dédié à l’API MailerSend avec les autorisations minimales pour consulter le quota. (analytics_read)",
   "daily_requests_used": "Requêtes API utilisées aujourd’hui",
   "daily_request_limit": "Limite quotidienne de requêtes API",
-  "apiKey": "Jeton d’API"
+  "apiKey": "Jeton d’API",
+  "cycle_sent": "Messages envoyés sur le cycle",
+  "cycle_received": "Messages reçus sur le cycle",
+  "cycle_limit": "Quota de messages du cycle",
+  "cycle_remaining": "Quota de messages restant",
+  "lifetime_emails_sent": "Total des e-mails envoyés avant approbation",
+  "resource_used": "Ressources utilisées",
+  "resource_limit": "Limite de ressources du forfait",
+  "resource_remaining": "Quota de ressources restant",
+  "requests_per_minute_limit": "Limite de requêtes API par minute",
+  "retention_days": "Durée de conservation des activités en jours",
+  "purchased_addon": "Quantité de modules souscrits",
+  "daily_event_count": "Événements e-mail quotidiens par type"
 }

@@ -4,5 +4,14 @@
   "permissions": "Mailjet の公開 API キーと秘密キーを使用します。この認証情報ではメール送信も可能です。",
   "keyId": "公開 API キー",
   "apiKey": "秘密 API キー",
-  "lifetime_messages_sent": "累計送信メール数"
+  "lifetime_messages_sent": "累計送信メール数",
+  "lifetime_messages_blocked": "累計ブロック",
+  "lifetime_messages_bounced": "累計バウンス",
+  "lifetime_messages_clicked": "累計クリック",
+  "lifetime_messages_opened": "累計開封",
+  "lifetime_messages_reported_spam": "累計迷惑メール報告",
+  "lifetime_messages_unsubscribed": "累計配信解除",
+  "lifetime_messages_queued": "累計キュー内メール",
+  "lifetime_messages_deferred": "累計配信保留",
+  "daily_event_count": "種類別の日次メールイベント数"
 }

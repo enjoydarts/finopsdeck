@@ -1,0 +1,31 @@
+CREATE TABLE quota_windows (
+  connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL CHECK (scope IN ('account', 'resource')),
+  scope_id TEXT NOT NULL,
+  metric_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('free_tier', 'included', 'hard_limit', 'rate_limit', 'budget')),
+  unit TEXT NOT NULL,
+  currency TEXT NOT NULL DEFAULT '',
+  window_type TEXT NOT NULL CHECK (window_type IN ('calendar', 'rolling', 'billing', 'instant', 'lifetime')),
+  window_cadence TEXT NOT NULL DEFAULT '' CHECK (window_cadence IN ('', 'day', 'week', 'month', 'year')),
+  origin TEXT NOT NULL CHECK (origin IN ('provider', 'manual')),
+  window_id TEXT NOT NULL,
+  used TEXT,
+  quota_limit TEXT,
+  limit_kind TEXT NOT NULL CHECK (limit_kind IN ('finite', 'unlimited', 'unknown')),
+  window_start TEXT,
+  window_end TEXT,
+  reset_at TEXT,
+  timezone TEXT,
+  observed_at TEXT NOT NULL,
+  quality TEXT NOT NULL CHECK (quality IN ('actual', 'estimated', 'manual')),
+  coverage TEXT NOT NULL CHECK (coverage IN ('complete', 'partial', 'unknown')),
+  source_ref TEXT NOT NULL,
+  CHECK ((limit_kind = 'finite') = (quota_limit IS NOT NULL)),
+  CHECK ((unit = 'money' AND currency GLOB '[A-Z][A-Z][A-Z]') OR (unit <> 'money' AND currency = '')),
+  CHECK ((quality = 'manual') = (origin = 'manual')),
+  CHECK (window_start IS NULL OR window_end IS NULL OR window_start < window_end),
+  PRIMARY KEY (connection_id, scope, scope_id, metric_key, kind, unit, currency, window_type, window_cadence, origin, window_id)
+);
+
+CREATE INDEX quota_windows_by_connection_time ON quota_windows (connection_id, observed_at DESC);

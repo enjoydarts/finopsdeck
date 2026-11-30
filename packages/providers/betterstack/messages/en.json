@@ -3,5 +3,10 @@
   "description": "Finalized log ingestion volume across the organization for the previous reporting date.",
   "permissions": "Use a Better Stack global API token. It grants management access across your organization’s teams.",
   "apiKey": "Global API token",
-  "previous_day_log_bytes": "Previous-day log ingestion"
+  "previous_day_log_bytes": "Previous-day log ingestion",
+  "previous_day_product_cost": "Previous day · Product · Cost",
+  "included_quantity": "Included allowance",
+  "included_spend": "Included spend",
+  "plan_price": "Plan price",
+  "price_quantity": "Quantity per price"
 }

@@ -5,5 +5,22 @@
   "apiKey": "API キー",
   "emails_used": "使用済みのメール送信枠",
   "email_limit": "割り当てられたメール送信枠",
-  "emails_remaining": "残りのメール送信枠"
+  "emails_remaining": "残りのメール送信枠",
+  "daily_requests": "日次リクエスト",
+  "daily_processed": "日次処理済みメール",
+  "daily_delivered": "日次配信済みメール",
+  "daily_bounces": "日次バウンス",
+  "daily_blocks": "日次ブロック",
+  "daily_deferred": "日次配信保留",
+  "daily_dropped": "日次破棄メール",
+  "daily_invalid_emails": "日次無効な宛先",
+  "daily_bounce_drops": "日次バウンスによる破棄",
+  "daily_spam_report_drops": "日次迷惑メール報告による破棄",
+  "daily_unsubscribe_drops": "日次配信解除による破棄",
+  "daily_spam_reports": "日次迷惑メール報告",
+  "daily_unsubscribes": "日次配信解除",
+  "daily_opens": "日次開封",
+  "daily_unique_opens": "日次ユニーク開封",
+  "daily_clicks": "日次クリック",
+  "daily_unique_clicks": "日次ユニーククリック"
 }

@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "Verbleibendes Guthaben in USD für einen aktiven kostenlosen AWS-Kontoplan.",
-  "permissions": "Erteilen Sie für die Ressource * ausschließlich freetier:GetAccountPlanState. Geben Sie bei temporären Anmeldeinformationen auch das zugehörige Sitzungstoken ein.",
+  "permissions": "Erteilen Sie für die Ressource * ausschließlich freetier:GetAccountPlanState, freetier:GetFreeTierUsage. Geben Sie bei temporären Anmeldeinformationen auch das zugehörige Sitzungstoken ein.",
   "accessKeyId": "Zugriffsschlüssel-ID",
   "secretAccessKey": "Geheimer Zugriffsschlüssel",
   "sessionToken": "Sitzungstoken (nur für temporäre Anmeldeinformationen)",
-  "free_plan_credits": "Restguthaben des kostenlosen Kontoplans"
+  "free_plan_credits": "Restguthaben des kostenlosen Kontoplans",
+  "free_tier_used": "Free Tier · Nutzung",
+  "free_tier_forecast": "Free Tier · Nutzungsprognose",
+  "free_tier_limit": "Free Tier · Limit",
+  "free_tier_remaining": "Free Tier · Verbleibendes Kontingent",
+  "plan_seconds_remaining": "Zeit bis zum Tarifablauf · (s)"
 }

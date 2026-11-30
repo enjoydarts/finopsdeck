@@ -1171,7 +1171,24 @@
           "characters",
           "bytes",
           "rows",
-          "ms"
+          "ms",
+          "units",
+          "tokens",
+          "credits",
+          "count",
+          "percent",
+          "seconds",
+          "minutes",
+          "cores",
+          "requests_per_second",
+          "commands_per_second",
+          "compute_unit_seconds",
+          "byte_hours",
+          "byte_months",
+          "branch_months",
+          "capacity_microseconds",
+          "bytes_per_second",
+          "operations_per_second"
         ]
       },
       "CredentialField": {
@@ -1523,7 +1540,7 @@
               "estimated",
               "manual"
             ],
-            "description": "Provider-reported actual or manual fixture data."
+            "description": "Provider-reported actual, estimated or manual fixture data."
           },
           "observedAt": {
             "type": "string",
@@ -1566,6 +1583,18 @@
                 "type": "null"
               }
             ]
+          },
+          "reportedDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Provider calendar date when a reporting timezone is unspecified."
           },
           "providerUpdatedAt": {
             "anyOf": [
@@ -1783,6 +1812,7 @@
               "completeness",
               "periodStart",
               "periodEnd",
+              "reportedDate",
               "providerUpdatedAt",
               "resetAt",
               "cutoff"
@@ -1866,6 +1896,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "reportedDate": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Provider calendar date when a reporting timezone is unspecified."
               },
               "providerUpdatedAt": {
                 "anyOf": [

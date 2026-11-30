@@ -83,15 +83,40 @@ test('Cloudflare historical usage reads only the selected past day without inven
   let reads = 0
   const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,selectedEnd,async (url,init) => {
     reads++
+    if (String(url).includes('/billable-usage?')) return denied()
     assert.equal(String(url),'https://api.cloudflare.com/client/v4/graphql')
     const {variables} = JSON.parse(init?.body as string)
     assert.equal(variables.dayFrom,'2026-11-22')
     assert.equal(variables.dayTo,'2026-11-23')
     return Response.json({data:data()})
   })
-  assert.equal(reads,1)
+  assert.equal(reads,2)
   assert.ok(page.observations.length > 0)
   assert.ok(page.observations.every(row => row.periodStart === '2026-11-22T00:00:00.000Z' && row.periodEnd === selectedEnd && row.kind !== 'cost'))
+})
+
+test('Cloudflare historical billing reads an anchor window and only imports matching full UTC day charges', async () => {
+  const selectedEnd = '2026-11-23T00:00:00.000Z'
+  const selectedStart = '2026-11-22T00:00:00.000Z'
+  const row = {...billingRow,ServiceName:'R2 Storage',ServiceFamilyName:'R2',ChargePeriodStart:selectedStart,ChargePeriodEnd:selectedEnd}
+  const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,selectedEnd,async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/graphql')) return denied()
+    assert.ok(url.pathname.endsWith('/billable-usage'))
+    assert.equal(url.searchParams.get('from'),'2026-10-22')
+    assert.equal(url.searchParams.get('to'),'2026-11-23')
+    return billing([
+      {...row,BilledCost:0.05},
+      {...row,BilledCost:0.1,BillingPeriodStart:'2026-11-04T00:00:00Z'},
+      {...row,BilledCost:40,ChargePeriodEnd:periodEnd},
+      {...row,BilledCost:20,ChargePeriodStart:'2026-11-21T00:00:00.000Z'},
+      {...row,BilledCost:5,ChargePeriodEnd:null}
+    ])
+  })
+  assert.equal(page.error,'unauthorized')
+  assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.currency,point.periodStart,point.periodEnd,point.completeness]),[
+    ['cloudflare.daily_r2_billed_usage_cost','0.15','USD',selectedStart,selectedEnd,'unknown']
+  ])
 })
 
 test('Cloudflare rejects missing and mismatched billing data without fabricating zero or erasing valid analytics', async () => {
@@ -136,6 +161,43 @@ test('Cloudflare accepts the documented PayGo launch fields and partitions costs
   assert.ok(costs.every(row => row.coverage === 'account' && row.resourceId === 'account/billing-period/' + row.periodStart))
 })
 
+test('Cloudflare shows matched billing meter consumption and included plan allocation without guessing a reset', async () => {
+  const workers = {
+    ...billingRow, ServiceFamilyName:'Workers', ServiceName:'Workers Standard',
+    SubscriptionId:'worker-subscription-fixture', ConsumedUnit:'Requests'
+  }
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
+    if (!String(input).endsWith('/billable-usage')) return denied()
+    return billing([
+      {...workers,ConsumedQuantity:320},
+      {...workers,ChargePeriodStart:'2026-11-28T00:00:00Z',ChargePeriodEnd:periodStart,ConsumedQuantity:100},
+      {...workers,ConsumedQuantity:42,ConsumedUnit:'GB-months'},
+      {...billingRow,ServiceFamilyName:'R2',ServiceName:'R2 Infrequent Access Class A Operations',ConsumedUnit:'Operations',ConsumedQuantity:40}
+    ])
+  })
+  assert.deepEqual(page.observations.filter(row => row.kind !== 'cost').map(row => [
+    row.metricId,row.value,row.kind,row.unit,row.periodStart,row.periodEnd,row.resetAt
+  ]),[
+    ['cloudflare.workers_standard_metered_requests','420','period_total','requests',billingStart,undefined,undefined],
+    ['cloudflare.workers_standard_included_requests','10000000','limit','requests',billingStart,undefined,undefined]
+  ])
+})
+
+test('Cloudflare keeps R2 Standard storage in byte-months and withholds ambiguous subscription allowances', async () => {
+  const storage = {
+    ...billingRow, ServiceFamilyName:'R2', ServiceName:'R2 Standard Storage', ConsumedUnit:'GB-months'
+  }
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing([
+      {...storage,ConsumedQuantity:0.125,SubscriptionId:'test-subscription-1'},
+      {...storage,ConsumedQuantity:0.0000000005,SubscriptionId:'test-subscription-2'},
+      {...storage,ServiceName:'R2 Infrequent Access Storage',ConsumedQuantity:400}
+    ]) : denied())
+  assert.deepEqual(page.observations.filter(row => row.kind !== 'cost').map(row => [
+    row.metricId,row.value,row.unit,row.kind
+  ]),[['cloudflare.r2_standard_metered_storage','125000000.5','byte_months','period_total']])
+})
+
 test('Cloudflare keeps successful GraphQL groups and rated spend when a dataset reports an error', async () => {
   const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
     const url = String(input)
@@ -148,4 +210,22 @@ test('Cloudflare keeps successful GraphQL groups and rated spend when a dataset 
   assert.ok(!page.observations.some(row => row.metricId.includes('workers')))
   assert.ok(page.observations.some(row => row.metricId === 'cloudflare.d1_analytics_rows_read'))
   assert.equal(page.observations.find(row => row.metricId === 'cloudflare.current_period_billed_usage_cost')?.value,'0')
+})
+
+test('Cloudflare labels recognized Standard R2 classes as analytics without treating unclassified operations as billable', async () => {
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input => {
+    if (!String(input).endsWith('/graphql')) return denied()
+    return Response.json({data:data({r2Standard:[
+      {dimensions:{actionType:'PutObject'},sum:{requests:8}},
+      {dimensions:{actionType:'UploadPart'},sum:{requests:3}},
+      {dimensions:{actionType:'HeadObject'},sum:{requests:2}},
+      {dimensions:{actionType:'DeleteObject'},sum:{requests:4}},
+      {dimensions:{actionType:'GetBucketSippyConfiguration'},sum:{requests:6}}
+    ]})})
+  })
+  assert.deepEqual(page.observations.filter(row => row.metricId.startsWith('cloudflare.r2_standard')).map(row =>
+    [row.metricId,row.value,row.quality,row.periodStart,row.periodEnd]),[
+    ['cloudflare.r2_standard_class_a_analytics','11','estimated',periodStart,periodEnd],
+    ['cloudflare.r2_standard_class_b_analytics','2','estimated',periodStart,periodEnd]
+  ])
 })

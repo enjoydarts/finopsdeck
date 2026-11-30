@@ -8,6 +8,7 @@ export const messageParamNames = {
   "connectionGuide.run": ["value"],
   "connections.authorizeProvider": ["provider"],
   "connections.reauthorizeProvider": ["provider"],
+  "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],

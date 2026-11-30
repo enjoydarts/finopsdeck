@@ -5,5 +5,9 @@
   "organization": "Organization slug",
   "apiKey": "Cloud Access Policy token",
   "previous_month_logs_charge": "Previous-month Logs charge",
-  "previous_month_metrics_charge": "Previous-month Metrics charge"
+  "previous_month_metrics_charge": "Previous-month Metrics charge",
+  "previous_month_product_charge": "Previous month · Product · Cost",
+  "previous_month_included": "Previous month · Included allowance",
+  "previous_month_used": "Previous month · Usage",
+  "previous_month_overage": "Previous month · Overage"
 }

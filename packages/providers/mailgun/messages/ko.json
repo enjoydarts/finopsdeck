@@ -1,8 +1,11 @@
 {
   "name": "Mailgun",
   "apiKey": "API 키",
-  "description": "미국 리전 도메인의 이번 달 이메일 발송량과 사용자 지정 한도입니다.",
+  "description": "미국 지역 월간 발송 한도, 계정과 하위 계정의 과금 대상 메시지, 제품 사용량 및 일일 이메일 이벤트입니다.",
   "permissions": "사용자 지정 월간 한도를 설정하고 Analyst 역할의 계정 API 키를 사용하세요.",
   "monthly_messages_sent": "이번 달 발송한 이메일 수",
-  "monthly_custom_limit": "사용자 지정 월간 이메일 한도"
+  "monthly_custom_limit": "사용자 지정 월간 이메일 한도",
+  "daily_billable_processed": "하루에 처리된 과금 대상 이메일",
+  "daily_product_usage": "제품 지표별 일일 사용량",
+  "daily_event_count": "유형별 일일 이메일 이벤트 수"
 }

@@ -5,5 +5,15 @@
   "workspaceId": "작업 공간 UUID",
   "apiKey": "작업 공간 토큰",
   "current_period_resource_cost": "이번 기간의 리소스 비용",
-  "compute_hard_limit": "컴퓨팅 비용 강제 한도"
+  "compute_hard_limit": "컴퓨팅 비용 강제 한도",
+  "compute_soft_limit": "컴퓨팅 · 지출 알림 기준",
+  "agent_hard_limit": "Railway Agent · 최대 지출 한도",
+  "agent_soft_limit": "Railway Agent · 지출 알림 기준",
+  "agent_spend": "Railway Agent · 지출",
+  "agent_remaining_percent": "Railway Agent · 잔여 할당량 · (%)",
+  "daily_memory_gb_minutes": "전날 · 메모리 · (GB·min)",
+  "daily_vcpu_minutes": "전날 · CPU · (vCPU·min)",
+  "daily_egress_gb": "전날 · 송신 트래픽 · (GB)",
+  "daily_disk_gb_minutes": "전날 · 볼륨 저장량 · (GB·min)",
+  "daily_backup_gb_minutes": "전날 · 백업 저장량 · (GB·min)"
 }

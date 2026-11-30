@@ -4,5 +4,12 @@
   "apiKey": "액세스 토큰",
   "account_balance": "계정 잔액",
   "month_to_date_usage": "당월 누적 요금",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "청구 월 · 잔액",
+  "invoice_total": "청구서 · 합계",
+  "prepaid_balance": "선불 · 잔액",
+  "prepaid_spend_limit": "선불 · 최대 지출 한도",
+  "top_up_threshold": "자동 충전 · 기준값",
+  "top_up_amount": "자동 충전 · 금액",
+  "daily_ledger_amount": "전날 · 청구 거래 · 금액"
 }

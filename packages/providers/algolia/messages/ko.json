@@ -5,5 +5,20 @@
   "applicationId": "애플리케이션 ID",
   "apiKey": "Usage API 키",
   "daily_search_requests": "일일 검색 요청 수",
-  "daily_index_data_size": "일별 인덱스 데이터 크기"
+  "daily_index_data_size": "일별 인덱스 데이터 크기",
+  "daily_records": "일일 레코드 수",
+  "daily_index_file_size": "일일 인덱스 파일 크기",
+  "daily_search_operations": "일일 검색 작업 수",
+  "daily_recommend_requests": "일일 추천 요청",
+  "daily_query_suggestions_search_requests": "일일 검색 제안 검색 요청",
+  "daily_query_suggestions_search_operations": "일일 검색 제안 검색 작업 수",
+  "daily_acl_operations": "일일 ACL 작업 수",
+  "daily_indexing_operations": "일일 인덱싱 작업 수",
+  "daily_record_operations": "일일 레코드 작업 수",
+  "daily_synonym_operations": "일일 동의어 작업 수",
+  "daily_rule_operations": "일일 규칙 작업 수",
+  "daily_write_operations": "일일 쓰기 작업 수",
+  "daily_read_operations": "일일 읽기 작업 수",
+  "daily_operations": "일일 작업 수",
+  "daily_billed_search_requests": "일일 과금 대상 검색 요청"
 }

@@ -5,5 +5,12 @@
   "credits_purchased": "Crediti acquistati",
   "credits_used": "Crediti utilizzati",
   "remaining_credits": "Crediti residui",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "Giornaliero · Costo di inferenza",
+  "daily_byok_inference_cost": "Giornaliero · Costo di inferenza con chiave propria",
+  "daily_requests": "Giornaliero · Richieste",
+  "daily_prompt_tokens": "Giornaliero · Token di input",
+  "daily_completion_tokens": "Giornaliero · Token di output",
+  "daily_reasoning_tokens": "Giornaliero · Token di ragionamento",
+  "daily_cached_tokens": "Giornaliero · Token in cache"
 }

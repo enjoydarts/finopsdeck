@@ -5,5 +5,9 @@
   "organization": "組織スラッグ",
   "apiKey": "Cloud Access Policy トークン",
   "previous_month_logs_charge": "前月の Logs 請求額",
-  "previous_month_metrics_charge": "前月の Metrics 請求額"
+  "previous_month_metrics_charge": "前月の Metrics 請求額",
+  "previous_month_product_charge": "前月 · 製品別 · 費用",
+  "previous_month_included": "前月 · プランに含まれる利用枠",
+  "previous_month_used": "前月 · 使用量",
+  "previous_month_overage": "前月 · 超過量"
 }

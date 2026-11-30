@@ -5,10 +5,16 @@ import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
+  readonly origin?: string
+  readonly history?: 'day' | 'month'
+  readonly json?: (asOf: string) => Readonly<Record<string,unknown>>
+  readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
+    | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
+    | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -93,8 +99,10 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
   validateCredentials(manifest, credentials)
-  const origin = manifest.allowedOrigins[0]
-  if (!origin || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) throw new ProviderError('invalid_manifest')
+  const origin = endpoint.origin ?? manifest.allowedOrigins[0]
+  if (!origin || !manifest.allowedOrigins.includes(origin) || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) {
+    throw new ProviderError('invalid_manifest')
+  }
   const path = endpoint.path
     .replace('{organization}', credentials.organization ?? '')
     .replace('{organizationId}', credentials.organizationId ?? '')
@@ -129,6 +137,25 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const date = periodStart.slice(0,10)
       url.searchParams.set('from',date)
       url.searchParams.set('to',date)
+    } else if (endpoint.window === 'previous_utc_day_date') {
+      url.searchParams.set('date',periodStart.slice(0,10))
+    } else if (endpoint.window === 'previous_utc_day_twilio' || endpoint.window === 'previous_utc_day_sendgrid') {
+      const twilio = endpoint.window === 'previous_utc_day_twilio'
+      url.searchParams.set(twilio ? 'StartDate' : 'start_date',periodStart.slice(0,10))
+      url.searchParams.set(twilio ? 'EndDate' : 'end_date',periodStart.slice(0,10))
+    } else if (endpoint.window === 'previous_utc_month_start_end_time') {
+      const month = previousUtcMonth(asOf)
+      url.searchParams.set('start_time',month.periodStart)
+      url.searchParams.set('end_time',month.periodEnd)
+    } else if (endpoint.window === 'previous_utc_day_mailersend') {
+      url.searchParams.set('date_from',periodStart)
+      url.searchParams.set('date_to',new Date(Date.parse(periodEnd) - 1000).toISOString())
+    } else if (endpoint.window === 'previous_utc_day_mailjet') {
+      url.searchParams.set('FromTS',String(Date.parse(periodStart) / 1000))
+      url.searchParams.set('ToTS',String(Date.parse(periodEnd) / 1000 - 1))
+    } else if (endpoint.window === 'previous_utc_day_brevo') {
+      url.searchParams.set('startDate',periodStart.slice(0,10))
+      url.searchParams.set('endDate',periodStart.slice(0,10))
     } else if (endpoint.window === 'recent_utc_hour_since_until') {
       url.searchParams.set('since',new Date(Date.parse(asOf) - 3_600_000).toISOString())
       url.searchParams.set('until',asOf)
@@ -172,6 +199,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return [name, values[name]]
     }))
     body = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables})
+  }
+  if (endpoint.json) {
+    if (graphql || !asOf || endpoint.auth === 'aws-freetier' || endpoint.responseFormat) throw new ProviderError('invalid_manifest')
+    body = JSON.stringify(endpoint.json(asOf))
   }
   let remaining = manifest.jobs[0]!.maxRequests
   return {
@@ -222,7 +253,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       try {
         return await Promise.race([timeout, (async () => {
           const init = endpoint.auth === 'aws-freetier'
-            ? await awsAccountPlanRequest(requestUrl, credentials)
+            ? await awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
             : {method:body === undefined ? 'GET' : 'POST', body, headers}
           response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
           if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')

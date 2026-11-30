@@ -1,6 +1,14 @@
+import type {CostEvidence} from './cost.ts'
+
 export type Capability = 'usage' | 'quota' | 'cost' | 'balance' | 'subscription'
 export type MetricKind = 'period_total' | 'counter' | 'gauge' | 'balance' | 'limit' | 'cost'
-export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes' | 'rows' | 'ms'
+export const metricUnits = [
+  'money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows', 'ms',
+  'units', 'tokens', 'credits', 'count', 'percent', 'seconds', 'minutes', 'cores',
+  'requests_per_second', 'commands_per_second', 'compute_unit_seconds', 'byte_hours', 'byte_months', 'branch_months',
+  'capacity_microseconds', 'bytes_per_second', 'operations_per_second'
+] as const
+export type Unit = typeof metricUnits[number]
 export interface CredentialField {
   readonly id: string
   readonly labelKey: string
@@ -51,11 +59,13 @@ export interface ProviderObservation {
   providerUpdatedAt?: string
   periodStart?: string
   periodEnd?: string
+  reportedDate?: string
   resetAt?: string
   source: 'api' | 'fixture'
   quality: 'actual' | 'estimated' | 'manual'
   coverage: 'account' | 'resource'
   completeness: 'complete' | 'unknown'
+  costEvidence?: CostEvidence
 }
 export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'
   | 'unauthorized' | 'rate_limited' | 'upstream_error' | 'timeout' | 'response_too_large'

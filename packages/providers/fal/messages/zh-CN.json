@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "fal 账户的可用额度及其币种。",
-  "permissions": "请使用具有 billing:usage:read 权限的自定义 fal API 密钥。",
+  "description": "读取 fal 账户余额以及来自计费和估算 API 的每日模型费用。",
+  "permissions": "使用具有 billing:usage:read 的 fal 密钥。每日费用报告还需要 auth:keys:read 和 account:users:read。",
   "available_credits": "可用额度",
-  "apiKey": "API 密钥"
+  "apiKey": "API 密钥",
+  "daily_billed_usage_cost": "每日 已计费 用量 费用",
+  "daily_billed_usage_subtotal": "每日 已计费 费用小计",
+  "daily_billed_usage_discount": "每日 已计费 用量 折扣",
+  "daily_billing_events": "每日 计费事件数",
+  "daily_estimated_usage_cost": "每日 估算 用量 费用",
+  "daily_estimated_usage_subtotal": "每日 估算 费用小计",
+  "daily_estimated_usage_discount": "每日 估算 用量 折扣"
 }

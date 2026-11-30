@@ -4,5 +4,10 @@
   "permissions": "The account Auth Token grants broad access. FinOpsDeck reads only the monetary balance.",
   "apiKey": "Account Auth Token",
   "accountSid": "Account SID",
-  "account_balance": "Account balance"
+  "account_balance": "Account balance",
+  "daily_reported_usage_cost": "Daily · Reported usage cost",
+  "daily_sms": "Daily · SMS messages",
+  "daily_mms": "Daily · MMS messages",
+  "daily_calls": "Daily · Calls",
+  "daily_call_minutes": "Daily · Call duration"
 }

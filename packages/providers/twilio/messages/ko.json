@@ -4,5 +4,10 @@
   "permissions": "계정 Auth Token은 폭넓은 권한을 가집니다. FinOpsDeck은 금액 잔액만 조회합니다.",
   "apiKey": "계정 Auth Token",
   "accountSid": "계정 SID",
-  "account_balance": "계정 잔액"
+  "account_balance": "계정 잔액",
+  "daily_reported_usage_cost": "일일 · 보고된 사용 요금",
+  "daily_sms": "일일 · SMS",
+  "daily_mms": "일일 · MMS",
+  "daily_calls": "일일 · 통화",
+  "daily_call_minutes": "일일 · 통화 시간"
 }

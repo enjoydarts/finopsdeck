@@ -4,5 +4,13 @@
   "permissions": "Utilisez la partie secrète d’une clé d’API Scaleway disposant de BillingReadOnly pour l’organisation sélectionnée.",
   "current_month_consumption": "Frais de consommation du mois en cours",
   "organizationId": "ID de l’organisation",
-  "apiKey": "Clé secrète d’API"
+  "apiKey": "Clé secrète d’API",
+  "current_month_billed_quantity": "Mois de facturation · Quantité facturée",
+  "current_month_discount": "Mois de facturation · Remise",
+  "invoice_taxed_total": "Facture · Total TTC",
+  "invoice_untaxed_total": "Facture · Total HT",
+  "invoice_tax": "Facture · Taxe",
+  "invoice_discount": "Facture · Remise",
+  "invoice_before_discount": "Facture · Total avant remise",
+  "current_month_tax": "Mois de facturation · Taxe"
 }

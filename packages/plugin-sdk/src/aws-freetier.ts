@@ -4,8 +4,6 @@ const encoder = new TextEncoder();
 const region = 'us-east-1';
 const service = 'freetier';
 export const awsFreeTierOrigin = 'https://freetier.us-east-1.api.aws';
-const target = 'AWSFreeTierService.GetAccountPlanState';
-const body = '{}';
 
 function hex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -40,9 +38,13 @@ export async function awsSignature(
 export async function awsAccountPlanRequest(
   url: URL,
   credentials: Record<string, string>,
-  now = new Date()
+  now = new Date(),
+  operation: 'GetAccountPlanState' | 'GetFreeTierUsage' = 'GetAccountPlanState'
 ): Promise<RequestInit> {
   if (url.href !== awsFreeTierOrigin + '/') throw new ProviderError('invalid_manifest');
+  if (operation !== 'GetAccountPlanState' && operation !== 'GetFreeTierUsage') throw new ProviderError('invalid_manifest');
+  const target = 'AWSFreeTierService.' + operation;
+  const body = operation === 'GetFreeTierUsage' ? '{"maxResults":1000}' : '{}';
   const { accessKeyId, secretAccessKey, sessionToken } = credentials;
   if (
     typeof accessKeyId !== 'string' ||

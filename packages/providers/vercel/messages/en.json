@@ -4,5 +4,8 @@
   "permissions": "Use a token with the OrgViewer role for an organization with Enterprise teams.",
   "apiKey": "Access token",
   "organizationId": "Organization ID",
-  "daily_billed_cost": "Daily billed cost"
+  "daily_billed_cost": "Daily billed cost",
+  "daily_effective_cost": "Previous day · Effective cost",
+  "daily_consumed_quantity": "Previous day · Usage",
+  "daily_pricing_quantity": "Previous day · Billed quantity"
 }

@@ -1,0 +1,103 @@
+import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
+import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
+
+interface Rule {
+  used: string;
+  limit: string;
+  kind: QuotaWindow['kind'];
+  usageKind: ProviderObservation['kind'];
+  unit: Unit;
+  scope: QuotaWindow['scope'];
+  windowType: QuotaWindow['windowType'];
+  cadence?: QuotaWindow['windowCadence'];
+  sourceRef: string;
+}
+
+function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit): Rule {
+  const prefix = product + '_standard_';
+  return {
+    used: prefix + 'metered_' + measure, limit: prefix + 'included_' + measure,
+    kind: product === 'workers' ? 'included' : 'free_tier', usageKind: 'period_total', unit,
+    scope: 'account', windowType: 'billing', sourceRef: 'cloudflare.billable-usage.' + product + '-standard-' + measure
+  };
+}
+
+// Official source references checked on 2026-11-30.
+const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  // PayGo v1 reports the billing start. Self-serve allowances are attached by the billing decoder
+  // only for the named Standard meter and one identified subscription in that billing period.
+  // https://developers.cloudflare.com/api/python/resources/billing/subresources/usage/methods/paygo/
+  // https://developers.cloudflare.com/workers/platform/pricing/
+  // https://developers.cloudflare.com/r2/pricing/#free-tier
+  ['cloudflare', [
+    cloudflareMeter('workers', 'requests', 'requests'), cloudflareMeter('workers', 'cpu_ms', 'ms'),
+    cloudflareMeter('r2', 'class_a', 'requests'), cloudflareMeter('r2', 'class_b', 'requests'),
+    cloudflareMeter('r2', 'storage', 'byte_months')
+  ]],
+  // The Developer API describes both sides as bytes for the identified Redis database.
+  // The daily bandwidth fields do not publish a reset timestamp or timezone.
+  // The database request limit covers commands but the monthly stats count requests.
+  // The Pay as You Go budget can exclude fixed-plan costs incurred earlier in the month.
+  // https://upstash.com/docs/devops/developer-api/redis/get_database_stats
+  // https://upstash.com/docs/devops/developer-api/redis/get_database
+  // https://upstash.com/pricing/redis
+  ['upstash', [
+    {
+      used: 'daily_bandwidth_bytes', limit: 'daily_bandwidth_limit_bytes', kind: 'hard_limit', usageKind: 'period_total',
+      unit: 'bytes', scope: 'resource', windowType: 'calendar', cadence: 'day', sourceRef: 'upstash.redis.daily-bandwidth'
+    },
+    {
+      used: 'current_storage_bytes', limit: 'disk_limit_bytes', kind: 'hard_limit', usageKind: 'gauge',
+      unit: 'bytes', scope: 'resource', windowType: 'instant', sourceRef: 'upstash.redis.current-storage'
+    }
+  ]]
+]);
+
+function scopeId(point: ProviderObservation, rule: Rule): string | null {
+  if (rule.scope === 'account') {
+    return point.periodStart && point.resourceId === 'account/billing-period/' + point.periodStart ? 'account' : null;
+  }
+  return /^redis\/[a-zA-Z0-9_-]+$/.test(point.resourceId) ? point.resourceId : null;
+}
+
+function sampleKey(point: ProviderObservation): string {
+  return JSON.stringify([point.resourceId, point.observedAt, point.periodStart ?? null, point.periodEnd ?? null, point.resetAt ?? null]);
+}
+
+/** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
+export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
+  // OpenRouter purchased and used credits describe balance. Its scoped key budgets come from a separate endpoint.
+  // https://openrouter.ai/docs/api/api-reference/credits/get-credits
+  // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
+  const providerRules = rules.get(providerId);
+  if (!providerRules) return [];
+  const byMetric = Map.groupBy(points.filter((point) => point.source === 'api' && point.quality === 'actual'), (point) => point.metricId);
+  const windows: QuotaWindow[] = [];
+  for (const rule of providerRules) {
+    const readings = (metric: string, kind: ProviderObservation['kind']) => Map.groupBy(
+      (byMetric.get(providerId + '.' + metric) ?? []).filter((point) => point.kind === kind && point.unit === rule.unit &&
+        !point.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
+        (rule.windowType !== 'instant' || (!point.periodStart && !point.periodEnd && !point.resetAt))), sampleKey
+    );
+    const limits = readings(rule.limit, 'limit');
+    for (const [key, usage] of readings(rule.used, rule.usageKind)) {
+      const allowance = limits.get(key);
+      if (usage.length !== 1 || allowance?.length !== 1) continue;
+      const used = usage[0]!;
+      const limit = allowance[0]!;
+      try {
+        windows.push(normalizeQuotaWindow({
+          connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
+          used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: null,
+          kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
+          windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
+          timezone: null, observedAt: used.observedAt, sourceRef: rule.sourceRef, quality: 'actual',
+          coverage: used.completeness === 'complete' && limit.completeness === 'complete' ? 'complete' : 'unknown'
+        }));
+      } catch (error) {
+        if (!(error instanceof ProviderError)) throw error;
+      }
+    }
+  }
+  return windows;
+}

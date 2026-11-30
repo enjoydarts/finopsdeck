@@ -4,5 +4,13 @@
   "permissions": "Console の管理者 API キー、または Enterprise の read:analytics キーを使います。",
   "apiKey": "API キー",
   "daily_cost": "前日（UTC）の費用",
-  "daily_requests": "前日（UTC）のリクエスト数"
+  "daily_requests": "前日（UTC）のリクエスト数",
+  "daily_uncached_input_tokens": "前日 · 非キャッシュ · 入力 · トークン数",
+  "daily_cache_read_input_tokens": "前日 · キャッシュ読み取り · 入力 · トークン数",
+  "daily_output_tokens": "前日 · 出力 · トークン数",
+  "daily_total_tokens": "前日 · 合計 · トークン数",
+  "daily_ephemeral_1h_input_tokens": "前日 · キャッシュ書き込み · (1h) · 入力 · トークン数",
+  "daily_ephemeral_5m_input_tokens": "前日 · キャッシュ書き込み · (5m) · 入力 · トークン数",
+  "daily_web_search_requests": "前日 · Web search · リクエスト数",
+  "daily_usage_requests": "前日 · 使用量 · リクエスト数"
 }

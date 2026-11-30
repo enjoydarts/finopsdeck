@@ -4,5 +4,18 @@
   "permissions": "Utilisez un jeton à granularité fine d’un administrateur avec accès en lecture à l’administration de l’organisation.",
   "organization": "Nom de l’organisation",
   "apiKey": "Jeton d’accès",
-  "daily_ai_credit_cost": "Coût net quotidien des crédits d’IA"
+  "daily_ai_credit_cost": "Coût net quotidien des crédits d’IA",
+  "daily_ai_gross_amount": "Jour précédent · AI · Brut · Montant",
+  "daily_ai_discount_amount": "Jour précédent · AI · Remise",
+  "daily_ai_gross_credits": "Jour précédent · AI · Brut · Crédits",
+  "daily_ai_discount_credits": "Jour précédent · AI · Quantité remisée · Crédits",
+  "daily_ai_net_credits": "Jour précédent · AI · Net · Crédits",
+  "daily_net_cost": "Jour précédent · Net · Coût",
+  "daily_gross_amount": "Jour précédent · Brut · Montant",
+  "daily_discount_amount": "Jour précédent · Remise",
+  "daily_gross_quantity": "Jour précédent · Brut · Quantité",
+  "daily_discount_quantity": "Jour précédent · Quantité remisée",
+  "daily_net_quantity": "Jour précédent · Net · Quantité",
+  "hard_budget": "Plafond strict de dépenses",
+  "soft_budget": "Seuil d’alerte de dépenses"
 }

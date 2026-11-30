@@ -41,6 +41,7 @@ for (const example of examples) {
     let calls = 0
     const rows = await collectProvider(example.id,example.credentials ?? key,asOf,async (input,init) => {
       calls++
+      if (String(input) !== example.url) return new Response(null,{status:403})
       assert.equal(String(input),example.url)
       assert.equal(init?.redirect,'manual')
       assert.equal(init?.method,'GET')
@@ -53,7 +54,7 @@ for (const example of examples) {
       }
       return new Response(body,{headers:{'content-type':'application/json'}})
     })
-    assert.equal(calls,1)
+    assert.equal(calls,{openai:14,anthropic:2,twilio:5,sendgrid:2}[example.id as 'openai' | 'anthropic' | 'twilio' | 'sendgrid'])
     assert.deepEqual(rows.map(row => row.value),example.values)
     if (['openai','anthropic'].includes(example.id)) {
       assert.equal(rows[0]?.periodStart,'2026-11-28T00:00:00.000Z')

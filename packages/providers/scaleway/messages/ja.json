@@ -4,5 +4,13 @@
   "permissions": "対象の組織で BillingReadOnly 権限を持つ Scaleway API キーのシークレット部分を使用してください。",
   "current_month_consumption": "今月のクラウド利用料",
   "organizationId": "組織 ID",
-  "apiKey": "API シークレットキー"
+  "apiKey": "API シークレットキー",
+  "current_month_billed_quantity": "請求月 · 請求対象数量",
+  "current_month_discount": "請求月 · 割引額",
+  "invoice_taxed_total": "請求書 · 税込合計",
+  "invoice_untaxed_total": "請求書 · 税抜合計",
+  "invoice_tax": "請求書 · 税額",
+  "invoice_discount": "請求書 · 割引額",
+  "invoice_before_discount": "請求書 · 割引前合計",
+  "current_month_tax": "請求月 · 税額"
 }

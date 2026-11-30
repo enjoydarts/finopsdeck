@@ -5,5 +5,20 @@
   "applicationId": "应用 ID",
   "apiKey": "Usage API 密钥",
   "daily_search_requests": "每日搜索请求数",
-  "daily_index_data_size": "每日报告的索引数据大小"
+  "daily_index_data_size": "每日报告的索引数据大小",
+  "daily_records": "每日 记录数",
+  "daily_index_file_size": "每日 索引文件大小",
+  "daily_search_operations": "每日 搜索 操作数",
+  "daily_recommend_requests": "每日 推荐 请求数",
+  "daily_query_suggestions_search_requests": "每日 查询建议 搜索 请求数",
+  "daily_query_suggestions_search_operations": "每日 查询建议 搜索 操作数",
+  "daily_acl_operations": "每日 ACL 操作数",
+  "daily_indexing_operations": "每日 索引编制 操作数",
+  "daily_record_operations": "每日 记录 操作数",
+  "daily_synonym_operations": "每日 同义词 操作数",
+  "daily_rule_operations": "每日 规则 操作数",
+  "daily_write_operations": "每日 写入 操作数",
+  "daily_read_operations": "每日 读取 操作数",
+  "daily_operations": "每日 操作数",
+  "daily_billed_search_requests": "每日 计费 搜索 请求数"
 }

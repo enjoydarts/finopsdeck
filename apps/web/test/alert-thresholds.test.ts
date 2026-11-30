@@ -3,8 +3,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
-import { runCollection } from '../src/lib/server/collector.ts';
-import { alerts, resolveAlert } from '../src/lib/server/data.ts';
+import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
+import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
+import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
 import { budgetRuleSettings, quotaAlertSettings, saveBudgetRule, saveQuotaAlertSettings } from '../src/lib/server/alert-thresholds.ts';
 import { drainNotificationOutbox, queueNotificationTest, saveNotificationChannel } from '../src/lib/server/notifications.ts';
 
@@ -84,6 +85,89 @@ const d1List = (page: number, total: number, rows: object[]) => ({
   result_info: { page, per_page: 100, total_count: total, count: rows.length }
 });
 
+test('history imports spend queue budget and populate reporting days without replacing current measurements', async () => {
+  const accountId = 'a'.repeat(32);
+  const {sqlite,db,env,collect,queued,all} = await fixture('cloudflare',{accountId,apiKey:'fixture'});
+  const now = Date.now();
+  const day = new Date(now - 2 * 86_400_000).toISOString().slice(0,10);
+  const from = day + 'T00:00:00.000Z';
+  const to = new Date(Date.parse(from) + 86_400_000).toISOString();
+  const fetcher = globalThis.fetch;
+  try {
+    await collect(new Date(now).toISOString(),d1List(1,1,[d1Row(1)]));
+    const before = all('SELECT * FROM metric_current');
+    assert.equal(before.length,1);
+    const range = historyRange(day,day,'cloudflare');
+    assert.ok(range);
+    assert.equal(await queueBackfill(db,'c',range),true);
+    assert.equal(await enqueueConnection(env,'c'),'queued');
+    assert.equal((queued[0] as {historyDate:string}).historyDate,day);
+    globalThis.fetch = async (input,init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/billable-usage')) {
+        assert.equal(url.searchParams.get('to'),to.slice(0,10));
+        return Response.json({success:true,errors:[],result:[{
+          BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:from,ChargeCategory:'Usage',
+          ServiceName:'D1',ServiceFamilyName:'D1',ChargePeriodStart:from,ChargePeriodEnd:to,BilledCost:0.125
+        }]});
+      }
+      assert.equal(url.pathname,'/client/v4/graphql');
+      assert.equal(JSON.parse(String(init?.body)).variables.dayFrom,day);
+      return Response.json({data:{viewer:{accounts:[{
+        accountTag:accountId,workers:[],d1:[{sum:{rowsRead:123,rowsWritten:7},avg:{sampleInterval:1}}],r2:[],kv:[]
+      }]}}});
+    };
+    await runCollection(env,queued[0]);
+    assert.equal((await getBackfill(db,'c'))?.status,'completed');
+    assert.deepEqual(all('SELECT * FROM metric_current'),before);
+    const archived = await queryMetrics(db,{window:{from,to},reportingWindow:true,history:true,limit:10});
+    assert.deepEqual(archived.map(row=>[row.metricId,row.value]),[
+      ['cloudflare.d1_analytics_rows_read','123'],['cloudflare.d1_analytics_rows_written','7'],
+      ['cloudflare.daily_d1_billed_usage_cost','0.125']
+    ]);
+    assert.ok(archived.every(row=>row.observedAt >= to));
+    assert.deepEqual(all('SELECT billed_cost, grain, charge_period_start FROM cost_records'), [
+      {billed_cost:'0.125',grain:'daily',charge_period_start:from}
+    ]);
+  } finally {
+    globalThis.fetch = fetcher;
+    sqlite.close();
+  }
+});
+
+test('Upstash discovers the account inventory and collects all Redis databases across jobs', async () => {
+  const now = new Date().toISOString();
+  const {all,collect,env,queued,sqlite} = await fixture('upstash',{email:'example@example.com',apiKey:'fixture',databaseId:'legacy-db'});
+  const ids = ['redis-a','redis-b','redis-c','redis-d','redis-e','redis-f'];
+  const list = async (input: RequestInfo | URL) => {
+    assert.equal(new URL(String(input)).pathname,'/v2/redis/databases');
+    return Response.json(ids.map(database_id => ({database_id,database_name:database_id,rest_token:'discarded'})));
+  };
+  const fetcher = globalThis.fetch;
+  try {
+    await collect(now,list);
+    assert.equal(queued.length,1);
+    globalThis.fetch = async input => {
+      const path = new URL(String(input)).pathname;
+      const id = path.split('/').at(-1)!;
+      assert.ok(ids.includes(id));
+      return Response.json(path.includes('/stats/') ? {total_monthly_billing:0} : {database_id:id,db_disk_threshold:10});
+    };
+    for (let index = 0; index < queued.length; index++) {
+      assert.ok(index < 3);
+      await runCollection(env,queued[index]);
+    }
+    assert.equal(queued.length,2);
+    assert.deepEqual(all("SELECT resource_id FROM cost_records WHERE metric_id = 'upstash.monthly_cost' ORDER BY resource_id"),
+      ids.map(id => ({resource_id:'redis/' + id})));
+    assert.deepEqual(all('SELECT status,collection_cursor FROM connections'),[{status:'connected',collection_cursor:null}]);
+    assert.equal(all("SELECT * FROM collection_resources WHERE name = 'discarded'").length,0);
+  } finally {
+    globalThis.fetch = fetcher;
+    sqlite.close();
+  }
+});
+
 test('a D1 account scan continues across jobs and removes obsolete current data only after its last page', async () => {
   const { sqlite, all, collect, queued } = await fixture('cloudflare', {
     accountId: 'a'.repeat(32), apiKey: 'fixture', databaseId: d1Id(101)
@@ -160,7 +244,7 @@ test('Cloudflare refreshes cost and inventory independently across inventory con
         accountTag: accountId, workers: [], d1: [{ sum: { rowsRead: 5, rowsWritten: 1 } }], r2: [], kv: []
       }] } } });
     });
-    assert.deepEqual(all("SELECT value FROM metric_current WHERE kind = 'cost'"), []);
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE kind = 'cost'"), [{ value:'1.25' }]);
     await collect('2026-11-29T11:01:00.000Z', (input: RequestInfo | URL) => {
       assert.ok(pathname(input).endsWith('/d1/database'));
       return Response.json(d1List(2, 101, [d1Row(102)]));
@@ -170,7 +254,7 @@ test('Cloudflare refreshes cost and inventory independently across inventory con
     assert.deepEqual(all("SELECT resource_id FROM collection_resources WHERE resource_id = 'd1/" + d1Id(1) + "'"), []);
     assert.deepEqual(all("SELECT status, last_error FROM connections"), [{ status: 'partial', last_error: 'unauthorized' }]);
     await collect('2026-11-29T12:00:00.000Z', denied);
-    assert.deepEqual(all("SELECT value FROM metric_current WHERE resource_id = 'account'"), []);
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE metric_id = 'cloudflare.d1_analytics_rows_read'"), [{ value:'5' }]);
     assert.deepEqual(all("SELECT value FROM observations WHERE metric_id = 'cloudflare.d1_analytics_rows_read'"), [{ value: '5' }]);
     assert.equal(all('SELECT resource_id FROM collection_resources').length, 101);
   } finally { sqlite.close(); }
@@ -193,7 +277,7 @@ test('Resend quota uses provider resets and deduplicates each threshold for the 
     const events = () => all('SELECT threshold, amount, resolved_at AS resolvedAt FROM threshold_alerts ORDER BY CAST(threshold AS INTEGER), created_at');
     await collect('2026-11-29T10:00:00.000Z', resend(100, null));
     const observations = all('SELECT metric_id FROM metric_current');
-    assert.equal(observations.length, 3);
+    assert.equal(observations.length, 4);
     await collect('2026-11-29T11:00:00.000Z', resend(100, reset));
     assert.deepEqual(events(), [
       { threshold: '70', amount: '100', resolvedAt: null },

@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "對外流量",
   "included_traffic_bytes": "內含流量額度",
   "serverId": "伺服器 ID",
-  "apiKey": "API 權杖"
+  "apiKey": "API 權杖",
+  "inbound_traffic_bytes": "輸入流量",
+  "daily_sampled_peak_cpu": "每日取樣 CPU 峰值（每個 vCPU 對應 100%）",
+  "daily_sampled_peak_disk_read_operations": "每日取樣磁碟讀取作業速率峰值",
+  "daily_sampled_peak_disk_write_operations": "每日取樣磁碟寫入作業速率峰值",
+  "daily_sampled_peak_disk_read_bandwidth": "每日取樣磁碟讀取頻寬峰值",
+  "daily_sampled_peak_disk_write_bandwidth": "每日取樣磁碟寫入頻寬峰值",
+  "daily_sampled_peak_inbound_bandwidth": "每日取樣輸入頻寬峰值",
+  "daily_sampled_peak_outbound_bandwidth": "每日取樣輸出頻寬峰值"
 }

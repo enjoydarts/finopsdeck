@@ -4,5 +4,8 @@
   "permissions": "Utilisez un jeton avec le rôle OrgViewer pour une organisation comprenant des équipes Enterprise.",
   "apiKey": "Jeton d’accès",
   "organizationId": "Identifiant de l’organisation",
-  "daily_billed_cost": "Coût journalier facturé"
+  "daily_billed_cost": "Coût journalier facturé",
+  "daily_effective_cost": "Jour précédent · Coût effectif",
+  "daily_consumed_quantity": "Jour précédent · Utilisation",
+  "daily_pricing_quantity": "Jour précédent · Quantité facturée"
 }

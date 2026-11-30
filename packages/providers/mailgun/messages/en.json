@@ -1,8 +1,11 @@
 {
   "name": "Mailgun",
   "apiKey": "API key",
-  "description": "Monthly email sending usage and the custom cap for US domains.",
+  "description": "Monthly US sending cap, billable messages, product usage and daily email events across the account and its subaccounts.",
   "permissions": "Use an account API key with the Analyst role and a configured custom monthly limit.",
   "monthly_messages_sent": "Emails sent this month",
-  "monthly_custom_limit": "Custom monthly email limit"
+  "monthly_custom_limit": "Custom monthly email limit",
+  "daily_billable_processed": "Billable emails processed per day",
+  "daily_product_usage": "Daily usage by product metric",
+  "daily_event_count": "Daily email events by type"
 }

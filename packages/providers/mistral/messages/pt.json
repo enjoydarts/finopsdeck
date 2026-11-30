@@ -4,5 +4,14 @@
   "permissions": "Use uma chave dedicada da API administrativa da Mistral. A API em prévia exige uma conta Enterprise habilitada e a chave permite gerenciar recursos da organização.",
   "apiKey": "Chave da API administrativa",
   "current_spend_against_limit": "Gasto atual contabilizado no limite",
-  "monthly_spend_limit": "Limite de gasto mensal"
+  "monthly_spend_limit": "Limite de gasto mensal",
+  "daily_api_requests": "Dia anterior · API · Solicitações",
+  "daily_billing_quantity": "Dia anterior · Quantidade faturada",
+  "daily_billing_requests": "Dia anterior · Produto · Solicitações",
+  "requests_per_second_limit": "Por segundo · Solicitações · Limite",
+  "tokens_per_minute_limit": "Por minuto · Tokens · Limite",
+  "tokens_per_month_limit": "Mensal · Tokens · Limite",
+  "api_spend_against_limit": "API · Gasto",
+  "vibe_spend_against_limit": "Vibe · Gasto",
+  "spend_limit_remaining": "Cota restante"
 }

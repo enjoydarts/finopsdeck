@@ -4,5 +4,13 @@
   "permissions": "請使用在選取組織中具有 BillingReadOnly 權限的 Scaleway API 金鑰的機密部分。",
   "current_month_consumption": "本月使用費用",
   "organizationId": "組織 ID",
-  "apiKey": "API 機密金鑰"
+  "apiKey": "API 機密金鑰",
+  "current_month_billed_quantity": "帳單月 · 計費數量",
+  "current_month_discount": "帳單月 · 折扣額",
+  "invoice_taxed_total": "帳單 · 含稅合計",
+  "invoice_untaxed_total": "帳單 · 未稅合計",
+  "invoice_tax": "帳單 · 稅額",
+  "invoice_discount": "帳單 · 折扣額",
+  "invoice_before_discount": "帳單 · 折扣前總額",
+  "current_month_tax": "帳單月 · 稅額"
 }

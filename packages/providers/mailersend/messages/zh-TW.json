@@ -1,8 +1,20 @@
 {
   "name": "MailerSend",
-  "description": "MailerSend API 的每日請求用量與額度。",
-  "permissions": "請使用具備讀取額度所需最低權限的專用 MailerSend API 權杖。",
+  "description": "方案額度、訊息與 API 用量、已購加購項目和每日郵件事件。",
+  "permissions": "請使用具備讀取額度所需最低權限的專用 MailerSend API 權杖。 (analytics_read)",
   "daily_requests_used": "今日已用 API 請求數",
   "daily_request_limit": "每日 API 請求上限",
-  "apiKey": "API 權杖"
+  "apiKey": "API 權杖",
+  "cycle_sent": "本用量週期傳送數",
+  "cycle_received": "本用量週期接收數",
+  "cycle_limit": "本用量週期訊息上限",
+  "cycle_remaining": "訊息剩餘額度",
+  "lifetime_emails_sent": "核准前累計傳送的郵件",
+  "resource_used": "已使用資源",
+  "resource_limit": "方案資源上限",
+  "resource_remaining": "資源剩餘額度",
+  "requests_per_minute_limit": "每分鐘 API 請求上限",
+  "retention_days": "活動資料保留天數",
+  "purchased_addon": "已購加購項目數量",
+  "daily_event_count": "各類每日郵件事件數"
 }

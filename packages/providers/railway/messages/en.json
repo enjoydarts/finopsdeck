@@ -5,5 +5,15 @@
   "workspaceId": "Workspace UUID",
   "apiKey": "Workspace token",
   "current_period_resource_cost": "Resource cost this period",
-  "compute_hard_limit": "Compute hard limit"
+  "compute_hard_limit": "Compute hard limit",
+  "compute_soft_limit": "Compute · Spending alert threshold",
+  "agent_hard_limit": "Railway Agent · Hard spend limit",
+  "agent_soft_limit": "Railway Agent · Spending alert threshold",
+  "agent_spend": "Railway Agent · Spend",
+  "agent_remaining_percent": "Railway Agent · Remaining allowance · (%)",
+  "daily_memory_gb_minutes": "Previous day · Memory · (GB·min)",
+  "daily_vcpu_minutes": "Previous day · CPU · (vCPU·min)",
+  "daily_egress_gb": "Previous day · Outbound traffic · (GB)",
+  "daily_disk_gb_minutes": "Previous day · Volume storage · (GB·min)",
+  "daily_backup_gb_minutes": "Previous day · Backup storage · (GB·min)"
 }

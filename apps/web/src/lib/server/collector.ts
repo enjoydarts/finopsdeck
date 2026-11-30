@@ -1,12 +1,19 @@
 import {
-  cloudflareAccountMetricIds, collectProviderPage, findProvider, ProviderError, type CollectionPage, type ProviderObservation
+  collectUpstashResourcePage, discoverConnectionCapabilities, findProvider, listUpstashResources, ProviderError,
+  syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
+import { mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { mapProviderQuotaWindows } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { balanceAlertWrites } from './balance-rules.ts';
 import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
+import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
+import { costRecordWrites } from './cost-records.ts';
+import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
+import { quotaWindowWrites } from './quota-windows.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -16,6 +23,7 @@ export interface CollectionJob {
   generation: number;
   leaseToken: string;
   observedAt: string;
+  historyDate?: string;
 }
 interface CollectionTarget {
   providerId: string;
@@ -23,6 +31,7 @@ interface CollectionTarget {
   cursor: string | null;
   scanStartedAt: string | null;
   lastError: string | null;
+  sources: string | null;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
 
@@ -32,10 +41,14 @@ export async function enqueueConnection(env: Env, connectionId: string, manual =
   const target = await env.DB.prepare(`
     UPDATE connections SET lease_token = ?, lease_until = ?, last_attempt_at = ?, processing_until = NULL
     WHERE id = ? AND status <> 'paused' AND (lease_until IS NULL OR lease_until <= ?)
-      AND ((? = 0 AND due_at <= ?) OR (? = 1 AND (last_attempt_at IS NULL OR last_attempt_at <= ?)))
-    RETURNING generation
+      AND ((? = 0 AND (due_at <= ? OR EXISTS (
+        SELECT 1 FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
+      ))) OR (? = 1 AND (last_attempt_at IS NULL OR last_attempt_at <= ?)))
+    RETURNING generation, CASE WHEN ? = 0 AND due_at > ? THEN (
+      SELECT next_date FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
+    ) END AS historyDate
   `).bind(leaseToken, now + leaseMilliseconds, now, connectionId, now, manual ? 1 : 0, now, manual ? 1 : 0,
-    now - manualCooldown).first<{ generation: number }>();
+    now - manualCooldown, manual ? 1 : 0, now).first<{ generation: number; historyDate: string | null }>();
   if (!target) return 'unavailable';
   const observedAt = new Date(now).toISOString();
   try {
@@ -45,7 +58,10 @@ export async function enqueueConnection(env: Env, connectionId: string, manual =
       return 'budget';
     }
 
-    await env.COLLECT_QUEUE.send({ connectionId, generation: target.generation, leaseToken, observedAt } satisfies CollectionJob);
+    await env.COLLECT_QUEUE.send({
+      connectionId,generation:target.generation,leaseToken,observedAt,
+      ...(target.historyDate ? {historyDate:target.historyDate} : {})
+    } satisfies CollectionJob);
     return 'queued';
   } catch {
     await releaseLease(env.DB, connectionId, leaseToken);
@@ -62,13 +78,15 @@ export async function runScheduler(env: Env): Promise<void> {
   const now = Date.now();
   const { results } = await env.DB.prepare(`
     SELECT id FROM connections
-    WHERE status <> 'paused' AND due_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+    WHERE status <> 'paused' AND (due_at <= ? OR EXISTS (
+      SELECT 1 FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
+    )) AND (lease_until IS NULL OR lease_until <= ?)
       AND EXISTS (
         SELECT 1 FROM queue_budget_settings s LEFT JOIN queue_budget b ON b.day = ?
         WHERE s.id = 1 AND s.daily_limit >= COALESCE(b.reserved_operations, 0) + ?
       )
-    ORDER BY due_at, id LIMIT 10
-  `).bind(now, now, new Date(now).toISOString().slice(0, 10), reservedQueueOperations).all<{ id: string }>();
+    ORDER BY due_at > ?, due_at, id LIMIT 10
+  `).bind(now, now, new Date(now).toISOString().slice(0, 10), reservedQueueOperations, now).all<{ id: string }>();
   for (const { id } of results) {
     if (await enqueueConnection(env, id) === 'budget') break;
   }
@@ -82,14 +100,16 @@ export async function runScheduler(env: Env): Promise<void> {
 
 const metricColumns = [
   'connection_id', 'resource_id', 'metric_id', 'kind', 'value', 'unit', 'currency', 'source', 'quality', 'coverage',
-  'completeness', 'observed_at', 'period_start', 'period_end', 'provider_updated_at', 'reset_at'
+  'completeness', 'observed_at', 'period_start', 'period_end', 'provider_updated_at', 'reset_at', 'reported_date'
 ];
 const metricKey = ['connection_id', 'resource_id', 'metric_id', 'currency'];
+const sameMetric = metricKey.map((column) => `p.${column} = s.${column}`).join(' AND ');
 const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
 const inputMetric = `
-  SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM connections
-  WHERE id = ? AND generation = ? AND lease_token = ? AND status <> 'paused'
+  SELECT c.id, ${metricColumns.slice(1).map((_, index) => `entry.value ->> '$[${index}]'`).join(', ')}
+  FROM connections c CROSS JOIN json_each(?) entry
+  WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
 `;
 
 // The write to history runs before the current row is replaced. Active costs keep
@@ -109,16 +129,32 @@ const insertObservation = `
   SELECT s.* FROM incoming s
   WHERE NOT EXISTS (
     SELECT 1 FROM latest p
-    WHERE p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
+    WHERE ${sameMetric} AND p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
       AND ${compactableSnapshot} AND ${metricPayloadMatch}
       AND (p.period_end IS NULL OR p.period_end <= p.observed_at OR s.observed_at < p.period_end)
       AND (p.reset_at IS NULL OR p.reset_at <= p.observed_at OR s.observed_at < p.reset_at)
   )
   -- A late change can make a previously skipped current sample relevant to history.
   UNION ALL
-  SELECT p.* FROM latest p CROSS JOIN incoming s
+  SELECT p.* FROM latest p JOIN incoming s ON ${sameMetric}
   WHERE p.observed_at > s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
     AND ${compactableSnapshot} AND NOT (${metricPayloadMatch})
+  ON CONFLICT (${metricKey.join(', ')}, observed_at) DO NOTHING
+`;
+
+const insertArchived = `
+  WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric}
+    AND EXISTS (SELECT 1 FROM connection_backfills h WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?)
+  )
+  INSERT INTO observations (${metricColumns.join(', ')})
+  SELECT s.* FROM incoming s WHERE NOT EXISTS (
+    SELECT 1 FROM observations p
+    WHERE p.rowid = (
+      SELECT p.rowid FROM observations p WHERE ${sameMetric}
+        AND p.period_start IS s.period_start AND p.period_end IS s.period_end AND p.reported_date IS s.reported_date
+      ORDER BY p.observed_at DESC LIMIT 1
+    ) AND ${metricPayloadMatch}
+  )
   ON CONFLICT (${metricKey.join(', ')}, observed_at) DO NOTHING
 `;
 
@@ -128,26 +164,27 @@ const upsertMetric = `
     kind = excluded.kind, value = excluded.value, unit = excluded.unit,
     observed_at = excluded.observed_at, quality = excluded.quality,
     coverage = excluded.coverage, completeness = excluded.completeness, source = excluded.source,
-    period_start = excluded.period_start, period_end = excluded.period_end,
+    period_start = excluded.period_start, period_end = excluded.period_end, reported_date = excluded.reported_date,
     provider_updated_at = excluded.provider_updated_at, reset_at = excluded.reset_at
   WHERE excluded.observed_at >= metric_current.observed_at
 `;
 
-function persistMetric(
-  db: D1Database, job: CollectionJob, point: ProviderObservation, table: 'observations' | 'metric_current'
-): D1PreparedStatement {
-  return db.prepare(table === 'observations' ? insertObservation : upsertMetric)
-    .bind(point.resourceId, point.metricId, point.kind, point.value, point.unit, point.currency ?? '',
-      point.source, point.quality, point.coverage, point.completeness, point.observedAt, point.periodStart ?? null,
-      point.periodEnd ?? null, point.providerUpdatedAt ?? null, point.resetAt ?? null, job.connectionId, job.generation, job.leaseToken);
-}
-
-function clearMissingAccountMetrics(db: D1Database, job: CollectionJob, metricIds: readonly string[]) {
-  return db.prepare(`
-    DELETE FROM metric_current WHERE connection_id = ? AND coverage = 'account' AND observed_at < ?
-    AND metric_id IN (SELECT value FROM json_each(?))
-    AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-  `).bind(job.connectionId, job.observedAt, JSON.stringify(metricIds), job.connectionId, job.generation, job.leaseToken);
+function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[], archive = false) {
+  const statements: D1PreparedStatement[] = [];
+  // Bound the number of encoded rows per statement. Both tables still update in one D1 batch.
+  for (let offset = 0; offset < points.length; offset += 64) {
+    const encoded = JSON.stringify(points.slice(offset,offset + 64).map(point => [
+      point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
+      point.source,point.quality,point.coverage,point.completeness,point.observedAt,point.periodStart ?? null,
+      point.periodEnd ?? null,point.providerUpdatedAt ?? null,point.resetAt ?? null,point.reportedDate ?? null
+    ]));
+    const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
+    statements.push(archive
+      ? db.prepare(insertArchived).bind(...args,job.historyDate)
+      : db.prepare(insertObservation).bind(...args));
+    if (!archive) statements.push(db.prepare(upsertMetric).bind(...args));
+  }
+  return statements;
 }
 
 function isJob(value: unknown): value is CollectionJob {
@@ -155,7 +192,76 @@ function isJob(value: unknown): value is CollectionJob {
   const job = value as Partial<CollectionJob>;
   return typeof job.connectionId === 'string' && typeof job.generation === 'number' &&
     typeof job.leaseToken === 'string' && typeof job.observedAt === 'string' &&
-    Number.isFinite(Date.parse(job.observedAt));
+    Number.isFinite(Date.parse(job.observedAt)) && (job.historyDate === undefined || historyDate(job.historyDate));
+}
+
+async function upstashBatch(db: D1Database, connectionId: string, after: string | null) {
+  const {results} = await db.prepare(`SELECT resource_id AS id FROM collection_resources
+    WHERE connection_id = ? AND resource_id > ? AND resource_id LIKE 'redis/%'
+    ORDER BY resource_id LIMIT 5`).bind(connectionId,after ?? '').all<{id:string}>();
+  const entries = results.slice(0,4).map(({id}) => id);
+  return {entries, after:results.length > 4 ? entries[3]! : null};
+}
+
+async function upstashSnapshot(db: D1Database, job: CollectionJob, target: CollectionTarget, values: Record<string,string>): Promise<CollectionPage> {
+  const manifest = findProvider('upstash')!;
+  if (!target.cursor) {
+    const resources = await listUpstashResources(manifest,values,job.observedAt);
+    return {observations:[],resources,...(resources.length ? {nextCursor:'redis/'} : {})};
+  }
+  const batch = await upstashBatch(db,job.connectionId,target.cursor);
+  if (!batch.entries.length) return {observations:[]};
+  const page = await collectUpstashResourcePage(manifest,values,batch.entries,job.observedAt,{});
+  return {...page,nextCursor:batch.after ?? undefined};
+}
+
+async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget) {
+  const { DB } = env;
+  const history = await getBackfill(DB, job.connectionId);
+  if (!history || history.status !== 'pending' || history.nextDate !== job.historyDate) {
+    await releaseLease(DB, job.connectionId, job.leaseToken);
+    return;
+  }
+  const next = nextHistoryDate(job.historyDate,target.providerId);
+  let status = next > history.endDate ? 'completed' : 'pending';
+  let error: string | null = null;
+  let afterResource: string | null = null;
+  let page: CollectionPage = {observations:[]};
+  try {
+    const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
+    const outbound = outboundProviders.get(target.providerId);
+    const credentials = outbound && values.transport === outbound.transport
+      ? outbound.historyCredentials ? await outbound.historyCredentials(values) : null : values;
+    if (!credentials) throw new ProviderError('unsupported_cursor');
+    if (target.providerId === 'upstash') {
+      const entries = await upstashBatch(DB,job.connectionId,history.afterResource);
+      if (entries.entries.length) {
+        page = await collectUpstashResourcePage(findProvider('upstash')!,credentials,entries.entries,job.observedAt,{date:job.historyDate});
+        afterResource = entries.after;
+        if (afterResource) status = 'pending';
+      }
+    } else {
+      page = await syncProviderPage(target.providerId,credentials,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
+    }
+    error = page.error ?? null;
+  } catch (cause) {
+    error = cause instanceof ProviderError ? cause.code : 'collection_failed';
+    status = 'failed';
+  }
+  const lease = [job.connectionId,job.generation,job.leaseToken] as const;
+  const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
+  await DB.batch([
+    ...persistMetrics(DB,job,page.observations,true),
+    ...costRecordWrites(DB,job,records),
+    ...(page.observations.length ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
+    DB.prepare(`
+      UPDATE connection_backfills SET next_date = ?, status = ?, last_error = COALESCE(?,last_error), after_resource = ?
+      WHERE connection_id = ? AND next_date = ? AND status = 'pending'
+        AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(status === 'failed' || afterResource ? job.historyDate : next,status,error,afterResource,job.connectionId,job.historyDate,...lease),
+    DB.prepare('UPDATE connections SET lease_token = NULL, lease_until = NULL WHERE id = ? AND generation = ? AND lease_token = ?')
+      .bind(...lease)
+  ]);
 }
 
 export async function runCollection(env: Env, input: unknown): Promise<void> {
@@ -168,16 +274,20 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
     RETURNING id
-  `).bind(now + 30_000, job.connectionId, job.generation, job.leaseToken, now, now).first();
+  `).bind(now + 60_000, job.connectionId, job.generation, job.leaseToken, now, now).first();
   if (!claim) return;
 
   const target = await DB.prepare(`
     SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor,
-      c.collection_started_at AS scanStartedAt, c.last_error AS lastError
+      c.collection_started_at AS scanStartedAt, c.last_error AS lastError, c.collection_sources AS sources
     FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
   if (!target) return;
+  if (job.historyDate) {
+    await runHistoryDay(env, { ...job, historyDate: job.historyDate },target);
+    return;
+  }
 
   const scanStartedAt = target.scanStartedAt ?? job.observedAt;
   let page: CollectionPage;
@@ -186,7 +296,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     const adapter = outboundProviders.get(target.providerId);
     page = adapter && values.transport === adapter.transport
       ? { observations: await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt) }
-      : await collectProviderPage(target.providerId, values, job.observedAt, target.cursor ?? undefined);
+      : target.providerId === 'upstash' ? await upstashSnapshot(DB,job,target,values)
+      : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined});
     if (target.cursor && page.resources?.length) {
       const repeated = await DB.prepare(`
         SELECT 1 FROM collection_resources
@@ -197,10 +308,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     }
   } catch (cause) {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
-    const cleanup = target.providerId === 'cloudflare' && !target.cursor
-      ? [clearMissingAccountMetrics(DB, job, cloudflareAccountMetricIds)] : [];
     await DB.batch([
-      ...cleanup,
       DB.prepare(`
         INSERT INTO alerts (id, connection_id, kind, created_at)
         SELECT ?, id, 'connection_failed', ? FROM connections
@@ -216,21 +324,19 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     return;
   }
 
-  const { observations: points, resources, nextCursor, refreshMetricIds } = page;
+  const { observations: points, resources, nextCursor } = page;
+  const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
-  const writes = points.flatMap((point) => [
-    persistMetric(DB, job, point, 'observations'),
-    persistMetric(DB, job, point, 'metric_current')
-  ]);
+  const writes = persistMetrics(DB,job,points);
+  const records = await mapCostRecords(target.providerId,job.connectionId,points);
+  writes.push(...quotaWindowWrites(DB,job,mapProviderQuotaWindows(target.providerId,job.connectionId,points)));
+  writes.push(...costRecordWrites(DB,job,records),capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
   const [balanceWrites, thresholdWrites] = await Promise.all([
     balanceAlertWrites(DB, job, points),
     thresholdAlertWrites(DB, job, target.providerId, points)
   ]);
   writes.push(...balanceWrites, ...thresholdWrites);
-  if (refreshMetricIds?.length) {
-    writes.push(clearMissingAccountMetrics(DB, job, refreshMetricIds));
-  }
   if (resources?.length) {
     writes.push(DB.prepare(`
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
@@ -241,13 +347,24 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       WHERE excluded.seen_at >= collection_resources.seen_at
     `).bind(job.observedAt, JSON.stringify(resources), ...lease));
   }
+  if (target.providerId === 'upstash' && resources !== undefined) {
+    writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND resource_id LIKE 'redis/%'
+      AND resource_id NOT IN (SELECT resource_id FROM collection_resources WHERE connection_id = ? AND seen_at >= ?)
+      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(job.connectionId,job.connectionId,scanStartedAt,...lease),
+    DB.prepare(`DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
+      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(job.connectionId,scanStartedAt,...lease));
+  }
 
   if (nextCursor) {
     writes.push(DB.prepare(`
       UPDATE connections SET status = 'pending', last_error = ?, due_at = ?, collection_cursor = ?,
-        collection_started_at = ?, lease_token = NULL, lease_until = NULL
+        collection_started_at = ?, collection_sources = COALESCE(?,collection_sources),
+        resource_inventory_at = COALESCE(?,resource_inventory_at), lease_token = NULL, lease_until = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(error, Date.now(), nextCursor, scanStartedAt, ...lease));
+    `).bind(error, Date.now(), nextCursor, scanStartedAt, sources,
+      target.providerId === 'upstash' && resources !== undefined ? job.observedAt : null,...lease));
     const results = await DB.batch(writes);
     if (results.at(-1)?.meta.changes) await enqueueConnection(env, job.connectionId);
     return;
@@ -260,7 +377,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (target.providerId !== 'cloudflare' || resources !== undefined) {
+  if (target.providerId !== 'upstash' && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(
       DB.prepare(`
@@ -271,7 +388,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
     );
   }
-  if (resources !== undefined) {
+  if (resources !== undefined && target.providerId !== 'upstash') {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
@@ -294,10 +411,11 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     DB.prepare(`
       UPDATE connections SET status = ?, last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
         last_error = ?, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
+        collection_sources = COALESCE(?,collection_sources),
         lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
     `).bind(error ? 'partial' : 'connected', job.observedAt, error, Date.now() + seconds * 1000,
-      resources === undefined ? null : job.observedAt, ...lease)
+      resources === undefined ? null : job.observedAt, sources, ...lease)
   );
   await DB.batch(writes);
 }

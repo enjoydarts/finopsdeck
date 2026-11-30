@@ -4,5 +4,8 @@
   "permissions": "Enterprise チームを含む組織で、OrgViewer ロールのトークンを使います。",
   "apiKey": "アクセストークン",
   "organizationId": "組織 ID",
-  "daily_billed_cost": "1 日の請求額"
+  "daily_billed_cost": "1 日の請求額",
+  "daily_effective_cost": "前日 · 実効費用",
+  "daily_consumed_quantity": "前日 · 使用量",
+  "daily_pricing_quantity": "前日 · 請求対象数量"
 }

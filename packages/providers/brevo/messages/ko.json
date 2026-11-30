@@ -4,5 +4,7 @@
   "permissions": "트랜잭션 이메일 읽기 권한만 있는 제한된 API 키를 사용하세요.",
   "today_requests": "오늘 발송 요청 수",
   "today_delivered": "오늘 배달된 이메일 수",
-  "apiKey": "API 키"
+  "apiKey": "API 키",
+  "account_plan_credits": "요금제 크레딧",
+  "daily_event_count": "유형별 일일 이메일 이벤트 수"
 }

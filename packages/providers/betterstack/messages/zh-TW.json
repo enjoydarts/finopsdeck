@@ -3,5 +3,10 @@
   "description": "整個組織上一報告日的已結算日誌擷取量。",
   "permissions": "請使用 Better Stack 全域 API 權杖。該權杖可管理組織內的所有團隊。",
   "apiKey": "全域 API 權杖",
-  "previous_day_log_bytes": "上一日的日誌擷取量"
+  "previous_day_log_bytes": "上一日的日誌擷取量",
+  "previous_day_product_cost": "前一天 · 依產品 · 費用",
+  "included_quantity": "方案內額度",
+  "included_spend": "方案包含金額",
+  "plan_price": "方案價格",
+  "price_quantity": "每份價格對應數量"
 }

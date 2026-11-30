@@ -5,5 +5,15 @@
   "workspaceId": "UUID de l’espace de travail",
   "apiKey": "Jeton de l’espace de travail",
   "current_period_resource_cost": "Coût des ressources de la période",
-  "compute_hard_limit": "Plafond strict de calcul"
+  "compute_hard_limit": "Plafond strict de calcul",
+  "compute_soft_limit": "Calcul · Seuil d’alerte de dépenses",
+  "agent_hard_limit": "Railway Agent · Plafond strict de dépenses",
+  "agent_soft_limit": "Railway Agent · Seuil d’alerte de dépenses",
+  "agent_spend": "Railway Agent · Dépenses",
+  "agent_remaining_percent": "Railway Agent · Quota restant · (%)",
+  "daily_memory_gb_minutes": "Jour précédent · Mémoire · (GB·min)",
+  "daily_vcpu_minutes": "Jour précédent · CPU · (vCPU·min)",
+  "daily_egress_gb": "Jour précédent · Trafic sortant · (GB)",
+  "daily_disk_gb_minutes": "Jour précédent · Stockage de volumes · (GB·min)",
+  "daily_backup_gb_minutes": "Jour précédent · Stockage des sauvegardes · (GB·min)"
 }

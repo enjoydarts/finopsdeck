@@ -1,10 +1,15 @@
 {
   "name": "Supabase",
-  "description": "Used, available and total bytes on the project database filesystem.",
-  "permissions": "Create a personal access token scoped to this project with only Disk Config → Read (infra_disk_config_read).",
+  "description": "Project disk utilization and Management API request counts.",
+  "permissions": "Use a project-scoped token with infra_disk_config_read and analytics_usage_read for request counts.",
   "projectId": "Project reference",
   "apiKey": "Scoped personal access token",
   "filesystem_used_bytes": "Filesystem space used",
   "filesystem_available_bytes": "Filesystem space available",
-  "filesystem_total_bytes": "Total filesystem size"
+  "filesystem_total_bytes": "Total filesystem size",
+  "auth_requests": "Authentication requests",
+  "realtime_requests": "Realtime requests",
+  "rest_requests": "REST requests",
+  "storage_requests": "Storage requests",
+  "api_requests": "API requests"
 }

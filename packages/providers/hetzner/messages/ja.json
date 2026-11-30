@@ -5,5 +5,13 @@
   "outbound_traffic_bytes": "送信トラフィック",
   "included_traffic_bytes": "プランに含まれるトラフィック量",
   "serverId": "サーバー ID",
-  "apiKey": "API トークン"
+  "apiKey": "API トークン",
+  "inbound_traffic_bytes": "受信トラフィック",
+  "daily_sampled_peak_cpu": "日次サンプルのCPUピーク（1 vCPUあたり100%）",
+  "daily_sampled_peak_disk_read_operations": "日次サンプルのディスク読み取り操作ピーク",
+  "daily_sampled_peak_disk_write_operations": "日次サンプルのディスク書き込み操作ピーク",
+  "daily_sampled_peak_disk_read_bandwidth": "日次サンプルのディスク読み取り帯域幅ピーク",
+  "daily_sampled_peak_disk_write_bandwidth": "日次サンプルのディスク書き込み帯域幅ピーク",
+  "daily_sampled_peak_inbound_bandwidth": "日次サンプルの受信帯域幅ピーク",
+  "daily_sampled_peak_outbound_bandwidth": "日次サンプルの送信帯域幅ピーク"
 }

@@ -5,5 +5,15 @@
   "workspaceId": "UUID del espacio de trabajo",
   "apiKey": "Token del espacio de trabajo",
   "current_period_resource_cost": "Coste de recursos de este periodo",
-  "compute_hard_limit": "Límite estricto de cómputo"
+  "compute_hard_limit": "Límite estricto de cómputo",
+  "compute_soft_limit": "Cómputo · Umbral de alerta de gasto",
+  "agent_hard_limit": "Railway Agent · Límite estricto de gasto",
+  "agent_soft_limit": "Railway Agent · Umbral de alerta de gasto",
+  "agent_spend": "Railway Agent · Gasto",
+  "agent_remaining_percent": "Railway Agent · Cuota restante · (%)",
+  "daily_memory_gb_minutes": "Día anterior · Memoria · (GB·min)",
+  "daily_vcpu_minutes": "Día anterior · CPU · (vCPU·min)",
+  "daily_egress_gb": "Día anterior · Tráfico saliente · (GB)",
+  "daily_disk_gb_minutes": "Día anterior · Almacenamiento de volúmenes · (GB·min)",
+  "daily_backup_gb_minutes": "Día anterior · Almacenamiento de copias · (GB·min)"
 }

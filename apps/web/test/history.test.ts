@@ -7,7 +7,9 @@ import { queryMetrics } from '../src/lib/server/data.ts';
 test('history queries filter kind and window before pagination', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
-    sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/0001_initial.sql', import.meta.url), 'utf8'));
+    for (const migration of ['0001_initial.sql','0013_collection_inventory.sql','0014_collection_history.sql']) {
+      sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
+    }
     sqlite.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('fixture-connection', 'fixture', 'Fixture', 'connected', '2026-01-01T00:00:00.000Z', 0);`);
     const put = sqlite.prepare(`INSERT INTO observations (connection_id, resource_id, metric_id, kind, value,

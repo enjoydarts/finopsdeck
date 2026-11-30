@@ -1,8 +1,11 @@
 {
   "name": "Mailgun",
   "apiKey": "API-Schlüssel",
-  "description": "Monatlicher E-Mail-Versand und benutzerdefiniertes Limit für Domains in der US-Region.",
+  "description": "Monatliches US-Versandlimit, abrechenbare Nachrichten, Produktnutzung und tägliche E-Mail-Ereignisse für Konto und Unterkonten.",
   "permissions": "Legen Sie ein eigenes Monatslimit fest und verwenden Sie einen Konto-API-Schlüssel mit der Rolle Analyst.",
   "monthly_messages_sent": "Diesen Monat versendete E-Mails",
-  "monthly_custom_limit": "Eigenes monatliches E-Mail-Limit"
+  "monthly_custom_limit": "Eigenes monatliches E-Mail-Limit",
+  "daily_billable_processed": "Täglich verarbeitete abrechenbare E-Mails",
+  "daily_product_usage": "Tägliche Nutzung je Produktkennzahl",
+  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ"
 }

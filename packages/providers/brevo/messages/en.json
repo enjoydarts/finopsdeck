@@ -4,5 +4,7 @@
   "permissions": "Use a restricted API key with Read permission for Transactional email.",
   "today_requests": "Send requests today",
   "today_delivered": "Emails delivered today",
-  "apiKey": "API key"
+  "apiKey": "API key",
+  "account_plan_credits": "Plan credits",
+  "daily_event_count": "Daily email events by type"
 }

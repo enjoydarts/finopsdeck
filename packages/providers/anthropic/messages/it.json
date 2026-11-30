@@ -4,5 +4,13 @@
   "permissions": "Usa una chiave Admin della Console o una chiave Enterprise con read:analytics.",
   "apiKey": "Chiave API",
   "daily_cost": "Costo del giorno UTC precedente",
-  "daily_requests": "Richieste del giorno UTC precedente"
+  "daily_requests": "Richieste del giorno UTC precedente",
+  "daily_uncached_input_tokens": "Giorno precedente · Senza cache · Input · Token",
+  "daily_cache_read_input_tokens": "Giorno precedente · Lettura cache · Input · Token",
+  "daily_output_tokens": "Giorno precedente · Output · Token",
+  "daily_total_tokens": "Giorno precedente · Totale · Token",
+  "daily_ephemeral_1h_input_tokens": "Giorno precedente · Scrittura cache · (1h) · Input · Token",
+  "daily_ephemeral_5m_input_tokens": "Giorno precedente · Scrittura cache · (5m) · Input · Token",
+  "daily_web_search_requests": "Giorno precedente · Web search · Richieste",
+  "daily_usage_requests": "Giorno precedente · Utilizzo · Richieste"
 }

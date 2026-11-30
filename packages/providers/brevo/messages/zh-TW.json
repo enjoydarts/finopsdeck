@@ -4,5 +4,7 @@
   "permissions": "請使用僅具交易郵件讀取權限的受限 API 金鑰。",
   "today_requests": "今日傳送請求數",
   "today_delivered": "今日送達郵件數",
-  "apiKey": "API 金鑰"
+  "apiKey": "API 金鑰",
+  "account_plan_credits": "方案額度",
+  "daily_event_count": "各類每日郵件事件數"
 }

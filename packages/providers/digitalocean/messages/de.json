@@ -4,5 +4,12 @@
   "apiKey": "Zugriffstoken",
   "account_balance": "Kontostand",
   "month_to_date_usage": "Bisherige Monatskosten",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "Abrechnungsmonat · Saldo",
+  "invoice_total": "Rechnung · Summe",
+  "prepaid_balance": "Vorauszahlung · Saldo",
+  "prepaid_spend_limit": "Vorauszahlung · Ausgabenobergrenze",
+  "top_up_threshold": "Automatische Aufladung · Schwelle",
+  "top_up_amount": "Automatische Aufladung · Betrag",
+  "daily_ledger_amount": "Vortag · Buchung · Betrag"
 }

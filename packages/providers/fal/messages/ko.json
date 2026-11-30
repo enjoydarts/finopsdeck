@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "fal 계정의 사용 가능 크레딧과 통화입니다.",
-  "permissions": "billing:usage:read 권한이 있는 맞춤 fal API 키를 사용하세요.",
+  "description": "fal 결제 및 추정 API의 계정 크레딧과 일별 모델 비용입니다.",
+  "permissions": "billing:usage:read 권한이 있는 fal 키를 사용하세요. 일별 비용 보고서에는 auth:keys:read와 account:users:read도 필요합니다.",
   "available_credits": "사용 가능 크레딧",
-  "apiKey": "API 키"
+  "apiKey": "API 키",
+  "daily_billed_usage_cost": "일일 청구됨 사용량 비용",
+  "daily_billed_usage_subtotal": "일일 청구됨 비용 소계",
+  "daily_billed_usage_discount": "일일 청구됨 사용량 할인",
+  "daily_billing_events": "일일 청구 이벤트",
+  "daily_estimated_usage_cost": "일일 추정 사용량 비용",
+  "daily_estimated_usage_subtotal": "일일 추정 비용 소계",
+  "daily_estimated_usage_discount": "일일 추정 사용량 할인"
 }

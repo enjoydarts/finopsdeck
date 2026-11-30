@@ -1,9 +1,14 @@
 {
   "name": "AWS",
   "description": "Créditos restantes em USD para um plano gratuito ativo da conta AWS.",
-  "permissions": "Conceda apenas freetier:GetAccountPlanState no recurso *. Para credenciais temporárias, informe também o token de sessão correspondente.",
+  "permissions": "Conceda apenas freetier:GetAccountPlanState, freetier:GetFreeTierUsage no recurso *. Para credenciais temporárias, informe também o token de sessão correspondente.",
   "accessKeyId": "ID da chave de acesso",
   "secretAccessKey": "Chave de acesso secreta",
   "sessionToken": "Token de sessão (apenas para credenciais temporárias)",
-  "free_plan_credits": "Créditos restantes do plano gratuito"
+  "free_plan_credits": "Créditos restantes do plano gratuito",
+  "free_tier_used": "Nível gratuito · Uso",
+  "free_tier_forecast": "Nível gratuito · Uso previsto",
+  "free_tier_limit": "Nível gratuito · Limite",
+  "free_tier_remaining": "Nível gratuito · Cota restante",
+  "plan_seconds_remaining": "Tempo até o vencimento do plano · (s)"
 }

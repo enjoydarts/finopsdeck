@@ -74,3 +74,5 @@ export function validateProviderTranslations(): void {
     }
   }
 }
+export {findProviderContract,discoverConnectionCapabilities} from './provider-contract.ts'
+export type {CapabilityKey,CapabilityReport,CapabilityState,MetricDefinition,ProviderContract,VerificationLevel} from '../../plugin-sdk/src/metric-definitions.ts'

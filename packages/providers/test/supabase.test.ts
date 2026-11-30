@@ -13,6 +13,7 @@ test('reads one project disk sample and preserves reported used, available and t
   let requests = 0
   const points = await collectProvider('supabase', credentials, now, async (url, init) => {
     requests++
+    if (!String(url).endsWith('/config/disk/util')) return new Response(null,{status:403})
     assert.equal(String(url), 'https://api.supabase.com/v1/projects/' + projectId + '/config/disk/util')
     assert.equal(init?.method, 'GET')
     assert.equal(init?.body, undefined)
@@ -20,7 +21,7 @@ test('reads one project disk sample and preserves reported used, available and t
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + credentials.apiKey)
     return new Response(body, {headers:{'content-type':'application/json'}})
   })
-  assert.equal(requests, 1)
+  assert.equal(requests, 3)
   assert.deepEqual(points.map(p => [p.metricId, p.value]), [
     ['supabase.filesystem_used_bytes','10737418240'],
     ['supabase.filesystem_available_bytes','12884901888'],

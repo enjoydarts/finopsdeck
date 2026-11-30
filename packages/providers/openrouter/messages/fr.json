@@ -5,5 +5,12 @@
   "credits_purchased": "Crédits achetés",
   "credits_used": "Crédits utilisés",
   "remaining_credits": "Crédits restants",
-  "name": "OpenRouter"
+  "name": "OpenRouter",
+  "daily_inference_cost": "Quotidien · Coût d’inférence",
+  "daily_byok_inference_cost": "Quotidien · Coût d’inférence avec clé propre",
+  "daily_requests": "Quotidien · Requêtes",
+  "daily_prompt_tokens": "Quotidien · Jetons d’entrée",
+  "daily_completion_tokens": "Quotidien · Jetons de sortie",
+  "daily_reasoning_tokens": "Quotidien · Jetons de raisonnement",
+  "daily_cached_tokens": "Quotidien · Jetons en cache"
 }

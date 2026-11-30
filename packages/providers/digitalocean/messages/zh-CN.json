@@ -4,5 +4,12 @@
   "apiKey": "访问令牌",
   "account_balance": "账户余额",
   "month_to_date_usage": "本月累计费用",
-  "name": "DigitalOcean"
+  "name": "DigitalOcean",
+  "month_to_date_balance": "账单月 · 余额",
+  "invoice_total": "账单 · 合计",
+  "prepaid_balance": "预付费 · 余额",
+  "prepaid_spend_limit": "预付费 · 支出硬限额",
+  "top_up_threshold": "自动充值 · 阈值",
+  "top_up_amount": "自动充值 · 金额",
+  "daily_ledger_amount": "前一天 · 账务流水 · 金额"
 }

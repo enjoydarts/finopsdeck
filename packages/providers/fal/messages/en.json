@@ -1,7 +1,14 @@
 {
   "name": "fal.ai",
-  "description": "Available fal account credits and their currency.",
-  "permissions": "Use a custom fal API key with the billing:usage:read permission.",
+  "description": "Account credits and daily model expenses from fal billing and estimate APIs.",
+  "permissions": "Use a fal key with billing:usage:read. Daily expense reports also require auth:keys:read and account:users:read.",
   "available_credits": "Available credits",
-  "apiKey": "API key"
+  "apiKey": "API key",
+  "daily_billed_usage_cost": "Daily billed usage cost",
+  "daily_billed_usage_subtotal": "Daily billed cost subtotal",
+  "daily_billed_usage_discount": "Daily billed usage discount",
+  "daily_billing_events": "Daily billing events",
+  "daily_estimated_usage_cost": "Daily estimated usage cost",
+  "daily_estimated_usage_subtotal": "Daily estimated cost subtotal",
+  "daily_estimated_usage_discount": "Daily estimated usage discount"
 }

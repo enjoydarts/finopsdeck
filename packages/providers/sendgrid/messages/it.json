@@ -5,5 +5,22 @@
   "apiKey": "Chiave API",
   "emails_used": "Crediti email usati",
   "email_limit": "Crediti email assegnati",
-  "emails_remaining": "Crediti email residui"
+  "emails_remaining": "Crediti email residui",
+  "daily_requests": "Giornaliero · Richieste",
+  "daily_processed": "Giornaliero · Messaggi elaborati",
+  "daily_delivered": "Giornaliero · Messaggi consegnati",
+  "daily_bounces": "Giornaliero · Rimbalzi",
+  "daily_blocks": "Giornaliero · Blocchi",
+  "daily_deferred": "Giornaliero · Messaggi rinviati",
+  "daily_dropped": "Giornaliero · Messaggi scartati",
+  "daily_invalid_emails": "Giornaliero · Indirizzi non validi",
+  "daily_bounce_drops": "Giornaliero · Scarti per rimbalzo",
+  "daily_spam_report_drops": "Giornaliero · Scarti per segnalazioni spam",
+  "daily_unsubscribe_drops": "Giornaliero · Scarti per disiscrizione",
+  "daily_spam_reports": "Giornaliero · Segnalazioni spam",
+  "daily_unsubscribes": "Giornaliero · Disiscrizioni",
+  "daily_opens": "Giornaliero · Aperture",
+  "daily_unique_opens": "Giornaliero · Aperture uniche",
+  "daily_clicks": "Giornaliero · Clic",
+  "daily_unique_clicks": "Giornaliero · Clic unici"
 }

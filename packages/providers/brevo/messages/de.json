@@ -4,5 +4,7 @@
   "permissions": "Verwenden Sie einen eingeschränkten API-Schlüssel mit Leseberechtigung für Transaktions-E-Mails.",
   "today_requests": "Heutige Versandanfragen",
   "today_delivered": "Heute zugestellte E-Mails",
-  "apiKey": "API-Schlüssel"
+  "apiKey": "API-Schlüssel",
+  "account_plan_credits": "Tarifguthaben",
+  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ"
 }

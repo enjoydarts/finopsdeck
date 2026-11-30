@@ -3,5 +3,10 @@
   "description": "Volume final de ingestão de logs da organização na data de relatório anterior.",
   "permissions": "Use um token de API global do Better Stack. Ele permite gerenciar todas as equipes da organização.",
   "apiKey": "Token de API global",
-  "previous_day_log_bytes": "Ingestão de logs do dia anterior"
+  "previous_day_log_bytes": "Ingestão de logs do dia anterior",
+  "previous_day_product_cost": "Dia anterior · Produto · Custo",
+  "included_quantity": "Cota incluída",
+  "included_spend": "Valor incluído",
+  "plan_price": "Preço do plano",
+  "price_quantity": "Quantidade por tarifa"
 }

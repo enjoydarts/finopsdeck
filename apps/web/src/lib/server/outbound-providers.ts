@@ -1,6 +1,6 @@
 import { beginDigitalOcean, collectDigitalOceanOAuth } from './digitalocean-oauth.ts';
 import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
-import { collectGitHubApp } from './github-app.ts';
+import { collectGitHubApp, githubReadCredentials } from './github-app.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
 interface OutboundProvider {
@@ -12,6 +12,7 @@ interface OutboundProvider {
   failureKey: 'connections.oauthFailed' | 'connections.githubRegisterFailed';
   canceledKey: 'connections.oauthCanceled' | 'connections.githubRegisterCanceled';
   collect: typeof collectDigitalOceanOAuth | typeof collectGitHubApp;
+  historyCredentials?: typeof githubReadCredentials;
 }
 
 export const outboundProviders = new Map<string, OutboundProvider>([
@@ -24,6 +25,7 @@ export const outboundProviders = new Map<string, OutboundProvider>([
   }],
   ['github', {
     transport: 'github-app', setupAction: '/oauth/connect/github', collect: collectGitHubApp,
+    historyCredentials: githubReadCredentials,
     setupFields: ['organization'], setupDescriptionKey: 'connections.githubRegisterExplanation',
     failureKey: 'connections.githubRegisterFailed', canceledKey: 'connections.githubRegisterCanceled'
   }]

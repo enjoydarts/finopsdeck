@@ -3,5 +3,10 @@
   "description": "Endgültiges Log-Aufnahmevolumen der gesamten Organisation für das vorangegangene Berichtsdatum.",
   "permissions": "Verwenden Sie ein globales Better-Stack-API-Token. Es erlaubt die Verwaltung aller Teams der Organisation.",
   "apiKey": "Globales API-Token",
-  "previous_day_log_bytes": "Log-Aufnahme des Vortages"
+  "previous_day_log_bytes": "Log-Aufnahme des Vortages",
+  "previous_day_product_cost": "Vortag · Produkt · Kosten",
+  "included_quantity": "Inklusivkontingent",
+  "included_spend": "Inklusivbetrag",
+  "plan_price": "Tarifpreis",
+  "price_quantity": "Menge pro Preis"
 }

@@ -5,5 +5,22 @@
   "apiKey": "Clé API",
   "emails_used": "Crédits d’e-mail utilisés",
   "email_limit": "Crédits d’e-mail alloués",
-  "emails_remaining": "Crédits d’e-mail restants"
+  "emails_remaining": "Crédits d’e-mail restants",
+  "daily_requests": "Quotidien · Requêtes",
+  "daily_processed": "Quotidien · Messages traités",
+  "daily_delivered": "Quotidien · Messages livrés",
+  "daily_bounces": "Quotidien · Rebonds",
+  "daily_blocks": "Quotidien · Blocages",
+  "daily_deferred": "Quotidien · Messages différés",
+  "daily_dropped": "Quotidien · Messages abandonnés",
+  "daily_invalid_emails": "Quotidien · Adresses invalides",
+  "daily_bounce_drops": "Quotidien · Abandons après rebond",
+  "daily_spam_report_drops": "Quotidien · Abandons après signalement de spam",
+  "daily_unsubscribe_drops": "Quotidien · Abandons après désabonnement",
+  "daily_spam_reports": "Quotidien · Signalements de spam",
+  "daily_unsubscribes": "Quotidien · Désabonnements",
+  "daily_opens": "Quotidien · Ouvertures",
+  "daily_unique_opens": "Quotidien · Ouvertures uniques",
+  "daily_clicks": "Quotidien · Clics",
+  "daily_unique_clicks": "Quotidien · Clics uniques"
 }

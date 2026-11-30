@@ -8,12 +8,14 @@
     rows: Measurement[];
     kind?: 'cost' | 'balance';
   } = $props();
+  let reportDayFormat = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }));
 
   let groups = $derived.by(() => {
     const recent = rows.filter((row) => row.kind === kind && row.currency
       && (row.source === 'fixture' ? row.quality !== 'unavailable' : row.source === 'api' && row.quality === 'actual')
       && row.value.trim() && Number.isFinite(Number(row.value)));
-    recent.sort((left, right) => Date.parse(right.observedAt) - Date.parse(left.observedAt));
+    recent.sort((left, right) => Date.parse(right.reportedDate ?? right.periodStart ?? right.observedAt)
+      - Date.parse(left.reportedDate ?? left.periodStart ?? left.observedAt));
 
     const grouped = Object.groupBy(recent, (row) => row.source + ':' + row.currency);
     return Object.entries(grouped).flatMap(([key, group]) => {
@@ -74,7 +76,12 @@
                   <th scope="row" class="chart-label">
                     <span>{row.connectionLabel}</span>
                     <small>{metricName(locale, row)} ·
-                      <time datetime={row.observedAt}>{formatDateTime(locale, timeZone, row.observedAt)}</time>
+                      {#if row.reportedDate}
+                        <time datetime={row.reportedDate}>{reportDayFormat.format(new Date(row.reportedDate))}</time>
+                      {:else}
+                        {@const time = row.periodStart ?? row.observedAt}
+                        <time datetime={time}>{formatDateTime(locale, timeZone, time)}</time>
+                      {/if}
                     </small>
                   </th>
                   <td aria-hidden="true">

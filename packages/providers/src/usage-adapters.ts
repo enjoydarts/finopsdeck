@@ -1,12 +1,14 @@
 import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
+import { neonConsumptionFields } from './platform-metrics.ts'
 
 function single(value: unknown) {
   if (!Array.isArray(value) || value.length !== 1) throw new ProviderError('invalid_response')
   return object(value[0])
 }
 
-function github(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+function githubRows(report: Record<string,unknown>, ctx: ReadContext) {
   const window = previousUtcDay(ctx.asOf)
   const day = new Date(window.periodStart)
   const period = object(report.timePeriod)
@@ -15,20 +17,40 @@ function github(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
       decimal(period.day,true) !== String(day.getUTCDate()) || !Array.isArray(report.usageItems) || !report.usageItems.length) {
     throw new ProviderError('invalid_response')
   }
-  let total = '0'
-  for (const item of report.usageItems) {
-    const row = object(item)
-    if (row.unitType !== 'credits') throw new ProviderError('invalid_response')
-    total = combineDecimals(total,decimal(row.netAmount),'add')
+  return {rows:report.usageItems.map(object),window}
+}
+function github(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  const {rows,window} = githubRows(report,ctx)
+  if (rows.some(row => row.unitType !== 'credits')) throw new ProviderError('invalid_response')
+  return [
+    ['netAmount','daily_ai_credit_cost'],['grossAmount','daily_ai_gross_amount'],['discountAmount','daily_ai_discount_amount'],
+    ['grossQuantity','daily_ai_gross_credits'],['discountQuantity','daily_ai_discount_credits'],['netQuantity','daily_ai_net_credits']
+  ].flatMap(([field,id]): RawMetric[] => {
+    if (field !== 'netAmount' && rows.some(row => row[field!] == null)) return []
+    const sum = rows.reduce((total,row) => combineDecimals(total,decimal(row[field!]),'add'),'0')
+    return [[id!,sum,field!.endsWith('Amount') ? {...window,currency:'USD'} : window]]
+  })
+}
+export function githubSummary(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  const {rows,window} = githubRows(report,ctx)
+  const metrics: RawMetric[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const resourceId = dimensionId(ctx.resourceId,row.product,row.sku,row.unitType)
+    if (seen.has(resourceId)) throw new ProviderError('invalid_response')
+    seen.add(resourceId)
+    const details = {...window,resourceId,coverage:'resource' as const}
+    for (const kind of ['gross','discount','net']) {
+      const amount = row[kind + 'Amount']
+      const quantity = row[kind + 'Quantity']
+      if (amount != null) metrics.push([kind === 'net' ? 'daily_net_cost' : 'daily_' + kind + '_amount',amount,{...details,currency:'USD'}])
+      if (quantity != null) metrics.push(['daily_' + kind + '_quantity',quantity,details])
+    }
   }
-  return [['daily_ai_credit_cost',total,{...window,currency:'USD'}]]
+  return metrics
 }
 
-const transferMetrics = new Map([
-  ['public_network_transfer_bytes','public_network_transfer'],
-  ['private_network_transfer_bytes','private_network_transfer'],
-  ['functions_egress_bytes','functions_egress']
-])
+const neonMetrics = new Map<string,string>(neonConsumptionFields.map(([field,id]) => [field,id]))
 function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const project = single(report.projects)
   const period = single(project.periods)
@@ -39,13 +61,13 @@ function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const values = new Map<string,unknown>()
   for (const entry of bucket.metrics) {
     const row = object(entry)
-    if (typeof row.metric_name !== 'string' || !transferMetrics.has(row.metric_name) || values.has(row.metric_name)) {
+    if (typeof row.metric_name !== 'string' || !neonMetrics.has(row.metric_name) || values.has(row.metric_name)) {
       throw new ProviderError('invalid_response')
     }
     values.set(row.metric_name,row.value)
   }
   // The API can omit individual metrics. Emit only the ones that it actually measured.
-  return [...transferMetrics].flatMap(([name,id]): RawMetric[] => values.has(name) ? [[id,values.get(name),window]] : [])
+  return [...neonMetrics].flatMap(([name,id]): RawMetric[] => values.has(name) ? [[id,values.get(name),window]] : [])
 }
 
 function brevo(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
@@ -64,9 +86,9 @@ function brevo(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
 }
 
 export const waveAdapters: [string,Adapter][] = [
-  ['github',{auth:'github',path:'/organizations/{organization}/settings/billing/ai_credit/usage',window:'previous_utc_day_parts',decode:github}],
+  ['github',{auth:'github',path:'/organizations/{organization}/settings/billing/ai_credit/usage',window:'previous_utc_day_parts',history:'day',decode:github}],
   ['neon',{auth:'bearer',path:'/api/v2/consumption_history/v2/projects?granularity=daily&org_id={organizationId}&project_ids={projectId}&metrics=' +
-    [...transferMetrics.keys()].join(','),window:'previous_utc_day_from_to',decode:neon}],
+    [...neonMetrics.keys()].join(','),window:'previous_utc_day_from_to',history:'day',decode:neon}],
   ['mailgun',{auth:'mailgun',path:'/v5/accounts/limit/custom/monthly',
     decode(row) {
       if (row.period !== '1m') throw new ProviderError('invalid_response')
