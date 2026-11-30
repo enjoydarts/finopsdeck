@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "账户中所有 D1 数据库的存储用量（字节），包括之后新增的数据库。",
-  "permissions": "请将令牌限制为对所选账户的 D1 Metadata Read 权限。",
+  "description": "账户级 Workers、D1、R2 和 KV 用量分析、Cloudflare 报告的按用量计费费用，以及 D1 数据库存储用量。",
+  "permissions": "将令牌限制在所选账户内。用量需要 Account Analytics Read，费用需要 Billing Read，数据库存储需要 D1 Metadata Read。",
   "accountId": "账户 ID",
   "apiKey": "API 令牌",
-  "d1_storage": "D1 数据库存储用量"
+  "d1_storage": "D1 数据库存储用量",
+  "workers_analytics_requests": "Workers 调用次数（分析数据）",
+  "workers_analytics_cpu_ms": "Workers CPU 时间（分析数据）",
+  "d1_analytics_rows_read": "D1 读取行数（分析数据）",
+  "d1_analytics_rows_written": "D1 写入行数（分析数据）",
+  "r2_analytics_operations": "R2 操作次数（分析数据）",
+  "kv_analytics_reads": "KV 读取次数（分析数据）",
+  "kv_analytics_writes": "KV 写入次数（分析数据）",
+  "kv_analytics_deletes": "KV 删除次数（分析数据）",
+  "kv_analytics_lists": "KV 列出操作次数（分析数据）",
+  "current_period_billed_usage_cost": "当前账单周期内已报告的用量费用"
 }

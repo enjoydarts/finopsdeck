@@ -1,8 +1,12 @@
 import {
-  decimal, instant, JsonNumber, object, ProviderError, type CollectionPage, type CollectionResource,
+  createProviderHttp, decimal, instant, JsonNumber, object, ProviderError, type CollectionPage, type CollectionResource,
   type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type ProviderPlugin
 } from '../../plugin-sdk/src/index.ts'
 import { observations } from '../src/collectors.ts'
+import {
+  cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint,
+  cloudflareBillableUsage, cloudflareBillingEndpoint
+} from './finops.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -88,7 +92,7 @@ export function cloudflarePlugin(manifest: Manifest): ProviderPlugin {
     async discover(ctx,cursor) {
       const page = await snapshot(ctx,cursor)
       return {
-        capabilities:manifest.capabilities,
+        capabilities:['usage'],
         resources:page.resources.map(({id}) => ({id,coverage:'resource'})),
         ...(page.nextCursor === undefined ? {} : {nextCursor:page.nextCursor})
       }
@@ -97,5 +101,41 @@ export function cloudflarePlugin(manifest: Manifest): ProviderPlugin {
       if (jobId !== manifest.jobs[0]!.id) throw new ProviderError('invalid_manifest')
       return snapshot(ctx,cursor)
     }
+  }
+}
+
+export async function collectCloudflarePage(
+  plugin: ProviderPlugin, credentials: Record<string,string>, now: string, cursor: string | undefined, fetcher: typeof fetch
+): Promise<CollectionPage> {
+  const values = cloudflareCredentials(credentials)
+  const {manifest} = plugin
+  const get = (endpoint: Endpoint) => createProviderHttp(manifest,endpoint,values,fetcher,undefined,now)
+  const job = manifest.jobs[0]!.id
+  const ctx = {now,resourceId:'account',http:get(cloudflareEndpoint)}
+  if (cursor !== undefined) return plugin.collect(ctx,job,cursor)
+  const read = {manifest,asOf:now,resourceId:ctx.resourceId}
+  const [inventory, analytics, billing] = await Promise.allSettled([
+    plugin.collect(ctx,job),
+    get(cloudflareAnalyticsEndpoint).get().then(value => cloudflareAnalytics(value,values.accountId!,read)),
+    get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read))
+  ])
+  if (inventory.status === 'rejected' && analytics.status === 'rejected' && billing.status === 'rejected') {
+    throw inventory.reason
+  }
+  const inventoryPage = inventory.status === 'fulfilled' ? inventory.value : undefined
+  const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
+  const firstFailure = [inventory,analytics,billing].find(task => task.status === 'rejected')
+  const error = firstFailure
+    ? firstFailure.reason instanceof ProviderError ? firstFailure.reason.code : 'upstream_error'
+    : analyticsPage?.error
+  return {
+    ...inventoryPage,
+    observations:[
+      ...(inventoryPage?.observations ?? []),
+      ...(analyticsPage?.observations ?? []),
+      ...(billing.status === 'fulfilled' ? billing.value : [])
+    ],
+    refreshMetricIds:cloudflareAccountMetricIds,
+    ...(error === undefined ? {} : {error})
   }
 }

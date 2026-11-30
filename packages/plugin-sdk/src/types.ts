@@ -1,6 +1,6 @@
 export type Capability = 'usage' | 'quota' | 'cost' | 'balance' | 'subscription'
 export type MetricKind = 'period_total' | 'counter' | 'gauge' | 'balance' | 'limit' | 'cost'
-export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes' | 'rows'
+export type Unit = 'money' | 'emails' | 'requests' | 'commands' | 'characters' | 'bytes' | 'rows' | 'ms'
 export interface CredentialField {
   readonly id: string
   readonly labelKey: string
@@ -53,7 +53,7 @@ export interface ProviderObservation {
   periodEnd?: string
   resetAt?: string
   source: 'api' | 'fixture'
-  quality: 'actual' | 'manual'
+  quality: 'actual' | 'estimated' | 'manual'
   coverage: 'account' | 'resource'
   completeness: 'complete' | 'unknown'
 }
@@ -88,6 +88,8 @@ export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
   readonly resources?: readonly CollectionResource[]
   readonly nextCursor?: string
+  readonly error?: ProviderErrorCode
+  readonly refreshMetricIds?: readonly string[]
 }
 export interface ProviderPlugin {
   readonly manifest: Manifest

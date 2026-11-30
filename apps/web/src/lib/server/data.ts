@@ -94,6 +94,7 @@ interface MetricQuery {
   connectionId?: string;
   kinds?: readonly string[];
   metricId?: string;
+  excludeMetricId?: string;
   window?: { from?: string; to?: string };
   history?: boolean;
   limit: number;
@@ -119,6 +120,10 @@ export async function queryMetrics(db: D1Database, options: MetricQuery): Promis
   if (options.metricId) {
     conditions.push('m.metric_id = ?');
     args.push(options.metricId);
+  }
+  if (options.excludeMetricId) {
+    conditions.push('m.metric_id <> ?');
+    args.push(options.excludeMetricId);
   }
   if (options.kinds?.length) {
     conditions.push(`m.kind IN (${options.kinds.map(() => '?').join(', ')})`);

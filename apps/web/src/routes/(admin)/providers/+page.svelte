@@ -100,7 +100,7 @@
           {/each}
         </div>
         <div class="provider-card-links">
-          <a class="button button-secondary button-compact" href={'/connections?provider=' + encodeURIComponent(provider.id) + '#add-connection'}>
+          <a class="button button-secondary button-compact" href={'/connections/new/' + encodeURIComponent(provider.id)}>
             {t(locale, 'providers.openConnection')}
           </a>
           {#if provider.docsUrl}

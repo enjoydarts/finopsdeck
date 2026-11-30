@@ -120,7 +120,8 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     const metric = manifest.metrics.find(m => m.id === manifest.id + '.' + key)
     if (!metric) throw new ProviderError('invalid_manifest')
     return {
-      metricId:metric.id, kind:metric.kind, unit:metric.unit, value:decimal(rawValue, metric.unit !== 'money'),
+      metricId:metric.id, kind:metric.kind, unit:metric.unit,
+      value:decimal(rawValue, metric.unit !== 'money' && metric.unit !== 'ms'),
       resourceId, observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
       coverage:resourceId === 'account' || resourceId.startsWith('organization/') || resourceId.startsWith('workspace/')
         ? 'account' : 'resource',

@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { t } from '$lib/i18n';
+  import { providerText } from '$lib/providers';
+  import FormFeedback from '$lib/ui/FormFeedback.svelte';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
+  import type { PageProps } from './$types';
+
+  let { data, form }: PageProps = $props();
+  let locale = $derived(data.locale);
+  let provider = $derived(data.provider);
+  let name = $derived(providerText(locale, provider.id, 'name'));
+</script>
+
+<svelte:head>
+  <title>{name} · {t(locale, 'providers.openConnection')} · {t(locale, 'brand.name')}</title>
+</svelte:head>
+
+<header class="page-header connection-page-heading">
+  <div>
+    <a class="back-link" href="/connections">{t(locale, 'nav.connections')}</a>
+    <div class="provider-identity">
+      <ProviderLogo providerId={provider.id} size="large" />
+      <div>
+        <h1>{name}</h1>
+        <p class="page-description">{providerText(locale, provider.id, 'description')}</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<FormFeedback {locale} feedback={form} />
+
+<div class="split-grid">
+  <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
+    <h2 id="provider-metrics-heading">{t(locale, 'connectionGuide.collectedData')}</h2>
+    <ul class="list-disc space-y-1 pl-5">
+      {#each provider.metrics as metric (metric.id)}
+        <li>{providerText(locale, provider.id, metric.id)}</li>
+      {/each}
+    </ul>
+    {#if provider.synthetic}
+      <p>{t(locale, 'connections.syntheticDescription')}</p>
+    {/if}
+  </section>
+
+  <section class="panel form-panel" aria-labelledby="connect-provider-heading">
+    <h2 id="connect-provider-heading">{t(locale, 'providers.openConnection')}</h2>
+
+    {#if data.browserAuthorization}
+      <form method="POST" action="?/oauth" class="stack-form">
+        <p>{t(locale, 'connections.oauthPermissions')}</p>
+        <label class="field">
+          <span>{t(locale, 'connections.label')}</span>
+          <input name="label" type="text" maxlength="80" value={name} required />
+        </label>
+        <div><button type="submit" class="button button-primary">{t(locale, 'connections.oauthConnect')}</button></div>
+      </form>
+    {/if}
+
+    {#snippet credentials()}
+      {#if provider.fields.length}
+        <p>{providerText(locale, provider.id, 'permissions')}</p>
+        <ol class="list-decimal space-y-2 pl-5" id="credential-steps">
+          {#each data.steps as step}
+            <li>{step}</li>
+          {/each}
+        </ol>
+        {#if data.guide}
+          <p><a href={data.guide} rel="noreferrer" target="_blank">{t(locale, 'connectionGuide.reference')}</a></p>
+        {/if}
+      {/if}
+
+      <form method="POST" action="?/connect" class="stack-form">
+        <label class="field">
+          <span>{t(locale, 'connections.label')}</span>
+          <input name="label" type="text" maxlength="80" value={name} required />
+        </label>
+        {#if provider.fields.length}
+          <fieldset class="credential-fields">
+            <legend>{t(locale, 'connections.credentials')}</legend>
+            {#each provider.fields as field (field.id)}
+              <label class="field">
+                <span>{providerText(locale, provider.id, field.labelKey)}</span>
+                <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
+                  autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
+                  spellcheck="false" maxlength="4096" required={field.required} />
+              </label>
+            {/each}
+          </fieldset>
+        {/if}
+        <div><button class="button button-primary" type="submit">{t(locale, 'connections.connect')}</button></div>
+      </form>
+    {/snippet}
+
+    {#if data.browserAuthorization}
+      <details class="disclosure" open={Boolean(form?.error === 'error.missingCredential')}>
+        <summary>{t(locale, 'connectionGuide.useCredentials')}</summary>
+        <div class="disclosure-body">
+          {@render credentials()}
+        </div>
+      </details>
+    {:else}
+      {@render credentials()}
+    {/if}
+  </section>
+</div>

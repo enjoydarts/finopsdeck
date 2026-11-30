@@ -71,6 +71,7 @@ test('Cloudflare obtains storage from the account list with legacy saved credent
     async (input, init) => {
       calls++
       const url = new URL(String(input))
+      if (url.origin + url.pathname !== cloudflareURL) return new Response(null,{status:403})
       assert.equal(url.origin + url.pathname,cloudflareURL)
       assert.deepEqual(Object.fromEntries(url.searchParams),{fields:'uuid,name,file_size',per_page:'100',page:'1'})
       assert.equal(init?.method,'GET')
@@ -78,7 +79,7 @@ test('Cloudflare obtains storage from the account list with legacy saved credent
       assert.equal(new Headers(init?.headers).get('authorization'),'Bearer ' + key.apiKey)
       return new Response(body,{headers:{'content-type':'application/json'}})
     })
-  assert.equal(calls,1)
+  assert.equal(calls,3)
   assert.deepEqual(rows.map(row => [row.resourceId,row.value,row.unit,row.coverage]),[
     ['d1/' + database,'143360','bytes','resource']
   ])
@@ -92,7 +93,9 @@ test('Cloudflare collection returns one page at a time and includes names withou
   last[2]!.file_size = 0
   const requests: string[] = []
   const fetcher: typeof fetch = async input => {
-    const page = new URL(String(input)).searchParams.get('page')!
+    const url = new URL(String(input))
+    if (url.origin + url.pathname !== cloudflareURL) return new Response(null,{status:403})
+    const page = url.searchParams.get('page')!
     requests.push(page)
     return Response.json(page === '1' ? d1Response(first,1,103) : d1Response(last,2,103))
   }
@@ -116,8 +119,10 @@ test('Cloudflare collection returns one page at a time and includes names withou
 
 test('Cloudflare reports a confirmed empty inventory', async () => {
   const page = await collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
-    async () => Response.json(d1Response([],1,0)))
-  assert.deepEqual(page,{resources:[],observations:[]})
+    async input => new URL(String(input)).pathname.endsWith('/d1/database')
+      ? Response.json(d1Response([],1,0)) : new Response(null,{status:403}))
+  assert.deepEqual(page.resources,[])
+  assert.deepEqual(page.observations,[])
 })
 
 test('Cloudflare rejects incomplete pages and changes to the total during pagination', async () => {
@@ -137,20 +142,24 @@ test('Cloudflare rejects incomplete pages and changes to the total during pagina
     {...first,result_info:undefined}
   ]) {
     await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,undefined,
-      async () => Response.json(invalid)),{code:'invalid_response'})
+      async input => new URL(String(input)).pathname.endsWith('/d1/database')
+        ? Response.json(invalid) : new Response(null,{status:403})),{code:'invalid_response'})
   }
   await assert.rejects(collectProviderPage('cloudflare',cloudflareCredentials,asOf,'https://example.com',
     async () => assert.fail('A malformed cursor must never issue a request')),{code:'unsupported_cursor'})
 })
 
-test('Cloudflare caps the convenience collection at ten external reads', async () => {
+test('Cloudflare caps the convenience collection at ten D1 pages plus two account reads', async () => {
   let calls = 0
-  const fetcher: typeof fetch = async () => {
-    const page = ++calls
+  const fetcher: typeof fetch = async input => {
+    calls++
+    const url = new URL(String(input))
+    if (url.origin + url.pathname !== cloudflareURL) return new Response(null,{status:403})
+    const page = Number(url.searchParams.get('page'))
     return Response.json(d1Response(d1Rows((page - 1) * 100,100),page,1001))
   }
   await assert.rejects(collectProvider('cloudflare',cloudflareCredentials,asOf,fetcher),{code:'upstream_error'})
-  assert.equal(calls,10)
+  assert.equal(calls,12)
 })
 test('incomplete or mismatched reporting windows cannot become an authoritative zero', async () => {
   for (const id of ['openai','anthropic']) {

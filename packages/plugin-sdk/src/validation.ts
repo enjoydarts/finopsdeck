@@ -1,6 +1,6 @@
 import { ProviderError, type Manifest, type Unit } from './types.ts'
 
-const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows'])
+const units = new Set<Unit>(['money', 'emails', 'requests', 'commands', 'characters', 'bytes', 'rows', 'ms'])
 const capabilities = new Set(['usage', 'quota', 'cost', 'balance', 'subscription'])
 const kinds = new Set(['period_total', 'counter', 'gauge', 'balance', 'limit', 'cost'])
 const currencies = new Set(Intl.supportedValuesOf('currency'))
@@ -28,7 +28,8 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) && typeof f.required === 'boolean'))
       check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))
       check(m.metrics.every(s => s.id.startsWith(m.id + '.') && idPattern.test(s.id.slice(m.id.length + 1)) && units.has(s.unit) && kinds.has(s.kind)))
-      check(m.jobs.length === 1 && m.jobs[0]!.maxRequests === (m.synthetic ? 0 : 1))
+      check(m.jobs.length === 1 && (m.synthetic ? m.jobs[0]!.maxRequests === 0 :
+        Number.isInteger(m.jobs[0]!.maxRequests) && m.jobs[0]!.maxRequests >= 1 && m.jobs[0]!.maxRequests <= 3))
       const job = m.jobs[0]!
       check(idPattern.test(job.id) && Number.isSafeInteger(job.intervalSeconds) && Number.isSafeInteger(job.minIntervalSeconds))
       check(job.intervalSeconds >= job.minIntervalSeconds && job.minIntervalSeconds > 0 && job.capabilities.every(c => m.capabilities.includes(c)))

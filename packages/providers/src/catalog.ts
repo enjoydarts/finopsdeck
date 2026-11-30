@@ -19,6 +19,7 @@ interface Definition {
   scopes?: string[]
   fields?: readonly CredentialField[]
   minIntervalSeconds?: number
+  maxRequests?: number
   metrics: Metric[]
 }
 function manifest(def: Definition): Manifest {
@@ -28,7 +29,8 @@ function manifest(def: Definition): Manifest {
     id:def.id, name:def.name, version:'1.0.0', sdkVersion:'1', category:def.category, docsUrl:def.docsUrl,
     verification:'fixture_tested', synthetic, capabilities:def.capabilities, allowedOrigins:def.origin ? [def.origin] : [], fields,
     connections:[{id:def.auth, kind:def.auth, recommended:true, fields, scopes:def.scopes ?? [], docsUrl:def.docsUrl, risk:def.risk}],
-    jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:def.minIntervalSeconds ?? 300, maxRequests:synthetic ? 0 : 1, capabilities:def.capabilities}],
+    jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:def.minIntervalSeconds ?? 300,
+      maxRequests:synthetic ? 0 : def.maxRequests ?? 1, capabilities:def.capabilities}],
     metrics:def.metrics.map(([key,unit,kind]) => ({id:def.id + '.' + key,unit,kind}))
   }
 }
@@ -47,10 +49,19 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['free_plan_credits','money','balance']]
   }),
   manifest({
-    id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/',
-    origin:'https://api.cloudflare.com', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['D1 Metadata Read'],
+    id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
+    origin:'https://api.cloudflare.com', capabilities:['usage','cost'], auth:'api_token', risk:'read_only', maxRequests:3,
+    scopes:['Account Analytics Read','Billing Read','D1 Metadata Read'],
     fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true}, apiKey],
-    metrics:[['d1_storage','bytes','gauge']]
+    metrics:[
+      ['d1_storage','bytes','gauge'],
+      ['workers_analytics_requests','requests','period_total'], ['workers_analytics_cpu_ms','ms','period_total'],
+      ['d1_analytics_rows_read','rows','period_total'], ['d1_analytics_rows_written','rows','period_total'],
+      ['r2_analytics_operations','requests','period_total'],
+      ['kv_analytics_reads','requests','period_total'], ['kv_analytics_writes','requests','period_total'],
+      ['kv_analytics_deletes','requests','period_total'], ['kv_analytics_lists','requests','period_total'],
+      ['current_period_billed_usage_cost','money','cost']
+    ]
   }),
   manifest({
     id:'vercel', name:'Vercel', category:'platform', docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',

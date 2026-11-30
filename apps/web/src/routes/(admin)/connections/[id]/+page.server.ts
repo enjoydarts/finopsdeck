@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { t } from '$lib/i18n';
-import { collectionInventory, connection, metrics } from '$lib/server/data';
+import { collectionInventory, connection, metrics, queryMetrics } from '$lib/server/data';
 
 export const load: PageServerLoad = async ({ locals, params, url }) => {
   const db = locals.env.DB;
@@ -13,6 +13,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     found.providerId === 'cloudflare' ? collectionInventory(db, found.id, 'cloudflare.d1_storage', page) : null,
     metrics(db, found.id, true, 168)
   ]);
-  const current = inventory?.available ? [] : await metrics(db, found.id);
+  const current = await queryMetrics(db, {
+    connectionId: found.id, limit: 500, ...(inventory?.available ? { excludeMetricId: 'cloudflare.d1_storage' } : {})
+  });
   return { connection: found, metrics: current, history, inventory };
 };

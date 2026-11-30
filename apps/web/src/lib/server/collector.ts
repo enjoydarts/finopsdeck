@@ -1,4 +1,6 @@
-import { collectProviderPage, findProvider, ProviderError, type CollectionPage, type ProviderObservation } from '../../../../../packages/providers/src/index.ts';
+import {
+  cloudflareAccountMetricIds, collectProviderPage, findProvider, ProviderError, type CollectionPage, type ProviderObservation
+} from '../../../../../packages/providers/src/index.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { balanceAlertWrites } from './balance-rules.ts';
@@ -20,6 +22,7 @@ interface CollectionTarget {
   encrypted: string;
   cursor: string | null;
   scanStartedAt: string | null;
+  lastError: string | null;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
 
@@ -139,6 +142,14 @@ function persistMetric(
       point.periodEnd ?? null, point.providerUpdatedAt ?? null, point.resetAt ?? null, job.connectionId, job.generation, job.leaseToken);
 }
 
+function clearMissingAccountMetrics(db: D1Database, job: CollectionJob, metricIds: readonly string[]) {
+  return db.prepare(`
+    DELETE FROM metric_current WHERE connection_id = ? AND resource_id = 'account' AND observed_at < ?
+    AND metric_id IN (SELECT value FROM json_each(?))
+    AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+  `).bind(job.connectionId, job.observedAt, JSON.stringify(metricIds), job.connectionId, job.generation, job.leaseToken);
+}
+
 function isJob(value: unknown): value is CollectionJob {
   if (!value || typeof value !== 'object') return false;
   const job = value as Partial<CollectionJob>;
@@ -161,7 +172,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   if (!claim) return;
 
   const target = await DB.prepare(`
-    SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor, c.collection_started_at AS scanStartedAt
+    SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor,
+      c.collection_started_at AS scanStartedAt, c.last_error AS lastError
     FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
@@ -185,7 +197,10 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     }
   } catch (cause) {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
+    const cleanup = target.providerId === 'cloudflare' && !target.cursor
+      ? [clearMissingAccountMetrics(DB, job, cloudflareAccountMetricIds)] : [];
     await DB.batch([
+      ...cleanup,
       DB.prepare(`
         INSERT INTO alerts (id, connection_id, kind, created_at)
         SELECT ?, id, 'connection_failed', ? FROM connections
@@ -201,7 +216,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     return;
   }
 
-  const { observations: points, resources, nextCursor } = page;
+  const { observations: points, resources, nextCursor, refreshMetricIds } = page;
+  const error = page.error ?? (target.cursor ? target.lastError : null);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   const writes = points.flatMap((point) => [
     persistMetric(DB, job, point, 'observations'),
@@ -212,6 +228,9 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     thresholdAlertWrites(DB, job, target.providerId, points)
   ]);
   writes.push(...balanceWrites, ...thresholdWrites);
+  if (refreshMetricIds?.length) {
+    writes.push(clearMissingAccountMetrics(DB, job, refreshMetricIds));
+  }
   if (resources?.length) {
     writes.push(DB.prepare(`
       INSERT INTO collection_resources (connection_id, resource_id, name, seen_at)
@@ -225,10 +244,10 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
 
   if (nextCursor) {
     writes.push(DB.prepare(`
-      UPDATE connections SET status = 'pending', last_error = NULL, due_at = ?, collection_cursor = ?,
+      UPDATE connections SET status = 'pending', last_error = ?, due_at = ?, collection_cursor = ?,
         collection_started_at = ?, lease_token = NULL, lease_until = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(Date.now(), nextCursor, scanStartedAt, ...lease));
+    `).bind(error, Date.now(), nextCursor, scanStartedAt, ...lease));
     const results = await DB.batch(writes);
     if (results.at(-1)?.meta.changes) await enqueueConnection(env, job.connectionId);
     return;
@@ -241,30 +260,44 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  writes.push(
-    DB.prepare(`
-      DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
-      ${inventoryFilter}
-      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
-  );
+  if (target.providerId !== 'cloudflare' || resources !== undefined) {
+    const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
+    writes.push(
+      DB.prepare(`
+        DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
+        ${resourceFilter}
+        ${inventoryFilter}
+        AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+      `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
+    );
+  }
   if (resources !== undefined) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.connectionId, scanStartedAt, ...lease));
   }
-  writes.push(
-    DB.prepare(`
+  if (error) {
+    writes.push(DB.prepare(`
+      INSERT INTO alerts (id, connection_id, kind, created_at)
+      SELECT ?, id, 'connection_failed', ? FROM connections
+      WHERE id = ? AND generation = ? AND lease_token = ?
+      ON CONFLICT DO NOTHING
+    `).bind(crypto.randomUUID(), job.observedAt, ...lease));
+  } else {
+    writes.push(DB.prepare(`
       UPDATE alerts SET resolved_at = ? WHERE connection_id = ? AND kind = 'connection_failed' AND resolved_at IS NULL
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.observedAt, job.connectionId, job.connectionId, job.generation, job.leaseToken),
+    `).bind(job.observedAt, job.connectionId, ...lease));
+  }
+  writes.push(
     DB.prepare(`
-      UPDATE connections SET status = 'connected', last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
-        last_error = NULL, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
+      UPDATE connections SET status = ?, last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
+        last_error = ?, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
         lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(job.observedAt, Date.now() + seconds * 1000, resources === undefined ? null : job.observedAt, ...lease)
+    `).bind(error ? 'partial' : 'connected', job.observedAt, error, Date.now() + seconds * 1000,
+      resources === undefined ? null : job.observedAt, ...lease)
   );
   await DB.batch(writes);
 }

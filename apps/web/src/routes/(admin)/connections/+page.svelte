@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { formatDateTime, t } from '$lib/i18n';
-  import { providerText } from '$lib/providers';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
@@ -12,8 +11,6 @@
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
-  let requestedProvider = $derived(page.url.searchParams.get('provider'));
-  let selectedProvider = $derived(data.providers.find((provider) => provider.id === requestedProvider) ?? data.providers[0]);
 </script>
 
 <svelte:head>
@@ -126,10 +123,10 @@
 
   <section id="add-connection" class="panel form-panel" aria-labelledby="add-connection-title">
     <h2 id="add-connection-title">{t(locale, 'connections.add')}</h2>
-    <form action="/connections#add-connection" method="GET" class="provider-picker">
+    <form action="/connections" method="GET" class="provider-picker">
       <label class="field">
         <span>{t(locale, 'common.provider')}</span>
-        <select name="provider" value={selectedProvider?.id} required>
+        <select name="provider" required>
           {#each data.providers as provider (provider.id)}
             <option value={provider.id}>{providerName(locale, provider.id)}</option>
           {/each}
@@ -137,63 +134,5 @@
       </label>
       <button class="button button-secondary" type="submit">{t(locale, 'connections.chooseProvider')}</button>
     </form>
-
-    {#if selectedProvider}
-      {@const provider = selectedProvider}
-      <div class="provider-instructions">
-        <div class="provider-identity">
-          <ProviderLogo providerId={provider.id} />
-          <div>
-            <p class="record-name">{providerName(locale, provider.id)}</p>
-            <span class={['tag', provider.synthetic ? 'tag-synthetic' : 'tag-neutral']}>
-              {t(locale, provider.synthetic ? 'connections.synthetic' : 'connections.fixtureTested')}
-            </span>
-          </div>
-        </div>
-        {#if provider.synthetic}
-          <p>{t(locale, 'connections.syntheticDescription')}</p>
-        {/if}
-        <p>{providerText(locale, provider.id, 'description')}</p>
-        {#if provider.id === 'digitalocean'}
-          <form method="POST" action="?/oauth" class="stack-form">
-            <p>{t(locale, 'connections.oauthPermissions')}</p>
-            <label class="field">
-              <span>{t(locale, 'connections.label')}</span>
-              <input name="label" type="text" maxlength="80" value={providerName(locale, provider.id)} required />
-            </label>
-            <div><button type="submit" class="button button-primary">{t(locale, 'connections.oauthConnect')}</button></div>
-          </form>
-        {/if}
-        <h3>{t(locale, 'connections.permissions')}</h3>
-        <p>{provider.fields.length
-          ? providerText(locale, provider.id, 'permissions')
-          : t(locale, 'connections.noPermissions')}</p>
-        {#if provider.docsUrl}
-          <a href={provider.docsUrl} rel="noreferrer">{t(locale, 'common.docs')}</a>
-        {/if}
-      </div>
-
-      <form method="POST" action={'?/connect&provider=' + encodeURIComponent(provider.id)} class="stack-form">
-        <input type="hidden" name="providerId" value={provider.id} />
-        <label class="field">
-          <span>{t(locale, 'connections.label')}</span>
-          <input name="label" type="text" maxlength="80" value={providerName(locale, provider.id)} required />
-        </label>
-        {#if provider.fields.length}
-          <fieldset class="credential-fields">
-            <legend>{t(locale, 'connections.credentials')}</legend>
-            {#each provider.fields as field (field.id)}
-              <label class="field">
-                <span>{providerText(locale, provider.id, field.labelKey)}</span>
-                <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
-                  autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
-                  spellcheck="false" maxlength="4096" required={field.required} />
-              </label>
-            {/each}
-          </fieldset>
-        {/if}
-        <div><button class="button button-primary" type="submit">{t(locale, 'connections.connect')}</button></div>
-      </form>
-    {/if}
   </section>
 </div>

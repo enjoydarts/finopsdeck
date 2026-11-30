@@ -57,7 +57,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       SELECT 'd1-fixture', printf('d1/a0000000-0000-0000-0000-%012d', i), printf('database-%03d', i), '${fxDate}' FROM indexes;
       INSERT INTO metric_current (connection_id, resource_id, metric_id, kind, value, unit, source, quality, coverage, completeness, observed_at)
       VALUES ('d1-fixture', 'd1/a0000000-0000-0000-0000-000000000001', 'cloudflare.d1_storage', 'gauge', '1048576',
-        'bytes', 'fixture', 'actual', 'resource', 'complete', '${fxDate}');`);
+        'bytes', 'fixture', 'actual', 'resource', 'complete', '${fxDate}'),
+        ('d1-fixture', 'account', 'cloudflare.workers_analytics_cpu_ms', 'period_total', '2048',
+        'ms', 'fixture', 'estimated', 'account', 'unknown', '${fxDate}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -148,15 +150,23 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);
     assert.match(dashboard, /src="\/brand\/logo-reverse\.svg\?v=3"/);
 
-    const cloudflareWizard = await request('/connections?provider=cloudflare');
+    const oldCloudflareLink = await request('/connections?provider=cloudflare#add-connection');
+    assert.equal(oldCloudflareLink.status, 303);
+    assert.equal(oldCloudflareLink.headers.get('location'), '/connections/new/cloudflare');
+    const cloudflareWizard = await request('/connections/new/cloudflare');
     assert.equal(cloudflareWizard.status, 200);
     assert.equal(cloudflareWizard.headers.get('referrer-policy'), 'same-origin');
     const cloudflareForm = await cloudflareWizard.text();
     assert.match(cloudflareForm, /name="accountId"/);
     assert.match(cloudflareForm, /name="apiKey"/);
     assert.doesNotMatch(cloudflareForm, /name="databaseId"/);
+    assert.match(cloudflareForm, /id="credential-steps"/);
+    assert.match(cloudflareForm, /Manage Account → API Tokens/);
+    const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
+    assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
+    assert.equal((await request('/connections/new/unknown-provider')).status, 404);
     const cloudflareCredentials = { providerId: 'cloudflare', label: 'D1 form test', accountId: 'a'.repeat(32) };
-    const connectPath = '/connections?/connect&provider=cloudflare';
+    const connectPath = '/connections/new/cloudflare?/connect';
     const missingToken = await request(connectPath, { data: cloudflareCredentials });
     assert.equal(missingToken.status, 400);
     for (const origin of ['null', 'https://example.test']) {
@@ -165,7 +175,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     }
     const inventory = await request('/connections/d1-fixture');
     assert.equal(inventory.status, 200);
-    const inventoryMarkup = (await inventory.text()).match(/<section[^>]+id="database-inventory"[\s\S]*?<\/section>/)?.[0] ?? '';
+    const connectionMarkup = await inventory.text();
+    const inventoryMarkup = connectionMarkup.match(/<section[^>]+id="database-inventory"[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(connectionMarkup, /Workers の CPU 時間/);
+    assert.match(connectionMarkup, /ミリ秒/);
     assert.match(inventoryMarkup, /database-001/);
     assert.match(inventoryMarkup, /1,048,576/);
     assert.match(inventoryMarkup, /database-002[\s\S]*?—/);
@@ -194,7 +207,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       headers: { origin: 'https://example.test' }
     });
     assert.equal(crossOrigin.status, 403);
-    const created = await request('/connections?/connect', { data: { providerId: 'fixture', label: 'Fixture smoke test' } });
+    const created = await request('/connections/new/fixture?/connect', { data: { label: 'Fixture smoke test' } });
     assert.equal(created.status, 200);
     await created.text();
 

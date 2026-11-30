@@ -1,0 +1,55 @@
+import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
+import { encryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { findProvider } from '$lib/providers';
+import { sessionCookie } from './auth';
+import { enqueueConnection } from './collector';
+import { readForm } from './forms';
+import { outboundProviders } from './outbound-providers';
+
+export async function authorizeProvider({ request, locals, url, cookies }: RequestEvent, providerId: string) {
+  const form = await readForm(request, locals.locale);
+  const label = form.get('label');
+  const id = form.get('connectionId');
+  if (typeof label !== 'string' || label.length > 80 || (id !== null && (typeof id !== 'string' || id.length > 80))) {
+    return fail(400, { error: 'error.invalidForm' as const });
+  }
+  const outbound = outboundProviders.get(providerId);
+  if (!outbound) return fail(400, { error: 'error.providerUnavailable' as const });
+  let authorization;
+  try {
+    authorization = await outbound.authorize(locals.env, cookies.get(sessionCookie), url.origin, label, id ?? undefined);
+  } catch {
+    return fail(400, { error: 'connections.oauthFailed' as const });
+  }
+  redirect(303, authorization);
+}
+
+export async function connectProvider({ request, locals }: RequestEvent, expectedProvider?: string) {
+  const form = await readForm(request, locals.locale);
+  const providerId = expectedProvider ?? form.get('providerId');
+  const label = form.get('label');
+  const provider = typeof providerId === 'string' ? findProvider(providerId) : undefined;
+  if (!provider) return fail(400, { error: 'error.providerUnavailable' as const });
+  if (typeof label !== 'string' || label.trim().length > 80) return fail(400, { error: 'error.invalidForm' as const });
+
+  const values: Record<string, string> = {};
+  for (const field of provider.fields) {
+    const value = form.get(field.id);
+    if (typeof value === 'string' && value.trim() && value.length <= 4096) values[field.id] = value.trim();
+    else if (field.required) return fail(400, { error: 'error.missingCredential' as const });
+  }
+  const env = locals.env;
+  const id = crypto.randomUUID();
+  const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, values);
+  const now = Date.now();
+  const [insert] = await env.DB.batch([
+    env.DB.prepare(`
+      INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
+      SELECT ?, ?, ?, 'pending', ?, ? WHERE (SELECT COUNT(*) FROM connections) < 100
+    `).bind(id, provider.id, label.trim() || provider.name, new Date(now).toISOString(), now),
+    env.DB.prepare('INSERT INTO credentials SELECT id, ? FROM connections WHERE id = ?').bind(encrypted, id)
+  ]);
+  if (!insert?.meta.changes) return fail(429, { error: 'error.rateLimited' as const });
+  const queued = await enqueueConnection(env, id);
+  return { success: queued === 'queued' ? 'connections.queued' as const : 'connections.connected' as const };
+}

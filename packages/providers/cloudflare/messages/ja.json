@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "アカウント内のすべての D1 データベースの使用容量（バイト）。後から追加したデータベースも自動で収集します。",
-  "permissions": "対象アカウントに限り D1 Metadata Read 権限を付与してください。",
+  "description": "Workers、D1、R2、KV のアカウント全体の使用状況、Cloudflare が報告する従量課金の利用料金、D1 データベースの使用容量を取得します。",
+  "permissions": "トークンの対象を接続先アカウントに限定してください。使用状況には Account Analytics Read、利用料金には Billing Read、データベースの使用容量には D1 Metadata Read を付与します。",
   "accountId": "アカウント ID",
   "apiKey": "API トークン",
-  "d1_storage": "D1 データベース使用容量"
+  "d1_storage": "D1 データベース使用容量",
+  "workers_analytics_requests": "Workers の呼び出し回数（分析値）",
+  "workers_analytics_cpu_ms": "Workers の CPU 時間（分析値）",
+  "d1_analytics_rows_read": "D1 の読み取り行数（分析値）",
+  "d1_analytics_rows_written": "D1 の書き込み行数（分析値）",
+  "r2_analytics_operations": "R2 の操作回数（分析値）",
+  "kv_analytics_reads": "KV の読み取り回数（分析値）",
+  "kv_analytics_writes": "KV の書き込み回数（分析値）",
+  "kv_analytics_deletes": "KV の削除回数（分析値）",
+  "kv_analytics_lists": "KV の一覧取得回数（分析値）",
+  "current_period_billed_usage_cost": "現在の請求期間に報告された利用料金"
 }

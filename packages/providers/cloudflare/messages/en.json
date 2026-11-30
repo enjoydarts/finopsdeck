@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "Storage in bytes for every D1 database in the account, including databases added later.",
-  "permissions": "Restrict the token to D1 Metadata Read on the selected account.",
+  "description": "Account usage analytics for Workers, D1, R2, and KV, Cloudflare-reported Pay-as-you-go usage charges, and D1 database storage.",
+  "permissions": "Limit the token to the selected account. Use Account Analytics Read for usage, Billing Read for usage charges, and D1 Metadata Read for database storage.",
   "accountId": "Account ID",
   "apiKey": "API token",
-  "d1_storage": "D1 database storage"
+  "d1_storage": "D1 database storage",
+  "workers_analytics_requests": "Workers invocations (analytics)",
+  "workers_analytics_cpu_ms": "Workers CPU time (analytics)",
+  "d1_analytics_rows_read": "D1 rows read (analytics)",
+  "d1_analytics_rows_written": "D1 rows written (analytics)",
+  "r2_analytics_operations": "R2 operations (analytics)",
+  "kv_analytics_reads": "KV reads (analytics)",
+  "kv_analytics_writes": "KV writes (analytics)",
+  "kv_analytics_deletes": "KV deletes (analytics)",
+  "kv_analytics_lists": "KV list operations (analytics)",
+  "current_period_billed_usage_cost": "Reported usage charges in the current billing period"
 }

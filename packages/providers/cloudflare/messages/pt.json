@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "Armazenamento em bytes de todos os bancos de dados D1 da conta, incluindo os adicionados posteriormente.",
-  "permissions": "Restrinja o token a D1 Metadata Read na conta selecionada.",
+  "description": "Análise do uso de Workers, D1, R2 e KV em toda a conta, cobranças por consumo informadas pela Cloudflare e armazenamento de bancos de dados D1.",
+  "permissions": "Restrinja o token à conta selecionada. Use Account Analytics Read para uso, Billing Read para cobranças e D1 Metadata Read para o armazenamento dos bancos de dados.",
   "accountId": "ID da conta",
   "apiKey": "Token de API",
-  "d1_storage": "Armazenamento do banco D1"
+  "d1_storage": "Armazenamento do banco D1",
+  "workers_analytics_requests": "Invocações do Workers (análise)",
+  "workers_analytics_cpu_ms": "Tempo de CPU do Workers (análise)",
+  "d1_analytics_rows_read": "Linhas lidas no D1 (análise)",
+  "d1_analytics_rows_written": "Linhas gravadas no D1 (análise)",
+  "r2_analytics_operations": "Operações do R2 (análise)",
+  "kv_analytics_reads": "Leituras do KV (análise)",
+  "kv_analytics_writes": "Gravações do KV (análise)",
+  "kv_analytics_deletes": "Exclusões do KV (análise)",
+  "kv_analytics_lists": "Operações de listagem do KV (análise)",
+  "current_period_billed_usage_cost": "Cobranças de uso informadas no período de faturamento atual"
 }

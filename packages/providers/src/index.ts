@@ -1,7 +1,8 @@
 export * from './public.ts'
 export { ProviderError, type CollectionPage, type CollectionResource, type ProviderErrorCode } from '../../plugin-sdk/src/types.ts'
+export { cloudflareAccountMetricIds } from '../cloudflare/finops.ts'
 import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
-import { cloudflareCredentials, cloudflareEndpoint, cloudflarePlugin } from '../cloudflare/adapter.ts'
+import { cloudflarePlugin, collectCloudflarePage } from '../cloudflare/adapter.ts'
 import { findProvider } from './catalog.ts'
 import { adapters, observations } from './collectors.ts'
 
@@ -47,19 +48,18 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher)
   const adapter = adapters.get(id)
-  const endpoint = id === 'cloudflare' ? cloudflareEndpoint : adapter
-  const values = id === 'cloudflare' ? cloudflareCredentials(credentials) : credentials
-  const http = endpoint
-    ? createProviderHttp(plugin.manifest,endpoint,values,fetcher,undefined,now)
+  const http = adapter
+    ? createProviderHttp(plugin.manifest,adapter,credentials,fetcher,undefined,now)
     : {get:async () => { throw new ProviderError('invalid_manifest') }}
-  if (!endpoint) validateCredentials(plugin.manifest,values)
+  if (!adapter) validateCredentials(plugin.manifest,credentials)
   let resourceId = 'account'
-  if (values.databaseId) resourceId = 'redis/' + values.databaseId
-  if (id === 'github') resourceId = 'organization/' + values.organization!.toLowerCase()
-  if (id === 'vercel') resourceId = 'organization/' + values.organizationId
-  if (id === 'neon' || id === 'sentry') resourceId = 'project/' + values.projectId
-  if (adapter?.resourceId) resourceId = adapter.resourceId(values)
+  if (credentials.databaseId) resourceId = 'redis/' + credentials.databaseId
+  if (id === 'github') resourceId = 'organization/' + credentials.organization!.toLowerCase()
+  if (id === 'vercel') resourceId = 'organization/' + credentials.organizationId
+  if (id === 'neon' || id === 'sentry') resourceId = 'project/' + credentials.projectId
+  if (adapter?.resourceId) resourceId = adapter.resourceId(credentials)
   return plugin.collect({now,resourceId,http}, 'snapshot',cursor)
 }
 

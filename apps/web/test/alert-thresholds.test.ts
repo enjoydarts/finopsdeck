@@ -51,7 +51,20 @@ async function fixture(provider: string, credentials: Record<string, string> = {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
     sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
     const fetcher = globalThis.fetch;
-    globalThis.fetch = async () => { newLease?.(); return Response.json(response); };
+    globalThis.fetch = async (input, init) => {
+      if (typeof response === 'function') return response(input, init);
+      const path = new URL(String(input)).pathname;
+      if (provider === 'cloudflare' && path === '/client/v4/graphql') {
+        return Response.json({ data: { viewer: { accounts: [{
+          accountTag: credentials.accountId, workers: [], d1: [], r2: [], kv: []
+        }] } } });
+      }
+      if (provider === 'cloudflare' && path.endsWith('/billable-usage')) {
+        return Response.json({ success: true, errors: [], result: [] });
+      }
+      newLease?.();
+      return Response.json(response);
+    };
     try {
       await runCollection(env, job);
     } finally {
@@ -118,6 +131,48 @@ test('a failed D1 continuation preserves previous data and restarts inventory fr
     assert.equal(all("SELECT value FROM metric_current WHERE resource_id = 'd1/" + d1Id(102) + "'").length, 1);
     await collect('2026-11-29T12:00:00.000Z', d1List(1, 1, [d1Row(103)]));
     assert.deepEqual(all('SELECT resource_id FROM metric_current'), [{ resource_id: 'd1/' + d1Id(103) }]);
+  } finally { sqlite.close(); }
+});
+
+test('Cloudflare refreshes cost and inventory independently across inventory continuations', async () => {
+  const accountId = 'a'.repeat(32);
+  const { sqlite, all, collect } = await fixture('cloudflare', { accountId, apiKey: 'fixture' });
+  const denied = () => new Response(null, { status: 403 });
+  const pathname = (input: RequestInfo | URL) => new URL(String(input)).pathname;
+  try {
+    await collect('2026-11-29T10:00:00.000Z', (input: RequestInfo | URL) => {
+      const path = pathname(input);
+      if (path.endsWith('/d1/database')) return Response.json(d1List(1, 1, [d1Row(1)]));
+      if (path.endsWith('/graphql')) return denied();
+      return Response.json({ success: true, errors: [], result: [{
+        BillingAccountId: accountId, BillingCurrency: 'USD', BillingPeriodStart: '2026-11-10T00:00:00Z',
+        ChargeCategory: 'Usage', ChargePeriodStart: '2026-11-28T00:00:00Z', ChargePeriodEnd: '2026-11-29T00:00:00Z',
+        BilledCost: 1.25
+      }] });
+    });
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE kind = 'cost'"), [{ value: '1.25' }]);
+
+    await collect('2026-11-29T11:00:00.000Z', (input: RequestInfo | URL) => {
+      const path = pathname(input);
+      if (path.endsWith('/d1/database')) return Response.json(d1List(1, 101, Array.from({ length: 100 }, (_, i) => d1Row(i + 2))));
+      if (path.endsWith('/billable-usage')) return denied();
+      return Response.json({ data: { viewer: { accounts: [{
+        accountTag: accountId, workers: [], d1: [{ sum: { rowsRead: 5, rowsWritten: 1 } }], r2: [], kv: []
+      }] } } });
+    });
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE kind = 'cost'"), []);
+    await collect('2026-11-29T11:01:00.000Z', (input: RequestInfo | URL) => {
+      assert.ok(pathname(input).endsWith('/d1/database'));
+      return Response.json(d1List(2, 101, [d1Row(102)]));
+    });
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE metric_id = 'cloudflare.d1_analytics_rows_read'"), [{ value: '5' }]);
+    assert.deepEqual(all("SELECT value FROM observations WHERE kind = 'cost'"), [{ value: '1.25' }]);
+    assert.deepEqual(all("SELECT resource_id FROM collection_resources WHERE resource_id = 'd1/" + d1Id(1) + "'"), []);
+    assert.deepEqual(all("SELECT status, last_error FROM connections"), [{ status: 'partial', last_error: 'unauthorized' }]);
+    await collect('2026-11-29T12:00:00.000Z', denied);
+    assert.deepEqual(all("SELECT value FROM metric_current WHERE resource_id = 'account'"), []);
+    assert.deepEqual(all("SELECT value FROM observations WHERE metric_id = 'cloudflare.d1_analytics_rows_read'"), [{ value: '5' }]);
+    assert.equal(all('SELECT resource_id FROM collection_resources').length, 101);
   } finally { sqlite.close(); }
 });
 

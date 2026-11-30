@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "계정 내 모든 D1 데이터베이스의 저장 용량(바이트)입니다. 나중에 추가한 데이터베이스도 자동으로 수집합니다.",
-  "permissions": "선택한 계정에 D1 Metadata Read 권한만 부여하세요.",
+  "description": "계정 전체의 Workers, D1, R2, KV 사용량 분석, Cloudflare가 보고한 종량제 사용 요금, D1 데이터베이스 저장 용량을 가져옵니다.",
+  "permissions": "토큰의 적용 범위를 선택한 계정으로 제한하세요. 사용량에는 Account Analytics Read, 사용 요금에는 Billing Read, 데이터베이스 저장 용량에는 D1 Metadata Read 권한을 사용합니다.",
   "accountId": "계정 ID",
   "apiKey": "API 토큰",
-  "d1_storage": "D1 데이터베이스 저장 용량"
+  "d1_storage": "D1 데이터베이스 저장 용량",
+  "workers_analytics_requests": "Workers 호출 수(분석값)",
+  "workers_analytics_cpu_ms": "Workers CPU 시간(분석값)",
+  "d1_analytics_rows_read": "D1 읽기 행 수(분석값)",
+  "d1_analytics_rows_written": "D1 쓰기 행 수(분석값)",
+  "r2_analytics_operations": "R2 작업 수(분석값)",
+  "kv_analytics_reads": "KV 읽기 횟수(분석값)",
+  "kv_analytics_writes": "KV 쓰기 횟수(분석값)",
+  "kv_analytics_deletes": "KV 삭제 횟수(분석값)",
+  "kv_analytics_lists": "KV 목록 조회 횟수(분석값)",
+  "current_period_billed_usage_cost": "현재 청구 기간에 보고된 사용 요금"
 }

@@ -12,7 +12,7 @@ export interface Endpoint {
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
-    readonly variables: readonly 'workspaceId'[]
+    readonly variables: readonly ('workspaceId' | 'accountId' | 'dayFrom' | 'dayTo' | 'timeFrom' | 'timeTo')[]
   }
 }
 export const maxResponseBytes = 256 * 1024
@@ -158,7 +158,19 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   let body: string | undefined
   if (graphql) {
     if (!/^query\s+/.test(graphql.query) || endpoint.responseFormat !== undefined) throw new ProviderError('invalid_manifest')
-    const variables = Object.fromEntries(graphql.variables.map(name => [name, credentials[name]]))
+    const window = asOf ? previousUtcDay(asOf) : undefined
+    const values = {
+      workspaceId: credentials.workspaceId,
+      accountId: credentials.accountId,
+      dayFrom: window?.periodStart.slice(0,10),
+      dayTo: window?.periodEnd.slice(0,10),
+      timeFrom: window?.periodStart,
+      timeTo: window?.periodEnd
+    }
+    const variables = Object.fromEntries(graphql.variables.map(name => {
+      if (values[name] === undefined) throw new ProviderError('invalid_manifest')
+      return [name, values[name]]
+    }))
     body = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables})
   }
   let remaining = manifest.jobs[0]!.maxRequests

@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "帳戶內所有 D1 資料庫的儲存用量（位元組），包含之後新增的資料庫。",
-  "permissions": "請將權杖限制為所選帳戶的 D1 Metadata Read 權限。",
+  "description": "帳戶層級的 Workers、D1、R2 和 KV 用量分析、Cloudflare 回報的按量付費金額，以及 D1 資料庫儲存用量。",
+  "permissions": "請將權杖限制在所選帳戶。用量需要 Account Analytics Read，費用需要 Billing Read，資料庫儲存需要 D1 Metadata Read。",
   "accountId": "帳戶 ID",
   "apiKey": "API 權杖",
-  "d1_storage": "D1 資料庫儲存用量"
+  "d1_storage": "D1 資料庫儲存用量",
+  "workers_analytics_requests": "Workers 呼叫次數（分析資料）",
+  "workers_analytics_cpu_ms": "Workers CPU 時間（分析資料）",
+  "d1_analytics_rows_read": "D1 讀取列數（分析資料）",
+  "d1_analytics_rows_written": "D1 寫入列數（分析資料）",
+  "r2_analytics_operations": "R2 操作次數（分析資料）",
+  "kv_analytics_reads": "KV 讀取次數（分析資料）",
+  "kv_analytics_writes": "KV 寫入次數（分析資料）",
+  "kv_analytics_deletes": "KV 刪除次數（分析資料）",
+  "kv_analytics_lists": "KV 列出操作次數（分析資料）",
+  "current_period_billed_usage_cost": "目前帳單週期內已回報的用量費用"
 }

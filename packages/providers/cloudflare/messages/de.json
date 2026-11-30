@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "Speicher in Bytes für alle D1-Datenbanken im Konto. Neue Datenbanken werden automatisch erkannt.",
-  "permissions": "Token auf D1 Metadata Read im ausgewählten Konto beschränken.",
+  "description": "Kontoweite Nutzungsanalysen für Workers, D1, R2 und KV, von Cloudflare gemeldete verbrauchsabhängige Entgelte und D1-Datenbankspeicher.",
+  "permissions": "Beschränken Sie das Token auf das ausgewählte Konto. Verwenden Sie Account Analytics Read für die Nutzung, Billing Read für Entgelte und D1 Metadata Read für den Datenbankspeicher.",
   "accountId": "Konto-ID",
   "apiKey": "API-Token",
-  "d1_storage": "D1-Datenbankspeicher"
+  "d1_storage": "D1-Datenbankspeicher",
+  "workers_analytics_requests": "Workers-Aufrufe (Analyse)",
+  "workers_analytics_cpu_ms": "Workers-CPU-Zeit (Analyse)",
+  "d1_analytics_rows_read": "Gelesene D1-Zeilen (Analyse)",
+  "d1_analytics_rows_written": "Geschriebene D1-Zeilen (Analyse)",
+  "r2_analytics_operations": "R2-Operationen (Analyse)",
+  "kv_analytics_reads": "KV-Lesevorgänge (Analyse)",
+  "kv_analytics_writes": "KV-Schreibvorgänge (Analyse)",
+  "kv_analytics_deletes": "KV-Löschvorgänge (Analyse)",
+  "kv_analytics_lists": "KV-Listenoperationen (Analyse)",
+  "current_period_billed_usage_cost": "Gemeldete Nutzungsentgelte im laufenden Abrechnungszeitraum"
 }

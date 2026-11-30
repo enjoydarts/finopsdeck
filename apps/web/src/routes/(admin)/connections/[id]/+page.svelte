@@ -114,7 +114,8 @@
       </nav>
     {/if}
   </section>
-{:else}
+{/if}
+{#if !data.inventory?.available || data.metrics.length}
   <Observations {locale} {timeZone} rows={data.metrics}
     title={t(locale, 'dashboard.metrics')} emptyText={t(locale, 'dashboard.emptyTitle')} detailed linkConnections={false} />
 {/if}

@@ -54,6 +54,7 @@ const completenessKeys = {
 
 const unitKeys = {
   bytes: 'metric.bytes',
+  ms: 'metric.milliseconds',
   rows: 'metric.rows',
   requests: 'metric.requests',
   tokens: 'metric.tokens',

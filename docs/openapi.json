@@ -1170,7 +1170,8 @@
           "commands",
           "characters",
           "bytes",
-          "rows"
+          "rows",
+          "ms"
         ]
       },
       "CredentialField": {
@@ -1519,6 +1520,7 @@
             "type": "string",
             "enum": [
               "actual",
+              "estimated",
               "manual"
             ],
             "description": "Provider-reported actual or manual fixture data."

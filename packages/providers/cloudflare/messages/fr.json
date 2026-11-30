@@ -1,8 +1,18 @@
 {
   "name": "Cloudflare",
-  "description": "Stockage en octets de toutes les bases D1 du compte, y compris celles ajoutées ultérieurement.",
-  "permissions": "Limitez le jeton à D1 Metadata Read pour le compte sélectionné.",
+  "description": "Analyse de l’utilisation de Workers, D1, R2 et KV sur l’ensemble du compte, frais à l’usage communiqués par Cloudflare et stockage des bases de données D1.",
+  "permissions": "Limitez le jeton au compte sélectionné. Utilisez Account Analytics Read pour l’utilisation, Billing Read pour les frais et D1 Metadata Read pour le stockage des bases de données.",
   "accountId": "ID du compte",
   "apiKey": "Jeton API",
-  "d1_storage": "Stockage de la base D1"
+  "d1_storage": "Stockage de la base D1",
+  "workers_analytics_requests": "Appels Workers (analyse)",
+  "workers_analytics_cpu_ms": "Temps CPU de Workers (analyse)",
+  "d1_analytics_rows_read": "Lignes lues dans D1 (analyse)",
+  "d1_analytics_rows_written": "Lignes écrites dans D1 (analyse)",
+  "r2_analytics_operations": "Opérations R2 (analyse)",
+  "kv_analytics_reads": "Lectures KV (analyse)",
+  "kv_analytics_writes": "Écritures KV (analyse)",
+  "kv_analytics_deletes": "Suppressions KV (analyse)",
+  "kv_analytics_lists": "Opérations de listage KV (analyse)",
+  "current_period_billed_usage_cost": "Frais d’utilisation déclarés pour la période de facturation en cours"
 }

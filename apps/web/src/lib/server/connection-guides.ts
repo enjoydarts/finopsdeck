@@ -1,0 +1,342 @@
+type Step =
+  | readonly [action: 'open' | 'choose' | 'assign' | 'run', label: string]
+  | readonly [action: 'copy', source: string, field: string];
+
+interface ConnectionGuide {
+  readonly url: string;
+  readonly steps: readonly Step[];
+}
+
+// Screen names use the provider's terminology. The setup page localizes the instructions around them.
+export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
+  ['aws', {
+    url: 'https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys_update.html',
+    steps: [
+      ['open', 'AWS IAM → Policies → Create policy → JSON'],
+      ['assign', 'Allow freetier:GetAccountPlanState · Resource *'],
+      ['open', 'IAM → Users → Create user'],
+      ['assign', 'freetier:GetAccountPlanState'],
+      ['open', 'IAM → Users → Security credentials → Access keys'],
+      ['choose', 'Create access key → Third-party service → Create access key'],
+      ['copy', 'Access key ID', 'accessKeyId'],
+      ['copy', 'Secret access key', 'secretAccessKey'],
+      ['copy', 'STS SessionToken', 'sessionToken']
+    ]
+  }],
+  ['cloudflare', {
+    url: 'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
+    steps: [
+      ['open', 'Cloudflare → Manage Account → API Tokens'],
+      ['choose', 'Create Token → Custom Token → Get started'],
+      ['assign', 'Account → D1 Metadata → Read'],
+      ['assign', 'Account → Account Analytics → Read'],
+      ['assign', 'Account → Billing → Read'],
+      ['choose', 'Account Resources → Include → Specific account'],
+      ['choose', 'Continue to summary → Create Token'],
+      ['copy', 'API token', 'apiKey'],
+      ['copy', 'Account home → Account ID', 'accountId']
+    ]
+  }],
+  ['vercel', {
+    url: 'https://vercel.com/docs/rest-api/getting-started#create-a-scoped-access-token',
+    steps: [
+      ['open', 'Vercel → Account Settings → Tokens'],
+      ['choose', 'Create → Token Name → Scope → Expiration → Create'],
+      ['copy', 'Access Token', 'apiKey'],
+      ['copy', 'Enterprise organization settings → Organization ID', 'organizationId']
+    ]
+  }],
+  ['sentry', {
+    url: 'https://docs.sentry.io/api/guides/create-auth-token/',
+    steps: [
+      ['open', 'Sentry → Organization Settings → Custom Integrations'],
+      ['choose', 'Create New Integration → Internal Integration → Next'],
+      ['assign', 'Permissions → Organization → Read (org:read)'],
+      ['choose', 'Save Changes'],
+      ['copy', 'Tokens', 'apiKey'],
+      ['copy', 'Organization Settings → Organization Slug', 'organization'],
+      ['copy', 'Project Settings → Project ID', 'projectId']
+    ]
+  }],
+  ['supabase', {
+    url: 'https://supabase.com/docs/guides/platform/personal-access-tokens',
+    steps: [
+      ['open', 'Supabase → Account → Access Tokens'],
+      ['choose', 'Generate new token'],
+      ['assign', 'Disk Config Read (infra_disk_config_read)'],
+      ['choose', 'Generate token'],
+      ['copy', 'Fine-grained personal access token', 'apiKey'],
+      ['copy', '/dashboard/project/<project-ref>', 'projectId']
+    ]
+  }],
+  ['neon', {
+    url: 'https://neon.com/docs/manage/api-keys',
+    steps: [
+      ['open', 'Neon Console → Account settings → API keys'],
+      ['choose', 'Generate new API key'],
+      ['copy', 'Personal API key', 'apiKey'],
+      ['copy', 'Organization Settings → Organization ID', 'organizationId'],
+      ['copy', 'Project Settings → Project ID', 'projectId']
+    ]
+  }],
+  ['github', {
+    url: 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token',
+    steps: [
+      ['open', 'GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens'],
+      ['choose', 'Generate new token → Resource owner → Organization'],
+      ['assign', 'Organization permissions → Administration → Read-only'],
+      ['choose', 'Generate token'],
+      ['copy', 'Fine-grained personal access token', 'apiKey'],
+      ['copy', 'github.com/<organization>', 'organization']
+    ]
+  }],
+  ['brevo', {
+    url: 'https://help.brevo.com/hc/en-us/articles/40159485019794-Create-and-manage-your-API-keys',
+    steps: [
+      ['open', 'Brevo → Settings → SMTP & API → API Keys & MCP'],
+      ['choose', 'Generate API key → Verify → Name → Access: Restricted'],
+      ['assign', 'Transactional email → Read'],
+      ['copy', 'API key', 'apiKey'],
+      ['choose', 'I’ve saved my key']
+    ]
+  }],
+  ['mailgun', {
+    url: 'https://documentation.mailgun.com/docs/mailgun/user-manual/api-key-mgmt/rbac-mgmt',
+    steps: [
+      ['open', 'Mailgun → Account Settings → API keys'],
+      ['choose', 'Create key → Analyst → Create Key'],
+      ['copy', 'API key', 'apiKey']
+    ]
+  }],
+  ['openai', {
+    url: 'https://developers.openai.com/cookbook/examples/completions_usage_api',
+    steps: [
+      ['open', 'OpenAI API Platform → Organization Settings → Admin API keys'],
+      ['choose', 'Create new Admin API key'],
+      ['copy', 'Organization Admin API key', 'apiKey']
+    ]
+  }],
+  ['anthropic', {
+    url: 'https://platform.claude.com/docs/en/manage-claude/admin-api-keys',
+    steps: [
+      ['open', 'Claude Console → Settings → Admin Keys'],
+      ['choose', 'Create Key'],
+      ['copy', 'Admin API key', 'apiKey']
+    ]
+  }],
+  ['twilio', {
+    url: 'https://help.twilio.com/articles/223136027-How-to-Find-Your-Auth-Token-and-How-to-Change-It',
+    steps: [
+      ['open', 'Twilio Console → Account Info'],
+      ['copy', 'Account SID (AC...)', 'accountSid'],
+      ['copy', 'Auth Token', 'apiKey']
+    ]
+  }],
+  ['sendgrid', {
+    url: 'https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys',
+    steps: [
+      ['open', 'SendGrid → Settings → API Keys'],
+      ['choose', 'Create API Key → Custom Access'],
+      ['assign', 'user.credits.read'],
+      ['choose', 'Create & View'],
+      ['copy', 'API key', 'apiKey']
+    ]
+  }],
+  ['deepseek', {
+    url: 'https://api-docs.deepseek.com/',
+    steps: [
+      ['open', 'DeepSeek Platform → API keys'],
+      ['choose', 'Create new API key'],
+      ['copy', 'API key', 'apiKey']
+    ]
+  }],
+  ['openrouter', {
+    url: 'https://learn.openrouter.ai/courses/openrouter-for-admins/automate-with-management-keys',
+    steps: [
+      ['open', 'OpenRouter → Management API keys'],
+      ['choose', 'Create Key → Expiration'],
+      ['copy', 'Management API key', 'apiKey']
+    ]
+  }],
+  ['resend', {
+    url: 'https://resend.com/changelog/new-api-key-permissions',
+    steps: [
+      ['open', 'Resend Dashboard → API Keys'],
+      ['choose', 'Create API Key → Full access'],
+      ['copy', 'API key', 'apiKey']
+    ]
+  }],
+  ['upstash', {
+    url: 'https://upstash.com/docs/devops/developer-api/introduction',
+    steps: [
+      ['open', 'Upstash Console → Account → Developer API'],
+      ['choose', 'Create API Key → Read Only → Submit'],
+      ['copy', 'Developer API key', 'apiKey'],
+      ['copy', 'Account → Email', 'email'],
+      ['copy', 'Redis → Database details → Database ID', 'databaseId']
+    ]
+  }],
+  ['digitalocean', {
+    url: 'https://docs.digitalocean.com/reference/api/create-personal-access-token/',
+    steps: [
+      ['open', 'DigitalOcean → Team → API → Personal access tokens'],
+      ['choose', 'Generate New Token → Custom Scopes'],
+      ['assign', 'billing:read'],
+      ['choose', 'Generate Token'],
+      ['copy', 'Personal access token', 'apiKey']
+    ]
+  }],
+  ['elevenlabs', {
+    url: 'https://elevenlabs.io/docs/help-center/technical/how-do-i-authorize-myself-using-an-api-key',
+    steps: [
+      ['open', 'ElevenLabs → Developers → API Keys'],
+      ['choose', 'Restricted API key'],
+      ['assign', 'user_read'],
+      ['copy', 'API key', 'apiKey']
+    ]
+  }],
+  ['mailersend', {
+    url: 'https://www.mailersend.com/help/managing-api-tokens',
+    steps: [
+      ['open', 'MailerSend → Developer Tools → API tokens'],
+      ['choose', 'Create new token → Expiration → Generate token'],
+      ['copy', 'API token', 'apiKey']
+    ]
+  }],
+  ['moonshot', {
+    url: 'https://platform.kimi.ai/docs/api/balance',
+    steps: [
+      ['open', 'Kimi API Platform → API Keys'],
+      ['choose', 'Create API Key'],
+      ['copy', 'Kimi API key', 'apiKey']
+    ]
+  }],
+  ['turso', {
+    url: 'https://docs.turso.tech/cli/auth/api-tokens/mint',
+    steps: [
+      ['run', 'turso auth login'],
+      ['run', 'turso auth api-tokens mint finopsdeck --org <organization-slug> --read-only'],
+      ['copy', 'Platform API token', 'apiKey'],
+      ['copy', 'Turso Dashboard → Organization slug', 'organization'],
+      ['copy', 'Turso Dashboard → Database name', 'databaseId']
+    ]
+  }],
+  ['cloudinary', {
+    url: 'https://cloudinary.com/documentation/developer_onboarding_faq_find_credentials',
+    steps: [
+      ['open', 'Cloudinary Console → Product environment → Settings → API Keys'],
+      ['copy', 'Cloud name', 'cloudName'],
+      ['copy', 'API Key', 'keyId'],
+      ['copy', 'API Secret', 'apiKey']
+    ]
+  }],
+  ['postmark', {
+    url: 'https://postmarkapp.com/support/article/1008-what-are-the-account-and-server-api-tokens',
+    steps: [
+      ['open', 'Postmark → Servers → Server → API Tokens'],
+      ['copy', 'Server API token', 'apiKey']
+    ]
+  }],
+  ['fal', {
+    url: 'https://fal.ai/docs/platform-apis/v1/account/billing',
+    steps: [
+      ['open', 'fal Dashboard → Keys'],
+      ['choose', 'Account API key'],
+      ['assign', 'billing:usage:read'],
+      ['copy', 'Account key (key ID and secret)', 'apiKey']
+    ]
+  }],
+  ['hetzner', {
+    url: 'https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/',
+    steps: [
+      ['open', 'Hetzner Console → Project → Security → API tokens'],
+      ['choose', 'Generate API token → Read → Generate API token'],
+      ['copy', 'API token', 'apiKey'],
+      ['run', 'hcloud server list'],
+      ['copy', 'Server ID', 'serverId']
+    ]
+  }],
+  ['bunny', {
+    url: 'https://bunny.net/docs/account/api-keys',
+    steps: [
+      ['open', 'bunny.net Dashboard → Account → API Key'],
+      ['copy', 'Account API Key', 'apiKey']
+    ]
+  }],
+  ['scaleway', {
+    url: 'https://www.scaleway.com/en/docs/iam/credentials/create-api-keys/',
+    steps: [
+      ['open', 'Scaleway Console → IAM & API keys → API keys'],
+      ['choose', 'Generate API key → IAM application'],
+      ['assign', 'Organization → BillingReadOnly'],
+      ['choose', 'Generate API key'],
+      ['copy', 'Secret key', 'apiKey'],
+      ['copy', 'Organization ID', 'organizationUuid']
+    ]
+  }],
+  ['railway', {
+    url: 'https://docs.railway.com/integrations/api',
+    steps: [
+      ['open', 'Railway → Account Settings → Tokens'],
+      ['choose', 'Create token'],
+      ['copy', 'Account or workspace API token', 'apiKey'],
+      ['copy', 'Workspace Settings → Workspace ID', 'workspaceId']
+    ]
+  }],
+  ['algolia', {
+    url: 'https://support.algolia.com/hc/en-us/articles/9438531643665-How-do-I-generate-keys',
+    steps: [
+      ['open', 'Algolia Dashboard → Application → Settings → API Keys'],
+      ['choose', 'New API Key'],
+      ['assign', 'Usage (usage)'],
+      ['copy', 'API key', 'apiKey'],
+      ['copy', 'Application ID', 'applicationId']
+    ]
+  }],
+  ['mailjet', {
+    url: 'https://documentation.mailjet.com/hc/en-us/articles/360043225693-What-is-an-API-key',
+    steps: [
+      ['open', 'Mailjet → Account settings → API Key Management (Primary and Subaccounts)'],
+      ['copy', 'API Key', 'keyId'],
+      ['copy', 'Secret Key saved at creation', 'apiKey']
+    ]
+  }],
+  ['grafana', {
+    url: 'https://grafana.com/docs/grafana-cloud/platform/security-and-account-management/security-and-access/authentication-and-permissions/access-policies/create-access-policies/',
+    steps: [
+      ['open', 'Grafana Cloud Portal → Organization → Security → Access Policies'],
+      ['choose', 'Create access policy'],
+      ['assign', 'org-billing-info:read'],
+      ['choose', 'Add token'],
+      ['copy', 'Access Policy token', 'apiKey'],
+      ['copy', 'Organization slug', 'organization']
+    ]
+  }],
+  ['betterstack', {
+    url: 'https://betterstack.com/docs/uptime/api/getting-started-with-uptime-api/',
+    steps: [
+      ['open', 'Better Stack → API tokens → Global tokens → Global API tokens'],
+      ['choose', 'Global API token'],
+      ['copy', 'Global API token', 'apiKey']
+    ]
+  }],
+  ['mistral', {
+    url: 'https://docs.mistral.ai/admin/identity-access/api-keys',
+    steps: [
+      ['open', 'Mistral Admin Panel → API keys'],
+      ['choose', 'Create Admin API key'],
+      ['copy', 'Admin API key', 'apiKey']
+    ]
+  }],
+  ['qdrant', {
+    url: 'https://qdrant.tech/documentation/cloud-automation/cloud-api/',
+    steps: [
+      ['open', 'Qdrant Cloud → Access Management → Cloud Management Keys'],
+      ['choose', 'Create key'],
+      ['assign', 'read:clusters'],
+      ['copy', 'Cloud Management Key', 'apiKey'],
+      ['copy', 'Cloud account UUID', 'accountUuid'],
+      ['copy', 'Cluster ID', 'clusterId']
+    ]
+  }]
+]);
