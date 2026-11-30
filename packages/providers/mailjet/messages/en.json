@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "Cumulative sent email count scoped to the connected Mailjet API key.",
+  "permissions": "Use the public API key and its private key from Mailjet. These credentials can also send email.",
+  "keyId": "Public API key",
+  "apiKey": "Private API key",
+  "lifetime_messages_sent": "Lifetime emails sent"
+}

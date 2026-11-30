@@ -390,5 +390,61 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/algolia": {
+    "revision": "be2321ad68439f22349e6eced178ddc6e65ec32b12346418151fec69c6a98648",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/grafana": {
+    "revision": "040a2794637a69c7ca12cfb27c8cc0a999d630d0cc066ebdd2c16d88557ab92a",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mailjet": {
+    "revision": "90d8dfe82379e9eff6b82f3b23c4e54a891ddb7a69c7d78848b8282ed0837bee",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/railway": {
+    "revision": "46a9fffba8b8545c2c23de12a01e6b7730c1a28481ef1938b82d41baf1807360",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

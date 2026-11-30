@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "Coût des ressources de l’espace de travail et plafond de calcul configuré pour la période de facturation en cours.",
+  "permissions": "Utilisez un jeton d’espace de travail Railway et l’UUID de cet espace. Le jeton permet de gérer ses ressources.",
+  "workspaceId": "UUID de l’espace de travail",
+  "apiKey": "Jeton de l’espace de travail",
+  "current_period_resource_cost": "Coût des ressources de la période",
+  "compute_hard_limit": "Plafond strict de calcul"
+}

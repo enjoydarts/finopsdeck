@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "現在の請求期間のワークスペースのリソース費用と設定されたコンピューティング上限です。",
+  "permissions": "Railway のワークスペーストークンとワークスペース UUID を使用します。トークンにはワークスペースリソースの管理権限があります。",
+  "workspaceId": "ワークスペース UUID",
+  "apiKey": "ワークスペーストークン",
+  "current_period_resource_cost": "今期のリソース費用",
+  "compute_hard_limit": "コンピューティングの強制上限"
+}

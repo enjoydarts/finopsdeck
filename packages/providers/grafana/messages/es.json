@@ -1,0 +1,9 @@
+{
+  "name": "Grafana Cloud",
+  "description": "Cargos de Logs y Metrics de la organización del mes UTC completo anterior.",
+  "permissions": "Usa un token de política de acceso de Grafana Cloud con org-billing-info:read en la organización seleccionada.",
+  "organization": "Identificador de la organización",
+  "apiKey": "Token de política de acceso de Cloud",
+  "previous_month_logs_charge": "Cargo de Logs del mes anterior",
+  "previous_month_metrics_charge": "Cargo de Metrics del mes anterior"
+}

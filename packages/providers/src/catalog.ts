@@ -184,6 +184,30 @@ export const providerCatalog: readonly Manifest[] = [
     origin:'https://api.scaleway.com', capabilities:['cost'], auth:'api_key', risk:'read_only', scopes:['BillingReadOnly'],
     fields:[{id:'organizationUuid',kind:'text',labelKey:'organizationId',required:true}, apiKey],
     metrics:[['current_month_consumption','money','cost']]
+  }),
+  manifest({
+    id:'railway', name:'Railway', category:'platform', docsUrl:'https://docs.railway.com/integrations/api',
+    origin:'https://backboard.railway.com', capabilities:['cost','quota'], auth:'api_token', risk:'broad',
+    fields:[{id:'workspaceId',kind:'text',labelKey:'workspaceId',required:true}, apiKey],
+    metrics:[['current_period_resource_cost','money','cost'], ['compute_hard_limit','money','limit']]
+  }),
+  manifest({
+    id:'algolia', name:'Algolia', category:'developer_tools', docsUrl:'https://www.algolia.com/doc/rest-api/usage',
+    origin:'https://usage.algolia.com', capabilities:['usage'], auth:'api_key', risk:'read_only',
+    fields:[{id:'applicationId',kind:'text',labelKey:'applicationId',required:true}, apiKey],
+    metrics:[['daily_search_requests','requests','period_total'], ['daily_index_data_size','bytes','gauge']]
+  }),
+  manifest({
+    id:'mailjet', name:'Mailjet', category:'email', docsUrl:'https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats',
+    origin:'https://api.mailjet.com', capabilities:['usage'], auth:'basic', risk:'broad',
+    fields:[{id:'keyId',kind:'text',labelKey:'keyId',required:true}, apiKey],
+    metrics:[['lifetime_messages_sent','emails','counter']]
+  }),
+  manifest({
+    id:'grafana', name:'Grafana Cloud', category:'developer_tools', docsUrl:'https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage',
+    origin:'https://grafana.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['org-billing-info:read'],
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
+    metrics:[['previous_month_logs_charge','money','cost'], ['previous_month_metrics_charge','money','cost']]
   })
 ]
 validateManifests(providerCatalog)

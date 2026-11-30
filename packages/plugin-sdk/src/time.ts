@@ -10,6 +10,11 @@ export function utcCalendarMonth(reference: string) {
   return {periodStart:start.toISOString(), periodEnd:end.toISOString()}
 }
 
+export function previousUtcMonth(asOf: string) {
+  const startOfCurrentMonth = Date.parse(utcCalendarMonth(asOf).periodStart)
+  return utcCalendarMonth(new Date(startOfCurrentMonth - 1).toISOString())
+}
+
 export function previousEstDay(asOf: string) {
   const date = new Date(Date.parse(asOf) - 5 * 3_600_000).toISOString()
   const {periodStart, periodEnd} = previousUtcDay(date)

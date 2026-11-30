@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "Kumulierte Anzahl der mit dem verbundenen Mailjet-API-Schlüssel gesendeten E-Mails.",
+  "permissions": "Verwenden Sie den öffentlichen Mailjet-API-Schlüssel und den zugehörigen privaten Schlüssel. Mit diesen Zugangsdaten können Sie auch E-Mails senden.",
+  "keyId": "Öffentlicher API-Schlüssel",
+  "apiKey": "Privater API-Schlüssel",
+  "lifetime_messages_sent": "Gesendete E-Mails insgesamt"
+}

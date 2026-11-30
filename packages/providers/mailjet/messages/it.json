@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "Numero cumulativo di email inviate con la chiave API Mailjet collegata.",
+  "permissions": "Usa la chiave API pubblica di Mailjet e la relativa chiave privata. Queste credenziali consentono anche di inviare email.",
+  "keyId": "Chiave API pubblica",
+  "apiKey": "Chiave API privata",
+  "lifetime_messages_sent": "Totale storico delle email inviate"
+}

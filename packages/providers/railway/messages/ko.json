@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "현재 청구 기간의 작업 공간 리소스 비용과 설정된 컴퓨팅 비용 한도입니다.",
+  "permissions": "Railway 작업 공간 토큰과 작업 공간 UUID를 사용하세요. 토큰으로 작업 공간의 리소스를 관리할 수 있습니다.",
+  "workspaceId": "작업 공간 UUID",
+  "apiKey": "작업 공간 토큰",
+  "current_period_resource_cost": "이번 기간의 리소스 비용",
+  "compute_hard_limit": "컴퓨팅 비용 강제 한도"
+}

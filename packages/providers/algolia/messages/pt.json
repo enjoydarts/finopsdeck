@@ -1,0 +1,9 @@
+{
+  "name": "Algolia",
+  "description": "Solicitações de pesquisa do aplicativo e tamanho dos dados de registros indexados no dia UTC completo anterior.",
+  "permissions": "Use o ID do aplicativo e a chave da seção Usage. A Usage API está disponível no plano Premium ou como complemento do Enterprise.",
+  "applicationId": "ID do aplicativo",
+  "apiKey": "Chave da Usage API",
+  "daily_search_requests": "Solicitações diárias de pesquisa",
+  "daily_index_data_size": "Tamanho diário dos dados do índice"
+}

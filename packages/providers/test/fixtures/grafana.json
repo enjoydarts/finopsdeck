@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "dimensionId": "hl",
+      "dimensionName": "Logs",
+      "amountDue": 100.5,
+      "periodStart": "2026-10-01T00:00:00Z",
+      "periodEnd": "2026-10-31T23:59:59Z"
+    },
+    {
+      "dimensionId": "hm",
+      "dimensionName": "Metrics",
+      "amountDue": 778.41,
+      "periodStart": "2026-10-01T00:00:00Z",
+      "periodEnd": "2026-10-31T23:59:59Z"
+    }
+  ]
+}

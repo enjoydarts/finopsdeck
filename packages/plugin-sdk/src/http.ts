@@ -1,12 +1,17 @@
 import { ProviderError, type Manifest } from './types.ts'
-import { previousEstDay, previousUtcDay } from './time.ts'
+import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
   readonly responseFormat?: 'jsonl'
-  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month'
+  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts'
+  readonly graphql?: {
+    readonly query: string
+    readonly operationName: string
+    readonly variables: readonly 'workspaceId'[]
+  }
 }
 export const maxResponseBytes = 256 * 1024
 export const timeoutMs = 8_000
@@ -30,6 +35,8 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
   if (credentials.serverId && !/^[1-9]\d{0,18}$/.test(credentials.serverId)) throw new ProviderError('invalid_credentials')
   if (credentials.organizationUuid && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
+  if (credentials.workspaceId && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
+  if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
 }
 
 async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
@@ -109,6 +116,13 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_inclusive') {
       url.searchParams.set('dateFrom',periodStart)
       url.searchParams.set('dateTo',new Date(Date.parse(periodEnd) - 1).toISOString())
+    } else if (endpoint.window === 'previous_utc_day_start_end_date') {
+      url.searchParams.set('startDate',periodStart)
+      url.searchParams.set('endDate',new Date(Date.parse(periodEnd) - 1).toISOString())
+    } else if (endpoint.window === 'previous_utc_month_parts') {
+      const month = new Date(previousUtcMonth(asOf).periodStart)
+      url.searchParams.set('month',String(month.getUTCMonth() + 1))
+      url.searchParams.set('year',String(month.getUTCFullYear()))
     } else if (endpoint.window === 'current_utc_billing_month') {
       url.searchParams.set('billing_period',asOf.slice(0,7))
     } else if (endpoint.window === 'previous_est_day_dates') {
@@ -121,6 +135,13 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     }
   }
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) throw new ProviderError('invalid_manifest')
+  const graphql = endpoint.graphql
+  let body: string | undefined
+  if (graphql) {
+    if (!/^query\s+/.test(graphql.query) || endpoint.responseFormat !== undefined) throw new ProviderError('invalid_manifest')
+    const variables = Object.fromEntries(graphql.variables.map(name => [name, credentials[name]]))
+    body = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables})
+  }
   let remaining = manifest.jobs[0]!.maxRequests
   return {
     async get(): Promise<unknown> {
@@ -128,11 +149,15 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
-      else if (endpoint.auth === 'cloudinary') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'cloudinary' || endpoint.auth === 'mailjet') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
       else if (endpoint.auth === 'postmark') headers['x-postmark-server-token'] = credentials.apiKey!
       else if (endpoint.auth === 'key') headers.authorization = 'Key ' + credentials.apiKey
       else if (endpoint.auth === 'accesskey' || endpoint.auth === 'x-auth-token') headers[endpoint.auth] = credentials.apiKey!
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
+      else if (endpoint.auth === 'algolia') {
+        headers['x-algolia-api-key'] = credentials.apiKey!
+        headers['x-algolia-application-id'] = credentials.applicationId!
+      }
       else if (endpoint.auth === 'github') {
         headers.authorization = 'Bearer ' + credentials.apiKey
         headers.accept = 'application/vnd.github+json'
@@ -145,6 +170,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
       else if (endpoint.auth === 'basic') headers.authorization = 'Basic ' + btoa(credentials.email + ':' + credentials.apiKey)
       else headers.authorization = 'Bearer ' + credentials.apiKey
+      if (body !== undefined) headers['content-type'] = 'application/json'
       const controller = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined
       let response: Response | undefined
@@ -156,7 +182,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       })
       try {
         return await Promise.race([timeout, (async () => {
-          response = await fetcher(url, {method:'GET', headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+          response = await fetcher(url, {method:body === undefined ? 'GET' : 'POST', body,
+            headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
           if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')
           return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])

@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "接続した Mailjet API キーの累計送信メール数です。",
+  "permissions": "Mailjet の公開 API キーと秘密キーを使用します。この認証情報ではメール送信も可能です。",
+  "keyId": "公開 API キー",
+  "apiKey": "秘密 API キー",
+  "lifetime_messages_sent": "累計送信メール数"
+}

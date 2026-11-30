@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "연결된 Mailjet API 키로 보낸 누적 이메일 수입니다.",
+  "permissions": "Mailjet의 공개 API 키와 비공개 키를 사용하세요. 이 자격 증명으로 이메일도 보낼 수 있습니다.",
+  "keyId": "공개 API 키",
+  "apiKey": "비공개 API 키",
+  "lifetime_messages_sent": "누적 발송 이메일 수"
+}

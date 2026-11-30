@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "Costo delle risorse dello spazio di lavoro e limite di calcolo configurato per il periodo di fatturazione corrente.",
+  "permissions": "Usa un token Railway per lo spazio di lavoro e il relativo UUID. Il token consente di gestire le risorse dello spazio.",
+  "workspaceId": "UUID dello spazio di lavoro",
+  "apiKey": "Token dello spazio di lavoro",
+  "current_period_resource_cost": "Costo delle risorse del periodo",
+  "compute_hard_limit": "Limite rigido di calcolo"
+}

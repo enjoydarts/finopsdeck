@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "Workspace resource cost and the configured compute cap for the current billing period.",
+  "permissions": "Use a Railway Workspace Token and the workspace UUID. The token can manage workspace resources.",
+  "workspaceId": "Workspace UUID",
+  "apiKey": "Workspace token",
+  "current_period_resource_cost": "Resource cost this period",
+  "compute_hard_limit": "Compute hard limit"
+}

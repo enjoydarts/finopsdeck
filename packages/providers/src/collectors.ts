@@ -3,6 +3,7 @@ import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
 import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
+import { billingUsageAdapters } from './billing-usage-adapters.ts'
 import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
 
 type Details = Pick<ProviderObservation,'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'resetAt'>
@@ -97,6 +98,7 @@ export const adapters = new Map<string,Adapter>([
   ...waveAdapters,
   ...usageExpansionAdapters,
   ...cloudCdnAdapters,
+  ...billingUsageAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', {path:'/api/v1/credits', auth:'bearer', decode:openrouter}],
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],
@@ -114,7 +116,9 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     return {
       metricId:metric.id, kind:metric.kind, unit:metric.unit, value:decimal(rawValue, metric.unit !== 'money'),
       resourceId, observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
-      coverage:resourceId === 'account' || resourceId.startsWith('organization/') ? 'account' : 'resource', completeness:'complete', ...details
+      coverage:resourceId === 'account' || resourceId.startsWith('organization/') || resourceId.startsWith('workspace/')
+        ? 'account' : 'resource',
+      completeness:'complete', ...details
     }
   })
 }

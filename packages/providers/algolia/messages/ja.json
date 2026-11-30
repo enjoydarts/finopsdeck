@@ -1,0 +1,9 @@
+{
+  "name": "Algolia",
+  "description": "前の UTC 日のアプリケーションの検索リクエスト数とインデックス済みレコードのデータサイズです。",
+  "permissions": "アプリケーション ID と Usage セクションのキーを使用します。Usage API には Premium プランまたは Enterprise のアドオンで利用できます。",
+  "applicationId": "アプリケーション ID",
+  "apiKey": "Usage API キー",
+  "daily_search_requests": "日次検索リクエスト数",
+  "daily_index_data_size": "日次インデックスデータサイズ"
+}

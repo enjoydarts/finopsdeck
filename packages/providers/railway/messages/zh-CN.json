@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "当前账期的工作区资源费用和已配置的计算费用上限。",
+  "permissions": "请使用 Railway 工作区令牌和工作区 UUID。该令牌可管理工作区资源。",
+  "workspaceId": "工作区 UUID",
+  "apiKey": "工作区令牌",
+  "current_period_resource_cost": "本期资源费用",
+  "compute_hard_limit": "计算费用硬上限"
+}

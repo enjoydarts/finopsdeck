@@ -1,0 +1,9 @@
+{
+  "name": "Algolia",
+  "description": "Requêtes de recherche de l’application et taille des données indexées pour le dernier jour UTC complet.",
+  "permissions": "Utilisez l’identifiant de l’application et la clé de sa section Usage. L’API Usage est disponible avec l’offre Premium ou en option pour Enterprise.",
+  "applicationId": "Identifiant de l’application",
+  "apiKey": "Clé de l’API Usage",
+  "daily_search_requests": "Requêtes de recherche quotidiennes",
+  "daily_index_data_size": "Taille quotidienne des données indexées"
+}

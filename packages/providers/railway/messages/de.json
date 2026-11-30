@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "Ressourcenkosten des Arbeitsbereichs und konfiguriertes Compute-Limit für den aktuellen Abrechnungszeitraum.",
+  "permissions": "Verwenden Sie ein Railway-Arbeitsbereichstoken und die UUID des Arbeitsbereichs. Das Token erlaubt die Verwaltung von Ressourcen.",
+  "workspaceId": "Arbeitsbereichs-UUID",
+  "apiKey": "Arbeitsbereichstoken",
+  "current_period_resource_cost": "Ressourcenkosten im Zeitraum",
+  "compute_hard_limit": "Hartes Compute-Limit"
+}

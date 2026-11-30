@@ -8,6 +8,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 
 | Local asset | Source | Attribution or guidance |
 | --- | --- | --- |
+| `algolia.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/algolia.svg) | CC0 collection |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
 | `brevo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/brevo.svg) | CC0 collection |
 | `bunny.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/bunny-net-icon.svg) | CC0 collection |
@@ -18,14 +19,17 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `elevenlabs.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/elevenlabs-icon.svg) | CC0 collection |
 | `fal.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/fal-icon.svg) | CC0 collection |
 | `github.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/github-icon.svg) | CC0 collection |
+| `grafana.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/grafana.svg) | CC0 collection |
 | `hetzner.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hetzner.svg) | CC0 collection |
 | `mailgun.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mailgun-icon.svg) | CC0 collection |
+| `mailjet.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mailjet-icon.svg) | CC0 collection |
 | `mailersend.svg` | [MailerSend brand assets](https://www.mailersend.com/brand-assets) | Color symbol for light backgrounds from the official symbol archive. |
 | `moonshot.svg` | [Moonshot AI brand guide](https://github.com/MoonshotAI/Branding-Guide/blob/main/scenarios/04-k-only/k-only-light.svg) | The Kimi symbol for light backgrounds. |
 | `neon.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/neon-icon.svg) | CC0 collection |
 | `openai.svg` | [OpenAI logo kit](https://cdn.openai.com/brand/openai-logos.zip) | The black Blossom from the official logo kit. [OpenAI brand guidelines](https://openai.com/brand/) |
 | `openrouter.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/openrouter-icon.svg) | CC0 collection |
 | `postmark.svg` | [Postmark’s stamp asset](https://postmarkapp.com/images/logo-stamp-simple.svg) | Postmark’s public site symbol. |
+| `railway.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/railway.svg) | CC0 collection |
 | `resend.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/resend-icon.svg) | CC0 collection |
 | `scaleway.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/scaleway.svg) | CC0 collection |
 | `sendgrid.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sendgrid-icon.svg) | CC0 collection |

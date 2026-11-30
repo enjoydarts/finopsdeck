@@ -1,0 +1,9 @@
+{
+  "name": "Grafana Cloud",
+  "description": "Addebiti di Logs e Metrics dell’organizzazione relativi al mese UTC completo precedente.",
+  "permissions": "Usa un token di policy di accesso Grafana Cloud con org-billing-info:read nell’organizzazione selezionata.",
+  "organization": "Identificativo dell’organizzazione",
+  "apiKey": "Token della policy di accesso Cloud",
+  "previous_month_logs_charge": "Addebito Logs del mese precedente",
+  "previous_month_metrics_charge": "Addebito Metrics del mese precedente"
+}

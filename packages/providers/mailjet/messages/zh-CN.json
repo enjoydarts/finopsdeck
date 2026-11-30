@@ -1,0 +1,8 @@
+{
+  "name": "Mailjet",
+  "description": "已连接的 Mailjet API 密钥累计发送的电子邮件数量。",
+  "permissions": "请使用 Mailjet 的公开 API 密钥及其私钥。这些凭据也可用于发送电子邮件。",
+  "keyId": "公开 API 密钥",
+  "apiKey": "私有 API 密钥",
+  "lifetime_messages_sent": "累计发送邮件数"
+}

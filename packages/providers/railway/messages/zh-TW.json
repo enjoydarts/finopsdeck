@@ -1,0 +1,9 @@
+{
+  "name": "Railway",
+  "description": "目前帳期的工作區資源費用和已設定的運算費用上限。",
+  "permissions": "請使用 Railway 工作區權杖和工作區 UUID。該權杖可管理工作區資源。",
+  "workspaceId": "工作區 UUID",
+  "apiKey": "工作區權杖",
+  "current_period_resource_cost": "本期資源費用",
+  "compute_hard_limit": "運算費用硬上限"
+}

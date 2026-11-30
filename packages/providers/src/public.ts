@@ -26,6 +26,10 @@ import fal from '../fal/messages/index.ts'
 import hetzner from '../hetzner/messages/index.ts'
 import bunny from '../bunny/messages/index.ts'
 import scaleway from '../scaleway/messages/index.ts'
+import railway from '../railway/messages/index.ts'
+import algolia from '../algolia/messages/index.ts'
+import mailjet from '../mailjet/messages/index.ts'
+import grafana from '../grafana/messages/index.ts'
 export { providerCatalog, findProvider } from './catalog.ts'
 export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
 
@@ -34,7 +38,8 @@ type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
   fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
-  mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway
+  mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway,
+  railway, algolia, mailjet, grafana
 }))
 
 function localKey(id: string, key: string) {
