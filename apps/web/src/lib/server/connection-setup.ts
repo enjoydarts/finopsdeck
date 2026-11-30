@@ -38,6 +38,9 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
     if (typeof value === 'string' && value.trim() && value.length <= 4096) values[field.id] = value.trim();
     else if (field.required) return fail(400, { error: 'error.missingCredential' as const });
   }
+  if (provider.id === 'cloudinary' && Boolean(values.provisioningAccountId) === Boolean(values.cloudName)) {
+    return fail(400, { error: 'providerDashboard.cloudinaryScopeChoice' as const });
+  }
   const env = locals.env;
   const id = crypto.randomUUID();
   const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, values);

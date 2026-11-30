@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "Uso, créditos e cotas de um ambiente de produto Cloudinary.",
-  "permissions": "Use a chave e o segredo de API do ambiente de produto. Essas credenciais também permitem outras operações da API de administração.",
+  "description": "Créditos da conta por ciclo de faturação ou utilização e quotas de um ambiente de produto.",
+  "permissions": "Para consultar créditos da conta, introduza o ID da conta, a chave de gestão e o respetivo segredo. O acesso à Provisioning API está disponível mediante pedido no plano Enterprise. Para um ambiente, introduza o nome da cloud, a chave da Admin API e o respetivo segredo. Ambos os tipos de credenciais podem conceder acesso de gestão.",
   "storage_bytes": "Armazenamento usado",
   "storage_limit_bytes": "Limite de armazenamento",
   "bandwidth_bytes": "Largura de banda de entrega usada",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "Largura de banda uso percentual",
   "credit_usage_percent": "Crédito uso percentual",
   "transformation_usage_percent": "Transformação uso percentual",
-  "transformation_breakdown_usage": "Transformação uso detalhamento"
+  "transformation_breakdown_usage": "Transformação uso detalhamento",
+  "provisioningAccountId": "ID da conta de aprovisionamento"
 }

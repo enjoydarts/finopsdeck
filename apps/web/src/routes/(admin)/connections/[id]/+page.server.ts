@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { decryptCredentials } from '../../../../../../../packages/core/src/security.ts';
 import { cardDefinitions } from './card-definitions.server';
 import { t } from '$lib/i18n';
 import { collectionInventory, connection, queryMetrics } from '$lib/server/data';
@@ -16,7 +17,20 @@ import { outboundProviders } from '$lib/server/outbound-providers';
 import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
 
-async function authorizationAllowsHistory(db: D1Database, id: string, providerId: string) {
+async function cloudinaryEnvironment(env: Env, id: string) {
+  const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
+  if (!envelope) return false;
+  try {
+    const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, envelope);
+    return Boolean(values.cloudName && !values.provisioningAccountId);
+  } catch {
+    return false;
+  }
+}
+
+async function authorizationAllowsHistory(env: Env, id: string, providerId: string) {
+  if (providerId === 'cloudinary') return cloudinaryEnvironment(env, id);
+  const db = env.DB;
   const outbound = outboundProviders.get(providerId);
   return !outbound || Boolean(outbound.historyCredentials) ||
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
@@ -43,16 +57,18 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const cadence = providerHistoryCadence(found.providerId);
   const requestedView = url.searchParams.get('view');
   const resourcePage = url.searchParams.get('resources') ?? '';
-  const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows] = await Promise.all([
+  const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows, legacyPostmark] = await Promise.all([
     found.providerId === 'cloudflare' ? collectionInventory(db, found.id, 'cloudflare.d1_storage', page) : null,
     found.providerId === 'cloudflare' ? sourcesFor(db,found.id) : [],
     cadence ? getBackfill(db,found.id) : null,
-    cadence ? authorizationAllowsHistory(db,found.id,found.providerId) : false,
+    cadence ? authorizationAllowsHistory(locals.env,found.id,found.providerId) : false,
     loadConnectionCapabilities(db, found.id),
     db.prepare('SELECT DISTINCT kind FROM metric_current WHERE connection_id = ?').bind(found.id).all<{kind: string}>(),
     db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
       OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
-    listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id })
+    listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id }),
+    found.providerId === 'postmark' ? db.prepare(`SELECT 1 FROM metric_current
+      WHERE connection_id = ? AND resource_id = 'server' LIMIT 1`).bind(found.id).first() : null
   ]);
   const declared = findProviderContract(found.providerId)?.capabilities;
   const states = { ...discoverConnectionCapabilities(found.providerId, { observations: [], sources }) };
@@ -83,7 +99,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     view === 'billing' ? loadConnectionCostRecords(db, found.id) : []
   ]);
   return {
-    connection: found, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport ? cadence : null,
     latestDate: new Date(Date.now() - 86_400_000).toISOString().slice(0,10)
   };
@@ -96,7 +112,7 @@ export const actions: Actions = {
     if (!found) return fail(404,{error:'error.connectionNotFound' as const});
     const form = await readForm(request,locals.locale);
     const range = historyRange(form.get('from'),form.get('to'),found.providerId);
-    if (!range || !await authorizationAllowsHistory(DB,found.id,found.providerId)) {
+    if (!range || !await authorizationAllowsHistory(locals.env,found.id,found.providerId)) {
       return fail(400,{error:'history.invalidRange' as const});
     }
     if (!await queueBackfill(DB,found.id,range)) return fail(409,{error:'error.conflict' as const});

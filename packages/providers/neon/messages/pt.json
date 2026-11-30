@@ -3,7 +3,6 @@
   "description": "Uso, limites de armazenamento e consumo de um projeto Neon. O histórico diário exige um plano pago compatível.",
   "permissions": "Use uma chave de API da Neon com acesso aos relatórios de consumo da organização. As chaves da organização também podem modificar recursos.",
   "organizationId": "ID da organização",
-  "projectId": "ID do projeto",
   "public_network_transfer": "Transferência pela rede pública",
   "private_network_transfer": "Transferência pela rede privada",
   "functions_egress": "Tráfego de saída de Functions",

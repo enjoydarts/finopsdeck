@@ -1,7 +1,7 @@
 {
   "name": "Algolia",
   "description": "Richieste di ricerca dell’applicazione e dimensione dei dati dei record indicizzati del giorno UTC completo precedente.",
-  "permissions": "Usa l’ID dell’applicazione e la chiave della sezione Usage. La Usage API è disponibile con il piano Premium o come componente aggiuntivo di Enterprise.",
+  "permissions": "Collega ogni applicazione separatamente con il suo ID e la relativa chiave Usage API. Questa API richiede Premium o un componente aggiuntivo Enterprise.",
   "applicationId": "ID applicazione",
   "apiKey": "Chiave della Usage API",
   "daily_search_requests": "Richieste di ricerca giornaliere",

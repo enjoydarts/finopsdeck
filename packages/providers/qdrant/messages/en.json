@@ -1,9 +1,8 @@
 {
   "name": "Qdrant Cloud",
-  "description": "Cluster utilization and capacity plus account billing meters.",
-  "permissions": "Use a Cloud Management Key with read:clusters and read:payment_information for billing. Enter the account and cluster UUIDs.",
+  "description": "Utilization and capacity for all visible clusters, with monthly account billing.",
+  "permissions": "Enter the account UUID and a Cloud Management Key with read:clusters. Add read:payment_information for account billing.",
   "accountUuid": "Account UUID",
-  "clusterId": "Cluster UUID",
   "apiKey": "Cloud Management Key",
   "cluster_disk_bytes": "Cluster disk usage",
   "cluster_ram_bytes": "Cluster RAM usage",

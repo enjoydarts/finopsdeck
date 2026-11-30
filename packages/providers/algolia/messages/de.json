@@ -1,7 +1,7 @@
 {
   "name": "Algolia",
   "description": "Suchanfragen der Anwendung und Datengröße indexierter Datensätze für den letzten vollständigen UTC-Tag.",
-  "permissions": "Verwenden Sie die Anwendungs-ID und den Schlüssel aus dem Bereich Usage. Für die Usage API ist der Premium-Tarif oder ein Enterprise-Add-on erforderlich.",
+  "permissions": "Verbinde jede Anwendung separat mit ihrer Anwendungs-ID und ihrem Usage-API-Schlüssel. Die Usage API erfordert Premium oder ein Enterprise-Add-on.",
   "applicationId": "Anwendungs-ID",
   "apiKey": "Usage-API-Schlüssel",
   "daily_search_requests": "Tägliche Suchanfragen",

@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "Sentryプロジェクトの前日（UTC）のイベント数、添付データ量、プロファイリング時間を処理結果別に取得します。",
-  "permissions": "対象プロジェクトにアクセスでき、権限を org:read に限定したトークンを使います。",
+  "description": "Sentry 組織でアクセスできる各プロジェクトのイベント件数、添付ファイル使用量、プロファイリング時間を日別に表示します。",
+  "permissions": "org:read 権限があり、監視対象のプロジェクトにアクセスできる組織の連携トークンを使用します。",
   "apiKey": "アクセストークン",
   "organization": "組織 ID またはスラッグ",
-  "projectId": "プロジェクト ID",
   "accepted_attachment_bytes": "受け付けた添付ファイルのデータ量",
   "rate_limited_attachment_bytes": "レート制限で拒否された添付ファイルのデータ量",
   "filtered_attachment_bytes": "添付ファイルのデータ量 (フィルター済み)",

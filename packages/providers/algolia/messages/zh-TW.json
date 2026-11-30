@@ -1,7 +1,7 @@
 {
   "name": "Algolia",
   "description": "上一個完整 UTC 日的應用程式搜尋請求數和已索引記錄的資料大小。",
-  "permissions": "請使用應用程式 ID 和其 Usage 區段提供的金鑰。Usage API 包含在 Premium 方案中，也可透過 Enterprise 附加元件使用。",
+  "permissions": "為每個應用程式分別建立連線，並使用該應用程式的 ID 和對應的 Usage API 金鑰。Usage API 需要 Premium 方案或 Enterprise 加購服務。",
   "applicationId": "應用程式 ID",
   "apiKey": "Usage API 金鑰",
   "daily_search_requests": "每日搜尋請求數",

@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "Eventi, utilizzo degli allegati e durata dei profili del progetto Sentry per esito nel giorno UTC precedente.",
-  "permissions": "Usa un token limitato a org:read con accesso al progetto selezionato.",
+  "description": "Eventi, utilizzo degli allegati e durata della profilazione giornalieri per ogni progetto accessibile dell’organizzazione Sentry.",
+  "permissions": "Usa un token di integrazione dell’organizzazione con org:read e accesso ai progetti da monitorare.",
   "apiKey": "Token di accesso",
   "organization": "ID o slug dell’organizzazione",
-  "projectId": "ID progetto",
   "accepted_attachment_bytes": "Dati degli allegati accettati",
   "rate_limited_attachment_bytes": "Dati degli allegati rifiutati per limiti di frequenza",
   "filtered_attachment_bytes": "Dati degli allegati (filtrati)",

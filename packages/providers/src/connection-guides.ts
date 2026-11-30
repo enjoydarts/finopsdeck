@@ -58,8 +58,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['assign', 'Permissions → Organization → Read (org:read)'],
       ['choose', 'Save Changes'],
       ['copy', 'Tokens', 'apiKey'],
-      ['copy', 'Organization Settings → Organization Slug', 'organization'],
-      ['copy', 'Project Settings → Project ID', 'projectId']
+      ['copy', 'Organization Settings → Organization Slug', 'organization']
     ]
   }],
   ['supabase', {
@@ -67,11 +66,11 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     steps: [
       ['open', 'Supabase → Account → Access Tokens'],
       ['choose', 'Generate new token'],
+      ['assign', 'Projects Read (projects_read)'],
       ['assign', 'Disk Config Read (infra_disk_config_read)'],
       ['assign', 'Analytics Usage Read (analytics_usage_read)'],
       ['choose', 'Generate token'],
-      ['copy', 'Fine-grained personal access token', 'apiKey'],
-      ['copy', '/dashboard/project/<project-ref>', 'projectId']
+      ['copy', 'Fine-grained personal access token', 'apiKey']
     ]
   }],
   ['neon', {
@@ -80,8 +79,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['open', 'Neon Console → Account settings → API keys'],
       ['choose', 'Generate new API key'],
       ['copy', 'Personal API key', 'apiKey'],
-      ['copy', 'Organization Settings → Organization ID', 'organizationId'],
-      ['copy', 'Project Settings → Project ID', 'projectId']
+      ['copy', 'Organization Settings → Organization ID', 'organizationId']
     ]
   }],
   ['github', {
@@ -224,14 +222,14 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['run', 'turso auth login'],
       ['run', 'turso auth api-tokens mint finopsdeck --org <organization-slug> --read-only'],
       ['copy', 'Platform API token', 'apiKey'],
-      ['copy', 'Turso Dashboard → Organization slug', 'organization'],
-      ['copy', 'Turso Dashboard → Database name', 'databaseId']
+      ['copy', 'Turso Dashboard → Organization slug', 'organization']
     ]
   }],
   ['cloudinary', {
-    url: 'https://cloudinary.com/documentation/developer_onboarding_faq_find_credentials',
+    url: 'https://cloudinary.com/documentation/provisioning_api',
     steps: [
-      ['open', 'Cloudinary Console → Product environment → Settings → API Keys'],
+      ['open', 'Cloudinary Console → Settings → Account Management Keys / Product environment → API Keys'],
+      ['copy', 'Account ID', 'provisioningAccountId'],
       ['copy', 'Cloud name', 'cloudName'],
       ['copy', 'API Key', 'keyId'],
       ['copy', 'API Secret', 'apiKey']
@@ -240,8 +238,8 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
   ['postmark', {
     url: 'https://postmarkapp.com/support/article/1008-what-are-the-account-and-server-api-tokens',
     steps: [
-      ['open', 'Postmark → Servers → Server → API Tokens'],
-      ['copy', 'Server API token', 'apiKey']
+      ['open', 'Postmark → Account → API Tokens'],
+      ['copy', 'Account API token', 'accountToken']
     ]
   }],
   ['fal', {
@@ -259,9 +257,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     steps: [
       ['open', 'Hetzner Console → Project → Security → API tokens'],
       ['choose', 'Generate API token → Read → Generate API token'],
-      ['copy', 'API token', 'apiKey'],
-      ['run', 'hcloud server list'],
-      ['copy', 'Server ID', 'serverId']
+      ['copy', 'API token', 'apiKey']
     ]
   }],
   ['bunny', {
@@ -344,8 +340,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
       ['assign', 'read:clusters'],
       ['assign', 'read:payment_information'],
       ['copy', 'Cloud Management Key', 'apiKey'],
-      ['copy', 'Cloud account UUID', 'accountUuid'],
-      ['copy', 'Cluster ID', 'clusterId']
+      ['copy', 'Cloud account UUID', 'accountUuid']
     ]
   }]
 ]);

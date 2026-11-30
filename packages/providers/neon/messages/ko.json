@@ -3,7 +3,6 @@
   "description": "Neon 프로젝트의 사용량, 스토리지 한도 및 소비량입니다. 일별 소비 기록에는 지원되는 유료 요금제가 필요합니다.",
   "permissions": "조직의 사용량 보고서를 조회할 수 있는 Neon API 키를 사용하세요. 조직 키는 리소스를 변경할 수도 있습니다.",
   "organizationId": "조직 ID",
-  "projectId": "프로젝트 ID",
   "public_network_transfer": "공용 네트워크 전송량",
   "private_network_transfer": "사설 네트워크 전송량",
   "functions_egress": "Functions 송신 트래픽",

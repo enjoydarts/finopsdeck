@@ -15,6 +15,9 @@ test('catalog contract covers each registered metric and uses its translated lab
     }
   }
   const metric = (id: string) => findProviderContract(id.split('.')[0]!)!.metrics.find(def => def.key === id)!
+  assert.equal(metric('supabase.filesystem_used_bytes').scope,'project')
+  assert.equal(metric('qdrant.cluster_ram_bytes').scope,'resource')
+  assert.equal(metric('qdrant.monthly_metered_cost').scope,'account')
   assert.equal(metric('cloudflare.d1_storage').aggregation,'last')
   assert.equal(metric('cloudflare.d1_storage').scope,'resource')
   assert.equal(metric('openrouter.credits_purchased').semantic,'cumulative')

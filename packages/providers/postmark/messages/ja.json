@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "前回の集計日 1 日分の Postmark サーバー 1 台からのメール送信数。",
-  "permissions": "対象の Postmark サーバーの API トークンを使用してください。このトークンはメール送信にも使用できます。",
+  "description": "Postmark アカウントの各サーバーについて、日別のメール送信状況を表示します。",
+  "permissions": "サーバー一覧と統計を取得するには、アカウント所有者のアカウント API トークンを使用します。このトークンにはアカウントの管理権限もあります。",
   "daily_emails_sent": "日次メール送信数",
-  "apiKey": "サーバー API トークン",
   "daily_bounced": "日次バウンス",
   "daily_api_errors": "日次APIエラー",
   "daily_spam_complaints": "日次迷惑メール報告",
   "daily_opens": "日次開封",
-  "daily_unique_opens": "日次ユニーク開封"
+  "daily_unique_opens": "日次ユニーク開封",
+  "accountToken": "アカウント API トークン"
 }

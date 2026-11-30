@@ -6,7 +6,6 @@
   "daily_rows_written": "Linhas gravadas por dia",
   "daily_bytes_synced": "Bytes sincronizados por dia",
   "organization": "Identificador da organização",
-  "databaseId": "Nome do banco de dados",
   "apiKey": "Token da API da plataforma",
   "daily_storage_bytes": "Diário reported armazenamento",
   "organization_rows_read": "Organização linhas lidas",

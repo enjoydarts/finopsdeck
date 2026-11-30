@@ -6,7 +6,6 @@
   "daily_rows_written": "Daily rows written",
   "daily_bytes_synced": "Daily bytes synced",
   "organization": "Organization slug",
-  "databaseId": "Database name",
   "apiKey": "Platform API token",
   "daily_storage_bytes": "Daily reported storage",
   "organization_rows_read": "Organization rows read",

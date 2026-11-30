@@ -117,6 +117,11 @@ function sourceStatus(
   }
 }
 
+function retryAtFor(...results: PromiseSettledResult<unknown>[]) {
+  return Math.max(0,...results.map(result => result.status === 'rejected' && result.reason instanceof ProviderError
+    ? result.reason.retryAt ?? 0 : 0)) || undefined
+}
+
 export async function collectCloudflareHistorical(
   manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch
 ): Promise<CollectionPage> {
@@ -138,7 +143,7 @@ export async function collectCloudflareHistorical(
   const error = sources.find(source => source.error)?.error
   return {
     observations:[...(analyticsPage?.observations ?? []),...billingPoints],
-    sources,...(error === undefined ? {} : {error})
+    sources,retryAt:retryAtFor(analytics,billing),...(error === undefined ? {} : {error})
   }
 }
 
@@ -158,11 +163,20 @@ export async function collectCloudflarePage(
   const [inventory, analytics, billing] = await Promise.allSettled([
     plugin.collect(ctx,job),
     get(cloudflareAnalyticsEndpoint).get().then(value => cloudflareAnalytics(value,values.accountId!,read)),
-    get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read))
+    get(cloudflareBillingEndpoint).get().then(value => {
+      const observations = cloudflareBillableUsage(value,values.accountId!,read)
+      try {
+        const daily = cloudflareHistoricalBillableUsage(value,values.accountId!,read)
+        return {observations,daily}
+      } catch (error) {
+        if (!(error instanceof ProviderError)) throw error
+        return {observations,daily:[]}
+      }
+    })
   ])
   const inventoryPage = inventory.status === 'fulfilled' ? inventory.value : undefined
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
-  const billingPoints = billing.status === 'fulfilled' ? billing.value : []
+  const billingPoints = billing.status === 'fulfilled' ? billing.value.observations : []
   const sources = [
     sourceStatus('inventory',inventory,inventoryPage?.resources?.length ?? 0),
     sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
@@ -177,6 +191,8 @@ export async function collectCloudflarePage(
       ...billingPoints
     ],
     sources,
+    costObservations:billing.status === 'fulfilled' ? billing.value.daily : [],
+    retryAt:retryAtFor(inventory,analytics,billing),
     refreshMetricIds:cloudflareAccountMetricIds,
     ...(error === undefined ? {} : {error})
   }

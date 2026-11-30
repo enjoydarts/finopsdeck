@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "Cloudinary製品環境1件の使用量、クレジット、上限を取得します。",
-  "permissions": "対象の製品環境の API キーとシークレットを使用してください。これらの認証情報は他の Admin API 操作にも使用できます。",
+  "description": "アカウントの請求サイクル別クレジット、または単一の製品環境の使用量と利用枠を表示します。",
+  "permissions": "アカウントのクレジットには、アカウント ID、アカウント管理キー、シークレットを入力します。Enterprise の Provisioning API は利用申請が必要です。単一の製品環境には、そのクラウド名、Admin API キー、シークレットを入力します。どちらの認証情報にも管理権限が含まれる場合があります。",
   "storage_bytes": "ストレージ使用量",
   "storage_limit_bytes": "ストレージ上限",
   "bandwidth_bytes": "配信帯域幅使用量",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "帯域幅 使用量 割合",
   "credit_usage_percent": "クレジット 使用量 割合",
   "transformation_usage_percent": "変換 使用量 割合",
-  "transformation_breakdown_usage": "変換 使用量 内訳"
+  "transformation_breakdown_usage": "変換 使用量 内訳",
+  "provisioningAccountId": "Provisioning API のアカウント ID"
 }

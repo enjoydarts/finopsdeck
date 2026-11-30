@@ -1,10 +1,9 @@
 {
   "name": "Hetzner Cloud",
-  "description": "Outbound traffic and included traffic for one Hetzner Cloud server in the current billing period.",
-  "permissions": "Use a project API token with Read permission and the numeric server ID.",
+  "description": "Traffic, included allowances and daily peak metrics for each server in the Hetzner Cloud project.",
+  "permissions": "Use a project API token with Read permission. Each token covers one project.",
   "outbound_traffic_bytes": "Outbound traffic",
   "included_traffic_bytes": "Included traffic",
-  "serverId": "Server ID",
   "apiKey": "API token",
   "inbound_traffic_bytes": "Inbound traffic",
   "daily_sampled_peak_cpu": "Daily sampled peak CPU (100% per vCPU)",

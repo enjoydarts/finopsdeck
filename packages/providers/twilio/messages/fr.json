@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Solde monétaire du compte Twilio sélectionné.",
-  "permissions": "L’Auth Token accorde des droits étendus. FinOpsDeck lit uniquement le solde monétaire.",
+  "description": "Solde partagé, frais d’utilisation quotidiens et volumes de SMS, MMS et appels.",
+  "permissions": "Avec l’Account SID et l’Auth Token du compte principal, l’utilisation quotidienne inclut ses sous-comptes. Les identifiants d’un sous-compte couvrent uniquement ce compte. L’Auth Token donne un accès étendu.",
   "apiKey": "Auth Token du compte",
   "accountSid": "SID du compte",
   "account_balance": "Solde du compte",

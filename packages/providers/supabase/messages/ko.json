@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "프로젝트 디스크 사용량과 Management API 요청 수입니다.",
-  "permissions": "infra_disk_config_read 및 요청 수를 읽는 analytics_usage_read 권한이 있는 프로젝트 토큰을 사용하세요.",
-  "projectId": "프로젝트 참조 ID",
+  "description": "토큰으로 조회할 수 있는 각 프로젝트의 디스크 사용량과 API 요청 수를 표시합니다.",
+  "permissions": "토큰을 만들 때 모니터링할 리소스를 선택하세요. 프로젝트 목록에는 projects_read, 디스크 사용량에는 infra_disk_config_read, 요청 수에는 analytics_usage_read 권한이 필요합니다.",
   "apiKey": "권한이 제한된 개인 액세스 토큰",
   "filesystem_used_bytes": "파일 시스템 사용량",
   "filesystem_available_bytes": "파일 시스템 가용 용량",

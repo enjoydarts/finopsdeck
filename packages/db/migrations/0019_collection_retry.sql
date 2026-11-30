@@ -1,0 +1,2 @@
+ALTER TABLE connections ADD COLUMN retry_not_before INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE connections ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;

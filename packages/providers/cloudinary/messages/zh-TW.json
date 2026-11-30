@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "一個 Cloudinary 產品環境的用量、額度和限制。",
-  "permissions": "請使用產品環境的 API 金鑰與機密。這些憑證也可存取其他 Admin API 操作。",
+  "description": "查看帳戶在計費週期內的點數，或單一產品環境的用量與額度。",
+  "permissions": "要查看帳戶點數，請輸入帳戶 ID、帳戶管理金鑰及其密鑰。企業方案可申請 Provisioning API 存取權。要查看單一環境，請輸入雲端名稱及其 Admin API 金鑰和密鑰。這兩種憑證都可能包含管理權限。",
   "storage_bytes": "已用儲存空間",
   "storage_limit_bytes": "儲存空間上限",
   "bandwidth_bytes": "已用傳送頻寬",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "頻寬 用量 百分比",
   "credit_usage_percent": "額度 用量 百分比",
   "transformation_usage_percent": "轉換 用量 百分比",
-  "transformation_breakdown_usage": "轉換 用量 細項"
+  "transformation_breakdown_usage": "轉換 用量 細項",
+  "provisioningAccountId": "Provisioning API 帳戶 ID"
 }

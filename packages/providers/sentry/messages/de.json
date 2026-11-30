@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "Sentry-Ereignisse, Anhangsnutzung und Profildauer nach Ergebnis für den vorherigen UTC-Tag.",
-  "permissions": "Verwenden Sie ein auf org:read beschränktes Token mit Zugriff auf das ausgewählte Projekt.",
+  "description": "Tägliche Ereigniszahlen, Anhangsnutzung und Profiling-Dauer für jedes zugängliche Projekt der Sentry-Organisation.",
+  "permissions": "Verwenden Sie ein Integrationstoken der Organisation mit org:read und Zugriff auf die zu überwachenden Projekte.",
   "apiKey": "Zugriffstoken",
   "organization": "Organisations-ID oder Kurzname",
-  "projectId": "Projekt-ID",
   "accepted_attachment_bytes": "Angenommene Anhangsdaten",
   "rate_limited_attachment_bytes": "Durch Ratenbegrenzung abgewiesene Anhangsdaten",
   "filtered_attachment_bytes": "Anhangsdaten (gefiltert)",

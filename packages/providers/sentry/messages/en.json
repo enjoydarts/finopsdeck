@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "Sentry project event counts, attachment usage and profiling duration by outcome for the previous UTC day.",
-  "permissions": "Use a token limited to org:read with access to the selected project.",
+  "description": "Daily event counts, attachment usage and profiling duration for each accessible project in the Sentry organization.",
+  "permissions": "Use an organization integration token with org:read and access to the projects you want to monitor.",
   "apiKey": "Access token",
   "organization": "Organization ID or slug",
-  "projectId": "Project ID",
   "accepted_attachment_bytes": "Accepted attachment data",
   "rate_limited_attachment_bytes": "Rate-limited attachment data",
   "filtered_attachment_bytes": "Attachment bytes (filtered)",

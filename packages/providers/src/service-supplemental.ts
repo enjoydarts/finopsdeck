@@ -23,7 +23,7 @@ function brevoAccount(row: Record<string,unknown>): RawMetric[] {
 
 function twilioUsage(category: 'totalprice' | 'sms' | 'mms' | 'calls'): SupplementalAdapter {
   return {
-    path:'/2010-04-01/Accounts/{accountSid}/Usage/Records/Daily.json?Category=' + category,
+    path:'/2010-04-01/Accounts/{accountSid}/Usage/Records/Daily.json?IncludeSubaccounts=true&Category=' + category,
     auth:'twilio', window:'previous_utc_day_twilio', history:'day',
     decode(row,ctx) {
       if (!Array.isArray(row.usage_records) || row.usage_records.length > 1 || row.next_page_uri != null) throw invalid()

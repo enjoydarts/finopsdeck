@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "Cloudinary 제품 환경 하나의 사용량, 크레딧 및 할당량입니다.",
-  "permissions": "제품 환경의 API 키와 시크릿을 사용하세요. 이 자격 증명으로 다른 Admin API 작업에도 접근할 수 있습니다.",
+  "description": "계정 청구 주기의 크레딧 또는 개별 제품 환경의 사용량과 할당량을 표시합니다.",
+  "permissions": "계정 크레딧을 조회하려면 계정 ID, 계정 관리 키와 시크릿을 입력하세요. Enterprise 요금제에서 Provisioning API 접근 권한을 신청할 수 있습니다. 개별 환경은 해당 클라우드 이름, Admin API 키와 시크릿을 입력하세요. 두 종류의 자격 증명 모두 관리 권한을 부여할 수 있습니다.",
   "storage_bytes": "사용한 저장 공간",
   "storage_limit_bytes": "저장 공간 한도",
   "bandwidth_bytes": "사용한 전송 대역폭",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "대역폭 사용량 백분율",
   "credit_usage_percent": "크레딧 사용량 백분율",
   "transformation_usage_percent": "변환 사용량 백분율",
-  "transformation_breakdown_usage": "변환 사용량 내역"
+  "transformation_breakdown_usage": "변환 사용량 내역",
+  "provisioningAccountId": "프로비저닝 계정 ID"
 }

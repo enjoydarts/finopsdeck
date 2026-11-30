@@ -3,7 +3,6 @@
   "description": "讀取 Neon 專案用量、儲存上限和消耗量。每日消耗紀錄需使用符合條件的付費方案。",
   "permissions": "請使用可存取組織用量報表的 Neon API 金鑰。組織金鑰也可能有權修改資源。",
   "organizationId": "組織 ID",
-  "projectId": "專案 ID",
   "public_network_transfer": "公用網路傳輸量",
   "private_network_transfer": "私有網路傳輸量",
   "functions_egress": "Functions 輸出流量",

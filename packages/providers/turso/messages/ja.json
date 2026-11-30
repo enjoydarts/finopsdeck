@@ -6,7 +6,6 @@
   "daily_rows_written": "日次の書き込み行数",
   "daily_bytes_synced": "日次の同期バイト数",
   "organization": "組織スラッグ",
-  "databaseId": "データベース名",
   "apiKey": "Platform API トークン",
   "daily_storage_bytes": "日次 reported ストレージ",
   "organization_rows_read": "組織 読み取った行数",

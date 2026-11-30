@@ -9,6 +9,7 @@
   let { data }: PageProps = $props();
 
   let locale = $derived(data.locale);
+  const verificationLabels = {beta:'providers.partialVerification',experimental:'connections.fixtureTested'} as const;
   let query = $derived(page.url.searchParams.get('q')?.slice(0, 100) ?? '');
   let category = $derived(page.url.searchParams.get('category') ?? '');
   let capability = $derived(page.url.searchParams.get('capability') ?? '');
@@ -84,6 +85,7 @@
   <ul class="provider-grid">
     {#each results as provider (provider.id)}
       {@const categoryKey = lookup(categoryKeys, provider.category)}
+      {@const verificationKey = lookup(verificationLabels, data.verification[provider.id] ?? '')}
       <li class="panel provider-card">
         <div class="provider-card-heading">
           <div class="provider-identity">
@@ -94,7 +96,7 @@
             </div>
           </div>
           <span class={['tag', provider.synthetic ? 'tag-synthetic' : 'tag-neutral']}>
-            {t(locale, provider.synthetic ? 'connections.synthetic' : 'connections.fixtureTested')}
+            {t(locale, provider.synthetic ? 'connections.synthetic' : verificationKey ?? 'connections.fixtureTested')}
           </span>
         </div>
         <p class="provider-description">{providerText(locale, provider.id, 'description')}</p>

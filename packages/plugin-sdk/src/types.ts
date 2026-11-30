@@ -72,10 +72,12 @@ export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'in
   | 'invalid_response' | 'invalid_manifest' | 'unsupported_cursor'
 export class ProviderError extends Error {
   readonly code: ProviderErrorCode
-  constructor(code: ProviderErrorCode) {
+  readonly retryAt?: number
+  constructor(code: ProviderErrorCode, retryAt?: number) {
     super(code)
     this.name = 'ProviderError'
     this.code = code
+    this.retryAt = retryAt
   }
 }
 
@@ -96,9 +98,12 @@ export interface CollectionResource {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Additional cost evidence projected from the same source without adding live metric snapshots. */
+  readonly costObservations?: readonly ProviderObservation[]
   readonly resources?: readonly CollectionResource[]
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode
+  readonly retryAt?: number
   readonly refreshMetricIds?: readonly string[]
   readonly sources?: readonly CollectionSource[]
 }

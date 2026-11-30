@@ -15,7 +15,7 @@ async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
     '0009_alert_thresholds.sql', '0013_collection_inventory.sql', '0014_collection_history.sql', '0015_cost_records.sql',
-    '0016_quota_windows.sql', '0017_upstash_account.sql']) {
+    '0016_quota_windows.sql', '0017_upstash_account.sql', '0019_collection_retry.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {

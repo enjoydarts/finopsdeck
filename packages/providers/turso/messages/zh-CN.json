@@ -6,7 +6,6 @@
   "daily_rows_written": "每日写入行数",
   "daily_bytes_synced": "每日同步字节数",
   "organization": "组织标识符",
-  "databaseId": "数据库名称",
   "apiKey": "Platform API 令牌",
   "daily_storage_bytes": "每日 reported 存储",
   "organization_rows_read": "组织 读取行数",

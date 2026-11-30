@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "Usage, credits and allowances for one Cloudinary product environment.",
-  "permissions": "Use the API key and secret for the product environment. These credentials also grant access to other Admin API operations.",
+  "description": "Account billing-cycle credits or usage and allowances for one product environment.",
+  "permissions": "For account credits, enter your account ID and account management key and secret. Enterprise Provisioning API access is available on request. For one environment, enter its cloud name and Admin API key and secret. Both types of credentials can grant management access.",
   "storage_bytes": "Storage used",
   "storage_limit_bytes": "Storage limit",
   "bandwidth_bytes": "Delivered bandwidth used",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "Bandwidth usage percentage",
   "credit_usage_percent": "Credit usage percentage",
   "transformation_usage_percent": "Transformation usage percentage",
-  "transformation_breakdown_usage": "Transformation usage breakdown"
+  "transformation_breakdown_usage": "Transformation usage breakdown",
+  "provisioningAccountId": "Provisioning account ID"
 }

@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "Volume d’e-mails sortants d’un serveur Postmark sur le dernier jour complet de rapport.",
-  "permissions": "Utilisez le jeton d’API du serveur Postmark. Ce jeton permet aussi d’envoyer des e-mails.",
+  "description": "Utilisation quotidienne des e-mails sortants par serveur du compte Postmark.",
+  "permissions": "Utilisez le jeton API de compte du propriétaire pour lister les serveurs et lire leurs statistiques. Ce jeton permet également de gérer le compte.",
   "daily_emails_sent": "E-mails envoyés par jour",
-  "apiKey": "Jeton d’API du serveur",
   "daily_bounced": "Quotidien · Rebonds",
   "daily_api_errors": "Quotidien · Erreurs API",
   "daily_spam_complaints": "Quotidien · Signalements de spam",
   "daily_opens": "Quotidien · Ouvertures",
-  "daily_unique_opens": "Quotidien · Ouvertures uniques"
+  "daily_unique_opens": "Quotidien · Ouvertures uniques",
+  "accountToken": "Jeton API de compte"
 }

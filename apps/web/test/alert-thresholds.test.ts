@@ -162,10 +162,44 @@ test('Upstash discovers the account inventory and collects all Redis databases a
       ids.map(id => ({resource_id:'redis/' + id})));
     assert.deepEqual(all('SELECT status,collection_cursor FROM connections'),[{status:'connected',collection_cursor:null}]);
     assert.equal(all("SELECT * FROM collection_resources WHERE name = 'discarded'").length,0);
+    const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0,10);
+    const range = historyRange(day,day,'upstash');
+    assert.ok(range);
+    const db = (env as Env).DB;
+    assert.equal(await queueBackfill(db,'c',range),true);
+    globalThis.fetch = async input => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('period'),'7d');
+      assert.ok(ids.includes(url.pathname.split('/').at(-1)!));
+      return Response.json({dailybilling:[{x:day + 'T12:00:00Z',y:1.23}]});
+    };
+    for (let index = 2; index < 4; index++) {
+      assert.equal(await enqueueConnection(env,'c'),'queued');
+      await runCollection(env,queued[index]);
+    }
+    assert.equal((await getBackfill(db,'c'))?.status,'completed');
+    assert.deepEqual(all("SELECT resource_id FROM cost_records WHERE metric_id = 'upstash.previous_day_cost' ORDER BY resource_id"),
+      ids.map(id => ({resource_id:'redis/' + id})));
+    assert.equal(all("SELECT * FROM metric_current WHERE metric_id = 'upstash.previous_day_cost'").length,0);
   } finally {
     globalThis.fetch = fetcher;
     sqlite.close();
   }
+});
+
+test('upstream Retry-After delays scheduled and manual collection on the same connection', async () => {
+  const {all,collect,env,sqlite} = await fixture('resend');
+  try {
+    const started = Date.now();
+    await collect(new Date(started).toISOString(),() => new Response(null,{status:429,headers:{'retry-after':'600'}}));
+    const [state] = all('SELECT retry_count,retry_not_before,lease_token,last_error FROM connections');
+    assert.equal(state?.retry_count,1);
+    assert.ok(Number(state?.retry_not_before) >= started + 600_000);
+    assert.equal(state?.lease_token,null);
+    assert.equal(state?.last_error,'rate_limited');
+    assert.equal(await enqueueConnection(env,'c',true),'unavailable');
+    assert.equal(await enqueueConnection(env,'c'),'unavailable');
+  } finally { sqlite.close(); }
 });
 
 test('a D1 account scan continues across jobs and removes obsolete current data only after its last page', async () => {

@@ -59,3 +59,30 @@ test('rejects unsafe project references before attaching project credentials', a
       async () => assert.fail('Unexpected request')), {code:'invalid_credentials'})
   }
 })
+
+test('account inventory uses project refs and keeps disk samples separate across permission failures', async () => {
+  const {findProvider,listSupabaseResources,collectSupabaseResourcePage} = await import('../src/index.ts')
+  const manifest = findProvider('supabase')!
+  assert.deepEqual(manifest.fields.map(field => field.id),['apiKey'])
+  assert.deepEqual(manifest.connections[0]?.scopes,['projects_read','infra_disk_config_read','analytics_usage_read'])
+  const other = 'zyxwvutsrqponmlkjihg'
+  const projects = await listSupabaseResources(manifest,credentials,now,async (url,init) => {
+    assert.equal(String(url),'https://api.supabase.com/v1/projects')
+    assert.equal(init?.redirect,'manual')
+    // Synthetic structural example from /docs/reference/api/v1-list-all-projects, checked 2026-11-30.
+    return Response.json([{id:'uuid1',ref:projectId,name:'Analytics',database:{host:'private.invalid'}},
+      {id:'uuid2',ref:other,name:'Other'}])
+  })
+  assert.deepEqual(projects,[{id:'project/' + projectId,name:'Analytics'},{id:'project/' + other,name:'Other'}])
+  const page = await collectSupabaseResourcePage(manifest,credentials,projects.map(project => project.id),now,{fetcher:async url => {
+    if (String(url).includes(other)) return new Response(null,{status:403})
+    if (String(url).endsWith('/config/disk/util')) return Response.json({timestamp,metrics:{fs_used_bytes:0,fs_size_bytes:100,fs_avail_bytes:95}})
+    return Response.json({result:[]})
+  }})
+  assert.equal(page.error,'unauthorized')
+  assert.deepEqual(page.sources,[{id:'project/' + projectId,status:'available'},{id:'project/' + other,status:'unavailable',error:'unauthorized'}])
+  assert.ok(page.observations.every(point => point.resourceId === 'project/' + projectId))
+  assert.equal(page.observations[0]?.value,'0')
+  await assert.rejects(listSupabaseResources(manifest,credentials,now,async () => new Response(null,{status:403})),{code:'unauthorized'})
+  await assert.rejects(listSupabaseResources(manifest,credentials,now,async () => Response.json([{ref:'../another',name:'Bad'}])),{code:'invalid_response'})
+})

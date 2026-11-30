@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "按处理结果读取 Sentry 项目前一个 UTC 日的事件数、附件用量和性能分析时长。",
-  "permissions": "使用仅具 org:read 权限且可访问所选项目的令牌。",
+  "description": "按天查看 Sentry 组织中每个可访问项目的事件数、附件用量和性能剖析时长。",
+  "permissions": "使用具有 org:read 权限且可访问目标项目的组织集成令牌。",
   "apiKey": "访问令牌",
   "organization": "组织 ID 或短名称",
-  "projectId": "项目 ID",
   "accepted_attachment_bytes": "已接受的附件数据量",
   "rate_limited_attachment_bytes": "受速率限制的附件数据量",
   "filtered_attachment_bytes": "附件数据量 (已过滤)",

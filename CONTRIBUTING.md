@@ -29,4 +29,6 @@ pnpm test:integration
 
 Register provider and metric contracts through `packages/plugin-sdk/` and the built-in catalog in `packages/providers/`. Keep collection read-only and use the supported source units, decimal strings, observation times, and coverage fields. Test missing values, access errors, rate limits, and response shape changes wherever they affect the adapter. Keep transport fixtures deterministic.
 
+Use the provider data contracts for billing, usage, and quotas. Discover accessible resources from the provider's account or tenant credential when its API supports discovery. Keep account totals separate from resource observations and document narrower credential boundaries. [Provider data contracts](docs/decisions/0004-provider-data-contracts.md) · [Account coverage](docs/account-scopes.md)
+
 Document the official endpoint, authentication and read permissions, plan restrictions, billing or quota boundaries, and metric verification status in the provider matrix. Mark a metric live verified after it has returned useful data through an authorized connection, and record the tested scope and date without including account details. [Provider matrix](docs/provider-matrix.md)

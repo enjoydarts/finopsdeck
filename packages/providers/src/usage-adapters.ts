@@ -51,13 +51,15 @@ export function githubSummary(report: Record<string,unknown>, ctx: ReadContext):
 }
 
 const neonMetrics = new Map<string,string>(neonConsumptionFields.map(([field,id]) => [field,id]))
-function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const project = single(report.projects)
+export function neonProjectConsumption(project: Record<string,unknown>, ctx: ReadContext, allowEmpty = false): RawMetric[] {
+  if (typeof project.project_id !== 'string' || 'project/' + project.project_id !== ctx.resourceId) throw new ProviderError('invalid_response')
+  if (allowEmpty && Array.isArray(project.periods) && !project.periods.length) return []
   const period = single(project.periods)
+  if (allowEmpty && Array.isArray(period.consumption) && !period.consumption.length) return []
   const bucket = single(period.consumption)
   const window = previousUtcDay(ctx.asOf)
-  if (typeof project.project_id !== 'string' || 'project/' + project.project_id !== ctx.resourceId || instant(bucket.timeframe_start) !== window.periodStart ||
-      instant(bucket.timeframe_end) !== window.periodEnd || !Array.isArray(bucket.metrics)) throw new ProviderError('invalid_response')
+  if (instant(bucket.timeframe_start) !== window.periodStart || instant(bucket.timeframe_end) !== window.periodEnd ||
+    !Array.isArray(bucket.metrics)) throw new ProviderError('invalid_response')
   const values = new Map<string,unknown>()
   for (const entry of bucket.metrics) {
     const row = object(entry)
@@ -68,6 +70,10 @@ function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   }
   // The API can omit individual metrics. Emit only the ones that it actually measured.
   return [...neonMetrics].flatMap(([name,id]): RawMetric[] => values.has(name) ? [[id,values.get(name),window]] : [])
+}
+
+function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+  return neonProjectConsumption(single(report.projects),ctx)
 }
 
 function brevo(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {

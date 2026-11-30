@@ -6,7 +6,6 @@
   "daily_rows_written": "Pro Tag geschriebene Zeilen",
   "daily_bytes_synced": "Pro Tag synchronisierte Bytes",
   "organization": "Organisationskennung",
-  "databaseId": "Datenbankname",
   "apiKey": "Plattform-API-Token",
   "daily_storage_bytes": "Täglich reported Speicher",
   "organization_rows_read": "Organisation gelesene Zeilen",

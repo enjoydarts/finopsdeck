@@ -115,22 +115,19 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'sentry', name:'Sentry', category:'developer_tools', docsUrl:'https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/',
-    origin:'https://sentry.io', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['org:read'],
-    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},
-      {id:'projectId',kind:'text',labelKey:'projectId',required:true}, apiKey],
+    origin:'https://sentry.io', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['org:read'], maxRequests:11,
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
     metrics:[['accepted_attachment_bytes','bytes','period_total'],['rate_limited_attachment_bytes','bytes','period_total']]
   }),
   manifest({
     id:'supabase', name:'Supabase', category:'database', docsUrl:'https://supabase.com/docs/reference/api/v1-get-disk-utilization',
-    origin:'https://api.supabase.com', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['infra_disk_config_read'],
-    fields:[{id:'projectId',kind:'text',labelKey:'projectId',required:true},apiKey],
+    origin:'https://api.supabase.com', capabilities:['usage'], auth:'api_token', risk:'read_only', maxRequests:13, scopes:['projects_read','infra_disk_config_read'],
     metrics:[['filesystem_used_bytes','bytes','gauge'],['filesystem_available_bytes','bytes','gauge'],['filesystem_total_bytes','bytes','gauge']]
   }),
   manifest({
     id:'neon', name:'Neon', category:'database', docsUrl:'https://neon.com/docs/guides/consumption-metrics',
-    origin:'https://console.neon.tech', capabilities:['usage'], auth:'api_key', risk:'broad', minIntervalSeconds:900,
-    fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true},
-      {id:'projectId',kind:'text',labelKey:'projectId',required:true}, apiKey],
+    origin:'https://console.neon.tech', capabilities:['usage'], auth:'api_key', risk:'broad', minIntervalSeconds:900, maxRequests:6,
+    fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true}, apiKey],
     metrics:[['public_network_transfer','bytes','period_total'],['private_network_transfer','bytes','period_total'],
       ['functions_egress','bytes','period_total']]
   }),
@@ -213,22 +210,23 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'turso', name:'Turso', category:'database', docsUrl:'https://docs.turso.tech/api-reference/databases/usage',
-    origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read'],
-    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},
-      {id:'databaseId',kind:'text',labelKey:'databaseId',required:true}, apiKey],
+    origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read'], maxRequests:9,
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},apiKey],
     metrics:[['daily_rows_read','rows','period_total'], ['daily_rows_written','rows','period_total'], ['daily_bytes_synced','bytes','period_total']]
   }),
   manifest({
-    id:'cloudinary', name:'Cloudinary', category:'platform', docsUrl:'https://cloudinary.com/documentation/admin_api#usage',
+    id:'cloudinary', name:'Cloudinary', category:'platform', docsUrl:'https://cloudinary.com/documentation/provisioning_api',
     origin:'https://api.cloudinary.com', capabilities:['usage','quota'], auth:'basic', risk:'broad',
-    fields:[{id:'cloudName',kind:'text',labelKey:'cloudName',required:true},
+    fields:[{id:'provisioningAccountId',kind:'text',labelKey:'provisioningAccountId',required:false},
+      {id:'cloudName',kind:'text',labelKey:'cloudName',required:false},
       {id:'keyId',kind:'text',labelKey:'keyId',required:true}, apiKey],
     metrics:[['storage_bytes','bytes','gauge'], ['storage_limit_bytes','bytes','limit'],
       ['bandwidth_bytes','bytes','gauge'], ['bandwidth_limit_bytes','bytes','limit']]
   }),
   manifest({
     id:'postmark', name:'Postmark', category:'email', docsUrl:'https://postmarkapp.com/developer/api/stats-api#get-sent-counts',
-    origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad',
+    origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad', maxRequests:13,
+    fields:[{id:'accountToken',kind:'secret',labelKey:'accountToken',required:true}],
     metrics:[['daily_emails_sent','emails','period_total']]
   }),
   manifest({
@@ -238,8 +236,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'hetzner', name:'Hetzner Cloud', category:'cloud', docsUrl:'https://docs.hetzner.cloud/reference/cloud#servers-get-a-server',
-    origin:'https://api.hetzner.cloud', capabilities:['usage','quota'], auth:'api_token', risk:'read_only', scopes:['Read'],
-    fields:[{id:'serverId',kind:'text',labelKey:'serverId',required:true}, apiKey],
+    origin:'https://api.hetzner.cloud', capabilities:['usage','quota'], auth:'api_token', risk:'read_only', scopes:['Read'], maxRequests:9,
     metrics:[['outbound_traffic_bytes','bytes','gauge'], ['included_traffic_bytes','bytes','limit']]
   }),
   manifest({
@@ -291,8 +288,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'qdrant', name:'Qdrant Cloud', category:'database', docsUrl:'https://qdrant.tech/documentation/cloud-automation/cloud-api/',
     origin:'https://api.cloud.qdrant.io', capabilities:['usage'], auth:'api_key', risk:'read_only', scopes:['read:clusters'],
-    fields:[{id:'accountUuid',kind:'text',labelKey:'accountUuid',required:true},
-      {id:'clusterId',kind:'text',labelKey:'clusterId',required:true}, apiKey],
+    maxRequests:11, fields:[{id:'accountUuid',kind:'text',labelKey:'accountUuid',required:true},apiKey],
     metrics:[['cluster_disk_bytes','bytes','gauge'], ['cluster_ram_bytes','bytes','gauge']]
   })
 ]

@@ -17,6 +17,7 @@ export async function collectReports(
   if (!reports.length || reports.length > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   let error: ProviderErrorCode | undefined
+  let retryAt = 0
   let completed = false
   // Keep simultaneous outbound connections below the Worker runtime limit.
   for (let offset = 0; offset < reports.length; offset += 4) {
@@ -31,10 +32,12 @@ export async function collectReports(
       if (result.status === 'fulfilled') {
         completed = true
         points.push(...result.value)
-      } else error ??= errorCode(result.reason)
+      } else {
+        error ??= errorCode(result.reason)
+        if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
+      }
     }
   }
-  if (!completed) throw new ProviderError(error ?? 'invalid_response')
-  if (!points.length && error) throw new ProviderError(error)
-  return {observations:points, ...(error ? {error} : {})}
+  if (!completed || (!points.length && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined)
+  return {observations:points, ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {})}
 }

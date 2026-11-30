@@ -8,9 +8,22 @@ import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 import { adapters, observations } from './collectors.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
+import {collectNeonAccountPage,neonAccountCredentials,neonHistoryDays,neonResourceManifest} from './neon-account.ts'
+export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
+import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManifest} from './qdrant-account.ts'
+export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
+import {collectSupabaseAccountPage,collectSupabaseResourcePage,listSupabaseResources,supabasePageSize,supabaseResourceManifest} from './supabase-account.ts'
+export {collectSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
 import {collectUpstashAccountPage,collectUpstashResourcePage,listUpstashResources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
 export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from './upstash-account.ts'
+export {listSentryResources,collectSentryResourcePage,sentryPageSize,listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
+export {listPostmarkResources,collectPostmarkResourcePage,postmarkPageSize} from './postmark-account.ts'
+import {collectCloudinaryAccount} from './cloudinary-account.ts'
+import {collectPostmarkAccountPage,postmarkServerManifest} from './postmark-account.ts'
+import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
+import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
+export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
   if (id === 'github') return 'organization/' + credentials.organization!.toLowerCase()
@@ -62,9 +75,21 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectCloudinaryAccount(plugin.manifest,credentials,now,fetcher)
+  }
+  if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher)
+  if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
-  const manifest = id === 'upstash' ? upstashResourceManifest(plugin.manifest) : plugin.manifest
+  if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) return collectSupabaseAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(plugin.manifest,credentials,now,fetcher,cursor)
+  const manifest = id === 'neon' ? neonResourceManifest(plugin.manifest) : id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
+    id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
+    id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = adapters.get(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
   if (adapter && supplemental.length && cursor === undefined) {
@@ -95,7 +120,7 @@ export function providerHistoryCadence(id: string): 'day' | 'month' | undefined 
 
 export function providerHistoryFloor(id: string, now: number) {
   const documentedRetention: Record<string,number> = {
-    cloudflare:90, openrouter:30, neon:60, upstash:upstashHistoryDays, cloudinary:90, mailersend:183
+    cloudflare:90, openrouter:30, neon:neonHistoryDays, upstash:upstashHistoryDays, cloudinary:90, mailersend:183
   }
   const days = documentedRetention[id]
   return days ? new Date(now - days * 86_400_000).toISOString().slice(0,10) : undefined
@@ -110,11 +135,19 @@ export async function collectProviderHistory(
   const end = new Date(Date.parse(start) + 86_400_000).toISOString()
   const now = instant(observedAt,true)
   if (end > now) throw new ProviderError('invalid_timestamp')
+  if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(declared,credentials,now,fetcher,cursor,date)
+  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date)
+  if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
+  if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-  const manifest = id === 'upstash' ? upstashResourceManifest(declared) : declared
+  if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountReports(declared,credentials,now,{date,fetcher})
+  const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) : id === 'neon' ? neonResourceManifest(declared) :
+    id === 'upstash' ? upstashResourceManifest(declared) : id === 'postmark' ? postmarkServerManifest(declared) :
+    id === 'turso' ? tursoResourceManifest(declared) : declared
   const isMonthEnd = end.slice(8,10) === '01'
   const resourceId = adapters.get(id)?.resourceId?.(credentials) ?? resourceFor(id,credentials)
   const reports = id === 'cloudflare' ? [] : historyAdapters(id).flatMap((adapter): CollectionReport[] => {
@@ -137,16 +170,45 @@ export async function collectProviderHistory(
 
 /** Collect observations for a snapshot within a bounded number of requests. */
 export async function collectProvider(id: string, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch): Promise<readonly ProviderObservation[]> {
-  if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) {
+  if ((id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) || (id === 'supabase' && !Object.hasOwn(credentials,'projectId'))) {
+    const listResources = id === 'supabase' ? listSupabaseResources : listUpstashResources
+    const collectResources = id === 'supabase' ? collectSupabaseResourcePage : collectUpstashResourcePage
+    const pageSize = id === 'supabase' ? supabasePageSize : upstashPageSize
     const manifest = findProvider(id)!
-    const resources = await listUpstashResources(manifest,credentials,asOf,fetcher)
+    const resources = await listResources(manifest,credentials,asOf,fetcher)
     const points: ProviderObservation[] = []
-    for (let index = 0; index < resources.length; index += upstashPageSize) {
-      const ids = resources.slice(index,index + upstashPageSize).map(resource => resource.id)
-      const page = await collectUpstashResourcePage(manifest,credentials,ids,asOf,{fetcher})
-      if (!page.observations.length && page.error) throw new ProviderError(page.error)
+    let error: CollectionPage['error']
+    for (let index = 0; index < resources.length; index += pageSize) {
+      const ids = resources.slice(index,index + pageSize).map(resource => resource.id)
+      const page = await collectResources(manifest,credentials,ids,asOf,{fetcher})
+      error ??= page.error
       points.push(...page.observations)
     }
+    if (!points.length && error) throw new ProviderError(error)
+    return points
+  }
+  const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
+  const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
+  if (neonAccount || qdrantAccount || (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
+      (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
+    const points: ProviderObservation[] = []
+    const seenResources = new Set<string>()
+    const seenCursors = new Set<string>()
+    let cursor: string | undefined
+    let failure: CollectionPage['error']
+    do {
+      const page = await collectProviderPage(id,credentials,asOf,cursor,fetcher)
+      for (const resource of page.resources ?? []) {
+        if (seenResources.has(resource.id)) throw new ProviderError('invalid_response')
+        seenResources.add(resource.id)
+      }
+      failure ??= page.error
+      points.push(...page.observations)
+      cursor = page.nextCursor
+      if (cursor && seenCursors.has(cursor)) throw new ProviderError('invalid_response')
+      if (cursor) seenCursors.add(cursor)
+    } while (cursor)
+    if (!points.length && failure) throw new ProviderError(failure)
     return points
   }
   if (id !== 'cloudflare') return (await collectProviderPage(id,credentials,asOf,undefined,fetcher)).observations
@@ -176,8 +238,10 @@ export async function syncProviderPage(id: string, credentials: Record<string,st
     ...init,signal:init?.signal ? AbortSignal.any([signal,init.signal]) : signal
   }) : fetcher
   try {
-    if (request.kind === 'snapshot') return await collectProviderPage(id,credentials,request.observedAt,request.cursor,read)
-    if (request.kind === 'history') return await collectProviderHistory(id,credentials,request.date,request.observedAt,read,request.cursor)
+    // Application sync upgrades legacy Neon credentials to use their full organization.
+    const scope = id === 'neon' ? neonAccountCredentials(findProvider(id)!,credentials) : credentials
+    if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read)
+    if (request.kind === 'history') return await collectProviderHistory(id,scope,request.date,request.observedAt,read,request.cursor)
     throw new ProviderError('invalid_response')
   } finally {
     // A partial source response or a transport timeout can coincide with a caller cancellation.

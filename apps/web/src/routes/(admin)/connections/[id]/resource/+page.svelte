@@ -25,6 +25,10 @@
 
 <ProviderMetricCards definitions={data.definitions} {locale} {timeZone} rows={data.current} history={data.history} />
 <ProviderQuotaCards {locale} {timeZone} providerId={data.connection.providerId} windows={data.windows} />
+{#if data.current.some(row => row.kind !== 'cost')}
+  <Observations {locale} {timeZone} rows={data.current.filter(row => row.kind !== 'cost')}
+    title={t(locale, 'dashboard.observations')} emptyText={t(locale, 'dashboard.emptyTitle')} detailed linkConnections={false} />
+{/if}
 <ProviderCosts {locale} {timeZone} providerId={data.connection.providerId} rows={data.records} />
 {#if !data.records.length}
 <Observations {locale} {timeZone} rows={data.costs} title={t(locale, 'costs.title')}

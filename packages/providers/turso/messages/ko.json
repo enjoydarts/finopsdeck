@@ -6,7 +6,6 @@
   "daily_rows_written": "일일 쓴 행 수",
   "daily_bytes_synced": "일일 동기화 바이트 수",
   "organization": "조직 슬러그",
-  "databaseId": "데이터베이스 이름",
   "apiKey": "Platform API 토큰",
   "daily_storage_bytes": "일일 reported 스토리지",
   "organization_rows_read": "조직 읽은 행",

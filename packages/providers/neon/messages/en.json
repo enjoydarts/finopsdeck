@@ -3,7 +3,6 @@
   "description": "Neon project usage, storage limits and reported consumption. Daily consumption history requires an eligible paid plan.",
   "permissions": "Use a Neon API key with access to consumption reports for the organization. Organization keys may also modify resources.",
   "organizationId": "Organization ID",
-  "projectId": "Project ID",
   "public_network_transfer": "Public network transfer",
   "private_network_transfer": "Private network transfer",
   "functions_egress": "Functions outbound traffic",

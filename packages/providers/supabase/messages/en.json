@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Project disk utilization and Management API request counts.",
-  "permissions": "Use a project-scoped token with infra_disk_config_read and analytics_usage_read for request counts.",
-  "projectId": "Project reference",
+  "description": "Disk usage and API request counts for each project visible to the token.",
+  "permissions": "Grant projects_read to list projects, infra_disk_config_read for disk usage and analytics_usage_read for request counts. Choose the resources to monitor when creating the token.",
   "apiKey": "Scoped personal access token",
   "filesystem_used_bytes": "Filesystem space used",
   "filesystem_available_bytes": "Filesystem space available",

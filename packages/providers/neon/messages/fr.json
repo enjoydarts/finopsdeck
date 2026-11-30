@@ -3,7 +3,6 @@
   "description": "Utilisation, limites de stockage et consommation du projet Neon. L’historique quotidien nécessite un forfait payant éligible.",
   "permissions": "Utilisez une clé API Neon ayant accès aux rapports de consommation de l’organisation. Les clés d’organisation peuvent aussi modifier des ressources.",
   "organizationId": "Identifiant de l’organisation",
-  "projectId": "Identifiant du projet",
   "public_network_transfer": "Transfert sur le réseau public",
   "private_network_transfer": "Transfert sur le réseau privé",
   "functions_egress": "Trafic sortant de Functions",

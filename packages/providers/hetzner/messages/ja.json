@@ -1,10 +1,9 @@
 {
   "name": "Hetzner Cloud",
-  "description": "現在の請求期間における Hetzner Cloud サーバー 1 台の送信トラフィックとプランに含まれるトラフィック量。",
-  "permissions": "読み取り権限のあるプロジェクト API トークンと数値のサーバー ID を使用してください。",
+  "description": "Hetzner Cloud プロジェクトの各サーバーについて、トラフィック、プランに含まれる利用枠、日別のピーク値を表示します。",
+  "permissions": "読み取り権限を持つプロジェクト API トークンを使用します。各トークンの対象は 1 つのプロジェクトです。",
   "outbound_traffic_bytes": "送信トラフィック",
   "included_traffic_bytes": "プランに含まれるトラフィック量",
-  "serverId": "サーバー ID",
   "apiKey": "API トークン",
   "inbound_traffic_bytes": "受信トラフィック",
   "daily_sampled_peak_cpu": "日次サンプルのCPUピーク（1 vCPUあたり100%）",

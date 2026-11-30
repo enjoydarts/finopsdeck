@@ -11,7 +11,7 @@ export interface Endpoint {
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -27,6 +27,9 @@ export const timeoutMs = 8_000
 export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
   if (credentials === null || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
   const allowed = new Set(manifest.fields.map(f => f.id))
+  // Preserve resource-scoped credentials from connections saved before inventory discovery.
+  if (manifest.id === 'sentry') allowed.add('projectId')
+  if (manifest.id === 'hetzner') allowed.add('serverId')
   if (Object.keys(credentials).some(key => !allowed.has(key))) throw new ProviderError('invalid_credentials')
   for (const f of manifest.fields) {
     const v = credentials[f.id]
@@ -36,12 +39,16 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
-  if (manifest.id === 'sentry' && !/^[1-9]\d{0,19}$/.test(credentials.projectId!)) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'sentry' && credentials.projectId !== undefined && (typeof credentials.projectId !== 'string' || !/^[1-9]\d{0,19}$/.test(credentials.projectId))) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'cloudinary' && (Boolean(credentials.provisioningAccountId) === Boolean(credentials.cloudName) ||
+    (credentials.provisioningAccountId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(credentials.provisioningAccountId)))) {
+    throw new ProviderError('invalid_credentials')
+  }
   if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
   if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
   if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
-  if (credentials.serverId && !/^[1-9]\d{0,18}$/.test(credentials.serverId)) throw new ProviderError('invalid_credentials')
+  if (credentials.serverId !== undefined && (typeof credentials.serverId !== 'string' || !/^[1-9]\d{0,18}$/.test(credentials.serverId))) throw new ProviderError('invalid_credentials')
   if (credentials.organizationUuid && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.organizationUuid)) throw new ProviderError('invalid_credentials')
   if (credentials.workspaceId && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(credentials.workspaceId)) throw new ProviderError('invalid_credentials')
   for (const id of [credentials.accountUuid, credentials.clusterId]) {
@@ -50,13 +57,19 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (credentials.applicationId && !/^[a-zA-Z0-9]{1,64}$/.test(credentials.applicationId)) throw new ProviderError('invalid_credentials')
 }
 
+function rateLimitError(response: Response) {
+  const value = response.headers.get('retry-after')?.trim();
+  const retryAt = !value ? undefined : /^\d+$/.test(value) ? Date.now() + Number(value) * 1_000 : Date.parse(value);
+  return new ProviderError('rate_limited', Number.isSafeInteger(retryAt) ? retryAt : undefined);
+}
+
 async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
     if (type) throw awsFreeTierError(type)
   } else if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized')
-    if (response.status === 429) throw new ProviderError('rate_limited')
+    if (response.status === 429) throw rateLimitError(response)
     throw new ProviderError('upstream_error')
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
@@ -218,6 +231,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
       else if (endpoint.auth === 'cloudinary' || endpoint.auth === 'mailjet') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'postmark-account') {
+        if (manifest.id !== 'postmark' || requestUrl.origin !== 'https://api.postmarkapp.com' ||
+            !/^\/servers(?:\/[1-9]\d{0,18})?$/.test(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers['x-postmark-account-token'] = credentials.accountToken!
+      }
       else if (endpoint.auth === 'postmark') headers['x-postmark-server-token'] = credentials.apiKey!
       else if (endpoint.auth === 'key') headers.authorization = 'Key ' + credentials.apiKey
       else if (endpoint.auth === 'accesskey' || endpoint.auth === 'x-auth-token') headers[endpoint.auth] = credentials.apiKey!
@@ -256,7 +274,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
             ? await awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
             : {method:body === undefined ? 'GET' : 'POST', body, headers}
           response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
-          if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')
+          if (endpoint.auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
           return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])
       } catch (error) {

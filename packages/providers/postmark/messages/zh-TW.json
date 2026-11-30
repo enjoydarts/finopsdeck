@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "單一 Postmark 伺服器在上一個完整報表日內傳送的電子郵件數量。",
-  "permissions": "請使用該 Postmark 伺服器的 API 權杖。此權杖也可用於傳送電子郵件。",
+  "description": "依日顯示 Postmark 帳戶中各伺服器的外寄郵件用量。",
+  "permissions": "請使用帳戶擁有者的帳戶 API 權杖列出伺服器並讀取統計資料。此權杖也具有帳戶管理權限。",
   "daily_emails_sent": "每日傳送郵件數",
-  "apiKey": "伺服器 API 權杖",
   "daily_bounced": "每日退信",
   "daily_api_errors": "每日API 錯誤",
   "daily_spam_complaints": "每日垃圾郵件檢舉",
   "daily_opens": "每日開啟",
-  "daily_unique_opens": "每日不重複開啟"
+  "daily_unique_opens": "每日不重複開啟",
+  "accountToken": "帳戶 API 權杖"
 }

@@ -28,6 +28,8 @@ Select **Configure connection** in the provider catalog to open that provider's 
 
 Current coverage is 35 external providers and 594 metric definitions covering reported spending, usage, balances, and allowances. Historical import is available for 30 providers. See the [provider matrix](docs/provider-matrix.md) for coverage, retention, and verification details.
 
+Supported account connections discover accessible databases, projects, clusters, or servers automatically. The [account scope guide](docs/account-scopes.md) explains the credential boundaries and supported discovery for each resource-based integration.
+
 Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
 
 Use **Costs** and **Usage** to filter measurements by reporting date. From a supported connection's detail page, use **Import history** to request past reports. Available dates and metrics depend on the provider, plan, and credential. **Costs** also shows the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.

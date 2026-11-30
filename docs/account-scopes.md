@@ -1,0 +1,27 @@
+# Account and resource coverage
+
+FinOpsDeck uses account, organization, workspace or project permissions as defined by each provider. The connection guide shows the credential and scope required for the broadest supported collection. A provider can return distinct account totals and resource observations in the same collection. Both retain their original scope.
+
+## Automatic resource discovery
+
+| Provider | Scope and inventory | Credential details |
+| --- | --- | --- |
+| Cloudflare | All discoverable D1 databases and account analytics and billing | Account ID and an account token. The inventory, billing and analytics routes require their own read permissions. [D1 inventory](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/) |
+| Upstash | All Redis databases visible to the Developer API key | Account email and a read-only Developer API key. The connection discovers database IDs. This integration covers Redis. [Redis inventory](https://upstash.com/docs/devops/developer-api/redis/list_databases) |
+| Neon | All projects visible in the selected organization | Organization ID and an organization-wide Neon API key. Dated consumption depends on plan and permissions. [Project inventory](https://neon.com/docs/reference/api/projects/list-projects) |
+| Supabase | All projects visible to the Management API token | Personal access token with project discovery, disk reading and usage analytics scopes. Existing project-limited grants may need to be reissued for the desired account scope. [List projects](https://supabase.com/docs/reference/api/v1-list-all-projects) |
+| Sentry | All discoverable projects in the selected organization | Organization slug and a token with the required project and organization read permissions. Statistics stay per project. [Project inventory](https://docs.sentry.io/api/organizations/list-an-organizations-projects/) |
+| Hetzner Cloud | All servers in the project tied to the token | Hetzner assigns tokens to projects. Connect each project with its own read token. [Cloud API](https://docs.hetzner.cloud/reference/cloud#servers-get-all-servers) |
+| Qdrant Cloud | All discoverable clusters and the account's monthly billing data | Account UUID and a management key. Cluster and payment reports have separate read permissions. [Cloud API contract](https://github.com/qdrant/qdrant-cloud-public-api) |
+| Turso | All visible databases, plan allowances, usage, and invoices in the organization | Organization slug and an organization-scoped read-only Platform API token. Group-scoped tokens have limited visibility. [Platform token scopes](https://docs.turso.tech/api-reference/authentication) |
+| Postmark | All servers visible to an owner account token, with statistics per server | New connections use the account token. Existing server-token connections keep their single-server view and can be replaced by an account-level connection. [List servers](https://postmarkapp.com/developer/api/servers-api#list-servers) |
+
+## Provider-defined report scopes
+
+- Algolia's usage credentials apply to one application. A separate connection is required for each application. [Algolia Usage API](https://www.algolia.com/doc/rest-api/usage)
+- Cloudinary reports active-cycle account credits through its Provisioning API for eligible Enterprise accounts. Its Admin API reports usage and available history for one product environment. [Provisioning API](https://cloudinary.com/documentation/provisioning_api) · [Admin usage](https://cloudinary.com/documentation/admin_api#usage)
+- A Twilio parent account connection includes its subaccounts in aggregate daily usage. The balance is shared. [Twilio usage records](https://www.twilio.com/docs/usage/api/usage-record)
+- The Vercel Enterprise FOCUS report is scoped to an organization and includes its team charges and organization charges. [Vercel billing charges](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges)
+- Mailjet statistics use the connected API key. Additional API keys require separate connections. The US Mailgun routes cover the US reporting scope. [Mailjet statistics](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) · [Mailgun API](https://documentation.mailgun.com/docs/mailgun/api-reference/)
+
+See the [provider matrix](provider-matrix.md) for every integration's report, documented credentials, historical availability and verification.

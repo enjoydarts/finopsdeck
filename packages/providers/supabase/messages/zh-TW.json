@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "專案磁碟使用狀況和 Management API 請求數。",
-  "permissions": "使用專案範圍的權杖，授予 infra_disk_config_read 和請求計數所需的 analytics_usage_read。",
-  "projectId": "專案參照 ID",
+  "description": "查看權杖可存取的每個專案的磁碟用量和 API 請求數。",
+  "permissions": "建立權杖時選擇要監控的資源，並授予 projects_read 以列出專案、infra_disk_config_read 以讀取磁碟用量、analytics_usage_read 以讀取請求數。",
   "apiKey": "限定權限的個人存取權杖",
   "filesystem_used_bytes": "檔案系統已用空間",
   "filesystem_available_bytes": "檔案系統可用空間",

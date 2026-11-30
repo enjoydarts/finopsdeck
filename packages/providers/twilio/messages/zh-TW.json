@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "所選 Twilio 帳戶的金額餘額。",
-  "permissions": "帳戶 Auth Token 具備廣泛權限。FinOpsDeck 僅讀取金額餘額。",
+  "description": "共用帳戶餘額、每日使用費用，以及簡訊、多媒體簡訊和通話用量。",
+  "permissions": "輸入主帳戶的 Account SID 和 Auth Token，即可在每日用量中納入其子帳戶。使用子帳戶憑證時只會統計該子帳戶。Auth Token 具有廣泛的存取權限。",
   "apiKey": "帳戶 Auth Token",
   "accountSid": "帳戶 SID",
   "account_balance": "帳戶餘額",

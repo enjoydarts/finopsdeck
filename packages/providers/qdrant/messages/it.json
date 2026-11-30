@@ -1,9 +1,8 @@
 {
   "name": "Qdrant Cloud",
-  "description": "Utilizzo e capacità del cluster e misurazioni di fatturazione dell’account.",
-  "permissions": "Usa una Cloud Management Key con read:clusters e read:payment_information per la fatturazione. Inserisci gli UUID di account e cluster.",
+  "description": "Utilizzo e capacità di tutti i cluster visibili, con fatturazione mensile dell’account.",
+  "permissions": "Inserisci l’UUID dell’account e una Cloud Management Key con read:clusters. Aggiungi read:payment_information per la fatturazione.",
   "accountUuid": "UUID dell’account",
-  "clusterId": "UUID del cluster",
   "apiKey": "Chiave di gestione Cloud",
   "cluster_disk_bytes": "Utilizzo del disco del cluster",
   "cluster_ram_bytes": "Utilizzo della RAM del cluster",

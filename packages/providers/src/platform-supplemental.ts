@@ -21,7 +21,7 @@ function optionalFields(
   return fields.flatMap(([field,id]): RawMetric[] => row[field] == null ? [] : [[id,row[field],details]])
 }
 
-function neonProject(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
+export function neonProject(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const project = object(row.project)
   if (typeof project.id !== 'string' || 'project/' + project.id !== ctx.resourceId) throw new ProviderError('invalid_response')
   let period: Details | undefined

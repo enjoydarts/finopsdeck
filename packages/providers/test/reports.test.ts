@@ -179,3 +179,17 @@ test('incomplete or mismatched reporting windows cannot become an authoritative 
     await assert.rejects(collectProvider(id,key,asOf,async()=>Response.json(body)),{code:'invalid_response'})
   }
 })
+
+test('Twilio explicitly includes subaccount usage on every daily category and reads one balance', async () => {
+  const requests: URL[] = []
+  await collectProvider('twilio',{apiKey:'sample',accountSid:'AC' + 'a'.repeat(32)},'2026-11-30T12:00:00Z',async input => {
+    const url = new URL(String(input)); requests.push(url)
+    return Response.json(url.pathname.endsWith('/Balance.json')
+      ? {currency:'USD',balance:'2',account_sid:'AC' + 'a'.repeat(32)}
+      : {usage_records:[],next_page_uri:null})
+  })
+  assert.equal(requests.filter(url => url.pathname.endsWith('/Balance.json')).length,1)
+  const usage = requests.filter(url => url.pathname.endsWith('/Daily.json'))
+  assert.equal(usage.length,4)
+  assert.ok(usage.every(url => url.searchParams.get('IncludeSubaccounts') === 'true'))
+})

@@ -1,10 +1,9 @@
 {
   "name": "Sentry",
-  "description": "Événements, utilisation des pièces jointes et durée des profils Sentry par résultat pour le jour UTC précédent.",
-  "permissions": "Utilisez un jeton limité à org:read ayant accès au projet sélectionné.",
+  "description": "Nombre d’événements, utilisation des pièces jointes et durée de profilage par jour et par projet accessible dans l’organisation Sentry.",
+  "permissions": "Utilisez un jeton d’intégration de l’organisation avec org:read et un accès aux projets à surveiller.",
   "apiKey": "Jeton d’accès",
   "organization": "Identifiant ou nom court de l’organisation",
-  "projectId": "Identifiant du projet",
   "accepted_attachment_bytes": "Volume des pièces jointes acceptées",
   "rate_limited_attachment_bytes": "Volume des pièces jointes rejetées pour dépassement de débit",
   "filtered_attachment_bytes": "Données des pièces jointes (filtrés)",

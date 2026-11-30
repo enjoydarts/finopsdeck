@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "Nutzung, Credits und Kontingente einer Cloudinary-Produktumgebung.",
-  "permissions": "Verwende den API-Schlüssel und das API-Geheimnis der Produktumgebung. Diese Zugangsdaten ermöglichen auch andere Vorgänge über die Admin-API.",
+  "description": "Kontoguthaben in Credits pro Abrechnungszeitraum oder Nutzung und Kontingente einer Produktumgebung.",
+  "permissions": "Geben Sie für Konto-Credits die Konto-ID, den Kontoverwaltungsschlüssel und das zugehörige Secret ein. Zugriff auf die Provisioning API ist im Enterprise-Tarif auf Anfrage verfügbar. Geben Sie für eine Umgebung deren Cloud-Namen, Admin-API-Schlüssel und Secret ein. Beide Zugangsdaten können Verwaltungsrechte gewähren.",
   "storage_bytes": "Genutzter Speicher",
   "storage_limit_bytes": "Speicherlimit",
   "bandwidth_bytes": "Genutzte Auslieferungsbandbreite",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "Bandbreite Nutzung Prozentsatz",
   "credit_usage_percent": "Guthaben Nutzung Prozentsatz",
   "transformation_usage_percent": "Transformation Nutzung Prozentsatz",
-  "transformation_breakdown_usage": "Transformation Nutzung Aufschlüsselung"
+  "transformation_breakdown_usage": "Transformation Nutzung Aufschlüsselung",
+  "provisioningAccountId": "Provisioning-Konto-ID"
 }

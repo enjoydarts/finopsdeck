@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "Versandmenge eines Postmark-Servers am letzten vollständigen Berichtstag.",
-  "permissions": "Verwende das API-Token des Postmark-Servers. Das Token kann auch E-Mails versenden.",
+  "description": "Tägliche Nutzung ausgehender E-Mails für jeden Server des Postmark-Kontos.",
+  "permissions": "Verwenden Sie das Konto-API-Token des Kontoinhabers, um Server aufzulisten und Statistiken abzurufen. Dieses Token erlaubt auch die Kontoverwaltung.",
   "daily_emails_sent": "Pro Tag gesendete E-Mails",
-  "apiKey": "Server-API-Token",
   "daily_bounced": "Tageswerte · Unzustellbarkeiten",
   "daily_api_errors": "Tageswerte · API-Fehler",
   "daily_spam_complaints": "Tageswerte · Spam-Meldungen",
   "daily_opens": "Tageswerte · Öffnungen",
-  "daily_unique_opens": "Tageswerte · Eindeutige Öffnungen"
+  "daily_unique_opens": "Tageswerte · Eindeutige Öffnungen",
+  "accountToken": "Konto-API-Token"
 }

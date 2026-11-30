@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Utilisation du disque du projet et nombre de requêtes de la Management API.",
-  "permissions": "Utilisez un jeton du projet avec infra_disk_config_read et analytics_usage_read pour les comptages.",
-  "projectId": "Référence du projet",
+  "description": "Utilisation du disque et nombre de requêtes API pour chaque projet accessible au jeton.",
+  "permissions": "À la création du jeton, choisissez les ressources à surveiller. Accordez projects_read pour lister les projets, infra_disk_config_read pour l’utilisation du disque et analytics_usage_read pour le nombre de requêtes.",
   "apiKey": "Jeton d’accès personnel à portée limitée",
   "filesystem_used_bytes": "Espace utilisé sur le système de fichiers",
   "filesystem_available_bytes": "Espace disponible sur le système de fichiers",

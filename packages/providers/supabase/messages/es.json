@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Uso del disco del proyecto y recuento de solicitudes de la Management API.",
-  "permissions": "Usa un token del proyecto con infra_disk_config_read y analytics_usage_read para los recuentos.",
-  "projectId": "Referencia del proyecto",
+  "description": "Uso de disco y número de solicitudes API de cada proyecto visible para el token.",
+  "permissions": "Al crear el token, selecciona los recursos que deseas supervisar. Concede projects_read para listar los proyectos, infra_disk_config_read para el uso de disco y analytics_usage_read para el número de solicitudes.",
   "apiKey": "Token de acceso personal con alcance limitado",
   "filesystem_used_bytes": "Espacio usado en el sistema de archivos",
   "filesystem_available_bytes": "Espacio disponible en el sistema de archivos",

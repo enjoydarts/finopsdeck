@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "プロジェクトのディスク使用状況とManagement APIのリクエスト数を取得します。",
-  "permissions": "infra_disk_config_readと、リクエスト数の取得に必要なanalytics_usage_readのあるプロジェクト用トークンを使用してください。",
-  "projectId": "プロジェクト参照 ID",
+  "description": "トークンで参照できる各プロジェクトのディスク使用量と API リクエスト数を表示します。",
+  "permissions": "トークン作成時に監視対象を選び、一覧取得に projects_read、ディスク使用量に infra_disk_config_read、リクエスト数に analytics_usage_read を付与してください。",
   "apiKey": "権限を限定した個人アクセストークン",
   "filesystem_used_bytes": "ファイルシステムの使用量",
   "filesystem_available_bytes": "ファイルシステムの空き容量",

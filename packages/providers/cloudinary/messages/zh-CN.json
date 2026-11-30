@@ -1,7 +1,7 @@
 {
   "name": "Cloudinary",
-  "description": "一个 Cloudinary 产品环境的用量、额度和限制。",
-  "permissions": "请使用产品环境的 API 密钥和 API 机密。这些凭据还可用于其他 Admin API 操作。",
+  "description": "查看账户账期内的积分，或单个产品环境的用量与额度。",
+  "permissions": "要查看账户积分，请输入账户 ID、账户管理密钥及其密钥密码。企业套餐可申请 Provisioning API 访问权限。要查看单个环境，请输入云名称及其 Admin API 密钥和密码。这两类凭据都可能包含管理权限。",
   "storage_bytes": "已用存储量",
   "storage_limit_bytes": "存储上限",
   "bandwidth_bytes": "已用分发带宽",
@@ -35,5 +35,6 @@
   "bandwidth_usage_percent": "带宽 用量 百分比",
   "credit_usage_percent": "额度 用量 百分比",
   "transformation_usage_percent": "转换 用量 百分比",
-  "transformation_breakdown_usage": "转换 用量 明细"
+  "transformation_breakdown_usage": "转换 用量 明细",
+  "provisioningAccountId": "Provisioning API 账户 ID"
 }

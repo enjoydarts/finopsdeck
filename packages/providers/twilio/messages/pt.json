@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Saldo monetário da conta Twilio selecionada.",
-  "permissions": "O Auth Token concede acesso amplo. O FinOpsDeck lê apenas o saldo monetário.",
+  "description": "Saldo compartilhado, cobranças diárias de uso e volumes de SMS, MMS e chamadas.",
+  "permissions": "Use o Account SID e o Auth Token da conta principal para incluir suas subcontas no uso diário. As credenciais de uma subconta abrangem apenas essa conta. O Auth Token concede acesso amplo.",
   "apiKey": "Auth Token da conta",
   "accountSid": "SID da conta",
   "account_balance": "Saldo da conta",

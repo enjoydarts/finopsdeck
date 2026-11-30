@@ -3,6 +3,7 @@ import {validateMetricDefinition} from '../../plugin-sdk/src/metric-definitions.
 import type {CollectionPage,Manifest} from '../../plugin-sdk/src/types.ts'
 import {findProvider,isPrimaryMetric} from './catalog.ts'
 import {utcDailyVariableCostMetrics} from './forecast-sources.ts'
+import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
@@ -11,12 +12,13 @@ const inventoryDocs = 'https://developers.cloudflare.com/api/resources/d1/subres
 const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity'
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const forecastMetrics = new Set<string>(utcDailyVariableCostMetrics)
+const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
 // Grain and scope of each primary adapter that reads a historical partition.
 // The registry test checks these declarations against executable history routes.
 const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricDefinition['scope']]>> = {
   vercel:['daily','account'], sentry:['daily','project'], openai:['daily','account'], anthropic:['daily','account'],
   github:['daily','account'], neon:['daily','project'], turso:['daily','resource'], postmark:['daily','unknown'],
-  bunny:['daily','account'], scaleway:['monthly','account'], algolia:['daily','unknown'], grafana:['monthly','account'],
+  bunny:['daily','account'], scaleway:['monthly','account'], algolia:['daily','resource'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
 const priceMetrics = new Set(['betterstack.plan_price','betterstack.price_quantity'])
@@ -50,12 +52,32 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       ...(daily && metric.unit === 'money' ? {semantic:'money' as const} : {}),
       history:daily,sourceDocsUrl:daily ? activityDocs : provider.docsUrl}
   }
+  if (provider.id === 'qdrant') {
+    const cluster = key.startsWith('cluster_')
+    const service = cluster ? 'monitoring' : 'metering'
+    return {...fallback,scope:cluster ? 'resource' : 'account',grain:cluster ? 'instant' : 'monthly',aggregation:'last',
+      history:!cluster,sourceDocsUrl:'https://github.com/qdrant/qdrant-cloud-public-api/blob/main/proto/qdrant/cloud/' + service + '/v1/' + service + '.proto'}
+  }
+  if (provider.id === 'supabase') {
+    const disk = key.startsWith('filesystem_')
+    return {...fallback,scope:'project',grain:disk ? 'instant' : 'unknown',aggregation:'last',
+      sourceDocsUrl:disk ? provider.docsUrl : key === 'api_requests'
+        ? 'https://supabase.com/docs/reference/api/v1-get-project-usage-request-count'
+        : 'https://supabase.com/docs/reference/api/v1-get-project-usage-api-count'}
+  }
   if (provider.id === 'upstash') {
     const completed = key.startsWith('previous_day_')
     const grain = completed || key.startsWith('daily_') ? 'daily' : key.startsWith('monthly_') ? 'monthly' : 'instant'
     return {...fallback,scope:'resource',serviceKey:'redis',grain,aggregation:completed ? 'sum' : 'last',
       ...(metric.kind === 'period_total' && !completed ? {semantic:'cumulative' as const} : {}),
       history:completed,sourceDocsUrl:metric.kind === 'limit' ? databaseDocs : provider.docsUrl}
+  }
+  if (provider.id === 'neon') {
+    const daily = neonDailyMetrics.has(key)
+    const instant = metric.kind === 'gauge' || key.endsWith('branch_storage_limit_bytes')
+    return {...fallback,scope:'project',grain:daily ? 'daily' : instant ? 'instant' : 'unknown',
+      aggregation:daily ? 'none' : 'last',history:daily,sourceDocsUrl:daily ? provider.docsUrl :
+        'https://neon.com/docs/reference/api/projects/get-project'}
   }
   if (provider.id === 'vercel' || forecastMetrics.has(metric.id)) {
     return {...fallback,scope:metric.unit === 'units' ? 'resource' : 'account',grain:'daily',aggregation:'sum',
@@ -93,7 +115,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (id === 'cloudflare' || id === 'upstash' || id === 'vercel') capabilities.resources = 'supported'
+  if (['qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'cloudflare' || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
@@ -116,8 +138,19 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const states = unknownCapabilities()
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
-  if (id === 'upstash' && page.resources !== undefined) states.resources = 'supported'
   if (page.resources !== undefined) states.resources = 'supported'
+  if (id === 'cloudinary') {
+    const usage = page.sources?.find(({id}) => id === 'billing_usage')
+    if (usage) {
+      states.historicalUsage = 'unsupported'
+      if (usage.status !== 'unavailable') states.usage = 'supported'
+    }
+  }
+  if (id === 'neon') {
+    const source = page.sources?.find(({id}) => id === 'consumption')
+    if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
+    else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
+  }
   if (id === 'cloudflare') {
     const sources: Readonly<Record<string,CapabilityKey>> = {inventory:'resources',analytics:'usage',billing:'billing'}
     for (const source of page.sources ?? []) {

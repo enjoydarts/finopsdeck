@@ -1,10 +1,9 @@
 {
   "name": "Hetzner Cloud",
-  "description": "Ausgehender und enthaltener Traffic eines Hetzner-Cloud-Servers im laufenden Abrechnungszeitraum.",
-  "permissions": "Verwende ein Projekt-API-Token mit Leseberechtigung und die numerische Server-ID.",
+  "description": "Datenverkehr, Inklusivkontingente und tägliche Spitzenwerte für jeden Server im Hetzner-Cloud-Projekt.",
+  "permissions": "Verwenden Sie ein Projekt-API-Token mit Leseberechtigung. Jedes Token gilt für ein Projekt.",
   "outbound_traffic_bytes": "Ausgehender Traffic",
   "included_traffic_bytes": "Enthaltener Traffic",
-  "serverId": "Server-ID",
   "apiKey": "API-Token",
   "inbound_traffic_bytes": "Eingehender Datenverkehr",
   "daily_sampled_peak_cpu": "Täglicher CPU-Spitzenmesswert (100 % pro vCPU)",

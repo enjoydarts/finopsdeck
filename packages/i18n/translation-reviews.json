@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "296093fb97029cd80f694a820921ac29680bcfd7847eb408b349cd5c16a65b2c",
+    "revision": "375661ce83d8d2d762a00968f6be2e70deb2e6a460a944c65fdaf9ea73c41a2a",
     "locales": [
       "de",
       "es",
@@ -154,7 +154,7 @@
     ]
   },
   "provider/twilio": {
-    "revision": "d3d001ee083b00a5fc65f37f40fa14b00d96179b71716e63e4623d840577da93",
+    "revision": "918136b351eca57db6fda7247048e84b48a37559783218eca84ffe4182692ccc",
     "locales": [
       "de",
       "es",
@@ -224,7 +224,7 @@
     ]
   },
   "provider/neon": {
-    "revision": "0c104a6385ffc6d0c51a3c86c9f465917744af7705a637a18ade6d9d97f0b7b6",
+    "revision": "4add7817a1ba3d7ceede79e5c6c8fb33b0386af74d213d0c382e39d286ff1342",
     "locales": [
       "de",
       "es",
@@ -238,7 +238,7 @@
     ]
   },
   "provider/sentry": {
-    "revision": "e97b65691448caac1b4f2c04a8c9254f82ca85ad35087022bb361ef755f6ed4a",
+    "revision": "24b09776cc7960f09d3ace182fedc5466bd11e5a0a941bed515dc88dba6da5e9",
     "locales": [
       "de",
       "es",
@@ -266,7 +266,7 @@
     ]
   },
   "provider/cloudinary": {
-    "revision": "50b4cf21889e0072e30052db5e97fc7900e36be4e0c081516d0a1cac718c57f2",
+    "revision": "573e4a00a24e8981134d7502668fbf908453ce82bbdfe397442bf055ac2efe8f",
     "locales": [
       "de",
       "es",
@@ -308,7 +308,7 @@
     ]
   },
   "provider/postmark": {
-    "revision": "856ecb26ee20ae2637c9dec825890d8796cb0f3f46fb0fcb4d2c58be0e950799",
+    "revision": "9a08e931343df1a71c13242eaec17f363dedc4a33e1365643e70b9bc100a1726",
     "locales": [
       "de",
       "es",
@@ -322,7 +322,7 @@
     ]
   },
   "provider/turso": {
-    "revision": "0798aaa673def2322439b7697d25c3d938cd978860caa82a848e9c37f77bebd3",
+    "revision": "874c7edb640ee085d3e30bca60294c4dc39e1c4682c48ff3e399972f3c1808e8",
     "locales": [
       "de",
       "es",
@@ -364,7 +364,7 @@
     ]
   },
   "provider/hetzner": {
-    "revision": "8afecac4aaaed9914e399ec2d4daf3f9411e871ba9df5c83822b7bc8c4f9f4ca",
+    "revision": "c928bc34983c712c00ec6646a9d389a2278f1ac54d3cf1f2578c569c76977e0a",
     "locales": [
       "de",
       "es",
@@ -392,7 +392,7 @@
     ]
   },
   "provider/algolia": {
-    "revision": "a7334110a91a250e452986380eb0561109e6ff072390d46b30f70d2cab896d7a",
+    "revision": "65cd5cf330fb0fa736e127b905d4c57f5e7337246f85551cb0cae65dbf1bcefa",
     "locales": [
       "de",
       "es",
@@ -490,7 +490,7 @@
     ]
   },
   "provider/qdrant": {
-    "revision": "f0f0e565939511380a048a195d0bdecf057ba87b47c806565edfb5b3f05e8156",
+    "revision": "82cefcc8fb1911f6ce2f978cedd1a613f3aba80b638400af0e4ec03640925ad4",
     "locales": [
       "de",
       "es",
@@ -504,7 +504,7 @@
     ]
   },
   "provider/supabase": {
-    "revision": "9a1b50ec95373b68122f895d5098c6be60316273f237b334d0a7a9ae4eff3358",
+    "revision": "da3b6becad4bc14540a071a763e03256f73a1a265fe0d057a69939f959b7714c",
     "locales": [
       "de",
       "es",

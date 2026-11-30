@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "Volume delle email in uscita da un server Postmark nell’ultimo giorno completo di rendicontazione.",
-  "permissions": "Usa il token API del server Postmark. Il token può anche inviare email.",
+  "description": "Utilizzo giornaliero della posta in uscita per ogni server dell’account Postmark.",
+  "permissions": "Usa il token API dell’account del titolare per elencare i server e leggerne le statistiche. Il token consente anche di gestire l’account.",
   "daily_emails_sent": "Email inviate al giorno",
-  "apiKey": "Token API del server",
   "daily_bounced": "Giornaliero · Rimbalzi",
   "daily_api_errors": "Giornaliero · Errori API",
   "daily_spam_complaints": "Giornaliero · Segnalazioni spam",
   "daily_opens": "Giornaliero · Aperture",
-  "daily_unique_opens": "Giornaliero · Aperture uniche"
+  "daily_unique_opens": "Giornaliero · Aperture uniche",
+  "accountToken": "Token API dell’account"
 }

@@ -1,8 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Projektdisknutzung und Anfragen über die Management-API.",
-  "permissions": "Nutze ein Projekttoken mit infra_disk_config_read und analytics_usage_read für die Anfrageanzahl.",
-  "projectId": "Projektreferenz",
+  "description": "Festplattennutzung und API-Anfragen pro Projekt, auf das das Token zugreifen kann.",
+  "permissions": "Wähle beim Erstellen des Tokens die zu überwachenden Ressourcen. Erteile projects_read für die Projektliste, infra_disk_config_read für die Festplattennutzung und analytics_usage_read für die Anzahl der Anfragen.",
   "apiKey": "Eingeschränktes persönliches Zugriffstoken",
   "filesystem_used_bytes": "Belegter Speicherplatz im Dateisystem",
   "filesystem_available_bytes": "Verfügbarer Speicherplatz im Dateisystem",

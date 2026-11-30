@@ -116,6 +116,14 @@
         {/each}
       </dl>
     </details>
+  {#if data.cloudinaryEnvironment}
+    <p class="panel-note">{t(locale, 'providerDashboard.cloudinaryEnvironment')}</p>
+  {/if}
+  {#if data.legacyPostmark}
+    <p class="panel-note">{t(locale, 'providerDashboard.postmarkServerScope')}
+      <a href="/connections/new/postmark">{t(locale, 'connections.add')}</a>
+    </p>
+  {/if}
   {#if provider?.synthetic}
     <p class="panel-note">{t(locale, 'connections.syntheticNotice')}</p>
   {/if}

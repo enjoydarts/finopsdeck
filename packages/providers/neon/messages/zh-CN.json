@@ -3,7 +3,6 @@
   "description": "读取 Neon 项目用量、存储上限和消耗量。每日消耗历史需要符合条件的付费套餐。",
   "permissions": "使用可访问组织用量报告的 Neon API 密钥。组织密钥也可能有权修改资源。",
   "organizationId": "组织 ID",
-  "projectId": "项目 ID",
   "public_network_transfer": "公网传输量",
   "private_network_transfer": "私网传输量",
   "functions_egress": "Functions 出站流量",

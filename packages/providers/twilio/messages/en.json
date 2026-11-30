@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Monetary balance of the selected Twilio account.",
-  "permissions": "The account Auth Token grants broad access. FinOpsDeck reads only the monetary balance.",
+  "description": "Shared account balance and daily usage charges, SMS, MMS and calls.",
+  "permissions": "Enter the parent Account SID and Auth Token to include its subaccounts in daily usage. Connecting a subaccount covers only that account. The Auth Token grants broad access.",
   "apiKey": "Account Auth Token",
   "accountSid": "Account SID",
   "account_balance": "Account balance",

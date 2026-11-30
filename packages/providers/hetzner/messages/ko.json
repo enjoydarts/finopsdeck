@@ -1,10 +1,9 @@
 {
   "name": "Hetzner Cloud",
-  "description": "현재 청구 기간에 단일 Hetzner Cloud 서버의 아웃바운드 트래픽 및 기본 제공 트래픽입니다.",
-  "permissions": "읽기 권한이 있는 프로젝트 API 토큰과 숫자로 된 서버 ID를 사용하세요.",
+  "description": "Hetzner Cloud 프로젝트에 속한 각 서버의 트래픽, 제공 할당량 및 일별 최대 측정값을 표시합니다.",
+  "permissions": "읽기 권한이 있는 프로젝트 API 토큰을 사용하세요. 각 토큰은 프로젝트 하나에 적용됩니다.",
   "outbound_traffic_bytes": "아웃바운드 트래픽",
   "included_traffic_bytes": "기본 제공 트래픽",
-  "serverId": "서버 ID",
   "apiKey": "API 토큰",
   "inbound_traffic_bytes": "수신 트래픽",
   "daily_sampled_peak_cpu": "일별 샘플 CPU 최댓값(가상 CPU당 100%)",

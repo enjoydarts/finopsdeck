@@ -1,6 +1,5 @@
 import {
-  collectUpstashResourcePage, discoverConnectionCapabilities, findProvider, listUpstashResources, ProviderError,
-  syncProviderPage, type CollectionPage, type ProviderObservation
+  discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { mapProviderQuotaWindows } from '../../../../../packages/providers/src/quota-mapping.ts';
@@ -14,6 +13,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites } from './quota-windows.ts';
+import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -32,22 +32,32 @@ interface CollectionTarget {
   scanStartedAt: string | null;
   lastError: string | null;
   sources: string | null;
+  inventoryAt: string | null;
+  retryCount: number;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
+const providerFailure = (cause: unknown) => cause instanceof ProviderError ? cause.code : 'upstream_error';
+const transientErrors = new Set(['rate_limited','timeout','upstream_error','collection_failed']);
+function retryDelay(previous: number,error: string | null,retryAt = 0) {
+  if (!retryAt && (!error || !transientErrors.has(error))) return {notBefore:0,count:0};
+  const count = Math.min(previous + 1,6);
+  const base = 30_000 * 2 ** (count - 1);
+  return {notBefore:Math.max(retryAt,Date.now() + base + Math.floor(Math.random() * base / 4)),count};
+}
 
 export async function enqueueConnection(env: Env, connectionId: string, manual = false): Promise<EnqueueResult> {
   const now = Date.now();
   const leaseToken = crypto.randomUUID();
   const target = await env.DB.prepare(`
     UPDATE connections SET lease_token = ?, lease_until = ?, last_attempt_at = ?, processing_until = NULL
-    WHERE id = ? AND status <> 'paused' AND (lease_until IS NULL OR lease_until <= ?)
+    WHERE id = ? AND status <> 'paused' AND (lease_until IS NULL OR lease_until <= ?) AND retry_not_before <= ?
       AND ((? = 0 AND (due_at <= ? OR EXISTS (
         SELECT 1 FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
       ))) OR (? = 1 AND (last_attempt_at IS NULL OR last_attempt_at <= ?)))
     RETURNING generation, CASE WHEN ? = 0 AND due_at > ? THEN (
       SELECT next_date FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
     ) END AS historyDate
-  `).bind(leaseToken, now + leaseMilliseconds, now, connectionId, now, manual ? 1 : 0, now, manual ? 1 : 0,
+  `).bind(leaseToken, now + leaseMilliseconds, now, connectionId, now, now, manual ? 1 : 0, now, manual ? 1 : 0,
     now - manualCooldown, manual ? 1 : 0, now).first<{ generation: number; historyDate: string | null }>();
   if (!target) return 'unavailable';
   const observedAt = new Date(now).toISOString();
@@ -80,13 +90,13 @@ export async function runScheduler(env: Env): Promise<void> {
     SELECT id FROM connections
     WHERE status <> 'paused' AND (due_at <= ? OR EXISTS (
       SELECT 1 FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
-    )) AND (lease_until IS NULL OR lease_until <= ?)
+    )) AND (lease_until IS NULL OR lease_until <= ?) AND retry_not_before <= ?
       AND EXISTS (
         SELECT 1 FROM queue_budget_settings s LEFT JOIN queue_budget b ON b.day = ?
         WHERE s.id = 1 AND s.daily_limit >= COALESCE(b.reserved_operations, 0) + ?
       )
     ORDER BY due_at > ?, due_at, id LIMIT 10
-  `).bind(now, now, new Date(now).toISOString().slice(0, 10), reservedQueueOperations, now).all<{ id: string }>();
+  `).bind(now, now, now, new Date(now).toISOString().slice(0, 10), reservedQueueOperations, now).all<{ id: string }>();
   for (const { id } of results) {
     if (await enqueueConnection(env, id) === 'budget') break;
   }
@@ -195,26 +205,6 @@ function isJob(value: unknown): value is CollectionJob {
     Number.isFinite(Date.parse(job.observedAt)) && (job.historyDate === undefined || historyDate(job.historyDate));
 }
 
-async function upstashBatch(db: D1Database, connectionId: string, after: string | null) {
-  const {results} = await db.prepare(`SELECT resource_id AS id FROM collection_resources
-    WHERE connection_id = ? AND resource_id > ? AND resource_id LIKE 'redis/%'
-    ORDER BY resource_id LIMIT 5`).bind(connectionId,after ?? '').all<{id:string}>();
-  const entries = results.slice(0,4).map(({id}) => id);
-  return {entries, after:results.length > 4 ? entries[3]! : null};
-}
-
-async function upstashSnapshot(db: D1Database, job: CollectionJob, target: CollectionTarget, values: Record<string,string>): Promise<CollectionPage> {
-  const manifest = findProvider('upstash')!;
-  if (!target.cursor) {
-    const resources = await listUpstashResources(manifest,values,job.observedAt);
-    return {observations:[],resources,...(resources.length ? {nextCursor:'redis/'} : {})};
-  }
-  const batch = await upstashBatch(db,job.connectionId,target.cursor);
-  if (!batch.entries.length) return {observations:[]};
-  const page = await collectUpstashResourcePage(manifest,values,batch.entries,job.observedAt,{});
-  return {...page,nextCursor:batch.after ?? undefined};
-}
-
 async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget) {
   const { DB } = env;
   const history = await getBackfill(DB, job.connectionId);
@@ -225,6 +215,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   const next = nextHistoryDate(job.historyDate,target.providerId);
   let status = next > history.endDate ? 'completed' : 'pending';
   let error: string | null = null;
+  let retryAt: number | undefined;
   let afterResource: string | null = null;
   let page: CollectionPage = {observations:[]};
   try {
@@ -233,21 +224,37 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     const credentials = outbound && values.transport === outbound.transport
       ? outbound.historyCredentials ? await outbound.historyCredentials(values) : null : values;
     if (!credentials) throw new ProviderError('unsupported_cursor');
-    if (target.providerId === 'upstash') {
-      const entries = await upstashBatch(DB,job.connectionId,history.afterResource);
-      if (entries.entries.length) {
-        page = await collectUpstashResourcePage(findProvider('upstash')!,credentials,entries.entries,job.observedAt,{date:job.historyDate});
-        afterResource = entries.after;
+    const resourceCollection = accountResourceCollection(target.providerId,credentials);
+    if (resourceCollection) {
+      const manifest = findProvider(target.providerId)!;
+      const accountReports = resourceCollection.account && !history.afterResource
+        ? await resourceCollection.account(manifest,credentials,job.observedAt,{date:job.historyDate}).catch(cause => ({
+          observations:[],error:providerFailure(cause)
+        })) : null;
+      if (target.inventoryAt === null && !accountReports) throw new ProviderError(target.lastError === 'unauthorized' ? 'unauthorized' : 'upstream_error');
+      if (target.inventoryAt !== null && resourceCollection.historyResources !== false) {
+        const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,history.afterResource);
+        if (batch.entries.length) page = await resourceCollection.collect(manifest,credentials,batch.entries,job.observedAt,{date:job.historyDate,names:batch.names});
+        afterResource = batch.after;
         if (afterResource) status = 'pending';
       }
+      if (accountReports) page = {...page,observations:[...accountReports.observations,...page.observations],error:page.error ?? accountReports.error};
     } else {
       page = await syncProviderPage(target.providerId,credentials,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
     }
     error = page.error ?? null;
+    retryAt = page.retryAt;
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
+    retryAt = cause instanceof ProviderError ? cause.retryAt : undefined;
     status = 'failed';
   }
+  const retry = retryDelay(target.retryCount,error,retryAt);
+  const retrying = retry.count > 0 && target.retryCount < 3;
+  if (retrying) {
+    status = 'pending';
+    afterResource = history.afterResource;
+  } else if (retry.count > 0) status = 'failed';
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
   const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
   await DB.batch([
@@ -258,9 +265,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       UPDATE connection_backfills SET next_date = ?, status = ?, last_error = COALESCE(?,last_error), after_resource = ?
       WHERE connection_id = ? AND next_date = ? AND status = 'pending'
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(status === 'failed' || afterResource ? job.historyDate : next,status,error,afterResource,job.connectionId,job.historyDate,...lease),
-    DB.prepare('UPDATE connections SET lease_token = NULL, lease_until = NULL WHERE id = ? AND generation = ? AND lease_token = ?')
-      .bind(...lease)
+    `).bind(retrying || status === 'failed' || afterResource ? job.historyDate : next,status,error,afterResource,job.connectionId,job.historyDate,...lease),
+    DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
+      WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
   ]);
 }
 
@@ -279,7 +286,8 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
 
   const target = await DB.prepare(`
     SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor,
-      c.collection_started_at AS scanStartedAt, c.last_error AS lastError, c.collection_sources AS sources
+      c.collection_started_at AS scanStartedAt, c.last_error AS lastError, c.collection_sources AS sources,
+      c.resource_inventory_at AS inventoryAt, c.retry_count AS retryCount
     FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
@@ -290,13 +298,15 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   }
 
   const scanStartedAt = target.scanStartedAt ?? job.observedAt;
+  let resourceCollection: ReturnType<typeof accountResourceCollection>;
   let page: CollectionPage;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
     const adapter = outboundProviders.get(target.providerId);
+    resourceCollection = accountResourceCollection(target.providerId,values);
     page = adapter && values.transport === adapter.transport
       ? { observations: await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt) }
-      : target.providerId === 'upstash' ? await upstashSnapshot(DB,job,target,values)
+      : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined});
     if (target.cursor && page.resources?.length) {
       const repeated = await DB.prepare(`
@@ -308,7 +318,10 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     }
   } catch (cause) {
     const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
+    const retry = retryDelay(target.retryCount,code,cause instanceof ProviderError ? cause.retryAt : undefined);
+    const inventoryError = resourceCollection && (!target.cursor || target.cursor.startsWith(inventoryCursorPrefix)) && code === 'unauthorized';
     await DB.batch([
+      ...(inventoryError ? [capabilityWrite(DB,job,{...discoverConnectionCapabilities(target.providerId,{observations:[]}),resources:'permission_required'})] : []),
       DB.prepare(`
         INSERT INTO alerts (id, connection_id, kind, created_at)
         SELECT ?, id, 'connection_failed', ? FROM connections
@@ -317,9 +330,11 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(crypto.randomUUID(), job.observedAt, job.connectionId, job.generation, job.leaseToken),
       DB.prepare(`
         UPDATE connections SET status = ?, last_error = ?, due_at = ?, lease_token = NULL, lease_until = NULL,
-          collection_cursor = NULL, collection_started_at = NULL
+          collection_cursor = ?, collection_started_at = ?, retry_not_before = ?, retry_count = ?
         WHERE id = ? AND generation = ? AND lease_token = ?
-      `).bind(cause instanceof ReauthorizationRequired ? 'paused' : 'partial', code, Date.now() + 30 * 60 * 1000, job.connectionId, job.generation, job.leaseToken)
+      `).bind(cause instanceof ReauthorizationRequired ? 'paused' : 'partial',code,retry.notBefore || Date.now() + 30 * 60 * 1000,
+        retry.count && retry.count <= 3 ? target.cursor : null,retry.count && retry.count <= 3 ? target.scanStartedAt : null,
+        retry.notBefore,retry.count,job.connectionId,job.generation,job.leaseToken)
     ]);
     return;
   }
@@ -327,9 +342,10 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
   const { observations: points, resources, nextCursor } = page;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
+  const retry = retryDelay(target.retryCount,page.error ?? null,page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   const writes = persistMetrics(DB,job,points);
-  const records = await mapCostRecords(target.providerId,job.connectionId,points);
+  const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...(page.costObservations ?? [])]);
   writes.push(...quotaWindowWrites(DB,job,mapProviderQuotaWindows(target.providerId,job.connectionId,points)));
   writes.push(...costRecordWrites(DB,job,records),capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
   const [balanceWrites, thresholdWrites] = await Promise.all([
@@ -347,11 +363,12 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       WHERE excluded.seen_at >= collection_resources.seen_at
     `).bind(job.observedAt, JSON.stringify(resources), ...lease));
   }
-  if (target.providerId === 'upstash' && resources !== undefined) {
-    writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND resource_id LIKE 'redis/%'
+  const fullResourceList = resourceCollection && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix);
+  if (fullResourceList && resourceCollection) {
+    writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND substr(resource_id,1,?) = ?
       AND resource_id NOT IN (SELECT resource_id FROM collection_resources WHERE connection_id = ? AND seen_at >= ?)
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.connectionId,job.connectionId,scanStartedAt,...lease),
+    `).bind(job.connectionId,resourceCollection.prefix.length,resourceCollection.prefix,job.connectionId,scanStartedAt,...lease),
     DB.prepare(`DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.connectionId,scanStartedAt,...lease));
@@ -361,12 +378,13 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
     writes.push(DB.prepare(`
       UPDATE connections SET status = 'pending', last_error = ?, due_at = ?, collection_cursor = ?,
         collection_started_at = ?, collection_sources = COALESCE(?,collection_sources),
-        resource_inventory_at = COALESCE(?,resource_inventory_at), lease_token = NULL, lease_until = NULL
+        resource_inventory_at = COALESCE(?,resource_inventory_at), lease_token = NULL, lease_until = NULL,
+        retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(error, Date.now(), nextCursor, scanStartedAt, sources,
-      target.providerId === 'upstash' && resources !== undefined ? job.observedAt : null,...lease));
+    `).bind(error,retry.notBefore || Date.now(),nextCursor,scanStartedAt,sources,
+      fullResourceList ? job.observedAt : null,retry.notBefore,retry.count,...lease));
     const results = await DB.batch(writes);
-    if (results.at(-1)?.meta.changes) await enqueueConnection(env, job.connectionId);
+    if (results.at(-1)?.meta.changes && !retry.notBefore) await enqueueConnection(env,job.connectionId);
     return;
   }
 
@@ -377,7 +395,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (target.providerId !== 'upstash' && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
+  if (!resourceCollection && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(
       DB.prepare(`
@@ -388,7 +406,7 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
     );
   }
-  if (resources !== undefined && target.providerId !== 'upstash') {
+  if (resources !== undefined && !resourceCollection) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
@@ -412,10 +430,11 @@ export async function runCollection(env: Env, input: unknown): Promise<void> {
       UPDATE connections SET status = ?, last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
         last_error = ?, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
         collection_sources = COALESCE(?,collection_sources),
+        retry_not_before = ?, retry_count = ?,
         lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(error ? 'partial' : 'connected', job.observedAt, error, Date.now() + seconds * 1000,
-      resources === undefined ? null : job.observedAt, sources, ...lease)
+    `).bind(error ? 'partial' : 'connected',job.observedAt,error,retry.notBefore || Date.now() + seconds * 1000,
+      resources === undefined ? null : job.observedAt,sources,retry.notBefore,retry.count,...lease)
   );
   await DB.batch(writes);
 }

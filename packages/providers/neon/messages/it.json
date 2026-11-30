@@ -3,7 +3,6 @@
   "description": "Utilizzo, limiti di storage e consumi del progetto Neon. La cronologia giornaliera richiede un piano a pagamento idoneo.",
   "permissions": "Usa una chiave API Neon con accesso ai report sui consumi dell’organizzazione. Le chiavi dell’organizzazione possono anche modificare le risorse.",
   "organizationId": "ID organizzazione",
-  "projectId": "ID progetto",
   "public_network_transfer": "Trasferimento su rete pubblica",
   "private_network_transfer": "Trasferimento su rete privata",
   "functions_egress": "Traffico in uscita da Functions",

@@ -1,9 +1,8 @@
 {
   "name": "Qdrant Cloud",
-  "description": "클러스터 사용량과 용량 및 계정 청구 측정값입니다.",
-  "permissions": "read:clusters와 청구용 read:payment_information 권한이 있는 Cloud Management Key를 사용하고 계정 및 클러스터 UUID를 입력하세요.",
+  "description": "조회 가능한 모든 클러스터의 사용량과 용량, 계정의 월별 청구액을 표시합니다.",
+  "permissions": "계정 UUID와 read:clusters 권한이 있는 Cloud Management Key를 입력하세요. 계정 청구 내역을 보려면 read:payment_information 권한도 필요합니다.",
   "accountUuid": "계정 UUID",
-  "clusterId": "클러스터 UUID",
   "apiKey": "Cloud Management Key",
   "cluster_disk_bytes": "클러스터 디스크 사용량",
   "cluster_ram_bytes": "클러스터 RAM 사용량",

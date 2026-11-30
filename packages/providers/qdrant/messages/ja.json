@@ -1,9 +1,8 @@
 {
   "name": "Qdrant Cloud",
-  "description": "クラスターの使用量・容量とアカウントの課金計測値を取得します。",
-  "permissions": "Cloud Management Keyにread:clustersと、請求情報用のread:payment_informationを付与し、アカウントとクラスターのUUIDを入力してください。",
+  "description": "参照可能な全クラスターの使用量・容量と、アカウント単位の月次請求額を表示します。",
+  "permissions": "アカウント UUID と read:clusters 権限のある Cloud Management Key を入力してください。アカウント請求の取得には read:payment_information も必要です。",
   "accountUuid": "アカウント UUID",
-  "clusterId": "クラスター UUID",
   "apiKey": "Cloud Management Key",
   "cluster_disk_bytes": "クラスターディスク使用量",
   "cluster_ram_bytes": "クラスター RAM 使用量",

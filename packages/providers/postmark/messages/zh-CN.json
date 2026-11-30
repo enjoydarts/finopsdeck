@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "单个 Postmark 服务器在上一个完整报告日内发送的邮件数量。",
-  "permissions": "请使用对应 Postmark 服务器的 API 令牌。该令牌也可用于发送邮件。",
+  "description": "按天显示 Postmark 账户中各服务器的出站邮件用量。",
+  "permissions": "使用账户所有者的账户 API 令牌列出服务器并读取统计信息。此令牌还具有账户管理权限。",
   "daily_emails_sent": "每日发送邮件数",
-  "apiKey": "服务器 API 令牌",
   "daily_bounced": "每日退信",
   "daily_api_errors": "每日API 错误",
   "daily_spam_complaints": "每日垃圾邮件举报",
   "daily_opens": "每日打开",
-  "daily_unique_opens": "每日独立打开"
+  "daily_unique_opens": "每日独立打开",
+  "accountToken": "账户 API 令牌"
 }

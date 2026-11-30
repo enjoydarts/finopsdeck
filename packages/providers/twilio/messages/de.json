@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Geldsaldo des ausgewählten Twilio-Kontos.",
-  "permissions": "Das Auth Token erlaubt weitreichenden Zugriff. FinOpsDeck liest nur den Geldsaldo.",
+  "description": "Gemeinsames Kontoguthaben, tägliche Nutzungskosten sowie SMS-, MMS- und Anrufnutzung.",
+  "permissions": "Mit Account SID und Auth Token des Hauptkontos umfasst die tägliche Nutzung dessen Unterkonten. Zugangsdaten eines Unterkontos erfassen nur dieses Konto. Das Auth Token gewährt umfassenden Zugriff.",
   "apiKey": "Auth Token des Kontos",
   "accountSid": "Konto-SID",
   "account_balance": "Kontostand",

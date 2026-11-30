@@ -1,9 +1,8 @@
 {
   "name": "Qdrant Cloud",
-  "description": "叢集使用率和容量，以及帳戶計費資料。",
-  "permissions": "使用具有 read:clusters 和帳單所需的 read:payment_information 權限的 Cloud Management Key。輸入帳戶和叢集 UUID。",
+  "description": "查看所有可存取叢集的用量和容量，以及帳戶的每月帳單。",
+  "permissions": "輸入帳戶 UUID 和具有 read:clusters 權限的 Cloud Management Key。讀取帳戶帳單還需要 read:payment_information 權限。",
   "accountUuid": "帳戶 UUID",
-  "clusterId": "叢集 UUID",
   "apiKey": "Cloud Management Key",
   "cluster_disk_bytes": "叢集磁碟用量",
   "cluster_ram_bytes": "叢集記憶體用量",

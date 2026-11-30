@@ -1,12 +1,12 @@
 {
   "name": "Postmark",
-  "description": "Volume de e-mails enviados por um servidor Postmark no último dia completo do relatório.",
-  "permissions": "Use o token da API do servidor Postmark. Esse token também permite enviar e-mails.",
+  "description": "Utilização diária de correio enviado por servidor da conta Postmark.",
+  "permissions": "Use o token de API de conta do titular para listar servidores e ler as estatísticas. Este token também permite gerir a conta.",
   "daily_emails_sent": "E-mails enviados por dia",
-  "apiKey": "Token da API do servidor",
   "daily_bounced": "Diário · Devoluções",
   "daily_api_errors": "Diário · Erros da API",
   "daily_spam_complaints": "Diário · Denúncias de spam",
   "daily_opens": "Diário · Aberturas",
-  "daily_unique_opens": "Diário · Aberturas únicas"
+  "daily_unique_opens": "Diário · Aberturas únicas",
+  "accountToken": "Token de API da conta"
 }
