@@ -149,7 +149,7 @@ const insertObservation = `
   SELECT p.* FROM latest p JOIN incoming s ON ${sameMetric}
   WHERE p.observed_at > s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
     AND ${compactableSnapshot} AND NOT (${metricPayloadMatch})
-  ON CONFLICT (${metricKey.join(', ')}, observed_at) DO NOTHING
+  ON CONFLICT DO NOTHING
 `;
 
 const insertArchived = `
@@ -165,7 +165,7 @@ const insertArchived = `
       ORDER BY p.observed_at DESC LIMIT 1
     ) AND ${metricPayloadMatch}
   )
-  ON CONFLICT (${metricKey.join(', ')}, observed_at) DO NOTHING
+  ON CONFLICT DO NOTHING
 `;
 
 const upsertMetric = `
@@ -176,7 +176,9 @@ const upsertMetric = `
     coverage = excluded.coverage, completeness = excluded.completeness, source = excluded.source,
     period_start = excluded.period_start, period_end = excluded.period_end, reported_date = excluded.reported_date,
     provider_updated_at = excluded.provider_updated_at, reset_at = excluded.reset_at
-  WHERE excluded.observed_at >= metric_current.observed_at
+  WHERE excluded.observed_at > metric_current.observed_at
+    OR (excluded.observed_at = metric_current.observed_at
+      AND COALESCE(excluded.period_end, '') >= COALESCE(metric_current.period_end, ''))
 `;
 
 function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[], archive = false) {

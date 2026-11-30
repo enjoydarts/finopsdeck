@@ -7,6 +7,8 @@
     timeZone: string;
   } = $props();
 
+  const sameDate = $derived(Map.groupBy(samples, sample => sample.at));
+
   function draw(canvas: HTMLCanvasElement) {
     const options = { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue };
     let disposed = false;
@@ -41,12 +43,18 @@
             </tr>
           </thead>
           <tbody>
-            {#each samples as sample (sample.at)}
+            {#each samples as sample (JSON.stringify([sample.at, sample.periodStart, sample.periodEnd]))}
               <tr>
                 <th scope="row">
-                  <time datetime={sample.calendarDate ? sample.at.slice(0, 10) : sample.at}>
-                    {sample.calendarDate ? formatCalendarDate(locale, sample.at) : formatDateTime(locale, timeZone, sample.at)}
-                  </time>
+                  {#if (sameDate.get(sample.at)?.length ?? 0) > 1 && sample.periodStart && sample.periodEnd}
+                    <time datetime={sample.periodStart}>{formatDateTime(locale, timeZone, sample.periodStart)}</time>
+                    –
+                    <time datetime={sample.periodEnd}>{formatDateTime(locale, timeZone, sample.periodEnd)}</time>
+                  {:else}
+                    <time datetime={sample.calendarDate ? sample.at.slice(0, 10) : sample.at}>
+                      {sample.calendarDate ? formatCalendarDate(locale, sample.at) : formatDateTime(locale, timeZone, sample.at)}
+                    </time>
+                  {/if}
                 </th>
                 <td>{formatValue(sample.value)}</td>
               </tr>

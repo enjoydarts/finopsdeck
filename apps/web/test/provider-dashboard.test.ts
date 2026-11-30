@@ -57,6 +57,33 @@ test('provider chart preserves original metric series and latest corrections for
   } finally { sql.close(); }
 });
 
+test('one Aiven collection preserves distinct invoice periods on the same resource chart',async () => {
+  const {db,sql} = fixture();
+  try {
+    sql.exec("UPDATE connections SET provider_id = 'aiven' WHERE id = 'one'");
+    const metricId = 'aiven.invoice_service_cost';
+    const resourceId = 'service/example/warehouse';
+    const from = '2026-11-11T00:00:00.000Z';
+    const firstEnd = '2026-11-12T00:00:00.000Z';
+    const secondEnd = '2026-11-13T00:00:00.000Z';
+    const observed = '2026-11-29T00:00:00.000Z';
+    const add = sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+      coverage,completeness,observed_at,period_start,period_end)
+      VALUES ('one',?,?,'cost',?,'money','USD','api','actual','resource','complete',?,?,?) ON CONFLICT DO NOTHING`);
+    for (const [end,value] of [[firstEnd,'10.1'],[secondEnd,'32.4'],[firstEnd,'999']]) {
+      add.run(resourceId,metricId,value,observed,from,end);
+    }
+    add.run(resourceId,metricId,'-1.1','2026-11-30T00:00:00.000Z',from,firstEnd);
+    assert.equal(sql.prepare('SELECT COUNT(*) AS count FROM observations').get()?.count,3);
+    const resources = await loadProviderDashboardResources(db,'aiven',[{id:'one'}],resourceId);
+    const result = await loadDashboardSeries(db,{resources,sections:[],interval,page:1});
+    assert.equal(result.series.length,1);
+    assert.deepEqual(result.series[0]?.samples.map(point => [point.periodStart,point.periodEnd,point.value]),[
+      [from,firstEnd,'-1.1'],[from,secondEnd,'32.4']
+    ]);
+  } finally {sql.close();}
+});
+
 test('one noisy metric does not crowd out other metric series, including undeclared legacy metrics',async () => {
   const { db,record,sql } = fixture();
   try {
