@@ -3,6 +3,7 @@ import {
 } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from './collectors.ts'
 import { anthropicLegacyCost, anthropicLegacyUsage } from './anthropic-legacy.ts'
+import { anthropicEnterpriseLegacyCost, anthropicEnterpriseLegacyUsage } from './anthropic-enterprise-legacy.ts'
 
 export interface CollectionReport {
   adapter: Adapter
@@ -11,16 +12,17 @@ export interface CollectionReport {
 }
 
 const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
-const anthropicCompatibility = new Map<string,Adapter>([
-  ['/v1/organizations/analytics/cost',anthropicLegacyCost],
-  ['/v1/organizations/analytics/usage',anthropicLegacyUsage]
+const anthropicCompatibility = new Map<string,{console:Adapter; enterprise:Adapter}>([
+  ['/v1/organizations/analytics/cost',{console:anthropicLegacyCost,enterprise:anthropicEnterpriseLegacyCost}],
+  ['/v1/organizations/analytics/usage',{console:anthropicLegacyUsage,enterprise:anthropicEnterpriseLegacyUsage}]
 ])
 
 export async function collectReports(
   manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch
 ): Promise<CollectionPage> {
-  const consoleAdmin = manifest.id === 'anthropic' && values.apiKey?.startsWith('sk-ant-admin01-')
-  const possibleFallbacks = consoleAdmin ? reports.filter(({adapter}) => anthropicCompatibility.has(adapter.path.split('?')[0]!)).length : 0
+  const compatibilityMode = values.apiKey?.startsWith('sk-ant-admin01-') ? 'console' : 'enterprise'
+  const possibleFallbacks = manifest.id === 'anthropic'
+    ? reports.filter(({adapter}) => anthropicCompatibility.has(adapter.path.split('?')[0]!)).length : 0
   if (!reports.length || reports.length + possibleFallbacks > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
@@ -56,8 +58,8 @@ export async function collectReports(
       try {
         return await read(report)
       } catch (cause) {
-        const legacy = consoleAdmin && cause instanceof ProviderError && cause.httpStatus === 404
-          ? anthropicCompatibility.get(sourceIds[index]!) : undefined
+        const legacy = manifest.id === 'anthropic' && cause instanceof ProviderError && cause.httpStatus === 404
+          ? anthropicCompatibility.get(sourceIds[index]!)?.[compatibilityMode] : undefined
         if (!legacy) throw cause
         sourceIds[index] = legacy.path.split('?')[0]!
         return read({...report,adapter:legacy})

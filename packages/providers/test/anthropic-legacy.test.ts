@@ -144,9 +144,8 @@ test('successful analytics responses stay independent of a fallback on the other
   }
 })
 
-test('compatibility reads require a Console Admin key and status 404 and never recurse',async () => {
+test('Console Admin compatibility reads require status 404 and never recurse',async () => {
   for (const [key,status,error] of [
-    ['sk-ant-api01-synthetic',404,'upstream_error'],['sk-ant-admin-synthetic',404,'upstream_error'],
     [testKey,400,'upstream_error'],[testKey,401,'unauthorized'],[testKey,403,'unauthorized'],
     [testKey,429,'rate_limited'],[testKey,500,'upstream_error'],
   ] as const) {

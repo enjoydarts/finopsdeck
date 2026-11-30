@@ -13,6 +13,8 @@ Reviewed on 2026-11-30. Each connection selects one Neon organization. The dashb
 
 At 11:31 UTC on November 30 the staging connection showed partial collection, `invalid_response` and no saved measurements. The staging database contained one inventory resource, an unset inventory-completion timestamp and no last successful collection. After the pagination repair, a fresh scan completed inventory and saved the project readings. The history source still reported an authorization failure. The original terminal page was unavailable for direct comparison.
 
+An authenticated collection at 12:02 UTC saved eight current usage measurements and one configured limit. The connection reported no error. The organization was confirmed as Free and its daily history capability was marked as requiring an eligible plan. The authorized Free account did not exercise the paid-history success path.
+
 ## API contract
 
 All reads use HTTPS at console.neon.tech with a Bearer API key. Personal keys inherit the user's access, organization keys cover one organization, and project-scoped keys cover one project. For account-wide discovery use an organization key or a personal key with access to the target projects. A personal key can look up organization IDs and plans with `GET /users/me/organizations`. The connection accepts the organization ID directly and always sends it on consumption reads. [API keys](https://neon.com/docs/manage/api-keys) · [Organization discovery](https://neon.com/docs/reference/api/users/get-current-user-organizations)

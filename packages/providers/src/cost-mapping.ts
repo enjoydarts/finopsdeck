@@ -31,6 +31,11 @@ const sourceRefs: Readonly<Record<string,string>> = {
   vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
 }
 
+const anthropicReportRefs = {
+  'anthropic-console-cost-report':'https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve',
+  'anthropic-enterprise-cost-report':'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost_report/list'
+} as const
+
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],['apify.monthly_usage_cost','billing_cycle'],
   ['atlas_cloud.daily_model_cost','daily'],['brightdata.daily_cost','daily'],
@@ -102,8 +107,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         mappingVersion:providerId + (providerId === 'upstash' ? '/2' : '/1'),focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
-        sourceRef:providerId === 'anthropic' && evidence?.reportSource === 'anthropic-console-cost-report'
-          ? 'https://platform.claude.com/docs/en/api/beta/organization/cost_report/retrieve' : sourceRef,
+        sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] : sourceRef,
         billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
         chargePeriodEnd:grain === 'daily' ? end : null,
