@@ -15,10 +15,10 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 5. Run the following from the repository root, using your own secrets path.
 
    ```sh
-   pnpm --filter @finopsdeck/web exec wrangler d1 migrations apply DB --remote
+   pnpm run db:migrate:remote
    pnpm build
-   pnpm --filter @finopsdeck/web exec wrangler deploy --dry-run
-   pnpm --filter @finopsdeck/web exec wrangler deploy --secrets-file /path/to/private-secrets.json
+   pnpm run deploy --dry-run
+   pnpm run deploy --secrets-file /path/to/private-secrets.json
    ```
 
 6. Check `/healthz` for `{"ok":true}`. Open the configured hostname and use the setup token and a separately generated administrator access key to register. Verify the synthetic connection before connecting an external provider.
@@ -85,6 +85,6 @@ Before an upgrade, export D1 from Wrangler and store the backup separately from 
 
 Test upgrades and restoration against a separate D1 database. Apply migrations against the intended database before serving the matching Worker build. Check the schema, then exercise setup or sign-in, connection details, and collection. Cloudflare's Worker code rollback operates separately from database rollback.
 
-For a restore rehearsal, import the SQL export into a new, empty test database using `wrangler d1 execute`. First restore into local SQLite or local D1 and run `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Confirm the expected migration level and administrator record. Use the matching Worker build and original credential encryption key only in an isolated test instance. Start with the synthetic connection. If you enabled MCP OAuth, plan separately for the KV grants or have clients authorize again.
+For a restore rehearsal, import the SQL export into a new, empty test database using `wrangler d1 execute`. First restore into local SQLite or local D1 and run `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Confirm the expected migration level and administrator record. Use the matching Worker build and original credential encryption key only in an isolated test instance. Start with the synthetic connection. In a local rehearsal, the original key decrypted the restored synthetic credential envelope and the restored administrator hash matched. If you enabled MCP OAuth, plan separately for the KV grants or have clients authorize again.
 
 See [D1 imports and exports](https://developers.cloudflare.com/d1/best-practices/import-export-data/) and [Workers custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).

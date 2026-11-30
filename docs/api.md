@@ -4,6 +4,8 @@ Create an access token in Settings to read data from another client. Pass it in 
 
 ## REST
 
+The [OpenAPI 3.1 contract](openapi.json) describes the deployed REST reads and their response schemas. Regenerate it with `node scripts/openapi.mjs`. CI checks it against the route inventory and public types.
+
 - `GET /api/v1/providers`
 - `GET /api/v1/connections`
 - `GET /api/v1/connections/{id}`

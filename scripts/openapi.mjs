@@ -1,0 +1,365 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import ts from 'typescript';
+import { parseWindow, readPage } from '../apps/web/src/lib/server/api-format.ts';
+import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
+import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
+
+const root = new URL('../', import.meta.url);
+const target = new URL('docs/openapi.json', root);
+const ref = (name) => ({ $ref: '#/components/schemas/' + name });
+const parameter = (name) => ({ $ref: '#/components/parameters/' + name });
+const response = (name) => ({ $ref: '#/components/responses/' + name });
+const array = (items) => ({ type: 'array', items });
+const object = (properties, required = Object.keys(properties)) =>
+  ({ type: 'object', required, properties, additionalProperties: false });
+const literal = (value) => ({ const: value });
+const text = { type: 'string' };
+const utc = { type: 'string', format: 'date-time' };
+const date = { type: 'string', format: 'date' };
+const decimal = { type: 'string', pattern: '^-?\\d+(?:\\.\\d+)?$', description: 'Exact decimal string without exponent notation.' };
+const currency = { type: 'string', pattern: '^[A-Z]{3}$', description: 'ISO currency code in which the amount was reported.' };
+const nil = { type: 'null' };
+const nullable = (schema) => ({ anyOf: [schema, nil] });
+const integers = (minimum, maximum) => ({ type: 'integer', minimum, ...(maximum === undefined ? {} : { maximum }) });
+const choices = (...values) => ({ type: 'string', enum: values });
+const binary = { type: 'boolean' };
+const content = (schema) => ({ 'application/json': { schema } });
+const jsonResponse = (description, schema) => ({ description, content: content(schema) });
+const instantInput = {
+  type: 'string',
+  pattern: '^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z)?$',
+  description: 'UTC date or UTC timestamp ending in Z, with milliseconds optional. A date means midnight UTC.'
+};
+
+function parse(path) {
+  const url = new URL(path, root);
+  return ts.createSourceFile(path, readFileSync(url, 'utf8'), ts.ScriptTarget.Latest, true);
+}
+
+const dtoFiles = {
+  'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
+  'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
+  'packages/pricing/src/index.ts': ['Money', 'Forecast']
+};
+const dtoNames = Object.values(dtoFiles).flat();
+const dtoSchemas = Object.create(null);
+
+function objectFromMembers(members) {
+  const properties = {};
+  const required = [];
+  for (const member of members) {
+    assert.ok(ts.isPropertySignature(member) && ts.isIdentifier(member.name), 'Expected a named DTO property');
+    properties[member.name.text] = schemaForType(member.type);
+    if (!member.questionToken) required.push(member.name.text);
+  }
+  return object(properties, required);
+}
+
+// Extract the plain DTO types without evaluating Worker imports or populating local databases.
+function schemaForType(node) {
+  if (node.kind === ts.SyntaxKind.StringKeyword) return text;
+  if (node.kind === ts.SyntaxKind.NumberKeyword) return { type: 'number' };
+  if (node.kind === ts.SyntaxKind.BooleanKeyword) return binary;
+  if (ts.isLiteralTypeNode(node)) {
+    if (node.literal.kind === ts.SyntaxKind.NullKeyword) return nil;
+    if (ts.isStringLiteral(node.literal)) return literal(node.literal.text);
+  }
+  if (ts.isUnionTypeNode(node)) {
+    const variants = node.types.map(schemaForType);
+    if (variants.every((schema) => typeof schema.const === 'string')) return choices(...variants.map((schema) => schema.const));
+    return { anyOf: variants };
+  }
+  if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return schemaForType(node.type);
+  if (ts.isTypeLiteralNode(node)) return objectFromMembers(node.members);
+  if (ts.isArrayTypeNode(node)) return array(schemaForType(node.elementType));
+  if (ts.isTypeReferenceNode(node) && !node.typeArguments && dtoNames.includes(node.typeName.getText())) return ref(node.typeName.getText());
+  throw new Error('Unsupported public DTO type ' + node.getText());
+}
+
+for (const [path, names] of Object.entries(dtoFiles)) {
+  const file = parse(path);
+  for (const name of names) {
+    const node = file.statements.find((statement) =>
+      (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) && statement.name.text === name);
+    assert.ok(node, 'Missing DTO ' + name);
+    if (ts.isInterfaceDeclaration(node)) assert.ok(!node.heritageClauses, 'Review inherited fields on ' + name);
+    dtoSchemas[name] = ts.isTypeAliasDeclaration(node) ? schemaForType(node.type) : objectFromMembers(node.members);
+  }
+}
+
+function refine(schema, overrides) {
+  for (const name of Object.keys(overrides)) assert.ok(Object.hasOwn(schema.properties, name), 'Missing public field ' + name);
+  return { ...schema, properties: { ...schema.properties, ...overrides } };
+}
+
+const connection = refine(dtoSchemas.Connection, {
+  lastCollectedAt: nullable(utc), createdAt: utc,
+  lastError: { ...nullable(text), description: 'Stable collection error code when available.' }
+});
+const metric = refine(dtoSchemas.Metric, {
+  kind: ref('MetricKind'), unit: ref('Unit'), value: decimal, currency: nullable(currency),
+  coverage: { ...dtoSchemas.ProviderObservation.properties.coverage, description: 'Account or shared organization scope, or scope limited to the named resource.' },
+  completeness: { ...dtoSchemas.ProviderObservation.properties.completeness, description: 'Whether the collector can establish completeness for this observation and its scope.' },
+  quality: { ...dtoSchemas.ProviderObservation.properties.quality, description: 'Provider-reported actual or manual fixture data.' },
+  observedAt: utc, periodStart: nullable(utc), periodEnd: nullable(utc), providerUpdatedAt: nullable(utc), resetAt: nullable(utc)
+});
+const alert = refine(dtoSchemas.Alert, {
+  createdAt: utc, resolvedAt: nullable(utc),
+  details: refine(dtoSchemas.Alert.properties.details, {
+    currency: nullable(currency), amount: decimal, limit: decimal,
+    threshold: { ...decimal, description: 'Percentage for quota events or an amount in the event currency for budget events.' },
+    periodStart: nullable(utc), periodEnd: utc
+  })
+});
+const metadata = {
+  asOf: { ...utc, description: 'Server response time in UTC.' },
+  nextCursor: nullable({ type: 'string', pattern: '^\\d+$', description: 'Decimal offset for the next page.' })
+};
+const paged = (item, meta = metadata) => object({ data: array(item), meta: object(meta) });
+const observationKind = (...kinds) => ({ allOf: [ref('Metric'), { properties: { kind: choices(...kinds) } }] });
+const costPoint = object({
+  ...metric.properties,
+  kind: literal('cost'), currency, source: literal('api'), quality: literal('actual'),
+  cutoff: { ...utc, description: 'Last included instant of a closed period, or the observation time for an active or unspecified period.' }
+});
+const forecast = dtoSchemas.Forecast;
+const forecastRow = object({
+  connectionId: text, connectionLabel: text, providerId: text, resourceId: text, metricId: text, currency,
+  coverage: metric.properties.coverage,
+  ...forecast.properties,
+  reason: choices(...forecast.properties.reason.enum, 'stale_history'),
+  observedThrough: { ...date, description: 'End-exclusive UTC date of the observed interval.' },
+  method: literal('utc_daily_usage_run_rate')
+});
+const health = object({
+  data: object({
+    queue: object({
+      dailyLimit: integers(0, 6000), revision: integers(0), maximumDailyLimit: literal(6000),
+      reservedOperations: integers(0), remainingOperations: integers(0), budgetExhausted: binary,
+      perCollection: literal(12), resetsAt: utc
+    }),
+    collection: object({
+      due: integers(0), inFlight: integers(0), paused: integers(0), state: choices('budget_blocked', 'due', 'idle'),
+      lastCollectedAt: nullable(utc), oldestDueAt: nullable(utc), nextScheduledAt: nullable(utc)
+    })
+  }),
+  meta: object({ asOf: utc })
+});
+const schema = {
+  Capability: dtoSchemas.Capability,
+  MetricKind: dtoSchemas.MetricKind,
+  Unit: dtoSchemas.Unit,
+  CredentialField: dtoSchemas.CredentialField,
+  ConnectionDefinition: dtoSchemas.ConnectionDefinition,
+  JobDefinition: refine(dtoSchemas.JobDefinition, { intervalSeconds: integers(1), minIntervalSeconds: integers(1), maxRequests: integers(0) }),
+  Manifest: dtoSchemas.Manifest,
+  Connection: connection,
+  Metric: metric,
+  Alert: alert,
+  Money: refine(dtoSchemas.Money, { amount: decimal, currency }),
+  ProjectCost: object({ projectId: text, projectName: text, weightBps: integers(1, 10_000), amount: decimal, currency, point: costPoint }),
+  ForecastRow: forecastRow,
+  Health: health
+};
+
+const listParams = ['Limit', 'Cursor'].map(parameter);
+const filters = ['ConnectionId', 'From', 'To'].map(parameter);
+const error = (code, description) => jsonResponse(description, object({
+  error: object({ code: literal(code), message: { ...text, description: 'Localized explanation.' } })
+}));
+const operation = (operationId, summary, description, parameters, success, errors = []) => ({
+  get: {
+    operationId, summary, description, ...(parameters.length ? { parameters } : {}),
+    responses: {
+      200: success, 401: response('Unauthorized'),
+      ...Object.fromEntries(errors.map((code) => [code, response(code === 400 ? 'InvalidInput' : 'NotFound')]))
+    }
+  }
+});
+const list = (id, summary, description, item) =>
+  operation(id, summary, description, listParams, jsonResponse('Page of results.', paged(item)), [400]);
+const observationList = (id, summary, kinds) => operation(
+  id, summary,
+  'Returns current rows when no time range is supplied. Provide both from and to to select retained observations by collection time. Missing readings are absent from the results.',
+  [...listParams, ...filters], jsonResponse('Page of observations.', paged(observationKind(...kinds))), [400]
+);
+
+const document = {
+  openapi: '3.1.0',
+  info: {
+    title: 'FinOpsDeck REST API', version: '1',
+    description: 'Read-only endpoints for a self-hosted FinOpsDeck instance. Amounts remain in the source currency. Generated by scripts/openapi.mjs.'
+  },
+  servers: [{ url: '/', description: 'Base URL of the FinOpsDeck instance.' }],
+  security: [{ ReadToken: [] }, { AdministratorSession: [] }],
+  paths: {
+    '/api/v1/providers': list('listProviders', 'List provider manifests',
+      'Returns public metadata, supported observations, and credential field definitions. Credential values are excluded.', ref('Manifest')),
+    '/api/v1/connections': list('listConnections', 'List connections',
+      'Paginates the 100 most recently created connections. The list excludes credentials.', ref('Connection')),
+    '/api/v1/connections/{id}': operation('getConnection', 'Get a connection and its current measurements',
+      'Returns up to 500 of the connection’s current observations.',
+      [{ name: 'id', in: 'path', required: true, schema: text, description: 'Connection identifier.' }],
+      jsonResponse('Connection with current observations.', object({ data: object({ connection: ref('Connection'), metrics: array(ref('Metric')) }) })), [404]),
+    '/api/v1/usage': observationList('listUsage', 'List usage observations', ['period_total', 'counter', 'gauge']),
+    '/api/v1/quotas': observationList('listQuotas', 'List quota limits', ['limit']),
+    '/api/v1/costs': operation('listCosts', 'List costs or project allocations',
+      'Returns current cost rows by default. Supply from and to for retained observations by collection time. Add projectId with both bounds to select project allocations by their billing cutoff. A well-formed project ID with no matching allocations returns an empty page.',
+      [...listParams, ...filters, parameter('ProjectId')],
+      jsonResponse('A page of cost observations, or a page of allocations when projectId is supplied.', {
+        anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
+      }), [400]),
+    '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
+    '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current UTC month',
+      'Forecasts use complete daily costs for eligible usage series. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
+      [...listParams, parameter('ConnectionId')],
+      jsonResponse('Forecast series and end-exclusive UTC month boundaries.', paged(ref('ForecastRow'), {
+        ...metadata, periodStart: date, periodEnd: date, truncated: binary
+      })), [400]),
+    '/api/v1/alerts': list('listAlerts', 'List alert events',
+      'Open events precede resolved events. Threshold alerts carry measurement details and a reporting or reset window.', ref('Alert')),
+    '/api/v1/health': operation('getHealth', 'Get collection diagnostics',
+      'Queue reservations and limits are estimates for this instance’s UTC day. Collection counts describe the application schedule and active leases.', [],
+      jsonResponse('Queue budget and collection status.', ref('Health'))),
+    '/api/v1/exports': operation('exportObservations', 'Download retained observations',
+      'Returns at most 1,000 retained observations, newest first. Supply both UTC range bounds to filter by collection time. Pagination values are validated if supplied. A valid limit or cursor leaves the export unchanged.',
+      [...filters, parameter('ExportFormat')], {
+        description: 'Download in the requested format.',
+        headers: {
+          'Content-Disposition': { description: 'Attachment filename for the selected format.', schema: text },
+          'X-FinOpsDeck-Truncated': { description: 'CSV only. Indicates whether more than 1,000 observations matched.', schema: choices('true', 'false') }
+        },
+        content: {
+          ...content(object({ data: array(ref('Metric')), meta: object({ asOf: utc, limit: literal(1000), truncated: binary }) })),
+          'text/csv': { schema: text }
+        }
+      }, [400])
+  },
+  components: {
+    securitySchemes: {
+      ReadToken: {
+        type: 'http', scheme: 'bearer',
+        description: 'Read-only access token issued in Settings. MCP OAuth tokens apply to the MCP endpoint.'
+      },
+      AdministratorSession: {
+        type: 'apiKey', in: 'cookie', name: sessionCookie, description: 'Administrator session cookie.'
+      }
+    },
+    parameters: {
+      Limit: { name: 'limit', in: 'query', schema: { ...integers(1, 100), default: 50 }, description: 'Maximum rows per page.' },
+      Cursor: {
+        name: 'cursor', in: 'query', schema: { type: 'string', pattern: '^\\d{1,6}$', default: '0' },
+        description: 'Decimal offset from meta.nextCursor. The request accepts offsets through 50,000.'
+      },
+      ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
+      From: {
+        name: 'from', in: 'query', schema: instantInput,
+        description: 'Inclusive start. Provide to as well. The range may span at most 366 days.'
+      },
+      To: {
+        name: 'to', in: 'query', schema: instantInput,
+        description: 'Exclusive end. Provide from as well. The end must follow the start.'
+      },
+      ProjectId: {
+        name: 'projectId', in: 'query', schema: { ...text, pattern: '^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$' },
+        description: 'Select historical allocations for this project. Requires from and to.'
+      },
+      ExportFormat: { name: 'format', in: 'query', schema: { ...choices('json', 'csv'), default: 'json' } }
+    },
+    responses: {
+      Unauthorized: {
+        ...error('unauthorized', 'Missing, expired, or invalid credentials.'),
+        headers: { 'WWW-Authenticate': { schema: literal('Bearer realm="FinOpsDeck"') } }
+      },
+      InvalidInput: error('invalid_input', 'Invalid query parameters.'),
+      NotFound: error('not_found', 'Connection not found.')
+    },
+    schemas: schema
+  }
+};
+
+const httpMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD']);
+const routes = 'apps/web/src/routes/api/v1/';
+const router = parse(routes + '[collection]/+server.ts');
+const matches = [];
+function findCollectionSwitch(node) {
+  if (ts.isSwitchStatement(node) && node.expression.getText() === 'params.collection') matches.push(node);
+  ts.forEachChild(node, findCollectionSwitch);
+}
+findCollectionSwitch(router);
+assert.equal(matches.length, 1, 'Review the OpenAPI generator after changing the collection router');
+const collections = matches[0].caseBlock.clauses.filter(ts.isCaseClause).map(({ expression }) => {
+  assert.ok(ts.isStringLiteral(expression), 'Expected a literal collection route');
+  return expression.text;
+});
+
+const actualOperations = [];
+for (const file of readdirSync(new URL(routes, root), { recursive: true }).sort()) {
+  if (!file.endsWith('+server.ts')) continue;
+  const handler = parse(routes + file);
+  const methods = handler.statements.flatMap((statement) => {
+    if (!statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return [];
+    if (ts.isVariableStatement(statement)) return statement.declarationList.declarations.map(({ name }) => name.getText());
+    return ts.isFunctionDeclaration(statement) ? [statement.name?.text] : [];
+  }).filter((method) => httpMethods.has(method));
+  assert.ok(methods.length, 'Review exported handlers in ' + file);
+  const suffix = file.replace(/(?:\/)?\+server\.ts$/, '').replaceAll(/\[([^\]]+)\]/g, '{$1}');
+  const paths = suffix === '{collection}' ? collections : [suffix];
+  for (const path of paths) {
+    for (const method of methods) actualOperations.push(method + ' /api/v1' + (path ? '/' + path : ''));
+  }
+}
+assert.deepEqual(
+  Object.entries(document.paths).flatMap(([path, methods]) => Object.keys(methods).map((method) => method.toUpperCase() + ' ' + path)).sort(),
+  actualOperations.sort(),
+  'The OpenAPI operation inventory has drifted from the implemented REST routes'
+);
+
+const { Limit, Cursor } = document.components.parameters;
+assert.deepEqual(readPage(new URLSearchParams()), { limit: Limit.schema.default, offset: Number(Cursor.schema.default) });
+assert.deepEqual(readPage(new URLSearchParams('limit=100&cursor=50000')), { limit: Limit.schema.maximum, offset: 50_000 });
+for (const input of ['limit=0', 'limit=101', 'cursor=50001', 'cursor=-1']) assert.equal(readPage(new URLSearchParams(input)), null);
+assert.deepEqual(parseWindow('2024-01-01', '2025-01-01T00:00:00Z'), {
+  from: '2024-01-01T00:00:00.000Z', to: '2025-01-01T00:00:00.000Z'
+});
+for (const end of ['2024-01-01', '2025-01-02', '2024-02-30', '2024-01-02T00:00:00+00:00']) {
+  assert.equal(parseWindow('2024-01-01', end), null);
+}
+
+// Check the hand-described diagnostics envelope against the actual repository service.
+const sqlite = new DatabaseSync(':memory:');
+try {
+  for (const migration of ['0001_initial.sql', '0012_queue_budget_settings.sql']) {
+    sqlite.exec(readFileSync(new URL('packages/db/migrations/' + migration, root), 'utf8'));
+  }
+  const d1 = { prepare: (sql) => ({ bind: (...args) => ({ first: () => sqlite.prepare(sql).get(...args) }) }) };
+  const { asOf, queue, collection } = await getCollectionDiagnostics(d1, Date.parse('2026-11-30T12:00:00.000Z'));
+  const { data, meta } = health.properties;
+  assert.deepEqual(Object.keys(queue).sort(), data.properties.queue.required.toSorted());
+  assert.deepEqual(Object.keys(collection).sort(), data.properties.collection.required.toSorted());
+  assert.deepEqual(Object.keys({ asOf }), meta.required);
+  assert.equal(queue.maximumDailyLimit, data.properties.queue.properties.maximumDailyLimit.const);
+  assert.equal(queue.perCollection, data.properties.queue.properties.perCollection.const);
+  assert.ok(data.properties.collection.properties.state.enum.includes(collection.state));
+} finally {
+  sqlite.close();
+}
+
+const generated = JSON.stringify(document, null, 2) + '\n';
+const args = process.argv.slice(2);
+if (args.length === 0) {
+  writeFileSync(target, generated);
+  console.log('Generated docs/openapi.json');
+} else if (args.length === 1 && args[0] === '--check') {
+  if (!existsSync(target) || readFileSync(target, 'utf8') !== generated) {
+    console.error('docs/openapi.json is out of date. Run node scripts/openapi.mjs.');
+    process.exitCode = 1;
+  } else {
+    console.log('Verified OpenAPI contract for ' + actualOperations.length + ' REST operations.');
+  }
+} else {
+  console.error('Usage: node scripts/openapi.mjs [--check]');
+  process.exitCode = 1;
+}
