@@ -14,8 +14,9 @@ export const nextSaasGuides:readonly (readonly [string,ConnectionGuide])[]=[
     ['assign','read_api (account with Owner access to the top-level group)'],['copy','Personal access token','apiKey'],
     ['copy','Top-level group → Actions → Copy group ID','organizationId']]}],
   ['fastly',{url:'https://www.fastly.com/documentation/guides/organizations-and-accounts/personal-user-profiles/managing-your-personal-api-tokens/',steps:[
-    ['open','Fastly control panel → Account → API tokens'],['choose','Create token'],['assign','Billing access for the user → Read-only access (global:read) for the token'],
-    ['choose','Set expiration → Create token'],['copy','Token','apiKey']]}],
+    ['open','Fastly control panel → Switch to the target account → Account → API tokens'],['choose','Create token'],
+    ['assign','Billing role for the user → Read-only access (global:read) for the token'],
+    ['choose','Set expiration → Create user token'],['copy','Token','apiKey']]}],
   ['cloudconvert',{url:'https://cloudconvert.com/dashboard/api/v2/keys',steps:[['open','CloudConvert Dashboard → API Keys'],['choose','Create New API Key'],
     ['assign','user.read'],['copy','Generated API key','apiKey']]}],
   ['pdfco',{url:'https://app.pdf.co',steps:[['open','PDF.co Dashboard → API Key'],['copy','Your API Key','apiKey']]}],

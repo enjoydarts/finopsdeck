@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "Última factura e historial mensual en la moneda facturada.",
-  "permissions": "Usa un token global:read de un usuario con acceso a facturación.",
+  "description": "Facturas emitidas e importes conciliados por producto y región en la moneda de facturación.",
+  "permissions": "Usa un token global:read creado en la cuenta de Fastly que quieras conectar por un usuario con el rol Billing.",
   "apiKey": "Token de acceso",
-  "invoiced_amount": "Importe facturado"
+  "invoiced_amount": "Importe facturado",
+  "invoiced_product_region_amount": "Importe facturado por producto y región"
 }

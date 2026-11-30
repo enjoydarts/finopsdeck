@@ -1,8 +1,44 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','qdrant','runpod','scaleway','venice']);
+const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
+const readingOrder = 'readingAt DESC,observedAt DESC';
+
+// Fastly invoice history can revise a document after the last snapshot. The ledger holds its selected revision.
+const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS connectionId,m.resource_id AS resourceId,
+  m.coverage,m.reported_date AS reportedDate,m.metric_id AS metricId,m.currency,m.value AS amount,
+  m.period_start AS periodStart,m.period_end AS periodEnd,m.observed_at AS observedAt,m.provider_updated_at AS providerUpdatedAt,
+  CASE WHEN m.metric_id IN (SELECT value FROM json_each('${invoiceMetricIds}'))
+    THEN COALESCE(m.provider_updated_at,m.observed_at) ELSE m.observed_at END AS readingAt
+  FROM metric_current m JOIN connections c ON c.id = m.connection_id
+  WHERE c.provider_id <> 'fastly' AND m.kind = 'cost' AND m.unit = 'money' AND m.source = 'api'
+    AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
+  UNION ALL
+  SELECT c.provider_id,m.connection_id,m.resource_id,m.scope,NULL,m.metric_id,m.billing_currency,m.billed_cost,
+    CASE WHEN m.mapping_version = 'fastly/2' THEN m.billing_period_start END,
+    CASE WHEN m.mapping_version = 'fastly/2' THEN m.billing_period_end END,
+    m.observed_at,m.source_revision,COALESCE(m.source_revision,m.observed_at)
+  FROM cost_records m JOIN connections c ON c.id = m.connection_id
+  WHERE c.provider_id = 'fastly' AND m.metric_id = 'fastly.invoiced_amount'
+    AND m.scope = 'resource' AND m.resource_id GLOB 'invoice/[0-9]*' AND substr(m.resource_id,9) NOT GLOB '*[^0-9]*'
+    AND m.source_type = 'provider_api' AND length(m.billing_currency) = 3 AND trim(m.billed_cost) <> ''
+    AND (m.mapping_version = 'fastly/legacy_invoice' OR (m.mapping_version = 'fastly/2'
+      AND m.source_revision IS NOT NULL AND m.billing_period_start < m.billing_period_end))`;
+
+export function loadRecentCostSamples(db: D1Database) {
+  return db.prepare(`WITH readings AS (${costReadings}), ranked AS (
+    SELECT *,ROW_NUMBER() OVER (PARTITION BY providerId ORDER BY ${readingOrder},metricId,connectionId,resourceId,currency) AS rank
+    FROM readings WHERE providerId <> 'openrouter'
+      AND metricId NOT IN (SELECT value FROM json_each(?))
+      AND (metricId <> 'digitalocean.month_to_date_usage' OR providerUpdatedAt IS NOT NULL)
+  ) SELECT providerId,metricId,currency,amount AS value,periodStart,periodEnd,observedAt FROM ranked WHERE rank = 1`)
+    .bind(JSON.stringify(nonAdditiveSpendMetrics)).all<{
+      providerId:string;metricId:string;currency:string;value:string;periodStart:string|null;periodEnd:string|null;observedAt:string;
+    }>();
+}
 
 type Amount = {currency:string; amount:string};
 interface ReportedReading {
@@ -70,20 +106,15 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
 
   const byResource = resourceId !== undefined;
   const reportedLimit = reportedMonth ? 5000 : 50;
-  const reported = await db.prepare(`WITH ranked AS (
-    SELECT m.connection_id AS connectionId,CASE WHEN m.coverage = 'account' THEN 'account' ELSE m.resource_id END AS resourceId,
-    m.coverage,m.reported_date AS reportedDate,
-    m.metric_id AS metricId,m.currency,m.value AS amount,m.period_start AS periodStart,m.period_end AS periodEnd,
-    m.observed_at AS observedAt,ROW_NUMBER() OVER (
-      PARTITION BY CASE WHEN c.provider_id = 'upstash' AND m.coverage = 'resource' THEN '' ELSE m.connection_id END,
-        m.resource_id,m.metric_id,m.currency ORDER BY COALESCE(m.provider_updated_at,m.observed_at) DESC,m.observed_at DESC,m.connection_id
-    ) AS revision FROM metric_current m JOIN connections c ON c.id = m.connection_id
-    WHERE c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))
-      AND m.kind = 'cost' AND m.unit = 'money' AND m.source = 'api' AND m.quality = 'actual'
-      AND length(m.currency) = 3 AND trim(m.value) <> '' AND m.observed_at <= ?
-      ${byResource ? "AND m.coverage = 'resource' AND m.resource_id = ?" : ''}
-  ) SELECT connectionId,resourceId,coverage,reportedDate,metricId,currency,amount,periodStart,periodEnd,observedAt
-    FROM ranked WHERE revision = 1 ORDER BY observedAt DESC,connectionId,resourceId,metricId,currency LIMIT ?`)
+  const reported = await db.prepare(`WITH readings AS (${costReadings}), ranked AS (
+    SELECT *,ROW_NUMBER() OVER (
+      PARTITION BY CASE WHEN providerId = 'upstash' AND coverage = 'resource' THEN '' ELSE connectionId END,
+        resourceId,metricId,currency ORDER BY COALESCE(providerUpdatedAt,observedAt) DESC,observedAt DESC,connectionId
+    ) AS revision FROM readings WHERE providerId = ? AND connectionId IN (SELECT value FROM json_each(?)) AND observedAt <= ?
+      ${byResource ? "AND coverage = 'resource' AND resourceId = ?" : ''}
+  ) SELECT connectionId,CASE WHEN coverage = 'account' THEN 'account' ELSE resourceId END AS resourceId,
+    coverage,reportedDate,metricId,currency,amount,periodStart,periodEnd,observedAt
+    FROM ranked WHERE revision = 1 ORDER BY ${readingOrder},connectionId,resourceId,metricId,currency LIMIT ?`)
     .bind(providerId,JSON.stringify(ids),asOf,...(byResource ? [resourceId] : []),reportedLimit + 1).all<ReportedReading>();
   spend.reported = reported.results.slice(0,reportedLimit);
   spend.latest ??= spend.reported[0]?.observedAt ?? null;

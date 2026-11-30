@@ -1,4 +1,6 @@
+import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { connectionLimit } from './connection-limit.ts';
+import { fastlyInvoiceResource, latestFastlyInvoice } from './cost-records.ts';
 
 export interface Connection {
   id: string;
@@ -33,7 +35,8 @@ export interface Metric {
   resetAt: string | null;
 }
 
-export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost')
+export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
+  'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'vultr.pending_charges')
   THEN 'cost' ELSE m.kind END`;
 
 export interface Alert {
@@ -64,6 +67,21 @@ const metricColumns = `m.connection_id AS connectionId, c.label AS connectionLab
   m.source, m.quality, m.observed_at AS observedAt, m.coverage, m.completeness,
   m.period_start AS periodStart, m.period_end AS periodEnd, m.reported_date AS reportedDate,
   m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
+const storageColumns = `m.connection_id,m.resource_id,m.metric_id,m.kind,m.value,m.unit,m.currency,m.source,m.quality,
+  m.coverage,m.completeness,m.observed_at,m.period_start,m.period_end,m.provider_updated_at,m.reset_at,m.reported_date`;
+const fastlyInvoiceMetrics = `'fastly.invoiced_amount','${fastlyProductRegionCost}'`;
+// Backfill can revise a current invoice. Only invoice IDs tracked by the latest snapshot are current.
+const currentMetricRows = `(
+  SELECT ${storageColumns} FROM metric_current m WHERE m.metric_id NOT IN (${fastlyInvoiceMetrics})
+  UNION ALL
+  SELECT ${storageColumns}
+  FROM (SELECT DISTINCT connection_id,resource_id FROM metric_current WHERE metric_id = 'fastly.invoiced_amount') tracked
+  JOIN cost_records invoice ON invoice.connection_id = tracked.connection_id AND invoice.resource_id = tracked.resource_id
+    AND invoice.metric_id = 'fastly.invoiced_amount'
+  JOIN observations m ON m.connection_id = invoice.connection_id AND m.observed_at = invoice.observed_at
+    AND m.currency = invoice.billing_currency AND ${fastlyInvoiceResource} = invoice.resource_id
+  WHERE m.metric_id IN (${fastlyInvoiceMetrics})
+)`;
 
 export async function connections(db: D1Database, limit = connectionLimit, offset = 0): Promise<Connection[]> {
   return (await db.prepare(`SELECT ${connectionColumns} FROM connections ORDER BY created_at DESC, id LIMIT ? OFFSET ?`)
@@ -128,8 +146,8 @@ interface MetricQuery {
 }
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
-  const table = options.history ? 'observations' : 'metric_current';
-  const conditions: string[] = [];
+  const table = options.history ? 'observations' : currentMetricRows;
+  const conditions: string[] = options.history ? [latestFastlyInvoice] : [];
   const args: Array<string | number> = [];
   const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';
   if (options.connectionId) {

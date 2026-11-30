@@ -42,5 +42,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 7 | Scaleway | [Audit](scaleway.md) |
 | 7 | Grafana Cloud | [Audit](grafana.md) |
 | 7 | Qdrant Cloud | [Audit](qdrant.md) |
+| 8 | Akamai Linode | [Audit](linode.md) |
+| 8 | Fastly | [Audit](fastly.md) |
+| 8 | Vultr | [Audit](vultr.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

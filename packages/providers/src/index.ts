@@ -31,6 +31,7 @@ import {collectProjectInventoryPage,usesProjectInventory} from './project-resour
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
+import {collectLinodeSnapshot} from '../linode/adapter.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -98,6 +99,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot')
   }
+  if (id === 'linode') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectLinodeSnapshot(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id === 'openrouter') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectOpenRouterReports(plugin.manifest,credentials,now,fetcher)
@@ -115,7 +120,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const billing = organizationBilling.get(id)
   if (billing) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return billing.collect(plugin.manifest,credentials,now,fetcher)
+    return billing.collect(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
   }
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -138,7 +143,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' ? receivedAt : undefined
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter
@@ -176,7 +181,8 @@ export function providerHistoryFloor(id: string, now: number) {
 }
 
 export async function collectProviderHistory(
-  id: string, credentials: Record<string,string>, date: string, observedAt: string, fetcher: typeof fetch = fetch, cursor?:string
+  id: string, credentials: Record<string,string>, date: string, observedAt: string, fetcher: typeof fetch = fetch, cursor?:string,
+  receivedAt?: () => string
 ): Promise<CollectionPage> {
   const declared = findProvider(id)
   if (!declared) throw new ProviderError('unknown_provider')
@@ -202,7 +208,7 @@ export async function collectProviderHistory(
   if (billing) {
     const cadence = billing.adapter.history
     if (!cadence || (cadence === 'month' && end.slice(8,10) !== '01')) return {observations:[]}
-    return billing.collect(declared,credentials,now,fetcher,date)
+    return billing.collect(declared,credentials,now,fetcher,date,receivedAt)
   }
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountReports(declared,credentials,now,{date,fetcher})
   const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) : id === 'neon' ? neonResourceManifest(declared) :
@@ -306,7 +312,7 @@ export async function syncProviderPage(id: string, credentials: Record<string,st
     // Application sync upgrades legacy Neon credentials to use their full organization.
     const scope = id === 'neon' ? neonAccountCredentials(findProvider(id)!,credentials) : credentials
     if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read,request.receivedAt)
-    if (request.kind === 'history') return await collectProviderHistory(id,scope,request.date,request.observedAt,read,request.cursor)
+    if (request.kind === 'history') return await collectProviderHistory(id,scope,request.date,request.observedAt,read,request.cursor,request.receivedAt)
     throw new ProviderError('invalid_response')
   } finally {
     // A partial source response or a transport timeout can coincide with a caller cancellation.

@@ -38,7 +38,9 @@ test('project attribution uses canonical reported spending instead of overlappin
   using db = database();
   db.exec(migration(historyMigration));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
-    ('gh','github','GitHub','connected','2026-02-01',0),('or','openrouter','OpenRouter','connected','2026-02-01',0);`);
+    ('gh','github','GitHub','connected','2026-02-01',0),('or','openrouter','OpenRouter','connected','2026-02-01',0),
+    ('f','fastly','Fastly','connected','2026-02-01',0),('l','linode','Linode','connected','2026-02-01',0),
+    ('v','vultr','Vultr','connected','2026-02-01',0);`);
   const start = '2026-02-03T00:00:00.000Z';
   const end = '2026-02-04T00:00:00.000Z';
   const observed = '2026-02-05T05:00:00.000Z';
@@ -51,6 +53,9 @@ test('project attribution uses canonical reported spending instead of overlappin
   insert.run('a','invoice/funding','digitalocean.invoice_total','99','complete',observed,start,end,null);
   insert.run('a','account','digitalocean.month_to_date_usage','22','complete',observed,'2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z',start);
   insert.run('or','account','openrouter.daily_inference_cost','6','unknown',observed,start,end,null);
+  insert.run('f','invoice/3','fastly.invoiced_amount','120','complete',observed,start,end,null);
+  insert.run('l','invoice/4','linode.invoice_total','130','complete',observed,null,null,null);
+  insert.run('v','invoice/5','vultr.invoice_total','140','complete',observed,null,null,null);
   const {costs} = await history(db);
   assert.deepEqual(costs.map(({point})=>[point.metricId,point.value]),[
     ['digitalocean.month_to_date_usage','22'],['github.daily_metered_cost','4']

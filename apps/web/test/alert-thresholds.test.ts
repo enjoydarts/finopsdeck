@@ -7,6 +7,7 @@ import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts'
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
 import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
+import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 import { budgetRuleSettings, quotaAlertSettings, saveBudgetRule, saveQuotaAlertSettings } from '../src/lib/server/alert-thresholds.ts';
 import { drainNotificationOutbox, queueNotificationTest, saveNotificationChannel } from '../src/lib/server/notifications.ts';
 
@@ -84,6 +85,38 @@ const d1Row = (index: number) => ({ uuid: d1Id(index), name: 'database-' + index
 const d1List = (page: number, total: number, rows: object[]) => ({
   success: true, errors: [], result: rows,
   result_info: { page, per_page: 100, total_count: total, count: rows.length }
+});
+
+test('Vultr stores previous transfer history while publishing the active bandwidth window', async () => {
+  const {sqlite,db,collect} = await fixture('vultr');
+  try {
+    const response = (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin,'https://api.vultr.com');
+      if (url.pathname === '/v2/account') return Response.json({account:{balance:0,pending_charges:0}});
+      if (url.pathname === '/v2/billing/history') return Response.json({billing_history:[],meta:{total:0,links:{next:'',prev:''}}});
+      assert.equal(url.pathname,'/v2/account/bandwidth');
+      return Response.json({bandwidth:{
+        previous_month:{timestamp_start:'1790812800',timestamp_end:'1793491199',gb_out:7},
+        current_month_to_date:{timestamp_start:'1793491200',timestamp_end:'1795089601',gb_out:2}
+      }});
+    };
+    await collect('2026-11-19T12:00:00.000Z',response,undefined,'2026-11-19T12:00:02.000Z');
+    await collect('2026-11-19T12:01:00.000Z',response,undefined,'2026-11-19T12:01:02.000Z');
+
+    const metricId = 'vultr.current_month_outbound_gb';
+    const current = await queryMetrics(db,{connectionId:'c',metricId,limit:4});
+    assert.deepEqual(current.map(({value,periodStart,periodEnd,observedAt}) => [value,periodStart,periodEnd,observedAt]),[
+      ['2','2026-11-01T00:00:00.000Z','2026-11-19T12:00:01.000Z','2026-11-19T12:01:02.000Z']
+    ]);
+    const history = await queryMetrics(db,{connectionId:'c',metricId,history:true,reportingWindow:true,limit:4});
+    assert.deepEqual(history.map(({value,periodStart,periodEnd,providerUpdatedAt}) => [value,periodStart,periodEnd,providerUpdatedAt]),[
+      ['2','2026-11-01T00:00:00.000Z','2026-11-19T12:00:01.000Z','2026-11-19T12:00:01.000Z'],
+      ['7','2026-10-01T00:00:00.000Z','2026-11-01T00:00:00.000Z','2026-10-31T23:59:59.000Z']
+    ]);
+  } finally {
+    sqlite.close();
+  }
 });
 
 test('history imports spend queue budget and populate reporting days without replacing current measurements', async () => {
@@ -205,6 +238,63 @@ test('upstream Retry-After delays scheduled and manual collection on the same co
     assert.equal(await enqueueConnection(env,'c',true),'unavailable');
     assert.equal(await enqueueConnection(env,'c'),'unavailable');
   } finally { sqlite.close(); }
+});
+
+test('the issued invoice list archives changes without repeating unchanged Linode and Vultr documents each day', async () => {
+  for (const provider of ['linode','vultr']) {
+    const {all,collect,sqlite} = await fixture(provider);
+    using close = {[Symbol.dispose]:() => sqlite.close()};
+    const upstream = (amount:number) => (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v4/account/invoices') return Response.json({data:[{id:10,date:'2026-11-01T00:00:00',total:amount}],page:1,pages:1,results:1});
+      if (url.pathname === '/v2/billing/history') return Response.json({billing_history:[{id:10,type:'invoice',date:'2026-11-01T00:00:00Z',amount}],
+        meta:{total:1,links:{next:'',prev:''}}});
+      if (url.pathname === '/v4/account') return Response.json({balance:0});
+      if (url.pathname === '/v2/account') return Response.json({account:{balance:0}});
+      if (url.pathname === '/v4/account/transfer') return new Response(null,{status:403});
+      if (url.pathname === '/v2/account/bandwidth') return Response.json({bandwidth:{}});
+      assert.fail(url.pathname);
+    };
+    await collect('2026-11-27T12:00:00.000Z',upstream(12));
+    await collect('2026-11-28T12:00:00.000Z',upstream(12));
+    await collect('2026-11-29T12:00:00.000Z',upstream(15));
+    assert.deepEqual(all("SELECT value FROM observations WHERE resource_id='invoice/10' AND kind='cost' ORDER BY observed_at"),[
+      {value:'12'},{value:'15'}
+    ]);
+    assert.deepEqual(all('SELECT billed_cost FROM cost_records'),[{billed_cost:'15'}]);
+  }
+});
+
+test('Fastly keeps an unchanged invoice visible across snapshot compaction, backfill replay and invoice rollover', async (t) => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  t.mock.method(Date,'now',() => now);
+  const {all,collect,db,env,queued,sqlite} = await fixture('fastly');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const invoice = {invoice_id:'10',customer_id:'testAccount',currency_code:'EUR',monthly_transaction_amount:12,
+    billing_start_date:'2026-10-01T00:00:00Z',billing_end_date:'2026-11-01T00:00:00Z',invoice_posted_on:'2026-11-02T00:00:00Z',
+    transaction_line_items:[{product_line:'Network',product_group:'Core',product_name:'Bandwidth',region:'Europe',amount:12}]};
+  await collect('2026-11-30T14:00:00.000Z',{data:[invoice]});
+  await collect('2026-11-30T14:01:00.000Z',{data:[invoice]});
+  const interval = {from:'2026-10-01T00:00:00.000Z',to:'2026-11-01T00:00:00.000Z',fromDate:'2026-10-01',toDate:'2026-10-31'};
+  const chartDb = {...db,batch:(statements:D1PreparedStatement[]) => Promise.all(statements.map(statement=>statement.all()))} as D1Database;
+  const chart = () => loadDashboardSeries(chartDb,{connectionId:'c',sections:[],interval,page:1});
+  assert.equal((await chart()).series.length,2);
+  const range = historyRange('2026-10-31','2026-10-31','fastly',now)!;
+  assert.equal(await queueBackfill(db,'c',range),true);
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  const fetcher = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({data:[invoice]});
+  try {
+    await runCollection(env,queued[0],() => '2026-11-30T15:00:01.000Z');
+  } finally {
+    globalThis.fetch = fetcher;
+  }
+  assert.equal((await getBackfill(db,'c'))?.status,'completed');
+  assert.deepEqual(all('SELECT billed_cost,observed_at FROM cost_records'),[{billed_cost:'12',observed_at:'2026-11-30T15:00:01.000Z'}]);
+  assert.deepEqual((await chart()).series.map(series=>series.samples[0]?.value),['12','12']);
+  await collect('2026-11-30T15:02:00.000Z',{data:[{...invoice,invoice_id:'11',billing_start_date:'2026-11-01T00:00:00Z',
+    billing_end_date:'2026-11-20T00:00:00Z',invoice_posted_on:'2026-11-21T00:00:00Z'}]});
+  assert.deepEqual((await chart()).series.map(series=>series.samples[0]?.value),['12','12']);
 });
 
 test('Qdrant history retains the monthly metering report when the usage breakdown is rate-limited', async (t) => {

@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "アカウント残高、現在の請求見積額、発行済み請求書。",
-  "permissions": "Account を Read Only にしたトークンを使用します。ユーザーには view_account と list_billing_invoices が必要です。",
+  "description": "アカウント残高、現在の請求見積額、発行済み請求書、任意のネットワーク転送量。",
+  "permissions": "Account を Read Only にしたトークンを使用します。ユーザーには view_account と list_billing_invoices が必要です。 転送量を取得する場合は view_network_usage も必要です。",
   "apiKey": "個人アクセストークン",
   "account_balance": "アカウント残高",
   "current_invoice_estimate": "現在の請求見積額（転送料を除く）",
   "invoice_total": "発行済み請求書の合計額",
   "invoice_subtotal": "請求書の税抜小計",
-  "invoice_tax": "請求書の税額"
+  "invoice_tax": "請求書の税額",
+  "monthly_transfer_used_gb": "当月の転送使用量（GB）",
+  "monthly_transfer_quota_gb": "当月の転送許容量（GB）",
+  "monthly_transfer_billable_gb": "当月の課金対象転送量（GB）"
 }

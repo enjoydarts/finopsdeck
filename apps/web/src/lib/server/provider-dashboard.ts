@@ -1,4 +1,5 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
+import { latestFastlyInvoice } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 export interface DashboardInterval {
@@ -15,6 +16,13 @@ export interface DashboardResource {
   resourceName: string;
   scope: 'account' | 'resource';
 }
+
+const fastlyResourceFilters: Readonly<Record<string,string>> = {
+  collection_resources:"AND m.resource_id NOT GLOB 'invoice-product-region/*'",
+  metric_current:`AND ${latestFastlyInvoice}`,
+  observations:`AND ${latestFastlyInvoice}`,
+  cost_records:"AND m.metric_id <> 'fastly.invoiced_amount'"
+};
 
 export async function loadProviderDashboardResources(db: D1Database, providerId: string,
   connections: readonly {id:string}[], resourceId?: string): Promise<DashboardResource[]> {
@@ -34,6 +42,7 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
     FROM allowed a JOIN ${table} m ON m.connection_id = a.id
     WHERE ${scope} IN ('account','resource') AND (${scope} = 'account' OR ${id} IS NOT NULL)
       AND ((SELECT resource FROM requested) IS NULL OR (${scope} = 'resource' AND ${id} = (SELECT resource FROM requested)))
+      ${providerId === 'fastly' ? fastlyResourceFilters[table] ?? '' : ''}
     GROUP BY 1,2,3`).join(' UNION ALL ');
   const inventory = db.prepare(`
     WITH allowed AS (
@@ -121,7 +130,8 @@ const timestamp = `CASE
   ELSE COALESCE(m.provider_updated_at,m.observed_at) END`;
 const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
   OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
-const hasReading = "m.quality <> 'unavailable' AND trim(m.value) <> '' AND (m.unit <> 'money' OR length(m.currency) = 3)";
+const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> '' AND (m.unit <> 'money' OR length(m.currency) = 3)
+  AND ${latestFastlyInvoice}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;

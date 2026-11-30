@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "최근 발행 청구서 및 청구 통화 기준 월별 내역입니다.",
-  "permissions": "청구 정보에 접근할 수 있는 사용자의 global:read 토큰을 사용하세요.",
+  "description": "발행된 청구서와 청구 총액에 일치하는 제품 및 지역별 금액을 청구 통화로 표시합니다.",
+  "permissions": "연결할 Fastly 계정에서 Billing 역할이 있는 사용자가 만든 global:read 토큰을 사용하세요.",
   "apiKey": "액세스 토큰",
-  "invoiced_amount": "청구 금액"
+  "invoiced_amount": "청구 금액",
+  "invoiced_product_region_amount": "제품 및 지역별 청구 금액"
 }

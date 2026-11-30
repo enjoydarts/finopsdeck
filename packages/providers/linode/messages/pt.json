@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "Saldo, estimativa da fatura atual e faturas emitidas.",
-  "permissions": "Use um token Account somente leitura. O usuário precisa de view_account e list_billing_invoices.",
+  "description": "Saldo, estimativa da fatura atual, faturas emitidas e transferência de rede opcional.",
+  "permissions": "Use um token Account somente leitura. O usuário precisa de view_account e list_billing_invoices. Para consultar a transferência, conceda também a permissão view_network_usage.",
   "apiKey": "Token de acesso pessoal",
   "account_balance": "Saldo da conta",
   "current_invoice_estimate": "Estimativa da fatura atual sem transferência",
   "invoice_total": "Total da fatura emitida",
   "invoice_subtotal": "Subtotal da fatura antes dos impostos",
-  "invoice_tax": "Impostos da fatura"
+  "invoice_tax": "Impostos da fatura",
+  "monthly_transfer_used_gb": "Transferência utilizada no mês (GB)",
+  "monthly_transfer_quota_gb": "Franquia mensal de transferência (GB)",
+  "monthly_transfer_billable_gb": "Transferência faturável no mês (GB)"
 }

@@ -28,8 +28,9 @@ export async function collectReports(
   const requestBudget = reports.reduce((total,{adapter}) => total + (adapter.pagination?.maxRequests ?? 1),possibleFallbacks)
   if (!reports.length || requestBudget > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
+  const historical: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
-  const trackBillingSources = manifest.id === 'digitalocean' || manifest.id === 'scaleway'
+  const trackBillingSources = manifest.id === 'digitalocean' || manifest.id === 'scaleway' || manifest.id === 'vultr'
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -51,7 +52,8 @@ export async function collectReports(
         resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
       const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
-      return raw.length ? observations(ctx,raw) : []
+      const archive = adapter.decodeSnapshotArchive?.(object(payload),ctx) ?? []
+      return {points:raw.length ? observations(ctx,raw) : [],historical:archive.length ? observations(ctx,archive) : []}
     } catch (cause) {
       // Only reviewed paths, status and normalized codes are recorded for diagnostics.
       if (logResponseStatus) console.warn('provider_report_failed',manifest.id,adapter.path.split('?')[0],errorCode(cause),status ?? null)
@@ -86,8 +88,9 @@ export async function collectReports(
       const id = sourceIds[index]!
       if (result.status === 'fulfilled') {
         completed = true
-        points.push(...result.value)
-        if (trackSources) sources.push({id,status:result.value.length ? 'available' : 'no_data'})
+        points.push(...result.value.points)
+        historical.push(...result.value.historical)
+        if (trackSources) sources.push({id,status:result.value.points.length || result.value.historical.length ? 'available' : 'no_data'})
       } else {
         const code = errorCode(result.reason)
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
@@ -99,7 +102,8 @@ export async function collectReports(
       }
     }
   }
-  if (!completed || (!points.length && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
+  if (!completed || (!points.length && !historical.length && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
     errorHttpStatus,trackBillingSources ? sources : undefined)
-  return {observations:points, ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {})}
+  return {observations:points, ...(historical.length ? {historicalObservations:historical} : {}),
+    ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {})}
 }

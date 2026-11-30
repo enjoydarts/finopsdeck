@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "Kontostand, aktuelle Rechnungsschätzung und ausgestellte Rechnungen.",
-  "permissions": "Verwende einen Account-Token mit Lesezugriff. Der Benutzer benötigt view_account und list_billing_invoices.",
+  "description": "Kontostand, aktuelle Rechnungsschätzung, ausgestellte Rechnungen und optionaler Datentransfer.",
+  "permissions": "Verwende einen Account-Token mit Lesezugriff. Der Benutzer benötigt view_account und list_billing_invoices. Für den Datentransfer ist zusätzlich view_network_usage erforderlich.",
   "apiKey": "Persönliches Zugriffstoken",
   "account_balance": "Kontostand",
   "current_invoice_estimate": "Aktuelle Rechnungsschätzung ohne Datenübertragung",
   "invoice_total": "Betrag der ausgestellten Rechnung",
   "invoice_subtotal": "Rechnungsbetrag vor Steuern",
-  "invoice_tax": "Steuern auf der Rechnung"
+  "invoice_tax": "Steuern auf der Rechnung",
+  "monthly_transfer_used_gb": "Monatlicher Datentransfer (GB)",
+  "monthly_transfer_quota_gb": "Monatliches Transferkontingent (GB)",
+  "monthly_transfer_billable_gb": "Monatlicher abrechenbarer Datentransfer (GB)"
 }

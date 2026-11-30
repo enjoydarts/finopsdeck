@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "Dernière facture émise et historique mensuel dans la devise facturée.",
-  "permissions": "Utilisez le jeton global:read d’un utilisateur ayant accès à la facturation.",
+  "description": "Factures émises et montants rapprochés par produit et région dans la devise de facturation.",
+  "permissions": "Utilisez un jeton global:read créé dans le compte Fastly à connecter par un utilisateur disposant du rôle Billing.",
   "apiKey": "Jeton d’accès",
-  "invoiced_amount": "Montant facturé"
+  "invoiced_amount": "Montant facturé",
+  "invoiced_product_region_amount": "Montant facturé par produit et région"
 }

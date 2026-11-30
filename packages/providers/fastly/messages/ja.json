@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "最新の発行済み請求書と、請求通貨での月別請求履歴。",
-  "permissions": "請求情報を閲覧できるユーザーのglobal:readトークンを使用します。",
+  "description": "発行済み請求書と、請求額に一致する製品・地域別の内訳を請求通貨で表示します。",
+  "permissions": "接続先の Fastly アカウントで Billing ロールのユーザーが作成した global:read トークンを使用します。",
   "apiKey": "アクセストークン",
-  "invoiced_amount": "請求額"
+  "invoiced_amount": "請求額",
+  "invoiced_product_region_amount": "製品・地域別の請求額"
 }

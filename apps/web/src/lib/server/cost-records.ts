@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, fastlyProductRegionCost, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -15,6 +15,16 @@ const fields = {
 const fieldEntries = Object.entries(fields);
 const columns = fieldEntries.map(([field]) => field);
 const select = fieldEntries.map(([field, key]) => `m.${field} AS ${key}`).join(', ');
+
+const fastlyDetailResource = `substr(m.resource_id,length('invoice-product-region/') + 1)`;
+export const fastlyInvoiceResource = `CASE m.metric_id WHEN 'fastly.invoiced_amount' THEN m.resource_id
+  ELSE 'invoice/' || substr(${fastlyDetailResource},1,instr(${fastlyDetailResource},'/') - 1) END`;
+export const latestFastlyInvoice = `(m.metric_id NOT IN ('fastly.invoiced_amount','${fastlyProductRegionCost}') OR EXISTS (
+  SELECT 1 FROM cost_records invoice
+  WHERE invoice.connection_id = m.connection_id AND invoice.metric_id = 'fastly.invoiced_amount'
+    AND invoice.resource_id = ${fastlyInvoiceResource}
+    AND invoice.billing_currency = m.currency AND invoice.observed_at = m.observed_at
+))`;
 
 export function costRecordWrites(db: D1Database, job: { connectionId:string; generation:number; leaseToken:string; historyDate?:string }, records: readonly CostRecord[]) {
   const statements: D1PreparedStatement[] = [];
@@ -43,8 +53,10 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
     WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified')
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
-    ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.observed_at) DESC,m.source_record_key LIMIT ?`)
-    .bind(connectionId,...(scoped ? [options.resourceId!] : []),options.limit ?? 100).all<CostRecord>();
+    ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,
+      CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,
+      m.observed_at DESC,m.source_record_key LIMIT ?`)
+    .bind(connectionId,...(scoped ? [options.resourceId!] : []),JSON.stringify([...invoiceDocumentMetrics]),options.limit ?? 100).all<CostRecord>();
   // Billing account hashes and stable source keys are internal reconciliation metadata.
   return response.results.map(({billingAccountKey: _account, sourceRecordKey: _key, ...record}) => record);
 }

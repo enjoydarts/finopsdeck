@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "Account balance, current invoice estimate, and issued invoices.",
-  "permissions": "Use an Account Read Only token. The user needs view_account and list_billing_invoices.",
+  "description": "Account balance, current invoice estimate, issued invoices and optional network transfer.",
+  "permissions": "Use an Account Read Only token. The user needs view_account and list_billing_invoices. For transfer usage, also grant view_network_usage.",
   "apiKey": "Personal access token",
   "account_balance": "Account balance",
   "current_invoice_estimate": "Current invoice estimate excluding transfer",
   "invoice_total": "Issued invoice total",
   "invoice_subtotal": "Invoice subtotal before tax",
-  "invoice_tax": "Invoice tax"
+  "invoice_tax": "Invoice tax",
+  "monthly_transfer_used_gb": "Monthly transfer used (GB)",
+  "monthly_transfer_quota_gb": "Monthly transfer allowance (GB)",
+  "monthly_transfer_billable_gb": "Monthly billable transfer (GB)"
 }

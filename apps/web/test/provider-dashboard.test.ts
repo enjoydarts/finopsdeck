@@ -57,6 +57,34 @@ test('provider chart preserves original metric series and latest corrections for
   } finally { sql.close(); }
 });
 
+test('Fastly invoice charts and product detail follow the current source document revision', async () => {
+  const {db,record,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'fastly' WHERE id = 'one'");
+  const invoice = 'fastly.invoiced_amount';
+  const detail = 'fastly.invoiced_product_region_amount';
+  const revised = '2026-11-30T12:00:00.000Z';
+  record({metricId:invoice,value:'25',resource:'invoice/123',coverage:'account'});
+  record({metricId:invoice,value:'12',resource:'invoice/123',coverage:'account',observed:revised,reportedDate:'2026-11-12'});
+  record({metricId:detail,value:'25',resource:'invoice-product-region/123/cdn/platform/old/eu'});
+  record({metricId:detail,value:'12',resource:'invoice-product-region/123/cdn/platform/new/eu',observed:revised,reportedDate:'2026-11-12'});
+  sql.exec(`INSERT INTO collection_resources VALUES
+    ('one','invoice-product-region/123/cdn/platform/old/eu','Retired charge','2026-11-29T12:00:00.000Z'),
+    ('one','invoice-product-region/123/cdn/platform/new/eu','Revised charge','2026-11-30T12:00:00.000Z')`);
+  sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billed_cost,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('one','["fastly.invoiced_amount","invoice/123"]','fastly/2','provider_api','source','USD','12','invoice/123',?,
+      'billing_cycle','resource','complete',?)`).run(invoice,revised);
+  const result = await loadDashboardSeries(db,{connectionId:'one',sections:[],interval,page:1});
+  const samples = Object.fromEntries(result.series.map(series=>[series.resourceId,series.samples.map(sample=>sample.value)]));
+  assert.deepEqual(samples,{'invoice/123':['12'],'invoice-product-region/123/cdn/platform/new/eu':['12']});
+  const resources = await loadProviderDashboardResources(db,'fastly',[{id:'one'}]);
+  assert.deepEqual(resources.map(({resourceId,resourceName})=>[resourceId,resourceName]),[
+    ['','First'],['invoice-product-region/123/cdn/platform/new/eu','Revised charge']
+  ]);
+  assert.equal(sql.prepare('SELECT count(*) AS count FROM observations').get()?.count,4);
+});
+
 test('one Aiven collection preserves distinct invoice periods on the same resource chart',async () => {
   const {db,sql} = fixture();
   try {

@@ -20,46 +20,6 @@ function fixture(origin: string, rows: Fixture, requests: string[] = [], authHea
   }
 }
 
-test('Vultr preserves signed balance and separates pending charges, issued invoices and traffic', async () => {
-  const page = await collectProviderPage('vultr',credentials,asOf,undefined,fixture('https://api.vultr.com',{
-    '/v2/account':{account:{balance:-5.12,pending_charges:0}},
-    '/v2/billing/history?per_page=100':{billing_history:[
-      {id:123456,date:'2026-11-01T01:56:20+00:00',type:'invoice',amount:7.12},
-      {id:123457,date:'2026-11-04T01:56:20+00:00',type:'payment',amount:10}
-    ]},
-    '/v2/account/bandwidth':{bandwidth:{current_month_to_date:{
-      timestamp_start:String(Date.parse('2026-11-01T00:00:00Z')/1000),timestamp_end:String(Date.parse('2026-11-19T11:00:00Z')/1000),gb_in:0,gb_out:2,
-      instance_bandwidth_credits:1000,free_bandwidth_credits:2048,purchased_bandwidth_credits:0
-    }}}
-  }))
-  assert.deepEqual(page.observations.map(point => [point.metricId,point.value]),[
-    ['vultr.account_balance','-5.12'],['vultr.pending_charges','0'],
-    ['vultr.invoice_total','7.12'],
-    ['vultr.current_month_inbound_gb','0'],['vultr.current_month_outbound_gb','2'],
-    ['vultr.instance_bandwidth_credits_gb','1000'],['vultr.free_bandwidth_credits_gb','2048'],
-    ['vultr.purchased_bandwidth_credits_gb','0']
-  ])
-  assert.equal(page.observations[1]?.quality,'estimated')
-  assert.equal(page.observations[2]?.costEvidence?.billedCost,'7.12')
-  assert.equal(page.observations[2]?.resourceId,'invoice/123456')
-})
-
-test('Akamai Linode separates its estimate from issued invoice tax and total', async () => {
-  const page = await collectProviderPage('linode',credentials,asOf,undefined,fixture('https://api.linode.com',{
-    '/v4/account':{balance:0,balance_uninvoiced:31.56},
-    '/v4/account/invoices?page=1&page_size=100':{
-      data:[{id:678,date:'2026-11-01T00:01:01',subtotal:12.25,tax:0,total:12.25}],page:1,pages:2,results:101
-    }
-  }))
-  assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.quality,point.currency]),[
-    ['linode.account_balance','0','actual','USD'],['linode.current_invoice_estimate','31.56','estimated','USD'],
-    ['linode.invoice_total','12.25','actual','USD'],['linode.invoice_subtotal','12.25','actual','USD'],
-    ['linode.invoice_tax','0','actual','USD']
-  ])
-  assert.equal(page.observations[2]?.providerUpdatedAt,'2026-11-01T00:01:01.000Z')
-  assert.equal(page.observations[2]?.costEvidence?.billedCost,'12.25')
-})
-
 test('UpCloud requests the account billing month and preserves native currency, report units and estimates', async () => {
   const page = await collectProviderPage('upcloud',credentials,asOf,undefined,fixture('https://api.upcloud.com',{
     '/1.3/account/billing/summary/2026-11':{currency:'EUR',total_amount:59.87654},

@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "Letzte gebuchte Rechnung und monatlicher Verlauf in Rechnungswährung.",
-  "permissions": "Token mit global:read und Zugriff auf Abrechnungen verwenden.",
+  "description": "Ausgestellte Rechnungen und abgeglichene Beträge nach Produkt und Region in Rechnungswährung.",
+  "permissions": "Verwenden Sie ein global:read-Token, das im gewünschten Fastly-Konto von einem Benutzer mit der Rolle Billing erstellt wurde.",
   "apiKey": "Zugriffstoken",
-  "invoiced_amount": "Rechnungsbetrag"
+  "invoiced_amount": "Rechnungsbetrag",
+  "invoiced_product_region_amount": "Rechnungsbetrag nach Produkt und Region"
 }

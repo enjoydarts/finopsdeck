@@ -22,6 +22,8 @@ export const nextSaasDefinitions:readonly ProviderDefinition[]=[
     metrics:[['used_seats','count','gauge'],['peak_seats','count','gauge'],['billable_members','count','gauge'],
       ['compute_minutes','minutes','gauge'],['monthly_compute_minutes','minutes','gauge'],['purchased_compute_minutes','minutes','gauge']]},
   {...token,id:'fastly',name:'Fastly',category:'cloud',auth:'api_token',risk:'read_only',origin:'https://api.fastly.com',
-    docsUrl:'https://www.fastly.com/documentation/reference/api/account/invoices/',scopes:['global:read','Billing access'],capabilities:['cost'],
-    history:'month',metrics:[['invoiced_amount','money','cost']],metadata:{invoiced_amount:{scope:'account',grain:'monthly',aggregation:'sum',history:true}}}
+    docsUrl:'https://www.fastly.com/documentation/reference/api/account/invoices/',scopes:['global:read','Billing role'],capabilities:['cost'],
+    history:'month',maxRequests:8,metrics:[['invoiced_amount','money','cost'],['invoiced_product_region_amount','money','cost']],
+    metadata:{invoiced_amount:{scope:'account',grain:'monthly',aggregation:'sum',history:true},
+      invoiced_product_region_amount:{scope:'resource',grain:'monthly',aggregation:'last',history:true}}}
 ]

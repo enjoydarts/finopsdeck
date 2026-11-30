@@ -1,6 +1,6 @@
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { calendarMonthSnapshotMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
 import type { Metric } from './data.ts';
 
@@ -19,6 +19,7 @@ type Page = { offset: number; limit: number; connectionId?: string };
 const pageSize = 50;
 const day = 86_400_000;
 const liveProviders = JSON.stringify(providerCatalog.filter(provider => !provider.synthetic).map(provider => provider.id));
+const nonAllocatableCosts = JSON.stringify([...nonAdditiveSpendMetrics,...invoiceDocumentMetrics]);
 
 // A late report uses the last millisecond of its closed, end-exclusive billing period.
 // For an active period or missing end, the observed cost can only speak for its collection instant.
@@ -107,7 +108,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
     .bind(JSON.stringify([...calendarMonthSnapshotMetrics]), window.from, window.to, liveProviders,
-      JSON.stringify(nonAdditiveSpendMetrics), ...(page.connectionId ? [page.connectionId] : []),
+      nonAllocatableCosts, ...(page.connectionId ? [page.connectionId] : []),
       ...(projectId ? [projectId] : []), page.limit, page.offset)
     .all<SnapshotWithRules>();
   return result.results;

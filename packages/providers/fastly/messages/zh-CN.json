@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "最新已开具账单及按结算货币显示的月度历史账单。",
-  "permissions": "使用有账单权限的用户创建的 global:read 令牌。",
+  "description": "以账单货币显示已开具的账单，以及与账单总额核对一致的产品和地区明细。",
+  "permissions": "使用拥有 Billing 角色的用户在要连接的 Fastly 账户中创建的 global:read 令牌。",
   "apiKey": "访问令牌",
-  "invoiced_amount": "账单金额"
+  "invoiced_amount": "账单金额",
+  "invoiced_product_region_amount": "按产品和地区划分的账单金额"
 }

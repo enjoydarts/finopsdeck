@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "계정 잔액, 현재 청구 예상액 및 발행된 청구서입니다.",
-  "permissions": "Account 읽기 전용 토큰을 사용하세요. 사용자에게 view_account, list_billing_invoices 권한이 필요합니다.",
+  "description": "계정 잔액, 현재 청구 예상액, 발행된 청구서 및 선택적 네트워크 전송량입니다.",
+  "permissions": "Account 읽기 전용 토큰을 사용하세요. 사용자에게 view_account, list_billing_invoices 권한이 필요합니다. 전송량을 조회하려면 view_network_usage 권한도 필요합니다.",
   "apiKey": "개인 액세스 토큰",
   "account_balance": "계정 잔액",
   "current_invoice_estimate": "데이터 전송 요금을 제외한 현재 청구 예상액",
   "invoice_total": "발행된 청구서 총액",
   "invoice_subtotal": "청구서 세전 소계",
-  "invoice_tax": "청구서 세액"
+  "invoice_tax": "청구서 세액",
+  "monthly_transfer_used_gb": "이번 달 전송 사용량(GB)",
+  "monthly_transfer_quota_gb": "월간 전송 허용량(GB)",
+  "monthly_transfer_billable_gb": "이번 달 과금 대상 전송량(GB)"
 }

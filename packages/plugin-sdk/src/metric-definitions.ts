@@ -44,7 +44,7 @@ export interface ProviderContract {
 
 export type ProviderSyncRequest = (
   | {kind:'snapshot'; cursor?:string; receivedAt?:() => string}
-  | {kind:'history'; date:string; cursor?:string}
+  | {kind:'history'; date:string; cursor?:string; receivedAt?:() => string}
 ) & {observedAt:string; signal?:AbortSignal}
 
 export type MetricObservation = {

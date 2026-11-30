@@ -95,7 +95,7 @@ export interface ProviderContext {
   /** Confirmed source currency, for reports whose API omits their denomination. */
   readonly billingCurrency?: string
   /** Bound to this connection and one statically reviewed route. */
-  readonly http: {get(page?: number): Promise<unknown>}
+  readonly http: {get(page?: number | string): Promise<unknown>}
 }
 export interface DiscoveryPage {
   readonly capabilities: readonly Capability[]

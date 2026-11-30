@@ -48,13 +48,20 @@ const costMetricRefs: Readonly<Record<string,string>> = {
   'scaleway.invoice_taxed_total':'https://www.scaleway.com/en/developers/api/billing/invoices#list-invoices'
 }
 
+export const fastlyProductRegionCost = 'fastly.invoiced_product_region_amount'
+
 /** Report-level details and funding documents can overlap the account's reported spend. */
 export const nonAdditiveSpendMetrics = [
   'digitalocean.invoice_total','github.daily_ai_credit_cost','github.daily_net_cost','openrouter.daily_byok_inference_cost',
+  fastlyProductRegionCost,
   'grafana.previous_month_logs_charge','grafana.previous_month_metrics_charge','grafana.previous_month_product_charge',
   'qdrant.monthly_gross_usage_cost','qdrant.monthly_net_usage_cost','qdrant.monthly_usage_discount','qdrant.monthly_prepaid_credits_used',
   'scaleway.invoice_taxed_total'
 ] as const
+
+export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([
+  'fastly.invoiced_amount','linode.invoice_total','vultr.invoice_total'
+])
 
 const reportedOnlyProviders = new Set(['digitalocean','github','grafana','openrouter','qdrant','scaleway'])
 export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
@@ -111,6 +118,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
     const configuredGrain = grainOf(providerId,key)
     if (!configuredGrain) continue
     try {
+      const invoiceDocument = invoiceDocumentMetrics.has(point.metricId)
+      if (invoiceDocument && !/^invoice\/\d{1,60}$/.test(point.resourceId)) continue
       const evidence = point.costEvidence
       const billingCurrency = currency(point.currency)
       const start = point.periodStart ? instant(point.periodStart) : null
@@ -141,18 +150,20 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reportedOnly = reportedOnlyProviders.has(providerId) || elasticPayment
       const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
       const billedCost = amount(evidence?.billedCost)
-      const focusInputVersion = reportedOnly ? null : evidence?.focusInputVersion ?? null
+      const focusInputVersion = reportedOnly || invoiceDocument ? null : evidence?.focusInputVersion ?? null
       const account = evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
-      const resourceId = point.coverage === 'resource' ? point.resourceId : null
+      const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
       const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
+      const fastlyInvoice = point.metricId === 'fastly.invoiced_amount'
+      // A corrected invoice keeps its source identity across changes in dates or currency.
+      const sourceKey = fastlyInvoice ? [point.metricId,point.resourceId] : [point.metricId,point.resourceId,billingCurrency,
+        atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]
       out.push({
-        // Issued Atlas rows are complete query-month revisions. The covered invoice span can change between reads.
-        connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,
-          atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]),
+        connectionId,sourceRecordKey:JSON.stringify(sourceKey),
         sourceRevision,
-        mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending || elasticPayment ? '/2' : '/1'),
+        mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending || elasticPayment || fastlyInvoice ? '/2' : '/1'),
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
@@ -161,13 +172,13 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
         chargePeriodEnd:grain === 'daily' ? end : null,
-        billedCost,effectiveCost:amount(evidence?.effectiveCost),
-        listCost:amount(evidence?.listCost),contractedCost:amount(evidence?.contractedCost),
+        billedCost,effectiveCost:invoiceDocument ? null : amount(evidence?.effectiveCost),
+        listCost:invoiceDocument ? null : amount(evidence?.listCost),contractedCost:invoiceDocument ? null : amount(evidence?.contractedCost),
         reportedCost:actual && billedCost === null ? reported : null,
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,
         serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? 'Redis' : providerId === 'openrouter' ? 'Inference' : null),
-        resourceId,metricId:point.metricId,grain,scope:point.coverage,completeness:point.completeness,observedAt
+        resourceId,metricId:point.metricId,grain,scope:invoiceDocument ? 'resource' : point.coverage,completeness:point.completeness,observedAt
       })
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause

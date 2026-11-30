@@ -277,7 +277,7 @@ test('Datadog estimate migration preserves values and changes the estimates only
 
 test('connection metric tabs separate monetary forecasts from usage in current and historical readings', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0020_observation_period_identity']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
@@ -371,6 +371,60 @@ test('Scaleway, Grafana Cloud and Qdrant Cloud preserve the original scope and a
   ]);
   assert.equal(grafana[0]?.serviceName,'Traces');
   assert.equal(grafana[0]?.resourceId,'organization/synthetic-organization/hg');
+});
+
+test('issued Fastly, Linode and Vultr invoice amounts retain their document scope and real billed-cost evidence', async () => {
+  const evidence = {billingAccountId:'synthetic-invoice-account',billedCost:'-7.25',effectiveCost:'42',
+    listCost:'50',contractedCost:'22',focusInputVersion:'1.4'};
+  const october = {periodStart:'2026-10-01T00:00:00.000Z',periodEnd:'2026-11-01T00:00:00.000Z'};
+  const invoice: ProviderObservation = {...cloud,...october,metricId:'fastly.invoiced_amount',resourceId:'invoice/123',
+    currency:'EUR',value:'-7.25',costEvidence:evidence,providerUpdatedAt:observedAt};
+  const [fastly,revised] = await mapCostRecords('fastly','f',[invoice,
+    {...invoice,periodEnd:'2026-10-29T12:00:00.000Z',currency:'CHF'}]);
+  assert.equal(fastly?.sourceRecordKey,revised?.sourceRecordKey);
+  assert.equal(fastly?.mappingVersion,'fastly/2');
+  assert.equal(fastly?.billingPeriodStart,october.periodStart);
+  assert.equal(fastly?.billingPeriodEnd,october.periodEnd);
+  assert.equal(revised?.billingPeriodEnd,'2026-10-29T12:00:00.000Z');
+  assert.equal(revised?.billingCurrency,'CHF');
+  const direct = await Promise.all(['linode','vultr'].map(providerId => mapCostRecords(providerId,providerId,[
+    {...invoice,metricId:providerId + '.invoice_total',periodStart:undefined,periodEnd:undefined,currency:'USD'}
+  ])));
+  for (const row of [fastly,revised,...direct.flat()]) {
+    assert.equal(row?.billedCost,'-7.25');
+    assert.equal(row?.sourceType,'provider_api');
+    assert.equal(row?.scope,'resource');
+    assert.equal(row?.resourceId,'invoice/123');
+    assert.equal(row?.sourceRevision,observedAt);
+    assert.deepEqual([row?.effectiveCost,row?.listCost,row?.contractedCost,row?.reportedCost,row?.focusInputVersion,
+      row?.chargePeriodStart,row?.chargePeriodEnd],Array(7).fill(null));
+  }
+  for (const [row] of direct) assert.deepEqual([row?.billingPeriodStart,row?.billingPeriodEnd],[null,null]);
+});
+
+test('Fastly invoice identity migration selects the latest document revision and preserves unrelated ledger rows', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('f','fastly','F','connected','2026-11-01',0),('l','linode','L','connected','2026-11-01',0);`);
+  const add = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,?,'provider_api','upstream',?,?,?,?,?,'billing_cycle','account','complete',?)`);
+  const insert = (id:string,metric:string,resource:string,currency:string,end:string,amount:string,at:string) => {
+    const key = JSON.stringify([metric,resource,currency,start,end]);
+    add.run(id,key,id === 'f' ? 'fastly/1' : 'linode/1',currency,start,end,amount,metric,at);
+  };
+  insert('f','fastly.invoiced_amount','invoice/123','USD',end,'24',observedAt);
+  insert('f','fastly.invoiced_amount','invoice/123','EUR','2026-11-22T00:00:00.000Z','0','2026-11-25T00:00:00.000Z');
+  insert('l','linode.invoice_total','invoice/123','USD',end,'15',observedAt);
+  migrate('0032_fastly_invoice_identity');
+  migrate('0032_fastly_invoice_identity');
+  const row = db.prepare(`SELECT source_record_key,billing_currency,billed_cost,resource_id,scope,completeness FROM cost_records WHERE connection_id='f'`).all();
+  assert.deepEqual(row.map(record => ({...record})),[{source_record_key:'["fastly.invoiced_amount","invoice/123"]',
+    billing_currency:'EUR',billed_cost:'0',resource_id:'invoice/123',scope:'resource',completeness:'unknown'}]);
+  assert.equal(db.prepare("SELECT billed_cost FROM cost_records WHERE connection_id='l'").get()?.billed_cost,'15');
 });
 
 test('the calendar-month overview deduplicates account meters and excludes closed provider reports and ambiguous Qdrant accounts', async () => {

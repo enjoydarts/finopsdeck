@@ -1,4 +1,6 @@
 import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
+import { linodeRequestBudget } from '../../linode/adapter.ts'
+import { vultrRequestBudget } from '../../vultr/adapter.ts'
 
 const apiToken = {category:'cloud',auth:'api_token'} as const
 export const civoQuotaFields = [
@@ -14,6 +16,7 @@ const civoQuotaMetrics = civoQuotaFields.flatMap(([,key,unit]): ProviderMetric[]
 const vultrInvoices = 'https://docs.vultr.com/platform/billing/view-payment-history'
 const vultrBandwidth = 'https://docs.vultr.com/platform/billing/view-bandwidth-usage'
 const linodeInvoices = 'https://techdocs.akamai.com/linode-api/reference/get-invoices'
+const linodeTransfer = {grain:'monthly',aggregation:'last',sourceDocsUrl:'https://techdocs.akamai.com/linode-api/reference/get-transfer'} as const
 const upcloudBilling = 'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details'
 const upcloudNetwork = 'https://developers.upcloud.com/api/1.3/account#get-current-network-usage'
 const leasewebInvoices = 'https://developer.leaseweb.com/docs/#tag/invoices'
@@ -24,7 +27,7 @@ const monthlyCost = {grain:'monthly',scope:'account',semantic:'money',aggregatio
 export const cloudDefinitions = [
   {
     ...apiToken,id:'vultr',name:'Vultr',origin:'https://api.vultr.com',docsUrl:vultrInvoices,
-    auth:'api_key',risk:'broad',scopes:['Manage Billing'],capabilities:['balance','cost','usage','quota'],maxRequests:3,
+    auth:'api_key',risk:'broad',scopes:['Manage Billing'],capabilities:['balance','cost','usage','quota'],maxRequests:vultrRequestBudget,
     metrics:[
       ['account_balance','money','balance'],['pending_charges','money','gauge'],['invoice_total','money','cost'],
       ['current_month_inbound_gb','units','period_total'],['current_month_outbound_gb','units','period_total'],
@@ -42,15 +45,20 @@ export const cloudDefinitions = [
   {
     ...apiToken,id:'linode',name:'Akamai Linode',origin:'https://api.linode.com',
     docsUrl:'https://techdocs.akamai.com/linode-api/reference/get-account',
-    risk:'read_only',scopes:['account:read_only','view_account','list_billing_invoices'],capabilities:['balance','cost'],maxRequests:2,
+    risk:'read_only',scopes:['account:read_only','view_account','list_billing_invoices'],
+    capabilities:['balance','cost','usage','quota'],maxRequests:linodeRequestBudget,
     metrics:[
       ['account_balance','money','balance'],['current_invoice_estimate','money','gauge'],
-      ['invoice_total','money','cost'],['invoice_subtotal','money','gauge'],['invoice_tax','money','gauge']
+      ['invoice_total','money','cost'],['invoice_subtotal','money','gauge'],['invoice_tax','money','gauge'],
+      ['monthly_transfer_used_gb','units','gauge'],['monthly_transfer_quota_gb','units','limit'],['monthly_transfer_billable_gb','units','gauge']
     ],
     metadata:{
       invoice_total:{...invoiceBasis,sourceDocsUrl:linodeInvoices},
       invoice_subtotal:{...invoiceBasis,sourceDocsUrl:linodeInvoices},
-      invoice_tax:{...invoiceBasis,sourceDocsUrl:linodeInvoices}
+      invoice_tax:{...invoiceBasis,sourceDocsUrl:linodeInvoices},
+      monthly_transfer_used_gb:linodeTransfer,
+      monthly_transfer_quota_gb:linodeTransfer,
+      monthly_transfer_billable_gb:linodeTransfer
     }
   },
   {

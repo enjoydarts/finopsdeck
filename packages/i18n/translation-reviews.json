@@ -630,7 +630,7 @@
     ]
   },
   "provider/linode": {
-    "revision": "b2e4683cb8b00dd4814041198818940aef13ef726d7cb73b14216e4a523b232a",
+    "revision": "87a96b3469078c9dd24c863d588092c5188dd79a4f4c9794eaf1f95648a01135",
     "locales": [
       "de",
       "es",
@@ -1274,7 +1274,7 @@
     ]
   },
   "provider/fastly": {
-    "revision": "54580ea2d2088972b43ef88e8a138b4f9bc14fba1477eceb53a22ee7315351cb",
+    "revision": "a96d3158027b147e93037a62b52cb7416657f0d05cf0775e8d9d40a19a1dec0a",
     "locales": [
       "de",
       "es",

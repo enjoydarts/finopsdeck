@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "帳戶餘額、目前帳單估算和已開立發票。",
-  "permissions": "使用 Account 唯讀權杖。使用者需要 view_account 和 list_billing_invoices 權限。",
+  "description": "帳戶餘額、目前帳單估算、已開立發票和選用的網路流量。",
+  "permissions": "使用 Account 唯讀權杖。使用者需要 view_account 和 list_billing_invoices 權限。查看流量還需要 view_network_usage 權限。",
   "apiKey": "個人存取權杖",
   "account_balance": "帳戶餘額",
   "current_invoice_estimate": "目前帳單估算（不含傳輸費）",
   "invoice_total": "已開立發票總額",
   "invoice_subtotal": "發票稅前小計",
-  "invoice_tax": "發票稅額"
+  "invoice_tax": "發票稅額",
+  "monthly_transfer_used_gb": "本月已用流量（GB）",
+  "monthly_transfer_quota_gb": "本月流量額度（GB）",
+  "monthly_transfer_billable_gb": "本月計費流量（GB）"
 }

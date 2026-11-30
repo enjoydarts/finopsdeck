@@ -13,6 +13,7 @@ export const cloudGuides: readonly (readonly [string, ConnectionGuide])[] = [
       ['assign','Dedicated Vultr user → Manage Billing'],
       ['open','Vultr Console → Account → Other → API'],
       ['choose','Personal Access Token → Enable API'],
+      ['assign','Access Control → Allow the collector source IP or subnet'],
       ['copy','Vultr API key','apiKey']
     ]
   }],

@@ -7,7 +7,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | AI/ML API | Experimental | Pending | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
 | Aircloud | Experimental | Pending | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
 | Aiven | Experimental | [Batch 5](aiven.md) | [Vendor documentation](https://api.aiven.io/doc/) |
-| Akamai Linode | Experimental | Pending | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
+| Akamai Linode | Experimental | [Batch 8](linode.md) | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
 | Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
 | Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
 | Apify | Experimental | Pending | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
@@ -39,7 +39,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Elastic Cloud | Experimental | [Batch 5](elastic-cloud.md) | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
 | ElevenLabs | Experimental | Pending | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
 | fal.ai | Experimental | Pending | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/billing) |
-| Fastly | Experimental | Pending | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
+| Fastly | Experimental | [Batch 8](fastly.md) | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
 | Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
 | Gandi | Experimental | Pending | [Vendor documentation](https://api.gandi.net/docs/billing/) |
 | GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
@@ -102,5 +102,5 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |
 | Venice | Experimental | Pending | [Vendor documentation](https://docs.venice.ai/api-reference/endpoint/billing/balance) |
 | Vercel | Experimental | [Batch 3](vercel.md) | [Vendor documentation](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) |
-| Vultr | Experimental | Pending | [Vendor documentation](https://docs.vultr.com/platform/billing/view-payment-history) |
+| Vultr | Experimental | [Batch 8](vultr.md) | [Vendor documentation](https://docs.vultr.com/platform/billing/view-payment-history) |
 | Wasabi | Experimental | Pending | [Vendor documentation](https://docs.wasabi.com/apidocs/stats-api-get-v1standalone-utilizations) |

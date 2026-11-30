@@ -1,7 +1,7 @@
 import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
-import { mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { fastlyProductRegionCost, mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { mapProviderQuotaWindows } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -116,6 +116,9 @@ const metricKey = ['connection_id', 'resource_id', 'metric_id', 'currency'];
 const sameMetric = metricKey.map((column) => `p.${column} = s.${column}`).join(' AND ');
 const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
+// Keep each Fastly invoice read and its detail aligned with the ledger revision, even when values repeat.
+const invoiceRevision = `s.metric_id IN ('fastly.invoiced_amount','${fastlyProductRegionCost}')`;
+const repeatableInvoice = `p.metric_id IN ('linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
 const inputMetric = `
   SELECT c.id, ${metricColumns.slice(1).map((_, index) => `entry.value ->> '$[${index}]'`).join(', ')}
   FROM connections c CROSS JOIN json_each(?) entry
@@ -125,7 +128,8 @@ const inputMetric = `
 // The write to history runs before the current row is replaced. Active costs keep
 // their observation timestamps because project allocation rules can change during a billing period.
 const compactableSnapshot = `(
-  p.kind IN ('gauge', 'balance', 'limit')
+  ${repeatableInvoice}
+  OR p.kind IN ('gauge', 'balance', 'limit')
   OR (p.kind = 'period_total' AND (p.period_start < p.period_end OR p.reset_at > p.observed_at))
   OR (p.kind = 'cost' AND p.period_start < p.period_end AND p.period_end <= p.observed_at)
 )`;
@@ -137,9 +141,10 @@ const insertObservation = `
   )
   INSERT INTO observations (${metricColumns.join(', ')})
   SELECT s.* FROM incoming s
-  WHERE NOT EXISTS (
+  WHERE ${invoiceRevision} OR NOT EXISTS (
     SELECT 1 FROM latest p
-    WHERE ${sameMetric} AND p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)
+    WHERE ${sameMetric} AND (${repeatableInvoice} OR
+      (p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)))
       AND ${compactableSnapshot} AND ${metricPayloadMatch}
       AND (p.period_end IS NULL OR p.period_end <= p.observed_at OR s.observed_at < p.period_end)
       AND (p.reset_at IS NULL OR p.reset_at <= p.observed_at OR s.observed_at < p.reset_at)
@@ -156,7 +161,7 @@ function insertArchived(guard = '') {
   return `
   WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric} ${guard})
   INSERT INTO observations (${metricColumns.join(', ')})
-  SELECT s.* FROM incoming s WHERE NOT EXISTS (
+  SELECT s.* FROM incoming s WHERE ${invoiceRevision} OR NOT EXISTS (
     SELECT 1 FROM observations p
     WHERE p.rowid = (
       SELECT p.rowid FROM observations p WHERE ${sameMetric}
@@ -229,7 +234,7 @@ function isJob(value: unknown): value is CollectionJob {
     Number.isFinite(Date.parse(job.observedAt)) && (job.historyDate === undefined || historyDate(job.historyDate));
 }
 
-async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget) {
+async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget, receiptClock: () => string) {
   const { DB } = env;
   const history = await getBackfill(DB, job.connectionId);
   if (!history || history.status !== 'pending' || history.nextDate !== job.historyDate) {
@@ -269,7 +274,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           retryAt:Math.max(page.retryAt ?? 0,accountReports.retryAt ?? 0) || undefined};
       }
     } else {
-      page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,observedAt:job.observedAt});
+      page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,observedAt:job.observedAt,
+        receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
     }
     planRestricted = page.sources?.some(source => source.restriction === 'plan_required') ?? false;
     error = planRestricted ? 'plan_required' : page.error ?? null;
@@ -326,7 +332,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
   if (!target) return;
   if (job.historyDate) {
-    await runHistoryDay(env, { ...job, historyDate: job.historyDate },target);
+    await runHistoryDay(env, { ...job, historyDate: job.historyDate },target,snapshotClock);
     return;
   }
 
@@ -340,7 +346,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     // Free Tier always reports the live month, including when the queue delivered an older job.
     if (target.providerId === 'aws') job = {...job,observedAt:new Date(Date.now()).toISOString()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
-    const receivedAt = target.providerId === 'digitalocean' ? snapshotClock : undefined;
+    const receivedAt = ['digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)

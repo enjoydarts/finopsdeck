@@ -1,11 +1,14 @@
 {
   "name": "Akamai Linode",
-  "description": "Solde, estimation de la facture en cours et factures émises.",
-  "permissions": "Utilisez un jeton Account en lecture seule. L’utilisateur doit avoir view_account et list_billing_invoices.",
+  "description": "Solde, estimation de la facture en cours, factures émises et transfert réseau facultatif.",
+  "permissions": "Utilisez un jeton Account en lecture seule. L’utilisateur doit avoir view_account et list_billing_invoices. Pour consulter le transfert, accordez aussi view_network_usage.",
   "apiKey": "Jeton d’accès personnel",
   "account_balance": "Solde du compte",
   "current_invoice_estimate": "Estimation de la facture en cours hors transfert",
   "invoice_total": "Total de la facture émise",
   "invoice_subtotal": "Sous-total de facture hors taxes",
-  "invoice_tax": "Taxes de la facture"
+  "invoice_tax": "Taxes de la facture",
+  "monthly_transfer_used_gb": "Transfert utilisé ce mois-ci (GB)",
+  "monthly_transfer_quota_gb": "Quota de transfert mensuel (GB)",
+  "monthly_transfer_billable_gb": "Transfert facturable ce mois-ci (GB)"
 }

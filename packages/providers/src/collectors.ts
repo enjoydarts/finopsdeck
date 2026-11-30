@@ -31,6 +31,8 @@ type Decoder = (payload: Record<string,unknown>, ctx: ReadContext) => RawMetric[
 export interface Adapter extends Endpoint {
   decode: Decoder
   decodeResponse?: (payload: unknown, ctx: ReadContext) => RawMetric[]
+  /** Earlier periods included alongside ongoing observations in a snapshot response. */
+  decodeSnapshotArchive?: Decoder
   pagination?: {maxRequests: number; read(http: ProviderContext['http']): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   snapshot?: false

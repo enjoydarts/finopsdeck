@@ -1,7 +1,7 @@
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
-import { ProviderError, type Manifest } from './types.ts'
+import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
@@ -14,7 +14,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page'
+  readonly pageParameter?: 'page' | 'cursor'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -147,12 +147,14 @@ export function createMongoAtlasBillingReader(manifest: Manifest, credentials: R
   }
 }
 
-function retryTimestamp(response: Response, reset?: 'relative' | 'unix' | 'digitalocean') {
+function retryTimestamp(response: Response, reset?: 'relative' | 'unix' | 'digitalocean' | 'fastly') {
   const now = Date.now();
   const value = response.headers.get('retry-after')?.trim();
   let retryAt = !value ? undefined : /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
   if (!Number.isSafeInteger(retryAt) && reset) {
-    const seconds = response.headers.get(reset === 'digitalocean' ? 'ratelimit-reset' : 'x-ratelimit-reset')?.trim();
+    const resetHeader = reset === 'fastly' ? 'fastly-ratelimit-reset' :
+      reset === 'digitalocean' ? 'ratelimit-reset' : 'x-ratelimit-reset';
+    const seconds = response.headers.get(resetHeader)?.trim();
     if (seconds && /^\d+$/.test(seconds)) retryAt = (reset === 'relative' ? now : 0) + Number(seconds) * 1_000;
   }
   return Number.isSafeInteger(retryAt) ? retryAt : undefined;
@@ -243,11 +245,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const linode = requestUrl.origin === 'https://api.linode.com'
+      const vultr = requestUrl.origin === 'https://api.vultr.com'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
-        auth === 'x-auth-token' || format === 'jsonl' || digitalOcean || grafanaBilledUsage
+        auth === 'x-auth-token' || auth === 'fastly' || format === 'jsonl' || digitalOcean || linode || vultr || grafanaBilledUsage
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (grafanaBilledUsage || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
@@ -261,8 +265,9 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         if (rateLimit) throw rateLimit
       }
       if (response.status === 429) {
+        if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
         throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' ? 'relative' :
-          requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
+          linode || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
       return {payload:await readJson(response,controller.signal,format),headers:response.headers}
@@ -279,7 +284,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 }
 
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
-export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
+export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
   if (endpoint.ociGrouping !== undefined && (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage')) {
     throw new ProviderError('invalid_manifest')
@@ -464,12 +469,15 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   }
   let remaining = manifest.jobs[0]!.maxRequests
   return {
-    async get(page?: number): Promise<unknown> {
+    async get(page?: number | string): Promise<unknown> {
       let requestUrl = url
       if (page !== undefined) {
-        if (endpoint.pageParameter !== 'page' || !Number.isSafeInteger(page) || page < 1) throw new ProviderError('unsupported_cursor')
+        const parameter = endpoint.pageParameter
+        const numbered = parameter === 'page' && typeof page === 'number' && Number.isSafeInteger(page) && page >= 1
+        const opaque = parameter === 'cursor' && typeof page === 'string' && /^[\x21-\x7e]{1,2048}$/.test(page)
+        if (!parameter || (!numbered && !opaque)) throw new ProviderError('unsupported_cursor')
         requestUrl = new URL(url)
-        requestUrl.searchParams.set(endpoint.pageParameter, String(page))
+        requestUrl.searchParams.set(parameter, String(page))
       }
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }

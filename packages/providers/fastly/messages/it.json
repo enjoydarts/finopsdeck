@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "Ultima fattura emessa e storico mensile nella valuta di fatturazione.",
-  "permissions": "Usa un token global:read di un utente con accesso alle fatture.",
+  "description": "Fatture emesse e importi riconciliati per prodotto e regione nella valuta di fatturazione.",
+  "permissions": "Usa un token global:read creato nell’account Fastly da collegare da un utente con il ruolo Billing.",
   "apiKey": "Token di accesso",
-  "invoiced_amount": "Importo fatturato"
+  "invoiced_amount": "Importo fatturato",
+  "invoiced_product_region_amount": "Importo fatturato per prodotto e regione"
 }

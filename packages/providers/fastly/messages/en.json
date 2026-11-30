@@ -1,7 +1,8 @@
 {
   "name": "Fastly",
-  "description": "Latest posted invoice and monthly invoice history in the billed currency.",
-  "permissions": "Use a global:read token from a user with billing access.",
+  "description": "Issued invoices and reconciled product and region amounts in the billed currency.",
+  "permissions": "Use a global:read token created in the target Fastly account by a user with the Billing role.",
   "apiKey": "Access token",
-  "invoiced_amount": "Invoiced amount"
+  "invoiced_amount": "Invoiced amount",
+  "invoiced_product_region_amount": "Invoiced amount by product and region"
 }

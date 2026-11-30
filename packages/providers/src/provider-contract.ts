@@ -37,11 +37,15 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
     historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
   datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
+  fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  linode:{billing:['/v4/account/invoices'],balance:['/v4/account'],
+    usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
-    historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']}
+    historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
+  vultr:{billing:['/v2/billing/history'],balance:['/v2/account'],usage:['/v2/account/bandwidth'],quotas:['/v2/account/bandwidth']}
 }
 const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
   cloudflare:[
@@ -259,7 +263,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
-  if (id === 'scaleway') {
+  if (id === 'scaleway' || id === 'linode' || id === 'vultr') {
     capabilities.resources = 'unsupported'
     capabilities.nativeFocus = 'unsupported'
   }
@@ -292,7 +296,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const states = unknownCapabilities()
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
-  if (page.resources !== undefined) states.resources = 'supported'
+  if (id === 'fastly' || id === 'linode' || id === 'vultr') states.resources = 'unsupported'
+  else if (page.resources !== undefined) states.resources = 'supported'
   if (id === 'cloudinary') {
     const usage = page.sources?.find(({id}) => id === 'billing_usage')
     if (usage) {
@@ -308,10 +313,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (id === 'scaleway' && key === 'historicalUsage' && kind !== 'history')) continue
+    if (!keys || ((id === 'scaleway' || id === 'fastly') && key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
-    // Prepaid credit lines and spending caps require evidence of the particular metric.
-    const requiresMetric = id === 'digitalocean' && key === 'quotas'
+    // Report success alone cannot establish which measurements were returned.
+    const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing'
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
@@ -328,12 +333,14 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const point of page.observations) {
     if (point.unit === 'money' && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
+    if (point.metricId === 'vultr.pending_charges') continue
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used')
     const billingDetail = id === 'scaleway' && point.unit === 'money'
+    if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' :
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
-    if (point.coverage === 'resource' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
+    if (point.coverage === 'resource' && states.resources !== 'unsupported' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
     if (kind === 'history') states.historicalUsage = 'supported'
     if (priceMetrics.has(point.metricId)) states.pricing = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'

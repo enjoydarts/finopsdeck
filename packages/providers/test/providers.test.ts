@@ -128,6 +128,46 @@ test('invalid fields, path segments and off-origin request plans fail before net
   }
   assert.throws(()=>createProviderHttp(findProvider('deepseek')!, {path:'//elsewhere.invalid',auth:'bearer'},credentials,fetch), failure('invalid_manifest'))
 })
+test('an opaque page cursor can change only its opt-in query parameter', async () => {
+  const route = {path:'/v2/billing/history?per_page=100',auth:'bearer'} as const
+  const vultr = findProvider('vultr')!
+  const requests: URL[] = []
+  const upstream: typeof fetch = async input => {
+    requests.push(new URL(String(input)))
+    return reply('{}')
+  }
+  const token = 'ab+/=&per_page=1'
+  const http = createProviderHttp(vultr,{...route,pageParameter:'cursor'},credentials,upstream)
+  for (const invalid of ['', 'with space', 'line\nbreak', 'X'.repeat(2049), 2]) {
+    await assert.rejects(http.get(invalid),failure('unsupported_cursor'))
+  }
+  await assert.rejects(createProviderHttp(vultr,route,credentials,upstream).get(token),failure('unsupported_cursor'))
+  assert.equal(requests.length,0)
+  await http.get()
+  await http.get(token)
+  assert.deepEqual(requests.map(url => [url.origin,url.pathname,[...url.searchParams]]),[
+    ['https://api.vultr.com','/v2/billing/history',[['per_page','100']]],
+    ['https://api.vultr.com','/v2/billing/history',[['per_page','100'],['cursor',token]]]
+  ])
+  const numbered = createProviderHttp(vultr,{...route,pageParameter:'page'},credentials,upstream)
+  await assert.rejects(numbered.get('2'),failure('unsupported_cursor'))
+  await numbered.get(2)
+  assert.equal(requests.at(-1)?.searchParams.get('page'),'2')
+})
+
+test('Akamai Linode 429 carries the documented Unix reset fallback and invoice routes require a complete response', async () => {
+  const linode = findProvider('linode')!
+  const endpoint = {path:'/v4/account/invoices',auth:'bearer'} as const
+  const deadline = Math.floor(Date.now()/1000) + 180
+  const throttled = createProviderHttp(linode,endpoint,credentials,
+    async () => new Response(null,{status:429,headers:{'X-RateLimit-Reset':String(deadline)}}))
+  await assert.rejects(throttled.get(),{code:'rate_limited',retryAt:deadline*1000})
+  for (const [provider,path] of [[linode,'/v4/account/invoices'],[findProvider('vultr')!,'/v2/billing/history']] as const) {
+    const partial = createProviderHttp(provider,{...endpoint,path},credentials,async () => reply('{}',206))
+    await assert.rejects(partial.get(),failure('invalid_response'))
+  }
+})
+
 test('timeout applies to fetch and to a stalled body', async () => {
   const endpoint = {path:'/user/balance',auth:'bearer'} as const
   const never: typeof fetch = () => new Promise(() => {})
