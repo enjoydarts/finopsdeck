@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "최근 30일간 조직 워크플로 사용량과 Insights 추정 크레딧입니다.",
+  "permissions": "모든 조직 프로젝트에 접근할 수 있는 개인 API 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "organization": "조직 ID 또는 슬러그",
+  "vcs": "VCS 슬러그 접두사",
+  "recent_credits": "추정 크레딧(30일)",
+  "recent_runs": "워크플로 실행 횟수(30일)",
+  "recent_duration": "워크플로 실행 시간(30일)"
+}

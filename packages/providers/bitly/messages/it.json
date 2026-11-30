@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Quote mensili del piano e link creati ogni giorno.",
+  "permissions": "Usa un token che possa leggere l’organizzazione e il piano.",
+  "apiKey": "Token di accesso",
+  "organizationId": "GUID organizzazione",
+  "plan_count": "Utilizzo mensile per funzione",
+  "plan_limit": "Quota mensile per funzione",
+  "daily_links": "Link abbreviati al giorno"
+}

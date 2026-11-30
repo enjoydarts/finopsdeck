@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "API key",
+  "permissions": "Billing reads require an Admin API key.",
+  "description": "Account balances, DIEM allocation and daily inference spend.",
+  "usd_balance": "USD balance",
+  "diem_balance": "DIEM balance",
+  "diem_allocation": "DIEM epoch allocation",
+  "bundled_credits": "Bundled credits",
+  "earned_credits": "Earned credits",
+  "daily_usd_cost": "Daily USD spend",
+  "daily_diem_used": "Daily DIEM usage"
+}

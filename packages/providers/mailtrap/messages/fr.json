@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "Statistiques quotidiennes d’envoi de tout le compte.",
+  "permissions": "Autorisez le jeton à lire les statistiques d’envoi de tout le compte.",
+  "accountId": "Identifiant du compte",
+  "apiKey": "Clé ou jeton API",
+  "daily_delivery_count": "Messages livrés par jour",
+  "daily_delivery_rate": "Taux quotidien de livraison",
+  "daily_bounce_count": "Rebonds par jour",
+  "daily_bounce_rate": "Taux quotidien de rebond",
+  "daily_open_count": "Ouvertures par jour",
+  "daily_open_rate": "Taux quotidien d’ouverture",
+  "daily_click_count": "Clics par jour",
+  "daily_click_rate": "Taux quotidien de clic",
+  "daily_spam_count": "Signalements de spam par jour",
+  "daily_spam_rate": "Taux quotidien de signalement du spam"
+}

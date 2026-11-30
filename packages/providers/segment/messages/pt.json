@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "Chamadas de API e usuários rastreados acumulados no mês.",
+  "permissions": "Use um token Public API do espaço com acesso ao consumo.",
+  "site": "Host regional da API",
+  "apiKey": "Token de acesso",
+  "month_api_calls": "Chamadas de API acumuladas no mês",
+  "identified_users": "Usuários identificados no mês",
+  "never_identified_users": "Usuários nunca identificados no mês"
+}

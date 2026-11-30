@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "Clé API",
+  "permissions": "La lecture de la facturation exige une clé API Admin.",
+  "description": "Soldes, allocation DIEM et dépenses d’inférence quotidiennes.",
+  "usd_balance": "Solde en USD",
+  "diem_balance": "Solde DIEM",
+  "diem_allocation": "Allocation de DIEM par époque",
+  "bundled_credits": "Crédits inclus",
+  "earned_credits": "Crédits gagnés",
+  "daily_usd_cost": "Dépenses quotidiennes en USD",
+  "daily_diem_used": "Consommation quotidienne de DIEM"
+}

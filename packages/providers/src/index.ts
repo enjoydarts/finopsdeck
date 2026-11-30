@@ -8,6 +8,7 @@ import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 import { adapters, observations } from './collectors.ts'
 import { organizationBilling } from './organization-billing.ts'
+import { expansionAdapters } from '../expansion/adapters.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
 import {collectNeonAccountPage,neonAccountCredentials,neonHistoryDays,neonResourceManifest} from './neon-account.ts'
 export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
@@ -35,7 +36,7 @@ function resourceFor(id: string, credentials: Record<string,string>) {
 }
 
 function providerAdapter(id: string) {
-  return organizationBilling.get(id)?.adapter ?? adapters.get(id)
+  return organizationBilling.get(id)?.adapter ?? expansionAdapters.get(id) ?? adapters.get(id)
 }
 
 export function findPlugin(id: string): ProviderPlugin | undefined {
@@ -47,9 +48,9 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   async function snapshot(ctx: ProviderContext) {
     const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId, billingCurrency:ctx.billingCurrency}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
-    const payload = object(await ctx.http.get())
-    const metrics = adapter!.decode(payload, read)
-    return metrics.length === 0 && (id === 'oci' || organizationBilling.has(id)) ? [] : observations(read,metrics)
+    const payload = await ctx.http.get()
+    const metrics = adapter!.decodeResponse ? adapter!.decodeResponse(payload,read) : adapter!.decode(object(payload),read)
+    return metrics.length === 0 && (adapter!.allowEmpty || id === 'oci' || organizationBilling.has(id)) ? [] : observations(read,metrics)
   }
   return {
     manifest,

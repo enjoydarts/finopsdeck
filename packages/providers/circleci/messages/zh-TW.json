@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "組織過去 30 天的工作流程用量，點數為 Insights 估算值。",
+  "permissions": "使用可存取組織所有專案的個人 API 權杖。",
+  "apiKey": "存取權杖",
+  "organization": "組織 ID 或代稱",
+  "vcs": "VCS 代稱前綴",
+  "recent_credits": "估算點數（30 天）",
+  "recent_runs": "工作流程執行次數（30 天）",
+  "recent_duration": "工作流程執行時間（30 天）"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "アカウントの原通貨または専用クレジットで表示する前払い残高。",
+  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "account_credits": "アカウントのクレジット",
+  "apiKey": "APIキーまたはトークン"
+}

@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "账户搜索积分、套餐配额和按量付费使用量。",
+  "plan_used": "已用套餐积分",
+  "plan_limit": "套餐积分上限",
+  "paygo_used": "已用按量付费积分",
+  "paygo_limit": "按量付费积分上限",
+  "search_credits": "Search 已用积分",
+  "extract_credits": "Extract 已用积分",
+  "crawl_credits": "Crawl 已用积分",
+  "map_credits": "Map 已用积分",
+  "research_credits": "Research 已用积分"
+}

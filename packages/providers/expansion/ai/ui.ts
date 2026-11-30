@@ -1,0 +1,46 @@
+import type { ConnectionGuide } from '../../src/provider-registration.ts'
+import aimlapi from '../../aimlapi/messages/index.ts'
+import venice from '../../venice/messages/index.ts'
+import tavily from '../../tavily/messages/index.ts'
+import firecrawl from '../../firecrawl/messages/index.ts'
+import novita from '../../novita/messages/index.ts'
+import siliconflow from '../../siliconflow/messages/index.ts'
+import nanogpt from '../../nanogpt/messages/index.ts'
+
+export const aiMessages = {aimlapi,venice,tavily,firecrawl,novita,siliconflow,nanogpt}
+export const aiGuides: readonly (readonly [string,ConnectionGuide])[] = [
+  ['aimlapi',{
+    url:'https://docs.aimlapi.com/faq/how-can-i-work-with-my-api-keys',
+    steps:[['open','AI/ML API Dashboard → Keys → API Keys'],['choose','Create API Key → FinOpsDeck'],
+      ['assign','Endpoint permissions → GET /v1/billing/balance'],['copy','API key','apiKey']]
+  }],
+  ['venice',{
+    url:'https://docs.venice.ai/guides/getting-started/generating-api-key',
+    steps:[['open','Venice → Settings → API'],['choose','Generate New API Key → API Key Type → Admin'],
+      ['choose','Generate'],['copy','Admin API key','apiKey']]
+  }],
+  ['tavily',{
+    url:'https://app.tavily.com/',
+    steps:[['open','Tavily Dashboard → API Keys'],['choose','+ → FinOpsDeck → Create'],
+      ['copy','API key for the account','apiKey']]
+  }],
+  ['firecrawl',{
+    url:'https://www.firecrawl.dev/app/api-keys',
+    steps:[['open','Firecrawl Dashboard → team selector → API Keys'],['choose','Create New API Key → FinOpsDeck'],
+      ['copy','Team API key','apiKey']]
+  }],
+  ['novita',{
+    url:'https://novita.ai/docs/api-reference/basic-authentication',
+    steps:[['open','Novita AI → Settings → API Keys'],['choose','Create API Key → FinOpsDeck'],
+      ['copy','API key for the billing account','apiKey']]
+  }],
+  ['siliconflow',{
+    url:'https://docs.siliconflow.com/en/userguide/quickstart',
+    steps:[['open','cloud.siliconflow.com → API Keys'],['choose','Create API Key'],
+      ['copy','SiliconFlow international API key','apiKey']]
+  }],
+  ['nanogpt',{
+    url:'https://nano-gpt.com/api',
+    steps:[['open','NanoGPT → API'],['choose','Create API key'],['copy','Inference API key','apiKey']]
+  }]
+]

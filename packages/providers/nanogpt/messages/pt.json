@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Saldos em USD e Nano e cotas de tokens e imagens da assinatura.",
+  "usd_balance": "Saldo em USD",
+  "nano_balance": "Saldo em Nano",
+  "daily_input_tokens_used": "Tokens de entrada diários · consumo",
+  "daily_input_tokens_remaining": "Tokens de entrada diários · restantes",
+  "daily_input_tokens_limit": "Tokens de entrada diários · limite",
+  "weekly_input_tokens_used": "Tokens de entrada semanais · consumo",
+  "weekly_input_tokens_remaining": "Tokens de entrada semanais · restantes",
+  "weekly_input_tokens_limit": "Tokens de entrada semanais · limite",
+  "daily_images_used": "Imagens diárias · consumo",
+  "daily_images_remaining": "Imagens diárias · restantes",
+  "daily_images_limit": "Imagens diárias · limite",
+  "trial_tokens_used": "Tokens de avaliação · consumo",
+  "trial_tokens_remaining": "Tokens de avaliação · restantes",
+  "trial_tokens_limit": "Tokens de avaliação · limite"
+}

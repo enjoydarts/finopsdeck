@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "선택한 지역의 조직 동시 사용량과 기기 한도입니다.",
+  "permissions": "데이터 센터 사용자 이름과 액세스 키를 사용하세요.",
+  "keyId": "사용자 이름",
+  "apiKey": "액세스 키",
+  "site": "지역 API 호스트 이름",
+  "mac_vms_in_use": "사용 중인 Mac VM",
+  "vms_in_use": "사용 중인 Windows/Android VM",
+  "mac_vm_limit": "Mac VM 한도",
+  "vm_limit": "Windows/Android VM 한도",
+  "real_device_limit": "실제 기기 한도"
+}

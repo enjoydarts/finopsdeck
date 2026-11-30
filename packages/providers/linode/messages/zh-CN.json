@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "账户余额、当前账单估算和已开具发票。",
+  "permissions": "使用 Account 只读令牌。用户需要 view_account 和 list_billing_invoices 权限。",
+  "apiKey": "个人访问令牌",
+  "account_balance": "账户余额",
+  "current_invoice_estimate": "当前账单估算（不含流量费）",
+  "invoice_total": "已开具发票总额",
+  "invoice_subtotal": "发票税前小计",
+  "invoice_tax": "发票税额"
+}

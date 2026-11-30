@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Monatliche Organisationslimits und täglich erstellte Kurzlinks.",
+  "permissions": "Token mit Lesezugriff auf Organisation und Tarif verwenden.",
+  "apiKey": "Zugriffstoken",
+  "organizationId": "Organisations-GUID",
+  "plan_count": "Monatliche Nutzung je Funktion",
+  "plan_limit": "Monatslimit je Funktion",
+  "daily_links": "Täglich gekürzte Links"
+}

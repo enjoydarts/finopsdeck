@@ -1,0 +1,9 @@
+{
+  "name": "Telnyx",
+  "description": "Saldo, crédito disponível e limite de crédito da conta.",
+  "permissions": "Use credenciais para toda a conta.",
+  "account_balance": "Saldo da conta",
+  "available_credit": "Crédito disponível",
+  "credit_limit": "Limite de crédito",
+  "apiKey": "Chave ou token de API"
+}

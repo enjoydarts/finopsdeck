@@ -1,0 +1,11 @@
+{
+  "name": "UpCloud",
+  "description": "Addebiti mensili e utilizzo e quote del traffico di rete.",
+  "permissions": "Usa il token API di un utente autorizzato a leggere la fatturazione. Il token eredita i suoi permessi.",
+  "apiKey": "Token API",
+  "current_month_usage_cost": "Addebiti di utilizzo stimati del mese",
+  "monthly_usage_cost": "Addebiti mensili di utilizzo",
+  "current_month_network_usage_bytes": "Dati inviati in rete nel mese",
+  "accumulated_network_quota_bytes": "Quota di trasferimento maturata",
+  "projected_monthly_network_quota_bytes": "Quota mensile di trasferimento prevista"
+}

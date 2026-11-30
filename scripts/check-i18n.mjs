@@ -280,7 +280,7 @@ function checkSource(path, catalog) {
 
 const catalogs = { core: checkCatalogs(join(corePath, 'messages'), keyPattern) };
 for (const entry of readdirSync(providerPath, { withFileTypes: true })) {
-  if (!entry.isDirectory() || ['src', 'test'].includes(entry.name)) continue;
+  if (!entry.isDirectory() || ['expansion', 'src', 'test'].includes(entry.name)) continue;
   try {
     catalogs['provider/' + entry.name] = checkCatalogs(join(providerPath, entry.name, 'messages'), providerKeyPattern);
   } catch (error) {

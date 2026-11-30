@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Uso y límites de sesiones del plan Automate.",
+  "permissions": "Usa el usuario y la clave de acceso de Automate.",
+  "keyId": "Nombre de usuario",
+  "apiKey": "Clave de acceso",
+  "running_sessions": "Sesiones activas",
+  "session_limit": "Límite de sesiones paralelas",
+  "queued_sessions": "Sesiones en cola",
+  "queue_limit": "Límite de cola"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Plivo",
+  "description": "主帳戶的美元現金點數。",
+  "permissions": "請使用可存取整個帳戶的憑證。",
+  "account_balance": "帳戶餘額",
+  "authId": "驗證 ID",
+  "apiKey": "API 金鑰或權杖"
+}

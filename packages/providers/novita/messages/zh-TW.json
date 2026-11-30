@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "以美元計價的帳戶餘額、信用額度與每月帳單。",
+  "available_balance": "可用餘額",
+  "cash_balance": "現金餘額",
+  "credit_limit": "信用額度",
+  "pending_charges": "待結費用",
+  "outstanding_invoices": "未付帳單金額",
+  "invoice_payable": "帳單應付金額",
+  "invoice_original": "扣除前帳單總額",
+  "invoice_cash_paid": "現金支付金額",
+  "invoice_vouchers": "抵用券支付金額",
+  "invoice_debt": "逾期金額",
+  "invoice_repaid": "已還款金額",
+  "invoice_tax": "帳單稅額",
+  "invoice_gross": "含稅帳單總額"
+}

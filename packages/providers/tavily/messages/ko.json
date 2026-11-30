@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "계정 검색 크레딧, 요금제 한도 및 종량제 사용량입니다.",
+  "plan_used": "사용한 요금제 크레딧",
+  "plan_limit": "요금제 크레딧 한도",
+  "paygo_used": "사용한 종량제 크레딧",
+  "paygo_limit": "종량제 크레딧 한도",
+  "search_credits": "Search 사용 크레딧",
+  "extract_credits": "Extract 사용 크레딧",
+  "crawl_credits": "Crawl 사용 크레딧",
+  "map_credits": "Map 사용 크레딧",
+  "research_credits": "Research 사용 크레딧"
+}

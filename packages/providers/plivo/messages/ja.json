@@ -1,0 +1,8 @@
+{
+  "name": "Plivo",
+  "description": "メインアカウントの米ドル建てクレジット。",
+  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "authId": "認証ID",
+  "apiKey": "APIキーまたはトークン"
+}

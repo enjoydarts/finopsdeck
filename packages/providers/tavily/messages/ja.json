@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "検索クレジット、プラン枠、従量課金分の利用量。",
+  "plan_used": "プランの消費クレジット",
+  "plan_limit": "プランのクレジット上限",
+  "paygo_used": "従量課金分の消費クレジット",
+  "paygo_limit": "従量課金クレジット上限",
+  "search_credits": "Search の消費クレジット",
+  "extract_credits": "Extract の消費クレジット",
+  "crawl_credits": "Crawl の消費クレジット",
+  "map_credits": "Map の消費クレジット",
+  "research_credits": "Research の消費クレジット"
+}

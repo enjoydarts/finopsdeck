@@ -1,0 +1,9 @@
+{
+  "name": "Telnyx",
+  "description": "Kontostand, verfügbares Guthaben und Kreditlimit des Kontos.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "account_balance": "Kontostand",
+  "available_credit": "Verfügbares Guthaben",
+  "credit_limit": "Kreditlimit",
+  "apiKey": "API-Schlüssel oder Token"
+}

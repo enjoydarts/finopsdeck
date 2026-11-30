@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "USD-Guthaben des internationalen SiliconFlow-Kontos.",
+  "total_balance": "Gesamtguthaben",
+  "charge_balance": "Aufgeladenes Guthaben",
+  "credit_balance": "Credit-Guthaben"
+}

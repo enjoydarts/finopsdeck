@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Crediti di ricerca, quota del piano e utilizzo a consumo.",
+  "plan_used": "Crediti del piano usati",
+  "plan_limit": "Limite crediti del piano",
+  "paygo_used": "Crediti a consumo usati",
+  "paygo_limit": "Limite crediti a consumo",
+  "search_credits": "Crediti usati per Search",
+  "extract_credits": "Crediti usati per Extract",
+  "crawl_credits": "Crediti usati per Crawl",
+  "map_credits": "Crediti usati per Map",
+  "research_credits": "Crediti usati per Research"
+}

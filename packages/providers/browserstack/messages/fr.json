@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Utilisation et limites des sessions du forfait Automate.",
+  "permissions": "Utilisez l’identifiant et la clé d’accès Automate.",
+  "keyId": "Identifiant utilisateur",
+  "apiKey": "Clé d’accès",
+  "running_sessions": "Sessions en cours",
+  "session_limit": "Limite de sessions parallèles",
+  "queued_sessions": "Sessions en attente",
+  "queue_limit": "Limite de la file"
+}

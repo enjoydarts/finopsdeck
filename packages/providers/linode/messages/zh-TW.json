@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "帳戶餘額、目前帳單估算和已開立發票。",
+  "permissions": "使用 Account 唯讀權杖。使用者需要 view_account 和 list_billing_invoices 權限。",
+  "apiKey": "個人存取權杖",
+  "account_balance": "帳戶餘額",
+  "current_invoice_estimate": "目前帳單估算（不含傳輸費）",
+  "invoice_total": "已開立發票總額",
+  "invoice_subtotal": "發票稅前小計",
+  "invoice_tax": "發票稅額"
+}

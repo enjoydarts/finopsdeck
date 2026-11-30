@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Automate 요금제의 세션 사용량과 한도입니다.",
+  "permissions": "Automate 사용자 이름과 액세스 키를 사용하세요.",
+  "keyId": "사용자 이름",
+  "apiKey": "액세스 키",
+  "running_sessions": "실행 중인 세션",
+  "session_limit": "병렬 세션 한도",
+  "queued_sessions": "대기 중인 세션",
+  "queue_limit": "대기열 한도"
+}

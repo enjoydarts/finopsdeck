@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "有效订阅及计划自动续费价格。",
+  "permissions": "在 hPanel 生成令牌。令牌继承创建者的权限，可能包括付费下单。",
+  "apiKey": "API 令牌",
+  "active_subscriptions": "有效订阅数",
+  "scheduled_renewal_price": "计划自动续费价格"
+}

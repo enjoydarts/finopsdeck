@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API du compte de facturation.",
+  "description": "Solde, limite de crédit et factures mensuelles en USD.",
+  "available_balance": "Solde disponible",
+  "cash_balance": "Solde en espèces",
+  "credit_limit": "Limite de crédit",
+  "pending_charges": "Frais en attente",
+  "outstanding_invoices": "Solde des factures impayées",
+  "invoice_payable": "Montant à payer",
+  "invoice_original": "Total avant déductions",
+  "invoice_cash_paid": "Montant payé en espèces",
+  "invoice_vouchers": "Montant réglé en bons",
+  "invoice_debt": "Montant en retard",
+  "invoice_repaid": "Dette remboursée",
+  "invoice_tax": "Taxe sur la facture",
+  "invoice_gross": "Total TTC"
+}

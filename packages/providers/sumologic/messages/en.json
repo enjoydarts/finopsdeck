@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "Account credit allocation, usage and contract forecast.",
+  "permissions": "Use an access key with View Account Overview permission.",
+  "keyId": "Access ID",
+  "apiKey": "Access key",
+  "site": "Regional API hostname",
+  "allocated_credits": "Allocated credits",
+  "used_percent": "Credits used (%)",
+  "average_daily_credits": "Average daily credits used",
+  "forecast_credits": "Forecast contract credit usage"
+}

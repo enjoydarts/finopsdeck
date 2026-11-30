@@ -1,0 +1,8 @@
+{
+  "name": "Plivo",
+  "description": "Créditos em dólares americanos da conta principal.",
+  "permissions": "Use credenciais para toda a conta.",
+  "account_balance": "Saldo da conta",
+  "authId": "ID de autenticação",
+  "apiKey": "Chave ou token de API"
+}

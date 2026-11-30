@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "USD 및 Nano 잔액과 구독 토큰 및 이미지 한도입니다.",
+  "usd_balance": "USD 잔액",
+  "nano_balance": "Nano 잔액",
+  "daily_input_tokens_used": "일별 입력 토큰 · 사용량",
+  "daily_input_tokens_remaining": "일별 입력 토큰 · 잔여량",
+  "daily_input_tokens_limit": "일별 입력 토큰 · 한도",
+  "weekly_input_tokens_used": "주별 입력 토큰 · 사용량",
+  "weekly_input_tokens_remaining": "주별 입력 토큰 · 잔여량",
+  "weekly_input_tokens_limit": "주별 입력 토큰 · 한도",
+  "daily_images_used": "일별 이미지 · 사용량",
+  "daily_images_remaining": "일별 이미지 · 잔여량",
+  "daily_images_limit": "일별 이미지 · 한도",
+  "trial_tokens_used": "체험판 토큰 · 사용량",
+  "trial_tokens_remaining": "체험판 토큰 · 잔여량",
+  "trial_tokens_limit": "체험판 토큰 · 한도"
+}

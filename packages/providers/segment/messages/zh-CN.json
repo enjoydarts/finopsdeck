@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "用量月份内工作区 API 调用和跟踪用户的累计数。",
+  "permissions": "使用可查看用量的工作区公共 API 令牌。",
+  "site": "区域 API 主机名",
+  "apiKey": "访问令牌",
+  "month_api_calls": "本月累计 API 调用次数",
+  "identified_users": "本月已识别用户数",
+  "never_identified_users": "本月从未识别的用户数"
+}

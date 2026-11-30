@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "Account balance, current invoice estimate, and issued invoices.",
+  "permissions": "Use an Account Read Only token. The user needs view_account and list_billing_invoices.",
+  "apiKey": "Personal access token",
+  "account_balance": "Account balance",
+  "current_invoice_estimate": "Current invoice estimate excluding transfer",
+  "invoice_total": "Issued invoice total",
+  "invoice_subtotal": "Invoice subtotal before tax",
+  "invoice_tax": "Invoice tax"
+}

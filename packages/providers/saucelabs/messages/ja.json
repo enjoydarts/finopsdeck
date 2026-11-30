@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "選択リージョンの組織全体の同時実行数と端末上限。",
+  "permissions": "このデータセンターのユーザー名とアクセスキーを使用します。",
+  "keyId": "ユーザー名",
+  "apiKey": "アクセスキー",
+  "site": "リージョンのAPIホスト名",
+  "mac_vms_in_use": "使用中のMac VM",
+  "vms_in_use": "使用中のWindows／Android VM",
+  "mac_vm_limit": "Mac VM上限",
+  "vm_limit": "Windows／Android VM上限",
+  "real_device_limit": "実機の上限"
+}

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {collectProviderPage,collectProviderHistory} from '../src/index.ts'
+
+const now = '2026-11-01T06:00:00.000Z'
+const key = {apiKey:'example'}
+type Routes = Record<string, unknown>
+function mock(origin: string, routes: Routes, authorization: string, accept?:string): typeof fetch {
+  return async (input,init) => {
+    const url = new URL(String(input))
+    assert.equal(url.origin,origin)
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    assert.equal(new Headers(init?.headers).get('authorization'),authorization)
+    if (accept) assert.equal(new Headers(init?.headers).get('accept'),accept)
+    const route = url.pathname + url.search
+    assert.ok(Object.hasOwn(routes,route),route)
+    return Response.json(routes[route])
+  }
+}
+const basic = 'Basic ' + btoa('user:example')
+const bearer = 'Bearer example'
+
+test('BrowserStack keeps plan-wide concurrency and queue limits distinct',async()=>{
+  const page=await collectProviderPage('browserstack',{...key,keyId:'user'},now,undefined,mock('https://api.browserstack.com',{
+    '/automate/plan.json':{parallel_sessions_running:2,parallel_sessions_max_allowed:10,queued_sessions:0,queued_sessions_max_allowed:50,team_parallel_sessions_max_allowed:3}
+  },basic))
+  assert.deepEqual(page.observations.map(x=>[x.metricId,x.value]),[
+    ['browserstack.running_sessions','2'],['browserstack.session_limit','10'],['browserstack.queued_sessions','0'],['browserstack.queue_limit','50']])
+})
+test('Sauce Labs reads organization allocations for the selected region and omits unreliable real device usage',async()=>{
+  const site='api.eu-central-1.saucelabs.com'
+  const page=await collectProviderPage('saucelabs',{...key,keyId:'user',site},now,undefined,mock('https://'+site,{
+    '/rest/v1.2/users/user/concurrency':{concurrency:{organization:{current:{mac_vms:2,vms:3,rds:0},allowed:{mac_vms:5,vms:8,rds:7}},team:{current:{vms:1}}}}
+  },basic))
+  assert.deepEqual(page.observations.map(x=>x.value),['2','3','5','8','7'])
+})
+test('CircleCI decodes only the organization totals and labels Insights credits as estimated',async()=>{
+  const page=await collectProviderPage('circleci',{...key,vcs:'gh',organization:'example'},now,undefined,mock('https://circleci.com',{
+    '/api/v2/insights/gh/example/summary?reporting-window=last-30-days':{org_data:{metrics:{total_runs:24,total_duration_secs:2345,total_credits_used:713}},org_project_data:[{metrics:{total_runs:1}}]}
+  },bearer))
+  assert.deepEqual(page.observations.map(x=>[x.value,x.quality]),[['713','estimated'],['24','actual'],['2345','actual']])
+})
+test('Sumo Logic keeps a fractional forecast separate from actual contract credit usage',async()=>{
+  const site='api.jp.sumologic.com'
+  const page=await collectProviderPage('sumologic',{...key,keyId:'user',site},now,undefined,mock('https://'+site,{
+    '/api/v1/account/status':{pricingModel:'credits',totalCredits:899},'/api/v1/account/usageForecast':{usagePercentage:1.2,averageUsage:2.75,forecastedUsage:45.57}
+  },basic))
+  assert.deepEqual(page.observations.map(x=>[x.value,x.quality]),[['899','actual'],['1.2','actual'],['2.75','actual'],['45.57','estimated']])
+})
+test('PagerDuty reports each license separately and preserves unlimited availability as absent',async()=>{
+  const site='api.eu.pagerduty.com'
+  const page=await collectProviderPage('pagerduty',{...key,site},now,undefined,mock('https://'+site,{
+    '/licenses':{licenses:[{id:'P123',current_value:13,allocations_available:17},{id:'P456',current_value:9,allocations_available:null}]}
+  },'Token token=example','application/vnd.pagerduty+json;version=2'))
+  assert.deepEqual(page.observations.map(x=>[x.value,x.resourceId]),[['13','license/P123'],['17','license/P123'],['9','license/P456']])
+})
+test('Segment selects the requested UTC date from cumulative workspace records across the month boundary',async()=>{
+  const site='eu1.api.segmentapis.com'
+  const paths={
+    '/usage/api-calls/daily?pagination.count=31&period=2026-10-01':{data:{dailyWorkspaceAPICallsUsage:[{timestamp:'2026-10-30T12:00:00Z',apiCalls:'50'},{timestamp:'2026-10-31T12:00:00Z',apiCalls:'82'}],pagination:{next:null}}},
+    '/usage/mtu/daily?pagination.count=31&period=2026-10-01':{data:{dailyWorkspaceMTUUsage:[{timestamp:'2026-10-31T12:00:00Z',identified:'33',neverIdentified:'5'}],pagination:{next:null}}}
+  }
+  const page=await collectProviderHistory('segment',{...key,site},'2026-10-31',now,mock('https://'+site,paths,bearer))
+  assert.deepEqual(page.observations.map(x=>[x.value,x.reportedDate]),[['82','2026-10-31'],['33','2026-10-31'],['5','2026-10-31']])
+})
+test('Bitly monthly limit counters stay separated by feature and daily shorten count history is date-scoped',async()=>{
+  const credentials={...key,organizationId:'O123'}
+  const dayPath='/v4/organizations/O123/shorten_counts?unit=day&units=1&unit_reference=2026-10-31T23%3A59%3A59Z'
+  const routes={
+    '/v4/organizations/O123/plan_limits':{organization_guid:'O123',plan_limits:[{name:'api_calls',count:18,limit:1000},{name:'links',count:0,limit:10}]},
+    [dayPath]:{unit:'day',units:1,metrics:[{key:'2026-10-31',value:4}]}
+  }
+  const page=await collectProviderPage('bitly',credentials,now,undefined,mock('https://api-ssl.bitly.com',routes,bearer))
+  assert.deepEqual(page.observations.map(x=>x.value),['18','1000','0','10','4'])
+  const history=await collectProviderHistory('bitly',credentials,'2026-10-31',now,mock('https://api-ssl.bitly.com',routes,bearer))
+  assert.deepEqual(history.observations.map(x=>x.value),['4'])
+})

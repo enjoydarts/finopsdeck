@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da equipe que deseja monitorar.",
+  "description": "Saldo, franquia e consumo mensal de créditos da equipe.",
+  "remaining_credits": "Créditos restantes da equipe",
+  "plan_credits": "Franquia de créditos do plano",
+  "period_usage": "Créditos usados por mês"
+}

@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "USD- und Nano-Guthaben sowie Token- und Bildkontingente des Abos.",
+  "usd_balance": "USD-Guthaben",
+  "nano_balance": "Nano-Guthaben",
+  "daily_input_tokens_used": "Tägliche Eingabetokens · Verbrauch",
+  "daily_input_tokens_remaining": "Tägliche Eingabetokens · verbleibend",
+  "daily_input_tokens_limit": "Tägliche Eingabetokens · Limit",
+  "weekly_input_tokens_used": "Wöchentliche Eingabetokens · Verbrauch",
+  "weekly_input_tokens_remaining": "Wöchentliche Eingabetokens · verbleibend",
+  "weekly_input_tokens_limit": "Wöchentliche Eingabetokens · Limit",
+  "daily_images_used": "Tägliche Bilder · Verbrauch",
+  "daily_images_remaining": "Tägliche Bilder · verbleibend",
+  "daily_images_limit": "Tägliche Bilder · Limit",
+  "trial_tokens_used": "Test-Tokens · Verbrauch",
+  "trial_tokens_remaining": "Test-Tokens · verbleibend",
+  "trial_tokens_limit": "Test-Tokens · Limit"
+}

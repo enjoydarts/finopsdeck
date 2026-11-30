@@ -1,0 +1,9 @@
+{
+  "name": "Telnyx",
+  "description": "계정 잔액, 사용 가능 크레딧 및 크레딧 한도.",
+  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_balance": "계정 잔액",
+  "available_credit": "사용 가능 크레딧",
+  "credit_limit": "크레딧 한도",
+  "apiKey": "API 키 또는 토큰"
+}

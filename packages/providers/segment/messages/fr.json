@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "Appels API et utilisateurs suivis cumulés dans le mois.",
+  "permissions": "Utilisez un jeton Public API de l’espace ayant accès aux données d’utilisation.",
+  "site": "Hôte régional de l’API",
+  "apiKey": "Jeton d’accès",
+  "month_api_calls": "Appels API depuis le début du mois",
+  "identified_users": "Utilisateurs identifiés ce mois-ci",
+  "never_identified_users": "Utilisateurs jamais identifiés ce mois-ci"
+}

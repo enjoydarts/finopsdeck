@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "Chiave API",
+  "permissions": "Autorizza GET /v1/billing/balance per una chiave API standard.",
+  "description": "Crediti dell’account e soglia di saldo basso.",
+  "balance_credits": "Saldo crediti",
+  "low_balance_threshold": "Soglia di avviso saldo basso"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "UpCloud",
+  "description": "账户月度用量费用，以及网络流量池使用量和额度。",
+  "permissions": "使用可读取账单明细的用户 API 令牌。令牌继承该用户权限。",
+  "apiKey": "API 令牌",
+  "current_month_usage_cost": "本月用量费用估算",
+  "monthly_usage_cost": "月度用量费用",
+  "current_month_network_usage_bytes": "本月网络发送流量",
+  "accumulated_network_quota_bytes": "截至目前累计的网络传输额度",
+  "projected_monthly_network_quota_bytes": "预计月度网络传输额度"
+}

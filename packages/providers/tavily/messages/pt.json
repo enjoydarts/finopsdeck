@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Créditos de busca, franquia do plano e uso sob demanda.",
+  "plan_used": "Créditos usados do plano",
+  "plan_limit": "Limite de créditos do plano",
+  "paygo_used": "Créditos sob demanda usados",
+  "paygo_limit": "Limite de créditos sob demanda",
+  "search_credits": "Créditos usados em Search",
+  "extract_credits": "Créditos usados em Extract",
+  "crawl_credits": "Créditos usados em Crawl",
+  "map_credits": "Créditos usados em Map",
+  "research_credits": "Créditos usados em Research"
+}

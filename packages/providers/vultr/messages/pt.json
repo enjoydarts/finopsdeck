@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "Saldo, cobranças pendentes, faturas emitidas e largura de banda do Cloud Compute.",
+  "permissions": "Use a chave de API de um usuário dedicado com Manage Billing. Essa permissão também permite alterações no faturamento.",
+  "apiKey": "Chave de API",
+  "account_balance": "Saldo da conta",
+  "pending_charges": "Cobranças pendentes",
+  "invoice_total": "Total da fatura emitida",
+  "current_month_inbound_gb": "Transferência de entrada no mês (GB)",
+  "current_month_outbound_gb": "Transferência de saída no mês (GB)",
+  "instance_bandwidth_credits_gb": "Franquia de largura de banda das instâncias (GB)",
+  "free_bandwidth_credits_gb": "Franquia gratuita de largura de banda (GB)",
+  "purchased_bandwidth_credits_gb": "Franquia comprada de largura de banda (GB)"
+}

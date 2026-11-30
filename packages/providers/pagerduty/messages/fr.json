@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "Sièges attribués et disponibles par licence.",
+  "permissions": "Créez une clé REST d’accès général en lecture seule.",
+  "site": "Hôte régional de l’API",
+  "apiKey": "Clé d’accès",
+  "allocated_seats": "Sièges attribués",
+  "available_seats": "Sièges disponibles"
+}

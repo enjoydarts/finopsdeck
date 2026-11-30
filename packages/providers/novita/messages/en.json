@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Account balance, credit limit and monthly invoices in USD.",
+  "available_balance": "Available balance",
+  "cash_balance": "Cash balance",
+  "credit_limit": "Credit limit",
+  "pending_charges": "Pending charges",
+  "outstanding_invoices": "Outstanding invoice balance",
+  "invoice_payable": "Invoice amount payable",
+  "invoice_original": "Invoice total before deductions",
+  "invoice_cash_paid": "Paid in cash",
+  "invoice_vouchers": "Paid by vouchers",
+  "invoice_debt": "Overdue amount",
+  "invoice_repaid": "Repaid amount",
+  "invoice_tax": "Invoice tax",
+  "invoice_gross": "Invoice total including tax"
+}

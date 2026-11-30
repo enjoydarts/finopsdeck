@@ -1,6 +1,13 @@
 # Provider verification matrix
 
-The registry contains **42 external services and 655 distinct metric IDs**. Each adapter has tests with payloads shaped like the documented API. The local fixture adds one demonstration metric. The table lists representative endpoints. See the [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) sections for additional reports. Live verification is recorded where available.
+The registry contains **67 external services and 787 distinct metric IDs**. Each adapter has tests with payloads shaped like the documented API. The local fixture adds one demonstration metric. The table lists representative endpoints. See the [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) sections for additional reports. Live verification is recorded where available.
+
+The following provider references describe authentication, endpoint details, billing semantics, and data limits for additional services.
+
+- Vultr, Akamai Linode, UpCloud, Leaseweb, Civo and Hostinger. [Cloud infrastructure](providers/expansion-cloud.md)
+- AI/ML API, Venice, Tavily, Firecrawl, Novita AI, SiliconFlow and NanoGPT. [AI and search APIs](providers/expansion-ai.md)
+- BrowserStack, Sauce Labs, CircleCI, Sumo Logic, PagerDuty, Segment and Bitly. [Developer SaaS](providers/expansion-saas.md)
+- Telnyx, Bird, Plivo, BulkSMS and Mailtrap. [Communications](providers/expansion-communications.md)
 
 | Provider and official reference | Read endpoint | Credential and plan conditions | Reported metrics |
 | --- | --- | --- | --- |

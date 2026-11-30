@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "Clave API",
+  "permissions": "Usa una clave API de la cuenta de facturación.",
+  "description": "Saldo, límite de crédito y facturas mensuales en USD.",
+  "available_balance": "Saldo disponible",
+  "cash_balance": "Saldo en efectivo",
+  "credit_limit": "Límite de crédito",
+  "pending_charges": "Cargos pendientes",
+  "outstanding_invoices": "Saldo de facturas pendientes",
+  "invoice_payable": "Importe a pagar de la factura",
+  "invoice_original": "Total antes de deducciones",
+  "invoice_cash_paid": "Pagado en efectivo",
+  "invoice_vouchers": "Pagado con vales",
+  "invoice_debt": "Importe vencido",
+  "invoice_repaid": "Importe reembolsado de la deuda",
+  "invoice_tax": "Impuestos de la factura",
+  "invoice_gross": "Total con impuestos"
+}

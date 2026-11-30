@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "Solde, frais en attente, factures émises et bande passante de Cloud Compute.",
+  "permissions": "Utilisez la clé API d’un utilisateur dédié doté de Manage Billing. Cette autorisation permet aussi de modifier la facturation.",
+  "apiKey": "Clé API",
+  "account_balance": "Solde du compte",
+  "pending_charges": "Frais en attente",
+  "invoice_total": "Total de la facture émise",
+  "current_month_inbound_gb": "Transfert entrant ce mois-ci (Go)",
+  "current_month_outbound_gb": "Transfert sortant ce mois-ci (Go)",
+  "instance_bandwidth_credits_gb": "Quota de bande passante des instances (Go)",
+  "free_bandwidth_credits_gb": "Quota gratuit de bande passante (Go)",
+  "purchased_bandwidth_credits_gb": "Quota de bande passante acheté (Go)"
+}

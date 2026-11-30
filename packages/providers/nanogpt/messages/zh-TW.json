@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "美元與 Nano 餘額以及訂閱的權杖與影像配額。",
+  "usd_balance": "美元餘額",
+  "nano_balance": "Nano 餘額",
+  "daily_input_tokens_used": "每日輸入權杖 · 已用",
+  "daily_input_tokens_remaining": "每日輸入權杖 · 剩餘",
+  "daily_input_tokens_limit": "每日輸入權杖 · 上限",
+  "weekly_input_tokens_used": "每週輸入權杖 · 已用",
+  "weekly_input_tokens_remaining": "每週輸入權杖 · 剩餘",
+  "weekly_input_tokens_limit": "每週輸入權杖 · 上限",
+  "daily_images_used": "每日影像 · 已用",
+  "daily_images_remaining": "每日影像 · 剩餘",
+  "daily_images_limit": "每日影像 · 上限",
+  "trial_tokens_used": "試用權杖 · 已用",
+  "trial_tokens_remaining": "試用權杖 · 剩餘",
+  "trial_tokens_limit": "試用權杖 · 上限"
+}

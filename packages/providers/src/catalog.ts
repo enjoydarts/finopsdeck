@@ -1,8 +1,10 @@
-import type { Capability, CredentialField, Manifest, MetricKind, Unit, ConnectionDefinition } from '../../plugin-sdk/src/types.ts'
+import type { Capability, CredentialField, Manifest } from '../../plugin-sdk/src/types.ts'
+import type { ProviderDefinition } from './provider-registration.ts'
 import { validateManifests } from '../../plugin-sdk/src/validation.ts'
 import { ociUsageOrigins } from '../../plugin-sdk/src/oci-usage.ts'
 import { datadogOrigins } from '../../plugin-sdk/src/datadog-sites.ts'
 import { clickHouseCloudMetrics } from '../clickhouse_cloud/metrics.ts'
+import { expansionDefinitions } from '../expansion/definitions.ts'
 import { platformMetrics } from './platform-metrics.ts'
 import { priorityMetrics } from './priority-metrics.ts'
 import { serviceMetrics } from './service-metrics.ts'
@@ -13,27 +15,11 @@ const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', 
 const upstashFields: readonly CredentialField[] = [
   {id:'email', kind:'text', labelKey:'email', required:true}, apiKey
 ]
-type Metric = readonly [string, Unit, MetricKind]
-interface Definition {
-  id: string
-  name: string
-  category: string
-  docsUrl: string
-  capabilities: Capability[]
-  origin?: string | readonly string[]
-  auth: ConnectionDefinition['kind']
-  risk: ConnectionDefinition['risk']
-  scopes?: string[]
-  fields?: readonly CredentialField[]
-  minIntervalSeconds?: number
-  maxRequests?: number
-  metrics: Metric[]
-}
 const primaryMetrics = new Set<string>()
 export function isPrimaryMetric(key: string): boolean {
   return primaryMetrics.has(key)
 }
-function manifest(def: Definition): Manifest {
+function manifest(def: ProviderDefinition): Manifest {
   for (const [key] of def.metrics) primaryMetrics.add(def.id + '.' + key)
   const synthetic = def.auth === 'manual'
   const fields = def.fields ?? (synthetic ? [] : [apiKey])
@@ -67,6 +53,7 @@ function manifest(def: Definition): Manifest {
 }
 
 export const providerCatalog: readonly Manifest[] = [
+  ...expansionDefinitions.map(manifest),
   manifest({
     id:'fixture', name:'Synthetic fixture', category:'testing', docsUrl:'',
     capabilities:['balance'], auth:'manual', risk:'read_only', metrics:[['sample_balance','money','balance']]

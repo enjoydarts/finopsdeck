@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "Infrastrukturnutzung und Ressourcenkontingente des Kontos.",
+  "permissions": "Verwende den API-Schlüssel deines Civo-Kontos. Er kann auch Cloud-Ressourcen verwalten.",
+  "apiKey": "API-Schlüssel",
+  "instances_used": "Verwendete Instanzen",
+  "instances_limit": "Instanzlimit",
+  "cpu_cores_used": "Verwendete CPU-Kerne",
+  "cpu_cores_limit": "CPU-Kernlimit",
+  "memory_mb_used": "Belegter Arbeitsspeicher (MB)",
+  "memory_mb_limit": "Arbeitsspeicherlimit (MB)",
+  "disk_gb_used": "Belegter Speicherplatz (GB)",
+  "disk_gb_limit": "Speicherplatzlimit (GB)",
+  "volumes_used": "Verwendete Volumes",
+  "volumes_limit": "Volume-Limit",
+  "snapshots_used": "Verwendete Snapshots",
+  "snapshots_limit": "Snapshot-Limit",
+  "public_ip_addresses_used": "Verwendete öffentliche IP-Adressen",
+  "public_ip_addresses_limit": "Limit für öffentliche IP-Adressen"
+}

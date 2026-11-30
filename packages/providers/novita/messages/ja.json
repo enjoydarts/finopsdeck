@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "米ドル建ての残高、与信限度額、月別請求書。",
+  "available_balance": "利用可能残高",
+  "cash_balance": "チャージ残高",
+  "credit_limit": "与信限度額",
+  "pending_charges": "未確定の請求額",
+  "outstanding_invoices": "請求書の未払残高",
+  "invoice_payable": "請求額",
+  "invoice_original": "控除前の請求額",
+  "invoice_cash_paid": "現金での支払額",
+  "invoice_vouchers": "クーポンでの支払額",
+  "invoice_debt": "延滞額",
+  "invoice_repaid": "返済額",
+  "invoice_tax": "請求書の税額",
+  "invoice_gross": "税込み請求額"
+}

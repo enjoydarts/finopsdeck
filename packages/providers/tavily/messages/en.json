@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "Account search credits, plan allowance and pay-as-you-go usage.",
+  "plan_used": "Plan credits used",
+  "plan_limit": "Plan credit limit",
+  "paygo_used": "Pay-as-you-go credits used",
+  "paygo_limit": "Pay-as-you-go credit limit",
+  "search_credits": "Search credits used",
+  "extract_credits": "Extract credits used",
+  "crawl_credits": "Crawl credits used",
+  "map_credits": "Map credits used",
+  "research_credits": "Research credits used"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "Clé API",
+  "permissions": "Autorisez GET /v1/billing/balance pour une clé API standard.",
+  "description": "Crédits du compte et seuil d’alerte de solde.",
+  "balance_credits": "Solde de crédits",
+  "low_balance_threshold": "Seuil d’alerte de solde faible"
+}

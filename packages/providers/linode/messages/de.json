@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "Kontostand, aktuelle Rechnungsschätzung und ausgestellte Rechnungen.",
+  "permissions": "Verwende einen Account-Token mit Lesezugriff. Der Benutzer benötigt view_account und list_billing_invoices.",
+  "apiKey": "Persönliches Zugriffstoken",
+  "account_balance": "Kontostand",
+  "current_invoice_estimate": "Aktuelle Rechnungsschätzung ohne Datenübertragung",
+  "invoice_total": "Betrag der ausgestellten Rechnung",
+  "invoice_subtotal": "Rechnungsbetrag vor Steuern",
+  "invoice_tax": "Steuern auf der Rechnung"
+}

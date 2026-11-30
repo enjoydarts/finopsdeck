@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "Concurrencia y cupos de dispositivos de la organización por región.",
+  "permissions": "Usa el usuario y la clave del centro de datos.",
+  "keyId": "Nombre de usuario",
+  "apiKey": "Clave de acceso",
+  "site": "Host regional de la API",
+  "mac_vms_in_use": "VM Mac en uso",
+  "vms_in_use": "VM Windows/Android en uso",
+  "mac_vm_limit": "Límite de VM Mac",
+  "vm_limit": "Límite de VM Windows/Android",
+  "real_device_limit": "Límite de dispositivos físicos"
+}

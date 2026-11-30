@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "账户范围的基础设施使用量和资源配额。",
+  "permissions": "使用 Civo 账户的 API 密钥。该密钥也可管理云资源。",
+  "apiKey": "API 密钥",
+  "instances_used": "已用实例数",
+  "instances_limit": "实例数上限",
+  "cpu_cores_used": "已用 CPU 核心",
+  "cpu_cores_limit": "CPU 核心上限",
+  "memory_mb_used": "已用内存（MB）",
+  "memory_mb_limit": "内存上限（MB）",
+  "disk_gb_used": "已用磁盘空间（GB）",
+  "disk_gb_limit": "磁盘空间上限（GB）",
+  "volumes_used": "已用卷数",
+  "volumes_limit": "卷数上限",
+  "snapshots_used": "已用快照数",
+  "snapshots_limit": "快照数上限",
+  "public_ip_addresses_used": "已用公网 IP 地址数",
+  "public_ip_addresses_limit": "公网 IP 地址数上限"
+}

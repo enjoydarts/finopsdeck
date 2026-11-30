@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "API 金鑰",
+  "permissions": "使用計費帳戶的 API 金鑰。",
+  "description": "帳戶搜尋點數、方案配額與隨用隨付用量。",
+  "plan_used": "已用方案點數",
+  "plan_limit": "方案點數上限",
+  "paygo_used": "已用隨用隨付點數",
+  "paygo_limit": "隨用隨付點數上限",
+  "search_credits": "Search 已用點數",
+  "extract_credits": "Extract 已用點數",
+  "crawl_credits": "Crawl 已用點數",
+  "map_credits": "Map 已用點數",
+  "research_credits": "Research 已用點數"
+}

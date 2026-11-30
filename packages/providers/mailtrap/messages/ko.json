@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "계정 전체의 일일 이메일 발송 통계.",
+  "permissions": "토큰에 계정 전체의 이메일 발송 통계 읽기 권한을 부여하세요.",
+  "accountId": "계정 ID",
+  "apiKey": "API 키 또는 토큰",
+  "daily_delivery_count": "일일 배달 수",
+  "daily_delivery_rate": "일일 배달률",
+  "daily_bounce_count": "일일 반송 수",
+  "daily_bounce_rate": "일일 반송률",
+  "daily_open_count": "일일 열람 수",
+  "daily_open_rate": "일일 열람률",
+  "daily_click_count": "일일 클릭 수",
+  "daily_click_rate": "일일 클릭률",
+  "daily_spam_count": "일일 스팸 신고 수",
+  "daily_spam_rate": "일일 스팸 신고율"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "Saldo, addebiti in sospeso, fatture emesse e larghezza di banda Cloud Compute.",
+  "permissions": "Usa la chiave API di un utente dedicato con Manage Billing. Il permesso consente anche modifiche alla fatturazione.",
+  "apiKey": "Chiave API",
+  "account_balance": "Saldo del conto",
+  "pending_charges": "Addebiti in sospeso",
+  "invoice_total": "Totale della fattura emessa",
+  "current_month_inbound_gb": "Traffico in entrata del mese (GB)",
+  "current_month_outbound_gb": "Traffico in uscita del mese (GB)",
+  "instance_bandwidth_credits_gb": "Quota di banda delle istanze (GB)",
+  "free_bandwidth_credits_gb": "Quota di banda gratuita (GB)",
+  "purchased_bandwidth_credits_gb": "Quota di banda acquistata (GB)"
+}

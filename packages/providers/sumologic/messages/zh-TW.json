@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "帳戶點數配額、用量與合約預測。",
+  "permissions": "使用具備 View Account Overview 權限的存取金鑰。",
+  "keyId": "存取 ID",
+  "apiKey": "存取金鑰",
+  "site": "區域 API 主機名稱",
+  "allocated_credits": "已分配點數",
+  "used_percent": "點數使用率 (%)",
+  "average_daily_credits": "每日平均使用點數",
+  "forecast_credits": "合約預估使用點數"
+}

@@ -50,6 +50,31 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | `twilio.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/twilio-icon.svg) | CC0 collection |
 | `upstash.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/upstash-icon.svg) | CC0 collection |
 | `vercel.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/vercel-icon.svg) | CC0 collection |
+| `vultr.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/vultr.svg) | CC0 collection |
+| `linode.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/linode.svg) | CC0 collection |
+| `upcloud.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/upcloud.svg) | CC0 collection |
+| `leaseweb.svg` | FinOpsDeck | Text badge for provider identification. |
+| `civo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/civo.svg) | CC0 collection |
+| `hostinger.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/hostinger.svg) | CC0 collection |
+| `telnyx.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/telnyx.svg) | CC0 collection |
+| `bird.svg` | [Published SVG](https://bird.com/images/bird-logotype-navigation.svg) | Source artwork |
+| `plivo.svg` | [Published SVG](https://www.plivo.com/images/brand/plivo-logo-primary.svg) | Source artwork |
+| `bulksms.svg` | FinOpsDeck | Text badge for provider identification. |
+| `mailtrap.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/mailtrap.svg) | CC0 collection |
+| `aimlapi.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/aimlapi.svg) | Provider brand asset |
+| `venice.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/venice-color.svg) | Provider brand asset |
+| `tavily.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/tavily-color.svg) | Provider brand asset |
+| `firecrawl.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/firecrawl-color.svg) | Provider brand asset |
+| `novita.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/novita-color.svg) | Provider brand asset |
+| `siliconflow.svg` | FinOpsDeck | Text badge for provider identification. |
+| `nanogpt.svg` | FinOpsDeck | Text badge for provider identification. |
+| `browserstack.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/browserstack.svg) | CC0 collection |
+| `saucelabs.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/saucelabs.svg) | CC0 collection |
+| `circleci.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/circleci.svg) | CC0 collection |
+| `sumologic.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/sumologic.svg) | CC0 collection |
+| `pagerduty.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/pagerduty.svg) | CC0 collection |
+| `segment.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/segment-icon.svg) | CC0 collection |
+| `bitly.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/bitly.svg) | CC0 collection |
 
 ClickHouse, the ClickHouse logo, and related marks are trademarks or registered trademarks of ClickHouse, Inc. or its affiliates.
 

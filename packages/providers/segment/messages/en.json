@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "Workspace API calls and tracked users, cumulative within the usage month.",
+  "permissions": "Use a workspace Public API token with usage access.",
+  "site": "Regional API hostname",
+  "apiKey": "Access token",
+  "month_api_calls": "Month-to-date API calls",
+  "identified_users": "Identified users this month",
+  "never_identified_users": "Never-identified users this month"
+}

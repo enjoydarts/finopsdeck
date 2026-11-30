@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "USD balances for the international SiliconFlow account.",
+  "total_balance": "Total balance",
+  "charge_balance": "Top-up balance",
+  "credit_balance": "Credit balance"
+}

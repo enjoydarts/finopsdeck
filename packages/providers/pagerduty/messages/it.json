@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "Posti assegnati e disponibili per licenza.",
+  "permissions": "Crea una chiave REST di accesso generale in sola lettura.",
+  "site": "Host API regionale",
+  "apiKey": "Chiave di accesso",
+  "allocated_seats": "Posti assegnati",
+  "available_seats": "Posti disponibili"
+}

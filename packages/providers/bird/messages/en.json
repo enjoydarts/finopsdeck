@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "Prepaid balance in the account’s currency or native credits.",
+  "permissions": "Use credentials for the whole account.",
+  "account_balance": "Account balance",
+  "account_credits": "Account credits",
+  "apiKey": "API key or token"
+}

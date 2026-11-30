@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "Crediti assegnati, utilizzati e previsti per il contratto.",
+  "permissions": "Usa una chiave con il permesso View Account Overview.",
+  "keyId": "ID di accesso",
+  "apiKey": "Chiave di accesso",
+  "site": "Host API regionale",
+  "allocated_credits": "Crediti assegnati",
+  "used_percent": "Crediti usati (%)",
+  "average_daily_credits": "Consumo medio giornaliero di crediti",
+  "forecast_credits": "Consumo crediti previsto a fine contratto"
+}

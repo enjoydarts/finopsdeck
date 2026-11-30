@@ -1,0 +1,9 @@
+{
+  "name": "Leaseweb",
+  "description": "발행된 청구서의 월별 총액, 소계 및 세액을 통화별로 표시합니다.",
+  "permissions": "Customer Portal에서 API 키를 만들고 GET 메서드만 허용하세요.",
+  "apiKey": "API 키",
+  "monthly_invoice_total": "발행된 청구서의 월별 총액",
+  "monthly_invoice_subtotal": "청구서 월별 세전 소계",
+  "monthly_invoice_tax": "청구서 월별 세액"
+}

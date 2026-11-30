@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "계정 전체의 인프라 사용량 및 리소스 할당량입니다.",
+  "permissions": "Civo 계정 API 키를 사용하세요. 이 키로 클라우드 리소스도 관리할 수 있습니다.",
+  "apiKey": "API 키",
+  "instances_used": "사용 중인 인스턴스",
+  "instances_limit": "인스턴스 한도",
+  "cpu_cores_used": "사용 중인 CPU 코어",
+  "cpu_cores_limit": "CPU 코어 한도",
+  "memory_mb_used": "사용 중인 메모리(MB)",
+  "memory_mb_limit": "메모리 한도(MB)",
+  "disk_gb_used": "사용 중인 디스크 공간(GB)",
+  "disk_gb_limit": "디스크 공간 한도(GB)",
+  "volumes_used": "사용 중인 볼륨",
+  "volumes_limit": "볼륨 한도",
+  "snapshots_used": "사용 중인 스냅샷",
+  "snapshots_limit": "스냅샷 한도",
+  "public_ip_addresses_used": "사용 중인 공용 IP 주소",
+  "public_ip_addresses_limit": "공용 IP 주소 한도"
+}

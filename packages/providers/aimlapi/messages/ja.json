@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "APIキー",
+  "permissions": "通常のAPIキーに GET /v1/billing/balance を許可してください。",
+  "description": "アカウントのクレジット残高と残高低下の警告しきい値。",
+  "balance_credits": "クレジット残高",
+  "low_balance_threshold": "残高低下の警告しきい値"
+}

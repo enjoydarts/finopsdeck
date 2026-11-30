@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "Créditos da conta e cota de envio diário atual.",
+  "permissions": "Use credenciais para toda a conta.",
+  "account_credits": "Créditos da conta",
+  "credit_limit": "Limite de crédito",
+  "daily_message_limit": "Limite diário de mensagens",
+  "daily_messages_remaining": "Mensagens restantes hoje",
+  "keyId": "ID do token",
+  "apiKey": "Chave ou token de API"
+}

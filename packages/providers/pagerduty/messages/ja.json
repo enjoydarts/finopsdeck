@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "アカウントのライセンス別の割当済み席数と空き席数。",
+  "permissions": "読み取り専用のGeneral Access REST APIキーを作成します。",
+  "site": "リージョンのAPIホスト名",
+  "apiKey": "アクセスキー",
+  "allocated_seats": "割当済み席数",
+  "available_seats": "空き席数"
+}

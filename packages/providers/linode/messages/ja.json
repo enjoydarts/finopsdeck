@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "アカウント残高、現在の請求見積額、発行済み請求書。",
+  "permissions": "Account を Read Only にしたトークンを使用します。ユーザーには view_account と list_billing_invoices が必要です。",
+  "apiKey": "個人アクセストークン",
+  "account_balance": "アカウント残高",
+  "current_invoice_estimate": "現在の請求見積額（転送料を除く）",
+  "invoice_total": "発行済み請求書の合計額",
+  "invoice_subtotal": "請求書の税抜小計",
+  "invoice_tax": "請求書の税額"
+}

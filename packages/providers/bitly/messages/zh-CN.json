@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "组织套餐月度配额和每日创建的短链接数。",
+  "permissions": "使用可读取组织及其套餐的令牌。",
+  "apiKey": "访问令牌",
+  "organizationId": "组织 GUID",
+  "plan_count": "功能月度用量",
+  "plan_limit": "功能月度配额",
+  "daily_links": "每日短链接数"
+}

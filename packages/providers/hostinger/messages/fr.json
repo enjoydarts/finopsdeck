@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "Abonnements actifs et prix des renouvellements automatiques programmés.",
+  "permissions": "Générez un jeton dans hPanel. Il hérite des autorisations de son créateur, qui peuvent inclure les commandes payantes.",
+  "apiKey": "Jeton API",
+  "active_subscriptions": "Abonnements actifs",
+  "scheduled_renewal_price": "Prix du renouvellement automatique programmé"
+}

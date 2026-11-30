@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "Chave de API",
+  "permissions": "Use uma chave de API da conta de cobrança.",
+  "description": "Saldos em USD da conta internacional da SiliconFlow.",
+  "total_balance": "Saldo total",
+  "charge_balance": "Saldo de recargas",
+  "credit_balance": "Saldo de créditos"
+}

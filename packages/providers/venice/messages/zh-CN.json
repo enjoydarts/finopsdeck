@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "API 密钥",
+  "permissions": "读取账单需要 Admin API 密钥。",
+  "description": "账户余额、DIEM 配额和每日推理开销。",
+  "usd_balance": "美元余额",
+  "diem_balance": "DIEM 余额",
+  "diem_allocation": "每周期 DIEM 配额",
+  "bundled_credits": "套餐内积分",
+  "earned_credits": "已获积分",
+  "daily_usd_cost": "每日美元开销",
+  "daily_diem_used": "每日 DIEM 用量"
+}

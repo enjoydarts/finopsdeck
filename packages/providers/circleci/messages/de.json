@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "Workflow-Nutzung der letzten 30 Tage. Insights schätzt den Kreditverbrauch.",
+  "permissions": "Persönliches API-Token mit Zugriff auf alle Projekte verwenden.",
+  "apiKey": "Zugriffstoken",
+  "organization": "Organisations-ID oder Slug",
+  "vcs": "VCS-Slug-Präfix",
+  "recent_credits": "Geschätzte Credits (30 Tage)",
+  "recent_runs": "Workflow-Läufe (30 Tage)",
+  "recent_duration": "Workflow-Dauer (30 Tage)"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Quotas mensuels du forfait et liens créés chaque jour.",
+  "permissions": "Utilisez un jeton autorisé à consulter l’organisation et son forfait.",
+  "apiKey": "Jeton d’accès",
+  "organizationId": "GUID de l’organisation",
+  "plan_count": "Utilisation mensuelle par fonctionnalité",
+  "plan_limit": "Quota mensuel par fonctionnalité",
+  "daily_links": "Liens raccourcis par jour"
+}

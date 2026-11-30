@@ -1,0 +1,9 @@
+{
+  "name": "Leaseweb",
+  "description": "Monatliche Beträge, Zwischensummen und Steuern ausgestellter Rechnungen nach Währung.",
+  "permissions": "Erstelle im Customer Portal einen API-Schlüssel und erlaube nur die Methode GET.",
+  "apiKey": "API-Schlüssel",
+  "monthly_invoice_total": "Monatlicher Gesamtbetrag ausgestellter Rechnungen",
+  "monthly_invoice_subtotal": "Monatlicher Rechnungsbetrag vor Steuern",
+  "monthly_invoice_tax": "Monatliche Rechnungssteuern"
+}

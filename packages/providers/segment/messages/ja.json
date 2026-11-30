@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "利用月内のワークスペースAPI呼び出し数と追跡ユーザー数の累計。",
+  "permissions": "使用量を閲覧できるワークスペースPublic APIトークンを使用します。",
+  "site": "リージョンのAPIホスト名",
+  "apiKey": "アクセストークン",
+  "month_api_calls": "当月累計API呼び出し数",
+  "identified_users": "当月の識別済みユーザー数",
+  "never_identified_users": "当月の一度も識別されていないユーザー数"
+}

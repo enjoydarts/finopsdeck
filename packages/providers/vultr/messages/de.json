@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "Kontostand, offene Abrechnungsbeträge, ausgestellte Rechnungen und Cloud-Compute-Bandbreite.",
+  "permissions": "Verwende den API-Schlüssel eines eigenen Benutzers mit Manage Billing. Diese Berechtigung erlaubt auch Änderungen an der Abrechnung.",
+  "apiKey": "API-Schlüssel",
+  "account_balance": "Kontostand",
+  "pending_charges": "Offene Abrechnungsbeträge",
+  "invoice_total": "Betrag der ausgestellten Rechnung",
+  "current_month_inbound_gb": "Eingehender Transfer in diesem Monat (GB)",
+  "current_month_outbound_gb": "Ausgehender Transfer in diesem Monat (GB)",
+  "instance_bandwidth_credits_gb": "Bandbreitenkontingent der Instanzen (GB)",
+  "free_bandwidth_credits_gb": "Kostenloses Bandbreitenkontingent (GB)",
+  "purchased_bandwidth_credits_gb": "Erworbenes Bandbreitenkontingent (GB)"
+}

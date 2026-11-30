@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "米ドルとNanoの残高、サブスクリプションのトークン・画像の利用枠。",
+  "usd_balance": "米ドル残高",
+  "nano_balance": "Nano残高",
+  "daily_input_tokens_used": "日次入力トークン · 使用量",
+  "daily_input_tokens_remaining": "日次入力トークン · 残り",
+  "daily_input_tokens_limit": "日次入力トークン · 上限",
+  "weekly_input_tokens_used": "週次入力トークン · 使用量",
+  "weekly_input_tokens_remaining": "週次入力トークン · 残り",
+  "weekly_input_tokens_limit": "週次入力トークン · 上限",
+  "daily_images_used": "日次画像 · 使用量",
+  "daily_images_remaining": "日次画像 · 残り",
+  "daily_images_limit": "日次画像 · 上限",
+  "trial_tokens_used": "試用期間のトークン · 使用量",
+  "trial_tokens_remaining": "試用期間のトークン · 残り",
+  "trial_tokens_limit": "試用期間のトークン · 上限"
+}

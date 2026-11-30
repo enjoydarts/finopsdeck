@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "アカウントのクレジットと現在の日次送信枠。",
+  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "account_credits": "アカウントのクレジット",
+  "credit_limit": "クレジット上限",
+  "daily_message_limit": "1日のメッセージ上限",
+  "daily_messages_remaining": "本日送信可能な残り件数",
+  "keyId": "トークンID",
+  "apiKey": "APIキーまたはトークン"
+}

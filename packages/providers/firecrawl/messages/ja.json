@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "APIキー",
+  "permissions": "確認するチームが発行したAPIキーを使用してください。",
+  "description": "チームのクレジット残高、割当量、月別の消費量。",
+  "remaining_credits": "チームの残りクレジット",
+  "plan_credits": "プランの割当クレジット",
+  "period_usage": "月別の消費クレジット"
+}

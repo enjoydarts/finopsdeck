@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "계정 잔액, 청구 예정 요금, 발행된 청구서 및 Cloud Compute 대역폭입니다.",
+  "permissions": "Manage Billing 권한이 있는 전용 사용자의 API 키를 사용하세요. 이 권한으로 결제 설정도 변경할 수 있습니다.",
+  "apiKey": "API 키",
+  "account_balance": "계정 잔액",
+  "pending_charges": "청구 예정 요금",
+  "invoice_total": "발행된 청구서 총액",
+  "current_month_inbound_gb": "이번 달 수신 전송량(GB)",
+  "current_month_outbound_gb": "이번 달 송신 전송량(GB)",
+  "instance_bandwidth_credits_gb": "인스턴스 대역폭 한도(GB)",
+  "free_bandwidth_credits_gb": "무료 대역폭 한도(GB)",
+  "purchased_bandwidth_credits_gb": "구매한 대역폭 한도(GB)"
+}

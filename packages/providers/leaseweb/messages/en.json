@@ -1,0 +1,9 @@
+{
+  "name": "Leaseweb",
+  "description": "Monthly issued invoice totals, subtotals, and taxes by currency.",
+  "permissions": "Create a Customer Portal API key and allow the GET method only.",
+  "apiKey": "API key",
+  "monthly_invoice_total": "Monthly total of issued invoices",
+  "monthly_invoice_subtotal": "Monthly invoice subtotal before tax",
+  "monthly_invoice_tax": "Monthly invoice tax"
+}

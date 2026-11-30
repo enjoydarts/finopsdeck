@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "Prepaid-Guthaben in der Kontowährung oder in Anbieterguthaben.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "account_balance": "Kontostand",
+  "account_credits": "Kontoguthaben",
+  "apiKey": "API-Schlüssel oder Token"
+}

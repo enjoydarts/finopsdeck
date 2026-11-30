@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Erlauben Sie GET /v1/billing/balance für einen regulären API-Schlüssel.",
+  "description": "Kontoguthaben und Warnschwelle.",
+  "balance_credits": "Credit-Guthaben",
+  "low_balance_threshold": "Warnschwelle für niedriges Guthaben"
+}

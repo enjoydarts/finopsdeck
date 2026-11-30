@@ -1,0 +1,8 @@
+{
+  "name": "Plivo",
+  "description": "주 계정의 미국 달러 표시 크레딧.",
+  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_balance": "계정 잔액",
+  "authId": "인증 ID",
+  "apiKey": "API 키 또는 토큰"
+}

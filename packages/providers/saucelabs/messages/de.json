@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "Parallelnutzung und Gerätelimits der Organisation in der gewählten Region.",
+  "permissions": "Benutzername und Zugriffsschlüssel für dieses Rechenzentrum verwenden.",
+  "keyId": "Benutzername",
+  "apiKey": "Zugriffsschlüssel",
+  "site": "Regionaler API-Hostname",
+  "mac_vms_in_use": "Genutzte Mac-VMs",
+  "vms_in_use": "Genutzte Windows-/Android-VMs",
+  "mac_vm_limit": "Mac-VM-Limit",
+  "vm_limit": "Windows-/Android-VM-Limit",
+  "real_device_limit": "Limit physischer Geräte"
+}

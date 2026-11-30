@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "Uso de fluxos da organização nos últimos 30 dias, com créditos estimados pelo Insights.",
+  "permissions": "Use um token pessoal com acesso a todos os projetos da organização.",
+  "apiKey": "Token de acesso",
+  "organization": "ID ou slug da organização",
+  "vcs": "Prefixo do slug VCS",
+  "recent_credits": "Créditos estimados (30 dias)",
+  "recent_runs": "Execuções (30 dias)",
+  "recent_duration": "Duração dos fluxos (30 dias)"
+}

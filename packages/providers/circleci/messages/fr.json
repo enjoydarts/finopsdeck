@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "Utilisation des workflows sur 30 jours et estimation des crédits par Insights.",
+  "permissions": "Utilisez un jeton personnel ayant accès à tous les projets.",
+  "apiKey": "Jeton d’accès",
+  "organization": "ID ou slug de l’organisation",
+  "vcs": "Préfixe du slug VCS",
+  "recent_credits": "Crédits estimés (30 jours)",
+  "recent_runs": "Exécutions (30 jours)",
+  "recent_duration": "Durée des workflows (30 jours)"
+}

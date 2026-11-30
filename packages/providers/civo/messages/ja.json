@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "アカウント全体のインフラ使用量とリソース上限。",
+  "permissions": "Civo アカウントの API キーを使用します。このキーではクラウドリソースの管理も可能です。",
+  "apiKey": "API キー",
+  "instances_used": "使用中のインスタンス",
+  "instances_limit": "インスタンス上限",
+  "cpu_cores_used": "使用中の CPU コア",
+  "cpu_cores_limit": "CPU コア上限",
+  "memory_mb_used": "使用中のメモリ（MB）",
+  "memory_mb_limit": "メモリ上限（MB）",
+  "disk_gb_used": "使用中のディスク容量（GB）",
+  "disk_gb_limit": "ディスク容量上限（GB）",
+  "volumes_used": "使用中のボリューム",
+  "volumes_limit": "ボリューム数上限",
+  "snapshots_used": "使用中のスナップショット",
+  "snapshots_limit": "スナップショット数上限",
+  "public_ip_addresses_used": "使用中のパブリック IP アドレス",
+  "public_ip_addresses_limit": "パブリック IP アドレス数上限"
+}

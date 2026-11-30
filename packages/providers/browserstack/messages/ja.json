@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Automateプランのセッション利用数と上限。",
+  "permissions": "Automateのユーザー名とアクセスキーを使用します。",
+  "keyId": "ユーザー名",
+  "apiKey": "アクセスキー",
+  "running_sessions": "実行中のセッション",
+  "session_limit": "同時セッション上限",
+  "queued_sessions": "待機中のセッション",
+  "queue_limit": "待機セッション上限"
+}

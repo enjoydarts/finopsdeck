@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "以帳戶原幣別或平台點數計量的預付餘額。",
+  "permissions": "請使用可存取整個帳戶的憑證。",
+  "account_balance": "帳戶餘額",
+  "account_credits": "帳戶點數",
+  "apiKey": "API 金鑰或權杖"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "アカウントのクレジット割当量、使用状況、契約終了時の予測。",
+  "permissions": "View Account Overview権限を持つアクセスキーを使用します。",
+  "keyId": "アクセスID",
+  "apiKey": "アクセスキー",
+  "site": "リージョンのAPIホスト名",
+  "allocated_credits": "割当クレジット",
+  "used_percent": "クレジット使用率（%）",
+  "average_daily_credits": "1日平均使用クレジット",
+  "forecast_credits": "契約期間の予測クレジット使用量"
+}

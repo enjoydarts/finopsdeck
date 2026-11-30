@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "Organization concurrency and device allowances in the selected region.",
+  "permissions": "Use your Sauce Labs username and access key for this data center.",
+  "keyId": "Username",
+  "apiKey": "Access key",
+  "site": "Regional API hostname",
+  "mac_vms_in_use": "Mac VMs in use",
+  "vms_in_use": "Windows/Android VMs in use",
+  "mac_vm_limit": "Mac VM limit",
+  "vm_limit": "Windows/Android VM limit",
+  "real_device_limit": "Real device limit"
+}

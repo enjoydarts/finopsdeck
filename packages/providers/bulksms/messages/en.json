@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "Account credits and the current daily sending allowance.",
+  "permissions": "Use credentials for the whole account.",
+  "account_credits": "Account credits",
+  "credit_limit": "Credit limit",
+  "daily_message_limit": "Daily message limit",
+  "daily_messages_remaining": "Messages remaining today",
+  "keyId": "Token ID",
+  "apiKey": "API key or token"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "APIキー",
+  "permissions": "請求情報の取得にはAdmin APIキーが必要です。",
+  "description": "アカウント残高、DIEM割当量、日別の推論利用額。",
+  "usd_balance": "米ドル残高",
+  "diem_balance": "DIEM残高",
+  "diem_allocation": "エポックのDIEM割当量",
+  "bundled_credits": "プラン付属クレジット",
+  "earned_credits": "獲得クレジット",
+  "daily_usd_cost": "日別の米ドル利用額",
+  "daily_diem_used": "日別のDIEM消費量"
+}

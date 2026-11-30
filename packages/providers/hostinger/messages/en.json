@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "Active subscriptions and scheduled automatic renewal prices.",
+  "permissions": "Generate a token in hPanel. It inherits the creating user’s permissions, which can include paid orders.",
+  "apiKey": "API token",
+  "active_subscriptions": "Active subscriptions",
+  "scheduled_renewal_price": "Scheduled automatic renewal price"
+}

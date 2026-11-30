@@ -5,6 +5,7 @@ import aiven from '../aiven/messages/index.ts'
 import clickhouse_cloud from '../clickhouse_cloud/messages/index.ts'
 import datadog from '../datadog/messages/index.ts'
 import elastic_cloud from '../elastic_cloud/messages/index.ts'
+import {expansionMessages} from '../expansion/ui.ts'
 import mongodb_atlas from '../mongodb_atlas/messages/index.ts'
 import posthog from '../posthog/messages/index.ts'
 import { providerCatalog } from './catalog.ts'
@@ -49,6 +50,7 @@ export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } 
 export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','ko','pt'] as const
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
+  ...expansionMessages,
   supabase,
   aws, oci, aiven, clickhouse_cloud, datadog, elastic_cloud, mongodb_atlas, posthog, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,

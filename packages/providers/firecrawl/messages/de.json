@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des gewünschten Teams.",
+  "description": "Guthaben, Kontingent und monatlicher Credit-Verbrauch des Teams.",
+  "remaining_credits": "Verbleibende Team-Credits",
+  "plan_credits": "Credit-Kontingent des Tarifs",
+  "period_usage": "Monatlich verbrauchte Credits"
+}

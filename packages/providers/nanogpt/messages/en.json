@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "API key",
+  "permissions": "Use an API key for the billing account.",
+  "description": "USD and Nano balances plus subscription token and image quotas.",
+  "usd_balance": "USD balance",
+  "nano_balance": "Nano balance",
+  "daily_input_tokens_used": "Daily input tokens · used",
+  "daily_input_tokens_remaining": "Daily input tokens · remaining",
+  "daily_input_tokens_limit": "Daily input tokens · limit",
+  "weekly_input_tokens_used": "Weekly input tokens · used",
+  "weekly_input_tokens_remaining": "Weekly input tokens · remaining",
+  "weekly_input_tokens_limit": "Weekly input tokens · limit",
+  "daily_images_used": "Daily images · used",
+  "daily_images_remaining": "Daily images · remaining",
+  "daily_images_limit": "Daily images · limit",
+  "trial_tokens_used": "Trial tokens · used",
+  "trial_tokens_remaining": "Trial tokens · remaining",
+  "trial_tokens_limit": "Trial tokens · limit"
+}

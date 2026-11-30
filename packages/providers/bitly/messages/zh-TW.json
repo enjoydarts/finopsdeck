@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "組織方案每月配額與每日建立的短連結數。",
+  "permissions": "使用可讀取組織與方案的權杖。",
+  "apiKey": "存取權杖",
+  "organizationId": "組織 GUID",
+  "plan_count": "功能每月用量",
+  "plan_limit": "功能每月配額",
+  "daily_links": "每日短連結數"
+}

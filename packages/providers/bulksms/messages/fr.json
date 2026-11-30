@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "Crédits du compte et quota quotidien d’envoi actuel.",
+  "permissions": "Utilisez les identifiants de tout le compte.",
+  "account_credits": "Crédits du compte",
+  "credit_limit": "Plafond de crédit",
+  "daily_message_limit": "Limite quotidienne de messages",
+  "daily_messages_remaining": "Messages restants aujourd’hui",
+  "keyId": "Identifiant du jeton",
+  "apiKey": "Clé ou jeton API"
+}

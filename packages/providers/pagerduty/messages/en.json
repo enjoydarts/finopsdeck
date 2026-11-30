@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "Assigned and available seats for each account license.",
+  "permissions": "Create a read-only General Access REST API key.",
+  "site": "Regional API hostname",
+  "apiKey": "Access key",
+  "allocated_seats": "Allocated seats",
+  "available_seats": "Available seats"
+}

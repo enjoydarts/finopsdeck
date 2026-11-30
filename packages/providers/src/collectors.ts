@@ -28,6 +28,7 @@ export interface Adapter extends Endpoint {
   decodeResponse?: (payload: unknown, ctx: ReadContext) => RawMetric[]
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   snapshot?: false
+  allowEmpty?: true
 }
 export interface SupplementalAdapter extends Adapter {
   source?: string

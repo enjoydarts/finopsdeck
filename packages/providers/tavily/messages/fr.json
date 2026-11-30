@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API du compte de facturation.",
+  "description": "Crédits de recherche, quota du forfait et consommation à la demande.",
+  "plan_used": "Crédits du forfait utilisés",
+  "plan_limit": "Plafond de crédits du forfait",
+  "paygo_used": "Crédits à la demande utilisés",
+  "paygo_limit": "Plafond de crédits à la demande",
+  "search_credits": "Crédits utilisés pour Search",
+  "extract_credits": "Crédits utilisés pour Extract",
+  "crawl_credits": "Crédits utilisés pour Crawl",
+  "map_credits": "Crédits utilisés pour Map",
+  "research_credits": "Crédits utilisés pour Research"
+}

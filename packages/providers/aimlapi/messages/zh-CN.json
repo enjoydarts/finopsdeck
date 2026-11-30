@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "API 密钥",
+  "permissions": "为普通 API 密钥授权 GET /v1/billing/balance。",
+  "description": "账户积分和低余额提醒阈值。",
+  "balance_credits": "积分余额",
+  "low_balance_threshold": "低余额提醒阈值"
+}

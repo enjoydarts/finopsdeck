@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "Statistiche giornaliere di invio dell’intero conto.",
+  "permissions": "Autorizza il token a leggere le statistiche di invio dell’intero conto.",
+  "accountId": "ID del conto",
+  "apiKey": "Chiave o token API",
+  "daily_delivery_count": "Consegne giornaliere",
+  "daily_delivery_rate": "Tasso giornaliero di consegna",
+  "daily_bounce_count": "Mancate consegne giornaliere",
+  "daily_bounce_rate": "Tasso giornaliero di mancata consegna",
+  "daily_open_count": "Aperture giornaliere",
+  "daily_open_rate": "Tasso giornaliero di apertura",
+  "daily_click_count": "Clic giornalieri",
+  "daily_click_rate": "Tasso giornaliero di clic",
+  "daily_spam_count": "Segnalazioni giornaliere di spam",
+  "daily_spam_rate": "Tasso giornaliero di segnalazioni spam"
+}

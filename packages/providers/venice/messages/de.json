@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Für Abrechnungsdaten ist ein Admin-API-Schlüssel erforderlich.",
+  "description": "Kontostände, DIEM-Zuteilung und tägliche Inferenzkosten.",
+  "usd_balance": "USD-Guthaben",
+  "diem_balance": "DIEM-Guthaben",
+  "diem_allocation": "DIEM-Zuteilung pro Epoche",
+  "bundled_credits": "Enthaltene Credits",
+  "earned_credits": "Verdiente Credits",
+  "daily_usd_cost": "Tägliche USD-Ausgaben",
+  "daily_diem_used": "Täglicher DIEM-Verbrauch"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Plivo",
+  "description": "Guthaben des Hauptkontos in US-Dollar.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "account_balance": "Kontostand",
+  "authId": "Authentifizierungs-ID",
+  "apiKey": "API-Schlüssel oder Token"
+}

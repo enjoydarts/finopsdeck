@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "API 密钥",
+  "permissions": "使用待监控团队的 API 密钥。",
+  "description": "团队积分余额、配额和每月用量。",
+  "remaining_credits": "团队剩余积分",
+  "plan_credits": "套餐积分配额",
+  "period_usage": "每月已用积分"
+}

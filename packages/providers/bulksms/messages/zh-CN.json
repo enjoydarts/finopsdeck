@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "账户点数及当前每日发送额度。",
+  "permissions": "请使用可访问整个账户的凭据。",
+  "account_credits": "账户点数",
+  "credit_limit": "信用上限",
+  "daily_message_limit": "每日消息上限",
+  "daily_messages_remaining": "今日剩余消息数",
+  "keyId": "令牌 ID",
+  "apiKey": "API 密钥或令牌"
+}

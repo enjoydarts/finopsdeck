@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "API 키",
+  "permissions": "청구 계정의 API 키를 사용하세요.",
+  "description": "미국 달러 기준 계정 잔액, 신용 한도 및 월별 청구서입니다.",
+  "available_balance": "사용 가능 잔액",
+  "cash_balance": "현금 잔액",
+  "credit_limit": "신용 한도",
+  "pending_charges": "미확정 요금",
+  "outstanding_invoices": "미결제 청구액",
+  "invoice_payable": "청구서 결제 금액",
+  "invoice_original": "공제 전 청구액",
+  "invoice_cash_paid": "현금 결제액",
+  "invoice_vouchers": "바우처 결제액",
+  "invoice_debt": "연체액",
+  "invoice_repaid": "상환액",
+  "invoice_tax": "청구서 세액",
+  "invoice_gross": "세금 포함 청구액"
+}

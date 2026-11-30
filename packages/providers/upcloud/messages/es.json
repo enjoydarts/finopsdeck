@@ -1,0 +1,11 @@
+{
+  "name": "UpCloud",
+  "description": "Cargos mensuales de uso y consumo y cupos de transferencia de red.",
+  "permissions": "Usa el token API de un usuario autorizado a leer detalles de facturación. El token hereda sus permisos.",
+  "apiKey": "Token API",
+  "current_month_usage_cost": "Cargos de uso estimados este mes",
+  "monthly_usage_cost": "Cargos mensuales de uso",
+  "current_month_network_usage_bytes": "Datos enviados por red este mes",
+  "accumulated_network_quota_bytes": "Cupo de transferencia acumulado",
+  "projected_monthly_network_quota_bytes": "Cupo mensual de transferencia previsto"
+}

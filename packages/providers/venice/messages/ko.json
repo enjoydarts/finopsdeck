@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "API 키",
+  "permissions": "청구 정보를 읽으려면 Admin API 키가 필요합니다.",
+  "description": "계정 잔액, DIEM 할당량 및 일별 추론 비용입니다.",
+  "usd_balance": "USD 잔액",
+  "diem_balance": "DIEM 잔액",
+  "diem_allocation": "에포크 DIEM 할당량",
+  "bundled_credits": "포함 크레딧",
+  "earned_credits": "적립 크레딧",
+  "daily_usd_cost": "일별 USD 지출",
+  "daily_diem_used": "일별 DIEM 사용량"
+}

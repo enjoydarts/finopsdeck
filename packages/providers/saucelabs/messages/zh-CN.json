@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "所选区域的组织并发使用量和设备配额。",
+  "permissions": "使用此数据中心的用户名和访问密钥。",
+  "keyId": "用户名",
+  "apiKey": "访问密钥",
+  "site": "区域 API 主机名",
+  "mac_vms_in_use": "正在使用的 Mac 虚拟机",
+  "vms_in_use": "正在使用的 Windows/Android 虚拟机",
+  "mac_vm_limit": "Mac 虚拟机上限",
+  "vm_limit": "Windows/Android 虚拟机上限",
+  "real_device_limit": "真机上限"
+}

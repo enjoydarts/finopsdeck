@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Sitzungsnutzung und Limits des Automate-Tarifs.",
+  "permissions": "Automate-Benutzername und Zugriffsschlüssel verwenden.",
+  "keyId": "Benutzername",
+  "apiKey": "Zugriffsschlüssel",
+  "running_sessions": "Laufende Sitzungen",
+  "session_limit": "Limit paralleler Sitzungen",
+  "queued_sessions": "Wartende Sitzungen",
+  "queue_limit": "Warteschlangenlimit"
+}

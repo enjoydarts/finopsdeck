@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "Uso de infraestrutura e cotas de recursos da conta.",
+  "permissions": "Use a chave de API da conta Civo. Ela também permite gerenciar recursos na nuvem.",
+  "apiKey": "Chave de API",
+  "instances_used": "Instâncias em uso",
+  "instances_limit": "Limite de instâncias",
+  "cpu_cores_used": "Núcleos de CPU em uso",
+  "cpu_cores_limit": "Limite de núcleos de CPU",
+  "memory_mb_used": "Memória em uso (MB)",
+  "memory_mb_limit": "Limite de memória (MB)",
+  "disk_gb_used": "Espaço em disco em uso (GB)",
+  "disk_gb_limit": "Limite de espaço em disco (GB)",
+  "volumes_used": "Volumes em uso",
+  "volumes_limit": "Limite de volumes",
+  "snapshots_used": "Snapshots em uso",
+  "snapshots_limit": "Limite de snapshots",
+  "public_ip_addresses_used": "Endereços IP públicos em uso",
+  "public_ip_addresses_limit": "Limite de endereços IP públicos"
+}

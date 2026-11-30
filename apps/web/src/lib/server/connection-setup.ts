@@ -1,6 +1,7 @@
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { validateCredentials } from '../../../../../packages/plugin-sdk/src/http.ts';
+import { expansionById } from '../../../../../packages/providers/expansion/definitions.ts';
 import { findProvider } from '$lib/providers';
 import { sessionCookie } from './auth';
 import { enqueueConnection } from './collector';
@@ -41,7 +42,7 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
     if (typeof value === 'string' && value.trim() && value.length <= limit) values[field.id] = value.trim();
     else if (field.required) return fail(400, { error: 'error.missingCredential' as const });
   }
-  if (['oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'].includes(provider.id)) {
+  if (expansionById.has(provider.id) || ['oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'].includes(provider.id)) {
     try { validateCredentials(provider,values); }
     catch { return fail(400, {error:'connections.failedCredential' as const}); }
   }

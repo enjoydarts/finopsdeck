@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "Clave API",
+  "permissions": "Usa una clave API del equipo que quieres supervisar.",
+  "description": "Saldo, cupo y uso mensual de créditos del equipo.",
+  "remaining_credits": "Créditos restantes del equipo",
+  "plan_credits": "Cupo de créditos del plan",
+  "period_usage": "Créditos usados al mes"
+}

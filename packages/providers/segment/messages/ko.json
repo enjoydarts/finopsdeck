@@ -1,0 +1,10 @@
+{
+  "name": "Twilio Segment",
+  "description": "사용 월의 워크스페이스 API 호출 및 추적 사용자 누계입니다.",
+  "permissions": "사용량을 조회할 수 있는 워크스페이스 Public API 토큰을 사용하세요.",
+  "site": "지역 API 호스트 이름",
+  "apiKey": "액세스 토큰",
+  "month_api_calls": "월 누적 API 호출 수",
+  "identified_users": "이번 달 식별된 사용자",
+  "never_identified_users": "이번 달 한 번도 식별되지 않은 사용자"
+}

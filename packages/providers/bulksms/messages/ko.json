@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "계정 크레딧과 현재 일일 발송 할당량.",
+  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_credits": "계정 크레딧",
+  "credit_limit": "크레딧 한도",
+  "daily_message_limit": "일일 메시지 한도",
+  "daily_messages_remaining": "오늘 남은 메시지 수",
+  "keyId": "토큰 ID",
+  "apiKey": "API 키 또는 토큰"
+}

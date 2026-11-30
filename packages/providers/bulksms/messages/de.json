@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "Kontoguthaben und aktuelles tägliches Versandkontingent.",
+  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "account_credits": "Kontoguthaben",
+  "credit_limit": "Kreditlimit",
+  "daily_message_limit": "Tägliches Nachrichtenlimit",
+  "daily_messages_remaining": "Heute verbleibende Nachrichten",
+  "keyId": "Token-ID",
+  "apiKey": "API-Schlüssel oder Token"
+}

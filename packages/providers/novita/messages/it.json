@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Saldo, limite di credito e fatture mensili in USD.",
+  "available_balance": "Saldo disponibile",
+  "cash_balance": "Saldo in denaro",
+  "credit_limit": "Limite di credito",
+  "pending_charges": "Addebiti in sospeso",
+  "outstanding_invoices": "Saldo fatture da pagare",
+  "invoice_payable": "Importo dovuto in fattura",
+  "invoice_original": "Totale prima delle detrazioni",
+  "invoice_cash_paid": "Pagato in denaro",
+  "invoice_vouchers": "Pagato con buoni",
+  "invoice_debt": "Importo scaduto",
+  "invoice_repaid": "Debito rimborsato",
+  "invoice_tax": "Imposta in fattura",
+  "invoice_gross": "Totale imposte incluse"
+}

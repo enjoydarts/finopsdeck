@@ -1,0 +1,11 @@
+{
+  "name": "UpCloud",
+  "description": "월별 계정 사용 요금과 네트워크 전송 풀의 사용량 및 한도입니다.",
+  "permissions": "청구 내역을 읽을 수 있는 사용자의 API 토큰을 사용하세요. 토큰은 해당 사용자의 권한을 상속합니다.",
+  "apiKey": "API 토큰",
+  "current_month_usage_cost": "이번 달 예상 사용 요금",
+  "monthly_usage_cost": "월별 사용 요금",
+  "current_month_network_usage_bytes": "이번 달 네트워크 송신량",
+  "accumulated_network_quota_bytes": "현재까지 누적된 네트워크 전송 한도",
+  "projected_monthly_network_quota_bytes": "예상 월간 네트워크 전송 한도"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "Uso simultâneo e cotas de dispositivos da organização na região escolhida.",
+  "permissions": "Use o nome de usuário e a chave do centro de dados.",
+  "keyId": "Nome de usuário",
+  "apiKey": "Chave de acesso",
+  "site": "Host regional da API",
+  "mac_vms_in_use": "VMs Mac em uso",
+  "vms_in_use": "VMs Windows/Android em uso",
+  "mac_vm_limit": "Limite de VMs Mac",
+  "vm_limit": "Limite de VMs Windows/Android",
+  "real_device_limit": "Limite de dispositivos físicos"
+}

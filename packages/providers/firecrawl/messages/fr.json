@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API de l’équipe à suivre.",
+  "description": "Solde, quota et consommation mensuelle des crédits de l’équipe.",
+  "remaining_credits": "Crédits restants de l’équipe",
+  "plan_credits": "Allocation de crédits du forfait",
+  "period_usage": "Crédits utilisés par mois"
+}

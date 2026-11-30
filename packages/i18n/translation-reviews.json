@@ -614,5 +614,355 @@
       "zh-CN",
       "zh-TW"
     ]
+  },
+  "provider/vultr": {
+    "revision": "8af1e88e5ac9c466ab206ad90d5cf8ccc519ccc1656eed76ffaf13a15d1e4c0e",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/linode": {
+    "revision": "b2e4683cb8b00dd4814041198818940aef13ef726d7cb73b14216e4a523b232a",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/upcloud": {
+    "revision": "a062abed1aa817c52c795d600eae985c5d751df3c51b92c8a5bec729c244fa17",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/leaseweb": {
+    "revision": "eafd5d50f44eb9b128cf516a5ca75732c61baebcc9011e28eb85ec1e951fdcf5",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/civo": {
+    "revision": "fb72de97ce3a9b831e6dcbb68714e9dda0d986cffdd683c419ef0aef01e8d4a4",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/hostinger": {
+    "revision": "b740a98c0c7cd0a58a02497179e1e2697d74bc0f0e63a34a67d993508418da2d",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/telnyx": {
+    "revision": "06bcca7eec9ace7b38169f3b4f94de05e124b74d6f4f19bc435ffdd79c91a0ae",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/bird": {
+    "revision": "00466c8ed5d3ab1915638c1e5453d8b4e54e809409e967d1d4129453402a770d",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/plivo": {
+    "revision": "7f4a5378a3b1b918e9790b18dbc37783107c7fa561723a3403f177d5c1532260",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/bulksms": {
+    "revision": "ea6123b2f4d6e7396733086811075fa3e923b65e763e136bb3d33e624263f2a8",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/mailtrap": {
+    "revision": "4f00a4c7920815a95a755d564be7e683e81d7368fee250d780f61a4fe5936812",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/aimlapi": {
+    "revision": "5a871343363181a926c0f63c14e5bffc325383bce76bffa96f8f60d4a36d40eb",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/venice": {
+    "revision": "02acb2910c93968e0050a40a00ba07fc0cab292eac164b1c815af28ef5ac99df",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/tavily": {
+    "revision": "561abddd78b9081079291dd54db96f358f855b685c54edd79f85062b0ff71591",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/firecrawl": {
+    "revision": "b158ca50be1169ba9d038244f18b3f1e757bf1a2feb94b77a7cf959521ddd162",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/novita": {
+    "revision": "7618ee640ca809c738b233f1973561c5683afdaaa4466a0a3e18a393af856591",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/siliconflow": {
+    "revision": "1c2a339fcb4c2a101f0bb83dc08a15bf87763744229118ca2bfa153d29fdcf91",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/nanogpt": {
+    "revision": "a3b3f2f012ebd2b2b6d36eea533a13e9037888f8313ee81f62064e38f64d8ac9",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/browserstack": {
+    "revision": "02eb4c2c5fd5ad1c8b91fe12ba4d626cc4aa2861ff7692f5ac24089fea916de6",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/saucelabs": {
+    "revision": "e1277769609ea02d4f753920a119f4fe2f7d42b7b43328e5210e4ab2f393b238",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/circleci": {
+    "revision": "2907cc084853abf2d9fe1964646d12489fbea1e981e0bd6466ccda68b791fa8a",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/sumologic": {
+    "revision": "00c7d41b5322847c7f15f8669967e90c6986237f07e8bd43abe57d346e7e976d",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/pagerduty": {
+    "revision": "aee0d3ecba54f1ef3244bcca59dc064dc3bc337f47df17f7b5a0ba09f2ef71b9",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/segment": {
+    "revision": "a82c3d750bab5a9e53f82b6eb04618fc1d2203bf82d9b529328712efc4e468bc",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
+  },
+  "provider/bitly": {
+    "revision": "1b6b60ea6eedff1c8f9f2381891c22bcc4106362fcc5451d02c7dbc8d1dc7370",
+    "locales": [
+      "de",
+      "es",
+      "fr",
+      "it",
+      "ja",
+      "ko",
+      "pt",
+      "zh-CN",
+      "zh-TW"
+    ]
   }
 }

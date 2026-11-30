@@ -1,21 +1,15 @@
 import { aivenConnectionGuide } from '../aiven/guide.ts'
+import type { ConnectionGuide } from './provider-registration.ts'
+import { expansionGuides } from '../expansion/ui.ts'
 import { clickHouseCloudConnectionGuide } from '../clickhouse_cloud/guide.ts'
 import { datadogConnectionGuide } from '../datadog/connection-guide.ts'
 import { elasticCloudConnectionGuide } from '../elastic_cloud/guide.ts'
 import { mongodbAtlasConnectionGuide } from '../mongodb_atlas/connection-guide.ts'
 import { posthogConnectionGuide } from '../posthog/connection-guide.ts'
 
-type Step =
-  | readonly [action: 'open' | 'choose' | 'assign' | 'run' | 'policy', label: string]
-  | readonly [action: 'copy', source: string, field: string];
-
-interface ConnectionGuide {
-  readonly url: string;
-  readonly steps: readonly Step[];
-}
-
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
 export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
+  ...expansionGuides,
   ['aiven',aivenConnectionGuide],
   ['clickhouse_cloud',clickHouseCloudConnectionGuide],
   ['datadog',datadogConnectionGuide],

@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "账户点数配额、用量和合同预测。",
+  "permissions": "使用具有 View Account Overview 权限的访问密钥。",
+  "keyId": "访问 ID",
+  "apiKey": "访问密钥",
+  "site": "区域 API 主机名",
+  "allocated_credits": "已分配点数",
+  "used_percent": "点数使用率 (%)",
+  "average_daily_credits": "日均使用点数",
+  "forecast_credits": "合同预计使用点数"
+}

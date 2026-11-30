@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "Account-wide infrastructure usage and resource quotas.",
+  "permissions": "Use your Civo account API key. It can also manage cloud resources.",
+  "apiKey": "API key",
+  "instances_used": "Instances in use",
+  "instances_limit": "Instance limit",
+  "cpu_cores_used": "CPU cores in use",
+  "cpu_cores_limit": "CPU core limit",
+  "memory_mb_used": "Memory in use (MB)",
+  "memory_mb_limit": "Memory limit (MB)",
+  "disk_gb_used": "Disk space in use (GB)",
+  "disk_gb_limit": "Disk space limit (GB)",
+  "volumes_used": "Volumes in use",
+  "volumes_limit": "Volume limit",
+  "snapshots_used": "Snapshots in use",
+  "snapshots_limit": "Snapshot limit",
+  "public_ip_addresses_used": "Public IP addresses in use",
+  "public_ip_addresses_limit": "Public IP address limit"
+}

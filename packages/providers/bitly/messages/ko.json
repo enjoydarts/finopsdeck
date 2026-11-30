@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "조직 월간 요금제 한도와 일별 링크 생성량입니다.",
+  "permissions": "조직과 요금제를 읽을 수 있는 토큰을 사용하세요.",
+  "apiKey": "액세스 토큰",
+  "organizationId": "조직 GUID",
+  "plan_count": "기능별 월간 사용량",
+  "plan_limit": "기능별 월간 한도",
+  "daily_links": "일별 단축 링크 수"
+}

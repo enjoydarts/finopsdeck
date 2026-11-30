@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "帳戶各類授權的已分配和可用席次。",
+  "permissions": "建立唯讀的一般存取 REST API 金鑰。",
+  "site": "區域 API 主機名稱",
+  "apiKey": "存取金鑰",
+  "allocated_seats": "已分配席次",
+  "available_seats": "可用席次"
+}

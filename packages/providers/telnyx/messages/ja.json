@@ -1,0 +1,9 @@
+{
+  "name": "Telnyx",
+  "description": "アカウント残高、利用可能なクレジット、クレジット上限。",
+  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "account_balance": "アカウント残高",
+  "available_credit": "利用可能なクレジット",
+  "credit_limit": "クレジット上限",
+  "apiKey": "APIキーまたはトークン"
+}

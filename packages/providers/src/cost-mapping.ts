@@ -5,11 +5,17 @@ const sourceRefs: Readonly<Record<string,string>> = {
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
   datadog:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
   elastic_cloud:'https://www.elastic.co/docs/deploy-manage/cloud-organization/billing/view-billing-history',
+  leaseweb:'https://developer.leaseweb.com/docs/#tag/invoices',
+  linode:'https://techdocs.akamai.com/linode-api/reference/get-invoices',
   mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
+  novita:'https://novita.ai/docs/api-reference/basic-query-monthly-bill',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity',
   posthog:'https://posthog.com/docs/api/organizations',
   upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
+  upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
+  venice:'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics',
+  vultr:'https://docs.vultr.com/platform/billing/view-payment-history',
   vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
 }
 
@@ -17,7 +23,10 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
   ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','billing_cycle'],
   ['elastic_cloud.paid_invoice_total','billing_cycle'],
+  ['leaseweb.monthly_invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
+  ['novita.invoice_payable','billing_cycle'],['upcloud.monthly_usage_cost','billing_cycle'],
+  ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
   ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']

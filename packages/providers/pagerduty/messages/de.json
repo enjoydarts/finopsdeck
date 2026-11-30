@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "Zugewiesene und verfügbare Plätze je Lizenz.",
+  "permissions": "Allgemeinen REST-API-Schlüssel mit Lesezugriff erstellen.",
+  "site": "Regionaler API-Hostname",
+  "apiKey": "Zugriffsschlüssel",
+  "allocated_seats": "Zugewiesene Plätze",
+  "available_seats": "Verfügbare Plätze"
+}

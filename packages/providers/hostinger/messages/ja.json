@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "有効なサブスクリプションと自動更新予定額。",
+  "permissions": "hPanel でトークンを生成します。トークンは作成したユーザーの権限を継承し、有料注文が可能な場合があります。",
+  "apiKey": "API トークン",
+  "active_subscriptions": "有効なサブスクリプション数",
+  "scheduled_renewal_price": "自動更新予定額"
+}

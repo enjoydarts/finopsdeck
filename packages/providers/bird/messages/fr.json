@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "Solde prépayé dans la devise ou les crédits du compte.",
+  "permissions": "Utilisez les identifiants de tout le compte.",
+  "account_balance": "Solde du compte",
+  "account_credits": "Crédits du compte",
+  "apiKey": "Clé ou jeton API"
+}

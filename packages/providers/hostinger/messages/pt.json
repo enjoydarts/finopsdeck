@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "Assinaturas ativas e preços das renovações automáticas agendadas.",
+  "permissions": "Gere um token no hPanel. Ele herda as permissões do usuário que o criou, que podem incluir pedidos pagos.",
+  "apiKey": "Token de API",
+  "active_subscriptions": "Assinaturas ativas",
+  "scheduled_renewal_price": "Preço da renovação automática agendada"
+}

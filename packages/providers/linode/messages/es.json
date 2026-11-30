@@ -1,0 +1,11 @@
+{
+  "name": "Akamai Linode",
+  "description": "Saldo, estimación de factura actual y facturas emitidas.",
+  "permissions": "Usa un token Account de solo lectura. El usuario necesita view_account y list_billing_invoices.",
+  "apiKey": "Token de acceso personal",
+  "account_balance": "Saldo de la cuenta",
+  "current_invoice_estimate": "Estimación de factura actual sin transferencia",
+  "invoice_total": "Total de la factura emitida",
+  "invoice_subtotal": "Subtotal de factura antes de impuestos",
+  "invoice_tax": "Impuestos de la factura"
+}

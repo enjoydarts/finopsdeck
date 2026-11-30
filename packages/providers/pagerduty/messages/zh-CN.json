@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "账户各类许可证的已分配和可用席位。",
+  "permissions": "创建只读通用 REST API 密钥。",
+  "site": "区域 API 主机名",
+  "apiKey": "访问密钥",
+  "allocated_seats": "已分配席位",
+  "available_seats": "可用席位"
+}

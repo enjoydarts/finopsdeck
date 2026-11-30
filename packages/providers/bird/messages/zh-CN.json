@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "以账户原币种或平台点数计量的预付余额。",
+  "permissions": "请使用可访问整个账户的凭据。",
+  "account_balance": "账户余额",
+  "account_credits": "账户点数",
+  "apiKey": "API 密钥或令牌"
+}

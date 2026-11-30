@@ -1,0 +1,19 @@
+{
+  "name": "Novita AI",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Guthaben, Kreditlimit und Monatsrechnungen in USD.",
+  "available_balance": "Verfügbares Guthaben",
+  "cash_balance": "Barguthaben",
+  "credit_limit": "Kreditlimit",
+  "pending_charges": "Ausstehende Gebühren",
+  "outstanding_invoices": "Offener Rechnungsbetrag",
+  "invoice_payable": "Fälliger Rechnungsbetrag",
+  "invoice_original": "Gesamtbetrag vor Abzügen",
+  "invoice_cash_paid": "Mit Geld bezahlter Betrag",
+  "invoice_vouchers": "Mit Gutscheinen bezahlter Betrag",
+  "invoice_debt": "Überfälliger Betrag",
+  "invoice_repaid": "Zurückgezahlter Betrag",
+  "invoice_tax": "Steuerbetrag",
+  "invoice_gross": "Bruttorechnungsbetrag"
+}

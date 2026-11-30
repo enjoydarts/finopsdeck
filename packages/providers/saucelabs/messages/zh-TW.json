@@ -1,0 +1,13 @@
+{
+  "name": "Sauce Labs",
+  "description": "所選區域的組織並行用量與裝置配額。",
+  "permissions": "使用此資料中心的使用者名稱與存取金鑰。",
+  "keyId": "使用者名稱",
+  "apiKey": "存取金鑰",
+  "site": "區域 API 主機名稱",
+  "mac_vms_in_use": "使用中的 Mac 虛擬機器",
+  "vms_in_use": "使用中的 Windows/Android 虛擬機器",
+  "mac_vm_limit": "Mac 虛擬機器上限",
+  "vm_limit": "Windows/Android 虛擬機器上限",
+  "real_device_limit": "實體裝置上限"
+}

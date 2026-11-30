@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "組織の月間プラン上限と日別リンク作成数。",
+  "permissions": "組織とプランを読み取れるトークンを使用します。",
+  "apiKey": "アクセストークン",
+  "organizationId": "組織GUID",
+  "plan_count": "機能ごとの月間使用量",
+  "plan_limit": "機能ごとの月間上限",
+  "daily_links": "1日あたりの短縮リンク数"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "Tägliche Versandstatistik für das gesamte Konto.",
+  "permissions": "Erlaube dem Token, die Versandstatistik des gesamten Kontos zu lesen.",
+  "accountId": "Konto-ID",
+  "apiKey": "API-Schlüssel oder Token",
+  "daily_delivery_count": "Tägliche Zustellungen",
+  "daily_delivery_rate": "Tägliche Zustellrate",
+  "daily_bounce_count": "Tägliche Rückläufer",
+  "daily_bounce_rate": "Tägliche Rücklaufquote",
+  "daily_open_count": "Tägliche Öffnungen",
+  "daily_open_rate": "Tägliche Öffnungsrate",
+  "daily_click_count": "Tägliche Klicks",
+  "daily_click_rate": "Tägliche Klickrate",
+  "daily_spam_count": "Tägliche Spam-Meldungen",
+  "daily_spam_rate": "Tägliche Spam-Beschwerderate"
+}

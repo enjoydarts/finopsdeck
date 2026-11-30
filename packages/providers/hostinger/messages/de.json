@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "Aktive Abonnements und Preise für geplante automatische Verlängerungen.",
+  "permissions": "Erstelle ein Token in hPanel. Es übernimmt die Berechtigungen des Benutzers, einschließlich möglicher kostenpflichtiger Bestellungen.",
+  "apiKey": "API-Token",
+  "active_subscriptions": "Aktive Abonnements",
+  "scheduled_renewal_price": "Preis der geplanten automatischen Verlängerung"
+}

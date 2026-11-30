@@ -1,0 +1,9 @@
+{
+  "name": "PagerDuty",
+  "description": "계정 라이선스별 할당 및 사용 가능 좌석입니다.",
+  "permissions": "읽기 전용 일반 액세스 REST API 키를 만드세요.",
+  "site": "지역 API 호스트 이름",
+  "apiKey": "액세스 키",
+  "allocated_seats": "할당 좌석",
+  "available_seats": "사용 가능 좌석"
+}

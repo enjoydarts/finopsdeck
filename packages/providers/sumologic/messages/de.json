@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "Zugewiesene Credits, Verbrauch und Vertragsprognose.",
+  "permissions": "Zugriffsschlüssel mit der Berechtigung View Account Overview verwenden.",
+  "keyId": "Zugriffs-ID",
+  "apiKey": "Zugriffsschlüssel",
+  "site": "Regionaler API-Hostname",
+  "allocated_credits": "Zugewiesene Credits",
+  "used_percent": "Verbrauchte Credits (%)",
+  "average_daily_credits": "Durchschnittlicher täglicher Kreditverbrauch",
+  "forecast_credits": "Prognostizierter Kreditverbrauch im Vertrag"
+}

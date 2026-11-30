@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "Chiave API",
+  "permissions": "Usa una chiave API dell’account di fatturazione.",
+  "description": "Saldi in USD dell’account internazionale SiliconFlow.",
+  "total_balance": "Saldo totale",
+  "charge_balance": "Saldo ricaricato",
+  "credit_balance": "Saldo crediti"
+}

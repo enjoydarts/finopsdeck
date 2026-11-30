@@ -1,0 +1,9 @@
+{
+  "name": "Telnyx",
+  "description": "帳戶餘額、可用信用額度及信用上限。",
+  "permissions": "請使用可存取整個帳戶的憑證。",
+  "account_balance": "帳戶餘額",
+  "available_credit": "可用信用額度",
+  "credit_limit": "信用上限",
+  "apiKey": "API 金鑰或權杖"
+}

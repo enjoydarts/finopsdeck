@@ -1,0 +1,20 @@
+{
+  "name": "Civo",
+  "description": "Utilisation de l’infrastructure et quotas de ressources du compte.",
+  "permissions": "Utilisez la clé API du compte Civo. Elle permet aussi de gérer les ressources cloud.",
+  "apiKey": "Clé API",
+  "instances_used": "Instances utilisées",
+  "instances_limit": "Limite d’instances",
+  "cpu_cores_used": "Cœurs de processeur utilisés",
+  "cpu_cores_limit": "Limite de cœurs de processeur",
+  "memory_mb_used": "Mémoire utilisée (Mo)",
+  "memory_mb_limit": "Limite de mémoire (Mo)",
+  "disk_gb_used": "Espace disque utilisé (Go)",
+  "disk_gb_limit": "Limite d’espace disque (Go)",
+  "volumes_used": "Volumes utilisés",
+  "volumes_limit": "Limite de volumes",
+  "snapshots_used": "Instantanés utilisés",
+  "snapshots_limit": "Limite d’instantanés",
+  "public_ip_addresses_used": "Adresses IP publiques utilisées",
+  "public_ip_addresses_limit": "Limite d’adresses IP publiques"
+}

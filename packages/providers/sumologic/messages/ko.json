@@ -1,0 +1,12 @@
+{
+  "name": "Sumo Logic",
+  "description": "계정 크레딧 할당량, 사용량 및 계약 예측치입니다.",
+  "permissions": "View Account Overview 권한이 있는 액세스 키를 사용하세요.",
+  "keyId": "액세스 ID",
+  "apiKey": "액세스 키",
+  "site": "지역 API 호스트 이름",
+  "allocated_credits": "할당 크레딧",
+  "used_percent": "크레딧 사용률 (%)",
+  "average_daily_credits": "일평균 사용 크레딧",
+  "forecast_credits": "계약 기간 예상 크레딧 사용량"
+}

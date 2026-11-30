@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Cotas mensais do plano e links criados por dia.",
+  "permissions": "Use um token que possa consultar a organização e o plano.",
+  "apiKey": "Token de acesso",
+  "organizationId": "GUID da organização",
+  "plan_count": "Uso mensal por recurso",
+  "plan_limit": "Cota mensal por recurso",
+  "daily_links": "Links encurtados por dia"
+}

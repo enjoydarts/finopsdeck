@@ -10,14 +10,17 @@ export interface Endpoint {
   readonly origin?: string
   readonly history?: 'day' | 'month'
   readonly json?: (asOf: string) => Readonly<Record<string,unknown>>
+  readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly pageParameter?: 'page'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
-    | 'previous_utc_day_inclusive_dates_from_to'
+    | 'previous_utc_day_inclusive_dates_from_to' | 'previous_utc_month_path' | 'current_utc_month_path'
+    | 'previous_utc_month_invoice_dates' | 'previous_day_usage_month' | 'previous_utc_day_start_end_time_camel'
+    | 'previous_day_unit_reference' | 'previous_utc_day_from_to_boundary_dates' | 'previous_utc_day_start_end_snake_dates'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -29,6 +32,12 @@ export const timeoutMs = 8_000
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 const clickHouseOrigin = 'https://api.clickhouse.cloud'
 const elasticCloudOrigin = 'https://cloud.elastic.co'
+const siteScoped = new Set(['segment','sumologic','saucelabs','pagerduty'])
+const queryKeyRoutes = new Map<string,readonly [string,string]>([
+  ['serpapi',['https://serpapi.com/account.json','api_key']],
+  ['scraperapi',['https://api.scraperapi.com/account','api_key']],
+  ['scrapingant',['https://api.scrapingant.com/v2/usage','x-api-key']]
+])
 
 export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
   if (credentials === null || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
@@ -55,7 +64,12 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     try { currency(credentials.billingCurrency) }
     catch { throw new ProviderError('invalid_credentials') }
   }
-  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
+  if (siteScoped.has(manifest.id) && !manifest.allowedOrigins.includes('https://' + credentials.site)) throw new ProviderError('invalid_credentials')
+  if (manifest.id === 'circleci' && !['gh','bb','circleci','github','bitbucket'].includes(credentials.vcs ?? '')) {
+    throw new ProviderError('invalid_credentials')
+  }
+  if (manifest.id === 'plivo' && !/^MA[A-Za-z0-9]{8,126}$/.test(credentials.authId ?? '')) throw new ProviderError('invalid_credentials')
+  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId, credentials.authId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'sentry' && credentials.projectId !== undefined && (typeof credentials.projectId !== 'string' || !/^[1-9]\d{0,19}$/.test(credentials.projectId))) throw new ProviderError('invalid_credentials')
@@ -63,7 +77,9 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     (credentials.provisioningAccountId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(credentials.provisioningAccountId)))) {
     throw new ProviderError('invalid_credentials')
   }
-  if (credentials.accountId && !/^[a-f\d]{32}$/i.test(credentials.accountId)) throw new ProviderError('invalid_credentials')
+  if (credentials.accountId && !(manifest.id === 'mailtrap' ? /^[1-9]\d{0,18}$/ : /^[a-f\d]{32}$/i).test(credentials.accountId)) {
+    throw new ProviderError('invalid_credentials')
+  }
   if (credentials.accountSid && !/^AC[a-f\d]{32}$/i.test(credentials.accountSid)) throw new ProviderError('invalid_credentials')
   if (credentials.email && (!/^[^\s@:]+@[^\s@:]+$/.test(credentials.email) || credentials.email.length > 254)) throw new ProviderError('invalid_credentials')
   if (credentials.databaseId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(credentials.databaseId)) throw new ProviderError('invalid_credentials')
@@ -209,6 +225,10 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string) {
   validateCredentials(manifest, credentials)
+  if (endpoint.emptyPost && (manifest.id !== 'nanogpt' || endpoint.path !== '/api/check-balance' || endpoint.auth !== 'x-api-key' ||
+    endpoint.json || endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation)) {
+    throw new ProviderError('invalid_manifest')
+  }
   if (endpoint.auth === 'oci-usage' || manifest.id === 'oci') {
     if (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage' || endpoint.path !== ociUsagePath || endpoint.origin ||
         endpoint.json || endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation) {
@@ -233,13 +253,19 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       (manifest.id === 'datadog' && endpoint.auth !== 'datadog') ||
       (manifest.id === 'elastic_cloud' && endpoint.auth !== 'elastic-api-key')) throw new ProviderError('invalid_manifest')
   const connectionOrigin = manifest.id === 'posthog' ? 'https://' + credentials.region + '.posthog.com' :
-    manifest.id === 'datadog' ? 'https://api.' + credentials.site : undefined
+    manifest.id === 'datadog' ? 'https://api.' + credentials.site :
+      siteScoped.has(manifest.id) ? 'https://' + credentials.site : undefined
   const origin = endpoint.origin ?? connectionOrigin ?? manifest.allowedOrigins[0]
   if (connectionOrigin && origin !== connectionOrigin) throw new ProviderError('invalid_manifest')
   if (!origin || !manifest.allowedOrigins.includes(origin) || !endpoint.path.startsWith('/') || /[\\#]/.test(endpoint.path)) {
     throw new ProviderError('invalid_manifest')
   }
+  if (endpoint.emptyPost && origin !== 'https://api.nano-gpt.com') throw new ProviderError('invalid_manifest')
+  const monthlyPath = endpoint.window === 'previous_utc_month_path' || endpoint.window === 'current_utc_month_path'
+  if (monthlyPath && !asOf) throw new ProviderError('invalid_timestamp')
+  const yearMonth = monthlyPath ? (endpoint.window === 'previous_utc_month_path' ? previousUtcMonth(asOf!).periodStart : asOf!).slice(0,7) : ''
   const path = endpoint.path
+    .replace('{yearMonth}',yearMonth)
     .replace('{organization}', credentials.organization ?? '')
     .replace('{organizationId}', credentials.organizationId ?? '')
     .replace('{organizationUuid}', credentials.organizationUuid ?? '')
@@ -251,8 +277,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     .replace('{accountUuid}', credentials.accountUuid ?? '')
     .replace('{clusterId}', credentials.clusterId ?? '')
     .replace('{accountSid}', credentials.accountSid ?? '')
+    .replace('{authId}', credentials.authId ?? '')
+    .replace('{keyId}', credentials.keyId ?? '')
+    .replace('{vcs}', credentials.vcs ?? '')
   const url = new URL(path, origin)
-  if (endpoint.window) {
+  if (endpoint.window && !monthlyPath) {
     if (!asOf) throw new ProviderError('invalid_timestamp')
     const {periodStart, periodEnd} = previousUtcDay(asOf)
     if (endpoint.window === 'previous_utc_day_unix') {
@@ -261,6 +290,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_start_end') {
       url.searchParams.set('start',periodStart)
       url.searchParams.set('end',periodEnd)
+    } else if (endpoint.window === 'previous_utc_day_start_end_time_camel') {
+      url.searchParams.set('startTime',periodStart)
+      url.searchParams.set('endTime',periodEnd)
     } else if (endpoint.window === 'previous_utc_day_parts') {
       const day = new Date(periodStart)
       url.searchParams.set('year',String(day.getUTCFullYear()))
@@ -273,10 +305,16 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const date = periodStart.slice(0,10)
       url.searchParams.set('from',date)
       url.searchParams.set('to',date)
+    } else if (endpoint.window === 'previous_utc_day_from_to_boundary_dates') {
+      url.searchParams.set('from',periodStart.slice(0,10))
+      url.searchParams.set('to',periodEnd.slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_inclusive_dates_from_to') {
       const date = periodStart.slice(0,10)
       url.searchParams.set('from_date',date)
       url.searchParams.set('to_date',date)
+    } else if (endpoint.window === 'previous_utc_day_start_end_snake_dates') {
+      url.searchParams.set('start_date',periodStart.slice(0,10))
+      url.searchParams.set('end_date',periodEnd.slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_date') {
       url.searchParams.set('date',periodStart.slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_twilio' || endpoint.window === 'previous_utc_day_sendgrid') {
@@ -287,6 +325,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const month = previousUtcMonth(asOf)
       url.searchParams.set('start_time',month.periodStart)
       url.searchParams.set('end_time',month.periodEnd)
+    } else if (endpoint.window === 'previous_utc_month_invoice_dates') {
+      const month = previousUtcMonth(asOf)
+      url.searchParams.set('dateFrom',month.periodStart)
+      url.searchParams.set('dateTo',new Date(Date.parse(month.periodEnd) - 1).toISOString())
     } else if (endpoint.window === 'previous_utc_day_mailersend') {
       url.searchParams.set('date_from',periodStart)
       url.searchParams.set('date_to',new Date(Date.parse(periodEnd) - 1000).toISOString())
@@ -311,6 +353,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       url.searchParams.set('year',String(month.getUTCFullYear()))
     } else if (endpoint.window === 'current_utc_billing_month') {
       url.searchParams.set('billing_period',asOf.slice(0,7))
+    } else if (endpoint.window === 'previous_day_usage_month') {
+      url.searchParams.set('period',periodStart.slice(0,7) + '-01')
+    } else if (endpoint.window === 'previous_day_unit_reference') {
+      url.searchParams.set('unit_reference',new Date(Date.parse(periodEnd) - 1_000).toISOString().replace('.000Z','Z'))
     } else if (endpoint.window === 'previous_est_day_dates') {
       const {date} = previousEstDay(asOf)
       url.searchParams.set('fromdate',date)
@@ -369,6 +415,43 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       else if (endpoint.auth === 'brevo') headers['api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'x-api-key') headers['x-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'qdrant') headers.authorization = 'apikey ' + credentials.apiKey
+      else if (endpoint.auth === 'x-lsw-auth') {
+        if (manifest.id !== 'leaseweb' || requestUrl.origin !== 'https://api.leaseweb.com' ||
+          requestUrl.pathname !== '/invoices/v1/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers['x-lsw-auth'] = credentials.apiKey!
+      }
+      else if (endpoint.auth === 'pagerduty') {
+        if (manifest.id !== 'pagerduty' || requestUrl.pathname !== '/licenses' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'Token token=' + credentials.apiKey
+        headers.accept = 'application/vnd.pagerduty+json;version=2'
+      }
+      else if (endpoint.auth === 'mailtrap') {
+        const stats = '/api/accounts/' + credentials.accountId + '/stats'
+        if (manifest.id !== 'mailtrap' || requestUrl.origin !== 'https://mailtrap.io' ||
+          ![stats,stats + '/domains'].includes(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers['api-token'] = credentials.apiKey!
+      }
+      else if (endpoint.auth === 'bird') {
+        if (manifest.id !== 'bird' || requestUrl.origin !== 'https://rest.messagebird.com' ||
+          requestUrl.pathname !== '/balance' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = 'AccessKey ' + credentials.apiKey
+      }
+      else if (endpoint.auth === 'hyperstack') {
+        if (manifest.id !== 'hyperstack' || requestUrl.origin !== 'https://infrahub-api.nexgencloud.com' ||
+          requestUrl.pathname !== '/v1/billing/billing/last-day-cost' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.api_key = credentials.apiKey!
+      }
+      else if (endpoint.auth === 'wasabi-stats') {
+        if (manifest.id !== 'wasabi' || requestUrl.origin !== 'https://stats.wasabisys.com' ||
+          requestUrl.pathname !== '/v1/standalone/utilizations' || body !== undefined) throw new ProviderError('invalid_manifest')
+        headers.authorization = credentials.accessKeyId + ':' + credentials.secretAccessKey
+      }
+      else if (endpoint.auth === 'account-query-key') {
+        const [allowed,parameter] = queryKeyRoutes.get(manifest.id) ?? []
+        if (!parameter || requestUrl.href !== allowed || body !== undefined) throw new ProviderError('invalid_manifest')
+        requestUrl = new URL(requestUrl)
+        requestUrl.searchParams.set(parameter,credentials.apiKey!)
+      }
       else if (endpoint.auth === 'clickhouse-cloud') {
         const [,version,scope,organization,route,...suffix] = requestUrl.pathname.split('/')
         if (manifest.id !== 'clickhouse_cloud' || requestUrl.origin !== clickHouseOrigin || version !== 'v1' ||
@@ -411,12 +494,16 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         headers['anthropic-version'] = '2026-10-21'
         headers['anthropic-beta'] = 'analytics-usage-cost-2026-08-24'
       } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
-      else if (endpoint.auth === 'basic') headers.authorization = 'Basic ' + btoa(credentials.email + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'basic') {
+        const username = credentials.email ?? credentials.username ?? credentials.keyId ?? credentials.authId
+        if (!username || username.includes(':')) throw new ProviderError('invalid_credentials')
+        headers.authorization = 'Basic ' + btoa(username + ':' + credentials.apiKey)
+      }
       else if (endpoint.auth !== 'aws-freetier') headers.authorization = 'Bearer ' + credentials.apiKey
       if (body !== undefined) headers['content-type'] = 'application/json'
       const result = await fetchProviderJson(requestUrl,() => endpoint.auth === 'aws-freetier'
         ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation)
-        : {method:body === undefined ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
+        : {method:body === undefined && !endpoint.emptyPost ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
       return result.payload
     }
   }

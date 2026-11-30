@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "Saldo prepagato nella valuta o nei crediti del conto.",
+  "permissions": "Usa credenziali valide per l’intero conto.",
+  "account_balance": "Saldo del conto",
+  "account_credits": "Crediti del conto",
+  "apiKey": "Chiave o token API"
+}

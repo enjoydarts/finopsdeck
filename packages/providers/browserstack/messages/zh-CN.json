@@ -1,0 +1,11 @@
+{
+  "name": "BrowserStack",
+  "description": "Automate 套餐的会话用量和上限。",
+  "permissions": "使用 Automate 用户名和访问密钥。",
+  "keyId": "用户名",
+  "apiKey": "访问密钥",
+  "running_sessions": "运行中的会话",
+  "session_limit": "并行会话上限",
+  "queued_sessions": "排队中的会话",
+  "queue_limit": "排队会话上限"
+}

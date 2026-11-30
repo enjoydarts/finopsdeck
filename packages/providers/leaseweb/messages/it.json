@@ -1,0 +1,9 @@
+{
+  "name": "Leaseweb",
+  "description": "Totali, subtotali e imposte mensili delle fatture per valuta.",
+  "permissions": "Crea una chiave API in Customer Portal e consenti solo il metodo GET.",
+  "apiKey": "Chiave API",
+  "monthly_invoice_total": "Totale mensile delle fatture emesse",
+  "monthly_invoice_subtotal": "Subtotale mensile delle fatture al netto delle imposte",
+  "monthly_invoice_tax": "Imposte mensili delle fatture"
+}

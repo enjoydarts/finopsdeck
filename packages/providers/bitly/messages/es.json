@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Cupos mensuales de la organización y enlaces creados al día.",
+  "permissions": "Usa un token con acceso a la organización y su plan.",
+  "apiKey": "Token de acceso",
+  "organizationId": "GUID de la organización",
+  "plan_count": "Uso mensual por función",
+  "plan_limit": "Cupo mensual por función",
+  "daily_links": "Enlaces acortados por día"
+}

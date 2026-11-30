@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "整个账户的每日邮件发送统计。",
+  "permissions": "请授权令牌读取整个账户的邮件发送统计。",
+  "accountId": "账户 ID",
+  "apiKey": "API 密钥或令牌",
+  "daily_delivery_count": "每日送达数",
+  "daily_delivery_rate": "每日送达率",
+  "daily_bounce_count": "每日退信数",
+  "daily_bounce_rate": "每日退信率",
+  "daily_open_count": "每日打开数",
+  "daily_open_rate": "每日打开率",
+  "daily_click_count": "每日点击数",
+  "daily_click_rate": "每日点击率",
+  "daily_spam_count": "每日垃圾邮件举报数",
+  "daily_spam_rate": "每日垃圾邮件举报率"
+}

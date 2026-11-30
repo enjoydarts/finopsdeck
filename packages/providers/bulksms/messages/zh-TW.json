@@ -1,0 +1,11 @@
+{
+  "name": "BulkSMS",
+  "description": "帳戶點數及目前每日傳送額度。",
+  "permissions": "請使用可存取整個帳戶的憑證。",
+  "account_credits": "帳戶點數",
+  "credit_limit": "信用上限",
+  "daily_message_limit": "每日訊息上限",
+  "daily_messages_remaining": "今日剩餘訊息數",
+  "keyId": "權杖 ID",
+  "apiKey": "API 金鑰或權杖"
+}

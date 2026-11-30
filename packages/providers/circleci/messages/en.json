@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "Organization workflow usage over the last 30 days. Insights estimates credit usage.",
+  "permissions": "Use a personal API token with access to all organization projects.",
+  "apiKey": "Access token",
+  "organization": "Organization ID or slug",
+  "vcs": "VCS slug prefix",
+  "recent_credits": "Estimated credits (30 days)",
+  "recent_runs": "Workflow runs (30 days)",
+  "recent_duration": "Workflow duration (30 days)"
+}

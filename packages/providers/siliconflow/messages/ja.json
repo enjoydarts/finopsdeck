@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "APIキー",
+  "permissions": "請求対象アカウントのAPIキーを使用してください。",
+  "description": "SiliconFlow国際版アカウントの米ドル残高。",
+  "total_balance": "合計残高",
+  "charge_balance": "チャージ残高",
+  "credit_balance": "クレジット残高"
+}

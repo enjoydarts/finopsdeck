@@ -5,6 +5,7 @@ import {findProvider,isPrimaryMetric} from './catalog.ts'
 import {utcDailyVariableCostMetrics} from './forecast-sources.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
+import {expansionById} from '../expansion/definitions.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -39,6 +40,8 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   const fallback: MetricMetadata = {serviceKey:provider.id,grain:'unknown',scope:'unknown',history:false,
     aggregation:metric.kind === 'period_total' || metric.kind === 'cost' ? 'none' : 'last',
     sourceDocsUrl:isPrimaryMetric(metric.id) && provider.docsUrl ? provider.docsUrl : null}
+  const expansion = expansionById.get(provider.id)
+  if (expansion) return {...fallback,scope:'account',grain:'instant',...expansion.metadata?.[key]}
   if (provider.id === 'oci') {
     return {...fallback,grain:'daily',scope:key === 'daily_cost' ? 'account' : 'resource',aggregation:'sum',history:true}
   }
@@ -153,12 +156,12 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (organizationBillingProviders.has(id) ||
+  if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
-    Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
+    expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,

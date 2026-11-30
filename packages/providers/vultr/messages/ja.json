@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "アカウント残高、未確定の請求額、発行済み請求書、Cloud Compute の帯域幅。",
+  "permissions": "請求管理（Manage Billing）権限を付与した専用ユーザーの API キーを使用します。この権限では請求設定も変更できます。",
+  "apiKey": "API キー",
+  "account_balance": "アカウント残高",
+  "pending_charges": "未確定の請求額",
+  "invoice_total": "発行済み請求書の合計額",
+  "current_month_inbound_gb": "今月の受信転送量（GB）",
+  "current_month_outbound_gb": "今月の送信転送量（GB）",
+  "instance_bandwidth_credits_gb": "インスタンスの転送枠（GB）",
+  "free_bandwidth_credits_gb": "無料転送枠（GB）",
+  "purchased_bandwidth_credits_gb": "購入した転送枠（GB）"
+}

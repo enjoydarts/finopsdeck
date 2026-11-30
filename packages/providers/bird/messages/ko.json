@@ -1,0 +1,8 @@
+{
+  "name": "Bird (MessageBird)",
+  "description": "계정 통화 또는 서비스 크레딧으로 표시하는 선불 잔액.",
+  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "account_balance": "계정 잔액",
+  "account_credits": "계정 크레딧",
+  "apiKey": "API 키 또는 토큰"
+}

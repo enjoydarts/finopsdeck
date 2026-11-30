@@ -1,0 +1,11 @@
+{
+  "name": "UpCloud",
+  "description": "アカウントの月次利用料、ネットワーク転送プールの使用量と上限。",
+  "permissions": "請求明細を閲覧できるユーザーの API トークンを使用します。トークンはユーザーの権限を継承します。",
+  "apiKey": "API トークン",
+  "current_month_usage_cost": "今月の利用料（見積額）",
+  "monthly_usage_cost": "月次利用料",
+  "current_month_network_usage_bytes": "今月のネットワーク送信量",
+  "accumulated_network_quota_bytes": "現時点までのネットワーク転送枠",
+  "projected_monthly_network_quota_bytes": "月末のネットワーク転送枠（予測）"
+}

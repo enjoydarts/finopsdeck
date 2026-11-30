@@ -1,0 +1,10 @@
+{
+  "name": "Bitly",
+  "description": "Monthly organization plan allowances and daily link creation.",
+  "permissions": "Use a token that can read the organization and its plan.",
+  "apiKey": "Access token",
+  "organizationId": "Organization GUID",
+  "plan_count": "Monthly feature usage",
+  "plan_limit": "Monthly feature allowance",
+  "daily_links": "Links shortened per day"
+}

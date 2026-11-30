@@ -1,0 +1,8 @@
+{
+  "name": "Hostinger",
+  "description": "有效訂閱與排定的自動續訂價格。",
+  "permissions": "在 hPanel 產生權杖。權杖繼承建立者的權限，可能包含付費下單。",
+  "apiKey": "API 權杖",
+  "active_subscriptions": "有效訂閱數",
+  "scheduled_renewal_price": "排定的自動續訂價格"
+}

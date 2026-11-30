@@ -1,0 +1,9 @@
+{
+  "name": "SiliconFlow",
+  "apiKey": "API 密钥",
+  "permissions": "使用计费账户的 API 密钥。",
+  "description": "SiliconFlow 国际版账户的美元余额。",
+  "total_balance": "总余额",
+  "charge_balance": "充值余额",
+  "credit_balance": "赠金余额"
+}

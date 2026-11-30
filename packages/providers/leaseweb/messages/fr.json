@@ -1,0 +1,9 @@
+{
+  "name": "Leaseweb",
+  "description": "Totaux, sous-totaux et taxes des factures émises par mois et devise.",
+  "permissions": "Créez une clé API dans le Customer Portal et autorisez uniquement la méthode GET.",
+  "apiKey": "Clé API",
+  "monthly_invoice_total": "Total mensuel des factures émises",
+  "monthly_invoice_subtotal": "Sous-total mensuel des factures hors taxes",
+  "monthly_invoice_tax": "Taxes mensuelles des factures"
+}

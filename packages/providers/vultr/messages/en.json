@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "Account balance, pending charges, issued invoices, and Cloud Compute bandwidth.",
+  "permissions": "Use an API key from a dedicated user with Manage Billing. This permission also allows billing changes.",
+  "apiKey": "API key",
+  "account_balance": "Account balance",
+  "pending_charges": "Pending charges",
+  "invoice_total": "Issued invoice total",
+  "current_month_inbound_gb": "Inbound transfer this month (GB)",
+  "current_month_outbound_gb": "Outbound transfer this month (GB)",
+  "instance_bandwidth_credits_gb": "Instance bandwidth allowance (GB)",
+  "free_bandwidth_credits_gb": "Free bandwidth allowance (GB)",
+  "purchased_bandwidth_credits_gb": "Purchased bandwidth allowance (GB)"
+}

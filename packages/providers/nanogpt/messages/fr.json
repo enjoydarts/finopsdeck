@@ -1,0 +1,20 @@
+{
+  "name": "NanoGPT",
+  "apiKey": "Clé API",
+  "permissions": "Utilisez une clé API du compte de facturation.",
+  "description": "Soldes en USD et Nano et quotas de jetons et d’images de l’abonnement.",
+  "usd_balance": "Solde en USD",
+  "nano_balance": "Solde Nano",
+  "daily_input_tokens_used": "Jetons d’entrée quotidiens · utilisation",
+  "daily_input_tokens_remaining": "Jetons d’entrée quotidiens · restants",
+  "daily_input_tokens_limit": "Jetons d’entrée quotidiens · plafond",
+  "weekly_input_tokens_used": "Jetons d’entrée hebdomadaires · utilisation",
+  "weekly_input_tokens_remaining": "Jetons d’entrée hebdomadaires · restants",
+  "weekly_input_tokens_limit": "Jetons d’entrée hebdomadaires · plafond",
+  "daily_images_used": "Images quotidiennes · utilisation",
+  "daily_images_remaining": "Images quotidiennes · restants",
+  "daily_images_limit": "Images quotidiennes · plafond",
+  "trial_tokens_used": "Jetons d’essai · utilisation",
+  "trial_tokens_remaining": "Jetons d’essai · restants",
+  "trial_tokens_limit": "Jetons d’essai · plafond"
+}

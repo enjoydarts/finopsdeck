@@ -1,0 +1,9 @@
+{
+  "name": "Firecrawl",
+  "apiKey": "API key",
+  "permissions": "Use an API key from the team you want to monitor.",
+  "description": "Team credit balance, allowance and monthly credit usage.",
+  "remaining_credits": "Remaining team credits",
+  "plan_credits": "Plan credit allowance",
+  "period_usage": "Monthly credits used"
+}

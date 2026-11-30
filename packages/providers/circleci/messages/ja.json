@@ -1,0 +1,11 @@
+{
+  "name": "CircleCI",
+  "description": "組織の過去30日間のワークフロー使用量。クレジットはInsightsの推計値です。",
+  "permissions": "組織の全プロジェクトにアクセスできる個人APIトークンを使用します。",
+  "apiKey": "アクセストークン",
+  "organization": "組織IDまたはスラッグ",
+  "vcs": "VCSスラッグの接頭辞",
+  "recent_credits": "推定クレジット（30日）",
+  "recent_runs": "ワークフロー実行数（30日）",
+  "recent_duration": "ワークフロー実行時間（30日）"
+}

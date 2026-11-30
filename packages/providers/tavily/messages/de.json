@@ -1,0 +1,15 @@
+{
+  "name": "Tavily",
+  "apiKey": "API-Schlüssel",
+  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
+  "description": "Suchguthaben, Tarifkontingent und nutzungsabhängiger Verbrauch.",
+  "plan_used": "Verbrauchte Tarif-Credits",
+  "plan_limit": "Credit-Limit des Tarifs",
+  "paygo_used": "Verbrauchte Pay-as-you-go-Credits",
+  "paygo_limit": "Pay-as-you-go-Credit-Limit",
+  "search_credits": "Verbrauchte Credits für Search",
+  "extract_credits": "Verbrauchte Credits für Extract",
+  "crawl_credits": "Verbrauchte Credits für Crawl",
+  "map_credits": "Verbrauchte Credits für Map",
+  "research_credits": "Verbrauchte Credits für Research"
+}

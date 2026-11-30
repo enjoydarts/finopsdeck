@@ -1,0 +1,14 @@
+{
+  "name": "Vultr",
+  "description": "账户余额、待出账费用、已开具发票和 Cloud Compute 带宽。",
+  "permissions": "使用具有 Manage Billing 权限的专用用户 API 密钥。该权限也允许修改账单设置。",
+  "apiKey": "API 密钥",
+  "account_balance": "账户余额",
+  "pending_charges": "待出账费用",
+  "invoice_total": "已开具发票总额",
+  "current_month_inbound_gb": "本月入站流量（GB）",
+  "current_month_outbound_gb": "本月出站流量（GB）",
+  "instance_bandwidth_credits_gb": "实例带宽额度（GB）",
+  "free_bandwidth_credits_gb": "免费带宽额度（GB）",
+  "purchased_bandwidth_credits_gb": "已购买带宽额度（GB）"
+}

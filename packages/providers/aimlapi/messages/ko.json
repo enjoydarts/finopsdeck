@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "API 키",
+  "permissions": "일반 API 키에 GET /v1/billing/balance 권한을 부여하세요.",
+  "description": "계정 크레딧 잔액과 부족 알림 기준입니다.",
+  "balance_credits": "크레딧 잔액",
+  "low_balance_threshold": "잔액 부족 알림 기준"
+}

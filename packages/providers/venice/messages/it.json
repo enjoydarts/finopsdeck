@@ -1,0 +1,13 @@
+{
+  "name": "Venice",
+  "apiKey": "Chiave API",
+  "permissions": "La lettura della fatturazione richiede una chiave API amministratore.",
+  "description": "Saldi, allocazione DIEM e spesa giornaliera di inferenza.",
+  "usd_balance": "Saldo in USD",
+  "diem_balance": "Saldo DIEM",
+  "diem_allocation": "Allocazione DIEM per epoca",
+  "bundled_credits": "Crediti inclusi",
+  "earned_credits": "Crediti guadagnati",
+  "daily_usd_cost": "Spesa giornaliera in USD",
+  "daily_diem_used": "Consumo giornaliero DIEM"
+}

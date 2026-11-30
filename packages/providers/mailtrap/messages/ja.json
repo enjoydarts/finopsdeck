@@ -1,0 +1,17 @@
+{
+  "name": "Mailtrap",
+  "description": "アカウント全体の日次メール配信統計。",
+  "permissions": "アカウント全体のメール送信統計を参照できるトークンを発行します。",
+  "accountId": "アカウントID",
+  "apiKey": "APIキーまたはトークン",
+  "daily_delivery_count": "日次配信数",
+  "daily_delivery_rate": "日次配信率",
+  "daily_bounce_count": "日次不達数",
+  "daily_bounce_rate": "日次不達率",
+  "daily_open_count": "日次開封数",
+  "daily_open_rate": "日次開封率",
+  "daily_click_count": "日次クリック数",
+  "daily_click_rate": "日次クリック率",
+  "daily_spam_count": "日次迷惑メール報告数",
+  "daily_spam_rate": "日次迷惑メール報告率"
+}

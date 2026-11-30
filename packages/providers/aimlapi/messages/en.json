@@ -1,0 +1,8 @@
+{
+  "name": "AI/ML API",
+  "apiKey": "API key",
+  "permissions": "Allow GET /v1/billing/balance on a regular API key.",
+  "description": "Account credits and low-balance threshold.",
+  "balance_credits": "Credit balance",
+  "low_balance_threshold": "Low-balance alert threshold"
+}
