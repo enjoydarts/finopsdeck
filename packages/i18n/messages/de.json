@@ -479,7 +479,6 @@
   "providerDashboard.quotaRate": "Ratenbegrenzung",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
-  "providerDashboard.upstashCostUnconfirmed": "Kosten nicht verfügbar. Die Redis-API gibt Währung und Skalierung der Beträge nicht an.",
   "providerDashboard.reported": "Vom Anbieter gemeldete Kosten",
   "providerDashboard.resourceMissing": "Ressource nicht gefunden.",
   "providerDashboard.resourceSpend": "Kosten nach Ressource",

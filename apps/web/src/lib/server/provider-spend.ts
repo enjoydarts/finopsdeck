@@ -35,11 +35,12 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   const asOf = (options.now ?? new Date()).toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
   const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],reportedTotals:[],billingCycles:[],resources:[],reported:[],partial:false};
-  if (!connectionIds.length || providerId === 'upstash') return spend;
+  if (!connectionIds.length) return spend;
 
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
-  const reportedMonth = dailyReportedCosts.has(providerId) && resourceId === undefined;
+  const redisStats = providerId === 'upstash';
+  const reportedMonth = redisStats || (dailyReportedCosts.has(providerId) && resourceId === undefined);
   const [points,billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf,{providerId,connectionIds:ids,resourceId,axis:reportedMonth ? 'reported' : undefined}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
@@ -51,15 +52,16 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   if (reportedMonth && selected.length) {
     spend.reportedTotals = sumCurrency(billable,'reportedCost');
     spend.latest = billable.reduce<string | null>((latest,row) => !latest || row.observedAt > latest ? row.observedAt : latest,null);
-  } else if (selected.length) {
-    spend.totals = sumCurrency(billable);
+  }
+  if (selected.length && (!reportedMonth || redisStats)) {
+    if (!reportedMonth) spend.totals = sumCurrency(billable);
     const ordered = selected.toSorted((a,b) => b.observedAt.localeCompare(a.observedAt) || a.connectionId.localeCompare(b.connectionId));
     spend.latest = ordered[0]!.observedAt;
     const byResource = Map.groupBy(ordered.filter(row => row.scope === 'resource' && row.resourceId),
       row => providerResourceKey(providerId,row.connectionId,row.resourceId!));
     for (const rows of byResource.values()) {
       const {resourceId,connectionId,observedAt} = rows[0]!;
-      spend.resources.push({resourceId:resourceId!,connectionId,latest:observedAt,totals:sumCurrency(rows)});
+      spend.resources.push({resourceId:resourceId!,connectionId,latest:observedAt,totals:sumCurrency(rows,reportedMonth ? 'reportedCost' : 'billedCost')});
     }
     spend.resources.sort((a,b) => a.resourceId.localeCompare(b.resourceId));
     return spend;

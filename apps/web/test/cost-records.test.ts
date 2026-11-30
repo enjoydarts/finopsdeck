@@ -62,17 +62,18 @@ test('monthly aggregation keeps currencies separate and rejects unclassified Red
     add('cloudflare','cf',cloud),
     add('cloudflare','cf',{...cloud,metricId:'cloudflare.d1_billed_usage_cost',costEvidence:{billedCost:'90'}}),
     add('cloudflare','cf',{...cloud,metricId:'cloudflare.daily_other_billed_usage_cost',currency:'EUR',costEvidence:{billedCost:'-1.5'}}),
-    add('openrouter','or1',{...cloud,metricId:'openrouter.daily_inference_cost',value:'5',costEvidence:undefined})
+    add('openrouter','or1',{...cloud,metricId:'openrouter.daily_inference_cost',value:'5',costEvidence:undefined}),
+    add('upstash','up1',{...usage,value:'10.123',metricId:'upstash.monthly_cost',
+      periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'})
   ]);
   const connections = [...points.map(row => ({id:row.connectionId,providerId:row.providerId})),{id:'or2',providerId:'openrouter'}];
   const summary = summarizeCostRows(points,[...new Map(connections.map(c=>[c.id,c])).values()]);
   assert.deepEqual(summary.totals,[{currency:'EUR',amount:'-1.5'},{currency:'USD',amount:'0'}]);
   assert.equal(summary.byProvider.upstash,undefined);
   assert.equal(summary.coveredConnections,1);
-  assert.deepEqual(await mapCostRecords('upstash','up1',[
-    {...usage,value:'10.123',metricId:'upstash.monthly_cost',periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'},
-    {...usage,value:'2.54',currency:undefined}
-  ]),[]);
+  const redis = points.find(row=>row.providerId==='upstash');
+  assert.deepEqual([redis?.billingCurrency,redis?.reportedCost,redis?.billedCost,redis?.effectiveCost],['USD','10.123',null,null]);
+  assert.deepEqual(await mapCostRecords('upstash','up1',[{...usage,value:'2.54',currency:undefined}]),[]);
 });
 
 test('legacy migration retains Cloudflare reported amount with an unknown billing axis', () => {
@@ -144,16 +145,28 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
     assert.deepEqual({...point},{value:'0.000000000000000019',currency:'',observed_at:observedAt});
   }
 
+  sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,
+    completeness,observed_at,period_start,period_end) VALUES ('a','redis/three','upstash.previous_day_cost','cost',
+    '1.23','money','','api','actual','resource','complete',?,?,?)`).run(observedAt,start,end);
+  const restore = readFileSync(new URL('../../../packages/db/migrations/0022_upstash_reported_usd.sql',import.meta.url),'utf8');
+  sql.exec(restore);
+  sql.exec(restore);
+  assert.equal(sql.prepare("SELECT currency FROM metric_current WHERE connection_id='b'").get()?.currency,'USD');
+  const restored = sql.prepare("SELECT reported_cost,billed_cost,mapping_version FROM cost_records WHERE resource_id='redis/three'").all();
+  assert.deepEqual(restored.map(row=>({...row})),[{reported_cost:'1.23',billed_cost:null,mapping_version:'upstash/2'}]);
+
   const now = new Date(observedAt);
   const total = await loadProviderSpend(db,'upstash',['a','b'],{now});
   assert.deepEqual(total.totals,[]);
-  assert.deepEqual(total.reportedTotals,[]);
-  assert.deepEqual(total.resources,[]);
+  assert.deepEqual(total.reportedTotals,[{currency:'USD',amount:'3.240000000000000019'}]);
+  assert.deepEqual(total.resources.map(row=>[row.resourceId,row.connectionId,row.totals[0]?.amount]),[
+    ['redis/one','b','0.000000000000000019'],['redis/three','a','1.23'],['redis/two','a','2.01']
+  ]);
   assert.deepEqual(total.reported,[]);
   assert.equal(total.periodStart,first);
   assert.equal(total.periodEnd,last);
-  assert.equal(total.partial,false);
-  assert.deepEqual((await loadProviderSpend(db,'upstash',['a'],{resourceId:'redis/two',now})).reportedTotals,[]);
+  assert.equal(total.partial,true);
+  assert.deepEqual((await loadProviderSpend(db,'upstash',['a'],{resourceId:'redis/two',now})).reportedTotals,[{currency:'USD',amount:'2.01'}]);
   const insertReading = sql.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,currency,
     source,quality,coverage,completeness,observed_at,period_start,period_end) VALUES ('c',?,?,?,?,'money','USD','api',?,?,'complete',?,?,?)`);
   insertReading.run('sensitive-account','example.spend','cost','7','actual','account',observedAt,start,end);

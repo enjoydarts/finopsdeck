@@ -40,7 +40,7 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
-    WHERE m.connection_id = ? AND m.mapping_version NOT LIKE 'upstash/%'
+    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified')
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.observed_at) DESC,m.source_record_key LIMIT ?`)
     .bind(connectionId,...(scoped ? [options.resourceId!] : []),options.limit ?? 100).all<CostRecord>();
@@ -171,7 +171,7 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   const amount = scope?.axis === 'reported' ? 'm.reported_cost' : 'm.billed_cost';
   return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id
-    WHERE ${amount} IS NOT NULL AND m.mapping_version NOT LIKE 'upstash/%' AND m.observed_at <= ? AND
+    WHERE ${amount} IS NOT NULL AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified') AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)

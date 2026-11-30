@@ -17,7 +17,8 @@
   const billingZone = 'UTC';
   let hasCycles = $derived(spend.billingCycles.length > 0);
   let monthlyTotals = $derived(spend.totals.length ? spend.totals : spend.reportedTotals);
-  let monthlyHeading = $derived(t(locale,spend.reportedTotals.length ? 'providerDashboard.reported' : 'providerDashboard.monthSpend'));
+  let monthlyHeading = $derived(t(locale,spend.reportedTotals.length || providerId === 'upstash'
+    ? 'providerDashboard.reported' : 'providerDashboard.monthSpend'));
   let reportedDetails = $derived((providerId === 'oci' && spend.reported.some(row => row.coverage === 'account')
     ? spend.reported.filter(row => row.coverage === 'account') : spend.reported).slice(0,50));
   let month = $derived(new Intl.DateTimeFormat(locale,{timeZone:billingZone,month:'long',year:'numeric'})
@@ -98,8 +99,6 @@
             <li><span class="table-secondary">{total.currency}</span><strong>{formatMoney(locale,total.currency,total.amount)}</strong></li>
           {/each}
         </ul>
-      {:else if providerId === 'upstash'}
-        <p class="panel-note">{t(locale,'providerDashboard.upstashCostUnconfirmed')}</p>
       {:else if !spend.reported.length}
         <p class="panel-note">{t(locale,'dashboard.noBilledCosts')}</p>
       {/if}

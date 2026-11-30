@@ -35,7 +35,7 @@ test('Upstash reads the documented cost and checks configured limits without exp
   assert.deepEqual(points.filter(row => row.kind === 'limit' || row.kind === 'cost').map(row => [row.metricId,row.value,row.currency]).sort(),[
     ['upstash.daily_bandwidth_limit_bytes','1000000000',undefined],
     ['upstash.monthly_budget','360',undefined],
-    ['upstash.monthly_cost','0.25',undefined],
+    ['upstash.monthly_cost','0.25','USD'],
     ['upstash.request_limit','500000',undefined]
   ])
 })

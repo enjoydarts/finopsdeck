@@ -479,7 +479,6 @@
   "providerDashboard.quotaRate": "Limite di frequenza",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
-  "providerDashboard.upstashCostUnconfirmed": "Costo non disponibile. L’API Redis non specifica valuta e scala degli importi.",
   "providerDashboard.reported": "Costo comunicato dal provider",
   "providerDashboard.resourceMissing": "Risorsa non trovata.",
   "providerDashboard.resourceSpend": "Costi per risorsa",

@@ -7,9 +7,9 @@ Reviewed on 2026-11-30. One native Upstash account connection discovers the Redi
 | Capability | Stage | Evidence and coverage |
 | --- | --- | --- |
 | Current usage and configured limits | Beta | A fresh authenticated collection saved 70 usage and 40 limit readings across five databases. The connection had no last error. These counts do not identify every individual field or establish plan parity. |
-| Provider-reported cost | Experimental | A real connection returned the raw stats fields. The display and FOCUS mapping remain unavailable because the read schema gives no currency or scale and an invoice match is unavailable. |
+| Provider-reported cost | Beta | A real connection returned daily and monthly statistics by database. FinOpsDeck displays them in USD as provider-reported costs. |
 | Connections, REST connections and key count | Beta | A fresh authenticated collection returned all three series. |
-| Historical daily requests | Beta | An authenticated import for 2026-11-26 (UTC) persisted dated request readings. Redis cost samples from that import remain unclassified. |
+| Historical daily requests | Beta | An authenticated import for 2026-11-26 (UTC) persisted dated request readings. Daily cost samples from that import use the same reported USD mapping. |
 
 The dashboard groups Redis usage, billing, resources and limits. It shows complete-day request counts and the latest daily command total as separate series. The resource section assigns a line chart to each new connection and key count gauge. [Dashboard tests](../../packages/providers/test/dashboard.test.ts)
 
@@ -31,7 +31,7 @@ Connection and keyspace series carry timestamps and counts. The snapshot emits e
 
 Quota comparisons use daily bandwidth and instantaneous storage only with matching database and snapshot scope. Command allowance uses plan evidence to interpret an upper-bound integer. Finite configured limits include bytes, commands per second and client counts. Pricing depends on free, pay-as-you-go and fixed plan rules. The request count and the command allowance have different semantics. [Database fields](https://upstash.com/docs/devops/developer-api/redis/get_database) · [Redis pricing](https://upstash.com/pricing/redis)
 
-The provider labels daily and monthly billing as cost and supplies a monthly budget as a configuration setting. The endpoint does not specify currency, value scale, invoice-level amounts, effective cost, list cost or contracted cost. FinOpsDeck's existing display assumes USD. Mapping version upstash/2 retains source amounts as reported cost and leaves FOCUS BilledCost empty. The migration reclassifies historical source amounts. A matching statement is needed to establish scale and currency. [Stats schema](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) · [Database fields](https://upstash.com/docs/devops/developer-api/redis/get_database) · [Cost mapping tests](../../apps/web/test/cost-records.test.ts)
+FinOpsDeck reads `total_monthly_billing` and `dailybilling` as decimal USD amounts. The adapter uses the Redis statistics as reported spend, with no invoice provenance or native FOCUS data. Mapping version `upstash/2` keeps the reported amount and leaves BilledCost and EffectiveCost empty. The dashboard prefers the month-to-date reading for each database and excludes overlapping daily amounts and duplicate connections to the same database. When only part of the month is covered, the total is marked partial. Migration `0022` restores the currency on retained cost observations and rebuilds missing reported-cost records. The configured budget comes from a separate API field. [Stats schema](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) · [Redis pricing](https://upstash.com/pricing/redis) · [Cost mapping tests](../../apps/web/test/cost-records.test.ts)
 
 ## Failure handling and tests
 
@@ -39,4 +39,4 @@ The resource collector fetches at most two databases concurrently and issues two
 
 ## Open findings
 
-Reconciliation needs a dated, nonzero provider billing example with a known currency and scale, the provider's reporting timezone and the pricing plan. The scoped usage dashboard was checked against stored account data. Monetary display awaits a nonzero comparison with the provider billing statement. QStash, Vector, Search, balance, invoice detail and per-command time series have no coverage in this Redis connection. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)
+Invoice reconciliation and confirmation of the provider's billing cutoff in other accounts remain open. This connection covers Redis. QStash, Vector, Search, balance, invoice detail and per-command time series remain outside its current coverage. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)

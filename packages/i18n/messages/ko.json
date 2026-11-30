@@ -479,7 +479,6 @@
   "providerDashboard.quotaRate": "요청 속도 제한",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
-  "providerDashboard.upstashCostUnconfirmed": "비용을 표시할 수 없습니다. Redis API가 금액의 통화와 단위를 명시하지 않습니다.",
   "providerDashboard.reported": "제공업체 보고 비용",
   "providerDashboard.resourceMissing": "리소스를 찾을 수 없습니다.",
   "providerDashboard.resourceSpend": "리소스별 비용",

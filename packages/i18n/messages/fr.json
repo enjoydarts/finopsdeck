@@ -479,7 +479,6 @@
   "providerDashboard.quotaRate": "Limite de débit",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
-  "providerDashboard.upstashCostUnconfirmed": "Coût indisponible. L’API Redis ne précise ni la devise ni l’échelle des montants.",
   "providerDashboard.reported": "Coût déclaré par le fournisseur",
   "providerDashboard.resourceMissing": "Ressource introuvable.",
   "providerDashboard.resourceSpend": "Coûts par ressource",

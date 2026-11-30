@@ -23,6 +23,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   posthog:'https://posthog.com/docs/api/organizations',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
+  upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   venice:'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics',
   vultr:'https://docs.vultr.com/platform/billing/view-payment-history',
   vercel:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
@@ -44,7 +45,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['oci.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
-  ['vercel.daily_billed_cost','daily']
+  ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
 ])
 
 function grainOf(providerId: string, key: string): CostRecord['grain'] | undefined {
@@ -96,7 +97,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         connectionId,sourceRecordKey:JSON.stringify([point.metricId,point.resourceId,billingCurrency,start,
           point.metricId === 'mongodb_atlas.pending_charges' ? null : end]),
         sourceRevision:point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null,
-        mappingVersion:providerId + '/1',focusInputVersion:evidence?.focusInputVersion ?? null,
+        mappingVersion:providerId + (providerId === 'upstash' ? '/2' : '/1'),focusInputVersion:evidence?.focusInputVersion ?? null,
         sourceType:actual ? evidence?.focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef,billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
@@ -107,7 +108,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         reportedCost:actual && billedCost === null ? reported : null,
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,
-        serviceName:evidence?.serviceName ?? (providerId === 'openrouter' ? 'Inference' : null),
+        serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? 'Redis' : providerId === 'openrouter' ? 'Inference' : null),
         resourceId,metricId:point.metricId,grain,scope:point.coverage,completeness:point.completeness,observedAt
       })
     } catch (cause) {

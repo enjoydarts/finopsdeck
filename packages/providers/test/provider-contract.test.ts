@@ -35,7 +35,7 @@ test('catalog contract covers each registered metric and uses its translated lab
   assert.equal(metric('upstash.monthly_storage_bytes').aggregation,'last')
   assert.equal(metric('upstash.daily_commands').aggregation,'last')
   assert.equal(findProviderContract('upstash')?.verificationByCapability.historicalUsage,'beta')
-  assert.equal(findProviderContract('upstash')?.verificationByCapability.billing,'experimental')
+  assert.equal(findProviderContract('upstash')?.verificationByCapability.billing,'beta')
   assert.deepEqual(findProviderContract('vast_ai')?.verificationByCapability,{balance:'experimental',billing:'planned'})
 })
 

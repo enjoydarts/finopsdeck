@@ -108,6 +108,9 @@
             </div>
             <div class="resource-amounts">
               {#if cost?.totals.length}
+                {#if data.providerId === 'upstash'}
+                  <span class="table-secondary">{t(locale,'providerDashboard.reported')}</span>
+                {/if}
                 {#each cost.totals as total (total.currency)}
                   <div><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></div>
                 {/each}

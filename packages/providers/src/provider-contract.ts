@@ -32,6 +32,7 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
     {feature:'historicalUsage',source:'analytics',checkedAt:'2026-11-30',scope:'One closed UTC day of account analytics',plan:null}
   ],
   upstash:[
+    {feature:'billing',source:'redis_stats',checkedAt:'2026-11-30',scope:'Provider-reported daily and monthly Redis costs by database',plan:null},
     {feature:'usage',source:'redis_stats',checkedAt:'2026-11-30',scope:'Redis usage, open connections and key counts by database',plan:null},
     {feature:'quotas',source:'redis_detail',checkedAt:'2026-11-30',scope:'Redis database limits from the Management API',plan:null},
     {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null},
@@ -173,7 +174,6 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
-  if (id === 'upstash') capabilities.billing = 'unknown'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
@@ -185,7 +185,6 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (id === 'upstash') verificationByCapability.billing = 'experimental'
   if (id === 'vast_ai') verificationByCapability.billing = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,

@@ -35,7 +35,7 @@
           <ProviderLogo providerId={group.providerId} />
           <h2>{providerName(locale,group.providerId)}</h2>
         </header>
-        {#if group.billingCycles.length || group.totals.length}
+        {#if group.billingCycles.length || group.totals.length || group.reported?.totals.length}
           <div class="provider-spend">
             {#if group.billingCycles.length}
               <div>
@@ -74,6 +74,19 @@
                     <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
                   {/each}
                 </ul>
+              </div>
+            {/if}
+            {#if group.reported?.totals.length}
+              <div>
+                <p class="table-secondary">{t(locale,'providerDashboard.reported')} · {month} · {zone}</p>
+                <ul class="provider-amounts">
+                  {#each group.reported.totals as total (total.currency)}
+                    <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
+                  {/each}
+                </ul>
+                {#if group.reported.partial}
+                  <p class="table-secondary">{t(locale,'providerDashboard.partialSpend')}</p>
+                {/if}
               </div>
             {/if}
           </div>

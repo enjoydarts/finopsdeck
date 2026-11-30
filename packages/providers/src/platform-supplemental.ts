@@ -47,7 +47,8 @@ export function upstashStats(row: Record<string,unknown>, ctx: ReadContext): Raw
   const period = utcCalendarMonth(ctx.asOf)
   return [
     ...optionalFields(row,upstashDailyFields),
-    ...optionalFields(row,upstashMonthlyFields,period),
+    ...optionalFields(row,upstashMonthlyFields.filter(([, ,unit]) => unit !== 'money'),period),
+    ...optionalFields(row,upstashMonthlyFields.filter(([, ,unit]) => unit === 'money'),{...period,currency:'USD'}),
     ...optionalFields(row,upstashLiveFields),
     ...upstashGauges(row,ctx),
     ...upstashPastDay(row,ctx)
@@ -97,7 +98,7 @@ function upstashPastDay(row: Record<string,unknown>, ctx: ReadContext): RawMetri
       match = point
     }
     if (match?.y == null) return []
-    return [[id,match.y,period]]
+    return [[id,match.y,id === 'previous_day_cost' ? {...period,currency:'USD'} : period]]
   })
 }
 
