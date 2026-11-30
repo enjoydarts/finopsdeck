@@ -368,6 +368,7 @@
   "providers.auth": "認証方法",
   "providers.authApiKey": "API キー",
   "providers.authApiToken": "API トークン",
+  "providers.authAwsSigv4": "AWS SigV4 署名",
   "providers.authBasic": "Basic 認証",
   "providers.authManual": "手動",
   "providers.capability": "対応機能",

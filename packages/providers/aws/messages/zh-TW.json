@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "查詢有效 AWS 免費帳戶方案剩餘的美元抵用額度。",
+  "permissions": "僅對資源 * 授予 freetier:GetAccountPlanState。使用臨時憑證時，請一併輸入對應的工作階段權杖。",
+  "accessKeyId": "存取金鑰 ID",
+  "secretAccessKey": "秘密存取金鑰",
+  "sessionToken": "工作階段權杖（僅限臨時憑證）",
+  "free_plan_credits": "免費帳戶方案剩餘抵用額度"
+}

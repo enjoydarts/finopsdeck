@@ -368,6 +368,7 @@
   "providers.auth": "身分驗證",
   "providers.authApiKey": "API 金鑰",
   "providers.authApiToken": "API 權杖",
+  "providers.authAwsSigv4": "AWS SigV4 簽章",
   "providers.authBasic": "基本驗證",
   "providers.authManual": "手動",
   "providers.capability": "功能",

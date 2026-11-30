@@ -39,6 +39,14 @@ export const providerCatalog: readonly Manifest[] = [
     capabilities:['balance'], auth:'manual', risk:'read_only', metrics:[['sample_balance','money','balance']]
   }),
   manifest({
+    id:'aws', name:'AWS', category:'cloud', docsUrl:'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html',
+    origin:'https://freetier.us-east-1.api.aws', capabilities:['balance'], auth:'aws_sigv4', risk:'read_only', scopes:['freetier:GetAccountPlanState'],
+    fields:[{id:'accessKeyId',kind:'text',labelKey:'accessKeyId',required:true},
+      {id:'secretAccessKey',kind:'secret',labelKey:'secretAccessKey',required:true},
+      {id:'sessionToken',kind:'secret',labelKey:'sessionToken',required:false}],
+    metrics:[['free_plan_credits','money','balance']]
+  }),
+  manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/get/',
     origin:'https://api.cloudflare.com', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['D1 Metadata Read'],
     fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true},

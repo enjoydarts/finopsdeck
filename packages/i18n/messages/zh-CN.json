@@ -368,6 +368,7 @@
   "providers.auth": "身份认证",
   "providers.authApiKey": "API 密钥",
   "providers.authApiToken": "API 令牌",
+  "providers.authAwsSigv4": "AWS SigV4 签名",
   "providers.authBasic": "基本认证",
   "providers.authManual": "手动",
   "providers.capability": "功能",

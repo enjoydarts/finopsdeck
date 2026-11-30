@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "Créditos restantes en USD de un plan de cuenta gratuito de AWS activo.",
+  "permissions": "Concede solo freetier:GetAccountPlanState sobre el recurso *. Si usas credenciales temporales, introduce también el token de sesión correspondiente.",
+  "accessKeyId": "ID de la clave de acceso",
+  "secretAccessKey": "Clave de acceso secreta",
+  "sessionToken": "Token de sesión (solo para credenciales temporales)",
+  "free_plan_credits": "Créditos restantes del plan de cuenta gratuito"
+}

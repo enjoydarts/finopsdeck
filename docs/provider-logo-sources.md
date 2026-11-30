@@ -10,6 +10,7 @@ SVG Logos and Simple Icons publish their collections under CC0. The collections 
 | --- | --- | --- |
 | `algolia.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/algolia.svg) | CC0 collection |
 | `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
+| `aws.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/aws.svg) | CC0 collection |
 | `brevo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/brevo.svg) | CC0 collection |
 | `bunny.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/bunny-net-icon.svg) | CC0 collection |
 | `cloudflare.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudflare-icon.svg) | CC0 collection |

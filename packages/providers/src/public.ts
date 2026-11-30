@@ -1,3 +1,4 @@
+import aws from '../aws/messages/index.ts'
 import { providerCatalog } from './catalog.ts'
 import cloudflare from '../cloudflare/messages/index.ts'
 import openai from '../openai/messages/index.ts'
@@ -36,7 +37,7 @@ export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } 
 export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','ko','pt'] as const
 type Dictionary = Record<string,string>
 const messages = new Map<string, Record<string, Dictionary>>(Object.entries({
-  fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
+  aws, fixture, deepseek, openrouter, resend, upstash, digitalocean, elevenlabs,
   cloudflare, openai, anthropic, twilio, sendgrid, neon, github, brevo, mailgun, vercel, sentry,
   mailersend, moonshot, turso, cloudinary, postmark, fal, hetzner, bunny, scaleway,
   railway, algolia, mailjet, grafana

@@ -9,7 +9,7 @@ export interface CredentialField {
 }
 export interface ConnectionDefinition {
   readonly id: string
-  readonly kind: 'manual' | 'api_key' | 'api_token' | 'basic'
+  readonly kind: 'aws_sigv4' | 'manual' | 'api_key' | 'api_token' | 'basic'
   readonly recommended: boolean
   readonly fields: readonly CredentialField[]
   readonly scopes: readonly string[]

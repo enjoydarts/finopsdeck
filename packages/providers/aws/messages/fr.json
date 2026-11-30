@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "Crédits restants en USD pour un compte AWS dont le forfait gratuit est actif.",
+  "permissions": "Accordez uniquement freetier:GetAccountPlanState sur la ressource *. Si vous utilisez des identifiants temporaires, saisissez également le jeton de session associé.",
+  "accessKeyId": "Identifiant de la clé d’accès",
+  "secretAccessKey": "Clé d’accès secrète",
+  "sessionToken": "Jeton de session (identifiants temporaires uniquement)",
+  "free_plan_credits": "Crédits restants du forfait gratuit"
+}

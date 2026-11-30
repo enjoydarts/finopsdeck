@@ -23,7 +23,7 @@ export function validateManifests(manifests: readonly Manifest[]): void {
       check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)
       const c = m.connections[0]!
       check(c.recommended === true && ['read_only', 'broad', 'unknown'].includes(c.risk))
-      check(['manual', 'api_key', 'api_token', 'basic'].includes(c.kind) && Array.isArray(c.scopes))
+      check(['manual', 'api_key', 'api_token', 'basic', 'aws_sigv4'].includes(c.kind) && Array.isArray(c.scopes))
       check(JSON.stringify(c.fields) === JSON.stringify(m.fields) && unique(m.fields.map(f => f.id)))
       check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) && typeof f.required === 'boolean'))
       check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))

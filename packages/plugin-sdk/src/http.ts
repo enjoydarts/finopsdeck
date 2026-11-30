@@ -1,11 +1,12 @@
+import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly path: string
-  readonly responseFormat?: 'jsonl'
-  readonly auth: 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet'
+  readonly responseFormat?: 'jsonl' | 'aws-json'
+  readonly auth: 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts'
   readonly graphql?: {
     readonly query: string
@@ -22,6 +23,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (Object.keys(credentials).some(key => !allowed.has(key))) throw new ProviderError('invalid_credentials')
   for (const f of manifest.fields) {
     const v = credentials[f.id]
+    if (!f.required && v === undefined) continue
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId]) {
@@ -40,13 +42,16 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
 }
 
 async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat']): Promise<unknown> {
-  if (!response.ok) {
+  if (format === 'aws-json' && response.status === 400) {
+    const type = response.headers.get('x-amzn-errortype')
+    if (type) throw awsFreeTierError(type)
+  } else if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized')
     if (response.status === 429) throw new ProviderError('rate_limited')
     throw new ProviderError('upstream_error')
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  const isExpectedMedia = format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
+  const isExpectedMedia = format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || !response.body) throw new ProviderError('invalid_response')
   if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
   const reader = response.body.getReader()
@@ -70,7 +75,9 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
       const lines = body.trimEnd().split(/\r?\n/)
       return {rows:lines.map(line => object(parseLosslessJson(line)))}
     }
-    return parseLosslessJson(body)
+    const parsed = parseLosslessJson(body)
+    if (format === 'aws-json' && !response.ok) throw awsFreeTierError(object(parsed).__type)
+    return parsed
   } catch (error) {
     if (error instanceof ProviderError) throw error
     throw new ProviderError('invalid_response')
@@ -169,7 +176,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         headers['anthropic-beta'] = 'analytics-usage-cost-2026-08-24'
       } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
       else if (endpoint.auth === 'basic') headers.authorization = 'Basic ' + btoa(credentials.email + ':' + credentials.apiKey)
-      else headers.authorization = 'Bearer ' + credentials.apiKey
+      else if (endpoint.auth !== 'aws-freetier') headers.authorization = 'Bearer ' + credentials.apiKey
       if (body !== undefined) headers['content-type'] = 'application/json'
       const controller = new AbortController()
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -182,8 +189,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       })
       try {
         return await Promise.race([timeout, (async () => {
-          response = await fetcher(url, {method:body === undefined ? 'GET' : 'POST', body,
-            headers, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+          const init = endpoint.auth === 'aws-freetier'
+            ? await awsAccountPlanRequest(url, credentials)
+            : {method:body === undefined ? 'GET' : 'POST', body, headers}
+          response = await fetcher(url, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
           if (endpoint.auth === 'cloudinary' && response.status === 420) throw new ProviderError('rate_limited')
           return await readJson(response,controller.signal,endpoint.responseFormat)
         })()])

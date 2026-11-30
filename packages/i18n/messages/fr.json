@@ -368,6 +368,7 @@
   "providers.auth": "Authentification",
   "providers.authApiKey": "Clé API",
   "providers.authApiToken": "Jeton API",
+  "providers.authAwsSigv4": "Signature AWS SigV4",
   "providers.authBasic": "Authentification de base",
   "providers.authManual": "Manuelle",
   "providers.capability": "Fonctionnalité",

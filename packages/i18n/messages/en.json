@@ -368,6 +368,7 @@
   "providers.auth": "Authentication",
   "providers.authApiKey": "API key",
   "providers.authApiToken": "API token",
+  "providers.authAwsSigv4": "AWS SigV4 signature",
   "providers.authBasic": "Basic authentication",
   "providers.authManual": "Manual",
   "providers.capability": "Capability",

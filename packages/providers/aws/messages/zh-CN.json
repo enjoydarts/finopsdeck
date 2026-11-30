@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "查询有效 AWS 免费账户计划的剩余美元抵扣额度。",
+  "permissions": "仅对资源 * 授予 freetier:GetAccountPlanState。使用临时凭证时，还需输入对应的会话令牌。",
+  "accessKeyId": "访问密钥 ID",
+  "secretAccessKey": "秘密访问密钥",
+  "sessionToken": "会话令牌（仅限临时凭证）",
+  "free_plan_credits": "免费账户计划剩余额度"
+}

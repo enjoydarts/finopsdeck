@@ -368,6 +368,7 @@
   "providers.auth": "인증",
   "providers.authApiKey": "API 키",
   "providers.authApiToken": "API 토큰",
+  "providers.authAwsSigv4": "AWS SigV4 서명",
   "providers.authBasic": "기본 인증",
   "providers.authManual": "수동",
   "providers.capability": "지원 기능",

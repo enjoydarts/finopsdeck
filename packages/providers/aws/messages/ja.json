@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "有効な AWS 無料アカウントプランの残りクレジットを米ドルで取得します。",
+  "permissions": "リソース * に対して freetier:GetAccountPlanState のみを許可してください。一時認証情報の場合は、対応するセッショントークンも入力します。",
+  "accessKeyId": "アクセスキー ID",
+  "secretAccessKey": "シークレットアクセスキー",
+  "sessionToken": "セッショントークン（一時認証情報のみ）",
+  "free_plan_credits": "無料アカウントプランの残りクレジット"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "Verbleibendes Guthaben in USD für einen aktiven kostenlosen AWS-Kontoplan.",
+  "permissions": "Erteilen Sie für die Ressource * ausschließlich freetier:GetAccountPlanState. Geben Sie bei temporären Anmeldeinformationen auch das zugehörige Sitzungstoken ein.",
+  "accessKeyId": "Zugriffsschlüssel-ID",
+  "secretAccessKey": "Geheimer Zugriffsschlüssel",
+  "sessionToken": "Sitzungstoken (nur für temporäre Anmeldeinformationen)",
+  "free_plan_credits": "Restguthaben des kostenlosen Kontoplans"
+}

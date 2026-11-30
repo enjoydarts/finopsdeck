@@ -1,0 +1,9 @@
+{
+  "name": "AWS",
+  "description": "Crediti residui in USD di un piano gratuito attivo dell’account AWS.",
+  "permissions": "Concedi solo freetier:GetAccountPlanState sulla risorsa *. Se utilizzi credenziali temporanee, inserisci anche il token di sessione corrispondente.",
+  "accessKeyId": "ID chiave di accesso",
+  "secretAccessKey": "Chiave di accesso segreta",
+  "sessionToken": "Token di sessione (solo per credenziali temporanee)",
+  "free_plan_credits": "Crediti residui del piano gratuito"
+}
