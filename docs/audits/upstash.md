@@ -6,10 +6,10 @@ Reviewed on 2026-11-30. One native Upstash account connection discovers the Redi
 
 | Capability | Stage | Evidence and coverage |
 | --- | --- | --- |
-| Current usage and configured limits | Beta | Prior staging observations contained 55 usage and 40 limit readings. At the time of the check the connected account had no last error. These counts do not identify every individual field or establish plan parity. |
+| Current usage and configured limits | Beta | A fresh authenticated collection saved 70 usage and 40 limit readings across five databases. The connection had no last error. These counts do not identify every individual field or establish plan parity. |
 | Provider-reported cost | Experimental | A real connection returned the raw stats fields. The display and FOCUS mapping remain unavailable because the read schema gives no currency or scale and an invoice match is unavailable. |
-| Connections, REST connections and key count | Experimental | The stats schema and fixtures cover all three series. Current connected-account evidence for the new measurements is pending. |
-| Historical daily requests and cost | Experimental | Fixtures cover completed days with matching source points. A successful live backfill was unconfirmed. |
+| Connections, REST connections and key count | Beta | A fresh authenticated collection returned all three series. |
+| Historical daily requests | Beta | An authenticated import for 2026-11-26 (UTC) persisted dated request readings. Redis cost samples from that import remain unclassified. |
 
 The dashboard groups Redis usage, billing, resources and limits. It shows complete-day request counts and the latest daily command total as separate series. The resource section assigns a line chart to each new connection and key count gauge. [Dashboard tests](../../packages/providers/test/dashboard.test.ts)
 
@@ -39,4 +39,4 @@ The resource collector fetches at most two databases concurrently and issues two
 
 ## Open findings
 
-Reconciliation needs a dated, nonzero provider billing example with a known currency and scale, the provider's reporting timezone and the pricing plan. A live history run, capability-specific dashboard reconciliation and evidence for the new snapshot gauges are pending. QStash, Vector, Search, balance, invoice detail and per-command time series have no coverage in this Redis connection. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)
+Reconciliation needs a dated, nonzero provider billing example with a known currency and scale, the provider's reporting timezone and the pricing plan. The scoped usage dashboard was checked against stored account data. Monetary display awaits a nonzero comparison with the provider billing statement. QStash, Vector, Search, balance, invoice detail and per-command time series have no coverage in this Redis connection. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)

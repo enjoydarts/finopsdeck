@@ -28,12 +28,14 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
   cloudflare:[
     {feature:'billing',source:'billing',checkedAt:'2026-11-30',scope:'Account usage charges across two billing cycles',plan:null},
     {feature:'resources',source:'inventory',checkedAt:'2026-11-30',scope:'D1 database metadata',plan:null},
-    {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers, D1 and R2 analytics',plan:null}
+    {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers, D1 and R2 analytics including the new counters',plan:null},
+    {feature:'historicalUsage',source:'analytics',checkedAt:'2026-11-30',scope:'One closed UTC day of account analytics',plan:null}
   ],
   upstash:[
-    {feature:'usage',source:'redis_stats',checkedAt:'2026-11-30',scope:'Redis database usage measurements',plan:null},
+    {feature:'usage',source:'redis_stats',checkedAt:'2026-11-30',scope:'Redis usage, open connections and key counts by database',plan:null},
     {feature:'quotas',source:'redis_detail',checkedAt:'2026-11-30',scope:'Redis database limits from the Management API',plan:null},
-    {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null}
+    {feature:'resources',source:'redis_inventory',checkedAt:'2026-11-30',scope:'Redis inventory for one account',plan:null},
+    {feature:'historicalUsage',source:'redis_stats',checkedAt:'2026-11-30',scope:'One closed UTC day of Redis requests by database',plan:null}
   ]
 }
 type Metric = Manifest['metrics'][number]

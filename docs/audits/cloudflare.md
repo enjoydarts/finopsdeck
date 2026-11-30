@@ -6,10 +6,11 @@ Reviewed on 2026-11-30. The connection covers one Cloudflare account.
 
 | Capability | Stage | Evidence and coverage |
 | --- | --- | --- |
-| Current usage and D1 inventory | Beta | Prior connected-account reads returned Workers, D1 and R2 analytics and D1 metadata. Staging held 12 usage readings. KV returned no groups. |
-| Metered cost | Beta | A prior Billing Read request returned charges spanning two billing-cycle starts. Staging held six cost readings. The connection had no last error. |
-| Included allowances, historical backfill | Experimental | Fixtures exercise recognized Workers Standard and R2 Standard allowances and exact historical charge days. A successful live backfill or matched live allowance was unconfirmed. |
-| Additional Workers and D1 counters | Experimental | Official GraphQL examples and local tests cover Workers errors and subrequests and D1 read and write query counts. Fresh connected-account receipts for these fields are pending. |
+| Current usage and D1 inventory | Beta | One real account returned Workers, D1 and R2 analytics and D1 metadata. A fresh collection saved 16 usage observations, including all four new counters. KV returned no groups. |
+| Metered cost | Beta | A Billing Read request returned charges spanning two billing-cycle starts. A fresh collection preserved six cost readings. The current usage total matched across the overview, connected dashboard list and provider dashboard. |
+| Included allowances | Experimental | Fixtures exercise recognized Workers Standard and R2 Standard allowances. No matching allowance was observed in the live account. |
+| Historical usage | Beta | An authenticated import for 2026-11-27 (UTC) completed and saved four analytics readings. The billing source supplied no matching day charges in that run. |
+| Additional Workers and D1 counters | Beta | The four counters were present in a fresh collection against the authorized account. |
 
 The dashboard groups billing by service and puts Workers and D1 operational counters alongside their usage. A zero count represents a returned value. An empty group supplies no measurement. The earlier live record is summarized in the [provider matrix](../provider-matrix.md#cloudflare-account-collection).
 
@@ -37,4 +38,4 @@ Local tests cover exact day bounds, account mismatches, malformed billing data, 
 
 ## Open findings
 
-The app offers up to 90 days of backfill. Dataset-specific retention can be shorter, including 31 days for KV. Live confirmation of the new counters, quota matches, a historical import and dashboard reconciliation against the same Cloudflare account remains outstanding. Separate charges for fixed subscriptions, taxes, invoice totals, balance and organization-wide billing have no mapping on these routes. [GraphQL limits](https://developers.cloudflare.com/analytics/graphql-api/limits/) · [KV retention](https://developers.cloudflare.com/kv/observability/metrics-analytics/)
+The app offers up to 90 days of backfill. Dataset-specific retention can be shorter, including 31 days for KV. Quota matches, historical billed usage with matching data and reconciliation against the provider invoice remain outstanding. Separate charges for fixed subscriptions, taxes, invoice totals, balance and organization-wide billing have no mapping on these routes. [GraphQL limits](https://developers.cloudflare.com/analytics/graphql-api/limits/) · [KV retention](https://developers.cloudflare.com/kv/observability/metrics-analytics/)
