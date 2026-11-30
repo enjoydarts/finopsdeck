@@ -41,6 +41,11 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     cloudflareMeter('r2', 'class_a', 'requests'), cloudflareMeter('r2', 'class_b', 'requests'),
     cloudflareMeter('r2', 'storage', 'byte_months')
   ]],
+  ['upcloud', [{
+    used:'current_month_network_usage_bytes',limit:'accumulated_network_quota_bytes',kind:'included',usageKind:'gauge',
+    unit:'bytes',resourcePattern:/^account$/,scope:'account',windowType:'calendar',cadence:'month',
+    sourceRef:'upcloud.account.current-network-usage'
+  }]],
   // The Developer API describes both sides as bytes for the identified Redis database.
   // The daily bandwidth fields do not publish a reset timestamp or timezone.
   // The database request limit covers commands but the monthly stats count requests.
@@ -67,7 +72,8 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
-    return point.periodStart && point.resourceId === 'account/billing-period/' + point.periodStart ? 'account' : null;
+    const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
+    return point.periodStart && matches ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -84,7 +90,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const requiresWindow = providerId === 'aws' || providerId === 'posthog';
+  const requiresWindow = providerId === 'aws' || providerId === 'posthog' || providerId === 'upcloud';
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
@@ -100,13 +106,15 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       if (usage.length !== 1 || allowance?.length !== 1) continue;
       const used = usage[0]!;
       const limit = allowance[0]!;
+      if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
       try {
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
           used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
           kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
           windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
-          timezone: null, observedAt: used.observedAt, sourceRef: rule.sourceRef, quality: rule.usageQuality ?? 'actual',
+          timezone: null, observedAt: providerId === 'upcloud' ? used.providerUpdatedAt! : used.observedAt,
+          sourceRef: rule.sourceRef, quality: rule.usageQuality ?? 'actual',
           coverage: used.completeness === 'complete' && limit.completeness === 'complete' ? 'complete' : 'unknown'
         }));
       } catch (error) {

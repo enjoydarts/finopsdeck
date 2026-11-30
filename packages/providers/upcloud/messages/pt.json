@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "Cobranças mensais de uso, consumo e franquias de transferência de rede.",
-  "permissions": "Use um token de API de um usuário autorizado a ler detalhes de faturamento. O token herda essas permissões.",
+  "permissions": "Use um token de API autorizado a ler os detalhes de faturamento da conta ou do espaço de trabalho. No espaço de trabalho, crie o token como membro com acesso limitado e permissão de faturamento.",
   "apiKey": "Token de API",
   "current_month_usage_cost": "Cobranças estimadas de uso no mês",
   "monthly_usage_cost": "Cobranças mensais de uso",
+  "monthly_resource_usage_cost": "Cobranças mensais de uso por recurso",
+  "monthly_resource_usage_seconds": "Tempo de uso mensal informado por recurso",
   "current_month_network_usage_bytes": "Dados enviados pela rede no mês",
   "accumulated_network_quota_bytes": "Franquia acumulada de transferência",
-  "projected_monthly_network_quota_bytes": "Franquia mensal de transferência projetada"
+  "projected_monthly_network_quota_bytes": "Franquia mensal de transferência projetada",
+  "network_quota_hourly_increase_bytes": "Aumento por hora da franquia de transferência de rede"
 }

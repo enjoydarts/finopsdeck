@@ -59,10 +59,10 @@ test('Leaseweb keeps issued totals and taxes by currency and rejects an incomple
     [link]:{invoices:entries,_metadata:{limit:100,offset:0,totalCount}}
   },[],'x-lsw-auth')
   const page = await collectProviderPage('leaseweb',credentials,asOf,undefined,make(3))
-  assert.deepEqual(page.observations.filter(row=>row.kind==='cost').map(row=>[row.currency,row.value]),[['EUR','105'],['USD','20']])
+  assert.deepEqual(page.observations.filter(row=>row.metricId==='leaseweb.monthly_invoice_total').map(row=>[row.currency,row.value]),[['EUR','105'],['USD','20']])
   assert.deepEqual(page.observations.filter(row=>row.metricId==='leaseweb.monthly_invoice_tax').map(row=>row.value),['5','0'])
   assert.equal(page.observations[0]?.periodStart,'2026-10-01T00:00:00.000Z')
-  assert.equal(page.observations[0]?.costEvidence?.billedCost,'105')
+  assert.equal(page.observations.find(row=>row.resourceId==='invoice/00001' && row.metricId==='leaseweb.invoice_total')?.costEvidence?.billedCost,'105')
   assert.deepEqual((await collectProviderPage('leaseweb',credentials,asOf,undefined,make(0,[]))).observations,[])
   await assert.rejects(collectProviderPage('leaseweb',credentials,asOf,undefined,make(4)),{code:'invalid_response'})
 })

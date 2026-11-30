@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "조회 가능한 청구 프로필의 확정 월별 청구서 총액을 통화별로 표시합니다.",
-  "permissions": "청구서에 액세스할 수 있는 계약 소유자 또는 관리자의 Token Manager 토큰을 사용하세요.",
-  "apiKey": "인증 토큰",
-  "monthly_invoice_total": "전기 월별 확정 청구서 총액"
+  "description": "조회 가능한 청구 프로필의 계상된 청구서 세전 금액과 청구 대상 사용량을 가져옵니다.",
+  "permissions": "청구서를 조회할 수 있는 계약 소유자 또는 관리자의 Token Manager 토큰을 사용하세요. 리셀러 하위 계약 관리자는 청구서를 조회할 수 없습니다.",
+  "apiKey": "인증 토큰 값",
+  "monthly_invoice_total": "계상 월별 세전 청구액 합계",
+  "invoice_total": "계상된 청구서의 세전 금액",
+  "invoice_meter_amount": "청구서의 사용량 항목별 금액",
+  "invoice_meter_quantity": "청구 대상 사용량",
+  "invoice_datacenter_rebate": "청구서의 데이터 센터 할인액"
 }

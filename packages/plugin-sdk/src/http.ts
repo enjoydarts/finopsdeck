@@ -14,7 +14,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page' | 'cursor'
+  readonly pageParameter?: 'page' | 'cursor' | 'offset'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -251,7 +251,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
-        auth === 'x-auth-token' || auth === 'fastly' || format === 'jsonl' || digitalOcean || linode || vultr || grafanaBilledUsage
+        auth === 'x-auth-token' || auth === 'fastly' || auth === 'x-lsw-auth' || format === 'jsonl' || digitalOcean || linode || vultr ||
+        requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (grafanaBilledUsage || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
@@ -473,7 +474,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       let requestUrl = url
       if (page !== undefined) {
         const parameter = endpoint.pageParameter
-        const numbered = parameter === 'page' && typeof page === 'number' && Number.isSafeInteger(page) && page >= 1
+        const numbered = (parameter === 'page' || parameter === 'offset') && typeof page === 'number' &&
+          Number.isSafeInteger(page) && page >= (parameter === 'offset' ? 0 : 1)
         const opaque = parameter === 'cursor' && typeof page === 'string' && /^[\x21-\x7e]{1,2048}$/.test(page)
         if (!parameter || (!numbered && !opaque)) throw new ProviderError('unsupported_cursor')
         requestUrl = new URL(url)

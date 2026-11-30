@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "閲覧できる請求プロファイルの確定済み月次請求書を通貨別に集計します。",
-  "permissions": "請求書を閲覧できる契約所有者または管理者の Token Manager トークンを使用します。",
-  "apiKey": "認証トークン",
-  "monthly_invoice_total": "計上月別の確定済み請求書合計"
+  "description": "閲覧できる請求プロファイルの計上済み請求書について、税抜金額と請求対象の計測数量を取得します。",
+  "permissions": "請求書を閲覧できる契約所有者または管理者の Token Manager トークンを使用します。リセラーのサブ契約管理者は請求書を閲覧できません。",
+  "apiKey": "認証トークンの値",
+  "monthly_invoice_total": "計上月別の税抜請求額合計",
+  "invoice_total": "計上済み請求書の税抜金額",
+  "invoice_meter_amount": "請求書の計測項目別金額",
+  "invoice_meter_quantity": "請求対象の計測数量",
+  "invoice_datacenter_rebate": "請求書のデータセンター別割引額"
 }

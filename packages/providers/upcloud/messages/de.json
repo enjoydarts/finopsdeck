@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "Monatliche Nutzungskosten und Verbrauch und Kontingente des Netzwerkpools.",
-  "permissions": "Verwende das API-Token eines Benutzers mit Lesezugriff auf Abrechnungsdetails. Das Token übernimmt dessen Berechtigungen.",
+  "permissions": "Verwende ein API-Token mit Lesezugriff auf Abrechnungsdetails im gewünschten Konto oder Arbeitsbereich. Erstelle es in einem Arbeitsbereich als Mitglied mit eingeschränktem Zugriff und Abrechnungszugriff.",
   "apiKey": "API-Token",
   "current_month_usage_cost": "Geschätzte Nutzungskosten dieses Monats",
   "monthly_usage_cost": "Monatliche Nutzungskosten",
+  "monthly_resource_usage_cost": "Monatliche Nutzungskosten pro Ressource",
+  "monthly_resource_usage_seconds": "Monatlich erfasste Nutzungsdauer pro Ressource",
   "current_month_network_usage_bytes": "Diesen Monat gesendete Netzwerkdaten",
   "accumulated_network_quota_bytes": "Bisher angesammeltes Transferkontingent",
-  "projected_monthly_network_quota_bytes": "Prognostiziertes monatliches Transferkontingent"
+  "projected_monthly_network_quota_bytes": "Prognostiziertes monatliches Transferkontingent",
+  "network_quota_hourly_increase_bytes": "Stündlicher Zuwachs des Transferkontingents"
 }

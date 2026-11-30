@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "Frais d’utilisation mensuels, consommation et quotas de transfert réseau.",
-  "permissions": "Utilisez le jeton API d’un utilisateur autorisé à lire les détails de facturation. Le jeton hérite de ses autorisations.",
+  "permissions": "Utilisez un jeton API autorisé à lire les détails de facturation du compte ou de l’espace de travail concerné. Dans un espace de travail, créez-le en tant que membre à accès limité disposant d’un accès à la facturation.",
   "apiKey": "Jeton API",
   "current_month_usage_cost": "Estimation des frais d’utilisation ce mois-ci",
   "monthly_usage_cost": "Frais d’utilisation mensuels",
+  "monthly_resource_usage_cost": "Frais d’utilisation mensuels par ressource",
+  "monthly_resource_usage_seconds": "Durée d’utilisation mensuelle déclarée par ressource",
   "current_month_network_usage_bytes": "Données réseau envoyées ce mois-ci",
   "accumulated_network_quota_bytes": "Quota de transfert cumulé à ce jour",
-  "projected_monthly_network_quota_bytes": "Quota mensuel de transfert prévu"
+  "projected_monthly_network_quota_bytes": "Quota mensuel de transfert prévu",
+  "network_quota_hourly_increase_bytes": "Augmentation horaire du quota de transfert réseau"
 }

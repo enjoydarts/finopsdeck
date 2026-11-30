@@ -7,6 +7,7 @@ import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
 import {isCostObservation} from './observations.ts'
 import {expansionById} from '../expansion/definitions.ts'
+import {leasewebInvoiceSource} from '../leaseweb/adapter.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -40,11 +41,15 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  ionos_cloud:{billing:['/billing/invoices/{yearMonth}'],historicalUsage:['/billing/invoices/{yearMonth}']},
+  leaseweb:{billing:[leasewebInvoiceSource],historicalUsage:[leasewebInvoiceSource]},
   linode:{billing:['/v4/account/invoices'],balance:['/v4/account'],
     usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
+  upcloud:{billing:['upcloud-current-month-summary','upcloud-previous-month-summary'],historicalUsage:['upcloud-previous-month-summary'],
+    usage:['upcloud-current-network-usage'],quotas:['upcloud-current-network-usage']},
   vultr:{billing:['/v2/billing/history'],balance:['/v2/account'],usage:['/v2/account/bandwidth'],quotas:['/v2/account/bandwidth']}
 }
 const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidence']>> = {
@@ -263,11 +268,11 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
-  if (id === 'scaleway' || id === 'linode' || id === 'vultr') {
+  if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'vultr') {
     capabilities.resources = 'unsupported'
     capabilities.nativeFocus = 'unsupported'
   }
-  if (id === 'grafana') capabilities.nativeFocus = 'unsupported'
+  if (id === 'grafana' || id === 'upcloud') capabilities.nativeFocus = 'unsupported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
@@ -283,6 +288,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     for (const key of ['resources','quotas','balance','nativeFocus'] as const) verificationByCapability[key] = 'planned'
   }
   if (id === 'grafana') verificationByCapability.nativeFocus = 'planned'
+  if (['ionos_cloud','leaseweb','upcloud'].includes(id)) verificationByCapability.nativeFocus = 'planned'
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -296,7 +302,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const states = unknownCapabilities()
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
-  if (id === 'fastly' || id === 'linode' || id === 'vultr') states.resources = 'unsupported'
+  if (id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'vultr') states.resources = 'unsupported'
   else if (page.resources !== undefined) states.resources = 'supported'
   if (id === 'cloudinary') {
     const usage = page.sources?.find(({id}) => id === 'billing_usage')
@@ -313,10 +319,11 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || ((id === 'scaleway' || id === 'fastly') && key === 'historicalUsage' && kind !== 'history')) continue
+    if (!keys || (['scaleway','fastly','ionos_cloud','leaseweb'].includes(id) && key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
     // Report success alone cannot establish which measurements were returned.
-    const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing'
+    const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing' ||
+      id === 'upcloud' && (key === 'usage' || key === 'quotas')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
@@ -335,8 +342,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     if (point.metricId === 'vultr.pending_charges') continue
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used')
-    const billingDetail = id === 'scaleway' && point.unit === 'money'
+    const billingDetail = ['ionos_cloud','leaseweb','scaleway'].includes(id) && point.unit === 'money'
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
+    if (id === 'upcloud' && (point.metricId === 'upcloud.network_quota_hourly_increase_bytes' ||
+        point.kind === 'limit' && point.quality === 'estimated')) continue
     const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' :
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'

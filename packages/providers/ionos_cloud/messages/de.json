@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "Monatliche Summen endgültiger Rechnungen sichtbarer Abrechnungsprofile nach Währung.",
-  "permissions": "Verwende ein Token aus dem Token Manager eines Vertragsinhabers oder Administrators mit Rechnungszugriff.",
-  "apiKey": "Authentifizierungstoken",
-  "monthly_invoice_total": "Endgültiger Rechnungsbetrag nach Buchungsmonat"
+  "description": "Gebuchte Nettorechnungsbeträge und abgerechnete Verbrauchsmengen für sichtbare Abrechnungsprofile.",
+  "permissions": "Verwende ein Token aus dem Token Manager eines Vertragsinhabers oder Administrators mit Rechnungszugriff. Administratoren von Reseller-Unterverträgen haben keinen Rechnungszugriff.",
+  "apiKey": "Wert des Authentifizierungstokens",
+  "monthly_invoice_total": "Nettorechnungssumme nach Buchungsmonat",
+  "invoice_total": "Gebuchter Nettorechnungsbetrag",
+  "invoice_meter_amount": "Rechnungsbetrag je Verbrauchsposition",
+  "invoice_meter_quantity": "Abgerechnete Verbrauchsmenge",
+  "invoice_datacenter_rebate": "Rechnungsrabatt für das Rechenzentrum"
 }

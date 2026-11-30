@@ -1,9 +1,13 @@
 {
   "name": "Leaseweb",
-  "description": "Monthly issued invoice totals, subtotals, and taxes by currency.",
-  "permissions": "Create a Customer Portal API key and allow the GET method only.",
+  "description": "Issued invoices and totals by UTC issue month and currency.",
+  "permissions": "A Master or Admin creates a Customer Portal API key for the selected customer account with GET access only.",
   "apiKey": "API key",
-  "monthly_invoice_total": "Monthly total of issued invoices",
-  "monthly_invoice_subtotal": "Monthly invoice subtotal before tax",
-  "monthly_invoice_tax": "Monthly invoice tax"
+  "monthly_invoice_total": "Invoice total by UTC issue month",
+  "monthly_invoice_subtotal": "Invoice subtotal by UTC issue month",
+  "monthly_invoice_tax": "Invoice tax by UTC issue month",
+  "invoice_total": "Issued invoice total",
+  "invoice_subtotal": "Invoice subtotal before tax",
+  "invoice_tax": "Invoice tax",
+  "invoice_open_amount": "Outstanding invoice amount"
 }

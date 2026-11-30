@@ -1,5 +1,5 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
-import { latestFastlyInvoice } from './cost-records.ts';
+import { activeLeasewebAmounts, latestFastlyInvoice } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 export interface DashboardInterval {
@@ -17,11 +17,26 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
+const chartPagedResourceProviders = new Set(['ionos_cloud','leaseweb','upcloud']);
+
+export function usesChartPagedResources(providerId: string) {
+  return chartPagedResourceProviders.has(providerId);
+}
+
 const fastlyResourceFilters: Readonly<Record<string,string>> = {
   collection_resources:"AND m.resource_id NOT GLOB 'invoice-product-region/*'",
   metric_current:`AND ${latestFastlyInvoice}`,
   observations:`AND ${latestFastlyInvoice}`,
   cost_records:"AND m.metric_id <> 'fastly.invoiced_amount'"
+};
+
+const leasewebResourceFilters: Readonly<Record<string,string>> = {
+  collection_resources:`AND NOT EXISTS (SELECT 1 FROM cost_records cancelled
+    WHERE cancelled.connection_id = m.connection_id AND cancelled.resource_id = m.resource_id
+      AND cancelled.mapping_version = 'leaseweb/cancelled_invoice')`,
+  metric_current:`AND ${activeLeasewebAmounts}`,
+  observations:`AND ${activeLeasewebAmounts}`,
+  cost_records:"AND m.mapping_version <> 'leaseweb/cancelled_invoice'"
 };
 
 export async function loadProviderDashboardResources(db: D1Database, providerId: string,
@@ -35,19 +50,21 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
     ['observations','coverage','resource_id','observed_at'],
     ['cost_records','scope','resource_id','observed_at'],
     ['quota_windows','scope','scope_id','observed_at']
-  ];
+  ] as const;
+  const filters = providerId === 'fastly' ? fastlyResourceFilters : providerId === 'leaseweb' ? leasewebResourceFilters : undefined;
+  const explicitResource = resourceId !== undefined;
   const candidates = sources.map(([table,scope,id,time]) => `
     SELECT m.connection_id, ${scope} AS scope,
       CASE WHEN ${scope} = 'account' THEN '' ELSE ${id} END AS resource_id, MAX(${time}) AS latest
     FROM allowed a JOIN ${table} m ON m.connection_id = a.id
     WHERE ${scope} IN ('account','resource') AND (${scope} = 'account' OR ${id} IS NOT NULL)
-      AND ((SELECT resource FROM requested) IS NULL OR (${scope} = 'resource' AND ${id} = (SELECT resource FROM requested)))
-      ${providerId === 'fastly' ? fastlyResourceFilters[table] ?? '' : ''}
+      ${explicitResource ? `AND ${scope} = 'resource' AND m.${id} = ?` : ''}
+      ${filters?.[table] ?? ''}
     GROUP BY 1,2,3`).join(' UNION ALL ');
   const inventory = db.prepare(`
     WITH allowed AS (
       SELECT id,label FROM connections WHERE provider_id = ? AND id IN (SELECT value FROM json_each(?))
-    ), requested(resource) AS (VALUES (?)), candidates AS (${candidates})
+    ), candidates AS (${candidates})
     SELECT c.connection_id AS connectionId,c.resource_id AS resourceId,c.scope,
       CASE WHEN c.scope = 'account' THEN a.label ELSE COALESCE(r.name,c.resource_id) END AS resourceName
     FROM candidates c JOIN allowed a ON a.id = c.connection_id
@@ -58,8 +75,9 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
   const results: Omit<DashboardResource,'connectionIds'>[] = [];
   const inventoryPageSize = 256;
   const allowedIds = JSON.stringify(connections.map(row => row.id));
+  const requestedIds = explicitResource ? sources.map(() => resourceId) : [];
   for (let offset = 0; ; offset += inventoryPageSize) {
-    const page = await inventory.bind(providerId,allowedIds,resourceId ?? null,inventoryPageSize,offset)
+    const page = await inventory.bind(providerId,allowedIds,...requestedIds,inventoryPageSize,offset)
       .all<Omit<DashboardResource,'connectionIds'>>();
     results.push(...page.results);
     if (page.results.length < inventoryPageSize) break;
@@ -79,8 +97,10 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
     a.connectionId.localeCompare(b.connectionId) || a.resourceId.localeCompare(b.resourceId));
 }
 
-type SeriesScope = {connectionId:string;resourceId?:string;resources?:never} |
-  {resources:readonly DashboardResource[];connectionId?:never;resourceId?:never};
+type SeriesScope =
+  {connectionId:string;resourceId?:string;resources?:never;providerId?:never;connections?:never} |
+  {resources:readonly DashboardResource[];connectionId?:never;resourceId?:never;providerId?:never;connections?:never} |
+  {providerId:string;connections:readonly {id:string}[];connectionId?:never;resourceId?:never;resources?:never};
 
 type Query = SeriesScope & {
   sections: readonly DashboardSectionDefinition[];
@@ -101,7 +121,7 @@ interface Series {
   unit: string;
   currency: string;
   quality: string;
-  coverage: string;
+  coverage: DashboardResource['scope'];
   source: string;
   section: string;
 }
@@ -131,53 +151,70 @@ const timestamp = `CASE
 const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
   OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> '' AND (m.unit <> 'money' OR length(m.currency) = 3)
-  AND ${latestFastlyInvoice}`;
+  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;
   const layout = sections.flatMap(group => group.metrics.map(metric => ({...metric,section:group.id})));
-  if (options.resources?.length === 0) return {series:[],page:1,totalPages:0,hasNext:false};
-  const canonical = options.resources !== undefined;
-  const pageSize = canonical ? cardsPerResource : cardsPerPage;
+  if (options.resources?.length === 0 || options.connections?.length === 0) {
+    return {series:[],page:1,totalPages:0,hasNext:false};
+  }
+  const fromInventory = options.resources !== undefined;
+  const byProvider = options.providerId !== undefined;
+  const pageSize = fromInventory || byProvider ? cardsPerResource : cardsPerPage;
   const dates = [interval.fromDate,interval.toDate,interval.from,interval.to];
   const explicitResource = resourceId !== undefined;
   const matching = explicitResource ? "m.connection_id = ? AND m.resource_id = ? AND m.coverage = 'resource'" : 'm.connection_id = ?';
   const scope = explicitResource ? [connectionId!,resourceId] : [connectionId!];
+  const allowlist = byProvider ? `SELECT id AS connection_id,label FROM connections
+      WHERE provider_id = ? AND id IN (SELECT value FROM json_each(?))` : `
+      SELECT ids.value AS connection_id,r.value ->> '$.connectionId' AS preferred_id,r.value ->> '$.resourceId' AS resource_id,
+        r.value ->> '$.scope' AS scope,CAST(r.key AS INTEGER) AS priority
+      FROM json_each(?) r JOIN json_each(r.value,'$.connectionIds') ids`;
+  const allowlistArgs = byProvider ? [options.providerId!,JSON.stringify(options.connections!.map(({id}) => id))] :
+    [JSON.stringify(options.resources ?? [])];
+  const matchScope = byProvider ? '' : fromInventory
+    ? " AND m.coverage = a.scope AND (a.scope = 'account' OR m.resource_id = a.resource_id)" : '';
   const measured = (table:string) => `
-    SELECT ${canonical ? 'a.preferred_id' : 'm.connection_id'} AS connection_id,${dimensions.map(key => 'm.' + key).join(', ')},
-      ${canonical ? 'a.priority' : '0'} AS group_order
-    FROM ${canonical ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id AND m.coverage = a.scope
-      AND (a.scope = 'account' OR m.resource_id = a.resource_id)` : table + ' m'}
-    WHERE ${canonical ? '' : matching + ' AND '}${inWindow} AND ${hasReading}`;
-  const args = canonical ? dates : [...scope,...dates];
+    SELECT ${fromInventory ? 'a.preferred_id' : 'm.connection_id'} AS connection_id,${dimensions.map(key => 'm.' + key).join(', ')},
+      ${fromInventory ? 'a.priority' : '0'} AS inventory_order
+    FROM ${fromInventory || byProvider ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id${matchScope}` : table + ' m'}
+    WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading}`;
+  const args = fromInventory || byProvider ? dates : [...scope,...dates];
   const order = "CASE WHEN s.kind = 'cost' THEN 0 ELSE 1 END, COALESCE(d.priority,2147483647), " +
     dimensions.map(key => 's.' + key).join(', ');
+  // Each of these providers scopes resource IDs to the connection. Rank matching
+  // groups in SQL so page size does not depend on the retained inventory size.
+  const groupOrder = byProvider ? `DENSE_RANK() OVER (ORDER BY s.coverage,
+      CASE WHEN s.coverage = 'account' THEN a.label ELSE COALESCE(r.name,s.resource_id) END COLLATE NOCASE,
+      s.connection_id,CASE WHEN s.coverage = 'resource' THEN s.resource_id ELSE '' END)` : 's.inventory_order';
   // Rank only chart-bearing groups so filtered resources never add empty pages.
   // Keep scopes together and split a scope only when it exceeds the page size.
   const results = await db.prepare(`
     WITH definitions AS (
       SELECT value ->> '$.id' AS metric, value ->> '$.section' AS section, CAST(key AS INTEGER) AS priority
       FROM json_each(?)
-    ), allowed AS (
-      SELECT ids.value AS connection_id,r.value ->> '$.connectionId' AS preferred_id,r.value ->> '$.resourceId' AS resource_id,
-        r.value ->> '$.scope' AS scope,CAST(r.key AS INTEGER) AS priority
-      FROM json_each(?) r JOIN json_each(r.value,'$.connectionIds') ids
+    ), allowed AS (${allowlist}
     ), measured AS (
       ${measured('metric_current')} UNION ${measured('observations')}
+    ), labeled AS (
+      SELECT s.*,${groupOrder} AS group_order,r.name AS resource_name
+      FROM measured s
+      ${byProvider ? 'JOIN allowed a ON a.connection_id = s.connection_id' : ''}
+      LEFT JOIN collection_resources r ON r.connection_id = s.connection_id AND r.resource_id = s.resource_id
     ), cards AS (
-    SELECT ROW_NUMBER() OVER (PARTITION BY s.group_order ORDER BY ${order}) AS position,
-      s.connection_id AS connectionId,s.group_order AS groupOrder,s.metric_id AS metricId,s.resource_id AS resourceId,r.name AS resourceName,
-      s.kind,s.unit,s.currency,s.quality,s.coverage,s.source,COALESCE(d.section,'other') AS section
-    FROM measured s LEFT JOIN definitions d ON d.metric = s.metric_id
-    LEFT JOIN collection_resources r ON r.connection_id = s.connection_id AND r.resource_id = s.resource_id
-    WHERE (? IS NULL OR COALESCE(d.section,'other') = ?)
+      SELECT ROW_NUMBER() OVER (PARTITION BY s.group_order ORDER BY ${order}) AS position,
+        s.connection_id AS connectionId,s.group_order AS groupOrder,s.metric_id AS metricId,s.resource_id AS resourceId,
+        s.resource_name AS resourceName,s.kind,s.unit,s.currency,s.quality,s.coverage,s.source,COALESCE(d.section,'other') AS section
+      FROM labeled s LEFT JOIN definitions d ON d.metric = s.metric_id
+      WHERE (? IS NULL OR COALESCE(d.section,'other') = ?)
     ), chunks AS (
       SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${pageSize}) AS slot FROM cards
     ), counted AS (
       SELECT *,MAX(slot) OVER () AS totalPages FROM chunks
     )
     SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY position LIMIT ${pageSize}
-  `).bind(JSON.stringify(layout),JSON.stringify(options.resources ?? []),...args,...args,section ?? null,section ?? null,
+  `).bind(JSON.stringify(layout),...allowlistArgs,...args,...args,section ?? null,section ?? null,
     page).all<Series>();
   const selected = results.results;
   const current = selected[0];

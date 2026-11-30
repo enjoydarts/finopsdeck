@@ -1,9 +1,13 @@
 {
   "name": "Leaseweb",
-  "description": "발행된 청구서의 월별 총액, 소계 및 세액을 통화별로 표시합니다.",
-  "permissions": "Customer Portal에서 API 키를 만들고 GET 메서드만 허용하세요.",
+  "description": "발행된 청구서와 총액을 UTC 발행 월 및 통화별로 표시합니다.",
+  "permissions": "Master 또는 Admin 사용자가 Customer Portal에서 해당 고객 계정을 선택하고 GET 요청만 허용하는 API 키를 만듭니다.",
   "apiKey": "API 키",
-  "monthly_invoice_total": "발행된 청구서의 월별 총액",
-  "monthly_invoice_subtotal": "청구서 월별 세전 소계",
-  "monthly_invoice_tax": "청구서 월별 세액"
+  "monthly_invoice_total": "UTC 발행 월별 청구서 총액",
+  "monthly_invoice_subtotal": "UTC 발행 월별 청구서 세전 소계",
+  "monthly_invoice_tax": "UTC 발행 월별 청구서 세액",
+  "invoice_total": "발행된 청구서 총액",
+  "invoice_subtotal": "청구서 세전 소계",
+  "invoice_tax": "청구서 세액",
+  "invoice_open_amount": "청구서 미결제 금액"
 }

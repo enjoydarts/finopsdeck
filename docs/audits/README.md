@@ -45,5 +45,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 8 | Akamai Linode | [Audit](linode.md) |
 | 8 | Fastly | [Audit](fastly.md) |
 | 8 | Vultr | [Audit](vultr.md) |
+| 9 | Leaseweb | [Audit](leaseweb.md) |
+| 9 | IONOS Cloud | [Audit](ionos-cloud.md) |
+| 9 | UpCloud | [Audit](upcloud.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

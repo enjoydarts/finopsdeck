@@ -37,7 +37,7 @@ export const nextCloudGuides: readonly (readonly [string, ConnectionGuide])[] = 
   ['ionos_cloud',{
     url:'https://docs.ionos.com/cloud/set-up-ionos-cloud/management/identity-access-management/token-manager',
     steps:[
-      ['assign','Contract Owner or eligible Contract Admin'],
+      ['assign','Contract Owner or Contract Admin with invoice access'],
       ['open','Data Center Designer → Management → Token Manager'],
       ['choose','Generate Token'],
       ['copy','Token Value','apiKey']

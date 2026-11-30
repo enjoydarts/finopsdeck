@@ -1,9 +1,13 @@
 {
   "name": "Leaseweb",
-  "description": "按币种查看每月已开具发票的总额、小计和税额。",
-  "permissions": "在 Customer Portal 创建 API 密钥，并仅允许 GET 方法。",
+  "description": "按 UTC 开票月份和币种查看已开具的发票及其总额。",
+  "permissions": "由 Master 或 Admin 用户在 Customer Portal 为所选客户账户创建 API 密钥，并仅允许 GET 请求。",
   "apiKey": "API 密钥",
-  "monthly_invoice_total": "每月已开具发票总额",
-  "monthly_invoice_subtotal": "发票月度税前小计",
-  "monthly_invoice_tax": "发票月度税额"
+  "monthly_invoice_total": "按 UTC 开票月份统计的发票总额",
+  "monthly_invoice_subtotal": "按 UTC 开票月份统计的发票税前小计",
+  "monthly_invoice_tax": "按 UTC 开票月份统计的发票税额",
+  "invoice_total": "已开具发票的总额",
+  "invoice_subtotal": "发票税前小计",
+  "invoice_tax": "发票税额",
+  "invoice_open_amount": "发票未付金额"
 }

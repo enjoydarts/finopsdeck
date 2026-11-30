@@ -35,12 +35,13 @@ export interface Adapter extends Endpoint {
   decodeSnapshotArchive?: Decoder
   pagination?: {maxRequests: number; read(http: ProviderContext['http']): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
+  source?: string
+  /** A forbidden optional read does not invalidate successful independent reports. */
+  optionalPermission?: true
   snapshot?: false
   allowEmpty?: true
 }
-export interface SupplementalAdapter extends Adapter {
-  source?: string
-}
+export type SupplementalAdapter = Adapter
 
 const balanceFields = ['total_balance','granted_balance','topped_up_balance'].map(id => ({id, path: [id]}))
 

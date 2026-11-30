@@ -30,20 +30,20 @@ export const cloudGuides: readonly (readonly [string, ConnectionGuide])[] = [
   ['upcloud',{
     url:'https://upcloud.com/docs/guides/managing-api-tokens/',
     steps:[
-      ['assign','UpCloud user → Read billing details'],
-      ['open','UpCloud Control Panel → Account → API tokens'],
-      ['choose','Add new API token → Create API token'],
+      ['assign','Dedicated subaccount or Limited access workspace member → Billing access'],
+      ['open','UpCloud Control Panel → Account or workspace settings → API tokens'],
+      ['choose','Add new API token → Set expiration and leave token creation disabled'],
       ['copy','UpCloud API token','apiKey']
     ]
   }],
   ['leaseweb',{
     url:'https://kb.leaseweb.com/kb/customer-portal-api/customer-portal-api-api-key-management/',
     steps:[
-      ['open','Leaseweb Customer Portal → Administration → API Key'],
-      ['choose','Create API Key → Edit'],
+      ['open','Leaseweb Customer Portal → Select customer account → Administration → API Key'],
+      ['choose','Add API Key'],
       ['assign','Request types → GET only'],
-      ['choose','Save'],
-      ['copy','Leaseweb API key','apiKey']
+      ['copy','Leaseweb API key','apiKey'],
+      ['choose','Save']
     ]
   }],
   ['civo',{

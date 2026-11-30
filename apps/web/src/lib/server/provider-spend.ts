@@ -1,6 +1,6 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
+import { activeLeasewebAmounts, currentLeasewebInvoiceRows, loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','qdrant','runpod','scaleway','venice']);
@@ -12,10 +12,18 @@ const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS conn
   m.coverage,m.reported_date AS reportedDate,m.metric_id AS metricId,m.currency,m.value AS amount,
   m.period_start AS periodStart,m.period_end AS periodEnd,m.observed_at AS observedAt,m.provider_updated_at AS providerUpdatedAt,
   CASE WHEN m.metric_id IN (SELECT value FROM json_each('${invoiceMetricIds}'))
-    THEN COALESCE(m.provider_updated_at,m.observed_at) ELSE m.observed_at END AS readingAt
+    THEN COALESCE(m.provider_updated_at,m.reported_date || 'T00:00:00.000Z',m.period_start,m.observed_at)
+    ELSE m.observed_at END AS readingAt
   FROM metric_current m JOIN connections c ON c.id = m.connection_id
   WHERE c.provider_id <> 'fastly' AND m.kind = 'cost' AND m.unit = 'money' AND m.source = 'api'
     AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
+    AND m.metric_id <> 'leaseweb.invoice_total' AND ${activeLeasewebAmounts}
+    AND (c.provider_id NOT IN ('ionos_cloud','leaseweb','upcloud')
+      OR m.metric_id NOT IN (SELECT value FROM json_each('${JSON.stringify(nonAdditiveSpendMetrics)}')))
+  UNION ALL
+  SELECT 'leaseweb',m.connection_id,m.resource_id,m.coverage,m.reported_date,m.metric_id,m.currency,m.value,
+    m.period_start,m.period_end,m.observed_at,m.provider_updated_at,COALESCE(m.provider_updated_at,m.observed_at)
+    ${currentLeasewebInvoiceRows} AND m.metric_id = 'leaseweb.invoice_total'
   UNION ALL
   SELECT c.provider_id,m.connection_id,m.resource_id,m.scope,NULL,m.metric_id,m.billing_currency,m.billed_cost,
     CASE WHEN m.mapping_version = 'fastly/2' THEN m.billing_period_start END,

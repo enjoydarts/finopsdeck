@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
+import collectorWorker from '../src/collector-worker.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
 import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
@@ -85,6 +86,100 @@ const d1Row = (index: number) => ({ uuid: d1Id(index), name: 'database-' + index
 const d1List = (page: number, total: number, rows: object[]) => ({
   success: true, errors: [], result: rows,
   result_info: { page, per_page: 100, total_count: total, count: rows.length }
+});
+
+test('Leaseweb applies earlier issue-date corrections and retracts a cancelled invoice without deleting observations', async (t) => {
+  const now = Date.parse('2026-11-30T15:00:00Z');
+  t.mock.method(Date,'now',() => now);
+  const {all,collect,db,env,queued,sqlite} = await fixture('leaseweb');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const invoice = {id:'test-001',currency:'EUR',date:'2026-10-12T00:00:00Z',status:'OPEN',total:12,netAmount:10,taxAmount:2};
+  const report = (row:object) => ({invoices:[row],_metadata:{offset:0,limit:100,totalCount:1}});
+  await collect('2026-11-30T14:00:00.000Z',() => {
+    assert.equal(sqlite.prepare('SELECT processing_until FROM connections').get()?.processing_until,now+90_000);
+    return Response.json(report(invoice));
+  });
+  await collect('2026-11-30T14:01:00.000Z',report({...invoice,date:'2026-10-10T00:00:00Z',total:15}));
+  assert.deepEqual(all('SELECT billed_cost,source_revision FROM cost_records'),[{billed_cost:'15',source_revision:null}]);
+  await collect('2026-11-30T14:02:00.000Z',report({...invoice,date:'2026-10-09T00:00:00Z',currency:'CAD',total:17}));
+  const metricId = 'leaseweb.invoice_total';
+  const history = {connectionId:'c',metricId,history:true,reportingWindow:true,limit:10} as const;
+  assert.deepEqual((await queryMetrics(db,history)).map(row => [row.reportedDate,row.currency,row.value]),[['2026-10-09','CAD','17']]);
+  const chartDb = {...db,batch:async <T>(statements: D1PreparedStatement[]) => Promise.all(statements.map(statement => statement.all<T>()))};
+  const interval = {from:'2026-10-01T00:00:00.000Z',to:'2026-11-01T00:00:00.000Z',fromDate:'2026-10-01',toDate:'2026-10-31'};
+  const chart = await loadDashboardSeries(chartDb,{connectionId:'c',resourceId:'invoice/test-001',sections:[],interval,page:1});
+  assert.deepEqual(chart.series.filter(row => row.metricId === metricId)
+    .map(row => [row.currency,...row.samples.map(sample => [sample.at,sample.value])]),[['CAD',['2026-10-09T00:00:00.000Z','17']]]);
+  const range = historyRange('2026-10-31','2026-10-31','leaseweb',now)!;
+  assert.equal(await queueBackfill(db,'c',range),true);
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  const fetcher = globalThis.fetch;
+  globalThis.fetch = async () => Response.json(report({id:invoice.id,date:invoice.date,status:'CANCELLED'}));
+  try {
+    await runCollection(env,queued[0],()=> '2026-11-30T15:01:00.000Z');
+  } finally { globalThis.fetch = fetcher; }
+  assert.equal((await getBackfill(db,'c'))?.status,'completed');
+  assert.deepEqual(all('SELECT billed_cost,reported_cost,mapping_version,observed_at FROM cost_records'),[
+    {billed_cost:null,reported_cost:null,mapping_version:'leaseweb/cancelled_invoice',observed_at:'2026-11-30T15:01:00.000Z'}
+  ]);
+  assert.deepEqual(await queryMetrics(db,{connectionId:'c',limit:10}),[]);
+  assert.deepEqual(await queryMetrics(db,{connectionId:'c',history:true,limit:10}),[]);
+  assert.deepEqual(all("SELECT value FROM observations WHERE metric_id='leaseweb.invoice_total' ORDER BY observed_at"),
+    [{value:'12'},{value:'15'},{value:'17'}]);
+});
+
+test('retrying an interrupted Leaseweb queue job waits for its processing claim to expire', async (t) => {
+  let now = Date.parse('2026-11-30T15:00:00Z');
+  t.mock.method(Date,'now',() => now);
+  const {db,env,queued,sqlite} = await fixture('leaseweb');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  let fetches = 0;
+  t.mock.method(globalThis,'fetch',async () => {
+    fetches++;
+    return Response.json({invoices:[],_metadata:{offset:0,limit:100,totalCount:0}});
+  });
+  const originalBatch = db.batch;
+  t.mock.method(db,'batch',async () => { throw new Error('D1 batch failed'); });
+  let retryDelay: number | undefined;
+  let acknowledgements = 0;
+  const batch = {messages:[{body:queued[0],ack:() => acknowledgements++,retry:({delaySeconds}:{delaySeconds:number}) => {retryDelay = delaySeconds;}}]} as unknown as MessageBatch<unknown>;
+  await collectorWorker.queue(batch,env);
+  assert.equal(fetches,1);
+  assert.equal(acknowledgements,0);
+  assert.ok(retryDelay !== undefined);
+  now += 1000 * retryDelay;
+  db.batch = originalBatch;
+  await collectorWorker.queue(batch,env);
+  assert.equal(fetches,2);
+  assert.equal(acknowledgements,1);
+  assert.equal(sqlite.prepare('SELECT lease_token FROM connections').get()?.lease_token,null);
+});
+
+test('UpCloud delayed snapshots select billing months at execution and pair the current allowance', async () => {
+  const {sqlite,collect,all} = await fixture('upcloud');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const received = '2026-12-01T00:10:00.000Z';
+  const paths: string[] = [];
+  await collect('2026-11-30T23:50:00.000Z',(input:RequestInfo | URL) => {
+    const url = new URL(String(input));
+    paths.push(url.pathname);
+    if (url.pathname === '/1.3/account/current_network_usage') return Response.json({stats:{current_network_usage:{
+      updated:received,total_sent_bytes:0,accumulated_quota_bytes:100,projected_monthly_quota_bytes:150
+    }}});
+    const closed = url.pathname.endsWith('/2026-11');
+    assert.ok(closed || url.pathname.endsWith('/2026-12'));
+    return Response.json({currency:'EUR',total_amount:closed ? 7 : 0});
+  },undefined,received);
+  assert.deepEqual(paths.sort(),['/1.3/account/billing/summary/2026-11','/1.3/account/billing/summary/2026-12',
+    '/1.3/account/current_network_usage']);
+  assert.deepEqual(all('SELECT reported_cost,estimated_cost,charge_period_start,charge_period_end FROM cost_records ORDER BY metric_id'),[
+    {reported_cost:null,estimated_cost:'0',charge_period_start:'2026-12-01T00:00:00.000Z',charge_period_end:null},
+    {reported_cost:'7',estimated_cost:null,charge_period_start:'2026-11-01T00:00:00.000Z',charge_period_end:'2026-12-01T00:00:00.000Z'}
+  ]);
+  assert.deepEqual(all('SELECT used,quota_limit,window_start FROM quota_windows'),[
+    {used:'0',quota_limit:'100',window_start:'2026-12-01T00:00:00.000Z'}
+  ]);
 });
 
 test('Vultr stores previous transfer history while publishing the active bandwidth window', async () => {

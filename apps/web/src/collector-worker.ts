@@ -1,4 +1,4 @@
-import { runCollection, runScheduler } from './lib/server/collector.ts';
+import { collectionRetrySeconds, runCollection, runScheduler } from './lib/server/collector.ts';
 
 export default {
   async scheduled(_controller, env) {
@@ -10,7 +10,7 @@ export default {
         await runCollection(env, message.body);
         message.ack();
       } catch {
-        message.retry({ delaySeconds: 60 });
+        message.retry({ delaySeconds: collectionRetrySeconds });
       }
     }
   }

@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "Addebiti mensili e utilizzo e quote del traffico di rete.",
-  "permissions": "Usa il token API di un utente autorizzato a leggere la fatturazione. Il token eredita i suoi permessi.",
+  "permissions": "Usa un token API autorizzato a leggere i dettagli di fatturazione dell’account o dello spazio di lavoro. In uno spazio di lavoro, crealo come membro con accesso limitato e autorizzazione alla fatturazione.",
   "apiKey": "Token API",
   "current_month_usage_cost": "Addebiti di utilizzo stimati del mese",
   "monthly_usage_cost": "Addebiti mensili di utilizzo",
+  "monthly_resource_usage_cost": "Addebiti mensili di utilizzo per risorsa",
+  "monthly_resource_usage_seconds": "Tempo di utilizzo mensile rilevato per risorsa",
   "current_month_network_usage_bytes": "Dati inviati in rete nel mese",
   "accumulated_network_quota_bytes": "Quota di trasferimento maturata",
-  "projected_monthly_network_quota_bytes": "Quota mensile di trasferimento prevista"
+  "projected_monthly_network_quota_bytes": "Quota mensile di trasferimento prevista",
+  "network_quota_hourly_increase_bytes": "Incremento orario della quota di trasferimento di rete"
 }

@@ -26,6 +26,36 @@ export const latestFastlyInvoice = `(m.metric_id NOT IN ('fastly.invoiced_amount
     AND invoice.billing_currency = m.currency AND invoice.observed_at = m.observed_at
 ))`;
 
+export const leasewebInvoiceAmounts = `'leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax'`;
+const leasewebInvoiceMatch = `invoice.connection_id = m.connection_id AND invoice.resource_id = m.resource_id
+  AND invoice.metric_id = 'leaseweb.invoice_total'`;
+const withdrawnLeasewebInvoice = `invoice.mapping_version = 'leaseweb/cancelled_invoice'`;
+
+// The issue date is independent of the collection revision. Outstanding amounts are observed only in snapshots.
+export const currentLeasewebInvoiceRows = `
+  FROM (SELECT DISTINCT connection_id,resource_id FROM metric_current WHERE metric_id = 'leaseweb.invoice_total') tracked
+  JOIN cost_records invoice ON invoice.connection_id = tracked.connection_id AND invoice.resource_id = tracked.resource_id
+    AND invoice.metric_id = 'leaseweb.invoice_total' AND NOT ${withdrawnLeasewebInvoice}
+  JOIN observations m ON ${leasewebInvoiceMatch} AND m.currency = invoice.billing_currency AND m.observed_at = invoice.observed_at
+  WHERE m.metric_id IN (${leasewebInvoiceAmounts})`;
+
+export const activeLeasewebAmounts = `(
+  (m.metric_id NOT IN (${leasewebInvoiceAmounts},'leaseweb.invoice_open_amount')
+    OR NOT EXISTS (SELECT 1 FROM cost_records invoice WHERE ${leasewebInvoiceMatch}
+      AND (${withdrawnLeasewebInvoice} OR invoice.billing_currency <> m.currency
+        OR (m.metric_id <> 'leaseweb.invoice_open_amount' AND invoice.observed_at <> m.observed_at))))
+  AND (m.metric_id NOT IN ('leaseweb.monthly_invoice_total','leaseweb.monthly_invoice_subtotal','leaseweb.monthly_invoice_tax')
+    OR NOT EXISTS (SELECT 1 FROM observations item JOIN cost_records invoice
+      ON invoice.connection_id = item.connection_id AND invoice.resource_id = item.resource_id AND invoice.metric_id = item.metric_id
+      WHERE item.connection_id = m.connection_id AND item.metric_id = 'leaseweb.invoice_total' AND item.currency = m.currency
+        AND item.observed_at = m.observed_at AND item.reported_date >= substr(m.period_start,1,10)
+        AND item.reported_date < substr(m.period_end,1,10) AND invoice.observed_at > m.observed_at
+        AND (${withdrawnLeasewebInvoice} OR NOT EXISTS (SELECT 1 FROM observations revised
+          WHERE revised.connection_id = invoice.connection_id AND revised.resource_id = invoice.resource_id
+            AND revised.metric_id = invoice.metric_id AND revised.currency = m.currency AND revised.observed_at = invoice.observed_at
+            AND revised.reported_date >= substr(m.period_start,1,10) AND revised.reported_date < substr(m.period_end,1,10)))))
+)`;
+
 export function costRecordWrites(db: D1Database, job: { connectionId:string; generation:number; leaseToken:string; historyDate?:string }, records: readonly CostRecord[]) {
   const statements: D1PreparedStatement[] = [];
   for (let offset = 0; offset < records.length; offset += 64) {
@@ -51,7 +81,7 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
-    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified')
+    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice')
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,
       CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,

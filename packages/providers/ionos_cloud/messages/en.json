@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "Finalized monthly invoice totals for visible billing profiles, by currency.",
-  "permissions": "Use a Token Manager token from a contract owner or administrator with invoice access.",
-  "apiKey": "Authentication token",
-  "monthly_invoice_total": "Finalized invoice total by posting month"
+  "description": "Posted net invoice amounts and billed meter quantities for visible billing profiles.",
+  "permissions": "Use a Token Manager token from a contract owner or administrator with invoice access. Reseller subcontract administrators lack invoice access.",
+  "apiKey": "Authentication token value",
+  "monthly_invoice_total": "Net invoice total by posting month",
+  "invoice_total": "Posted net invoice amount",
+  "invoice_meter_amount": "Invoice meter amount",
+  "invoice_meter_quantity": "Billed meter quantity",
+  "invoice_datacenter_rebate": "Invoice data center rebate"
 }

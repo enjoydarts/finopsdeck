@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "帳戶每月用量費用，以及網路傳輸用量與額度。",
-  "permissions": "使用可讀取帳單明細的使用者 API 權杖。權杖會繼承該使用者權限。",
+  "permissions": "使用可讀取目標帳戶或工作區帳單明細的 API 權杖。在工作區中，請由具備帳務存取權限的受限成員建立權杖。",
   "apiKey": "API 權杖",
   "current_month_usage_cost": "本月用量費用估算",
   "monthly_usage_cost": "每月用量費用",
+  "monthly_resource_usage_cost": "依資源列出的每月用量費用",
+  "monthly_resource_usage_seconds": "依資源列出的每月使用時間回報值",
   "current_month_network_usage_bytes": "本月網路傳送流量",
   "accumulated_network_quota_bytes": "截至目前累計的網路傳輸額度",
-  "projected_monthly_network_quota_bytes": "預計每月網路傳輸額度"
+  "projected_monthly_network_quota_bytes": "預計每月網路傳輸額度",
+  "network_quota_hourly_increase_bytes": "網路傳輸額度每小時增加量"
 }

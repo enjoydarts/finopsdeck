@@ -51,8 +51,8 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Hetzner Cloud | Experimental | Pending | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
 | Hostinger | Experimental | Pending | [Vendor documentation](https://developers.hostinger.com/openapi/openapi.json) |
 | Hyperstack | Experimental | Pending | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
-| IONOS Cloud | Experimental | Pending | [Vendor documentation](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) |
-| Leaseweb | Experimental | Pending | [Vendor documentation](https://developer.leaseweb.com/docs/#tag/invoices) |
+| IONOS Cloud | Experimental | [Batch 9](ionos-cloud.md) | [Vendor documentation](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) |
+| Leaseweb | Experimental | [Batch 9](leaseweb.md) | [Vendor documentation](https://developer.leaseweb.com/docs/#tag/invoices) |
 | MailerSend | Experimental | Pending | [Vendor documentation](https://developers.mailersend.com/guides/checking-api-quota) |
 | Mailgun | Experimental | Pending | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
 | Mailjet | Experimental | Pending | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
@@ -97,7 +97,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Twilio | Experimental | Pending | [Vendor documentation](https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance) |
 | Twilio Segment | Experimental | Pending | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
 | Twilio SendGrid | Experimental | Pending | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
-| UpCloud | Experimental | Pending | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
+| UpCloud | Experimental | [Batch 9](upcloud.md) | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
 | Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
 | Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |
 | Venice | Experimental | Pending | [Vendor documentation](https://docs.venice.ai/api-reference/endpoint/billing/balance) |

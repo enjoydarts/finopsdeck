@@ -8,7 +8,7 @@ const interval = { from:'2026-11-10T15:00:00.000Z',to:'2026-11-13T15:00:00.000Z'
 const metric = 'cloudflare.daily_r2_billed_usage_cost';
 const sections = [{id:'billing',label:'billing',metrics:[{id:metric,chart:'bar',grain:'daily'}]}] as const;
 
-function fixture() {
+function fixture(maxBindBytes = Infinity) {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(file => file.endsWith('.sql')).sort()) {
@@ -18,7 +18,10 @@ function fixture() {
     ('one','cloudflare','First','connected','2026-01-01',0),('two','cloudflare','Second','connected','2026-01-01',0);`);
   const db = {
     prepare(query: string, args: SQLInputValue[] = []) {
-      return { bind: (...values: SQLInputValue[]) => db.prepare(query,values),
+      return { bind: (...values: SQLInputValue[]) => {
+        assert.ok(values.every(value => typeof value !== 'string' || Buffer.byteLength(value) <= maxBindBytes), 'D1 argument exceeds size limit');
+        return db.prepare(query,values);
+      },
         all: () => ({results:sql.prepare(query).all(...args)}) };
     },
     batch(statements: { all():unknown }[]) { return statements.map(statement => statement.all()); }
@@ -231,4 +234,68 @@ test('inventory and oversized resource pages retain their final entries', async 
     assert.deepEqual(outOfRange.series,second.series);
     assert.deepEqual(filtered,{page:1,totalPages:0,series:[],hasNext:false});
   } finally { sql.close(); }
+});
+
+test('billing resource pages stay bounded for a large history and keep historical drilldown', async () => {
+  const {db,record,sql} = fixture(2_000_000);
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'upcloud' WHERE id = 'one'");
+  const old = 'resource/' + 'x'.repeat(340) + '/00001';
+  const metricId = 'upcloud.monthly_resource_usage_cost';
+  sql.prepare(`WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 6500)
+    INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+      coverage,completeness,observed_at,reported_date)
+    SELECT 'one',? || printf('%05d',n),?,'cost','9','money','USD','api','actual','resource','complete',
+      '2026-11-29T12:00:00.000Z','2026-09-15' FROM sequence`).run(old.slice(0,-5),metricId);
+  record({resource:'resource/b',metricId,value:'2'});
+  record({resource:'resource/a',metricId,value:'1'});
+  record({resource:'resource/c',id:'two',metricId,value:'999'});
+  sql.exec("INSERT INTO collection_resources VALUES ('one','resource/a','A named resource','2026-11-01')");
+
+  const options = {providerId:'upcloud',connections:[{id:'one'},{id:'two'}],sections:[],interval};
+  const first = await loadDashboardSeries(db,{...options,page:1});
+  assert.equal(first.totalPages,2);
+  assert.deepEqual(first.series.map(row => [row.resourceId,row.resourceName,row.samples[0]?.value]),[
+    ['resource/a','A named resource','1']
+  ]);
+  const second = await loadDashboardSeries(db,{...options,page:2});
+  assert.deepEqual(second.series.map(row => row.resourceId),['resource/b']);
+
+  const history = {...interval,from:'2026-09-01T00:00:00.000Z',fromDate:'2026-09-01'};
+  const final = await loadDashboardSeries(db,{...options,interval:history,page:999999});
+  assert.equal(final.page,6502);
+  assert.equal(final.totalPages,6502);
+  assert.equal(final.hasNext,false);
+  assert.deepEqual(final.series.map(row => row.resourceId),[old.slice(0,-5) + '06500']);
+
+  const explicit = await loadProviderDashboardResources(db,'upcloud',options.connections,old);
+  assert.deepEqual(explicit.map(row => row.resourceId),[old]);
+  const drilldown = await loadDashboardSeries(db,{resources:explicit,sections:[],interval:history,page:1});
+  assert.deepEqual(drilldown.series[0]?.samples.map(row => [row.at,row.value]),[['2026-09-15T00:00:00.000Z','9']]);
+});
+
+test('cancelled Leaseweb documents and earlier affected month totals are absent from chart pages', async () => {
+  const {db,record,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'leaseweb' WHERE id = 'one'");
+  const cancelled = 'invoice/cancelled';
+  record({metricId:'leaseweb.invoice_total',resource:cancelled,value:'100'});
+  record({metricId:'leaseweb.invoice_total',resource:'invoice/current',value:'75'});
+  sql.exec(`INSERT INTO collection_resources VALUES ('one','invoice/cancelled','Old invoice','2026-11-29');
+    INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+      coverage,completeness,observed_at,period_start,period_end)
+      VALUES ('one','account','leaseweb.monthly_invoice_total','cost','175','money','USD','api','actual','account','complete',
+        '2026-11-29T12:00:00.000Z','2026-11-11T00:00:00.000Z','2026-11-13T00:00:00.000Z');
+    INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_currency,resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('one','cancelled','leaseweb/cancelled_invoice','provider_api','source','USD','invoice/cancelled',
+        'leaseweb.invoice_total','billing_cycle','resource','complete','2026-11-30T00:00:00.000Z')`);
+  const connections = [{id:'one'}];
+  const selected = await loadProviderDashboardResources(db,'leaseweb',connections,cancelled);
+  assert.deepEqual(selected,[]);
+  const chart = await loadDashboardSeries(db,{providerId:'leaseweb',connections,sections:[],interval,page:1});
+  assert.equal(chart.totalPages,1);
+  assert.deepEqual(chart.series.map(row => [row.resourceId,row.samples[0]?.value]),[['invoice/current','75']]);
+  const explicit = await loadDashboardSeries(db,{connectionId:'one',resourceId:cancelled,sections:[],interval,page:1});
+  assert.deepEqual(explicit.series,[]);
 });

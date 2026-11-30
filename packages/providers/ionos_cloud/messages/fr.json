@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "Totaux mensuels des factures définitives des profils visibles, par devise.",
-  "permissions": "Utilisez un jeton Token Manager d’un propriétaire ou administrateur de contrat autorisé à consulter les factures.",
-  "apiKey": "Jeton d’authentification",
-  "monthly_invoice_total": "Total des factures définitives par mois de comptabilisation"
+  "description": "Montants nets des factures comptabilisées et quantités de consommation facturées pour les profils de facturation visibles.",
+  "permissions": "Utilisez un jeton Token Manager d’un propriétaire ou administrateur de contrat autorisé à consulter les factures. Les administrateurs de sous-contrats de revendeurs n’ont pas accès aux factures.",
+  "apiKey": "Valeur du jeton d’authentification",
+  "monthly_invoice_total": "Total net des factures par mois de comptabilisation",
+  "invoice_total": "Montant net de la facture comptabilisée",
+  "invoice_meter_amount": "Montant du poste de consommation sur la facture",
+  "invoice_meter_quantity": "Quantité de consommation facturée",
+  "invoice_datacenter_rebate": "Remise pour le centre de données sur la facture"
 }

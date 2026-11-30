@@ -112,6 +112,8 @@ export interface CollectionPage {
   readonly historicalObservations?: readonly ProviderObservation[]
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
+  /** Explicit provider withdrawals of previously issued cost documents. */
+  readonly withdrawnCosts?: readonly {metricId:string;resourceId:string;observedAt:string}[]
   readonly resources?: readonly CollectionResource[]
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode

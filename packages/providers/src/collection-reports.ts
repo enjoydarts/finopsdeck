@@ -30,7 +30,7 @@ export async function collectReports(
   const points: CollectionPage['observations'][number][] = []
   const historical: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
-  const trackBillingSources = manifest.id === 'digitalocean' || manifest.id === 'scaleway' || manifest.id === 'vultr'
+  const trackBillingSources = ['digitalocean','ionos_cloud','scaleway','upcloud','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -63,7 +63,7 @@ export async function collectReports(
   // Keep simultaneous outbound connections below the Worker runtime limit.
   for (let offset = 0; offset < reports.length; offset += 4) {
     const batch = reports.slice(offset,offset + 4)
-    const sourceIds = batch.map(({adapter}) => adapter.path.split('?')[0]!)
+    const sourceIds = batch.map(({adapter}) => adapter.source ?? adapter.path.split('?')[0]!)
     const results = await Promise.allSettled(batch.map(async (report,index) => {
       try {
         return await read(report)
@@ -93,11 +93,12 @@ export async function collectReports(
         if (trackSources) sources.push({id,status:result.value.points.length || result.value.historical.length ? 'available' : 'no_data'})
       } else {
         const code = errorCode(result.reason)
+        if (trackSources) sources.push({id,status:'unavailable',error:code})
+        if (batch[index]!.adapter.optionalPermission && result.reason instanceof ProviderError && result.reason.httpStatus === 403) continue
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
           error = code
           errorHttpStatus = result.reason instanceof ProviderError ? result.reason.httpStatus : undefined
         }
-        if (trackSources) sources.push({id,status:'unavailable',error:code})
         if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
       }
     }

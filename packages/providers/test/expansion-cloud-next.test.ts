@@ -75,9 +75,10 @@ test('IONOS Cloud sums only final invoices for the selected posting month per na
   const fetcher = (records:unknown[]) => read('https://api.ionos.com',{'/billing/invoices/2026-10':records})
   const rows = [final('GY12345',31.09,'EUR'),final('GY12346',5.67,'EUR'),final('GY12347',0,'USD'),final('GY12348',90,'EUR',false)]
   const page = await collectProviderPage('ionos_cloud',credentials,asOf,undefined,fetcher(rows))
-  assert.deepEqual(page.observations.map(row=>[row.currency,row.value,row.costEvidence?.billedCost]),[['EUR','36.76','36.76'],['USD','0','0']])
+  assert.deepEqual(page.observations.filter(row=>row.metricId === 'ionos_cloud.monthly_invoice_total')
+    .map(row=>[row.currency,row.value,row.costEvidence]),[['EUR','36.76',undefined],['USD','0',undefined]])
   assert.equal(page.observations[0]?.periodStart,'2026-10-01T00:00:00.000Z')
-  assert.equal((await collectProviderHistory('ionos_cloud',credentials,'2026-10-31',asOf,fetcher(rows))).observations.length,2)
+  assert.equal((await collectProviderHistory('ionos_cloud',credentials,'2026-10-31',asOf,fetcher(rows))).observations.length,5)
   assert.deepEqual((await collectProviderPage('ionos_cloud',credentials,asOf,undefined,fetcher([]))).observations,[])
   await assert.rejects(collectProviderPage('ionos_cloud',credentials,asOf,undefined,fetcher([...rows,rows[0]!])),{code:'invalid_response'})
 })

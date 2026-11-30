@@ -1,9 +1,13 @@
 {
   "name": "Leaseweb",
-  "description": "発行済み請求書の月次合計額、税抜小計、税額を通貨別に表示します。",
-  "permissions": "Customer Portal で API キーを作成し、GET メソッドのみ許可します。",
+  "description": "発行済み請求書と合計額を、UTC の発行月と通貨別に表示します。",
+  "permissions": "Master または Admin ユーザーが Customer Portal で対象の顧客アカウントを選び、GET のみを許可した API キーを作成します。",
   "apiKey": "API キー",
-  "monthly_invoice_total": "発行済み請求書の月次合計額",
-  "monthly_invoice_subtotal": "請求書の月次税抜小計",
-  "monthly_invoice_tax": "請求書の月次税額"
+  "monthly_invoice_total": "UTC の発行月別の請求書合計額",
+  "monthly_invoice_subtotal": "UTC の発行月別の請求書税抜小計",
+  "monthly_invoice_tax": "UTC の発行月別の請求書税額",
+  "invoice_total": "発行済み請求書の合計額",
+  "invoice_subtotal": "請求書の税抜小計",
+  "invoice_tax": "請求書の税額",
+  "invoice_open_amount": "請求書の未払い額"
 }

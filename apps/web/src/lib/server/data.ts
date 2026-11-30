@@ -1,6 +1,6 @@
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { connectionLimit } from './connection-limit.ts';
-import { fastlyInvoiceResource, latestFastlyInvoice } from './cost-records.ts';
+import { activeLeasewebAmounts, currentLeasewebInvoiceRows, fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts } from './cost-records.ts';
 
 export interface Connection {
   id: string;
@@ -36,7 +36,9 @@ export interface Metric {
 }
 
 export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
-  'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'vultr.pending_charges')
+  'ionos_cloud.invoice_meter_amount', 'ionos_cloud.invoice_datacenter_rebate',
+  'leaseweb.invoice_subtotal', 'leaseweb.invoice_tax', 'leaseweb.invoice_open_amount', 'leaseweb.monthly_invoice_subtotal', 'leaseweb.monthly_invoice_tax',
+  'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'vultr.pending_charges', 'upcloud.current_month_usage_cost')
   THEN 'cost' ELSE m.kind END`;
 
 export interface Alert {
@@ -72,7 +74,7 @@ const storageColumns = `m.connection_id,m.resource_id,m.metric_id,m.kind,m.value
 const fastlyInvoiceMetrics = `'fastly.invoiced_amount','${fastlyProductRegionCost}'`;
 // Backfill can revise a current invoice. Only invoice IDs tracked by the latest snapshot are current.
 const currentMetricRows = `(
-  SELECT ${storageColumns} FROM metric_current m WHERE m.metric_id NOT IN (${fastlyInvoiceMetrics})
+  SELECT ${storageColumns} FROM metric_current m WHERE m.metric_id NOT IN (${fastlyInvoiceMetrics},${leasewebInvoiceAmounts})
   UNION ALL
   SELECT ${storageColumns}
   FROM (SELECT DISTINCT connection_id,resource_id FROM metric_current WHERE metric_id = 'fastly.invoiced_amount') tracked
@@ -81,6 +83,8 @@ const currentMetricRows = `(
   JOIN observations m ON m.connection_id = invoice.connection_id AND m.observed_at = invoice.observed_at
     AND m.currency = invoice.billing_currency AND ${fastlyInvoiceResource} = invoice.resource_id
   WHERE m.metric_id IN (${fastlyInvoiceMetrics})
+  UNION ALL
+  SELECT ${storageColumns} ${currentLeasewebInvoiceRows}
 )`;
 
 export async function connections(db: D1Database, limit = connectionLimit, offset = 0): Promise<Connection[]> {
@@ -147,7 +151,7 @@ interface MetricQuery {
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
-  const conditions: string[] = options.history ? [latestFastlyInvoice] : [];
+  const conditions: string[] = options.history ? [latestFastlyInvoice,activeLeasewebAmounts] : [activeLeasewebAmounts];
   const args: Array<string | number> = [];
   const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';
   if (options.connectionId) {

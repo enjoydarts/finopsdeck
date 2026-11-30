@@ -80,6 +80,23 @@ test('project attribution withholds a Qdrant month when distinct connections may
   assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10}),[]);
 });
 
+test('UpCloud history withholds unverified combined account scope while keeping a selected connection readable', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('ua','upcloud','UpCloud A','connected','2026-01-01',0),('ub','upcloud','UpCloud B','connected','2026-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('ua','p','Build',10000,'2026-02-01T00:00:00.000Z',NULL), ('ub','p','Build',10000,'2026-02-01T00:00:00.000Z',NULL);
+    INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+      source,quality,coverage,completeness,observed_at,period_start,period_end) SELECT id,'account','upcloud.monthly_usage_cost',
+      'cost','5','money','EUR','api','actual','account','complete','2026-03-02T12:00:00.000Z',
+      '2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z' FROM connections WHERE provider_id='upcloud';`);
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10}),[]);
+  const selected = await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10,connectionId:'ua'});
+  assert.deepEqual(selected.map(row=>[row.point.connectionId,row.amount]),[['ua','5']]);
+});
+
 test('project attribution keeps all currencies from the latest Scaleway snapshot and withholds duplicate organization reports', async () => {
   using db = database();
   db.exec(migration(historyMigration));

@@ -1,11 +1,14 @@
 {
   "name": "UpCloud",
   "description": "Monthly account usage charges and network transfer pool usage and allowances.",
-  "permissions": "Use an API token from a user authorized to read billing details. The token inherits that user’s permissions.",
+  "permissions": "Use an API token authorized to read billing details in the target account or workspace. In Workspaces, create it as a Limited access member with Billing access.",
   "apiKey": "API token",
   "current_month_usage_cost": "Estimated usage charges this month",
   "monthly_usage_cost": "Monthly usage charges",
+  "monthly_resource_usage_cost": "Monthly usage charges by resource",
+  "monthly_resource_usage_seconds": "Monthly reported usage time by resource",
   "current_month_network_usage_bytes": "Network data sent this month",
   "accumulated_network_quota_bytes": "Network transfer allowance accrued to date",
-  "projected_monthly_network_quota_bytes": "Projected monthly network transfer allowance"
+  "projected_monthly_network_quota_bytes": "Projected monthly network transfer allowance",
+  "network_quota_hourly_increase_bytes": "Hourly increase in network transfer allowance"
 }

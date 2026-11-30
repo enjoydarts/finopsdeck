@@ -3,7 +3,7 @@ import { t } from '$lib/i18n';
 import { findProvider, findProviderContract, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
 import { measurementWindow } from '$lib/server/measurement-window';
-import { loadDashboardSeries, loadProviderDashboardResources } from '$lib/server/provider-dashboard';
+import { loadDashboardSeries, loadProviderDashboardResources, usesChartPagedResources, type DashboardResource } from '$lib/server/provider-dashboard';
 import { loadProviderSpend } from '$lib/server/provider-spend';
 import { openaiSnapshotDays } from '../../../../../../../packages/providers/openai/collection.ts';
 import type { PageServerLoad } from './$types';
@@ -31,14 +31,15 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const resource = url.searchParams.get('resource');
   if (resource !== null && (!resource || resource.length > 512)) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
   const scopedConnections = selected ? [selected] : connections;
-  const [resources,spend] = await Promise.all([
-    loadProviderDashboardResources(db,provider.id,scopedConnections,resource ?? undefined),
+  const pageResources = resource === null && usesChartPagedResources(provider.id);
+  const [inventory,spend] = await Promise.all([
+    pageResources ? [] : loadProviderDashboardResources(db,provider.id,scopedConnections,resource ?? undefined),
     loadProviderSpend(db,provider.id,scopedConnections.map(connection => connection.id),{resourceId:resource ?? undefined})
   ]);
-  if (resource !== null && !resources.some(entry => entry.scope === 'resource')) {
+  if (resource !== null && !inventory.some(entry => entry.scope === 'resource')) {
     error(404,t(locals.locale,'providerDashboard.resourceMissing'));
   }
-  const resourceName = resource !== null && resources.length === 1 ? resources[0]!.resourceName : null;
+  const resourceName = resource !== null && inventory.length === 1 ? inventory[0]!.resourceName : null;
 
   const timeZone = locals.settings.timeZone;
   const now = new Date();
@@ -63,8 +64,9 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const section = sections.find(group => group.id === requestedSection)?.id;
   const pageText = url.searchParams.get('page') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;
-  const available = resources.length && window?.from && window.to ? await loadDashboardSeries(db,{
-    resources,sections:definition.sections,section,
+  const available = (pageResources || inventory.length) && window?.from && window.to ? await loadDashboardSeries(db,{
+    ...(pageResources ? {providerId:provider.id,connections:scopedConnections} : {resources:inventory}),
+    sections:definition.sections,section,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
   }) : {series:[],page:1,totalPages:0};
   if (available.totalPages && available.page !== page) {
@@ -72,6 +74,15 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
     query.set('page',String(available.page));
     redirect(302,url.pathname + '?' + query);
   }
+  const chartsByScope = Map.groupBy(available.series,row => row.groupOrder);
+  const resources = pageResources ? [...chartsByScope.values()].map(([row]): DashboardResource => {
+    const {connectionId,coverage:scope,resourceName,resourceId} = row!;
+    return {
+      connectionId,connectionIds:[connectionId],scope,
+      resourceId:scope === 'account' ? '' : resourceId,
+      resourceName:scope === 'account' ? scopedConnections.find(connection => connection.id === connectionId)!.label : resourceName ?? resourceId
+    };
+  }) : inventory;
   const groups = resources.flatMap(entry => {
     const series = available.series.filter(row => row.connectionId === entry.connectionId && row.coverage === entry.scope &&
       (entry.scope === 'account' || row.resourceId === entry.resourceId));

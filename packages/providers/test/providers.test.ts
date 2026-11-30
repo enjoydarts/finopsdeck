@@ -155,6 +155,33 @@ test('an opaque page cursor can change only its opt-in query parameter', async (
   assert.equal(requests.at(-1)?.searchParams.get('page'),'2')
 })
 
+test('Leaseweb invoice offsets start at zero and preserve the reviewed date window and request origin', async () => {
+  const provider = findProvider('leaseweb')!
+  const route = {path:'/invoices/v1/invoices?limit=100',auth:'x-lsw-auth',pageParameter:'offset',
+    window:'previous_utc_month_invoice_dates'} as const
+  const requests: URL[] = []
+  const upstream: typeof fetch = async (input,init) => {
+    requests.push(new URL(String(input)))
+    assert.equal(new Headers(init?.headers).get('x-lsw-auth'),credentials.apiKey)
+    return reply('{}')
+  }
+  const first = createProviderHttp(provider,route,credentials,upstream,undefined,asOf)
+  for (const invalid of [-1,1.25,Number.MAX_SAFE_INTEGER+1,'100']) {
+    await assert.rejects(first.get(invalid),failure('unsupported_cursor'))
+  }
+  assert.equal(requests.length,0)
+  await first.get(0)
+  await createProviderHttp(provider,route,credentials,upstream,undefined,asOf).get(100)
+  assert.deepEqual(requests.map(url=>[url.origin,url.pathname,url.searchParams.get('limit'),url.searchParams.get('offset')]),[
+    ['https://api.leaseweb.com','/invoices/v1/invoices','100','0'],
+    ['https://api.leaseweb.com','/invoices/v1/invoices','100','100']
+  ])
+  for (const key of ['dateFrom','dateTo']) {
+    assert.ok(requests[0]?.searchParams.get(key))
+    assert.equal(requests[0]?.searchParams.get(key),requests[1]?.searchParams.get(key))
+  }
+})
+
 test('Akamai Linode 429 carries the documented Unix reset fallback and invoice routes require a complete response', async () => {
   const linode = findProvider('linode')!
   const endpoint = {path:'/v4/account/invoices',auth:'bearer'} as const

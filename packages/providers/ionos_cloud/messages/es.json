@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "Totales mensuales de facturas definitivas de los perfiles visibles, por moneda.",
-  "permissions": "Usa un token de Token Manager de un propietario o administrador del contrato con acceso a las facturas.",
-  "apiKey": "Token de autenticación",
-  "monthly_invoice_total": "Total de facturas definitivas por mes contable"
+  "description": "Importes netos de facturas contabilizadas y cantidades de consumo facturadas para los perfiles de facturación visibles.",
+  "permissions": "Usa un token de Token Manager de un propietario o administrador del contrato con acceso a las facturas. Los administradores de subcontratos de distribuidores no tienen acceso a las facturas.",
+  "apiKey": "Valor del token de autenticación",
+  "monthly_invoice_total": "Total neto de facturas por mes de contabilización",
+  "invoice_total": "Importe neto de la factura contabilizada",
+  "invoice_meter_amount": "Importe de la partida de consumo",
+  "invoice_meter_quantity": "Cantidad de consumo facturada",
+  "invoice_datacenter_rebate": "Descuento del centro de datos en la factura"
 }

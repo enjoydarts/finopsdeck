@@ -1,7 +1,6 @@
-import { combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
-import { previousUtcMonth } from '../../../plugin-sdk/src/time.ts'
+import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import { ionosInvoiceAdapter } from '../../ionos_cloud/adapter.ts'
 import type { Adapter, RawMetric, ReadContext, SupplementalAdapter } from '../../src/collectors.ts'
-import { dimensionId } from '../../src/usage-quantities.ts'
 import { atlasBalanceFields, runpodAmounts, wasabiMetrics } from './definitions.ts'
 
 const usd = {currency:'USD'} as const
@@ -43,30 +42,6 @@ function hyperstackLastDay(payload: Record<string,unknown>): RawMetric[] {
     ['previous_day_volume_cost',cost.volumes_cost,usd],
     ['previous_day_cluster_cost',cost.clusters_cost,usd]
   ]
-}
-
-function ionosInvoices(payload: unknown, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(payload)) throw new ProviderError('invalid_response')
-  const period = previousUtcMonth(ctx.asOf)
-  const postingPeriod = period.periodStart.slice(0,7)
-  const seen = new Set<string>()
-  const totals = new Map<string,string>()
-  for (const entry of payload) {
-    const invoice = object(entry)
-    const metadata = object(invoice.metadata)
-    if (metadata.postingPeriod !== postingPeriod || typeof metadata.finallyPosted !== 'boolean') {
-      throw new ProviderError('invalid_response')
-    }
-    if (!metadata.finallyPosted) continue
-    const id = dimensionId('invoice',metadata.contractId,metadata.invoiceId)
-    if (seen.has(id)) throw new ProviderError('invalid_response')
-    seen.add(id)
-    const total = object(invoice.total)
-    const code = currency(total.unit)
-    totals.set(code,combineDecimals(totals.get(code) ?? '0',decimal(total.quantity),'add'))
-  }
-  return [...totals].map(([code,total]): RawMetric =>
-    ['monthly_invoice_total',total,{...period,currency:code,costEvidence:{billedCost:total}}])
 }
 
 function computeBalance(payload: Record<string,unknown>): RawMetric[] {
@@ -143,8 +118,7 @@ export const nextCloudAdapters: readonly (readonly [string, Adapter])[] = [
   ['vast_ai',{path:'/api/v0/users/current/',auth:'bearer',decode:vastBalance}],
   ['runpod',{path:'/v2/billing/balance',auth:'bearer',decode:runpodBalance}],
   ['hyperstack',{path:'/v1/billing/billing/last-day-cost',auth:'hyperstack',decode:hyperstackLastDay}],
-  ['ionos_cloud',{path:'/billing/invoices/{yearMonth}',auth:'bearer',window:'previous_utc_month_path',history:'month',
-    allowEmpty:true,decode:ionosInvoices,decodeResponse:ionosInvoices}],
+  ['ionos_cloud',ionosInvoiceAdapter],
   ['compute_network',{path:'/v1/balance',auth:'bearer',decode:computeBalance}],
   ['wasabi',{path:'/v1/standalone/utilizations?pageNum=0&pageSize=100',auth:'wasabi-stats',
     window:'previous_utc_day_from_to_boundary_dates',history:'day',allowEmpty:true,decode:wasabiDaily}],

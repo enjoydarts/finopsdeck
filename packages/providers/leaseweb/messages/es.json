@@ -1,9 +1,13 @@
 {
   "name": "Leaseweb",
-  "description": "Totales, subtotales e impuestos de facturas emitidas por mes y moneda.",
-  "permissions": "Crea una clave API en Customer Portal y permite solo el método GET.",
+  "description": "Facturas emitidas y totales por mes de emisión en UTC y moneda.",
+  "permissions": "Un usuario Master o Admin crea en Customer Portal una clave API para la cuenta de cliente seleccionada con acceso solo mediante GET.",
   "apiKey": "Clave API",
-  "monthly_invoice_total": "Total mensual de facturas emitidas",
-  "monthly_invoice_subtotal": "Subtotal mensual de facturas antes de impuestos",
-  "monthly_invoice_tax": "Impuesto mensual de facturas"
+  "monthly_invoice_total": "Total de facturas por mes de emisión en UTC",
+  "monthly_invoice_subtotal": "Subtotal de facturas por mes de emisión en UTC",
+  "monthly_invoice_tax": "Impuestos de facturas por mes de emisión en UTC",
+  "invoice_total": "Total de la factura emitida",
+  "invoice_subtotal": "Subtotal de la factura antes de impuestos",
+  "invoice_tax": "Impuestos de la factura",
+  "invoice_open_amount": "Importe pendiente de la factura"
 }

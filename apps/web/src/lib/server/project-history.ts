@@ -20,6 +20,7 @@ const pageSize = 50;
 const day = 86_400_000;
 const liveProviders = JSON.stringify(providerCatalog.filter(provider => !provider.synthetic).map(provider => provider.id));
 const nonAllocatableCosts = JSON.stringify([...nonAdditiveSpendMetrics,...invoiceDocumentMetrics]);
+const monthlyAccountReports = JSON.stringify([...calendarMonthSnapshotMetrics,'upcloud.monthly_usage_cost']);
 
 // A late report uses the last millisecond of its closed, end-exclusive billing period.
 // For an active period or missing end, the observed cost can only speak for its collection instant.
@@ -70,6 +71,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND h.effective_from <= ranked.cutoff AND (h.effective_until IS NULL OR h.effective_until > ranked.cutoff))
   ` : '';
   const connectionFilter = page.connectionId ? 'AND m.connection_id = ?' : '';
+  const upcloudSingleConnection = page.connectionId ? "OR m.metric_id = 'upcloud.monthly_usage_cost'" : '';
   const result = await db.prepare(`
     WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
@@ -82,7 +84,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
-        AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) OR NOT EXISTS (
+        AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection} OR NOT EXISTS (
           SELECT 1 FROM connections q JOIN observations other ON other.connection_id = q.id
           WHERE q.provider_id = c.provider_id AND q.id <> m.connection_id
             AND other.metric_id = m.metric_id AND other.period_start = m.period_start
@@ -107,7 +109,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
            AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(JSON.stringify([...calendarMonthSnapshotMetrics]), window.from, window.to, liveProviders,
+    .bind(monthlyAccountReports, window.from, window.to, liveProviders,
       nonAllocatableCosts, ...(page.connectionId ? [page.connectionId] : []),
       ...(projectId ? [projectId] : []), page.limit, page.offset)
     .all<SnapshotWithRules>();

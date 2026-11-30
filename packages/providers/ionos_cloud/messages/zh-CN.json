@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "按币种汇总可见账单档案的已正式开具月度发票。",
-  "permissions": "使用可访问发票的合同所有者或管理员在 Token Manager 中创建的令牌。",
-  "apiKey": "身份验证令牌",
-  "monthly_invoice_total": "按入账月份统计的正式发票总额"
+  "description": "获取可见账单档案的已入账发票税前金额及计费用量。",
+  "permissions": "使用可访问发票的合同所有者或管理员在 Token Manager 中创建的令牌。经销商子合同的管理员无法查阅发票。",
+  "apiKey": "身份验证令牌值",
+  "monthly_invoice_total": "按入账月份统计的发票税前总额",
+  "invoice_total": "已入账发票的税前金额",
+  "invoice_meter_amount": "发票用量项目金额",
+  "invoice_meter_quantity": "计费用量",
+  "invoice_datacenter_rebate": "发票中的数据中心折扣"
 }

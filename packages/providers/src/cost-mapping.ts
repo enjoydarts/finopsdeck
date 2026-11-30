@@ -55,15 +55,19 @@ export const nonAdditiveSpendMetrics = [
   'digitalocean.invoice_total','github.daily_ai_credit_cost','github.daily_net_cost','openrouter.daily_byok_inference_cost',
   fastlyProductRegionCost,
   'grafana.previous_month_logs_charge','grafana.previous_month_metrics_charge','grafana.previous_month_product_charge',
+  'ionos_cloud.monthly_invoice_total','leaseweb.monthly_invoice_total','upcloud.monthly_resource_usage_cost',
   'qdrant.monthly_gross_usage_cost','qdrant.monthly_net_usage_cost','qdrant.monthly_usage_discount','qdrant.monthly_prepaid_credits_used',
   'scaleway.invoice_taxed_total'
 ] as const
 
-export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([
-  'fastly.invoiced_amount','linode.invoice_total','vultr.invoice_total'
+const invoiceResourcePatterns = new Map<string,RegExp>([
+  ['fastly.invoiced_amount',/^invoice\/\d{1,60}$/],['linode.invoice_total',/^invoice\/\d{1,60}$/],
+  ['vultr.invoice_total',/^invoice\/\d{1,60}$/],['leaseweb.invoice_total',/^invoice\/[^/\s]+$/],
+  ['ionos_cloud.invoice_total',/^invoice\/\d{1,60}\/[^/\s]+$/]
 ])
+export const invoiceDocumentMetrics: ReadonlySet<string> = new Set(invoiceResourcePatterns.keys())
 
-const reportedOnlyProviders = new Set(['digitalocean','github','grafana','openrouter','qdrant','scaleway'])
+const reportedOnlyProviders = new Set(['digitalocean','github','grafana','ionos_cloud','openrouter','qdrant','scaleway','upcloud'])
 export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
   'qdrant.monthly_metered_cost','scaleway.current_month_consumption'
 ])
@@ -80,11 +84,12 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['grafana.previous_month_logs_charge','billing_cycle'], ['grafana.previous_month_metrics_charge','billing_cycle'],
   ['grafana.previous_month_product_charge','billing_cycle'],
   ['github.daily_metered_cost','daily'],
-  ['ionos_cloud.monthly_invoice_total','billing_cycle'],
-  ['leaseweb.monthly_invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
+  ['ionos_cloud.invoice_total','billing_cycle'],
+  ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
   ['northflank.daily_cost','daily'],['runpod.daily_cost','daily'],
   ['novita.invoice_payable','billing_cycle'],['upcloud.monthly_usage_cost','billing_cycle'],
+  ['upcloud.current_month_usage_cost','month_to_date'],
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['anthropic.daily_cost','daily'], ['oci.daily_cost','daily'], ['openai.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
@@ -118,25 +123,32 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
     const configuredGrain = grainOf(providerId,key)
     if (!configuredGrain) continue
     try {
-      const invoiceDocument = invoiceDocumentMetrics.has(point.metricId)
-      if (invoiceDocument && !/^invoice\/\d{1,60}$/.test(point.resourceId)) continue
+      const invoicePattern = invoiceResourcePatterns.get(point.metricId)
+      const invoiceDocument = invoicePattern !== undefined
+      if (invoicePattern && !invoicePattern.test(point.resourceId)) continue
       const evidence = point.costEvidence
       const billingCurrency = currency(point.currency)
       const start = point.periodStart ? instant(point.periodStart) : null
       const end = point.periodEnd ? instant(point.periodEnd) : null
       const observedAt = instant(point.observedAt)
       const isCalendarMonthSnapshot = calendarMonthSnapshotMetrics.has(point.metricId)
-      if (isCalendarMonthSnapshot) {
-        if (!start || !end || observedAt < start || point.coverage !== 'account' || !evidence?.billingAccountId) continue
+      const upcloudUsage = providerId === 'upcloud'
+      const upcloudEstimate = point.metricId === 'upcloud.current_month_usage_cost'
+      if (isCalendarMonthSnapshot || upcloudUsage) {
+        if (!start || !end || observedAt < start || point.coverage !== 'account' ||
+            (isCalendarMonthSnapshot && !evidence?.billingAccountId)) continue
         const period = utcCalendarMonth(start)
         if (start !== period.periodStart || end !== period.periodEnd) continue
+        if (upcloudUsage && (upcloudEstimate ? end <= observedAt || point.quality !== 'estimated' :
+          end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const billingPeriodStart = evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
+      const hasBillingPeriod = !upcloudUsage && (!invoiceDocument || providerId === 'fastly')
+      const billingPeriodStart = !hasBillingPeriod ? null : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
-      const billingPeriodEnd = evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
+      const billingPeriodEnd = !hasBillingPeriod ? null : evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
         grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
-      const sourceRevision = point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
+      const sourceRevision = providerId !== 'leaseweb' && point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
       if (point.metricId === 'digitalocean.month_to_date_usage') {
@@ -156,22 +168,24 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
       const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
-      const fastlyInvoice = point.metricId === 'fastly.invoiced_amount'
+      const stableInvoiceKey = invoiceDocument && ['fastly','ionos_cloud','leaseweb'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
-      const sourceKey = fastlyInvoice ? [point.metricId,point.resourceId] : [point.metricId,point.resourceId,billingCurrency,
-        atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]
+      const sourceKey = stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage
+        ? [point.metricId,point.resourceId,start,end]
+        : [point.metricId,point.resourceId,billingCurrency,atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]
       out.push({
         connectionId,sourceRecordKey:JSON.stringify(sourceKey),
         sourceRevision,
-        mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending || elasticPayment || fastlyInvoice ? '/2' : '/1'),
+        mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending ||
+          elasticPayment || stableInvoiceKey || upcloudUsage ? '/2' : '/1'),
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :
           costMetricRefs[point.metricId] ?? sourceRef,
         billingAccountKey:account ? await accounts.get(account)! : null,billingCurrency,
-        billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' ? start : null,
-        chargePeriodEnd:grain === 'daily' ? end : null,
+        billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' || upcloudUsage ? start : null,
+        chargePeriodEnd:grain === 'daily' || (upcloudUsage && !upcloudEstimate) ? end : null,
         billedCost,effectiveCost:invoiceDocument ? null : amount(evidence?.effectiveCost),
         listCost:invoiceDocument ? null : amount(evidence?.listCost),contractedCost:invoiceDocument ? null : amount(evidence?.contractedCost),
         reportedCost:actual && billedCost === null ? reported : null,

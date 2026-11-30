@@ -402,6 +402,62 @@ test('issued Fastly, Linode and Vultr invoice amounts retain their document scop
   for (const [row] of direct) assert.deepEqual([row?.billingPeriodStart,row?.billingPeriodEnd],[null,null]);
 });
 
+test('Leaseweb documents, IONOS net invoices and UpCloud usage retain different financial evidence and periods', async () => {
+  const november = {periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'};
+  const october = {periodStart:'2026-10-01T00:00:00.000Z',periodEnd:november.periodStart};
+  const evidence = {billedCost:'-7',billingPeriodStart:october.periodStart,billingPeriodEnd:october.periodEnd,focusInputVersion:'1.4'};
+  const fixture = {...cloud,...october,currency:'EUR',value:'-7',costEvidence:evidence};
+  const [lease,ionos,upcloud] = await Promise.all([
+    mapCostRecords('leaseweb','lease',[{...fixture,metricId:'leaseweb.invoice_total',resourceId:'invoice/001A'},
+      {...fixture,metricId:'leaseweb.monthly_invoice_total'}]),
+    mapCostRecords('ionos_cloud','ionos',[{...fixture,metricId:'ionos_cloud.invoice_total',resourceId:'invoice/1234/GY000012',
+      costEvidence:{...evidence,billingAccountId:'1234'}},{...fixture,metricId:'ionos_cloud.monthly_invoice_total'}]),
+    mapCostRecords('upcloud','up',[{...fixture,metricId:'upcloud.monthly_usage_cost',value:'0'},
+      {...fixture,...november,metricId:'upcloud.current_month_usage_cost',quality:'estimated',value:'18.125'},
+      {...fixture,metricId:'upcloud.current_month_usage_cost',quality:'estimated'},
+      {...fixture,...november,metricId:'upcloud.monthly_usage_cost'},
+      {...fixture,metricId:'upcloud.monthly_resource_usage_cost',resourceId:'resource/example',coverage:'resource'}])
+  ]);
+  assert.deepEqual([lease.length,ionos.length,upcloud.length],[1,1,2]);
+  assert.deepEqual([...lease,...ionos,...upcloud].map(row=>[row.billedCost,row.reportedCost,row.estimatedCost,row.scope,row.grain,
+    row.billingCurrency,row.billingPeriodStart,row.billingPeriodEnd,row.chargePeriodStart,row.chargePeriodEnd,row.focusInputVersion]),[
+    ['-7',null,null,'resource','billing_cycle','EUR',null,null,null,null,null],
+    [null,'-7',null,'resource','billing_cycle','EUR',null,null,null,null,null],
+    [null,'0',null,'account','billing_cycle','EUR',null,null,october.periodStart,october.periodEnd,null],
+    [null,null,'18.125','account','month_to_date','EUR',null,null,november.periodStart,null,null]
+  ]);
+  assert.match(ionos[0]?.billingAccountKey ?? '',/^[a-f0-9]{64}$/);
+  const corrected = await mapCostRecords('upcloud','up',[{...fixture,metricId:'upcloud.monthly_usage_cost',currency:'USD',value:'5'}]);
+  assert.equal(corrected[0]?.sourceRecordKey,upcloud[0]?.sourceRecordKey);
+});
+
+test('billing-period provenance migration retains observation history and removes invented invoice or usage billing periods', () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('l','leaseweb','L','connected','2026-11-01',0),('i','ionos_cloud','I','connected','2026-11-01',0),
+    ('u','upcloud','U','connected','2026-11-01',0),('f','fastly','F','connected','2026-11-01',0);`);
+  const add = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,billing_period_start,billing_period_end,billed_cost,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,? ,?,'provider_api','upstream','EUR',?,?,?,?,?,'billing_cycle','account','complete',?)`);
+  const sourceRows = [['l','leaseweb.monthly_invoice_total','leaseweb/1','12',null],
+    ['i','ionos_cloud.monthly_invoice_total','ionos_cloud/1','0',null],['u','upcloud.monthly_usage_cost','upcloud/1',null,'35'],
+    ['f','fastly.invoiced_amount','fastly/2','4',null]] as const;
+  for (const [id,metric,version,billed,reported] of sourceRows) add.run(id,metric,version,start,end,billed,reported,metric,observedAt);
+  add.run('u','older-currency','upcloud/1',start,end,null,'99','upcloud.monthly_usage_cost','2026-11-23T00:00:00.000Z');
+  db.exec(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+    VALUES ('l','account','leaseweb.monthly_invoice_total','cost','12','money','EUR','api','actual','account','complete','2026-11-24T00:00:00Z')`);
+  migrate('0033_billing_period_provenance');
+  migrate('0033_billing_period_provenance');
+  const data = db.prepare(`SELECT connection_id,billed_cost,reported_cost,billing_period_start,billing_period_end,charge_period_start,
+    charge_period_end FROM cost_records ORDER BY connection_id`).all().map(row => Object.values(row));
+  assert.deepEqual(data,[['f','4',null,start,end,null,null],['i',null,'0',null,null,null,null],
+    ['l',null,'12',null,null,null,null],['u',null,'35',null,null,start,end]]);
+  assert.equal(db.prepare("SELECT value FROM observations WHERE connection_id='l'").get()?.value,'12');
+});
+
 test('Fastly invoice identity migration selects the latest document revision and preserves unrelated ledger rows', () => {
   using db = new DatabaseSync(':memory:');
   const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));

@@ -32,6 +32,8 @@ import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
 import {collectLinodeSnapshot} from '../linode/adapter.ts'
+import {upcloudHistoryFloor,upcloudNetworkUsage} from '../upcloud/adapter.ts'
+import {collectLeasewebInvoices} from '../leaseweb/adapter.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -103,6 +105,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectLinodeSnapshot(plugin.manifest,credentials,now,fetcher,receivedAt)
   }
+  if (id === 'leaseweb') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectLeasewebInvoices(plugin.manifest,credentials,now,fetcher)
+  }
   if (id === 'openrouter') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectOpenRouterReports(plugin.manifest,credentials,now,fetcher)
@@ -139,11 +145,11 @@ export async function collectProviderPage(id: string, credentials: Record<string
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = providerAdapter(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
-  if (adapter && supplemental.length && cursor === undefined) {
+  if (adapter && (supplemental.length || id === 'ionos_cloud') && cursor === undefined) {
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' ? receivedAt : undefined
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter
@@ -168,6 +174,7 @@ export function providerHistoryCadence(id: string): 'day' | 'month' | undefined 
 export function providerHistoryFloor(id: string, now: number) {
   if (id === 'neon') return neonHistoryFloor(now)
   if (id === 'github') return githubHistoryFloor(now)
+  if (id === 'upcloud') return upcloudHistoryFloor
   if (id === 'anthropic') {
     const day = 86_400_000
     const earliest = Math.max(Date.UTC(2026,0,1),Math.ceil((now - 365 * day) / day) * day)
@@ -204,6 +211,10 @@ export async function collectProviderHistory(
     return {...result,observations:result.observations.map(point => ({...point,observedAt:now}))}
   }
   if (id === 'oci') return collectOciUsage(declared,credentials,now,end,fetcher,'history')
+  if (id === 'leaseweb') {
+    if (end.slice(8,10) !== '01') return {observations:[]}
+    return collectLeasewebInvoices(declared,credentials,end,fetcher,now)
+  }
   const billing = organizationBilling.get(id)
   if (billing) {
     const cadence = billing.adapter.history

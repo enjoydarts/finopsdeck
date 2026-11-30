@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "依幣別彙總可見帳務設定檔的已正式開立每月發票。",
-  "permissions": "使用可存取發票的合約擁有者或管理員在 Token Manager 中建立的權杖。",
-  "apiKey": "驗證權杖",
-  "monthly_invoice_total": "依入帳月份彙總的正式發票總額"
+  "description": "取得可見帳務設定檔的已入帳發票未稅金額與計費用量。",
+  "permissions": "使用可存取發票的合約擁有者或管理員在 Token Manager 中建立的權杖。經銷商子合約的管理員無法查閱發票。",
+  "apiKey": "驗證權杖值",
+  "monthly_invoice_total": "依入帳月份彙總的發票未稅總額",
+  "invoice_total": "已入帳發票的未稅金額",
+  "invoice_meter_amount": "發票用量項目金額",
+  "invoice_meter_quantity": "計費用量",
+  "invoice_datacenter_rebate": "發票中的資料中心折扣"
 }

@@ -67,9 +67,17 @@ export const nextCloudDefinitions = [
   },
   {
     ...cloudToken,id:'ionos_cloud',name:'IONOS Cloud',origin:'https://api.ionos.com',docsUrl:invoiceDocs,
-    risk:'broad',scopes:['Contract Owner or eligible Contract Admin'],capabilities:['cost'],
-    history:'month',metrics:[['monthly_invoice_total','money','cost']],
-    metadata:{monthly_invoice_total:{grain:'monthly',scope:'account',aggregation:'sum',history:true}}
+    risk:'broad',scopes:['Contract Owner or Contract Admin with invoice access'],capabilities:['cost','usage'],
+    history:'month',metrics:[['monthly_invoice_total','money','cost'],['invoice_total','money','cost'],
+      ['invoice_meter_amount','money','gauge'],['invoice_meter_quantity','units','period_total'],
+      ['invoice_datacenter_rebate','money','gauge']],
+    metadata:{
+      monthly_invoice_total:{grain:'monthly',scope:'account',aggregation:'sum',history:true},
+      invoice_total:{grain:'monthly',scope:'resource',aggregation:'none',history:true},
+      invoice_meter_amount:{grain:'monthly',scope:'resource',semantic:'money',aggregation:'none',history:true},
+      invoice_meter_quantity:{grain:'monthly',scope:'resource',aggregation:'none',history:true},
+      invoice_datacenter_rebate:{grain:'monthly',scope:'resource',semantic:'money',aggregation:'none',history:true}
+    }
   },
   {
     ...cloudToken,id:'compute_network',name:'Compute Network',origin:'https://api.compute.tech',

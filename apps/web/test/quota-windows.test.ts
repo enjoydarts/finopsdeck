@@ -86,6 +86,23 @@ test('PostHog pairs USD spending with the current product cap from the same expl
   ]), []);
 });
 
+test('UpCloud pairs its measured transfer with accrued allowance from the same monthly snapshot', () => {
+  const periodStart = '2026-11-01T00:00:00.000Z';
+  const periodEnd = '2026-12-01T00:00:00.000Z';
+  const measuredAt = '2026-11-29T23:00:00.000Z';
+  const used = observation('upcloud.current_month_network_usage_bytes','0',{
+    kind:'gauge',resourceId:'account',unit:'bytes',periodStart,periodEnd,providerUpdatedAt:measuredAt
+  });
+  const limit = {...used,kind:'limit' as const,metricId:'upcloud.accumulated_network_quota_bytes',value:'1024'};
+  const [quota] = mapProviderQuotaWindows('upcloud','upcloud',[used,limit]);
+  assert.deepEqual([quota?.used,quota?.limit,quota?.kind,quota?.windowStart,quota?.windowEnd,quota?.observedAt],
+    ['0','1024','included',periodStart,periodEnd,measuredAt]);
+  for (const incorrect of [{...limit,quality:'estimated' as const},
+    {...limit,metricId:'upcloud.projected_monthly_network_quota_bytes'}, {...limit,providerUpdatedAt:periodStart}]) {
+    assert.deepEqual(mapProviderQuotaWindows('upcloud','upcloud',[used,incorrect]),[]);
+  }
+});
+
 test('only same-database documented Upstash units and measurement bases are paired', () => {
   const redis = (id: string, value: string, details: Partial<ProviderObservation> = {}) => observation('upstash.' + id, value, {
     resourceId: 'redis/one', periodStart: undefined, coverage: 'resource', unit: 'bytes', ...details

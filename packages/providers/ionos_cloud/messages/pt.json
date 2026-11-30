@@ -1,7 +1,11 @@
 {
   "name": "IONOS Cloud",
-  "description": "Totais mensais das faturas definitivas dos perfis visíveis, por moeda.",
-  "permissions": "Use um token do Token Manager de um proprietário ou administrador do contrato com acesso às faturas.",
-  "apiKey": "Token de autenticação",
-  "monthly_invoice_total": "Total das faturas definitivas por mês de lançamento"
+  "description": "Valores líquidos das faturas contabilizadas e quantidades de consumo faturadas para os perfis de faturamento visíveis.",
+  "permissions": "Use um token do Token Manager de um proprietário ou administrador do contrato com acesso às faturas. Administradores de subcontratos de revendedores não têm acesso às faturas.",
+  "apiKey": "Valor do token de autenticação",
+  "monthly_invoice_total": "Total líquido das faturas por mês de lançamento",
+  "invoice_total": "Valor líquido da fatura contabilizada",
+  "invoice_meter_amount": "Valor do item de consumo na fatura",
+  "invoice_meter_quantity": "Quantidade de consumo faturada",
+  "invoice_datacenter_rebate": "Desconto do data center na fatura"
 }

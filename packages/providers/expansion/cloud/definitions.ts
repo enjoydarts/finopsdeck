@@ -1,6 +1,7 @@
 import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
 import { linodeRequestBudget } from '../../linode/adapter.ts'
 import { vultrRequestBudget } from '../../vultr/adapter.ts'
+import { leasewebInvoiceDocs, leasewebRequestBudget } from '../../leaseweb/adapter.ts'
 
 const apiToken = {category:'cloud',auth:'api_token'} as const
 export const civoQuotaFields = [
@@ -19,7 +20,7 @@ const linodeInvoices = 'https://techdocs.akamai.com/linode-api/reference/get-inv
 const linodeTransfer = {grain:'monthly',aggregation:'last',sourceDocsUrl:'https://techdocs.akamai.com/linode-api/reference/get-transfer'} as const
 const upcloudBilling = 'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details'
 const upcloudNetwork = 'https://developers.upcloud.com/api/1.3/account#get-current-network-usage'
-const leasewebInvoices = 'https://developer.leaseweb.com/docs/#tag/invoices'
+const upcloudNetworkMonth = {grain:'monthly',aggregation:'last',sourceDocsUrl:upcloudNetwork} as const
 const hostingerBilling = 'https://developers.hostinger.com/openapi/openapi.json'
 const invoiceBasis = {grain:'instant',scope:'resource',aggregation:'last'} as const
 const monthlyCost = {grain:'monthly',scope:'account',semantic:'money',aggregation:'sum',history:true} as const
@@ -63,28 +64,37 @@ export const cloudDefinitions = [
   },
   {
     ...apiToken,id:'upcloud',name:'UpCloud',origin:'https://api.upcloud.com',docsUrl:upcloudBilling,
-    risk:'broad',scopes:['Read billing details'],capabilities:['cost','usage','quota'],maxRequests:3,history:'month',
+    risk:'broad',scopes:['Read billing details'],capabilities:['cost','usage','quota'],maxRequests:3,history:'month',resources:true,
     metrics:[
       ['current_month_usage_cost','money','cost'],['monthly_usage_cost','money','cost'],
+      ['monthly_resource_usage_cost','money','cost'],['monthly_resource_usage_seconds','seconds','period_total'],
       ['current_month_network_usage_bytes','bytes','gauge'],['accumulated_network_quota_bytes','bytes','limit'],
-      ['projected_monthly_network_quota_bytes','bytes','limit']
+      ['projected_monthly_network_quota_bytes','bytes','limit'],['network_quota_hourly_increase_bytes','bytes','gauge']
     ],
     metadata:{
-      current_month_usage_cost:{grain:'monthly',aggregation:'last'},
-      monthly_usage_cost:monthlyCost,
-      current_month_network_usage_bytes:{sourceDocsUrl:upcloudNetwork},
-      accumulated_network_quota_bytes:{sourceDocsUrl:upcloudNetwork},
-      projected_monthly_network_quota_bytes:{sourceDocsUrl:upcloudNetwork}
+      current_month_usage_cost:{grain:'monthly',aggregation:'last',sourceDocsUrl:upcloudBilling},
+      monthly_usage_cost:{...monthlyCost,sourceDocsUrl:upcloudBilling},
+      monthly_resource_usage_cost:{...monthlyCost,scope:'resource',aggregation:'last',sourceDocsUrl:upcloudBilling},
+      monthly_resource_usage_seconds:{grain:'monthly',scope:'resource',aggregation:'last',history:true,sourceDocsUrl:upcloudBilling},
+      current_month_network_usage_bytes:upcloudNetworkMonth,
+      accumulated_network_quota_bytes:upcloudNetworkMonth,
+      projected_monthly_network_quota_bytes:upcloudNetworkMonth,
+      network_quota_hourly_increase_bytes:{sourceDocsUrl:upcloudNetwork}
     }
   },
   {
-    ...apiToken,id:'leaseweb',name:'Leaseweb',origin:'https://api.leaseweb.com',docsUrl:leasewebInvoices,
-    auth:'api_key',risk:'read_only',scopes:['GET'],capabilities:['cost'],history:'month',
-    metrics:[['monthly_invoice_total','money','cost'],['monthly_invoice_subtotal','money','gauge'],['monthly_invoice_tax','money','gauge']],
+    ...apiToken,id:'leaseweb',name:'Leaseweb',origin:'https://api.leaseweb.com',docsUrl:leasewebInvoiceDocs,
+    auth:'api_key',risk:'read_only',scopes:['GET'],capabilities:['cost'],history:'month',maxRequests:leasewebRequestBudget,
+    metrics:[['monthly_invoice_total','money','cost'],['monthly_invoice_subtotal','money','gauge'],['monthly_invoice_tax','money','gauge'],
+      ['invoice_total','money','cost'],['invoice_subtotal','money','gauge'],['invoice_tax','money','gauge'],['invoice_open_amount','money','gauge']],
     metadata:{
       monthly_invoice_total:monthlyCost,
       monthly_invoice_subtotal:monthlyCost,
-      monthly_invoice_tax:monthlyCost
+      monthly_invoice_tax:monthlyCost,
+      invoice_total:{...invoiceBasis,history:true},
+      invoice_subtotal:{...invoiceBasis,history:true,semantic:'money'},
+      invoice_tax:{...invoiceBasis,history:true,semantic:'money'},
+      invoice_open_amount:{...invoiceBasis,semantic:'money'}
     }
   },
   {

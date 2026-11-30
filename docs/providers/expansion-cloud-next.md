@@ -23,7 +23,7 @@ Generate an API key under **Hyperstack Console → API Keys** while signed into 
 
 In the Data Center Designer, open **Management → Token Manager**, select **Generate Token**, and copy the Token Value. Use a Contract Owner or administrator authorized to view invoices. Administrators of reseller subcontracts lack invoice access. The token follows the user's permissions. [Token Manager](https://docs.ionos.com/cloud/set-up-ionos-cloud/management/identity-access-management/token-manager) · [Billing API](https://api.ionos.com/docs/billing/v3/)
 
-`GET https://api.ionos.com/billing/invoices/{YYYY-MM}` returns invoices for the authenticated user's visible billing profiles. The collector checks the posting month and sums finalized invoices per original currency. A snapshot requests the previous complete UTC calendar month. Historical import requests the selected posting month. Empty responses and periods without posted invoices produce no measurement. [Invoice schema](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod)
+`GET https://api.ionos.com/billing/invoices/{YYYY-MM}` returns invoices for the authenticated user's visible billing profiles. FinOpsDeck records each posted net invoice amount, available meter quantities and amounts, and a separate net total by currency for the posting month. A snapshot requests the previous complete UTC calendar month. Historical import requests the selected posting month. A period without posted invoices produces no observations. [Invoice schema](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) · [Provider audit](../audits/ionos-cloud.md)
 
 ## Compute Network
 

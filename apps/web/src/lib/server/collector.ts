@@ -17,6 +17,8 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
+const processingSeconds = 60;
+export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
   connectionId: string;
@@ -118,7 +120,8 @@ const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
 // Keep each Fastly invoice read and its detail aligned with the ledger revision, even when values repeat.
 const invoiceRevision = `s.metric_id IN ('fastly.invoiced_amount','${fastlyProductRegionCost}')`;
-const repeatableInvoice = `p.metric_id IN ('linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
+const repeatableInvoice = `p.metric_id IN ('ionos_cloud.invoice_total','leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax',
+  'linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
 const inputMetric = `
   SELECT c.id, ${metricColumns.slice(1).map((_, index) => `entry.value ->> '$[${index}]'`).join(', ')}
   FROM connections c CROSS JOIN json_each(?) entry
@@ -209,6 +212,29 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
+const monthlyReports = new Set(['ionos_cloud','leaseweb','upcloud']);
+
+function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
+  return {...page,observations:page.observations.map(point => ({...point,observedAt})),
+    ...(page.withdrawnCosts ? {withdrawnCosts:page.withdrawnCosts.map(cost => ({...cost,observedAt}))} : {})};
+}
+
+function withdrawInvoiceCosts(db: D1Database, job: CollectionJob, page: CollectionPage) {
+  const withdrawals = (page.withdrawnCosts ?? []).filter(cost => cost.metricId === 'leaseweb.invoice_total');
+  const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
+    WHERE h.connection_id = r.connection_id AND h.status = 'pending' AND h.next_date = ?)` : '';
+  return [...jsonBatches(withdrawals,cost => [JSON.stringify([cost.metricId,cost.resourceId]),cost.observedAt])].map(payload =>
+    db.prepare(`WITH withdrawn AS (SELECT value ->> '$[0]' AS record_key,value ->> '$[1]' AS received_at FROM json_each(?))
+      UPDATE cost_records AS r SET billed_cost = NULL,reported_cost = NULL,source_revision = NULL,
+        mapping_version = 'leaseweb/cancelled_invoice',
+        observed_at = (SELECT max(received_at) FROM withdrawn w WHERE w.record_key = r.source_record_key)
+      WHERE r.connection_id = ? AND r.metric_id = 'leaseweb.invoice_total'
+        AND EXISTS (SELECT 1 FROM withdrawn w WHERE w.record_key = r.source_record_key AND w.received_at >= r.observed_at)
+        AND EXISTS (SELECT 1 FROM connections c WHERE c.id = r.connection_id AND c.provider_id = 'leaseweb'
+          AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused') ${historyGuard}`)
+      .bind(payload,job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : [])));
+}
+
 function persistMetrics(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[],
   mode: 'snapshot' | 'series' | 'archive' = 'snapshot') {
   const statements: D1PreparedStatement[] = [];
@@ -274,8 +300,11 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           retryAt:Math.max(page.retryAt ?? 0,accountReports.retryAt ?? 0) || undefined};
       }
     } else {
-      page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,observedAt:job.observedAt,
+      const receiptStamped = monthlyReports.has(target.providerId);
+      page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
+        observedAt:receiptStamped ? receiptClock() : job.observedAt,
         receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
+      if (receiptStamped) page = observeAtReceipt(page,receiptClock());
     }
     planRestricted = page.sources?.some(source => source.restriction === 'plan_required') ?? false;
     error = planRestricted ? 'plan_required' : page.error ?? null;
@@ -298,6 +327,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
+    ...withdrawInvoiceCosts(DB,job,page),
     ...(page.observations.length || page.sources?.length
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
@@ -316,11 +346,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const { DB } = env;
   const now = Date.now();
   const claim = await DB.prepare(`
-    UPDATE connections SET processing_until = ?
+    UPDATE connections SET processing_until = ? + CASE WHEN provider_id = 'leaseweb'
+      THEN ${collectionRetrySeconds * 1000} ELSE ${processingSeconds * 1000} END
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
     RETURNING id
-  `).bind(now + 60_000, job.connectionId, job.generation, job.leaseToken, now, now).first();
+  `).bind(now, job.connectionId, job.generation, job.leaseToken, now, now).first();
   if (!claim) return;
 
   const target = await DB.prepare(`
@@ -345,8 +376,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     resourceCollection = accountResourceCollection(target.providerId,values);
     // Free Tier always reports the live month, including when the queue delivered an older job.
     if (target.providerId === 'aws') job = {...job,observedAt:new Date(Date.now()).toISOString()};
+    if (monthlyReports.has(target.providerId)) job = {...job,observedAt:snapshotClock()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
-    const receivedAt = ['digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
+    const receivedAt = ['digitalocean','fastly','ionos_cloud','leaseweb','linode','upcloud','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)
@@ -355,7 +387,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
       const observedAt = receivedAt();
       job = {...job,observedAt};
-      page = {...page,observations:page.observations.map(point => ({...point,observedAt}))};
+      page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -409,7 +441,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   ];
   const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...historicalObservations,...(page.costObservations ?? [])]);
   writes.push(...quotaWindowWrites(DB,job,mapProviderQuotaWindows(target.providerId,job.connectionId,points)));
-  writes.push(...costRecordWrites(DB,job,records),capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
+  writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
+    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
   const [balanceWrites, thresholdWrites] = await Promise.all([
     balanceAlertWrites(DB, job, points),
     thresholdAlertWrites(DB, job, target.providerId, points)
