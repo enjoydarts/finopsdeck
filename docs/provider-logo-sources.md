@@ -1,0 +1,58 @@
+# Provider logo sources
+
+FinOpsDeck uses these marks beside provider names to identify the services it can monitor. The marks belong to their respective owners, including OpenAI's Blossom. The service list is independent of those companies.
+
+The [local assets](../apps/web/static/provider-logos/) retain the source artwork and proportions. Each mark sits on a neutral light surface so its original colors are visible in either theme. Browser requests stay on the FinOpsDeck origin. The synthetic fixture uses a generic symbol.
+
+SVG Logos and Simple Icons publish their collections under CC0. The collections describe the source artwork and separate trademark guidance. [SVG Logos license](https://github.com/gilbarbara/logos/blob/main/LICENSE.txt) · [Simple Icons license](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md) · [Simple Icons disclaimer](https://github.com/simple-icons/simple-icons/blob/develop/DISCLAIMER.md)
+
+| Local asset | Source | Attribution or guidance |
+| --- | --- | --- |
+| `anthropic.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/anthropic-icon.svg) | CC0 collection |
+| `brevo.svg` | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/develop/icons/brevo.svg) | CC0 collection |
+| `cloudflare.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudflare-icon.svg) | CC0 collection |
+| `cloudinary.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/cloudinary-icon.svg) | CC0 collection |
+| `deepseek.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/deepseek-icon.svg) | CC0 collection |
+| `digitalocean.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/digital-ocean-icon.svg) | CC0 collection |
+| `elevenlabs.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/elevenlabs-icon.svg) | CC0 collection |
+| `github.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/github-icon.svg) | CC0 collection |
+| `mailgun.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/mailgun-icon.svg) | CC0 collection |
+| `mailersend.svg` | [MailerSend brand assets](https://www.mailersend.com/brand-assets) | Color symbol for light backgrounds from the official symbol archive. |
+| `moonshot.svg` | [Moonshot AI brand guide](https://github.com/MoonshotAI/Branding-Guide/blob/main/scenarios/04-k-only/k-only-light.svg) | The Kimi symbol for light backgrounds. |
+| `neon.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/neon-icon.svg) | CC0 collection |
+| `openai.svg` | [OpenAI logo kit](https://cdn.openai.com/brand/openai-logos.zip) | The black Blossom from the official logo kit. [OpenAI brand guidelines](https://openai.com/brand/) |
+| `openrouter.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/openrouter-icon.svg) | CC0 collection |
+| `postmark.svg` | [Postmark’s stamp asset](https://postmarkapp.com/images/logo-stamp-simple.svg) | Postmark’s public site symbol. |
+| `resend.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/resend-icon.svg) | CC0 collection |
+| `sendgrid.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sendgrid-icon.svg) | CC0 collection |
+| `sentry.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/sentry-icon.svg) | CC0 collection |
+| `turso.svg` | [Turso documentation favicon](https://github.com/tursodatabase/turso-docs/blob/main/favicon.svg) | Official source. [MIT license](https://github.com/tursodatabase/turso-docs/blob/main/LICENSE) |
+| `twilio.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/twilio-icon.svg) | CC0 collection |
+| `upstash.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/upstash-icon.svg) | CC0 collection |
+| `vercel.svg` | [SVG Logos](https://github.com/gilbarbara/logos/blob/main/logos/vercel-icon.svg) | CC0 collection |
+
+## Turso documentation license
+
+```text
+MIT License
+
+Copyright (c) 2023 ChiselStrike
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { t } from '$lib/i18n';
   import { providerText } from '$lib/providers';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { authKeys, capabilityKeys, categoryKeys, lookup, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -81,9 +82,12 @@
       {@const categoryKey = lookup(categoryKeys, provider.category)}
       <li class="panel provider-card">
         <div class="provider-card-heading">
-          <div>
-            <p class="provider-category">{categoryKey ? t(locale, categoryKey) : provider.category}</p>
-            <h2>{providerName(locale, provider.id)}</h2>
+          <div class="provider-identity">
+            <ProviderLogo providerId={provider.id} />
+            <div>
+              <p class="provider-category">{categoryKey ? t(locale, categoryKey) : provider.category}</p>
+              <h2>{providerName(locale, provider.id)}</h2>
+            </div>
           </div>
           <span class={['tag', provider.synthetic ? 'tag-synthetic' : 'tag-neutral']}>
             {t(locale, provider.synthetic ? 'connections.synthetic' : 'connections.fixtureTested')}

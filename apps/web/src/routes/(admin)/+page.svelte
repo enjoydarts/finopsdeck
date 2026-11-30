@@ -2,6 +2,7 @@
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
   import Observations from '$lib/ui/Observations.svelte';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { connectionStatus, metricValue, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -134,9 +135,12 @@
     <ul class="record-list">
       {#each data.connections as connection (connection.id)}
         <li>
-          <div>
-            <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
-            <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
+          <div class="provider-identity">
+            <ProviderLogo providerId={connection.providerId} size="small" />
+            <div>
+              <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
+              <span class="table-secondary">{providerName(locale, connection.providerId)}</span>
+            </div>
           </div>
           <span class={['tag', connection.status === 'connected' ? 'tag-good' : 'tag-neutral']}>
             {connectionStatus(locale, connection.status)}

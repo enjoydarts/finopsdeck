@@ -3,6 +3,7 @@
   import { findProvider } from '$lib/providers';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import Observations from '$lib/ui/Observations.svelte';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { collectionError, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -21,8 +22,13 @@
 <header class="page-header connection-page-heading">
   <div>
     <a class="back-link" href="/connections">{t(locale, 'nav.connections')}</a>
-    <h1>{connection.label}</h1>
-    <p class="page-description">{providerName(locale, connection.providerId)}</p>
+    <div class="provider-identity">
+      <ProviderLogo providerId={connection.providerId} size="large" />
+      <div>
+        <h1>{connection.label}</h1>
+        <p class="page-description">{providerName(locale, connection.providerId)}</p>
+      </div>
+    </div>
   </div>
   <div class="tag-group flex flex-wrap items-start gap-1.5">
     <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />

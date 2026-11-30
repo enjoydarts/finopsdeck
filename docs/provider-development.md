@@ -9,3 +9,5 @@ Each Provider defines its authentication fields, read endpoint, interval, metric
 5. Document the evidence in the [provider matrix](provider-matrix.md). Advance the verification level after a successful authorized live read.
 
 A Provider's visible name, authorisation fields, and metrics use its own translation namespace. Use synthetic fixtures for public test data.
+
+Add the Provider's logo to `apps/web/static/provider-logos/` using its manifest ID as the filename and record its source in the [provider logo attribution](provider-logo-sources.md).

@@ -24,7 +24,7 @@ pnpm preview
 
 ## Connect providers and read data
 
-The [provider matrix](docs/provider-matrix.md) lists implemented adapters, supported metrics, permissions, API endpoints, and the level of verification. The application stores provider credentials encrypted and makes read-only collection requests. When your provider exposes different scopes or plans, confirm access before adding the connection.
+The [provider matrix](docs/provider-matrix.md) lists implemented adapters, supported metrics, permissions, API endpoints, and the level of verification. The application stores provider credentials encrypted and makes read-only collection requests. When your provider exposes different scopes or plans, confirm access before adding the connection. The provider logos displayed in the dashboard and connection screens are [served from local assets](docs/provider-logo-sources.md).
 
 Current coverage is 22 external providers and 47 metrics with fixture tests. The release targets are 50 providers and 100 metrics. Live collection verification requires authorized provider accounts and is still pending.
 

@@ -4,6 +4,7 @@
   import { providerText } from '$lib/providers';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
+  import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { collectionError, providerName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
@@ -44,9 +45,12 @@
         {#each data.connections as connection (connection.id)}
           <li>
             <div class="connection-top">
-              <div>
-                <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
-                <p class="table-secondary">{providerName(locale, connection.providerId)}</p>
+              <div class="provider-identity">
+                <ProviderLogo providerId={connection.providerId} size="small" />
+                <div>
+                  <a class="record-name" href={'/connections/' + encodeURIComponent(connection.id)}>{connection.label}</a>
+                  <p class="table-secondary">{providerName(locale, connection.providerId)}</p>
+                </div>
               </div>
               <div class="tag-group flex flex-wrap items-start gap-1.5">
                 <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
@@ -137,11 +141,17 @@
     {#if selectedProvider}
       {@const provider = selectedProvider}
       <div class="provider-instructions">
+        <div class="provider-identity">
+          <ProviderLogo providerId={provider.id} />
+          <div>
+            <p class="record-name">{providerName(locale, provider.id)}</p>
+            <span class={['tag', provider.synthetic ? 'tag-synthetic' : 'tag-neutral']}>
+              {t(locale, provider.synthetic ? 'connections.synthetic' : 'connections.fixtureTested')}
+            </span>
+          </div>
+        </div>
         {#if provider.synthetic}
-          <span class="tag tag-synthetic">{t(locale, 'connections.synthetic')}</span>
           <p>{t(locale, 'connections.syntheticDescription')}</p>
-        {:else}
-          <span class="tag tag-neutral">{t(locale, 'connections.fixtureTested')}</span>
         {/if}
         <p>{providerText(locale, provider.id, 'description')}</p>
         {#if provider.id === 'digitalocean'}
