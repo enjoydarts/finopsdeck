@@ -34,6 +34,9 @@
 {#if form?.manageGrant}
   <a href="https://cloud.digitalocean.com/account/api" rel="noreferrer">{t(locale, 'connections.oauthManage')}</a>
 {/if}
+{#if form?.manageGitHub}
+  <a href={form.manageGitHub} rel="noreferrer">{t(locale, 'connections.githubManageGrant')}</a>
+{/if}
 
 <div class="split-grid">
   <section class="panel connection-list" aria-label={t(locale, 'connections.title')}>
@@ -74,11 +77,13 @@
               {/if}
             </dl>
             <div class="inline-actions">
-              {#if data.oauthIds.includes(connection.id)}
-                <form method="POST" action="?/oauth">
+              {#if data.oauthActions[connection.id]}
+                <form method="POST" action={data.oauthActions[connection.id]}>
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <input type="hidden" name="label" value={connection.label} />
-                  <button class="button button-secondary button-compact" type="submit">{t(locale, 'connections.oauthReconnect')}</button>
+                  <button class="button button-secondary button-compact" type="submit">
+                    {t(locale, 'connections.reauthorizeProvider', { provider: providerName(locale, connection.providerId) })}
+                  </button>
                 </form>
               {/if}
               {#if connection.status !== 'paused'}
@@ -94,7 +99,7 @@
                     {t(locale, 'connections.pause')}
                   </button>
                 </form>
-              {:else if !(data.oauthIds.includes(connection.id) && connection.lastError === 'unauthorized')}
+              {:else if !(data.oauthActions[connection.id] && connection.lastError === 'unauthorized')}
                 <form method="POST" action="?/resume">
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <button type="submit" class="button button-secondary button-compact">

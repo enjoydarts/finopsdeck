@@ -29,6 +29,9 @@
 </header>
 
 <FormFeedback {locale} feedback={form} />
+{#if data.feedback}
+  <p role={data.feedback.status}>{data.feedback.message}</p>
+{/if}
 
 <div class="split-grid">
   <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
@@ -47,13 +50,21 @@
     <h2 id="connect-provider-heading">{t(locale, 'providers.openConnection')}</h2>
 
     {#if data.browserAuthorization}
-      <form method="POST" action="?/oauth" class="stack-form">
-        <p>{t(locale, 'connections.oauthPermissions')}</p>
+      <form method="POST" action={data.browserAuthorization.action} class="stack-form">
+        <p>{data.browserAuthorization.description}</p>
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
           <input name="label" type="text" maxlength="80" value={name} required />
         </label>
-        <div><button type="submit" class="button button-primary">{t(locale, 'connections.oauthConnect')}</button></div>
+        {#each data.browserAuthorization.fields as field (field.id)}
+          <label class="field">
+            <span>{providerText(locale, provider.id, field.labelKey)}</span>
+            <input name={field.id} type="text" maxlength="80" spellcheck="false" autocomplete="off" required />
+          </label>
+        {/each}
+        <div>
+          <button type="submit" class="button button-primary">{t(locale, 'connections.authorizeProvider', { provider: name })}</button>
+        </div>
       </form>
     {/if}
 
@@ -61,8 +72,11 @@
       {#if provider.fields.length}
         <p>{providerText(locale, provider.id, 'permissions')}</p>
         <ol class="list-decimal space-y-2 pl-5" id="credential-steps">
-          {#each data.steps as step}
-            <li>{step}</li>
+          {#each data.steps as [step, code]}
+            <li>
+              {step}
+              {#if code}<pre class="mt-1 overflow-x-auto text-sm"><code>{code}</code></pre>{/if}
+            </li>
           {/each}
         </ol>
         {#if data.guide}
@@ -93,7 +107,7 @@
     {/snippet}
 
     {#if data.browserAuthorization}
-      <details class="disclosure" open={Boolean(form?.error === 'error.missingCredential')}>
+      <details class="disclosure" open={Boolean(form?.error && form.error !== 'connections.oauthFailed')}>
         <summary>{t(locale, 'connectionGuide.useCredentials')}</summary>
         <div class="disclosure-body">
           {@render credentials()}

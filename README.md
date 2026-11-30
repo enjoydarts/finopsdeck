@@ -32,7 +32,7 @@ Use **Projects** to assign a percentage of a connection's reported costs to a pr
 
 Use **Costs** to view the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
 
-Use **Alerts → Rules** to set quota and spending thresholds. For DigitalOcean, the connection form offers OAuth for read-only billing collection through its Accounts MCP server. See the [operations guide](docs/operations.md) for supported scopes and verification.
+Use **Alerts → Rules** to set quota and spending thresholds. The DigitalOcean setup page offers read-only Accounts MCP OAuth. The GitHub setup page guides an organization owner through installing a private GitHub App for AI-credit billing. See the [operations guide](docs/operations.md) for setup and permissions.
 
 Use **Settings** to change the language, time zone, or display currency independently. The app automatically fetches ECB reference rates when a view needs a display conversion. Use the theme control to choose system, light, or dark for this browser. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
 

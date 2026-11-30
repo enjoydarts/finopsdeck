@@ -36,6 +36,7 @@ import betterstack from '../betterstack/messages/index.ts'
 import mistral from '../mistral/messages/index.ts'
 import qdrant from '../qdrant/messages/index.ts'
 export { providerCatalog, findProvider } from './catalog.ts'
+export { connectionGuides } from './connection-guides.ts'
 export type { Manifest, ProviderSummary, CredentialField, ProviderObservation } from '../../plugin-sdk/src/types.ts'
 
 export const providerLocales = ['en','ja','zh-CN','zh-TW','es','it','fr','de','ko','pt'] as const

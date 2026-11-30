@@ -1,32 +1,41 @@
 import { error } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
-import { findProvider, providerText } from '$lib/providers';
+import { connectionGuides, findProvider, providerText } from '$lib/providers';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
-import { connectionGuides } from '$lib/server/connection-guides';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals, params }) => {
+export const load: PageServerLoad = ({ locals, params, url }) => {
   const provider = findProvider(params.provider);
   if (!provider) error(404, t(locals.locale, 'error.providerUnavailable'));
   const guide = connectionGuides.get(provider.id);
-  const steps = guide?.steps.map((step) => {
+  const steps = guide?.steps.map<[text: string, code?: string]>((step) => {
     const [action, value, fieldId] = step;
     const vars = { value };
     switch (action) {
-      case 'open': return t(locals.locale, 'connectionGuide.open', vars);
-      case 'choose': return t(locals.locale, 'connectionGuide.choose', vars);
-      case 'assign': return t(locals.locale, 'connectionGuide.assign', vars);
-      case 'run': return t(locals.locale, 'connectionGuide.run', vars);
+      case 'open': return [t(locals.locale, 'connectionGuide.open', vars)];
+      case 'choose': return [t(locals.locale, 'connectionGuide.choose', vars)];
+      case 'assign': return [t(locals.locale, 'connectionGuide.assign', vars)];
+      case 'run': return [t(locals.locale, 'connectionGuide.run', vars)];
+      case 'policy': return [t(locals.locale, 'connectionGuide.policy'), value];
       case 'copy': {
         const field = provider.fields.find(({ id }) => id === fieldId)!;
         const values = { value, field: providerText(locals.locale, provider.id, field.labelKey) };
-        return field.required ? t(locals.locale, 'connectionGuide.copy', values) : t(locals.locale, 'connectionGuide.optionalCopy', values);
+        return [field.required ? t(locals.locale, 'connectionGuide.copy', values) : t(locals.locale, 'connectionGuide.optionalCopy', values)];
       }
     }
   }) ?? [];
 
-  return { provider, steps, guide: guide?.url ?? null, browserAuthorization: outboundProviders.has(provider.id) };
+  const outbound = outboundProviders.get(provider.id);
+  const browserAuthorization = outbound ? {
+    action: outbound.setupAction ?? '?/oauth',
+    description: t(locals.locale, outbound.setupDescriptionKey),
+    fields: provider.fields.filter(({ id }) => outbound.setupFields?.includes(id))
+  } : null;
+  const oauth = url.searchParams.get('oauth');
+  const feedback = outbound && oauth === 'failed' ? { status: 'alert', message: t(locals.locale, outbound.failureKey) }
+    : outbound && oauth === 'canceled' ? { status: 'status', message: t(locals.locale, outbound.canceledKey) } : null;
+  return { provider, steps, guide: guide?.url ?? null, browserAuthorization, feedback };
 };
 
 export const actions: Actions = {

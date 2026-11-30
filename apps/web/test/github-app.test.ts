@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { createToken, decryptCredentials, digestToken } from '../../../packages/core/src/security.ts';
+
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const pem = privateKey.export({ type: 'pkcs1', format: 'pem' });
+const origin = 'https://example.test';
+
+async function fixture() {
+  const api = await import('../src/lib/server/github-app.ts');
+  const sqlite = new DatabaseSync(':memory:');
+  for (const file of ['0001_initial.sql', '0010_outbound_oauth.sql']) {
+    sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + file, import.meta.url), 'utf8'));
+  }
+  sqlite.prepare("INSERT INTO admin VALUES (1,'hash',?,'en','UTC','USD','today')").run(origin);
+  const session = createToken();
+  sqlite.prepare('INSERT INTO sessions VALUES (?,1,?)').run(await digestToken(session), Date.now() + 60_000);
+  function prepare(sql: string, args: SQLInputValue[] = []) {
+    const stmt = sqlite.prepare(sql);
+    return {
+      bind: (...values: SQLInputValue[]) => prepare(sql, values),
+      first: async (key?: string) => {
+        const row = stmt.get(...args);
+        return key ? (row?.[key] ?? null) : (row ?? null);
+      },
+      run: () => ({ meta: stmt.run(...args) })
+    };
+  }
+  const key = createToken();
+  const env = {
+    DB: {
+      prepare,
+      batch: async (statements: ReturnType<typeof prepare>[]) => {
+        sqlite.exec('BEGIN');
+        try {
+          const results = statements.map((stmt) => stmt.run());
+          sqlite.exec('COMMIT');
+          return results;
+        } catch (error) {
+          sqlite.exec('ROLLBACK');
+          throw error;
+        }
+      }
+    },
+    DATA_ENCRYPTION_KEY_V1: key
+  } as unknown as Env;
+  const permissions = { organization_administration: 'read', metadata: 'read' };
+  let ownerId = 42;
+  let billingStatus = 200;
+  const calls: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    calls.push(url.pathname);
+    assert.equal(url.origin, 'https://api.github.com');
+    assert.equal(headers.get('x-github-api-version'), '2026-03-10');
+    assert.equal(init?.redirect, 'manual');
+    if (url.pathname === '/app-manifests/example-code/conversions') {
+      assert.equal(init?.method, 'POST');
+      assert.equal(headers.get('authorization'), null);
+      return Response.json({
+        id: 27, slug: 'finopsdeck-billing', pem, client_id: 'Iv1.example',
+        owner: { id: ownerId, login: 'example-org', type: 'Organization' }, permissions, events: [],
+        webhook_secret: 'ignore-me', client_secret: 'ignore-me'
+      });
+    }
+    if (url.pathname === '/organizations/example-org/settings/billing/ai_credit/usage') {
+      assert.equal(headers.get('authorization'), 'Bearer ghs_installation.test');
+      if (billingStatus !== 200) return Response.json({}, { status: billingStatus });
+      return Response.json({
+        organization: 'Example-Org',
+        timePeriod: Object.fromEntries(['year', 'month', 'day'].map((key) => [key, Number(url.searchParams.get(key))])),
+        usageItems: calls.filter((path) => path.includes('ai_credit')).length === 1
+          ? [] : [{ unitType: 'credits', netAmount: 1.23 }]
+      });
+    }
+    const [header, payload, signature] = (headers.get('authorization') ?? '').replace('Bearer ', '').split('.');
+    assert.ok(header && payload && signature && verify('sha256', Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(signature, 'base64url')));
+    assert.equal(JSON.parse(Buffer.from(payload, 'base64url').toString()).iss, 'Iv1.example');
+    if (url.pathname === '/orgs/example-org/installation') {
+      return Response.json({ id: 123, app_id: 27, account: { id: ownerId, login: 'example-org', type: 'Organization' }, permissions, events: [], suspended_at: null });
+    }
+    assert.equal(url.pathname, '/app/installations/123/access_tokens');
+    assert.equal(init?.method, 'POST');
+    assert.deepEqual(JSON.parse(String(init?.body)), { permissions: { organization_administration: 'read' } });
+    return Response.json({ token: 'ghs_installation.test', permissions, expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+  };
+  const register = async (reconnectId?: string) => {
+    const start = await api.beginGitHub(env, session, origin, 'Billing', reconnectId ? undefined : 'Example-Org', reconnectId);
+    const action = new URL(start.action);
+    const manifest = JSON.parse(start.manifest);
+    const callback = new URL(manifest.redirect_url);
+    callback.searchParams.set('state', action.searchParams.get('state')!);
+    callback.searchParams.set('code', 'example-code');
+    return { action, manifest, callback };
+  };
+  const install = async (callback: URL) => {
+    const location = await api.registerGitHubApp(env, session, callback, fetcher);
+    assert.ok(location);
+    const next = new URL(location);
+    const done = new URL(origin + '/oauth/callback/github/install');
+    done.searchParams.set('installation_id', '123');
+    done.searchParams.set('setup_action', 'install');
+    done.searchParams.set('state', next.searchParams.get('state')!);
+    return { next, done };
+  };
+  return { api, sqlite, session, env, fetcher, key, calls, register, install,
+    changeOwner: () => { ownerId = 99; }, denyBilling: () => { billingStatus = 403; } };
+}
+
+test('GitHub registers a private org app, validates the installation and bills via a freshly minted token', async () => {
+  const f = await fixture();
+  const { action, manifest, callback } = await f.register();
+  assert.equal(action.origin + action.pathname, 'https://github.com/organizations/example-org/settings/apps/new');
+  assert.deepEqual(manifest.default_permissions, { organization_administration: 'read' });
+  assert.equal(manifest.public, false);
+  assert.equal(manifest.hook_attributes.active, false);
+  assert.equal(manifest.setup_url, origin + '/oauth/callback/github/install');
+  const { next, done } = await f.install(callback);
+  assert.equal(next.origin + next.pathname, 'https://github.com/apps/finopsdeck-billing/installations/new');
+  assert.notEqual(next.searchParams.get('state'), action.searchParams.get('state'));
+  await assert.rejects(f.api.registerGitHubApp(f.env, f.session, callback, f.fetcher));
+  const id = await f.api.finishGitHubInstall(f.env, f.session, done, f.fetcher);
+  await assert.rejects(f.api.finishGitHubInstall(f.env, f.session, done, f.fetcher));
+  const encrypted = String(f.sqlite.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').get(id)?.encrypted);
+  assert.ok(encrypted.startsWith('v1.'));
+  assert.equal(encrypted.includes('PRIVATE KEY'), false);
+  const values = await decryptCredentials(f.key, id, encrypted);
+  assert.equal(values.transport, 'github-app');
+  assert.equal(values.organization, 'example-org');
+  assert.equal(values.privateKey, pem);
+  assert.equal(Object.values(values).includes('ignore-me'), false);
+  assert.equal(Object.values(values).includes('ghs_installation.test'), false);
+  const observations = await f.api.collectGitHubApp(f.env, id, encrypted, values, new Date().toISOString(), f.fetcher);
+  assert.equal(observations[0]?.value, '1.23');
+  assert.equal(f.calls.filter((path) => path.includes('access_tokens')).length, 2);
+});
+
+test('GitHub rejects a wrong session, an unrelated installation, and denied billing before persisting', async () => {
+  const f = await fixture();
+  const { callback } = await f.register();
+  await assert.rejects(f.api.registerGitHubApp(f.env, createToken(), callback, f.fetcher));
+  assert.deepEqual(f.calls, []);
+  const { done } = await f.install(callback);
+  done.searchParams.set('installation_id', '999');
+  await assert.rejects(f.api.finishGitHubInstall(f.env, f.session, done, f.fetcher));
+  const valid = await f.install((await f.register()).callback);
+  f.denyBilling();
+  await assert.rejects(f.api.finishGitHubInstall(f.env, f.session, valid.done, f.fetcher));
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM connections').get()?.count, 0);
+});
+
+test('GitHub reconnect preserves the existing grant when the org identity changes', async () => {
+  const f = await fixture();
+  const { done } = await f.install((await f.register()).callback);
+  const id = await f.api.finishGitHubInstall(f.env, f.session, done, f.fetcher);
+  const current = f.sqlite.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').get(id);
+  f.changeOwner();
+  const { callback } = await f.register(id);
+  await assert.rejects(f.api.registerGitHubApp(f.env, f.session, callback, f.fetcher));
+  assert.deepEqual(f.sqlite.prepare('SELECT encrypted FROM credentials WHERE connection_id=?').get(id), current);
+});

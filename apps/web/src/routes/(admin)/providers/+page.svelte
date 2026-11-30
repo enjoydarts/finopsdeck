@@ -22,7 +22,8 @@
     return data.providers.filter((provider) => {
       if (category && provider.category !== category) return false;
       if (capability && !provider.capabilities.some((item) => item === capability)) return false;
-      if (auth && !provider.connections.some((item) => item.kind === auth)) return false;
+      if (auth === 'browser' && !data.browserProviders.includes(provider.id)) return false;
+      if (auth && auth !== 'browser' && !provider.connections.some((item) => item.kind === auth)) return false;
       return !search || [providerName(locale, provider.id), provider.id, providerText(locale, provider.id, 'description')]
         .some((value) => value.toLocaleLowerCase(locale).includes(search));
     });
@@ -68,6 +69,9 @@
     <span>{t(locale, 'providers.auth')}</span>
     <select name="auth" value={auth}>
       <option value="">{t(locale, 'providers.allAuth')}</option>
+      {#if data.browserProviders.length}
+        <option value="browser">{t(locale, 'providers.browserAuthorization')}</option>
+      {/if}
       {#each authMethods as item (item)}
         <option value={item}>{t(locale, authKeys[item])}</option>
       {/each}

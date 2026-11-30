@@ -6,15 +6,20 @@ import { connections } from '$lib/server/data';
 import { enqueueConnection } from '$lib/server/collector';
 import { revokeDigitalOcean } from '$lib/server/digitalocean-oauth';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
+import { outboundProviders } from '$lib/server/outbound-providers';
 import { decryptCredentials } from '../../../../../../packages/core/src/security.ts';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const providerId = url.searchParams.get('provider');
   if (providerId && findProvider(providerId)) redirect(303, '/connections/new/' + encodeURIComponent(providerId));
 
+  const outbound = await locals.env.DB.prepare(`
+    SELECT g.connection_id AS id, c.provider_id AS providerId
+    FROM outbound_oauth_grants g JOIN connections c ON c.id = g.connection_id LIMIT 100
+  `).all<{ id: string; providerId: string }>();
   return {
     connections: await connections(locals.env.DB),
-    oauthIds: (await locals.env.DB.prepare('SELECT connection_id AS id FROM outbound_oauth_grants LIMIT 100').all<{ id: string }>()).results.map(row => row.id),
+    oauthActions: Object.fromEntries(outbound.results.map(({ id, providerId }) => [id, outboundProviders.get(providerId)?.setupAction ?? '?/oauth'])),
     providers: providerCatalog
   };
 };
@@ -44,6 +49,10 @@ export const actions: Actions = {
     if (!result.meta.changes) return fail(404, { error: 'error.connectionNotFound' as const });
     if (typeof encrypted === 'string') {
       const values = await decryptCredentials(locals.env.DATA_ENCRYPTION_KEY_V1, id, encrypted).catch(() => null);
+      if (values?.transport === 'github-app' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(values.organization ?? '')) {
+        const manageGitHub = 'https://github.com/organizations/' + encodeURIComponent(values.organization!) + '/settings/installations';
+        return { success: 'connections.disconnected' as const, manageGitHub };
+      }
       if (!values || !await revokeDigitalOcean(values)) return { success: 'connections.disconnected' as const, manageGrant:true };
     }
     return { success: 'connections.disconnected' as const };

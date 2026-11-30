@@ -164,6 +164,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(cloudflareForm, /Manage Account → API Tokens/);
     const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
+    const gitHubForm = await (await request('/connections/new/github')).text();
+    assert.match(gitHubForm, /action="\/oauth\/connect\/github"[\s\S]*name="organization"[\s\S]*action="\?\/connect"/);
+    const browserProviders = await (await request('/providers?auth=browser')).text();
+    assert.match(browserProviders, /href="\/connections\/new\/github"/);
+    assert.match(browserProviders, /href="\/connections\/new\/digitalocean"/);
+    assert.doesNotMatch(browserProviders, /href="\/connections\/new\/cloudflare"/);
     assert.equal((await request('/connections/new/unknown-provider')).status, 404);
     const cloudflareCredentials = { providerId: 'cloudflare', label: 'D1 form test', accountId: 'a'.repeat(32) };
     const connectPath = '/connections/new/cloudflare?/connect';

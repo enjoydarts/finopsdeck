@@ -79,6 +79,14 @@ Alert history records the affected metric, time window, and threshold. Rule and 
 
 Select DigitalOcean under **Connections** and use its OAuth option to grant `billing:read` for the team you want to monitor. DigitalOcean requires a public HTTPS callback at your instance's setup origin. This transport uses the official read-only Accounts MCP tool to collect the account balance and month-to-date usage. See the [connection decision record](decisions/0002-outbound-digitalocean.md) for fixture coverage and current live verification.
 
+## GitHub organization installation
+
+1. Open the GitHub setup page and enter the organization slug. Use the HTTPS origin where you originally set up FinOpsDeck.
+2. Select **Authorize with GitHub**, then **Continue to GitHub**. As an organization owner, create the private app and install it in the same organization. The app requests organization **Administration** read access for the AI-credit usage report. You can limit the installation's repository selection in GitHub.
+3. After GitHub returns you to FinOpsDeck, confirm the connection and its collection status. Organization-billed AI credits appear under **Costs** as data becomes available.
+
+If you disconnect or replace the installation, use the link in FinOpsDeck to manage the old app installation in GitHub. The GitHub setup page also shows how to issue a fine-grained personal access token as an alternative. [GitHub App registration](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) · [Organization AI credit report](https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization)
+
 ## Backups and upgrades
 
 Before an upgrade, export D1 from Wrangler and store the backup separately from the credential encryption key. The key must be available to decrypt the connection credentials after restoration. The current export endpoints produce observation data for analysis. To back up complete instance state, use the D1 export command.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { providerCatalog } from '../../../packages/providers/src/catalog.ts';
-import { connectionGuides } from '../src/lib/server/connection-guides.ts';
+import { connectionGuides } from '../../../packages/providers/src/connection-guides.ts';
 
 test('each provider that takes credentials has concrete steps for every field', () => {
   const providers = providerCatalog.filter((provider) => provider.fields.length > 0);

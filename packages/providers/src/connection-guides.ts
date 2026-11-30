@@ -1,5 +1,5 @@
 type Step =
-  | readonly [action: 'open' | 'choose' | 'assign' | 'run', label: string]
+  | readonly [action: 'open' | 'choose' | 'assign' | 'run' | 'policy', label: string]
   | readonly [action: 'copy', source: string, field: string];
 
 interface ConnectionGuide {
@@ -13,9 +13,13 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     url: 'https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys_update.html',
     steps: [
       ['open', 'AWS IAM → Policies → Create policy → JSON'],
-      ['assign', 'Allow freetier:GetAccountPlanState · Resource *'],
+      ['policy', JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Action: 'freetier:GetAccountPlanState', Resource: '*' }]
+      }, null, 2)],
+      ['choose', 'Next → Policy name: FinOpsDeckRead → Create policy'],
       ['open', 'IAM → Users → Create user'],
-      ['assign', 'freetier:GetAccountPlanState'],
+      ['choose', 'Set permissions → Attach policies directly → FinOpsDeckRead → Create user'],
       ['open', 'IAM → Users → Security credentials → Access keys'],
       ['choose', 'Create access key → Third-party service → Create access key'],
       ['copy', 'Access key ID', 'accessKeyId'],
@@ -91,7 +95,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     ]
   }],
   ['brevo', {
-    url: 'https://help.brevo.com/hc/en-us/articles/40159485019794-Create-and-manage-your-API-keys',
+    url: 'https://developers.brevo.com/docs/api-key-authentication',
     steps: [
       ['open', 'Brevo → Settings → SMTP & API → API Keys & MCP'],
       ['choose', 'Generate API key → Verify → Name → Access: Restricted'],
@@ -284,7 +288,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     ]
   }],
   ['algolia', {
-    url: 'https://support.algolia.com/hc/en-us/articles/9438531643665-How-do-I-generate-keys',
+    url: 'https://www.algolia.com/doc/rest-api/usage',
     steps: [
       ['open', 'Algolia Dashboard → Application → Settings → API Keys'],
       ['choose', 'New API Key'],
@@ -294,7 +298,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map([
     ]
   }],
   ['mailjet', {
-    url: 'https://documentation.mailjet.com/hc/en-us/articles/360043225693-What-is-an-API-key',
+    url: 'https://dev.mailjet.com/docs/email-api/email-api-overview/authentication',
     steps: [
       ['open', 'Mailjet → Account settings → API Key Management (Primary and Subaccounts)'],
       ['copy', 'API Key', 'keyId'],

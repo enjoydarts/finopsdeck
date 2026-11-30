@@ -6,6 +6,8 @@ export const messageParamNames = {
   "connectionGuide.open": ["value"],
   "connectionGuide.optionalCopy": ["field","value"],
   "connectionGuide.run": ["value"],
+  "connections.authorizeProvider": ["provider"],
+  "connections.reauthorizeProvider": ["provider"],
   "dashboard.chartShowing": ["count"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
