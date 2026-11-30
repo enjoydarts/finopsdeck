@@ -55,6 +55,11 @@
   <a class="button button-secondary" href="/settings/passkeys">{t(locale, 'passkeys.title')}</a>
 </section>
 
+<section class="panel form-panel" aria-labelledby="diagnostics-heading">
+  <h2 id="diagnostics-heading">{t(locale, 'diagnostics.title')}</h2>
+  <a class="button button-secondary" href="/settings/diagnostics">{t(locale, 'diagnostics.title')}</a>
+</section>
+
 <section class="panel form-panel" aria-labelledby="tokens-heading">
   <h2 id="tokens-heading">{t(locale, 'settings.tokens')}</h2>
   <p class="page-description">{t(locale, 'settings.tokensDescription')}</p>

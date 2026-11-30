@@ -11,6 +11,7 @@
 - Effective-dated project cost attribution with exact basis-point assignments, per-observation currency and period, and an unallocated remainder. On-demand ECB reference rates provide dated display equivalents and optional manual entries cover additional pairs. Costs, REST, and MCP share a current-month usage forecast for Anthropic's complete UTC daily charges.
 - Read-only REST and 11 Streamable HTTP MCP tools. Settings access tokens expire and can be revoked. An optional Workers KV binding enables OAuth with preregistered clients, PKCE, and administrator consent. JSON and CSV observation exports.
 - DigitalOcean outbound OAuth and read-only Accounts MCP collection with fixture-tested consent state, data schema, and refresh handling.
+- A configurable per-instance Queue reservation limit and authenticated diagnostics for the budget and collection backlog.
 
 ## Remaining release work
 

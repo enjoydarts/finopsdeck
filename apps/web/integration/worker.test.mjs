@@ -81,6 +81,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.ok((await response.text()).includes(`<html lang="${locale}" data-theme="system">`));
     }
     assert.equal((await fetch(base + '/api/v1/balances')).status, 401);
+    assert.equal((await fetch(base + '/api/v1/health')).status, 401);
     assert.equal((await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 
     const cookies = new Map();
@@ -169,6 +170,22 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(balances.length, 1);
     assert.equal(balances[0].value, '42.5');
     assert.equal(balances[0].source, 'fixture');
+    const diagnosticsPage = await request('/settings/diagnostics');
+    assert.equal(diagnosticsPage.status, 200);
+    assert.match(await diagnosticsPage.text(), /id="queue-budget"/);
+    const initialHealth = (await (await request('/api/v1/health')).json()).data.queue;
+    assert.equal(initialHealth.dailyLimit, 6000);
+    assert.equal(initialHealth.perCollection, 12);
+    assert.ok(initialHealth.reservedOperations >= 12);
+    assert.equal((await request('/settings/diagnostics?/save', {
+      data: { revision: String(initialHealth.revision), dailyLimit: '0' }
+    })).status, 200);
+    const updatedHealth = (await (await request('/api/v1/health')).json()).data.queue;
+    assert.equal(updatedHealth.dailyLimit, 0);
+    assert.equal(updatedHealth.budgetExhausted, true);
+    assert.equal((await request('/settings/diagnostics?/save', {
+      data: { revision: String(updatedHealth.revision), dailyLimit: '6000' }
+    })).status, 200);
     const alertRules = await request('/alerts/rules');
     assert.equal(alertRules.status, 200);
     const rulesMarkup = await alertRules.text();

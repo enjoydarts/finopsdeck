@@ -4,11 +4,10 @@ import { decryptCredentials } from '../../../../../packages/core/src/security.ts
 import { balanceAlertWrites } from './balance-rules.ts';
 import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
+import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
-const dayLimit = 6000;
-const reservedQueueOperations = 12;
 
 export interface CollectionJob {
   connectionId: string;
@@ -35,11 +34,7 @@ export async function enqueueConnection(env: Env, connectionId: string, manual =
   if (!target) return 'unavailable';
   const observedAt = new Date(now).toISOString();
   try {
-    const reserved = await env.DB.prepare(`
-      INSERT INTO queue_budget (day, reserved_operations) VALUES (?, ?)
-      ON CONFLICT(day) DO UPDATE SET reserved_operations = reserved_operations + excluded.reserved_operations
-      WHERE reserved_operations + excluded.reserved_operations <= ? RETURNING day
-    `).bind(observedAt.slice(0, 10), reservedQueueOperations, dayLimit).first();
+    const reserved = await reserveQueueOperations(env.DB, observedAt.slice(0, 10));
     if (!reserved) {
       await releaseLease(env.DB, connectionId, leaseToken);
       return 'budget';
@@ -63,8 +58,12 @@ export async function runScheduler(env: Env): Promise<void> {
   const { results } = await env.DB.prepare(`
     SELECT id FROM connections
     WHERE status <> 'paused' AND due_at <= ? AND (lease_until IS NULL OR lease_until <= ?)
+      AND EXISTS (
+        SELECT 1 FROM queue_budget_settings s LEFT JOIN queue_budget b ON b.day = ?
+        WHERE s.id = 1 AND s.daily_limit >= COALESCE(b.reserved_operations, 0) + ?
+      )
     ORDER BY due_at, id LIMIT 10
-  `).bind(now, now).all<{ id: string }>();
+  `).bind(now, now, new Date(now).toISOString().slice(0, 10), reservedQueueOperations).all<{ id: string }>();
   for (const { id } of results) {
     if (await enqueueConnection(env, id) === 'budget') break;
   }

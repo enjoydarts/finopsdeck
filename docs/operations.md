@@ -23,7 +23,9 @@ The commands in the [README](../README.md) use Wrangler's local D1 and Queue emu
 
 6. Check `/healthz` for `{"ok":true}`. Open the configured hostname and use the setup token and a separately generated administrator access key to register. Verify the synthetic connection before connecting an external provider.
 
-The initial queue budget reserves twelve operations per collection, including possible retries. The reservation limit is 6,000 operations per UTC day. All instances sharing the same Cloudflare account also share the account's Cloudflare quotas. The [implementation status](../IMPLEMENTATION_STATUS.md) records the scope of performance verification.
+Under **Settings → Diagnostics**, set a daily Queue reservation limit from 0 to 6,000 operations. The initial limit is 6,000 per UTC day. FinOpsDeck reserves 12 operations per collection, including possible retries. Reservations stay charged for the UTC day if a send reports an error. Ready connections wait when fewer than 12 operations remain. They can resume after a limit increase or the UTC reset.
+
+Diagnostics shows eligible connections, active collection leases, pauses, and the latest completed collection. Its Queue estimate covers this instance. Cloudflare quotas apply across all instances in the account. An administrator or a Settings read token can read those aggregates from `GET /api/v1/health`.
 
 ## Local capacity check
 

@@ -13,6 +13,7 @@ Create an access token in Settings to read data from another client. Pass it in 
 - `GET /api/v1/balances`
 - `GET /api/v1/forecast`
 - `GET /api/v1/alerts`
+- `GET /api/v1/health`
 - `GET /api/v1/exports?format=csv`
 - `GET /api/v1/exports?format=json`
 
@@ -21,6 +22,8 @@ List requests accept a `limit` from 1 to 100 and the `meta.nextCursor` value fro
 The forecast endpoint reports the current UTC calendar month and accepts `connectionId`. Its metadata gives the month boundaries. Each series has a source metric, coverage, currency, method, and end-exclusive `observedThrough` date. Unavailable projections carry a reason and a null amount. If the forecast scan exceeds 100 series, query one connection at a time.
 
 Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
+
+`GET /api/v1/health` reports this instance's UTC Queue reservation limit, reserves, reset time, and aggregate collection state.
 
 ## MCP
 

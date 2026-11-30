@@ -15,7 +15,7 @@ pnpm build
 pnpm preview
 ```
 
-1. Open [http://127.0.0.1:8787](http://127.0.0.1:8787). The instance opens the initial setup screen.
+1. Open [http://localhost:8787](http://localhost:8787). The instance opens the initial setup screen. Keep using the same hostname for passkey registration and sign-in.
 2. Enter the setup token from `apps/web/.dev.vars` and the administrator access key from `.finopsdeck/local-admin-key`. Save the access key in your password manager. Both files are excluded from Git.
 3. Pick your language, time zone, and display currency. In **Connections**, add **Synthetic fixture** to verify collection without a provider account.
 4. Return to the dashboard after the Queue processes the first job. Sample observations carry a synthetic label. You can export observations as CSV or JSON from the Usage or Costs screen.
