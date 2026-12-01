@@ -1,18 +1,11 @@
-import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
+import { hostingerDefinition } from '../../hostinger/definition.ts'
+import { civoDefinition } from '../../civo/definition.ts'
+import type { ProviderDefinition } from '../../src/provider-registration.ts'
 import { linodeRequestBudget } from '../../linode/adapter.ts'
 import { vultrRequestBudget } from '../../vultr/adapter.ts'
 import { leasewebInvoiceDocs, leasewebRequestBudget } from '../../leaseweb/adapter.ts'
 
 const apiToken = {category:'cloud',auth:'api_token'} as const
-export const civoQuotaFields = [
-  ['instance_count','instances','count'], ['cpu_core','cpu_cores','cores'],
-  ['ram_mb','memory_mb','units'], ['disk_gb','disk_gb','units'],
-  ['disk_volume_count','volumes','count'], ['disk_snapshot_count','snapshots','count'],
-  ['public_ip_address','public_ip_addresses','count']
-] as const
-const civoQuotaMetrics = civoQuotaFields.flatMap(([,key,unit]): ProviderMetric[] => [
-  [key + '_used',unit,'gauge'],[key + '_limit',unit,'limit']
-])
 
 const vultrInvoices = 'https://docs.vultr.com/platform/billing/view-payment-history'
 const vultrBandwidth = 'https://docs.vultr.com/platform/billing/view-bandwidth-usage'
@@ -21,7 +14,7 @@ const linodeTransfer = {grain:'monthly',aggregation:'last',sourceDocsUrl:'https:
 const upcloudBilling = 'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details'
 const upcloudNetwork = 'https://developers.upcloud.com/api/1.3/account#get-current-network-usage'
 const upcloudNetworkMonth = {grain:'monthly',aggregation:'last',sourceDocsUrl:upcloudNetwork} as const
-const hostingerBilling = 'https://developers.hostinger.com/openapi/openapi.json'
+
 const invoiceBasis = {grain:'instant',scope:'resource',aggregation:'last'} as const
 const monthlyCost = {grain:'monthly',scope:'account',semantic:'money',aggregation:'sum',history:true} as const
 
@@ -97,14 +90,6 @@ export const cloudDefinitions = [
       invoice_open_amount:{...invoiceBasis,semantic:'money'}
     }
   },
-  {
-    ...apiToken,id:'civo',name:'Civo',origin:'https://api.civo.com',docsUrl:'https://www.civo.com/api/quota',
-    auth:'api_key',risk:'broad',capabilities:['usage','quota'],metrics:civoQuotaMetrics
-  },
-  {
-    ...apiToken,id:'hostinger',name:'Hostinger',origin:'https://developers.hostinger.com',docsUrl:hostingerBilling,
-    risk:'broad',capabilities:['subscription','usage'],resources:true,
-    metrics:[['active_subscriptions','count','gauge'],['scheduled_renewal_price','money','gauge']],
-    metadata:{scheduled_renewal_price:{grain:'instant',scope:'resource',aggregation:'last'}}
-  }
+  civoDefinition,
+  hostingerDefinition
 ] satisfies readonly ProviderDefinition[]

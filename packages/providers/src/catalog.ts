@@ -17,6 +17,7 @@ import { scalewayBillingRequestBudget } from '../scaleway/billing.ts'
 import { githubMaxSnapshotRequests } from '../github/billing.ts'
 import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
 import { sentryOrigins } from '../../plugin-sdk/src/sentry.ts'
+import { hetznerMetrics } from '../hetzner/definition.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const twilioLegacyFields: readonly CredentialField[] = [
@@ -326,8 +327,8 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'hetzner', name:'Hetzner Cloud', category:'cloud', docsUrl:'https://docs.hetzner.cloud/reference/cloud#servers-get-a-server',
-    origin:'https://api.hetzner.cloud', capabilities:['usage','quota'], auth:'api_token', risk:'read_only', scopes:['Read'], maxRequests:9,
-    metrics:[['outbound_traffic_bytes','bytes','gauge'], ['included_traffic_bytes','bytes','limit']]
+    origin:'https://api.hetzner.cloud', capabilities:['usage','quota'], auth:'api_token', risk:'read_only', scopes:['Read'], maxRequests:10,
+    metrics:[['outbound_traffic_bytes','bytes','gauge'], ['included_traffic_bytes','bytes','limit'], ...hetznerMetrics]
   }),
   manifest({
     id:'bunny', name:'bunny.net', category:'platform', docsUrl:'https://bunny.net/docs/api-reference/core/statistics/get-statistics',

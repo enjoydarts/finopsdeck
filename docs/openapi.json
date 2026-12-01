@@ -1204,7 +1204,12 @@
           "diem",
           "images",
           "gb_minutes",
-          "vcpu_minutes"
+          "vcpu_minutes",
+          "megabytes",
+          "credits_per_hour",
+          "tflops",
+          "connections_per_second",
+          "packets_per_second"
         ]
       },
       "CredentialField": {

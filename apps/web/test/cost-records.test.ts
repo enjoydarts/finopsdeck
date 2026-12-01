@@ -93,6 +93,29 @@ test('namespace migration preserves generic legacy values and retains scoped and
   }
 });
 
+test('cloud provenance migration archives old Hostinger quotes and restores native Civo quota units',() => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('hostinger','hostinger','fixture','connected','2026-11-24',0),('civo','civo','fixture','connected','2026-11-24',0)`);
+  for (const table of ['observations','metric_current']) {
+    const write=sql.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+      quality,coverage,completeness,observed_at) VALUES (?,'account',?,'gauge',?,?,?,'api','actual','account','complete',?)`);
+    write.run('hostinger','hostinger.scheduled_renewal_price','8.25','money','USD',observedAt);
+    write.run('hostinger','hostinger.active_subscriptions','1','count','',observedAt);
+    write.run('civo','civo.memory_mb_used','512','units','',observedAt);
+    write.run('civo','civo.disk_gb_limit','250','units','',observedAt);
+  }
+  migrate('0043_cloud_observation_provenance');
+  assert.deepEqual(sql.prepare('SELECT metric_id,value,currency FROM unverified_cloud_observations_0043').all().map(Object.values),
+    [['hostinger.scheduled_renewal_price','8.25','USD']]);
+  for (const table of ['observations','metric_current']) {
+    assert.deepEqual(sql.prepare(`SELECT metric_id,value,unit FROM ${table} ORDER BY metric_id`).all().map(Object.values),
+      [['civo.disk_gb_limit','250','gigabytes'],['civo.memory_mb_used','512','megabytes'],['hostinger.active_subscriptions','1','count']]);
+  }
+});
+
 test('ElevenLabs workspace day is counted once across consolidated and child credentials',async () => {
   const parent = 'parent', child = 'child';
   const point:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',resourceId:'workspace/A',value:'20'};

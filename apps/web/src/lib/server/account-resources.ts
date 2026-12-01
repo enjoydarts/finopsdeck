@@ -1,6 +1,7 @@
 import {
   bunnyPageSize, collectBunnyAccountReports, collectBunnyResourcePage, listBunnyResources,
   collectGitlabResourcePage, gitlabNamespaceBatchSize, listGitlabResources, collectSentryAccountReports,
+  collectHostingerAccountReports, collectHostingerResourcePage, hostingerBatchSize, listHostingerResources, hetznerInventoryPrefixes,
   collectHetznerResourcePage, collectNeonResourcePage, collectPostmarkResourcePage, collectQdrantAccountReports,
   collectQdrantResourcePage, collectSentryResourcePage, collectSupabaseResourcePage, collectTursoAccountReports,
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
@@ -14,10 +15,13 @@ interface AccountResourceCollection {
   prefix: string;
   batchSize: number;
   historyResources?: boolean;
+  inventoryPrefixes?: readonly string[];
+  collectionPrefixes?: readonly string[];
+  historyPrefixes?: readonly string[];
   supports?(credentials: Record<string,string>): boolean;
   list(manifest: Manifest, credentials: Record<string,string>, observedAt: string, cursor?: string, receivedAt?: () => string):
     Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
-      Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'>>;
+      Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'|'completedResourcePrefixes'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
     options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string}): Promise<CollectionPage>;
   account?(manifest: Manifest, credentials: Record<string,string>, observedAt: string, options: {date?:string;receivedAt?:()=>string}): Promise<CollectionPage>;
@@ -41,8 +45,13 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     list:(manifest,credentials,observedAt,cursor) => listSentryResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectSentryResourcePage,account:collectSentryAccountReports}],
   ['hetzner',{prefix:'server/',batchSize:hetznerPageSize,
-    list:(manifest,credentials,observedAt,cursor) => listHetznerResources(manifest,credentials,observedAt,undefined,cursor),
+    inventoryPrefixes:hetznerInventoryPrefixes,collectionPrefixes:['server/','load-balancer/'],
+    list:(manifest,credentials,observedAt,cursor,receivedAt) => listHetznerResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectHetznerResourcePage}],
+  ['hostinger',{prefix:'vps/',batchSize:hostingerBatchSize,
+    inventoryPrefixes:['subscription/','vps/','gpu/','reach-order/'],collectionPrefixes:['vps/','gpu/','reach-order/'],historyPrefixes:['vps/'],
+    list:(manifest,credentials,observedAt,cursor,receivedAt) => listHostingerResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
+    collect:collectHostingerResourcePage,account:collectHostingerAccountReports}],
   ['neon',{prefix:'project/',batchSize:neonPageSize,
     list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectNeonResourcePage}],
@@ -64,10 +73,12 @@ export function accountResourceCollection(providerId: string, credentials: Recor
 
 export const inventoryCursorPrefix = 'inventory:';
 
-export async function accountResourceBatch(db: D1Database, connectionId: string, settings: AccountResourceCollection, after: string | null) {
+export async function accountResourceBatch(db: D1Database, connectionId: string, settings: AccountResourceCollection, after: string | null, history = false) {
+  const prefixes = (history ? settings.historyPrefixes : undefined) ?? settings.collectionPrefixes ?? [settings.prefix];
   const {results} = await db.prepare(`SELECT resource_id AS id, name FROM collection_resources
-    WHERE connection_id = ? AND resource_id > ? AND substr(resource_id,1,?) = ?
-    ORDER BY resource_id LIMIT ?`).bind(connectionId,after ?? '',settings.prefix.length,settings.prefix,settings.batchSize + 1).all<CollectionResource>();
+    WHERE connection_id = ? AND resource_id > ? AND EXISTS (
+      SELECT 1 FROM json_each(?) p WHERE substr(resource_id,1,length(p.value)) = p.value)
+    ORDER BY resource_id LIMIT ?`).bind(connectionId,after ?? '',JSON.stringify(prefixes),settings.batchSize + 1).all<CollectionResource>();
   const entries = results.slice(0,settings.batchSize).map(({id}) => id);
   return {entries, names:new Map(results.map(({id,name}) => [id,name])), after:results.length > settings.batchSize ? entries.at(-1)! : null};
 }
@@ -97,15 +108,17 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
     ];
     if (!inventory) return {...page,error,retryAt,sources};
     if (inventory.nextCursor && inventoryCursorPrefix + inventory.nextCursor === cursor) throw new ProviderError('invalid_response');
+    const completedResourcePrefixes = inventory.completedResourcePrefixes;
+    if (completedResourcePrefixes?.some(prefix => !settings.inventoryPrefixes?.includes(prefix))) throw new ProviderError('invalid_response');
     // Queue continuation occurs after this page is committed to the durable inventory.
     const next = inventory.nextCursor ? inventoryCursorPrefix + inventory.nextCursor :
       cursor || inventory.resources.length ? settings.prefix : undefined;
     const observations = inventory.observations ? [...page.observations,...inventory.observations] : page.observations;
     const refreshResourceMetrics = inventory.refreshResourceMetrics
       ? [...(page.refreshResourceMetrics ?? []),...inventory.refreshResourceMetrics] : page.refreshResourceMetrics;
-    return {...page,observations,error,retryAt,sources,refreshResourceMetrics,resources:inventory.resources,nextCursor:next};
+    return {...page,observations,error,retryAt,sources,refreshResourceMetrics,resources:inventory.resources,completedResourcePrefixes,nextCursor:next};
   }
-  const batch = await accountResourceBatch(db,connectionId,settings,cursor);
+  const batch = await accountResourceBatch(db,connectionId,settings,cursor === settings.prefix ? null : cursor);
   if (!batch.entries.length) return {observations:[]};
   const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt});
   return {...page,nextCursor:batch.after ?? undefined};
@@ -123,4 +136,26 @@ export function scopedMetricRefreshWrites(db: D1Database,
     AND EXISTS (SELECT 1 FROM connections c
       WHERE c.id = m.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
     .bind(job.connectionId,job.observedAt,JSON.stringify(refreshes),job.generation,job.leaseToken)];
+}
+
+export function completedInventoryWrites(db: D1Database,
+  job: {connectionId:string;generation:number;leaseToken:string}, startedAt: string, prefixes: readonly string[]) {
+  const families = JSON.stringify(prefixes);
+  const lease = [job.connectionId,job.generation,job.leaseToken] as const;
+  const stillLeased = `EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ? AND status <> 'paused')`;
+  const absent = (resource: 'm.resource_id' | 'm.scope_id') => `EXISTS (SELECT 1 FROM json_each(?) family
+    WHERE substr(${resource},1,length(family.value)) = family.value AND NOT EXISTS (
+      SELECT 1 FROM collection_resources r WHERE r.connection_id = m.connection_id AND r.seen_at >= ?
+        AND r.resource_id = CASE WHEN instr(substr(${resource},length(family.value)+1),'/') = 0 THEN ${resource}
+          ELSE substr(${resource},1,length(family.value)+instr(substr(${resource},length(family.value)+1),'/')-1) END))`;
+  return [
+    db.prepare(`DELETE FROM metric_current AS m WHERE m.connection_id = ? AND ${stillLeased} AND ${absent('m.resource_id')}`)
+      .bind(job.connectionId,...lease,families,startedAt),
+    db.prepare(`DELETE FROM quota_windows AS m WHERE m.connection_id = ? AND (m.window_end IS NULL OR m.window_end > ?)
+      AND ${stillLeased} AND ${absent('m.scope_id')}`)
+      .bind(job.connectionId,startedAt,...lease,families,startedAt),
+    db.prepare(`DELETE FROM collection_resources AS r WHERE r.connection_id = ? AND r.seen_at < ? AND ${stillLeased}
+      AND EXISTS (SELECT 1 FROM json_each(?) family WHERE substr(r.resource_id,1,length(family.value)) = family.value)`)
+      .bind(job.connectionId,startedAt,...lease,families)
+  ];
 }

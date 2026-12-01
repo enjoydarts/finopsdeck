@@ -14,7 +14,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireQuotaWindows } from './quota-windows.ts';
-import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
+import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -216,8 +216,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','dnsimple','elevenlabs','fal','gandi',
-  'gitlab','heroku','hyperstack','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','civo','dnsimple','elevenlabs','fal','gandi',
+  'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
   'supabase','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
@@ -296,7 +296,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
         })) : null;
       if (target.inventoryAt === null && !accountReports) throw new ProviderError(target.lastError === 'unauthorized' ? 'unauthorized' : 'upstream_error');
       if (target.inventoryAt !== null && resourceCollection.historyResources !== false) {
-        const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,history.afterResource);
+        const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,history.afterResource,true);
         if (batch.entries.length) page = await resourceCollection.collect(manifest,values,batch.entries,job.observedAt,{date:job.historyDate,names:batch.names});
         afterResource = batch.after;
         if (afterResource) status = 'pending';
@@ -490,8 +490,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       WHERE excluded.seen_at >= collection_resources.seen_at
     `).bind(job.observedAt, encoded, ...lease));
   }
-  const fullResourceList = resourceCollection && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix) &&
+  const completed = page.completedResourcePrefixes ?? [];
+  if (completed.length) writes.push(...completedInventoryWrites(DB,job,scanStartedAt,completed));
+  const fullResourceList = resourceCollection && !resourceCollection.inventoryPrefixes && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix) &&
     (target.providerId !== 'supabase' || !error);
+  const historyInventory = fullResourceList || completed.some(prefix =>
+    (resourceCollection?.historyPrefixes ?? resourceCollection?.collectionPrefixes ?? []).includes(prefix));
   if (fullResourceList && resourceCollection) {
     const organizationResources = target.providerId === 'supabase' ? " OR resource_id GLOB 'organization/*'" : '';
     const inventoryId = target.providerId === 'turso'
@@ -526,7 +530,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
         retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?
     `).bind(error,retry.notBefore || Date.now(),nextCursor,scanStartedAt,sources,
-      fullResourceList ? job.observedAt : null,retry.notBefore,retry.count,...lease));
+      historyInventory ? job.observedAt : null,retry.notBefore,retry.count,...lease));
     const results = await DB.batch(writes);
     if (results.at(-1)?.meta.changes && !retry.notBefore) await enqueueConnection(env,job.connectionId);
     return;
@@ -579,7 +583,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
         lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
     `).bind(error ? 'partial' : 'connected',job.observedAt,error,retry.notBefore || Date.now() + seconds * 1000,
-      resources === undefined ? null : job.observedAt,sources,retry.notBefore,retry.count,...lease)
+      (resourceCollection?.inventoryPrefixes ? historyInventory : resources !== undefined) ? job.observedAt : null,
+      sources,retry.notBefore,retry.count,...lease)
   );
   await DB.batch(writes);
 }

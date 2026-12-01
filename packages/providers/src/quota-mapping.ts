@@ -1,5 +1,6 @@
-import { combineDecimals } from '../../plugin-sdk/src/index.ts';
+import { combineDecimals, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
 import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
+import { civoQuotaFields } from '../civo/definition.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
 
@@ -31,6 +32,10 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['civo', civoQuotaFields.map(([,key,unit]): Rule => ({
+    used:key+'_used',limit:key+'_limit',kind:'hard_limit',usageKind:'gauge',unit,
+    scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'civo.account.quota'
+  }))],
   ['turso', ([
     ['organization_rows_read','active_plan_rows_read_limit','rows','calendar'],
     ['organization_rows_written','active_plan_rows_written_limit','rows','calendar'],
@@ -56,6 +61,12 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     unit:'diem',resourcePattern:/^account$/,scope:'account',windowType:'calendar',cadence:'day',timezone:'UTC',
     sourceRef:'venice.billing.diem-epoch'
   }]],
+  ['hostinger', (['emails','recipients','ai_credits'] as const).map((metric): Rule => ({
+    used:`reach_${metric}_used`,limit:`reach_${metric}_limit`,kind:'included',usageKind:'period_total',
+    unit:metric === 'emails' ? 'emails' : metric === 'recipients' ? 'count' : 'credits',
+    scope:'resource',resourcePattern:/^reach-order\/[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/,
+    windowType:'calendar',cadence:'month',timezone:'UTC',sourceRef:'hostinger.reach.limits'
+  }))],
   ['aws', [{
     used:'free_tier_used',limit:'free_tier_limit',kind:'free_tier',usageKind:'period_total',usageQuality:'estimated',unit:'units',
     scope:'resource',resourcePattern:/^free-tier\//,windowType:'calendar',cadence:'month',sourceRef:'aws.freetier.usage'
@@ -119,7 +130,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const requiresWindow = ['apify','aws','posthog','turso','upcloud','venice'].includes(providerId);
+  const requiresWindow = ['apify','aws','hostinger','posthog','turso','upcloud','venice'].includes(providerId);
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
@@ -142,6 +153,10 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           Date.parse(used.periodEnd!) - Date.parse(used.periodStart) !== 86_400_000 || used.resetAt !== used.periodEnd ||
           used.observedAt < used.periodStart || used.observedAt >= used.periodEnd!)) continue;
       try {
+        if (providerId === 'hostinger') {
+          const month = utcCalendarMonth(used.observedAt);
+          if (used.periodStart !== month.periodStart || used.periodEnd !== month.periodEnd || used.resetAt !== month.periodEnd) continue;
+        }
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
         const limitKind = providerId === 'turso' && limit.quotaLimitKind === 'unlimited' ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
@@ -176,7 +191,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || !['apify','turso','venice'].includes(providerId)) return [];
+  if (!refreshed || !['apify','civo','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;

@@ -69,9 +69,13 @@ test('Leaseweb keeps issued totals and taxes by currency and rejects an incomple
 
 test('Civo quota retains reported zero but does not fill missing limits', async () => {
   const page = await collectProviderPage('civo',credentials,asOf,undefined,fixture('https://api.civo.com',{
-    '/v2/quota':{instance_count_limit:16,instance_count_usage:0,cpu_core_limit:10,cpu_core_usage:3,disk_snapshot_count_usage:0}
+    '/v2/quota':{instance_count_limit:16,instance_count_usage:0,cpu_core_limit:10,cpu_core_usage:3,disk_snapshot_count_usage:0},
+    ['/v2/charges?'+new URLSearchParams({from:'2026-11-18T00:00:00.000Z',to:'2026-11-19T00:00:00.000Z'})]:[],
+    ['/v2/charges?'+new URLSearchParams({from:'2026-11-01T00:00:00.000Z',to:asOf})]:[],
+    '/v2/regions':[], '/v2/sizes':[]
   }))
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.kind]),[
+  assert.equal(page.error,undefined)
+  assert.deepEqual(page.observations.filter(row=>!row.metricId.endsWith('_count')).map(row=>[row.metricId,row.value,row.kind]),[
     ['civo.instances_used','0','gauge'],['civo.instances_limit','16','limit'],
     ['civo.cpu_cores_used','3','gauge'],['civo.cpu_cores_limit','10','limit'],
     ['civo.snapshots_used','0','gauge']
@@ -79,19 +83,22 @@ test('Civo quota retains reported zero but does not fill missing limits', async 
 })
 
 test('Hostinger uses scheduled auto-renewal prices in cents and never reports subscription spend', async () => {
-  const make = (data: unknown) => fixture('https://developers.hostinger.com',{'/api/billing/v1/subscriptions':data})
+  const make = (data: unknown) => fixture('https://developers.hostinger.com',{
+    '/api/billing/v1/subscriptions':data,'/api/vps/v1/virtual-machines':[],'/api/gpu/v1/instances':[],
+    '/api/reach/v1/profiles':[],...Object.fromEntries(['DOMAIN','VPS','EMAIL','HOSTING'].map(c=>['/api/billing/v1/catalog?category='+c,[]]))
+  })
   const page = await collectProviderPage('hostinger',credentials,asOf,undefined,make([
     {id:'123',status:'active',is_auto_renewed:true,next_billing_at:'2026-12-01T10:00:00Z',renewal_price:1799,total_price:1200,currency_code:'EUR'},
     {id:'456',status:'not_renewing',is_auto_renewed:false,next_billing_at:'2026-12-01T10:00:00Z',renewal_price:100,currency_code:'EUR'},
     {id:'789',status:'active',is_auto_renewed:true,next_billing_at:'2026-11-24T00:00:00Z',renewal_price:0,currency_code:'USD'}
   ]))
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.currency,row.resourceId]),[
-    ['hostinger.active_subscriptions','2',undefined,'account'],
-    ['hostinger.scheduled_renewal_price','17.99','EUR','subscription/123'],
-    ['hostinger.scheduled_renewal_price','0','USD','subscription/789']
+  const quotes=page.observations.filter(p=>p.metricId==='hostinger.scheduled_renewal_quote')
+  assert.deepEqual(quotes.map(p=>[p.value,p.currency,p.resourceId,p.reportedDate]),[
+    ['17.99','EUR','subscription/123','2026-12-01'],['0','USD','subscription/789','2026-11-24']
   ])
-  assert.equal(page.observations[1]?.quality,'estimated')
-  assert.equal(page.observations[1]?.periodStart,'2026-12-01T10:00:00.000Z')
+  assert.ok(quotes.every(p=>p.quality==='estimated'&&p.periodStart===undefined))
+  assert.equal(page.observations.find(p=>p.metricId==='hostinger.subscription_price')?.value,'12')
+  assert.equal(page.observations.find(p=>p.metricId==='hostinger.active_subscriptions')?.value,'2')
   assert.equal((await collectProviderPage('hostinger',credentials,asOf,undefined,make([]))).observations[0]?.value,'0')
-  await assert.rejects(collectProviderPage('hostinger',credentials,asOf,undefined,make({})),{code:'invalid_response'})
+  assert.equal((await collectProviderPage('hostinger',credentials,asOf,undefined,make({}))).sources?.find(s=>s.id==='hostinger-subscriptions')?.error,'invalid_response')
 })

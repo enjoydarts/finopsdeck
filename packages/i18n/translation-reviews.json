@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "91903cb383e8952a37deda974476b2da4bf59721a225e93889d2665e2e69848f",
+    "revision": "ad33e37778853e897ba145aad3ac318ecef5e1a6072945b9980e58ac7405dfa0",
     "locales": [
       "de",
       "es",
@@ -364,7 +364,7 @@
     ]
   },
   "provider/hetzner": {
-    "revision": "c928bc34983c712c00ec6646a9d389a2278f1ac54d3cf1f2578c569c76977e0a",
+    "revision": "b0c546c573b2435fd55163fc574d8e1d44e6d93d8ee514bae472596e3eab7efb",
     "locales": [
       "de",
       "es",
@@ -672,7 +672,7 @@
     ]
   },
   "provider/civo": {
-    "revision": "fb72de97ce3a9b831e6dcbb68714e9dda0d986cffdd683c419ef0aef01e8d4a4",
+    "revision": "83db9c0334178b39d5dd5e34767bb4ace1fcdbe0bf07febdadd780711650839a",
     "locales": [
       "de",
       "es",
@@ -686,7 +686,7 @@
     ]
   },
   "provider/hostinger": {
-    "revision": "b740a98c0c7cd0a58a02497179e1e2697d74bc0f0e63a34a67d993508418da2d",
+    "revision": "2a41c2733481318a03a198f042087b8b1c119dad7f8b662a382c981f07cdd019",
     "locales": [
       "de",
       "es",

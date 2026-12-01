@@ -186,7 +186,7 @@ test('Hetzner history publishes sampled peaks only for complete series in the se
   const page = await collectProviderHistory('hetzner',credentials,'2026-11-10',asOf,async (input,init) => {
     const url = new URL(String(input))
     assert.equal(url.origin + url.pathname,'https://api.hetzner.cloud/v1/servers/128241/metrics')
-    assert.deepEqual(url.searchParams.getAll('type'),['cpu','disk','network'])
+    assert.deepEqual(url.searchParams.getAll('type'),['cpu,disk,network'])
     assert.equal(url.searchParams.get('step'),'300')
     assert.equal(url.searchParams.get('start'),'2026-11-10T00:00:00.000Z')
     assert.equal(url.searchParams.get('end'),'2026-11-11T00:00:00.000Z')

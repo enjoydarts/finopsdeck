@@ -8,7 +8,8 @@ export const metricUnits = [
   'requests_per_second', 'commands_per_second', 'runs_per_day', 'compute_unit_seconds', 'byte_hours', 'byte_months', 'branch_months', 'branch_hours',
   'capacity_microseconds', 'bytes_per_second', 'operations_per_second',
   'hours', 'vcpu_hours', 'gib_hours', 'gpu_hours', 'money_per_hour', 'money_per_minute',
-  'days', 'gigabytes', 'compute_units', 'money_per_unit', 'diem', 'images', 'gb_minutes', 'vcpu_minutes'
+  'days', 'gigabytes', 'compute_units', 'money_per_unit', 'diem', 'images', 'gb_minutes', 'vcpu_minutes',
+  'megabytes', 'credits_per_hour', 'tflops', 'connections_per_second', 'packets_per_second'
 ] as const
 export type Unit = typeof metricUnits[number]
 export interface CredentialField {
@@ -128,6 +129,8 @@ export interface CollectionPage {
   /** Explicit provider withdrawals of previously issued cost documents. */
   readonly withdrawnCosts?: readonly WithdrawnCost[]
   readonly resources?: readonly CollectionResource[]
+  /** Fixed inventory families whose entire scan is confirmed, including an empty family. */
+  readonly completedResourcePrefixes?: readonly string[]
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode
   readonly retryAt?: number

@@ -21,6 +21,18 @@ const quota: QuotaWindow = {
   observedAt, sourceRef: 'cloudflare.billable-usage.workers-standard-requests', quality: 'actual', coverage: 'unknown'
 };
 
+test('Hostinger Reach quotas require an exact active UTC month and the same order identity', () => {
+  const periodStart='2026-11-01T00:00:00.000Z', periodEnd='2026-12-01T00:00:00.000Z';
+  const used:ProviderObservation = {metricId:'hostinger.reach_emails_used',resourceId:'reach-order/plan-1',kind:'period_total',
+    value:'0',unit:'emails',observedAt,periodStart,periodEnd,resetAt:periodEnd,source:'api',quality:'actual',coverage:'resource',completeness:'complete'};
+  const limit:ProviderObservation = {...used,metricId:'hostinger.reach_emails_limit',kind:'limit',value:'50'};
+  const [window] = mapProviderQuotaWindows('hostinger','first',[used,limit]);
+  assert.deepEqual([window?.scopeId,window?.used,window?.limit,window?.resetAt,window?.timezone],['reach-order/plan-1','0','50',periodEnd,'UTC']);
+  assert.deepEqual(mapProviderQuotaWindows('hostinger','first',[used,{...limit,resourceId:'reach-order/plan-2'}]),[]);
+  assert.deepEqual(mapProviderQuotaWindows('hostinger','first',[{...used,periodStart:start},{...limit,periodStart:start}]),[]);
+  assert.deepEqual(mapProviderQuotaWindows('hostinger','first',[{...used,observedAt:periodEnd},{...limit,observedAt:periodEnd}]),[]);
+});
+
 test('Turso quotas require the same active resource and UTC window and retain an explicit unlimited allowance',() => {
   const usage:ProviderObservation = {metricId:'turso.organization_rows_read',resourceId:'organization/demo',kind:'period_total',
     value:'100',unit:'rows',observedAt,periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z',

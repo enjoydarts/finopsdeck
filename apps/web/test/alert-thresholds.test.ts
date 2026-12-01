@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
+import { completedInventoryWrites } from '../src/lib/server/account-resources.ts';
 import collectorWorker from '../src/collector-worker.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
@@ -80,6 +81,28 @@ async function fixture(provider: string, credentials: Record<string, string> = {
     all: (sql: string) => sqlite.prepare(sql).all().map((row) => ({ ...row }))
   };
 }
+
+test('a completed inventory family retires only absent resources and their current metrics', async () => {
+  const {sqlite,db} = await fixture('hetzner');
+  const previous='2026-11-29T00:00:00.000Z', started='2026-11-30T00:00:00.000Z';
+  const job={connectionId:'c',generation:0,leaseToken:'inventory-lease'};
+  sqlite.prepare("UPDATE connections SET lease_token = ? WHERE id = 'c'").run(job.leaseToken);
+  const insert = sqlite.prepare("INSERT INTO collection_resources VALUES ('c',?,?,?)");
+  for (const [id, seen] of [['server/1',previous],['server/10',started],['load-balancer/1',previous],['volume/1',previous]]) {
+    insert.run(id,id,seen);
+  }
+  const metric = sqlite.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at)
+    VALUES ('c',?,'hetzner.project_resource_count','gauge','1','count','api','actual','resource','complete',?)`);
+  for (const id of ['server/1','server/1/price','server/10/price','load-balancer/1','volume/1','inventory/server']) metric.run(id,previous);
+  await db.batch(completedInventoryWrites(db,{...job,leaseToken:'old-lease'},started,['server/']));
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM metric_current').get()?.count,6);
+  await db.batch(completedInventoryWrites(db,job,started,['server/']));
+  assert.deepEqual(sqlite.prepare('SELECT resource_id FROM collection_resources ORDER BY resource_id').all().map(r=>r.resource_id),
+    ['load-balancer/1','server/10','volume/1']);
+  assert.deepEqual(sqlite.prepare('SELECT resource_id FROM metric_current ORDER BY resource_id').all().map(r=>r.resource_id),
+    ['inventory/server','load-balancer/1','server/10/price','volume/1']);
+  sqlite.close();
+});
 
 const d1Id = (index: number) => 'a0000000-0000-0000-0000-' + String(index).padStart(12, '0');
 const d1Row = (index: number) => ({ uuid: d1Id(index), name: 'database-' + index, file_size: index * 4096 });

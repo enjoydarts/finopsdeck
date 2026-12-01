@@ -56,8 +56,8 @@ export const cloudGuides: readonly (readonly [string, ConnectionGuide])[] = [
   ['hostinger',{
     url:'https://www.hostinger.com/support/10840865-what-is-hostinger-api/',
     steps:[
-      ['open','hPanel → API'],
-      ['choose','Generate API token → expiration'],
+      ['open','hPanel → Dev tools → API → API tokens'],
+      ['choose','New token → expiration → Generate'],
       ['copy','Hostinger API token','apiKey']
     ]
   }]

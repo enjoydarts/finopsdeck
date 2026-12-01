@@ -34,7 +34,9 @@ const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount
   'aircloud.realtime_input_price','aircloud.realtime_output_price','aircloud.realtime_cached_input_price',
   'matmul_cloud.instance_hourly_rate','matmul_cloud.offer_hourly_rate','fal.model_unit_price','fal.serverless_unit_price',
   'bunny.pull_zone_price_per_byte','bunny.pull_zone_optimizer_monthly_price','bunny.optimizer_monthly_price_per_zone',
-  'bunny.drm_monthly_price_per_library','bunny.drm_price_per_license'])
+  'bunny.drm_monthly_price_per_library','bunny.drm_price_per_license',
+  ...['hourly','monthly','gb_month','tb_traffic'].flatMap(item=>['net','gross'].map(tax=>'hetzner.list_'+item+'_'+tax)),
+  'hetzner.backup_price_percent','hetzner.vat_rate','hostinger.catalog_period_price','hostinger.catalog_first_period_price','hostinger.gpu_hourly_rate'])
 const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','runpod-daily-network-volumes','runpod-daily-clusters']
 const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
 const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
@@ -58,6 +60,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   bunny:{billing:['bunny-billing','bunny-billing-records','bunny-zone-summary','bunny-payment-requests'],balance:['bunny-billing'],
     usage:['bunny-daily-statistics','bunny-billing-components'],resources:['bunny-pull-zones'],historicalUsage:['bunny-daily-statistics']},
   circleci:{usage:['circleci-org-insights','circleci-project-insights'],resources:['circleci-project-insights']},
+  civo:{usage:['civo-account-quota','civo-daily-charges','civo-month-to-date-charges'],quotas:['civo-account-quota'],
+    resources:['civo-regions','civo-sizes','civo-daily-charges'],historicalUsage:['civo-daily-charges']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
     historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
   digitalocean:{billing:['/v2/customers/my/balance','/v2/customers/my/invoices'],
@@ -84,6 +88,11 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   gitlab:{usage:['gitlab-namespace-details','gitlab-namespace-storage',...gitlabUsageSources],resources:['gitlab-namespaces'],
     historicalUsage:gitlabUsageSources,quotas:['gitlab-namespace-details','gitlab-namespace-storage']},
   heroku:{billing:['heroku-invoices'],balance:['heroku-credits'],resources:['heroku-invoices','heroku-credits']},
+  hetzner:{usage:['hetzner-configuration','hetzner-sampled-metrics'],resources:['hetzner-inventory'],
+    historicalUsage:['hetzner-sampled-metrics'],quotas:['hetzner-configuration'],pricing:['hetzner-pricing']},
+  hostinger:{usage:['hostinger-subscriptions','hostinger-vps-metrics','hostinger-gpu-metrics','hostinger-reach-limits'],
+    resources:['hostinger-subscriptions','hostinger-vps-inventory','hostinger-gpu-inventory','hostinger-reach-inventory'],
+    historicalUsage:['hostinger-vps-metrics'],quotas:['hostinger-reach-limits'],pricing:['hostinger-catalog']},
   hyperstack:{billing:['hyperstack-previous-day-cost'],usage:hyperstackResources,resources:hyperstackResources,balance:['hyperstack-credit']},
   ionos_cloud:{billing:['/billing/invoices/{yearMonth}'],historicalUsage:['/billing/invoices/{yearMonth}']},
   leaseweb:{billing:[leasewebInvoiceSource],historicalUsage:[leasewebInvoiceSource]},
@@ -170,6 +179,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
   if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
+  if (provider.id === 'hetzner') {
+    const daily = key.startsWith('daily_sampled_peak_')
+    return {...fallback,scope:'resource',grain:daily?'daily':'instant',aggregation:daily?'max':'last',history:daily,
+      sourceDocsUrl:'https://docs.hetzner.cloud/cloud.spec.json'}
+  }
   if (provider.id === 'bunny') {
     const daily = key.startsWith('daily_')
     const resource = /(?:pull_zone|monthly_component|_record_amount|payment_request|invoice_available)/.test(key)
@@ -471,6 +485,13 @@ export function findProviderContract(id: string): ProviderContract | undefined {
       verificationByCapability[key] = 'planned'
     }
   }
+  if (['civo','hetzner','hostinger'].includes(id)) {
+    for (const key of ['billing','balance','nativeFocus'] as const) {
+      capabilities[key] = 'unsupported'
+      verificationByCapability[key] = 'planned'
+    }
+  }
+  if (id === 'civo') verificationByCapability.pricing = 'planned'
   if (id === 'circleci' || id === 'sentry') verificationByCapability.quotas = 'planned'
   if (id === 'circleci') verificationByCapability.historicalUsage = 'planned'
   if (id === 'gandi') {
@@ -536,8 +557,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
       'novita','railway','runpod','sentry','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = id === 'gitlab' || id === 'sentry'
-    const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources && source.id.endsWith('/'+key))) ?? []
+    const scopedSources = ['gitlab','hetzner','hostinger','sentry'].includes(id)
+    const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
+      (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
     const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing' ||
       id === 'upcloud' && (key === 'usage' || key === 'quotas') || id === 'northflank' && key === 'usage' ||
@@ -554,7 +576,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'bunny' && (key === 'balance' || key === 'billing' || key === 'usage') ||
       id === 'elevenlabs' && (key === 'billing' || key === 'quotas') ||
       id === 'gandi' && key === 'balance' ||
+      id === 'civo' && key === 'quotas' ||
       id === 'gitlab' && key === 'quotas' ||
+      ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
@@ -580,7 +604,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
-    if (pricing && ['aircloud','apify','betterstack','brightdata','matmul_cloud','mistral'].includes(id)) continue
+    if (pricing && ['aircloud','apify','betterstack','brightdata','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     // Provider grant and wallet readings do not establish spend or usage capability.
     if (id === 'heroku' && point.metricId.startsWith('heroku.credit_grant_')) {

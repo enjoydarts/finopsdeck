@@ -37,6 +37,11 @@ import {collectGandi} from '../gandi/adapter.ts'
 import {collectGitlabPage} from '../gitlab/adapter.ts'
 export {gitlabNamespaceBatchSize,listGitlabResources,collectGitlabResourcePage} from '../gitlab/adapter.ts'
 import {collectCircleCIPage} from '../circleci/adapter.ts'
+import {collectCivoSnapshot} from '../civo/adapter.ts'
+import {collectHetznerPage} from '../hetzner/adapter.ts'
+export {hetznerInventoryPrefixes} from '../hetzner/adapter.ts'
+import {collectHostingerPage} from '../hostinger/adapter.ts'
+export {hostingerBatchSize,listHostingerResources,collectHostingerAccountReports,collectHostingerResourcePage} from '../hostinger/adapter.ts'
 import {collectBunnyPage} from '../bunny/account.ts'
 export {bunnyPageSize,collectBunnyAccountReports,collectBunnyResourcePage,listBunnyResources} from '../bunny/account.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
@@ -118,9 +123,15 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const now = instant(asOf,true)
   if (id === 'bunny') return collectBunnyPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'gitlab') return collectGitlabPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id === 'hetzner' && !Object.hasOwn(credentials,'serverId')) return collectHetznerPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id === 'hostinger') return collectHostingerPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'circleci') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectCircleCIPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
+  if (id === 'civo') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectCivoSnapshot(plugin.manifest,credentials,now,fetcher,receivedAt)
   }
   if(id==='gandi'){
     if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -210,7 +221,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (id === 'cloudflare') return 'day'
+  if (id === 'cloudflare' || id === 'hostinger') return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -225,6 +236,10 @@ export function providerHistoryFloor(id: string, now: number) {
     const floor = new Date(now)
     floor.setUTCFullYear(floor.getUTCFullYear() - 1)
     return floor.toISOString().slice(0,10)
+  }
+  if (id === 'hetzner') {
+    const day = 86_400_000
+    return new Date(Math.ceil((now - 30 * day) / day) * day).toISOString().slice(0,10)
   }
   if (id === 'railway') {
     const day = 86_400_000
@@ -256,6 +271,8 @@ export async function collectProviderHistory(
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
   if (id === 'bunny') return collectBunnyPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id === 'hetzner' && !Object.hasOwn(credentials,'serverId')) return collectHetznerPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id === 'hostinger') return collectHostingerPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'gitlab') {
     if (end.slice(8,10) !== '01') return {observations:[]}
     return collectGitlabPage(declared,credentials,now,fetcher,cursor,date.slice(0,7)+'-01',receivedAt)
@@ -334,7 +351,8 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
+  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || id === 'hetzner' || id === 'hostinger' ||
+      (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
     const points: ProviderObservation[] = []
@@ -359,7 +377,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if ((id === 'aws' || id === 'circleci') && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','circleci','civo'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

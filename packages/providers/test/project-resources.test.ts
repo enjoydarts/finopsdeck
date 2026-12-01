@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {collectHetznerResourcePage,collectSentryResourcePage,findProvider,listHetznerResources,listSentryResources,syncProviderPage} from '../src/index.ts'
+import {collectHetznerResourcePage,collectSentryResourcePage,findProvider,listHetznerResources,listSentryResources} from '../src/index.ts'
 
 const at = '2026-11-30T12:00:00Z'
 const sentry = findProvider('sentry')!
@@ -50,24 +50,16 @@ test('Sentry history retains project scopes, empty results, partial errors and r
   await assert.rejects(collectSentryResourcePage(sentry,org,['project/-1'],at,{fetcher:async () => assert.fail()}))
 })
 
-test('Hetzner lists servers in the token project with numbered pagination and verifies each server response', async () => {
-  assert.deepEqual(hetzner.fields.map(field => field.id),['apiKey'])
-  const page = await listHetznerResources(hetzner,{...token,serverId:'17'},at,async input => {
-    assert.equal(new URL(String(input)).searchParams.get('page'),'1')
-    return Response.json({servers:[{id:77,name:'one'}],meta:{pagination:{page:1,next_page:2}}})
-  })
-  assert.deepEqual(page,{resources:[{id:'server/77',name:'one'}],nextCursor:'2'})
-  await assert.rejects(listHetznerResources(hetzner,token,at,async () => Response.json({
-    servers:[],meta:{pagination:{page:2,next_page:2}}
-  }),'2'),{code:'invalid_response'})
-  const scoped = await collectHetznerResourcePage(hetzner,token,['server/77','server/88'],at,{fetcher:async input => {
-    assert.match(String(input),/\/v1\/servers\/(?:77|88)$/)
-    return Response.json({server:{id:77,included_traffic:10,outgoing_traffic:0}})
-  }})
-  assert.equal(scoped.error,'invalid_response')
-  assert.deepEqual(scoped.observations.map(row => [row.resourceId,row.value]),[['server/77','0'],['server/77','10']])
-  const empty = await syncProviderPage('hetzner',token,{kind:'snapshot',observedAt:at},async () =>
-    Response.json({servers:[],meta:{pagination:{page:1,next_page:null}}}))
-  assert.deepEqual(empty.resources,[])
-  assert.deepEqual(empty.observations,[])
+test('Hetzner pages durable server IDs and advances to the next family without certifying a failed list',async()=>{
+  assert.deepEqual(hetzner.fields.map(f=>f.id),['apiKey'])
+  const projects=Array.from({length:8},(_,i)=>({id:i+71,name:'Server '+i}))
+  const meta={pagination:{page:1,per_page:8,previous_page:null,next_page:2,last_page:2,total_entries:9}}
+  const p=await listHetznerResources(hetzner,token,at,async input=>new URL(String(input)).pathname==='/v1/pricing'?
+    new Response(null,{status:403}):Response.json({servers:projects,meta}))
+  assert.equal(p.nextCursor,'server:2:78:9:8');assert.deepEqual(p.resources.map(r=>r.id),projects.map(r=>'server/'+r.id))
+  assert.deepEqual(p.completedResourcePrefixes,[])
+  const final=await listHetznerResources(hetzner,token,at,async()=>Response.json({servers:[],meta}),p.nextCursor)
+  assert.equal(final.error,'invalid_response');assert.deepEqual(final.completedResourcePrefixes,[])
+  assert.equal(final.nextCursor,'load-balancer:1:0:x:0')
+  await assert.rejects(collectHetznerResourcePage(hetzner,token,['server/01'],at),{code:'invalid_response'})
 })

@@ -1,5 +1,7 @@
 import {bunnyDailyPath,bunnyInventoryPath,bunnyUrl} from './bunny.ts'
 import {circleciInsightsPath,circleciOrganizationPath} from './circleci.ts'
+import {civoOrigin,civoUrl} from './civo.ts'
+import {hetznerId,hetznerLinks,hetznerUrl} from './hetzner.ts'
 import {sentryInventoryPath,sentryNext,sentryOrigins,sentryUrl} from './sentry.ts'
 import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
@@ -10,6 +12,7 @@ import {elevenlabsPaths,elevenlabsUsageRequest} from './elevenlabs.ts'
 import {tursoAccountPaths,tursoDatabasePath,tursoInventoryPath} from './turso.ts'
 import {gandiDomainsPath,gandiInfoPath,gandiOrganizationsPath,readGandi} from './gandi.ts'
 import {gitlabHttp,type GitlabRead} from './gitlab.ts'
+import {hostingerOrigin,hostingerUrl,type HostingerRead} from './hostinger.ts'
 import {aircloudRoutes,aircloudPageBudgets,aircloudPageSize} from './aircloud.ts'
 import {cloudinaryAdminPath,cloudinaryBillingPath,cloudinaryPreviousYearPath,cloudinaryOrigins} from './cloudinary.ts'
 import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
@@ -22,6 +25,7 @@ import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
   readonly gitlabRead?:GitlabRead
+  readonly hostingerRead?:HostingerRead
   readonly mistralUsage?: 'total' | 'detail'
   readonly ociGrouping?: 'currency'
   readonly path: string
@@ -79,6 +83,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
+  if(manifest.id==='hetzner'&&credentials.serverId!==undefined&&!hetznerId(credentials.serverId))throw new ProviderError('invalid_credentials')
   if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
   if (manifest.id === 'mongodb_atlas' && (!/^[a-f\d]{24}$/.test(credentials.organizationId ?? '') ||
     !/^[a-zA-Z0-9_-]+$/.test(credentials.clientId ?? '') || !/^[a-zA-Z0-9_-]+$/.test(credentials.clientSecret ?? ''))) {
@@ -272,7 +277,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+      const responseHeaders=response.headers
       const bunny = requestUrl.origin === 'https://api.bunny.net'
+      const civo = requestUrl.origin === civoOrigin
+      if(civo && response.ok && (response.status!==200 || response.headers.has('content-range') ||
+        ['x-next-page','x-next-cursor','x-continuation-token'].some(name=>responseHeaders.get(name)?.trim())))throw new ProviderError('invalid_response')
+      const hetzner=requestUrl.origin==='https://api.hetzner.cloud'
+      if(hetzner && response.ok && (response.status!==200 || response.headers.has('content-range')))throw new ProviderError('invalid_response')
       const circleci=requestUrl.origin==='https://circleci.com'
       if(circleci && response.ok && (response.status!==200 || response.headers.has('content-range')))throw new ProviderError('invalid_response')
       const sentry=Object.values(sentryOrigins).some(origin=>origin===requestUrl.origin)
@@ -282,6 +293,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const supabase = requestUrl.origin === 'https://api.supabase.com'
       const gandi=requestUrl.origin==='https://api.gandi.net'
       const gitlab=requestUrl.origin==='https://gitlab.com'
+      const hostinger=requestUrl.origin===hostingerOrigin
+      if(hostinger&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-pagination','x-total','x-total-count','x-total-pages'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       if((gandi||gitlab)&&response.ok&&(response.status!==200||response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       if (supabase && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
@@ -324,7 +337,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        circleci || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -337,14 +350,14 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (response.status === 429) {
         if (sentry) throw new ProviderError('rate_limited',retryTimestamp(response,'sentry'),429)
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
-        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
+        throw rateLimitError(response,digitalOcean || hetzner ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (cloudinary && response.status === 420) {
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:circleci || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -361,6 +374,37 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(manifest.id==='civo'){
+    if(manifest.allowedOrigins.length!==1 || manifest.allowedOrigins[0]!==civoOrigin || endpoint.auth!=='bearer' ||
+      Object.keys(endpoint).some(key=>!['path','auth','window','history','source','decode','decodeResponse','allowEmpty','refreshMetrics'].includes(key))) {
+      throw new ProviderError('invalid_manifest')
+    }
+    const url=civoUrl(endpoint.path,endpoint.window,asOf)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),
+        fetcher,deadline,'bearer')).payload
+    }}
+  }
+  if(manifest.id==='hetzner'){
+    if(manifest.allowedOrigins.length!==1 || manifest.allowedOrigins[0]!=='https://api.hetzner.cloud' || endpoint.auth!=='bearer' ||
+      endpoint.origin!==undefined || endpoint.json || endpoint.emptyPost || endpoint.graphql || endpoint.pageParameter || endpoint.responseFormat ||
+      endpoint.awsOperation || endpoint.awsNextToken || endpoint.ociGrouping || endpoint.mistralUsage || endpoint.gitlabRead)throw new ProviderError('invalid_manifest')
+    const url=hetznerUrl(endpoint.path,credentials.serverId,asOf,endpoint.window)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      const response=await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),
+        fetcher,deadline,'bearer')
+      hetznerLinks(response.headers.get('link'),url,response.payload)
+      return response.payload
+    }}
+  }
   if(manifest.id==='circleci'){
     if(manifest.allowedOrigins.length!==1 || manifest.allowedOrigins[0]!=='https://circleci.com' || endpoint.auth!=='bearer' ||
       ![circleciInsightsPath,circleciOrganizationPath].includes(endpoint.path) || endpoint.origin!==undefined || endpoint.json ||
@@ -390,6 +434,18 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const url=sentryUrl(endpoint.path,credentials,asOf,cursor)
       const response=await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'bearer')
       return inventory?{items:response.payload,next:sentryNext(response.headers.get('link'),url)}:response.payload
+    }}
+  }
+  if(manifest.id==='hostinger'||endpoint.hostingerRead){
+    if(manifest.id!=='hostinger'||!manifest.allowedOrigins.includes(hostingerOrigin)||endpoint.auth!=='bearer'||
+      Object.keys(endpoint).some(k=>!['path','auth','hostingerRead','decode','decodeResponse','source','allowEmpty'].includes(k)))throw new ProviderError('invalid_manifest')
+    const url=hostingerUrl(endpoint.path,endpoint.hostingerRead,asOf)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json','content-type':'application/json'}}),fetcher,deadline,'bearer')).payload
     }}
   }
   if(manifest.id==='gitlab'||endpoint.gitlabRead){

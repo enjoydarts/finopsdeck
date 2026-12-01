@@ -35,10 +35,10 @@ As a Master or Admin user, select the customer account and open **Customer Porta
 
 Copy the key for the account under **Civo Dashboard → Profile → Security**. Civo's account key can also administer infrastructure. Organizations may have several keys, each tied to a single account. [Key setup](https://www.civo.com/docs/account/api-keys)
 
-`GET https://api.civo.com/v2/quota` reports usage and limits for instances, CPU cores, memory, disk capacity, volumes, snapshots, and public IPs across the account. Memory and disk retain the vendor's MB and GB units. Explicit zeroes are accepted and missing measures are omitted. [Quota schema](https://www.civo.com/api/quota) · [Account-wide scope](https://www.civo.com/docs/account/quota)
+Account quotas cover capacity across regions in their original units. The Charges API provides reported hours and volume sizes by resource and region for the selected range. The integration also reads visible regions and instance sizes. [Civo audit](../audits/civo.md)
 
 ## Hostinger
 
 Generate an expiring token under **hPanel → API**. The bearer token inherits the user's privileges, which can include placing paid orders. [API setup](https://www.hostinger.com/support/10840865-what-is-hostinger-api/) · [Authentication reference](https://docs.hostinger.com/api-reference/overview)
 
-`GET https://developers.hostinger.com/api/billing/v1/subscriptions` lists subscriptions for the account. The active count uses the API's `active` status. Each auto-renewed subscription with a future `next_billing_at` and a reported `renewal_price` contributes its next estimated amount, converted from cents in the reported currency. Subscription renewal estimates are separate from billed cost. [OpenAPI specification](https://developers.hostinger.com/openapi/openapi.json)
+The connector reads subscriptions, catalog prices, VPS and GPU usage, and Reach quotas by order. It retains each returned currency or native credit unit. The VPS metrics endpoint supports dated reads, and an eligible future automatic renewal is shown as an estimate. [Hostinger audit](../audits/hostinger.md)

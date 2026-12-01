@@ -75,5 +75,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 18 | CircleCI | [Audit](circleci.md) |
 | 18 | GitLab.com | [Audit](gitlab.md) |
 | 18 | Sentry | [Audit](sentry.md) |
+| 19 | Hostinger | [Audit](hostinger.md) |
+| 19 | Civo | [Audit](civo.md) |
+| 19 | Hetzner Cloud | [Audit](hetzner.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.
