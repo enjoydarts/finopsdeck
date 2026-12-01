@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Saldo compartilhado, cobranças diárias de uso e volumes de SMS, MMS e chamadas.",
-  "permissions": "Use o Account SID e o Auth Token da conta principal para incluir suas subcontas no uso diário. As credenciais de uma subconta abrangem apenas essa conta. O Auth Token concede acesso amplo.",
+  "description": "Saldos, custos de utilização da conta e estimativas do grupo de faturação via OAuth.",
+  "permissions": "Escolha um método. Use o cliente OAuth da organização com twilio/billing-insights/usage/read e o ID de grupo para obter estimativas do grupo. Use o Account SID e o Auth Token para a utilização e o saldo da conta. O Auth Token concede acesso amplo.",
   "apiKey": "Auth Token da conta",
   "accountSid": "SID da conta",
   "account_balance": "Saldo da conta",
@@ -9,5 +9,14 @@
   "daily_sms": "Diário · Mensagens SMS",
   "daily_mms": "Diário · Mensagens MMS",
   "daily_calls": "Diário · Chamadas",
-  "daily_call_minutes": "Diário · Duração de chamadas"
+  "daily_call_minutes": "Diário · Duração de chamadas",
+  "billingGroupId": "ID do grupo de faturação",
+  "clientId": "ID de cliente OAuth",
+  "clientSecret": "Segredo de cliente OAuth",
+  "daily_account_usage_cost": "Custo diário de utilização da conta",
+  "daily_category_price": "Custo diário por categoria",
+  "daily_category_count": "Eventos diários por categoria",
+  "daily_category_usage": "Utilização diária por categoria",
+  "daily_group_product_price": "Custo diário estimado do produto no grupo",
+  "daily_group_product_usage": "Utilização diária do produto no grupo"
 }

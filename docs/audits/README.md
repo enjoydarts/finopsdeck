@@ -66,5 +66,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 15 | fal.ai | [Audit](fal.md) |
 | 15 | Wasabi | [Audit](wasabi.md) |
 | 15 | Cloudinary | [Audit](cloudinary.md) |
+| 16 | Twilio | [Audit](twilio.md) |
+| 16 | Turso | [Audit](turso.md) |
+| 16 | Supabase | [Audit](supabase.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

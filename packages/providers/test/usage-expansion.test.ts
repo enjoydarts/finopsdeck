@@ -19,9 +19,10 @@ const snapshots = [
     expected:[['daily_requests_used','1000'],['daily_request_limit','1000']]},
   {id:'moonshot',credentials:key,url:'https://api.moonshot.ai/v1/users/me/balance',resource:'account',
     expected:[['available_balance','49.00000000000000001']]},
-  {id:'turso',credentials:turso,resource:'database/sample-org/sample-db',
+  {id:'turso',credentials:turso,resource:'database/2bf12f67-992d-441d-b5fb-dcb5cc7012ea',
     url:'https://api.turso.tech/v1/organizations/sample-org/databases/sample-db/usage?from=2026-11-28T00%3A00%3A00.000Z&to=2026-11-29T00%3A00%3A00.000Z',
-    expected:[['daily_rows_read','9007199254740993'],['daily_rows_written','0'],['daily_bytes_synced','1250'],['daily_storage_bytes','8192']],period:utcDay},
+    expected:[['daily_rows_read','9007199254740993'],['daily_rows_written','0'],['daily_bytes_synced','1250'],['daily_storage_bytes','8192'],
+      ['daily_instance_rows_read','9007199254740993'],['daily_instance_rows_written','0'],['daily_instance_bytes_synced','1250'],['daily_instance_storage_bytes','8192']],period:utcDay},
   {id:'cloudinary',credentials:cloudinary,resource:'environment/sample-cloud',
     url:'https://api.cloudinary.com/v1_1/sample-cloud/usage',
     expected:[['storage_bytes','30001234'],['storage_limit_bytes','100000000'],['bandwidth_bytes','3500098'],['bandwidth_limit_bytes','210000000']]},
@@ -51,11 +52,12 @@ for (const snapshot of snapshots) {
       }
       return new Response(body, {headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(requests, { turso:5, postmark:2, mailersend:3, moonshot:1, cloudinary:1 }[snapshot.id as
+    assert.equal(requests, { turso:6, postmark:2, mailersend:3, moonshot:1, cloudinary:1 }[snapshot.id as
       'turso' | 'postmark' | 'mailersend' | 'moonshot' | 'cloudinary'])
     assert.deepEqual(rows.map(row => [row.metricId, row.value]), snapshot.expected.map(([id, value]) => [snapshot.id + '.' + id, value]))
     for (const row of rows) {
-      assert.equal(row.resourceId, snapshot.resource)
+      const instance=snapshot.id==='turso' && row.metricId.startsWith('turso.daily_instance_')
+      assert.equal(row.resourceId, instance?snapshot.resource+'/instance/75a4c28d-67b5-42b6-9822-dafc2962d458':snapshot.resource)
       assert.equal(row.coverage, snapshot.resource === 'account' ? 'account' : 'resource')
       assert.equal(row.source, 'api')
       assert.equal(row.quality, 'actual')

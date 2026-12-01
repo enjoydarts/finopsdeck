@@ -50,6 +50,7 @@ export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected
   'hyperstack.previous_day_vm_cost', 'hyperstack.previous_day_volume_cost', 'hyperstack.previous_day_cluster_cost',
   'hyperstack.active_resource_total_cost', 'hyperstack.inactive_resource_total_cost',
   'runpod.daily_pod_resource_cost', 'runpod.daily_serverless_resource_cost', 'runpod.daily_network_volume_resource_cost', 'runpod.daily_cluster_resource_cost',
+  'turso.upcoming_invoice_amount', 'twilio.daily_category_price', 'twilio.daily_group_product_price',
   'vultr.pending_charges', 'upcloud.current_month_usage_cost')
   THEN 'cost' ELSE m.kind END`;
 

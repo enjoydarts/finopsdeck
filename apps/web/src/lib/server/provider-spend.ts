@@ -5,7 +5,7 @@ import { activeLeasewebAmounts, auditedCostObservations, currentLeasewebInvoiceR
 import { providerResourceKey } from './provider-resource.ts';
 
 const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify',
-  'atlas_cloud','betterstack','matmul_cloud','northflank','qdrant','runpod','scaleway','venice']);
+  'atlas_cloud','betterstack','matmul_cloud','northflank','qdrant','runpod','scaleway','twilio','venice']);
 const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
 const readingOrder = 'readingAt DESC,observedAt DESC';
 

@@ -2,10 +2,10 @@ import {
   collectHetznerResourcePage, collectNeonResourcePage, collectPostmarkResourcePage, collectQdrantAccountReports,
   collectQdrantResourcePage, collectSentryResourcePage, collectSupabaseResourcePage, collectTursoAccountReports,
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
-  listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResources, listTursoResources, listUpstashResources,
+  listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResourcePage, listTursoResources, listUpstashResources,
   neonPageSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
 } from '../../../../../packages/providers/src/index.ts';
-import type { CollectionPage, CollectionResource, Manifest } from '../../../../../packages/plugin-sdk/src/types.ts';
+import type { CollectionPage, CollectionResource, Manifest, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
 
 interface AccountResourceCollection {
@@ -14,10 +14,11 @@ interface AccountResourceCollection {
   historyResources?: boolean;
   supports?(credentials: Record<string,string>): boolean;
   list(manifest: Manifest, credentials: Record<string,string>, observedAt: string, cursor?: string):
-    Promise<{resources: CollectionResource[]; nextCursor?: string}>;
+    Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
+      Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
-    options: {date?: string; names?: ReadonlyMap<string,string>}): Promise<CollectionPage>;
-  account?(manifest: Manifest, credentials: Record<string,string>, observedAt: string, options: {date?:string}): Promise<CollectionPage>;
+    options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string}): Promise<CollectionPage>;
+  account?(manifest: Manifest, credentials: Record<string,string>, observedAt: string, options: {date?:string;receivedAt?:()=>string}): Promise<CollectionPage>;
 }
 
 export const accountResourceCollections: ReadonlyMap<string,AccountResourceCollection> = new Map([
@@ -25,7 +26,7 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     list:async (manifest,credentials,observedAt) => ({resources:await listUpstashResources(manifest,credentials,observedAt)}),
     collect:collectUpstashResourcePage}],
   ['supabase',{prefix:'project/',batchSize:supabasePageSize,
-    list:async (manifest,credentials,observedAt) => ({resources:await listSupabaseResources(manifest,credentials,observedAt)}),
+    list:(manifest,credentials,observedAt,cursor) => listSupabaseResourcePage(manifest,credentials,observedAt,undefined,cursor),
     collect:collectSupabaseResourcePage}],
   ['sentry',{prefix:'project/',batchSize:sentryPageSize,
     list:(manifest,credentials,observedAt,cursor) => listSentryResources(manifest,credentials,observedAt,undefined,cursor),
@@ -63,27 +64,54 @@ export async function accountResourceBatch(db: D1Database, connectionId: string,
 }
 
 export async function collectAccountSnapshot(db: D1Database, connectionId: string, settings: AccountResourceCollection, manifest: Manifest,
-  credentials: Record<string,string>, observedAt: string, cursor: string | null): Promise<CollectionPage> {
+  credentials: Record<string,string>, observedAt: string, cursor: string | null, receivedAt?: () => string): Promise<CollectionPage> {
   if (!cursor || cursor.startsWith(inventoryCursorPrefix)) {
     const [list, account] = await Promise.allSettled([
       settings.list(manifest,credentials,observedAt,cursor?.slice(inventoryCursorPrefix.length)),
-      !cursor && settings.account ? settings.account(manifest,credentials,observedAt,{}) : undefined
+      !cursor && settings.account ? settings.account(manifest,credentials,observedAt,{receivedAt}) : undefined
     ] as const);
-    if (list.status === 'rejected' && (account.status === 'rejected' || !account.value)) throw list.reason;
+    if (list.status === 'rejected' && (account.status === 'rejected' || !account.value)) {
+      if (list.reason instanceof ProviderError && account.status === 'rejected' && account.reason instanceof ProviderError) {
+        throw new ProviderError(list.reason.code,Math.max(list.reason.retryAt ?? 0,account.reason.retryAt ?? 0) || undefined,
+          list.reason.httpStatus,[...(list.reason.sources ?? []),...(account.reason.sources ?? [])]);
+      }
+      throw list.reason;
+    }
     const inventory = list.status === 'fulfilled' ? list.value : undefined;
     const page: CollectionPage = account.status === 'fulfilled' && account.value ? account.value : {observations:[]};
     const failure = list.status === 'rejected' ? list.reason : account.status === 'rejected' ? account.reason : undefined;
-    const error = page.error ?? (failure instanceof ProviderError ? failure.code : failure ? 'upstream_error' : undefined);
-    const retryAt = Math.max(page.retryAt ?? 0,failure instanceof ProviderError ? failure.retryAt ?? 0 : 0) || undefined;
-    if (!inventory) return {...page,error,retryAt};
+    const error = page.error ?? inventory?.error ?? (failure instanceof ProviderError ? failure.code : failure ? 'upstream_error' : undefined);
+    const retryAt = Math.max(page.retryAt ?? 0,inventory?.retryAt ?? 0,failure instanceof ProviderError ? failure.retryAt ?? 0 : 0) || undefined;
+    const sources = [
+      ...(page.sources ?? (account.status === 'rejected' && account.reason instanceof ProviderError ? account.reason.sources : undefined) ?? []),
+      ...(inventory?.sources ?? (list.status === 'rejected' && list.reason instanceof ProviderError ? list.reason.sources : undefined) ?? [])
+    ];
+    if (!inventory) return {...page,error,retryAt,sources};
     if (inventory.nextCursor && inventoryCursorPrefix + inventory.nextCursor === cursor) throw new ProviderError('invalid_response');
     // Queue continuation occurs after this page is committed to the durable inventory.
     const next = inventory.nextCursor ? inventoryCursorPrefix + inventory.nextCursor :
       cursor || inventory.resources.length ? settings.prefix : undefined;
-    return {...page,error,retryAt,resources:inventory.resources,nextCursor:next};
+    const observations = inventory.observations ? [...page.observations,...inventory.observations] : page.observations;
+    const refreshResourceMetrics = inventory.refreshResourceMetrics
+      ? [...(page.refreshResourceMetrics ?? []),...inventory.refreshResourceMetrics] : page.refreshResourceMetrics;
+    return {...page,observations,error,retryAt,sources,refreshResourceMetrics,resources:inventory.resources,nextCursor:next};
   }
   const batch = await accountResourceBatch(db,connectionId,settings,cursor);
   if (!batch.entries.length) return {observations:[]};
-  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names});
+  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt});
   return {...page,nextCursor:batch.after ?? undefined};
+}
+
+export function scopedMetricRefreshWrites(db: D1Database,
+  job: {connectionId:string;generation:number;leaseToken:string;observedAt:string}, refreshes: readonly ResourceMetricRefresh[] | undefined) {
+  if (!refreshes?.length) return [];
+  return [db.prepare(`DELETE FROM metric_current AS m WHERE m.connection_id = ? AND m.observed_at < ?
+    AND EXISTS (SELECT 1 FROM json_each(?) scopes JOIN json_each(scopes.value,'$.metricIds') metrics
+      WHERE metrics.value = m.metric_id
+        AND (m.resource_id = json_extract(scopes.value,'$.resourceId') OR
+          (json_extract(scopes.value,'$.descendants') = 1 AND
+            substr(m.resource_id,1,length(json_extract(scopes.value,'$.resourceId'))+1) = json_extract(scopes.value,'$.resourceId') || '/')))
+    AND EXISTS (SELECT 1 FROM connections c
+      WHERE c.id = m.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
+    .bind(job.connectionId,job.observedAt,JSON.stringify(refreshes),job.generation,job.leaseToken)];
 }

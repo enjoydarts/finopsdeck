@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "トークンで参照できる各プロジェクトのディスク使用量と API リクエスト数を表示します。",
-  "permissions": "トークン作成時に監視対象を選び、一覧取得に projects_read、ディスク使用量に infra_disk_config_read、リクエスト数に analytics_usage_read を付与してください。",
+  "description": "プロジェクトのストレージとリクエスト、ディスク設定、組織のプランと取得可能な利用枠。",
+  "permissions": "トークンで読み取れる組織とプロジェクトを選択します。組織とプロジェクト一覧にはorganizations_readとorganization_projects_read、プロジェクト計測にはinfra_disk_config_readとanalytics_usage_readが必要です。アドオンの取得にはinfra_add_ons_read、組織プランと利用枠にはorganization_admin_readを指定します。",
   "apiKey": "権限を限定した個人アクセストークン",
   "filesystem_used_bytes": "ファイルシステムの使用量",
   "filesystem_available_bytes": "ファイルシステムの空き容量",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime リクエスト数",
   "rest_requests": "REST リクエスト数",
   "storage_requests": "ストレージ リクエスト数",
-  "api_requests": "API リクエスト数"
+  "api_requests": "API リクエスト数",
+  "last_hour_auth_requests": "直近1時間の認証リクエスト数",
+  "last_hour_realtime_requests": "直近1時間のRealtimeリクエスト数",
+  "last_hour_rest_requests": "直近1時間のRESTリクエスト数",
+  "last_hour_storage_requests": "直近1時間のStorageリクエスト数",
+  "disk_provisioned_gb": "プロビジョニング済みディスク容量",
+  "disk_provisioned_iops": "プロビジョニング済みディスクIOPS",
+  "disk_throughput_bytes_per_second": "プロビジョニング済みディスクのスループット",
+  "disk_autoscale_growth_percent": "ディスクの自動拡張率",
+  "disk_autoscale_min_gb": "自動拡張ディスクの最小容量",
+  "disk_autoscale_max_gb": "自動拡張ディスクの最大容量",
+  "selected_addons": "選択済みのプロジェクトアドオン数",
+  "log_retention_days": "ログ保持期間の上限",
+  "backup_retention_days": "バックアップ保持期間の上限",
+  "function_count_limit": "プロジェクトあたりのプラン標準関数数上限",
+  "realtime_concurrent_user_limit": "プロジェクトあたりのプラン標準Realtime同時利用者数上限",
+  "organization_plan_active": "組織の有効なプラン"
 }

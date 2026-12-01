@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "토큰으로 조회할 수 있는 각 프로젝트의 디스크 사용량과 API 요청 수를 표시합니다.",
-  "permissions": "토큰을 만들 때 모니터링할 리소스를 선택하세요. 프로젝트 목록에는 projects_read, 디스크 사용량에는 infra_disk_config_read, 요청 수에는 analytics_usage_read 권한이 필요합니다.",
+  "description": "프로젝트 스토리지와 요청 수, 디스크 설정, 조직 요금제와 문서화된 한도.",
+  "permissions": "토큰이 읽을 조직과 프로젝트를 선택하세요. 조직 및 프로젝트 검색에는 organizations_read와 organization_projects_read가 필요합니다. 프로젝트 보고서에는 infra_disk_config_read와 analytics_usage_read를, 부가 기능에는 선택적으로 infra_add_ons_read를 부여하세요. 요금제와 기능 한도의 조회에는 organization_admin_read가 필요합니다.",
   "apiKey": "권한이 제한된 개인 액세스 토큰",
   "filesystem_used_bytes": "파일 시스템 사용량",
   "filesystem_available_bytes": "파일 시스템 가용 용량",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime 요청",
   "rest_requests": "REST 요청",
   "storage_requests": "스토리지 요청",
-  "api_requests": "API 요청"
+  "api_requests": "API 요청",
+  "last_hour_auth_requests": "지난 1시간 인증 요청 수",
+  "last_hour_realtime_requests": "지난 1시간 Realtime 요청 수",
+  "last_hour_rest_requests": "지난 1시간 REST 요청 수",
+  "last_hour_storage_requests": "지난 1시간 Storage 요청 수",
+  "disk_provisioned_gb": "프로비저닝된 디스크 용량",
+  "disk_provisioned_iops": "프로비저닝된 디스크 IOPS",
+  "disk_throughput_bytes_per_second": "프로비저닝된 디스크 처리량",
+  "disk_autoscale_growth_percent": "디스크 자동 확장률",
+  "disk_autoscale_min_gb": "디스크 자동 확장 최소 용량",
+  "disk_autoscale_max_gb": "디스크 자동 확장 최대 용량",
+  "selected_addons": "선택한 프로젝트 부가 기능 수",
+  "log_retention_days": "로그 보존 한도",
+  "backup_retention_days": "백업 보존 한도",
+  "function_count_limit": "요금제의 프로젝트별 함수 개수 한도",
+  "realtime_concurrent_user_limit": "요금제의 프로젝트별 Realtime 동시 사용자 한도",
+  "organization_plan_active": "활성 조직 요금제"
 }

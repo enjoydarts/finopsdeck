@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Gemeinsames Kontoguthaben, tägliche Nutzungskosten sowie SMS-, MMS- und Anrufnutzung.",
-  "permissions": "Mit Account SID und Auth Token des Hauptkontos umfasst die tägliche Nutzung dessen Unterkonten. Zugangsdaten eines Unterkontos erfassen nur dieses Konto. Das Auth Token gewährt umfassenden Zugriff.",
+  "description": "Kontoguthaben, Nutzungskosten und Schätzungen der Abrechnungsgruppe über OAuth.",
+  "permissions": "Wählen Sie eine Methode. Verwenden Sie für Gruppenschätzungen den OAuth-Client der Organisation mit twilio/billing-insights/usage/read und die Gruppen-ID. Verwenden Sie Account SID und Auth Token für Kontonutzung und Guthaben. Der Auth Token gewährt umfassenden Zugriff.",
   "apiKey": "Auth Token des Kontos",
   "accountSid": "Konto-SID",
   "account_balance": "Kontostand",
@@ -9,5 +9,14 @@
   "daily_sms": "Tageswerte · SMS",
   "daily_mms": "Tageswerte · MMS",
   "daily_calls": "Tageswerte · Anrufe",
-  "daily_call_minutes": "Tageswerte · Anrufdauer"
+  "daily_call_minutes": "Tageswerte · Anrufdauer",
+  "billingGroupId": "ID der Abrechnungsgruppe",
+  "clientId": "OAuth-Client-ID",
+  "clientSecret": "OAuth-Client-Geheimnis",
+  "daily_account_usage_cost": "Tägliche Nutzungskosten des Kontos",
+  "daily_category_price": "Tägliche Kosten je Kategorie",
+  "daily_category_count": "Tägliche Ereignisse je Kategorie",
+  "daily_category_usage": "Tägliche Nutzung je Kategorie",
+  "daily_group_product_price": "Geschätzte tägliche Produktkosten in der Gruppe",
+  "daily_group_product_usage": "Tägliche Produktnutzung in der Gruppe"
 }

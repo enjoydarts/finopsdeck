@@ -20,7 +20,7 @@ test('a provider without a custom layout uses standard sections and charts', () 
   assert.equal(vercel.sections[0]?.metrics.find(metric => metric.id === 'vercel.daily_billed_cost')?.chart, 'bar')
   assert.equal(vercel.sections[1]?.label, 'usage')
   assert.deepEqual(findProviderDashboard('twilio')!.sections.find(section => section.label === 'balance')?.metrics[0],
-    {id:'twilio.account_balance', chart:'line', grain:'unknown'})
+    {id:'twilio.account_balance', chart:'line', grain:'instant'})
   const supabase = findProviderDashboard('supabase')!
   assert.equal(supabase.sections.find(section => section.label === 'resources')?.metrics[0]?.chart, 'line')
   assert.equal(supabase.sections.find(section => section.label === 'usage')?.metrics[0]?.chart, 'point')

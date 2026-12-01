@@ -1,4 +1,5 @@
 import { supabaseAdapter } from '../supabase/adapter.ts'
+import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
 import { awsAdapter } from '../aws/adapter.ts'
 import { ociUsageAdapter } from '../oci/adapter.ts'
 import { waveAdapters } from './usage-adapters.ts'
@@ -46,6 +47,12 @@ export interface Adapter extends Endpoint {
   optionalNotFound?: true
   /** Successful reads replace these current metric families. Keys are relative to the provider. */
   refreshMetrics?: readonly string[]
+  /** Descendant or exact resource families corroborated by the decoded snapshot payload. */
+  decodeResourceRefresh?: (payload:Record<string,unknown>,ctx:ReadContext)=>readonly ResourceMetricRefresh[]
+  /** Separately validated snapshot details delivered in the same HTTP response as this source. */
+  embeddedReport?: {source:string;decode:(payload:Record<string,unknown>,ctx:ReadContext)=>{
+    metrics:RawMetric[];refresh?:readonly ResourceMetricRefresh[]
+  }}
   snapshot?: false
   allowEmpty?: true
 }

@@ -31,6 +31,20 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['turso', ([
+    ['organization_rows_read','active_plan_rows_read_limit','rows','calendar'],
+    ['organization_rows_written','active_plan_rows_written_limit','rows','calendar'],
+    ['organization_bytes_synced','active_plan_bytes_synced_limit','bytes','calendar'],
+    ['organization_storage_bytes','active_plan_storage_limit_bytes','bytes','instant'],
+    ['organization_databases','active_plan_database_limit','count','instant'],
+    ['organization_locations','active_plan_location_limit','count','instant'],
+    ['organization_groups','active_plan_group_limit','count','instant']
+  ] as const).map(([used,limit,unit,windowType]): Rule => ({
+    used,limit,unit,windowType,kind:'included',
+    usageKind:windowType === 'calendar' ? 'period_total' : 'gauge',scope:'account',
+    resourcePattern:/^organization\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/,
+    ...(windowType === 'calendar' ? {cadence:'month',timezone:'UTC'} : {}),sourceRef:'turso.organization.subscription-limits'
+  }))],
   ['apify', apifyMeters.map(([field,,key,unit]): Rule => ({
     used:apifyUsedKey(key),limit:key+'_limit',kind:'hard_limit',usageKind:'gauge',unit,
     ...(unit === 'money' ? {currency:'USD'} : {}),resourcePattern:/^account$/,scope:'account',
@@ -105,7 +119,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const requiresWindow = ['apify','aws','posthog','upcloud','venice'].includes(providerId);
+  const requiresWindow = ['apify','aws','posthog','turso','upcloud','venice'].includes(providerId);
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
@@ -129,9 +143,10 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           used.observedAt < used.periodStart || used.observedAt >= used.periodEnd!)) continue;
       try {
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
+        const limitKind = providerId === 'turso' && limit.quotaLimitKind === 'unlimited' ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
-          used: amount, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
+          used: amount, limit: limitKind === 'finite' ? limit.value : null, limitKind, unit: rule.unit, currency: rule.currency ?? null,
           kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
           windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
           timezone: rule.timezone ?? null, observedAt: providerId === 'upcloud' ? used.providerUpdatedAt! : used.observedAt,
@@ -161,11 +176,11 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || (providerId !== 'apify' && providerId !== 'venice')) return [];
+  if (!refreshed || !['apify','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;
   return (rules.get(providerId) ?? []).filter(rule =>
-    seen.has(fullKey(rule.used)) && seen.has(fullKey(rule.limit)) && !current.has(fullKey(rule.used))
+    (providerId === 'turso' || seen.has(fullKey(rule.used))) && seen.has(fullKey(rule.limit)) && !current.has(fullKey(rule.used))
   ).map(rule => fullKey(rule.used));
 }

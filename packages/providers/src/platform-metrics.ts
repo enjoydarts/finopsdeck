@@ -276,8 +276,15 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
   turso:[
     ['daily_storage_bytes','bytes','gauge'],
     ...declared(tursoOrganizationUsageFields),...declared(tursoPlanFields),
-    ['upcoming_invoice_amount','money','cost'],['outstanding_invoice_amount','money','cost'],
-    ['issued_invoice_amount','money','cost']
+    ...tursoPlanFields.map(([,id,unit]): Metric => ['active_'+id,unit,'limit']),
+    ['upcoming_invoice_amount','money','gauge'],['issued_invoice_amount','money','cost'],
+    ['subscription_active_plan','count','gauge'],['subscription_overages_enabled','count','gauge'],
+    ['daily_instance_rows_read','rows','period_total'],['daily_instance_rows_written','rows','period_total'],
+    ['daily_instance_bytes_synced','bytes','period_total'],['daily_instance_storage_bytes','bytes','gauge'],
+    ...['database','instance'].flatMap((scope): Metric[] => [
+      ['cycle_'+scope+'_rows_read','rows','period_total'],['cycle_'+scope+'_rows_written','rows','period_total'],
+      ['cycle_'+scope+'_bytes_synced','bytes','period_total'],['cycle_'+scope+'_storage_bytes','bytes','gauge']
+    ])
   ],
   sentry:[
     ...sentryOutcomes.filter(outcome => outcome !== 'accepted' && outcome !== 'rate_limited').map((outcome): Metric => [outcome + '_attachment_bytes','bytes','period_total']),
@@ -285,7 +292,13 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ...sentryEventCategories.flatMap(category => sentryOutcomes.map((outcome): Metric => [outcome + '_' + category + '_events','count','period_total'])),
     ...['profile_duration','profile_duration_ui'].flatMap(category => sentryOutcomes.map((outcome): Metric => [outcome + '_' + category + '_ms','ms','period_total']))
   ],
-  supabase:[...declared(supabaseServiceFields),['api_requests','requests','period_total']],
+  supabase:[...declared(supabaseServiceFields),['api_requests','requests','gauge'],
+    ...['auth','realtime','rest','storage'].map((service):Metric => ['last_hour_'+service+'_requests','requests','gauge']),
+    ['disk_provisioned_gb','gigabytes','gauge'],['disk_provisioned_iops','operations_per_second','gauge'],
+    ['disk_throughput_bytes_per_second','bytes_per_second','gauge'],['disk_autoscale_growth_percent','percent','gauge'],
+    ['disk_autoscale_min_gb','gigabytes','gauge'],['disk_autoscale_max_gb','gigabytes','gauge'],['selected_addons','count','gauge'],
+    ['log_retention_days','days','limit'],['backup_retention_days','days','limit'],
+    ['function_count_limit','count','limit'],['realtime_concurrent_user_limit','count','limit'],['organization_plan_active','count','gauge']],
   fal:[
     ['daily_billed_usage_cost','money','cost'],['daily_billed_usage_subtotal','money','cost'],
     ['daily_billed_usage_discount','money','cost'],['daily_billing_events','requests','period_total'],

@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "공유 계정 잔액과 일별 사용 요금, SMS, MMS 및 통화 사용량을 표시합니다.",
-  "permissions": "상위 계정의 Account SID와 Auth Token으로 연결하면 일별 사용량에 하위 계정이 포함됩니다. 하위 계정으로 연결하면 해당 계정만 집계합니다. Auth Token은 광범위한 접근 권한을 부여합니다.",
+  "description": "계정 잔액과 사용료, OAuth로 조회한 청구 그룹 예상 비용.",
+  "permissions": "한 가지 방법을 선택하세요. 그룹 예상 비용에는 twilio/billing-insights/usage/read 권한이 있는 조직 OAuth 클라이언트 자격 증명과 청구 그룹 ID를 사용하세요. 계정 사용량과 잔액에는 Account SID와 Auth Token을 사용하세요. Auth Token은 광범위한 접근 권한을 부여합니다.",
   "apiKey": "계정 Auth Token",
   "accountSid": "계정 SID",
   "account_balance": "계정 잔액",
@@ -9,5 +9,14 @@
   "daily_sms": "일일 · SMS",
   "daily_mms": "일일 · MMS",
   "daily_calls": "일일 · 통화",
-  "daily_call_minutes": "일일 · 통화 시간"
+  "daily_call_minutes": "일일 · 통화 시간",
+  "billingGroupId": "청구 그룹 ID",
+  "clientId": "OAuth 클라이언트 ID",
+  "clientSecret": "OAuth 클라이언트 시크릿",
+  "daily_account_usage_cost": "계정 일일 사용료",
+  "daily_category_price": "카테고리별 일일 비용",
+  "daily_category_count": "카테고리별 일일 이벤트 수",
+  "daily_category_usage": "카테고리별 일일 사용량",
+  "daily_group_product_price": "청구 그룹 제품별 일일 예상 비용",
+  "daily_group_product_usage": "청구 그룹 제품별 일일 사용량"
 }

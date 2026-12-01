@@ -5,13 +5,13 @@ import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
 import {
   bunnyBillingFields, bunnyNestedBillingFields, elevenLabsSubscriptionFields, neonProjectGaugeFields,
-  neonProjectQuotaFields, neonProjectUsageFields, tursoOrganizationUsageFields,
-  tursoPlanFields, upstashDailyFields, upstashLimitFields, upstashLiveFields, upstashMonthlyFields
+  neonProjectQuotaFields, neonProjectUsageFields, upstashDailyFields, upstashLimitFields, upstashLiveFields, upstashMonthlyFields
 } from './platform-metrics.ts'
 import { hetznerHistory } from './hetzner-history.ts'
 import { sentryExtraReports } from './report-adapters.ts'
 import { cloudinaryHistory } from './usage-expansion-adapters.ts'
 import {falReports} from '../fal/adapter.ts'
+import {tursoReports} from '../turso/adapter.ts'
 import { isUpstashCommandUpperBound } from '../upstash/limits.ts'
 import { supabaseUsageReads } from '../supabase/adapter.ts'
 
@@ -350,54 +350,6 @@ function qdrantBreakdown(row: Record<string,unknown>, ctx: ReadContext): RawMetr
   return result
 }
 
-function tursoOrganizationUsage(row: Record<string,unknown>): RawMetric[] {
-  return optionalFields(object(object(row.organization).usage),tursoOrganizationUsageFields)
-}
-
-function tursoPlans(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(row.plans)) throw new ProviderError('invalid_response')
-  const names = new Set<string>()
-  return row.plans.flatMap((raw): RawMetric[] => {
-    const plan = object(raw)
-    if (typeof plan.name !== 'string' || !/^[a-z0-9_-]{1,48}$/.test(plan.name) || names.has(plan.name)) {
-      throw new ProviderError('invalid_response')
-    }
-    names.add(plan.name)
-    const resourceId = ctx.resourceId + '/plan/' + plan.name
-    return optionalFields(object(plan.quotas),tursoPlanFields,{resourceId,coverage:'resource'})
-  })
-}
-
-function tursoInvoices(row: Record<string,unknown>, ctx: ReadContext, upcoming: boolean): RawMetric[] {
-  if (!Array.isArray(row.invoices) || (upcoming && row.invoices.length > 1)) throw new ProviderError('invalid_response')
-  if (upcoming) {
-    if (!row.invoices.length) return []
-    const invoice = object(row.invoices[0])
-    return [['upcoming_invoice_amount',invoice.amount_due,{currency:'USD',quality:'estimated'}]]
-  }
-  let outstanding = '0'
-  let anyOutstanding = false
-  const invoiceNumbers = new Set<string>()
-  const metrics: RawMetric[] = []
-  for (const raw of row.invoices) {
-    const invoice = object(raw)
-    const number = invoice.invoice_number
-    if (typeof number !== 'string' || !/^[A-Za-z0-9_-]{1,60}$/.test(number) || invoiceNumbers.has(number)) {
-      throw new ProviderError('invalid_response')
-    }
-    invoiceNumbers.add(number)
-    const amount = decimal(invoice.amount_due)
-    metrics.push(['issued_invoice_amount',amount,{currency:'USD',resourceId:ctx.resourceId + '/invoice/' + number,coverage:'resource'}])
-    if (invoice.paid_at == null) {
-      outstanding = combineDecimals(outstanding,amount,'add')
-      anyOutstanding = true
-    }
-  }
-  if (anyOutstanding) metrics.push(['outstanding_invoice_amount',outstanding,{currency:'USD'}])
-  return metrics
-}
-
-const tursoResource = (credentials: Readonly<Record<string,string>>) => 'organization/' + credentials.organization
 const qdrantAccount = (credentials: Readonly<Record<string,string>>) => 'account/' + credentials.accountUuid!.toLowerCase()
 const qdrantCluster = (credentials: Readonly<Record<string,string>>) => 'cluster/' + credentials.clusterId!.toLowerCase()
 const qdrantMetering = '/api/metering/v1/accounts/{accountUuid}'
@@ -421,12 +373,7 @@ export const platformSupplemental = new Map<string, readonly SupplementalAdapter
     {path:qdrantMetering + '/usage-breakdown',auth:'qdrant',history:'month',window:'previous_utc_month_start_end_time',decode:qdrantBreakdown,resourceId:qdrantAccount},
     {path:qdrantMonitoring + '/summary-metrics',auth:'qdrant',decode:qdrantCapacity,resourceId:qdrantCluster}
   ]],
-  ['turso',[
-    {path:'/v1/organizations/{organization}/usage',auth:'bearer',decode:tursoOrganizationUsage,resourceId:tursoResource},
-    {path:'/v1/organizations/{organization}/plans',auth:'bearer',decode:tursoPlans,resourceId:tursoResource},
-    {path:'/v1/organizations/{organization}/invoices?type=issued',auth:'bearer',decode:(row,ctx) => tursoInvoices(row,ctx,false),resourceId:tursoResource},
-    {path:'/v1/organizations/{organization}/invoices?type=upcoming',auth:'bearer',decode:(row,ctx) => tursoInvoices(row,ctx,true),resourceId:tursoResource}
-  ]],
+  ['turso',tursoReports],
   ['fal',falReports],
   ['sentry',sentryExtraReports],
   ['hetzner',[hetznerHistory]],

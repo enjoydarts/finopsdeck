@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Festplattennutzung und API-Anfragen pro Projekt, auf das das Token zugreifen kann.",
-  "permissions": "Wähle beim Erstellen des Tokens die zu überwachenden Ressourcen. Erteile projects_read für die Projektliste, infra_disk_config_read für die Festplattennutzung und analytics_usage_read für die Anzahl der Anfragen.",
+  "description": "Projektspeicher und -anfragen, Festplattenkonfiguration, Organisationstarife und dokumentierte Limits.",
+  "permissions": "Wählen Sie die Organisationen und Projekte, die das Token lesen darf. Die Erkennung erfordert organizations_read und organization_projects_read. Projektberichte benötigen infra_disk_config_read, analytics_usage_read und optional infra_add_ons_read. Tarife und Berechtigungen erfordern organization_admin_read.",
   "apiKey": "Eingeschränktes persönliches Zugriffstoken",
   "filesystem_used_bytes": "Belegter Speicherplatz im Dateisystem",
   "filesystem_available_bytes": "Verfügbarer Speicherplatz im Dateisystem",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime Anfragen",
   "rest_requests": "REST Anfragen",
   "storage_requests": "Speicher Anfragen",
-  "api_requests": "API Anfragen"
+  "api_requests": "API Anfragen",
+  "last_hour_auth_requests": "Authentifizierungsanfragen der letzten Stunde",
+  "last_hour_realtime_requests": "Realtime-Anfragen der letzten Stunde",
+  "last_hour_rest_requests": "REST-Anfragen der letzten Stunde",
+  "last_hour_storage_requests": "Storage-Anfragen der letzten Stunde",
+  "disk_provisioned_gb": "Bereitgestellte Festplattenkapazität",
+  "disk_provisioned_iops": "Bereitgestellte Festplatten-IOPS",
+  "disk_throughput_bytes_per_second": "Bereitgestellter Festplattendurchsatz",
+  "disk_autoscale_growth_percent": "Automatische Erweiterung der Festplatte",
+  "disk_autoscale_min_gb": "Minimale automatisch skalierte Festplattenkapazität",
+  "disk_autoscale_max_gb": "Maximale automatisch skalierte Festplattenkapazität",
+  "selected_addons": "Ausgewählte Projekt-Add-ons",
+  "log_retention_days": "Aufbewahrungsgrenze für Protokolle",
+  "backup_retention_days": "Aufbewahrungsgrenze für Sicherungen",
+  "function_count_limit": "Tariflimit für Funktionen je Projekt",
+  "realtime_concurrent_user_limit": "Tariflimit für gleichzeitige Realtime-Nutzer je Projekt",
+  "organization_plan_active": "Aktiver Organisationstarif"
 }

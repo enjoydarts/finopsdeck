@@ -29,6 +29,13 @@ const layouts = new Map<string, ProviderDashboardLayout>([
   ['vercel', {
     sections: [{id:'billing',label:'billing',metricIds:['vercel.daily_billed_cost','vercel.daily_effective_cost']}]
   }],
+  ['twilio', {
+    sections: [{id:'billing',label:'billing',metricIds:['twilio.daily_account_usage_cost','twilio.daily_group_product_price',
+      'twilio.daily_category_price','twilio.daily_reported_usage_cost']}]
+  }],
+  ['turso', {
+    sections: [{id:'billing',label:'billing',metricIds:['turso.issued_invoice_amount','turso.upcoming_invoice_amount']}]
+  }],
   ['cloudflare', {
     sections: [
       {id:'billing', label:'billing', metricIds:[

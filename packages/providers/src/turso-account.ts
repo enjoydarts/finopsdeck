@@ -1,4 +1,6 @@
-import {createProviderHttp,instant,object,previousUtcDay,ProviderError,type CollectionPage,type CollectionResource,type Manifest} from '../../plugin-sdk/src/index.ts'
+import {createProviderHttp,instant,previousUtcDay,ProviderError,type CollectionPage,type CollectionResource,type CollectionSource,type Manifest} from '../../plugin-sdk/src/index.ts'
+import {tursoInventoryPath} from '../../plugin-sdk/src/turso.ts'
+import {applyTursoSubscription,checked,envelope} from '../turso/adapter.ts'
 import {adapters} from './collectors.ts'
 import {collectReports} from './collection-reports.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
@@ -16,15 +18,14 @@ function tursoCredentials(credentials: Record<string,string>) {
   return account
 }
 
-export async function listTursoResources(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
-  fetcher: typeof fetch = fetch): Promise<{resources: CollectionResource[]}> {
-  const endpoint = {auth:'bearer' as const,path:'/v1/organizations/{organization}/databases'}
-  const payload = object(await createProviderHttp(manifest,endpoint,tursoCredentials(credentials),fetcher,undefined,observedAt).get())
-  if (!Array.isArray(payload.databases)) throw new ProviderError('invalid_response')
+async function readInventory(manifest: Manifest,credentials: Record<string,string>,observedAt: string,fetcher:typeof fetch) {
+  const endpoint = {auth:'bearer' as const,path:tursoInventoryPath}
+  const rows = envelope(await createProviderHttp(manifest,endpoint,tursoCredentials(credentials),fetcher,undefined,observedAt).get(),'databases')
+  if (!Array.isArray(rows)) throw new ProviderError('invalid_response')
   const ids = new Set<string>()
   const names = new Set<string>()
-  return {resources:payload.databases.map(value => {
-    const {DbId,Name} = object(value)
+  return rows.map(value => {
+    const {DbId,Name} = checked(value)
     if (typeof DbId !== 'string' || !uuid.test(DbId) || typeof Name !== 'string' || !namePattern.test(Name)) {
       throw new ProviderError('invalid_response')
     }
@@ -33,15 +34,27 @@ export async function listTursoResources(manifest: Manifest,credentials: Record<
     ids.add(id)
     names.add(Name)
     return {id,name:Name}
-  })}
+  })
+}
+
+export async function listTursoResources(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
+  fetcher: typeof fetch = fetch): Promise<{resources: CollectionResource[];sources:CollectionSource[]}> {
+  const id='turso-database-inventory'
+  try {
+    const resources=await readInventory(manifest,credentials,observedAt,fetcher)
+    return {resources,sources:[{id,status:resources.length?'available':'no_data'}]}
+  } catch(cause) {
+    const error=cause instanceof ProviderError?cause:new ProviderError('upstream_error')
+    throw new ProviderError(error.code,error.retryAt,error.httpStatus,[{id,status:'unavailable',error:error.code}])
+  }
 }
 
 export function collectTursoAccountReports(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
-  {date,fetcher = fetch}: {date?:string;fetcher?:typeof fetch} = {}): Promise<CollectionPage> {
+  {date,fetcher = fetch,receivedAt}: {date?:string;fetcher?:typeof fetch;receivedAt?:()=>string} = {}): Promise<CollectionPage> {
   if (date !== undefined) return Promise.resolve({observations:[]})
   const account = tursoCredentials(credentials)
   const reports = supplementalAdapters.get('turso')!
-  return collectReports(manifest,account,reports.map(adapter => ({adapter,asOf:observedAt,resourceId:'organization/' + account.organization})),fetcher)
+  return collectReports(manifest,account,reports.map(adapter => ({adapter,asOf:observedAt,receivedAt,resourceId:'organization/' + account.organization})),fetcher).then(applyTursoSubscription)
 }
 
 export async function collectTursoResourcePage(manifest: Manifest,credentials: Record<string,string>,ids: readonly string[],
@@ -57,32 +70,45 @@ export async function collectTursoResourcePage(manifest: Manifest,credentials: R
     const name = names?.get(id)
     if (!name || !namePattern.test(name) || !id.startsWith('database/') || !uuid.test(id.slice(9))) throw new ProviderError('invalid_response')
     const page = await collectReports(scoped,{...values,databaseId:name},[{
-      resourceId:id,asOf,adapter:{...usage,resourceId:undefined,decode(row,context) {
-        const reported = object(row.database).uuid
-        if (typeof reported !== 'string' || 'database/' + reported.toLowerCase() !== id) throw new ProviderError('invalid_response')
-        return usage.decode(row,context)
-      }}
-    }],fetcher)
-    return page.observations.map(point => ({...point,observedAt:current}))
+      resourceId:id,asOf,adapter:usage
+    }],fetcher,date===undefined?'snapshot':'history')
+    return {...page,observations:page.observations.map(point => ({...point,observedAt:current}))}
   }))
-  const observations = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
+  const observations = results.flatMap(result => result.status === 'fulfilled' ? result.value.observations : [])
+  const refreshResourceMetrics = results.flatMap(r=>r.status==='fulfilled'?r.value.refreshResourceMetrics??[]:[])
   const sources: NonNullable<CollectionPage['sources']> = results.map((result,index) => result.status === 'fulfilled' ? {
-    id:ids[index]!,status:result.value.length ? 'available' : 'no_data'
+    id:ids[index]!,status:result.value.observations.length ? 'available' : 'no_data'
   } : {id:ids[index]!,status:'unavailable',error:result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'})
-  return {observations,sources,error:sources.find(source => source.error)?.error}
+  const retryAt=Math.max(0,...results.map(r=>r.status==='rejected'&&r.reason instanceof ProviderError?r.reason.retryAt??0:0))
+  return {observations,sources,...(refreshResourceMetrics.length?{refreshResourceMetrics}:{}),
+    error:sources.find(s=>s.error==='rate_limited')?.error??sources.find(s=>s.error)?.error,retryAt:retryAt||undefined}
 }
 
 export async function collectTursoInventoryPage(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
-  fetcher: typeof fetch,cursor?:string,date?:string): Promise<CollectionPage> {
+  fetcher: typeof fetch,cursor?:string,date?:string,receivedAt?:()=>string): Promise<CollectionPage> {
   if (cursor !== undefined && (!cursor.startsWith('database/') || !uuid.test(cursor.slice(9)))) throw new ProviderError('unsupported_cursor')
-  const {resources} = await listTursoResources(manifest,credentials,observedAt,fetcher)
+  const [inventory,report]=await Promise.allSettled([listTursoResources(manifest,credentials,observedAt,fetcher),
+    !cursor && date===undefined ? collectTursoAccountReports(manifest,credentials,observedAt,{fetcher,receivedAt}) : Promise.resolve(null)])
+  const failure=(cause:unknown)=>cause instanceof ProviderError ? cause : new ProviderError('upstream_error')
+  const account=report.status==='fulfilled'?report.value:{observations:[],sources:failure(report.reason).sources,error:failure(report.reason).code,retryAt:failure(report.reason).retryAt}
+  if(inventory.status==='rejected'){
+    const cause=failure(inventory.reason)
+    const sources=[...(account?.sources??[]),...(cause.sources??[])]
+    const retryAt=Math.max(cause.retryAt??0,account?.retryAt??0)||undefined
+    const error=account?.error==='rate_limited'?account.error:cause.code
+    if(report.status==='rejected'||!account) throw new ProviderError(error,retryAt,cause.httpStatus,sources)
+    return {...account,sources,error,retryAt}
+  }
+  const {resources}=inventory.value
   const unprocessed = resources.filter(resource => !cursor || resource.id > cursor).sort((a,b) => a.id.localeCompare(b.id))
   const selection = unprocessed.slice(0,tursoPageSize)
   const page = await collectTursoResourcePage(manifest,credentials,selection.map(({id}) => id),observedAt,{
     date,fetcher,names:new Map(selection.map(({id,name}) => [id,name]))
   })
-  const account = !cursor && date === undefined ? await collectTursoAccountReports(manifest,credentials,observedAt,{fetcher})
-    .catch(cause => ({observations:[],error:cause instanceof ProviderError ? cause.code : 'upstream_error' as const})) : null
-  return {...page,resources:selection,observations:[...(account?.observations ?? []),...page.observations],error:page.error ?? account?.error,
+  const refreshResourceMetrics=[...(account?.refreshResourceMetrics??[]),...(page.refreshResourceMetrics??[])]
+  return {...account,...page,resources:selection,observations:[...(account?.observations ?? []),...page.observations],
+    ...(refreshResourceMetrics.length?{refreshResourceMetrics}:{}),
+    sources:[...(account?.sources??[]),...inventory.value.sources,...(page.sources??[])],
+    error:account?.error==='rate_limited'?account.error:page.error??account?.error,retryAt:Math.max(page.retryAt??0,account?.retryAt??0)||undefined,
     nextCursor:unprocessed.length > selection.length ? selection.at(-1)!.id : undefined}
 }

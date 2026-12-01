@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "查看權杖可存取的每個專案的磁碟用量和 API 請求數。",
-  "permissions": "建立權杖時選擇要監控的資源，並授予 projects_read 以列出專案、infra_disk_config_read 以讀取磁碟用量、analytics_usage_read 以讀取請求數。",
+  "description": "專案儲存與請求、磁碟設定、組織方案和公開的用量上限。",
+  "permissions": "請選擇權杖可讀取的組織和專案。列出組織及專案需要 organizations_read 和 organization_projects_read。專案指標需要 infra_disk_config_read 和 analytics_usage_read，附加功能可選用 infra_add_ons_read。方案與權益需要 organization_admin_read。",
   "apiKey": "限定權限的個人存取權杖",
   "filesystem_used_bytes": "檔案系統已用空間",
   "filesystem_available_bytes": "檔案系統可用空間",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime 請求數",
   "rest_requests": "REST 請求數",
   "storage_requests": "儲存 請求數",
-  "api_requests": "API 請求數"
+  "api_requests": "API 請求數",
+  "last_hour_auth_requests": "過去一小時的驗證請求",
+  "last_hour_realtime_requests": "過去一小時的Realtime請求",
+  "last_hour_rest_requests": "過去一小時的REST請求",
+  "last_hour_storage_requests": "過去一小時的Storage請求",
+  "disk_provisioned_gb": "已佈建磁碟容量",
+  "disk_provisioned_iops": "已佈建磁碟IOPS",
+  "disk_throughput_bytes_per_second": "已佈建磁碟輸送量",
+  "disk_autoscale_growth_percent": "磁碟自動擴充比例",
+  "disk_autoscale_min_gb": "自動擴充磁碟最小容量",
+  "disk_autoscale_max_gb": "自動擴充磁碟最大容量",
+  "selected_addons": "已選專案附加功能數",
+  "log_retention_days": "記錄保留期限",
+  "backup_retention_days": "備份保留期限",
+  "function_count_limit": "方案規定的每專案函式數上限",
+  "realtime_concurrent_user_limit": "方案規定的每專案 Realtime 同時使用者人數上限",
+  "organization_plan_active": "組織目前方案"
 }

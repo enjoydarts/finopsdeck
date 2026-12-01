@@ -17,6 +17,7 @@ export interface ProviderDefinition {
   risk:ConnectionDefinition['risk']
   scopes?:readonly string[]
   fields?:readonly CredentialField[]
+  connections?:readonly ConnectionDefinition[]
   minIntervalSeconds?:number
   maxRequests?:number
   metrics:readonly ProviderMetric[]

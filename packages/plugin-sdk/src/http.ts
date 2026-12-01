@@ -1,6 +1,9 @@
+import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
 import {falRoutes,falPageBudget,falReportUrl,falCursor} from './fal.ts'
+import {twilioReader,validateTwilioCredentials} from './twilio.ts'
+import {tursoAccountPaths,tursoDatabasePath,tursoInventoryPath} from './turso.ts'
 import {aircloudRoutes,aircloudPageBudgets,aircloudPageSize} from './aircloud.ts'
 import {cloudinaryAdminPath,cloudinaryBillingPath,cloudinaryPreviousYearPath,cloudinaryOrigins} from './cloudinary.ts'
 import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
@@ -69,10 +72,12 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
+  if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
   if (manifest.id === 'mongodb_atlas' && (!/^[a-f\d]{24}$/.test(credentials.organizationId ?? '') ||
     !/^[a-zA-Z0-9_-]+$/.test(credentials.clientId ?? '') || !/^[a-zA-Z0-9_-]+$/.test(credentials.clientSecret ?? ''))) {
     throw new ProviderError('invalid_credentials')
   }
+  if (manifest.id === 'supabase' && credentials.projectId !== undefined && !supabaseProjectRef.test(credentials.projectId)) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'posthog' && credentials.region !== 'us' && credentials.region !== 'eu') throw new ProviderError('invalid_credentials')
   if (manifest.id === 'clickhouse_cloud' && !uuid.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'datadog' && !datadogSites.some(site => site === credentials.site)) throw new ProviderError('invalid_credentials')
@@ -259,8 +264,14 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+      const supabase = requestUrl.origin === 'https://api.supabase.com'
+      if (supabase && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const twilio = auth === 'twilio'
+      if (twilio && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const fal = requestUrl.origin === 'https://api.fal.ai'
+      const turso = requestUrl.origin === 'https://api.turso.tech'
+      if (turso && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       if (fal && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const brightData = requestUrl.origin === 'https://api.brightdata.com'
       const wasabi = auth === 'wasabi-stats'
@@ -293,7 +304,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        turso || twilio || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -305,14 +316,14 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       }
       if (response.status === 429) {
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
-        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank ? 'relative' :
+        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (cloudinary && response.status === 420) {
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -329,6 +340,51 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if (manifest.id === 'turso') {
+    const origin='https://api.turso.tech'
+    const database=endpoint.path===tursoDatabasePath
+    if (!manifest.allowedOrigins.includes(origin) || endpoint.auth!=='bearer' || endpoint.origin!==undefined ||
+      endpoint.json || endpoint.graphql || endpoint.emptyPost || endpoint.responseFormat || endpoint.awsOperation || endpoint.awsNextToken ||
+      endpoint.ociGrouping || endpoint.mistralUsage || endpoint.pageParameter ||
+      (database ? !credentials.databaseId || endpoint.window!=='previous_utc_day_from_to' :
+        endpoint.window!==undefined || ![tursoInventoryPath,...tursoAccountPaths].includes(endpoint.path))) throw new ProviderError('invalid_manifest')
+    const path=endpoint.path.replace('{organization}',credentials.organization!).replace('{databaseId}',credentials.databaseId??'')
+    const url=new URL(path,origin)
+    if(database){
+      const period=previousUtcDay(instant(asOf,true))
+      url.searchParams.set('from',period.periodStart)
+      url.searchParams.set('to',period.periodEnd)
+    }
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
+      if(used) throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'bearer')).payload
+    }}
+  }
+  if (manifest.id === 'twilio' || endpoint.auth === 'twilio') {
+    if (manifest.id !== 'twilio' || endpoint.auth !== 'twilio' || endpoint.origin !== undefined || endpoint.json || endpoint.window || endpoint.graphql ||
+      endpoint.emptyPost || endpoint.responseFormat || endpoint.pageParameter || endpoint.awsOperation || endpoint.awsNextToken ||
+      endpoint.ociGrouping || endpoint.mistralUsage) throw new ProviderError('invalid_manifest')
+    return twilioReader(manifest,endpoint.path,credentials,asOf,async(url,init)=>
+      (await fetchProviderJson(url,()=>init,fetcher,deadline,'twilio')).payload)
+  }
+  if (manifest.id === 'supabase') {
+    const origin = 'https://api.supabase.com'
+    const path = supabaseReadPath(endpoint.path,credentials.projectId)
+    if (!path || !manifest.allowedOrigins.includes(origin) || endpoint.auth !== 'bearer' || endpoint.origin || endpoint.window ||
+      endpoint.json || endpoint.graphql || endpoint.emptyPost || endpoint.responseFormat || endpoint.awsOperation || endpoint.awsNextToken ||
+      endpoint.ociGrouping || endpoint.mistralUsage || endpoint.pageParameter) throw new ProviderError('invalid_manifest')
+    let used = false
+    return {async get(cursor) {
+      if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+      if (used) throw new ProviderError('upstream_error')
+      used = true
+      return (await fetchProviderJson(new URL(path,origin),() => ({method:'GET',
+        headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'bearer')).payload
+    }}
+  }
   if (manifest.id === 'fal') {
     const scope = credentials.falReportScope ?? 'account'
     const endpoints = endpoint.path === falRoutes.modelAnalytics ? credentials.falModelEndpoints : credentials.falServerlessEndpoints
@@ -912,8 +968,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         if (manifest.id !== 'anthropic') throw new ProviderError('invalid_manifest')
         headers['x-api-key'] = credentials.apiKey!
         headers['anthropic-version'] = '2023-06-01'
-      } else if (endpoint.auth === 'twilio') headers.authorization = 'Basic ' + btoa(credentials.accountSid + ':' + credentials.apiKey)
-      else if (endpoint.auth === 'basic') {
+      } else if (endpoint.auth === 'basic') {
         const username = credentials.email ?? credentials.username ?? credentials.keyId ?? credentials.authId
         if (!username || username.includes(':')) throw new ProviderError('invalid_credentials')
         headers.authorization = 'Basic ' + btoa(username + ':' + credentials.apiKey)

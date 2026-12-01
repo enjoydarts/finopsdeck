@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "アカウントの共通残高と、日別の利用料金、SMS、MMS、通話の利用状況を表示します。",
-  "permissions": "親アカウントの SID と Auth Token で接続すると、日別の使用量に配下のサブアカウントも含まれます。サブアカウントで接続した場合はそのアカウントが対象です。Auth Token には広い権限があります。",
+  "description": "アカウント残高と利用額、OAuthで取得する請求グループの推計。",
+  "permissions": "どちらか1つの方法で接続してください。請求グループの推計には、twilio/billing-insights/usage/read を持つ組織OAuthクライアントと請求グループIDを使います。アカウントの利用額と残高にはAccount SIDとAuth Tokenを使います。Auth Tokenには広い権限があります。",
   "apiKey": "アカウントの Auth Token",
   "accountSid": "アカウント SID",
   "account_balance": "アカウント残高",
@@ -9,5 +9,14 @@
   "daily_sms": "日次SMS送信",
   "daily_mms": "日次MMS送信",
   "daily_calls": "日次通話回数",
-  "daily_call_minutes": "日次通話時間"
+  "daily_call_minutes": "日次通話時間",
+  "billingGroupId": "請求グループ ID",
+  "clientId": "OAuth クライアント ID",
+  "clientSecret": "OAuth クライアントシークレット",
+  "daily_account_usage_cost": "アカウントの日次利用額",
+  "daily_category_price": "カテゴリ別の日次費用",
+  "daily_category_count": "カテゴリ別の日次イベント数",
+  "daily_category_usage": "カテゴリ別の日次使用量",
+  "daily_group_product_price": "請求グループの製品別日次推計額",
+  "daily_group_product_usage": "請求グループの製品別日次使用量"
 }

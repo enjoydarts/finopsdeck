@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Utilisation du disque et nombre de requêtes API pour chaque projet accessible au jeton.",
-  "permissions": "À la création du jeton, choisissez les ressources à surveiller. Accordez projects_read pour lister les projets, infra_disk_config_read pour l’utilisation du disque et analytics_usage_read pour le nombre de requêtes.",
+  "description": "Stockage et requêtes des projets, configuration des disques, offres et limites documentées.",
+  "permissions": "Sélectionnez les organisations et projets accessibles au jeton. Leur découverte requiert organizations_read et organization_projects_read. Pour les rapports projet, accordez infra_disk_config_read et analytics_usage_read ainsi que, si nécessaire, infra_add_ons_read. Les offres et leurs droits requièrent organization_admin_read.",
   "apiKey": "Jeton d’accès personnel à portée limitée",
   "filesystem_used_bytes": "Espace utilisé sur le système de fichiers",
   "filesystem_available_bytes": "Espace disponible sur le système de fichiers",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime requêtes",
   "rest_requests": "REST requêtes",
   "storage_requests": "Stockage requêtes",
-  "api_requests": "API requêtes"
+  "api_requests": "API requêtes",
+  "last_hour_auth_requests": "Requêtes d’authentification de la dernière heure",
+  "last_hour_realtime_requests": "Requêtes Realtime de la dernière heure",
+  "last_hour_rest_requests": "Requêtes REST de la dernière heure",
+  "last_hour_storage_requests": "Requêtes Storage de la dernière heure",
+  "disk_provisioned_gb": "Capacité de disque provisionnée",
+  "disk_provisioned_iops": "IOPS de disque provisionnées",
+  "disk_throughput_bytes_per_second": "Débit de disque provisionné",
+  "disk_autoscale_growth_percent": "Croissance automatique du disque",
+  "disk_autoscale_min_gb": "Capacité minimale du disque en auto-scaling",
+  "disk_autoscale_max_gb": "Capacité maximale du disque en auto-scaling",
+  "selected_addons": "Modules complémentaires sélectionnés",
+  "log_retention_days": "Limite de conservation des journaux",
+  "backup_retention_days": "Limite de conservation des sauvegardes",
+  "function_count_limit": "Limite de fonctions de l’offre par projet",
+  "realtime_concurrent_user_limit": "Limite d’utilisateurs Realtime simultanés de l’offre par projet",
+  "organization_plan_active": "Offre active de l’organisation"
 }

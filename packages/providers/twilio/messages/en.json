@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "Shared account balance and daily usage charges, SMS, MMS and calls.",
-  "permissions": "Enter the parent Account SID and Auth Token to include its subaccounts in daily usage. Connecting a subaccount covers only that account. The Auth Token grants broad access.",
+  "description": "Account balances, account usage charges, and OAuth billing-group estimates.",
+  "permissions": "Choose one method. Use the organization OAuth client credentials with twilio/billing-insights/usage/read and a Billing Group ID for group estimates. Use the Account SID and Auth Token for account usage and balance. The Auth Token grants broad access.",
   "apiKey": "Account Auth Token",
   "accountSid": "Account SID",
   "account_balance": "Account balance",
@@ -9,5 +9,14 @@
   "daily_sms": "Daily · SMS messages",
   "daily_mms": "Daily · MMS messages",
   "daily_calls": "Daily · Calls",
-  "daily_call_minutes": "Daily · Call duration"
+  "daily_call_minutes": "Daily · Call duration",
+  "billingGroupId": "Billing Group ID",
+  "clientId": "OAuth Client ID",
+  "clientSecret": "OAuth Client Secret",
+  "daily_account_usage_cost": "Daily account usage cost",
+  "daily_category_price": "Daily category cost",
+  "daily_category_count": "Daily events by category",
+  "daily_category_usage": "Daily usage by category",
+  "daily_group_product_price": "Daily group product cost estimate",
+  "daily_group_product_usage": "Daily group product usage"
 }

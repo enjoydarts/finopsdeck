@@ -18,6 +18,16 @@ import { githubMaxSnapshotRequests } from '../github/billing.ts'
 import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
+const twilioLegacyFields: readonly CredentialField[] = [
+  {id:'accountSid',kind:'text',labelKey:'accountSid',required:true},apiKey
+]
+const twilioBillingGroupFields: readonly CredentialField[] = [
+  {id:'billingGroupId',kind:'text',labelKey:'billingGroupId',required:true},
+  {id:'clientId',kind:'text',labelKey:'clientId',required:true},
+  {id:'clientSecret',kind:'secret',labelKey:'clientSecret',required:true}
+]
+const twilioBalanceDocs = 'https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance'
+const twilioUsageDocs = 'https://www.twilio.com/docs/usage/billing/usage-api-guide'
 const upstashFields: readonly CredentialField[] = [
   {id:'email', kind:'text', labelKey:'email', required:true}, apiKey
 ]
@@ -41,7 +51,8 @@ function manifest(def: ProviderDefinition): Manifest {
         : unit === 'money' && def.capabilities.includes('cost') ? 'cost' : 'usage')
   ])]
   const additionalScopes: Record<string,readonly string[]> = {
-    aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'], supabase: ['analytics_usage_read'],
+    aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'],
+    supabase: ['organizations_read','organization_projects_read','analytics_usage_read','infra_add_ons_read','organization_admin_read'],
     fal: ['auth:keys:read','account:users:read'], brevo: ['Account: Read'], sendgrid: ['stats.global.read'],
     mailersend: ['analytics_read']
   }
@@ -50,7 +61,7 @@ function manifest(def: ProviderDefinition): Manifest {
   return {
     id:def.id, name:def.name, version:'1.0.0', sdkVersion:'1', category:def.category, docsUrl:def.docsUrl,
     verification:'fixture_tested', synthetic, capabilities, allowedOrigins, fields,
-    connections:[{id:def.auth, kind:def.auth, recommended:true, fields, scopes:[...(def.scopes ?? []),...(additionalScopes[def.id] ?? [])],
+    connections:def.connections ?? [{id:def.auth, kind:def.auth, recommended:true, fields, scopes:[...(def.scopes ?? []),...(additionalScopes[def.id] ?? [])],
       docsUrl:def.docsUrl, risk:def.risk}],
     jobs:[{id:'snapshot', intervalSeconds:3600, minIntervalSeconds:def.minIntervalSeconds ?? 300,
       maxRequests:synthetic ? 0 : def.maxRequests ?? 1 + reports.length, capabilities}],
@@ -185,7 +196,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'supabase', name:'Supabase', category:'database', docsUrl:'https://supabase.com/docs/reference/api/v1-get-disk-utilization',
-    origin:'https://api.supabase.com', capabilities:['usage'], auth:'api_token', risk:'read_only', maxRequests:13, scopes:['projects_read','infra_disk_config_read'],
+    origin:'https://api.supabase.com', capabilities:['usage'], auth:'api_token', risk:'read_only', maxRequests:16, scopes:['projects_read','infra_disk_config_read'],
     metrics:[['filesystem_used_bytes','bytes','gauge'],['filesystem_available_bytes','bytes','gauge'],['filesystem_total_bytes','bytes','gauge']]
   }),
   manifest({
@@ -223,9 +234,15 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['daily_cost','money','cost'],['daily_requests','requests','period_total']]
   }),
   manifest({
-    id:'twilio', name:'Twilio', category:'communication', docsUrl:'https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance',
-    origin:'https://api.twilio.com', capabilities:['balance'], auth:'basic', risk:'broad',
-    fields:[{id:'accountSid',kind:'text',labelKey:'accountSid',required:true},apiKey],
+    id:'twilio', name:'Twilio', category:'communication', docsUrl:twilioUsageDocs,
+    origin:['https://api.twilio.com','https://billing.twilio.com','https://oauth.twilio.com'],
+    capabilities:['balance'], auth:'basic', risk:'broad', maxRequests:6,
+    fields:[...twilioLegacyFields,...twilioBillingGroupFields].map(field => ({...field,required:false})),
+    connections:[
+      {id:'oauth_client_credentials',kind:'oauth_client_credentials',recommended:true,fields:twilioBillingGroupFields,
+        docsUrl:twilioUsageDocs,risk:'read_only',scopes:['twilio/billing-insights/usage/read']},
+      {id:'basic',kind:'basic',recommended:false,fields:twilioLegacyFields,scopes:[],docsUrl:twilioBalanceDocs,risk:'broad'}
+    ],
     metrics:[['account_balance','money','balance']]
   }),
   manifest({
@@ -276,7 +293,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'turso', name:'Turso', category:'database', docsUrl:'https://docs.turso.tech/api-reference/databases/usage',
-    origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read'], maxRequests:9,
+    origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read','org:read'], maxRequests:10,
     fields:[{id:'organization',kind:'text',labelKey:'organization',required:true},apiKey],
     metrics:[['daily_rows_read','rows','period_total'], ['daily_rows_written','rows','period_total'], ['daily_bytes_synced','bytes','period_total']]
   }),

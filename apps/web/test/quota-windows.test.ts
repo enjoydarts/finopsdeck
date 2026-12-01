@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../packages/plugin-sdk/src/quota.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
 import { collectProviderPage } from '../../../packages/providers/src/index.ts';
-import { mapProviderQuotaWindows } from '../../../packages/providers/src/quota-mapping.ts';
+import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../packages/providers/src/quota-mapping.ts';
 import { listQuotaWindows, quotaWindowWrites } from '../src/lib/server/quota-windows.ts';
 
 const start = '2026-11-03T00:00:00.000Z';
@@ -20,6 +20,19 @@ const quota: QuotaWindow = {
   windowType: 'billing', windowStart: start, windowEnd: end, resetAt: null, timezone: null,
   observedAt, sourceRef: 'cloudflare.billable-usage.workers-standard-requests', quality: 'actual', coverage: 'unknown'
 };
+
+test('Turso quotas require the same active resource and UTC window and retain an explicit unlimited allowance',() => {
+  const usage:ProviderObservation = {metricId:'turso.organization_rows_read',resourceId:'organization/demo',kind:'period_total',
+    value:'100',unit:'rows',observedAt,periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z',
+    resetAt:'2026-12-01T00:00:00.000Z',source:'api',quality:'actual',completeness:'complete',coverage:'account'};
+  const limit:ProviderObservation = {...usage,metricId:'turso.active_plan_rows_read_limit',kind:'limit',value:'0',quotaLimitKind:'unlimited'};
+  const windows=mapProviderQuotaWindows('turso','first',[usage,limit]);
+  assert.deepEqual(windows.map(window=>[window.used,window.limit,window.limitKind,window.timezone]),[['100',null,'unlimited','UTC']]);
+  assert.equal(quotaUtilizationPercent(windows[0]!),null);
+  assert.deepEqual(mapProviderQuotaWindows('turso','first',[usage,{...limit,resourceId:'organization/other'}]),[]);
+  assert.deepEqual(mapProviderQuotaWindows('turso','first',[usage,{...limit,periodEnd:undefined}]),[]);
+  assert.deepEqual(retiredProviderQuotaMetrics('turso',[limit.metricId],[]),[usage.metricId]);
+});
 
 test('quota quantities preserve measured zero and exact overage without deriving ratios from missing or zero limits', () => {
   assert.equal(quotaUtilizationPercent(quota), '110');

@@ -114,6 +114,11 @@ export interface WithdrawnCost {
   readonly observedAt: string
   readonly billingAccountId?: string
 }
+export interface ResourceMetricRefresh {
+  readonly resourceId: string
+  readonly metricIds: readonly string[]
+  readonly descendants?: true
+}
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
   /** Earlier periods from this snapshot, preserved without replacing current readings. */
@@ -128,6 +133,8 @@ export interface CollectionPage {
   readonly retryAt?: number
   /** Metric families completely refreshed by this page, including confirmed empty results. */
   readonly refreshMetricIds?: readonly string[]
+  /** A successful source can replace current metrics within one resource scope. */
+  readonly refreshResourceMetrics?: readonly ResourceMetricRefresh[]
   readonly sources?: readonly CollectionSource[]
 }
 export interface CollectionSource {

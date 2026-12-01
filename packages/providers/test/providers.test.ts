@@ -26,6 +26,13 @@ test('manifest constraints, registry keys, locales and namespace boundaries', ()
   const broken = structuredClone(manifest)
   Reflect.set(broken.metrics[0]!, 'unit', 'dollars')
   assert.throws(() => validateManifests([broken]),failure('invalid_manifest'))
+  const twilio = findProvider('twilio')!
+  assert.deepEqual(twilio.connections.map(method => [method.kind,method.recommended]),
+    [['oauth_client_credentials',true],['basic',false]])
+  assert.throws(() => validateManifests([{...twilio,connections:twilio.connections.map(method => ({...method,recommended:true}))}]),
+    failure('invalid_manifest'))
+  assert.throws(() => validateManifests([{...twilio,fields:twilio.fields.filter(field => field.id !== 'clientSecret')}]),
+    failure('invalid_manifest'))
   for (const p of providerCatalog) {
     for (const loc of providerLocales) {
       for (const key of ['name','description','permissions', ...p.fields.map(f => f.labelKey), ...p.metrics.map(m => m.id)]) {

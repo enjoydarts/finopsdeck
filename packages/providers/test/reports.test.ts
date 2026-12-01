@@ -54,7 +54,7 @@ for (const example of examples) {
       }
       return new Response(body,{headers:{'content-type':'application/json'}})
     })
-    assert.equal(calls,{openai:14,anthropic:2,twilio:5,sendgrid:2}[example.id as 'openai' | 'anthropic' | 'twilio' | 'sendgrid'])
+    assert.equal(calls,{openai:14,anthropic:2,twilio:3,sendgrid:2}[example.id as 'openai' | 'anthropic' | 'twilio' | 'sendgrid'])
     assert.deepEqual(rows.map(row => row.value),example.values)
     if (['openai','anthropic'].includes(example.id)) {
       assert.equal(rows[0]?.periodStart,'2026-11-28T00:00:00.000Z')
@@ -184,16 +184,17 @@ test('incomplete or mismatched reporting windows cannot become an authoritative 
   }
 })
 
-test('Twilio explicitly includes subaccount usage on every daily category and reads one balance', async () => {
+test('Twilio reads one balance and includes subaccounts on direct parent totals and all-category detail', async () => {
   const requests: URL[] = []
   await collectProvider('twilio',{apiKey:'sample',accountSid:'AC' + 'a'.repeat(32)},'2026-11-30T12:00:00Z',async input => {
     const url = new URL(String(input)); requests.push(url)
-    return Response.json(url.pathname.endsWith('/Balance.json')
-      ? {currency:'USD',balance:'2',account_sid:'AC' + 'a'.repeat(32)}
-      : {usage_records:[],next_page_uri:null})
+    const accountSid='AC' + 'a'.repeat(32)
+    if(url.pathname.endsWith('/Balance.json'))return Response.json({currency:'USD',balance:'2',account_sid:accountSid})
+    if(!url.pathname.endsWith('/Daily.json'))return Response.json({sid:accountSid,owner_account_sid:accountSid})
+    return Response.json({usage_records:[],next_page_uri:null,page:0,page_size:100})
   })
   assert.equal(requests.filter(url => url.pathname.endsWith('/Balance.json')).length,1)
   const usage = requests.filter(url => url.pathname.endsWith('/Daily.json'))
-  assert.equal(usage.length,4)
+  assert.equal(usage.length,2)
   assert.ok(usage.every(url => url.searchParams.get('IncludeSubaccounts') === 'true'))
 })

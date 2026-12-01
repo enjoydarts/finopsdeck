@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "查看令牌可访问的每个项目的磁盘用量和 API 请求数。",
-  "permissions": "创建令牌时选择要监控的资源，并授予 projects_read 以列出项目、infra_disk_config_read 以读取磁盘用量、analytics_usage_read 以读取请求数。",
+  "description": "项目存储与请求、磁盘配置、组织套餐和已公开的限额。",
+  "permissions": "请选择令牌可读取的组织和项目。列出组织和项目需要 organizations_read 和 organization_projects_read。项目指标需要 infra_disk_config_read 和 analytics_usage_read，附加功能可选 infra_add_ons_read。套餐和权益需要 organization_admin_read。",
   "apiKey": "限定权限的个人访问令牌",
   "filesystem_used_bytes": "文件系统已用空间",
   "filesystem_available_bytes": "文件系统可用空间",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime 请求数",
   "rest_requests": "REST 请求数",
   "storage_requests": "存储 请求数",
-  "api_requests": "API 请求数"
+  "api_requests": "API 请求数",
+  "last_hour_auth_requests": "过去一小时的身份验证请求",
+  "last_hour_realtime_requests": "过去一小时的Realtime请求",
+  "last_hour_rest_requests": "过去一小时的REST请求",
+  "last_hour_storage_requests": "过去一小时的Storage请求",
+  "disk_provisioned_gb": "已预配磁盘容量",
+  "disk_provisioned_iops": "已预配磁盘IOPS",
+  "disk_throughput_bytes_per_second": "已预配磁盘吞吐量",
+  "disk_autoscale_growth_percent": "磁盘自动扩容比例",
+  "disk_autoscale_min_gb": "自动扩容磁盘的最小容量",
+  "disk_autoscale_max_gb": "自动扩容磁盘的最大容量",
+  "selected_addons": "已选项目附加功能数",
+  "log_retention_days": "日志保留期限",
+  "backup_retention_days": "备份保留期限",
+  "function_count_limit": "套餐规定的每项目函数数上限",
+  "realtime_concurrent_user_limit": "套餐规定的每项目 Realtime 并发用户数上限",
+  "organization_plan_active": "组织当前套餐"
 }

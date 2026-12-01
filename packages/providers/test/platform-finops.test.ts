@@ -134,16 +134,19 @@ test('Turso exposes written and read allowance from provider plans and keeps upc
   const points = await collectProvider('turso',{apiKey,organization:'sample-org',databaseId:'sample-db'},asOf,async input => {
     const url = new URL(String(input))
     if (url.pathname.endsWith('/plans')) return read({plans:[{name:'starter',quotas:{rowsRead:1000,rowsWritten:200}}]})
+    if (url.pathname.endsWith('/subscription')) return read({subscription:{plan:'starter',timeline:'monthly',overages:false}})
     if (url.searchParams.get('type') === 'upcoming') return read({invoices:[{amount_due:'9.55'}]})
     if (url.searchParams.get('type') === 'issued') return read({invoices:[{invoice_number:'FI-1',amount_due:'5',paid_at:'2026-11-05T00:00:00Z'}]})
-    if (url.pathname.endsWith('/organizations/sample-org/usage')) return read({organization:{usage:{rows_read:80}}})
-    return read({database:{total:{rows_read:1,rows_written:0,bytes_synced:5}}})
+    if (url.pathname.endsWith('/organizations/sample-org/usage')) return read({organization:{uuid:'0eb771dd-6906-11ee-8553-eaa7715aeaf2',usage:{rows_read:80}}})
+    return read({database:{uuid:'2bf12f67-992d-441d-b5fb-dcb5cc7012ea',total:{rows_read:1,rows_written:0,bytes_synced:5}}})
   })
-  assert.deepEqual(points.filter(row=>row.kind === 'limit' || row.kind === 'cost').map(row=>[row.metricId,row.value,row.quality,row.resourceId]),[
+  assert.deepEqual(points.filter(row=>row.kind === 'limit' || row.unit === 'money').map(row=>[row.metricId,row.value,row.quality,row.resourceId]),[
     ['turso.plan_rows_read_limit','1000','actual','organization/sample-org/plan/starter'],
     ['turso.plan_rows_written_limit','200','actual','organization/sample-org/plan/starter'],
     ['turso.issued_invoice_amount','5','actual','organization/sample-org/invoice/FI-1'],
-    ['turso.upcoming_invoice_amount','9.55','estimated','organization/sample-org']
+    ['turso.upcoming_invoice_amount','9.55','estimated','organization/sample-org'],
+    ['turso.active_plan_rows_read_limit','1000','actual','organization/sample-org'],
+    ['turso.active_plan_rows_written_limit','200','actual','organization/sample-org']
   ])
 })
 

@@ -3,6 +3,7 @@ import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
 import { addValue, dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import { sentryEventCategories, sentryOutcomes } from './platform-metrics.ts'
+import {twilioBalance} from '../twilio/adapter.ts'
 
 function singleRow(rows: unknown): Record<string,unknown> {
   if (!Array.isArray(rows) || rows.length !== 1) throw new ProviderError('invalid_response')
@@ -196,9 +197,6 @@ export const additionalAdapters: [string,Adapter][] = [
   ['sentry',sentryReport(['attachment'])],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],
-  ['twilio',{
-    auth:'twilio',path:'/2010-04-01/Accounts/{accountSid}/Balance.json',
-    decode(row) { return [['account_balance',row.balance,{currency:currency(row.currency)}]] }
-  }],
+  ['twilio',twilioBalance],
   ['sendgrid',{auth:'bearer',path:'/v3/user/credits',decode:sendgrid}]
 ]

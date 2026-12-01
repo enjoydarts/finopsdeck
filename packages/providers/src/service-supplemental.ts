@@ -1,5 +1,6 @@
-import { currency, object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { openRouterActivity } from '../openrouter/adapter.ts'
+import {twilioAccountUsage,twilioBillingGroupUsage,twilioInclusiveUsage} from '../twilio/adapter.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
 import { postmarkCounters, sendGridCounters } from './service-metrics.ts'
 
@@ -22,27 +23,6 @@ function brevoAccount(row: Record<string,unknown>): RawMetric[] {
   return metrics
 }
 
-function twilioUsage(category: 'totalprice' | 'sms' | 'mms' | 'calls'): SupplementalAdapter {
-  return {
-    path:'/2010-04-01/Accounts/{accountSid}/Usage/Records/Daily.json?IncludeSubaccounts=true&Category=' + category,
-    auth:'twilio', window:'previous_utc_day_twilio', history:'day',
-    decode(row,ctx) {
-      if (!Array.isArray(row.usage_records) || row.usage_records.length > 1 || row.next_page_uri != null) throw invalid()
-      if (row.usage_records.length === 0) return []
-      const {periodStart,periodEnd} = previousUtcDay(ctx.asOf)
-      const usage = object(row.usage_records[0])
-      const date = periodStart.slice(0,10)
-      if (usage.category !== category || usage.start_date !== date || usage.end_date !== date) throw invalid()
-      if (category === 'totalprice') {
-        return [['daily_reported_usage_cost',usage.price,{periodStart,periodEnd,currency:currency(usage.price_unit)}]]
-      }
-      const metrics: RawMetric[] = [['daily_' + category,usage.count,{periodStart,periodEnd}]]
-      if (category === 'calls' && usage.usage_unit === 'minutes') metrics.push(['daily_call_minutes',usage.usage,{periodStart,periodEnd}])
-      return metrics
-    }
-  }
-}
-
 function sendGridStats(report: unknown, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(report) || report.length > 1) throw invalid()
   if (!report.length) return []
@@ -60,7 +40,7 @@ function postmarkOverview(row: Record<string,unknown>,ctx: ReadContext): RawMetr
 
 export const serviceSupplemental = new Map<string,readonly SupplementalAdapter[]>([
   ['brevo',[{path:'/v3/account',auth:'brevo',decode:brevoAccount}]],
-  ['twilio',['totalprice','sms','mms','calls'].map(category => twilioUsage(category as Parameters<typeof twilioUsage>[0]))],
+  ['twilio',[twilioAccountUsage,twilioInclusiveUsage,twilioBillingGroupUsage]],
   ['sendgrid',[{
     path:'/v3/stats?aggregated_by=day',auth:'bearer',window:'previous_utc_day_sendgrid',history:'day',
     decode:() => { throw invalid() },decodeResponse:sendGridStats

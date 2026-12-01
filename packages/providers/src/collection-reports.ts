@@ -2,6 +2,7 @@ import {
   createProviderHttp, instant, object, ProviderError, type CollectionPage, type CollectionSource, type Manifest, type ProviderErrorCode, type WithdrawnCost
 } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from './collectors.ts'
+import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
 import { anthropicLegacyCost, anthropicLegacyUsage } from './anthropic-legacy.ts'
 import { anthropicEnterpriseLegacyCost, anthropicEnterpriseLegacyUsage } from './anthropic-enterprise-legacy.ts'
 
@@ -33,10 +34,11 @@ export async function collectReports(
   const points: CollectionPage['observations'][number][] = []
   const historical: CollectionPage['observations'][number][] = []
   const withdrawnCosts: WithdrawnCost[] = []
+  const resourceRefresh: ResourceMetricRefresh[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
   const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','cloudinary','digitalocean','dnsimple','fal','heroku','hyperstack',
-    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr','wasabi'].includes(manifest.id)
+    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','supabase','turso','twilio','upcloud','venice','vultr','wasabi'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -55,12 +57,28 @@ export async function collectReports(
     try {
       const http = createProviderHttp(manifest,adapter,values,logResponseStatus ? observedFetch : fetcher,undefined,asOf)
       const payload = await (adapter.pagination ? adapter.pagination.read(http,asOf) : http.get())
-      const ctx = {manifest,asOf:receivedAt ? instant(receivedAt(),true) : asOf,collectedAt,
+      const receipt = receivedAt ? instant(receivedAt(),true) : undefined
+      const ctx = {manifest,asOf:manifest.id === 'twilio' ? asOf : receipt ?? asOf,
+        collectedAt:manifest.id === 'twilio' ? receipt ?? collectedAt : collectedAt,
         resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
       const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
       const archive = adapter.decodeSnapshotArchive?.(object(payload),ctx) ?? []
+      let embedded:CollectionPage|undefined
+      if(mode==='snapshot'&&!identityOnly&&adapter.embeddedReport){
+        const id=adapter.embeddedReport.source
+        try {
+          const details=adapter.embeddedReport.decode(object(payload),ctx)
+          embedded={observations:details.metrics.length?observations(ctx,details.metrics):[],refreshResourceMetrics:details.refresh,
+            sources:[{id,status:details.metrics.length?'available':'no_data'}]}
+        } catch(cause) {
+          const error=errorCode(cause)
+          embedded={observations:[],sources:[{id,status:'unavailable',error}],error}
+        }
+      }
       return {points:!identityOnly && raw.length ? observations(ctx,raw) : [],historical:archive.length ? observations(ctx,archive) : [],
+        embedded,
+        refresh:mode==='snapshot'&&!identityOnly?adapter.decodeResourceRefresh?.(object(payload),ctx):undefined,
         withdrawnCosts:adapter.decodeWithdrawnCosts?.(object(payload),ctx) ?? [],
         billingAccountId:adapter.decodeBillingAccountId?.(object(payload))}
     } catch (cause) {
@@ -116,11 +134,19 @@ export async function collectReports(
         points.push(...result.value.points)
         historical.push(...result.value.historical)
         withdrawnCosts.push(...result.value.withdrawnCosts)
+        if(result.value.refresh) resourceRefresh.push(...result.value.refresh)
         billingAccountId ??= result.value.billingAccountId
         if (trackSources) sources.push({
           id,status:result.value.points.length || result.value.historical.length || result.value.withdrawnCosts.length ||
             result.value.billingAccountId ? 'available' : 'no_data'
         })
+        const embedded=result.value.embedded
+        if(embedded){
+          points.push(...embedded.observations)
+          resourceRefresh.push(...embedded.refreshResourceMetrics??[])
+          if(trackSources) sources.push(...embedded.sources??[])
+          error??=embedded.error
+        }
       } else {
         if (noResource) {
           completed = true
@@ -128,6 +154,7 @@ export async function collectReports(
           continue
         }
         const code = errorCode(result.reason)
+        if(trackSources&&mode==='snapshot'&&!batch[index]!.identityOnly&&adapter.embeddedReport) sources.push({id:adapter.embeddedReport.source,status:'unavailable',error:code})
         const planRequired = manifest.id === 'dnsimple' && status === 412
         if (trackSources) sources.push(planRequired ? {id,status:'unavailable',restriction:'plan_required'} : {id,status:'unavailable',error:code})
         if (planRequired || batch[index]!.identityOnly || adapter.optionalPermission && status === 403) continue
@@ -150,6 +177,7 @@ export async function collectReports(
     points.map(point => point.metricId === identifiedMetric
       ? {...point,costEvidence:{...point.costEvidence,billingAccountId}} : point) : points
   return {observations:identifiedPoints, ...(historical.length ? {historicalObservations:historical} : {}),
+    ...(resourceRefresh.length ? {refreshResourceMetrics:resourceRefresh} : {}),
     ...(withdrawnCosts.length ? {withdrawnCosts} : {}),
     ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {}),
     ...(refreshed ? {refreshMetricIds:[...refreshed]} : {})}

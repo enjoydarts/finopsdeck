@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Uso de disco y número de solicitudes API de cada proyecto visible para el token.",
-  "permissions": "Al crear el token, selecciona los recursos que deseas supervisar. Concede projects_read para listar los proyectos, infra_disk_config_read para el uso de disco y analytics_usage_read para el número de solicitudes.",
+  "description": "Almacenamiento y solicitudes de proyecto, configuración de disco, planes de organización y límites documentados.",
+  "permissions": "Selecciona las organizaciones y proyectos que puede leer el token. El descubrimiento requiere organizations_read y organization_projects_read. Para los informes de proyecto, concede infra_disk_config_read, analytics_usage_read y, opcionalmente, infra_add_ons_read. Los planes y permisos del plan requieren organization_admin_read.",
   "apiKey": "Token de acceso personal con alcance limitado",
   "filesystem_used_bytes": "Espacio usado en el sistema de archivos",
   "filesystem_available_bytes": "Espacio disponible en el sistema de archivos",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime solicitudes",
   "rest_requests": "REST solicitudes",
   "storage_requests": "Almacenamiento solicitudes",
-  "api_requests": "API solicitudes"
+  "api_requests": "API solicitudes",
+  "last_hour_auth_requests": "Solicitudes de autenticación en la última hora",
+  "last_hour_realtime_requests": "Solicitudes Realtime en la última hora",
+  "last_hour_rest_requests": "Solicitudes REST en la última hora",
+  "last_hour_storage_requests": "Solicitudes de Storage en la última hora",
+  "disk_provisioned_gb": "Capacidad de disco aprovisionada",
+  "disk_provisioned_iops": "IOPS de disco aprovisionadas",
+  "disk_throughput_bytes_per_second": "Rendimiento de disco aprovisionado",
+  "disk_autoscale_growth_percent": "Crecimiento automático del disco",
+  "disk_autoscale_min_gb": "Capacidad mínima de escalado del disco",
+  "disk_autoscale_max_gb": "Capacidad máxima de escalado del disco",
+  "selected_addons": "Complementos seleccionados del proyecto",
+  "log_retention_days": "Límite de retención de registros",
+  "backup_retention_days": "Límite de retención de copias de seguridad",
+  "function_count_limit": "Límite de funciones del plan por proyecto",
+  "realtime_concurrent_user_limit": "Límite de usuarios simultáneos de Realtime del plan por proyecto",
+  "organization_plan_active": "Plan activo de la organización"
 }

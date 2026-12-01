@@ -1,7 +1,7 @@
 {
   "name": "Twilio",
-  "description": "共用帳戶餘額、每日使用費用，以及簡訊、多媒體簡訊和通話用量。",
-  "permissions": "輸入主帳戶的 Account SID 和 Auth Token，即可在每日用量中納入其子帳戶。使用子帳戶憑證時只會統計該子帳戶。Auth Token 具有廣泛的存取權限。",
+  "description": "帳戶餘額、帳戶使用費用以及透過 OAuth 取得的帳單群組估算。",
+  "permissions": "請選擇一種方式。帳單群組估算使用具備 twilio/billing-insights/usage/read 權限的組織 OAuth 用戶端憑證和帳單群組 ID。帳戶用量和餘額使用 Account SID 與 Auth Token。Auth Token 的授權範圍較廣。",
   "apiKey": "帳戶 Auth Token",
   "accountSid": "帳戶 SID",
   "account_balance": "帳戶餘額",
@@ -9,5 +9,14 @@
   "daily_sms": "每日簡訊",
   "daily_mms": "每日多媒體簡訊",
   "daily_calls": "每日通話",
-  "daily_call_minutes": "每日通話時長"
+  "daily_call_minutes": "每日通話時長",
+  "billingGroupId": "帳單群組 ID",
+  "clientId": "OAuth 用戶端 ID",
+  "clientSecret": "OAuth 用戶端密鑰",
+  "daily_account_usage_cost": "帳戶每日使用費用",
+  "daily_category_price": "各類別每日費用",
+  "daily_category_count": "各類別每日事件數",
+  "daily_category_usage": "各類別每日用量",
+  "daily_group_product_price": "帳單群組每日各產品估計費用",
+  "daily_group_product_usage": "帳單群組每日各產品用量"
 }

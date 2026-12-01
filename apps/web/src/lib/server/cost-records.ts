@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -228,7 +228,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   const scoped = new Map<string,MonthlyRow[]>();
   let ambiguous = false;
   for (const row of rows) {
-    if (superseded.has(row) || row.metricId === falInvoiceCharge) continue;
+    if (superseded.has(row) || row.metricId === falInvoiceCharge || row.metricId === twilioAccountCharge) continue;
     const identity = row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
@@ -280,6 +280,17 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
     const snapshot = rows.filter(row => row.connectionId === latest.connectionId && row.observedAt === latest.observedAt);
     selected.push(...snapshot);
     billable.push(...snapshot);
+  }
+  // A verified parent report includes all its children for the day. Accounts
+  // underneath another owner can still contribute in the same currency.
+  const twilioDays = Map.groupBy(rows.filter(row => row.metricId === twilioAccountCharge && row.billingAccountKey && row.chargePeriodStart),
+    row => JSON.stringify([row.billingAccountKey,row.chargePeriodStart]));
+  for (const family of twilioDays.values()) {
+    const parent = family.filter(row => row.scope === 'account').sort(latestFirst)[0];
+    const independent = parent ? [parent] :
+      [...Map.groupBy(family,row => row.resourceId?.toLowerCase()).values()].map(rows => rows.sort(latestFirst)[0]!);
+    selected.push(...independent);
+    billable.push(...independent);
   }
   return {selected,billable,ambiguous:ambiguous || billable.length < selected.length};
 }

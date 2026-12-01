@@ -90,11 +90,11 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
 | SiliconFlow | Experimental | Pending | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
 | Sumo Logic | Experimental | Pending | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
-| Supabase | Experimental | Pending | [Vendor documentation](https://supabase.com/docs/reference/api/v1-get-disk-utilization) |
+| Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |
 | Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
 | Telnyx | Experimental | Pending | [Vendor documentation](https://github.com/team-telnyx/telnyx-toolkit#-balance--payments) |
-| Turso | Experimental | Pending | [Vendor documentation](https://docs.turso.tech/api-reference/databases/usage) |
-| Twilio | Experimental | Pending | [Vendor documentation](https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance) |
+| Turso | Experimental | [Batch 16](turso.md) | [Vendor documentation](https://docs.turso.tech/api-reference/organizations/invoices) |
+| Twilio | Experimental | [Batch 16](twilio.md) | [Vendor documentation](https://www.twilio.com/docs/usage/billing) |
 | Twilio Segment | Experimental | Pending | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
 | Twilio SendGrid | Experimental | Pending | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
 | UpCloud | Experimental | [Batch 9](upcloud.md) | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |

@@ -1,7 +1,7 @@
 {
   "name": "Supabase",
-  "description": "Disk usage and API request counts for each project visible to the token.",
-  "permissions": "Grant projects_read to list projects, infra_disk_config_read for disk usage and analytics_usage_read for request counts. Choose the resources to monitor when creating the token.",
+  "description": "Project storage and requests, provisioned disk settings, organization plans and documented limits.",
+  "permissions": "Select the organizations and projects the token can read. Organization discovery needs organizations_read and organization_projects_read. For project reports, grant infra_disk_config_read, analytics_usage_read and optionally infra_add_ons_read. Plan and entitlement reads use organization_admin_read.",
   "apiKey": "Scoped personal access token",
   "filesystem_used_bytes": "Filesystem space used",
   "filesystem_available_bytes": "Filesystem space available",
@@ -10,5 +10,21 @@
   "realtime_requests": "Realtime requests",
   "rest_requests": "REST requests",
   "storage_requests": "Storage requests",
-  "api_requests": "API requests"
+  "api_requests": "API requests",
+  "last_hour_auth_requests": "Authentication requests in the past hour",
+  "last_hour_realtime_requests": "Realtime requests in the past hour",
+  "last_hour_rest_requests": "REST requests in the past hour",
+  "last_hour_storage_requests": "Storage requests in the past hour",
+  "disk_provisioned_gb": "Provisioned disk capacity",
+  "disk_provisioned_iops": "Provisioned disk IOPS",
+  "disk_throughput_bytes_per_second": "Provisioned disk throughput",
+  "disk_autoscale_growth_percent": "Disk autoscaling growth",
+  "disk_autoscale_min_gb": "Minimum autoscaling disk capacity",
+  "disk_autoscale_max_gb": "Maximum autoscaling disk capacity",
+  "selected_addons": "Selected project add-ons",
+  "log_retention_days": "Log retention limit",
+  "backup_retention_days": "Backup retention limit",
+  "function_count_limit": "Plan function limit per project",
+  "realtime_concurrent_user_limit": "Plan concurrent Realtime users per project",
+  "organization_plan_active": "Active organization plan"
 }

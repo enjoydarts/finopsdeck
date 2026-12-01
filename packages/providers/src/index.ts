@@ -19,8 +19,8 @@ import {collectNeonAccountPage,neonAccountCredentials,neonHistoryFloor,neonResou
 export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
 import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManifest} from './qdrant-account.ts'
 export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
-import {collectSupabaseAccountPage,collectSupabaseResourcePage,listSupabaseResources,supabasePageSize,supabaseResourceManifest} from './supabase-account.ts'
-export {collectSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
+import {collectSupabaseAccountPage,supabaseResourceManifest} from './supabase-account.ts'
+export {collectSupabaseResourcePage,listSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
 import {collectUpstashAccountPage,collectUpstashResourcePage,listUpstashResources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
 export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from './upstash-account.ts'
 export {listSentryResources,collectSentryResourcePage,sentryPageSize,listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
@@ -31,12 +31,15 @@ import {collectPostmarkAccountPage,postmarkServerManifest} from './postmark-acco
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
+import {applyTursoSubscription} from '../turso/adapter.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
 import {collectLinodeSnapshot} from '../linode/adapter.ts'
 import {upcloudHistoryFloor,upcloudNetworkUsage} from '../upcloud/adapter.ts'
 import {collectLeasewebInvoices} from '../leaseweb/adapter.ts'
 import {atlasBalance} from '../atlas_cloud/adapter.ts'
 import {brightdataStatus} from '../brightdata/adapter.ts'
+import {twilioBillingGroupUsage} from '../twilio/adapter.ts'
+import {supabaseProjectRefresh} from '../supabase/adapter.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -52,6 +55,9 @@ function providerAdapter(id: string) {
 }
 
 function reportEnabled(report: Adapter, credentials: Readonly<Record<string,string>>) {
+  if (report.source?.startsWith('twilio-')) {
+    return (report === twilioBillingGroupUsage) === Boolean(credentials.billingGroupId)
+  }
   if (report.source === 'fal-organization-usage') return credentials.falReportScope === 'organization'
   if (report.source === 'fal-model-analytics') return Boolean(credentials.falModelEndpoints)
   if (report.source === 'fal-serverless-analytics') return Boolean(credentials.falServerlessEndpoints)
@@ -111,6 +117,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot')
   }
+  if (id === 'twilio' && credentials.billingGroupId) {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectReports(plugin.manifest,credentials,[{adapter:twilioBillingGroupUsage,asOf:now,resourceId:'account',receivedAt}],fetcher)
+  }
   if (id === 'linode') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectLinodeSnapshot(plugin.manifest,credentials,now,fetcher,receivedAt)
@@ -149,8 +159,8 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
-  if (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) return collectSupabaseAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
-  if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) return collectSupabaseAccountPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
+  if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   const manifest = id === 'neon' ? neonResourceManifest(plugin.manifest) : id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
     id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
@@ -159,11 +169,15 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (adapter && (supplemental.length || id === 'ionos_cloud') && cursor === undefined) {
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
-    return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ||
+    const page = await collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'supabase' || id === 'twilio' || id === 'vultr' ||
+        (id === 'turso' && !adapter.history) || adapter === upcloudNetworkUsage ||
         ['aircloud-balance','aircloud-forecast','aircloud-inference-detail','aircloud-invoices','aircloud-transactions','aircloud-prices',
           'apify-account-limits','matmul-billing','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
     })),fetcher)
+    if (id === 'turso') return applyTursoSubscription(page)
+    if (id === 'supabase') return {...page,refreshResourceMetrics:supabaseProjectRefresh(resourceId,page.sources ?? [])}
+    return page
   }
   const http = adapter
     ? createProviderHttp(manifest,adapter,credentials,fetcher,undefined,now)
@@ -253,7 +267,7 @@ export async function collectProviderHistory(
       const asOf = adapter.window === 'current_utc_billing_month' ? start :
         adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : end
       if (asOf > now) return []
-      return [{adapter,asOf,resourceId,collectedAt:id === 'wasabi' || id === 'fal' ? now : undefined}]
+      return [{adapter,asOf,resourceId,collectedAt:id === 'wasabi' || id === 'fal' || id === 'twilio' ? now : undefined}]
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   if (id === 'atlas_cloud') reports.push({adapter:atlasBalance,asOf:now,resourceId,identityOnly:true})
@@ -276,17 +290,14 @@ export async function collectProviderHistory(
 
 /** Collect observations for a snapshot within a bounded number of requests. */
 export async function collectProvider(id: string, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch): Promise<readonly ProviderObservation[]> {
-  if ((id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) || (id === 'supabase' && !Object.hasOwn(credentials,'projectId'))) {
-    const listResources = id === 'supabase' ? listSupabaseResources : listUpstashResources
-    const collectResources = id === 'supabase' ? collectSupabaseResourcePage : collectUpstashResourcePage
-    const pageSize = id === 'supabase' ? supabasePageSize : upstashPageSize
+  if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) {
     const manifest = findProvider(id)!
-    const resources = await listResources(manifest,credentials,asOf,fetcher)
+    const resources = await listUpstashResources(manifest,credentials,asOf,fetcher)
     const points: ProviderObservation[] = []
     let error: CollectionPage['error']
-    for (let index = 0; index < resources.length; index += pageSize) {
-      const ids = resources.slice(index,index + pageSize).map(resource => resource.id)
-      const page = await collectResources(manifest,credentials,ids,asOf,{fetcher})
+    for (let index = 0; index < resources.length; index += upstashPageSize) {
+      const ids = resources.slice(index,index + upstashPageSize).map(resource => resource.id)
+      const page = await collectUpstashResourcePage(manifest,credentials,ids,asOf,{fetcher})
       error ??= page.error
       points.push(...page.observations)
     }
@@ -295,7 +306,8 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
+  if (neonAccount || qdrantAccount || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
+      (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
     const points: ProviderObservation[] = []
     const seenResources = new Set<string>()

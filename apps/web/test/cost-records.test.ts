@@ -17,6 +17,70 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+test('Twilio account hierarchy counts whole-account usage once and keeps separate owner scopes',async () => {
+  const parent='AC'+'a'.repeat(32), child='AC'+'b'.repeat(32), other='AC'+'c'.repeat(32);
+  const mock = async (connectionId:string,sid:string,owner:string,value:string,observedAt:string,currency = 'USD') => {
+    const point: ProviderObservation = {...cloud,metricId:'twilio.daily_account_usage_cost',resourceId:'account/'+sid,
+      value,observedAt,currency,coverage:owner === sid ? 'account' : 'resource',
+      costEvidence:{billingAccountId:owner},completeness:'complete'};
+    const [record] = await mapCostRecords('twilio',connectionId,[point]);
+    assert.ok(record);
+    assert.equal(record.billedCost,null);
+    assert.equal(record.billingPeriodStart,null);
+    assert.equal(record.chargePeriodStart,start);
+    assert.deepEqual(await mapCostRecords('twilio',connectionId,[
+      {...point,completeness:'unknown'},{...point,costEvidence:undefined},
+      {...point,metricId:'twilio.daily_reported_usage_cost'}, {...point,periodEnd:observedAt},
+      {...point,coverage:point.coverage === 'account' ? 'resource':'account'}
+    ]),[]);
+    return {...record,providerId:'twilio'};
+  };
+  const revised = '2026-11-24T00:01:00.000Z';
+  const [p,pCopy,c,o] = await Promise.all([
+    mock('p',parent,parent,'15',observedAt),
+    mock('pCopy',parent,parent,'14',revised,'EUR'),
+    mock('c',child,parent,'9',revised),
+    mock('o',other,other,'3',revised)
+  ]);
+  const all = [p,pCopy,c,o].map(({connectionId:id,providerId})=>({id,providerId}));
+  assert.deepEqual(selectMonthlyCostRows([p,pCopy,c,o],all).billable.map(({connectionId,reportedCost})=>[connectionId,reportedCost]),
+    [['pCopy','14'],['o','3']]);
+  assert.deepEqual(selectMonthlyCostRows([c,o],all).billable.map(({connectionId})=>connectionId),['c','o']);
+});
+
+test('Turso invoice amount due is reported in USD with the source document identity only',async () => {
+  const payable:ProviderObservation = {...cloud,metricId:'turso.issued_invoice_amount',resourceId:'organization/team/invoice/INV-1',
+    coverage:'resource',completeness:'complete',value:'10.29',costEvidence:undefined,periodStart:undefined,periodEnd:undefined};
+  const [record] = await mapCostRecords('turso','t',[payable]);
+  assert.ok(record);
+  assert.deepEqual([record.reportedCost,record.billedCost,record.chargePeriodStart,record.billingPeriodStart,record.sourceType],
+    ['10.29',null,null,null,'provider_api']);
+  assert.deepEqual(await mapCostRecords('turso','t',[
+    {...payable,currency:'GBP'},{...payable,metricId:'turso.outstanding_invoice_amount'},
+    {...payable,metricId:'turso.upcoming_invoice_amount'}, {...payable,periodStart:start,periodEnd:end}
+  ]),[]);
+});
+
+test('Turso migration preserves issued amounts and archives the obsolete outstanding total',() => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES ('turso','turso','fixture','connected','2026-11-24T00:00:00Z',0)`);
+  const record = (table:string,name:string,value:string) => sql.prepare(`INSERT INTO ${table}
+    (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+    VALUES ('turso','organization/team',?,'cost',?,'money','USD','api','actual','account','complete',?)`).run(name,value,observedAt);
+  for (const table of ['observations','metric_current']) {
+    record(table,'turso.outstanding_invoice_amount','6');
+    record(table,'turso.issued_invoice_amount','4');
+  }
+  migrate('0040_turso_invoice_provenance');
+  assert.deepEqual(sql.prepare('SELECT value FROM turso_unverified_invoice_observations').all().map(Object.values),[['6']]);
+  for (const table of ['observations','metric_current']) {
+    assert.deepEqual(sql.prepare('SELECT value FROM '+table).all().map(Object.values),[['4']]);
+  }
+});
+
 test('fal native invoice charges retain the FOCUS axes, issuer and separate charge dates',async () => {
   const fal:ProviderObservation = {
     ...cloud,metricId:'fal.focus_invoice_billed_cost',resourceId:'billing-account/customer%2Fid/invoice/invoice-1/charge/' +

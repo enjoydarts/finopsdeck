@@ -26,13 +26,24 @@ export function validateManifests(manifests: readonly Manifest[]): void {
             m.id === 'sumologic' ? m.allowedOrigins.every(origin => sumoLogicOrigins.includes(origin)) : m.allowedOrigins.length <= 4))
       check(m.allowedOrigins.every(origin => new URL(origin).origin === origin && origin.startsWith('https://')))
       check(m.capabilities.length > 0 && m.capabilities.every(c => capabilities.has(c)))
-      check(m.connections.length === 1 && m.connections[0]!.docsUrl === m.docsUrl)
-      const c = m.connections[0]!
-      check(c.recommended === true && ['read_only', 'broad', 'unknown'].includes(c.risk))
-      check(['manual', 'api_key', 'api_token', 'basic', 'aws_sigv4', 'oci_signing_key', 'oauth_client_credentials'].includes(c.kind) && Array.isArray(c.scopes))
-      check(JSON.stringify(c.fields) === JSON.stringify(m.fields) && unique(m.fields.map(f => f.id)))
+      const recommended = m.connections.filter(connection => connection.recommended)
+      check(recommended.length === 1 && recommended[0]!.docsUrl === m.docsUrl && unique(m.connections.map(connection => connection.id)))
+      check(unique(m.fields.map(f => f.id)))
       check(m.fields.every(f => /^[a-z][a-zA-Z0-9]*$/.test(f.id) && !!f.labelKey && ['secret','text'].includes(f.kind) &&
         typeof f.required === 'boolean' && (f.format === undefined || (f.format === 'pem' && f.kind === 'secret'))))
+      for (const connection of m.connections) {
+        check(idPattern.test(connection.id) && typeof connection.recommended === 'boolean' &&
+          (m.synthetic ? connection.docsUrl === '' : new URL(connection.docsUrl).protocol === 'https:') &&
+          ['read_only', 'broad', 'unknown'].includes(connection.risk) &&
+          ['manual', 'api_key', 'api_token', 'basic', 'aws_sigv4', 'oci_signing_key', 'oauth_client_credentials'].includes(connection.kind) &&
+          Array.isArray(connection.scopes) && unique(connection.fields.map(field => field.id)))
+        check(connection.fields.every(field => typeof field.required === 'boolean' && m.fields.some(global =>
+          field.id === global.id && field.kind === global.kind && field.labelKey === global.labelKey && field.format === global.format)))
+      }
+      for (const field of m.fields) {
+        const matching = m.connections.flatMap(connection => connection.fields.filter(candidate => candidate.id === field.id))
+        check(matching.length > 0 && field.required === (matching.length === m.connections.length && matching.every(candidate => candidate.required)))
+      }
       check(m.metrics.length > 0 && unique(m.metrics.map(s => s.id)))
       check(m.metrics.every(s => s.id.startsWith(m.id + '.') && idPattern.test(s.id.slice(m.id.length + 1)) && units.has(s.unit) && kinds.has(s.kind)))
       check(m.jobs.length === 1 && (m.synthetic ? m.jobs[0]!.maxRequests === 0 :

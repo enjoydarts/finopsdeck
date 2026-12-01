@@ -92,9 +92,13 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     steps: [
       ['open', 'Supabase → Account → Access Tokens'],
       ['choose', 'Generate new token'],
+      ['assign', 'Organizations Read (organizations_read)'],
+      ['assign', 'Organization Projects Read (organization_projects_read)'],
       ['assign', 'Projects Read (projects_read)'],
       ['assign', 'Disk Config Read (infra_disk_config_read)'],
       ['assign', 'Analytics Usage Read (analytics_usage_read)'],
+      ['assign', 'Infrastructure Add-ons Read (infra_add_ons_read)'],
+      ['assign', 'Organization Admin Read (organization_admin_read)'],
       ['choose', 'Generate token'],
       ['copy', 'Fine-grained personal access token', 'apiKey']
     ]
@@ -155,8 +159,15 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['twilio', {
-    url: 'https://help.twilio.com/articles/223136027-How-to-Find-Your-Auth-Token-and-How-to-Change-It',
+    url: 'https://www.twilio.com/docs/usage/billing/usage-api-guide',
     steps: [
+      ['open', 'Twilio Console → Settings → Organization settings → Organization API access'],
+      ['choose', 'Create OAuth application → Client credentials'],
+      ['assign', 'twilio/billing-insights/usage/read'],
+      ['copy', 'Client ID', 'clientId'],
+      ['copy', 'Client Secret', 'clientSecret'],
+      ['open', 'Twilio Console → Billing Dashboard → Overview → Billing Groups'],
+      ['copy', 'Billing Group ID (billing_group_...)', 'billingGroupId'],
       ['open', 'Twilio Console → Account Info'],
       ['copy', 'Account SID (AC...)', 'accountSid'],
       ['copy', 'Auth Token', 'apiKey']
@@ -246,7 +257,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     url: 'https://docs.turso.tech/cli/auth/api-tokens/mint',
     steps: [
       ['run', 'turso auth login'],
-      ['run', 'turso auth api-tokens mint finopsdeck --org <organization-slug> --read-only'],
+      ['run', 'turso auth api-tokens mint finopsdeck --org <organization-slug> --scope read --scope org:read'],
       ['copy', 'Platform API token', 'apiKey'],
       ['copy', 'Turso Dashboard → Organization slug', 'organization']
     ]

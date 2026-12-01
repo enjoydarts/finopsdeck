@@ -1,4 +1,5 @@
-import { combineDecimals, decimal, instant, object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { combineDecimals, decimal, instant, object, previousEstDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import {tursoDatabase} from '../turso/adapter.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import {cloudinaryAdmin} from '../cloudinary/admin.ts'
 export {cloudinaryHistory} from '../cloudinary/admin.ts'
@@ -19,17 +20,6 @@ function moonshot(row: Record<string,unknown>): RawMetric[] {
   return [['available_balance', data.available_balance, {currency:'USD'}]]
 }
 
-function turso(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const total = object(object(row.database).total)
-  const period = previousUtcDay(ctx.asOf)
-  return [
-    ['daily_rows_read', total.rows_read, period],
-    ['daily_rows_written', total.rows_written, period],
-    ['daily_bytes_synced', total.bytes_synced, period],
-    ...(total.storage_bytes == null ? [] : [['daily_storage_bytes',total.storage_bytes,period]] as const)
-  ]
-}
-
 function postmark(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const {date, periodStart, periodEnd} = previousEstDay(ctx.asOf)
   const sent = decimal(row.Sent,true)
@@ -46,11 +36,7 @@ function postmark(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
 export const usageExpansionAdapters: readonly (readonly [string, Adapter])[] = [
   ['mailersend', {path:'/v1/api-quota', auth:'bearer', decode:mailersend}],
   ['moonshot', {path:'/v1/users/me/balance', auth:'bearer', decode:moonshot}],
-  ['turso', {
-    path:'/v1/organizations/{organization}/databases/{databaseId}/usage', auth:'bearer',
-    window:'previous_utc_day_from_to', history:'day', decode:turso,
-    resourceId:credentials => 'database/' + credentials.organization + '/' + credentials.databaseId
-  }],
+  ['turso',tursoDatabase],
   ['cloudinary',cloudinaryAdmin],
   ['postmark', {
     path:'/stats/outbound/sends', auth:'postmark', window:'previous_est_day_dates', history:'day', decode:postmark,

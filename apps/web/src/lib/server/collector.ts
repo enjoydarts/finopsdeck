@@ -14,7 +14,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireQuotaWindows } from './quota-windows.ts';
-import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix } from './account-resources.ts';
+import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -217,7 +217,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
 }
 
 const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','heroku','hyperstack','ionos_cloud',
-  'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','upcloud','venice']);
+  'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','supabase','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -400,7 +400,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ['digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
-      : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)
+      : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,receivedAt});
     if (receivedAt) {
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
@@ -449,10 +449,13 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     return;
   }
 
-  const { observations: points, historicalObservations = [], resources, nextCursor } = page;
+  const { observations, historicalObservations = [], resources, nextCursor } = page;
+  // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
+  const points = target.providerId === 'turso' ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
-  const retry = retryDelay(target.retryCount,page.error ?? null,page.retryAt);
+  const retry = retryDelay(target.retryCount,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
+    ? 'rate_limited' : null),page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
     ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
@@ -463,11 +466,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
-  const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,points);
+  const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
-    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
+    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,job,page.refreshResourceMetrics));
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }
@@ -486,10 +489,16 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       WHERE excluded.seen_at >= collection_resources.seen_at
     `).bind(job.observedAt, encoded, ...lease));
   }
-  const fullResourceList = resourceCollection && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix);
+  const fullResourceList = resourceCollection && resources !== undefined && !nextCursor?.startsWith(inventoryCursorPrefix) &&
+    (target.providerId !== 'supabase' || !error);
   if (fullResourceList && resourceCollection) {
-    writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND substr(resource_id,1,?) = ?
-      AND resource_id NOT IN (SELECT resource_id FROM collection_resources WHERE connection_id = ? AND seen_at >= ?)
+    const organizationResources = target.providerId === 'supabase' ? " OR resource_id GLOB 'organization/*'" : '';
+    const inventoryId = target.providerId === 'turso'
+      ? "CASE WHEN instr(resource_id, '/instance/') > 0 THEN substr(resource_id,1,instr(resource_id, '/instance/') - 1) ELSE resource_id END"
+      : target.providerId === 'supabase' ? "CASE WHEN resource_id GLOB 'organization/*/*' THEN substr(resource_id,1, " +
+        "length('organization/') + instr(substr(resource_id,length('organization/')+1),'/') - 1) ELSE resource_id END" : 'resource_id';
+    writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND (substr(resource_id,1,?) = ?${organizationResources})
+      AND ${inventoryId} NOT IN (SELECT resource_id FROM collection_resources WHERE connection_id = ? AND seen_at >= ?)
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(job.connectionId,resourceCollection.prefix.length,resourceCollection.prefix,job.connectionId,scanStartedAt,...lease),
     DB.prepare(`DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
@@ -497,6 +506,15 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     `).bind(job.connectionId,scanStartedAt,...lease));
   }
 
+  // Turso account reports are completed in the inventory job before DB paging.
+  const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
+  if (refreshed?.length && (!nextCursor || target.providerId === 'turso')) {
+    writes.push(DB.prepare(`
+      DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
+      AND metric_id IN (SELECT value FROM json_each(?))
+      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
+    `).bind(job.connectionId,scanStartedAt,JSON.stringify(refreshed),...lease));
+  }
   if (nextCursor) {
     writes.push(DB.prepare(`
       UPDATE connections SET status = 'pending', last_error = ?, due_at = ?, collection_cursor = ?,
@@ -512,21 +530,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
 
   const seconds = findProvider(target.providerId)?.jobs[0]?.intervalSeconds ?? 3600;
-  // Incremental Cloudflare inventory has its own cleanup rules.
-  const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
   // A listed resource may omit its latest measurement. Keep its last measured value.
   const inventoryFilter = resources === undefined ? '' : `
     AND NOT EXISTS (
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (refreshed?.length) {
-    writes.push(DB.prepare(`
-      DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
-      AND metric_id IN (SELECT value FROM json_each(?))
-      AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(job.connectionId,scanStartedAt,JSON.stringify(refreshed),...lease));
-  }
   if (refreshed === undefined && !resourceCollection && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(

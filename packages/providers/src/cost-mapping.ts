@@ -33,6 +33,8 @@ const sourceRefs: Readonly<Record<string,string>> = {
   railway:'https://docs.railway.com/cli/usage',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
   scaleway:'https://www.scaleway.com/en/developers/api/billing/consumption#get-monthly-consumption',
+  turso:'https://docs.turso.tech/api-reference/organizations/invoices',
+  twilio:'https://www.twilio.com/docs/usage/api/usage-record',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
   upstash:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
   venice:'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics',
@@ -50,6 +52,7 @@ const falReportRefs = {
   'fal-organization-focus':'https://fal.ai/docs/platform-apis/v1/organization/focus'
 } as const
 export const falInvoiceCharge = 'fal.focus_invoice_billed_cost'
+export const twilioAccountCharge = 'twilio.daily_account_usage_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
@@ -73,7 +76,8 @@ export const nonAdditiveSpendMetrics = [
   'railway.current_period_resource_cost','railway.agent_spend','railway.daily_agent_spend',
   'brightdata.daily_product_cost','matmul_cloud.spent_last_24h',
   'fal.daily_billed_usage_cost','fal.daily_billed_usage_subtotal','fal.daily_billed_usage_discount',
-  'fal.daily_estimated_usage_cost','fal.daily_estimated_usage_subtotal','fal.daily_estimated_usage_discount'
+  'fal.daily_estimated_usage_cost','fal.daily_estimated_usage_subtotal','fal.daily_estimated_usage_discount',
+  'twilio.daily_reported_usage_cost','turso.outstanding_invoice_amount'
 ] as const
 
 const invoiceResourcePatterns = new Map<string,RegExp>([
@@ -81,12 +85,13 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
   ['vultr.invoice_total',/^invoice\/\d{1,60}$/],['leaseweb.invoice_total',/^invoice\/[^/\s]+$/],
   ['ionos_cloud.invoice_total',/^invoice\/\d{1,60}\/[^/\s]+$/],['dnsimple.invoice_issued_amount',/^invoice\/\d{1,60}\/[^/\s]+$/],
   ['heroku.invoice_total',/^invoice\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/],
-  ['novita.invoice_gross',/^invoice\/(?:[A-Za-z0-9.!~*'()_-]|%[0-9A-F]{2}){1,128}$/]
+  ['novita.invoice_gross',/^invoice\/(?:[A-Za-z0-9.!~*'()_-]|%[0-9A-F]{2}){1,128}$/],
+  ['turso.issued_invoice_amount',/^organization\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}\/invoice\/(?:[a-zA-Z0-9.!~*'()_-]|%[0-9A-F]{2}){1,180}$/]
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
 const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','digitalocean','dnsimple','github','grafana',
-  'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','qdrant','railway','runpod','scaleway','upcloud','venice'])
+  'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost'])
 export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost'])
@@ -110,7 +115,8 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
   ['northflank.daily_cost','daily'],['railway.current_period_resource_cost','billing_cycle'],['runpod.daily_cost','daily'],
-  ['novita.invoice_gross','billing_cycle'],['upcloud.monthly_usage_cost','billing_cycle'],
+  ['novita.invoice_gross','billing_cycle'],['turso.issued_invoice_amount','billing_cycle'],[twilioAccountCharge,'daily'],
+  ['upcloud.monthly_usage_cost','billing_cycle'],
   ['upcloud.current_month_usage_cost','month_to_date'],
   ['venice.daily_usd_cost','daily'],['vultr.invoice_total','billing_cycle'],
   ['anthropic.daily_cost','daily'], ['oci.daily_cost','daily'], ['openai.daily_cost','daily'], ['openrouter.daily_inference_cost','daily'],
@@ -208,6 +214,17 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const atlasDay = point.metricId === 'atlas_cloud.daily_model_cost'
       const brightDay = point.metricId === 'brightdata.daily_cost'
       const aircloudDay = point.metricId === 'aircloud.daily_cost'
+      const twilioDay = point.metricId === twilioAccountCharge
+      if (twilioDay) {
+        const owner = evidence?.billingAccountId
+        const account = /^account\/(AC[a-f\d]{32})$/i.exec(point.resourceId)?.[1]
+        if (!owner || !account || !/^AC[a-f\d]{32}$/i.test(owner) || point.quality !== 'actual' ||
+            point.completeness !== 'complete' || (point.coverage === 'account') !== (owner.toLowerCase() === account.toLowerCase()) ||
+            !start || !end || !start.endsWith('T00:00:00.000Z') || Date.parse(end) - Date.parse(start) !== 86_400_000 ||
+            end > observedAt) continue
+      }
+      if (point.metricId === 'turso.issued_invoice_amount' && (point.quality !== 'actual' || point.coverage !== 'resource' ||
+          point.completeness !== 'complete' || billingCurrency !== 'USD' || start || end || point.reportedDate)) continue
       if ((herokuInvoice || novitaInvoice) &&
           (billingCurrency !== 'USD' || point.quality !== 'actual' || point.coverage !== 'resource' ||
            point.completeness !== 'complete' || !start || !end || end > observedAt)) continue
@@ -234,7 +251,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const hasBillingPeriod = !datedAccount && !upcloudUsage && !isAccountUsageDay &&
+      const hasBillingPeriod = !datedAccount && !twilioDay && !upcloudUsage && !isAccountUsageDay &&
         (!invoiceDocument || ['fastly','heroku','novita'].includes(providerId))
       const billingPeriodStart = !hasBillingPeriod ? null : (herokuInvoice || novitaInvoice || railwayCycle) ? start : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
@@ -257,15 +274,16 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billedAxisOnly = invoiceDocument || brightDay
       const focusInputVersion = reportedOnly || billedAxisOnly ? null : evidence?.focusInputVersion ?? null
       const accountIdentityMissing = datedAccount || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay
-      const account = accountIdentityMissing ? undefined : evidence?.billingAccountId
+      const account = accountIdentityMissing ? undefined : twilioDay
+        ? evidence!.billingAccountId!.toLowerCase() : evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const billingAccountKey = account ? await accounts.get(account)! : null
       const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
       const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
-      const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita'].includes(providerId)
+      const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita','turso'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
-      const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay
+      const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay || twilioDay
       const sourceKey = datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
         stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]

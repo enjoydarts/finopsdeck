@@ -154,7 +154,7 @@
     ]
   },
   "provider/twilio": {
-    "revision": "918136b351eca57db6fda7247048e84b48a37559783218eca84ffe4182692ccc",
+    "revision": "88cf8beef2327510a472efe1c01fab5ee1129d750ea6721b44aefa431139ceff",
     "locales": [
       "de",
       "es",
@@ -322,7 +322,7 @@
     ]
   },
   "provider/turso": {
-    "revision": "874c7edb640ee085d3e30bca60294c4dc39e1c4682c48ff3e399972f3c1808e8",
+    "revision": "d5b5a0db76f43f3cfceda68090e8d83f767b4ef67c0eb27c0fe195e76a146d62",
     "locales": [
       "de",
       "es",
@@ -504,7 +504,7 @@
     ]
   },
   "provider/supabase": {
-    "revision": "da3b6becad4bc14540a071a763e03256f73a1a265fe0d057a69939f959b7714c",
+    "revision": "ef7328dc1538ec0030288adcb879cd8328c91614f1cdcc21649af0c594c8bac4",
     "locales": [
       "de",
       "es",

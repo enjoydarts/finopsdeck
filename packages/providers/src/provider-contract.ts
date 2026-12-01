@@ -93,6 +93,11 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
+  turso:{billing:['turso-issued-invoices','turso-upcoming-invoice'],usage:['turso-org-usage','turso-database-usage'],
+    quotas:['turso-plan-catalog','turso-subscription'],resources:['turso-database-inventory','turso-org-database-usage']},
+  twilio:{billing:['twilio-account-usage','twilio-inclusive-usage','twilio-billing-group-usage'],
+    usage:['twilio-inclusive-usage','twilio-billing-group-usage'],historicalUsage:['twilio-account-usage','twilio-inclusive-usage','twilio-billing-group-usage'],
+    balance:['twilio-balance'],resources:['twilio-inclusive-usage','twilio-billing-group-usage']},
   upcloud:{billing:['upcloud-current-month-summary','upcloud-previous-month-summary'],historicalUsage:['upcloud-previous-month-summary'],
     usage:['upcloud-current-network-usage'],quotas:['upcloud-current-network-usage']},
   venice:{billing:['venice-analytics'],usage:['venice-analytics','venice-usage-history'],resources:['venice-analytics'],
@@ -294,11 +299,40 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     return {...fallback,grain:'monthly',scope:account ? 'account' : 'resource',history:true,sourceDocsUrl:provider.docsUrl}
   }
   if (provider.id === 'supabase') {
-    const disk = key.startsWith('filesystem_')
-    return {...fallback,scope:'project',grain:disk ? 'instant' : 'unknown',aggregation:'last',
-      sourceDocsUrl:disk ? provider.docsUrl : key === 'api_requests'
-        ? 'https://supabase.com/docs/reference/api/v1-get-project-usage-request-count'
-        : 'https://supabase.com/docs/reference/api/v1-get-project-usage-api-count'}
+    const docs = 'https://supabase.com/docs/reference/api/'
+    const source = key.startsWith('filesystem_') ? 'v1-get-disk-utilization' :
+      key.startsWith('disk_autoscale_') ? 'v1-get-project-disk-autoscale-config' :
+      key.startsWith('disk_') ? 'v1-get-database-disk' : key === 'selected_addons' ? 'v1-list-project-addons' :
+      key === 'organization_plan_active' ? 'v1-get-an-organization' :
+      metric.kind === 'limit' ? 'v1-get-organization-entitlements' : key === 'api_requests'
+        ? 'v1-get-project-usage-request-count' : 'v1-get-project-usage-api-count'
+    const projectDefault = key === 'function_count_limit' || key === 'realtime_concurrent_user_limit'
+    return {...fallback,scope:key === 'organization_plan_active' || projectDefault ? 'resource' : metric.kind === 'limit' ? 'account' : 'project',
+      grain:key.endsWith('_requests') ? 'unknown' : 'instant',
+      aggregation:'last',sourceDocsUrl:docs+source}
+  }
+  if (provider.id === 'turso') {
+    const daily = key.startsWith('daily_')
+    const bill = key.includes('invoice_')
+    const plan = key.startsWith('plan_')
+    const docs = 'https://docs.turso.tech/api-reference/'
+    const source = daily ? 'databases/usage' : bill ? 'organizations/invoices' :
+      key.startsWith('subscription_') ? 'organizations/subscription' : plan || key.startsWith('active_plan_') ? 'organizations/plans' : 'organizations/usage'
+    return {...fallback,scope:daily || plan || key.startsWith('cycle_') || key === 'issued_invoice_amount' ||
+      key === 'subscription_active_plan' ? 'resource' : 'account',
+      grain:daily ? 'daily' : metric.kind === 'period_total' ? 'monthly' : bill ? 'unknown' : 'instant',
+      history:daily,aggregation:daily && metric.kind === 'period_total' ? 'sum' : bill ? 'none' : 'last',
+      sourceDocsUrl:docs+source}
+  }
+  if (provider.id === 'twilio') {
+    const group = key.startsWith('daily_group_')
+    const balance = key === 'account_balance'
+    const source = group ? 'https://www.twilio.com/docs/usage/billing/usage-api-guide' :
+      balance ? 'https://help.twilio.com/articles/360025294494-Check-Your-Twilio-Account-Balance' :
+        'https://www.twilio.com/docs/usage/api/usage-record'
+    return {...fallback,scope:group || key.startsWith('daily_category_') ? 'resource' :
+      key === 'daily_account_usage_cost' ? 'unknown' : 'account',grain:balance ? 'instant' : 'daily',
+      history:!balance,aggregation:key.startsWith('daily_category_') || group || metric.kind === 'cost' ? 'none' : 'last',sourceDocsUrl:source}
   }
   if (provider.id === 'upstash') {
     const completed = key.startsWith('previous_day_')
@@ -352,7 +386,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['aws','oci','qdrant','cloudflare','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','cloudinary','fal','mistral','railway'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','cloudinary','fal','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -385,6 +419,16 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     for (const key of ['billing','balance','pricing','nativeFocus'] as const) verificationByCapability[key] = 'planned'
   }
   if (id === 'wasabi' || id === 'fal') verificationByCapability.quotas = 'planned'
+  if (['supabase','turso','twilio'].includes(id)) {
+    capabilities.nativeFocus = 'unsupported'
+    verificationByCapability.nativeFocus = 'planned'
+    verificationByCapability.pricing = 'planned'
+  }
+  if (id === 'supabase') {
+    for (const key of ['billing','balance','historicalUsage'] as const) verificationByCapability[key] = 'planned'
+  }
+  if (id === 'turso') verificationByCapability.balance = 'planned'
+  if (id === 'twilio') verificationByCapability.quotas = 'planned'
   if (id === 'aircloud') verificationByCapability.quotas = 'planned'
   if (id === 'railway' || id === 'betterstack' || id === 'mistral') verificationByCapability.balance = 'planned'
   if (id === 'atlas_cloud' || id === 'heroku' || id === 'novita') {
@@ -427,6 +471,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (page.historicalObservations?.length || kind === 'history' && states.usage === 'supported') states.historicalUsage = 'supported'
     if (page.historicalObservations?.some(point => point.coverage === 'resource')) states.resources = 'supported'
   }
+  if (id === 'supabase' && page.sources?.some(source =>
+    source.id.endsWith('/supabase-entitlements') && source.error === 'unauthorized')) states.quotas = 'permission_required'
   if (id === 'neon') {
     const source = page.sources?.find(({id}) => id === 'consumption')
     if (source?.restriction === 'plan_required') states.historicalUsage = 'plan_required'
@@ -436,7 +482,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'novita','railway','runpod','venice','wasabi'].includes(id) &&
+      'novita','railway','runpod','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
     // Report success alone cannot establish which measurements were returned.

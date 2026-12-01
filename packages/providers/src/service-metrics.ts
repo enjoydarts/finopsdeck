@@ -20,7 +20,10 @@ export const serviceMetrics: Readonly<Record<string,readonly Metric[]>> = {
   brevo:[['account_plan_credits','credits','balance'],['daily_event_count','count','period_total']],
   twilio:[
     ['daily_reported_usage_cost','money','cost'],['daily_sms','count','period_total'],
-    ['daily_mms','count','period_total'],['daily_calls','count','period_total'],['daily_call_minutes','minutes','period_total']
+    ['daily_mms','count','period_total'],['daily_calls','count','period_total'],['daily_call_minutes','minutes','period_total'],
+    ['daily_account_usage_cost','money','cost'],['daily_category_price','money','gauge'],
+    ['daily_category_count','units','period_total'],['daily_category_usage','units','period_total'],
+    ['daily_group_product_price','money','gauge'],['daily_group_product_usage','units','period_total']
   ],
   sendgrid:sendGridCounters.map(key => ['daily_' + key,'count','period_total']),
   openrouter:[
