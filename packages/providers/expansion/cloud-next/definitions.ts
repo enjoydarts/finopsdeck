@@ -1,3 +1,4 @@
+import {atlasDefinition} from '../../atlas_cloud/definition.ts'
 import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
 
 const cloudToken = {category:'cloud',auth:'api_token'} as const
@@ -37,11 +38,6 @@ export const wasabiMetrics = [
   ['UploadBytes','daily_upload_bytes','bytes','period_total'],
   ['DownloadBytes','daily_download_bytes','bytes','period_total'],
   ['NumAPICalls','daily_api_requests','requests','period_total']
-] as const
-
-export const atlasBalanceFields = [
-  ['available','available_balance'],['cash','cash_balance'],['bonus','bonus_balance'],
-  ['subscription_bonus','subscription_bonus_balance'],['frozen','frozen_balance']
 ] as const
 
 export const nextCloudDefinitions = [
@@ -126,14 +122,5 @@ export const nextCloudDefinitions = [
     metrics:wasabiMetrics.map(([,key,unit,kind]): ProviderMetric => [key,unit,kind]),
     metadata:Object.fromEntries(wasabiMetrics.map(([,key,,kind]) => [key,{...dailyAccount,aggregation:kind === 'gauge' ? 'last' : 'sum'}]))
   },
-  {
-    ...cloudToken,id:'atlas_cloud',name:'Atlas Cloud',origin:'https://api.atlascloud.ai',
-    docsUrl:'https://www.atlascloud.ai/docs/public-api',auth:'api_key',risk:'broad',
-    scopes:['Account balance read','Account-level model billing read'],capabilities:['balance','cost'],maxRequests:2,history:'day',
-    metrics:[
-      ...atlasBalanceFields.map(([,key]): ProviderMetric => [key,'money','balance']),
-      ['daily_model_cost','money','cost']
-    ],
-    metadata:{daily_model_cost:{...dailyAccount,aggregation:'sum',sourceDocsUrl:'https://www.atlascloud.ai/docs/public-api/model-costs'}}
-  }
+  atlasDefinition
 ] satisfies readonly ProviderDefinition[]

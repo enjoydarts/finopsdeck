@@ -1,7 +1,7 @@
 import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
-import { fastlyProductRegionCost, mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -18,7 +18,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'dnsimple','leaseweb','venice'";
+const extendedProcessingProviders = "'atlas_cloud','dnsimple','heroku','leaseweb','novita','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -119,8 +119,9 @@ const metricKey = ['connection_id', 'resource_id', 'metric_id', 'currency'];
 const sameMetric = metricKey.map((column) => `p.${column} = s.${column}`).join(' AND ');
 const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
-// Keep each Fastly invoice read and its detail aligned with the ledger revision, even when values repeat.
-const invoiceRevision = `s.metric_id IN ('fastly.invoiced_amount','${fastlyProductRegionCost}')`;
+// These charts verify the matching ledger receipt, including when an unchanged source is read again.
+const ledgerRevision = `(s.metric_id IN ('fastly.invoiced_amount','${fastlyProductRegionCost}','atlas_cloud.daily_model_cost')
+  OR s.metric_id GLOB 'novita.invoice_*')`;
 const repeatableInvoice = `p.metric_id IN ('ionos_cloud.invoice_total','leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax',
   'linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
 const inputMetric = `
@@ -145,7 +146,7 @@ const insertObservation = `
   )
   INSERT INTO observations (${metricColumns.join(', ')})
   SELECT s.* FROM incoming s
-  WHERE ${invoiceRevision} OR NOT EXISTS (
+  WHERE ${ledgerRevision} OR NOT EXISTS (
     SELECT 1 FROM latest p
     WHERE ${sameMetric} AND (${repeatableInvoice} OR
       (p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)))
@@ -165,7 +166,7 @@ function insertArchived(guard = '') {
   return `
   WITH incoming (${metricColumns.join(', ')}) AS (${inputMetric} ${guard})
   INSERT INTO observations (${metricColumns.join(', ')})
-  SELECT s.* FROM incoming s WHERE ${invoiceRevision} OR NOT EXISTS (
+  SELECT s.* FROM incoming s WHERE ${ledgerRevision} OR NOT EXISTS (
     SELECT 1 FROM observations p
     WHERE p.rowid = (
       SELECT p.rowid FROM observations p WHERE ${sameMetric}
@@ -213,7 +214,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud','venice']);
+const receiptStampedReports = new Set(['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb','northflank',
+  'novita','runpod','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -329,6 +331,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   } else if (retry.count > 0) status = 'failed';
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
   const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
+  if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
+    records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
+  }
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
@@ -447,6 +452,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...persistMetrics(DB,job,historicalObservations,'archive')
   ];
   const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...historicalObservations,...(page.costObservations ?? [])]);
+  if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
+    records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
+  }
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,points);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));

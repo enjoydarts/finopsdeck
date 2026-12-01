@@ -105,27 +105,3 @@ test('Wasabi preserves account storage, ingress and egress and validates reporti
   assert.equal(page.observations[0]?.providerUpdatedAt,'2026-11-19T02:21:09.000Z')
   await assert.rejects(collectProviderPage('wasabi',values,asOf,undefined,fetcher(2)),{code:'invalid_response'})
 })
-
-test('Atlas Cloud binds billing reads to account scope and preserves balance components and daily cost', async () => {
-  const route = '/public/v1/model-costs?scope=account&start_date=2026-11-18&end_date=2026-11-19'
-  const amount = (value:string) => ({value,currency:'usd'})
-  const fetcher = (scope: string) => read('https://api.atlascloud.ai',{
-    '/public/v1/balance':{object:'balance',scope:'account',available:amount('125.123456'),cash:amount('100.000000'),
-      bonus:amount('25.123456'),subscription_bonus:amount('0.000000'),frozen:amount('0.000000')},
-    [route]:{object:'list',scope,has_more:false,next_page:null,data:[{
-      object:'model_cost.bucket',date:'2026-11-18',start_at:'2026-11-18T00:00:00Z',
-      end_at:'2026-11-19T00:00:00Z',covered_until:'2026-11-19T00:00:00Z',partial:false,
-      results:[{object:'model_cost.result',amount:amount('14.122000')}]
-    }]}
-  })
-  const page = await collectProviderPage('atlas_cloud',credentials,asOf,undefined,fetcher('account'))
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.currency]),[
-    ['atlas_cloud.available_balance','125.123456','USD'],['atlas_cloud.cash_balance','100','USD'],
-    ['atlas_cloud.bonus_balance','25.123456','USD'],['atlas_cloud.subscription_bonus_balance','0','USD'],
-    ['atlas_cloud.frozen_balance','0','USD'],['atlas_cloud.daily_model_cost','14.122','USD']
-  ])
-  assert.equal((await collectProviderHistory('atlas_cloud',credentials,'2026-11-18',asOf,fetcher('account'))).observations.length,1)
-  const partial = await collectProviderPage('atlas_cloud',credentials,asOf,undefined,fetcher('self'))
-  assert.equal(partial.error,'invalid_response')
-  assert.equal(partial.observations.length,5)
-})

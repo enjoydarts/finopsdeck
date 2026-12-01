@@ -23,17 +23,17 @@ function read(origin: string, responses: Readonly<Record<string,unknown>>, accep
   }
 }
 
-test('Heroku preserves the user-confirmed invoice currency, original billing dates, and adjustments', async () => {
+test('Heroku uses USD for personal invoices, including connections saved with a legacy currency', async () => {
   const token = {...credentials,billingCurrency:'CAD'}
   const fetcher = read('https://api.heroku.com',{
     '/account/invoices':[{
       id:'1cd65244-6f0d-4ec1-8af4-a253a127ce92',period_start:'10/01/2026',period_end:'10/31/2026',
       charges_total:100.12,credits_total:-33.02,total:67.1,updated_at:'2026-11-05T12:00:00Z'
-    }]
+    }],'/account/credits':[]
   },'application/vnd.heroku+json; version=3')
   const page = await collectProviderPage('heroku',token,asOf,undefined,fetcher)
   assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.currency]),[
-    ['heroku.invoice_total','67.1','CAD'],['heroku.invoice_charges','100.12','CAD'],['heroku.invoice_credits','-33.02','CAD']
+    ['heroku.invoice_total','67.1','USD'],['heroku.invoice_charges','100.12','USD'],['heroku.invoice_credits','-33.02','USD']
   ])
   assert.equal(page.observations[0]?.periodEnd,'2026-11-01T00:00:00.000Z')
   await assert.rejects(collectProviderPage('heroku',{...credentials,billingCurrency:'invalid'},asOf,undefined,fetcher),{code:'invalid_credentials'})

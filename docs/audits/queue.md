@@ -11,7 +11,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
 | Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
 | Apify | Experimental | [Batch 11](apify.md) | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
-| Atlas Cloud | Experimental | Pending | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
+| Atlas Cloud | Experimental | [Batch 12](atlas_cloud.md) | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
 | AWS | Experimental | [Batch 3](aws.md) | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
 | Bannerbear | Experimental | Pending | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
 | Better Stack | Experimental | Pending | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/per-product/) |
@@ -47,7 +47,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
 | Grafana Cloud | Experimental | [Batch 7](grafana.md) | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
 | Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
-| Heroku | Experimental | Pending | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
+| Heroku | Experimental | [Batch 12](heroku.md) | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
 | Hetzner Cloud | Experimental | Pending | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
 | Hostinger | Experimental | Pending | [Vendor documentation](https://developers.hostinger.com/openapi/openapi.json) |
 | Hyperstack | Experimental | [Batch 10](hyperstack.md) | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
@@ -65,7 +65,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
 | Neon | Beta | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
 | Northflank | Experimental | [Batch 10](northflank.md) | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
-| Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
+| Novita AI | Experimental | [Batch 12](novita.md) | [Vendor documentation](https://docs.novita.ai/api-reference/basic-query-monthly-bill) |
 | OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
 | OpenRouter | Experimental | [Batch 6](openrouter.md) | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
 | Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |

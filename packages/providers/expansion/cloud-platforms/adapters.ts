@@ -1,7 +1,7 @@
 import { northflankCredits, northflankInvoices, northflankUsage } from '../../northflank/adapter.ts'
+import { herokuCredits, herokuInvoices } from '../../heroku/adapter.ts'
 import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext, SupplementalAdapter } from '../../src/collectors.ts'
-import { dimensionId } from '../../src/usage-quantities.ts'
 
 const usd = {currency:'USD'} as const
 
@@ -9,35 +9,6 @@ function cents(value: unknown): string {
   const integer = decimal(value)
   if (integer.includes('.')) throw new ProviderError('invalid_response')
   return decimal(integer + 'e-2')
-}
-
-function dateFromHeroku(value: unknown): string {
-  const date = typeof value === 'string' && /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value)
-  if (!date) throw new ProviderError('invalid_response')
-  return instant(date[3] + '-' + date[1] + '-' + date[2] + 'T00:00:00Z')
-}
-
-function herokuInvoices(payload: unknown, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(payload) || payload.length > 200) throw new ProviderError('invalid_response')
-  const code = currency(ctx.billingCurrency)
-  const seen = new Set<string>()
-  return payload.flatMap((entry): RawMetric[] => {
-    const invoice = object(entry)
-    const periodStart = dateFromHeroku(invoice.period_start)
-    const periodEnd = new Date(Date.parse(dateFromHeroku(invoice.period_end)) + 86_400_000).toISOString()
-    const providerUpdatedAt = instant(invoice.updated_at)
-    const resourceId = dimensionId('invoice',invoice.id)
-    if (periodStart >= periodEnd || periodEnd > ctx.asOf || providerUpdatedAt > ctx.asOf || seen.has(resourceId)) {
-      throw new ProviderError('invalid_response')
-    }
-    seen.add(resourceId)
-    const details = {periodStart,periodEnd,providerUpdatedAt,resourceId,coverage:'resource' as const,currency:code}
-    const total = decimal(invoice.total)
-    return [
-      ['invoice_total',total,{...details,costEvidence:{billedCost:total}}],
-      ['invoice_charges',invoice.charges_total,details],['invoice_credits',invoice.credits_total,details]
-    ]
-  })
 }
 
 function matmulBilling(payload: Record<string,unknown>): RawMetric[] {
@@ -101,7 +72,7 @@ function hanzoBalance(payload: Record<string,unknown>): RawMetric[] {
 }
 
 export const platformCloudAdapters: readonly (readonly [string, Adapter])[] = [
-  ['heroku',{path:'/account/invoices',auth:'heroku',allowEmpty:true,decode:herokuInvoices,decodeResponse:herokuInvoices}],
+  ['heroku',herokuInvoices],
   ['northflank',northflankUsage],
   ['matmul_cloud',{path:'/v1/billing/',auth:'bearer',decode:matmulBilling}],
   ['aircloud',{path:'/v1/billing/balance?account_id={billingAccountUuid}',auth:'bearer',resourceId:aircloudId,decode:aircloudBalance}],
@@ -110,6 +81,7 @@ export const platformCloudAdapters: readonly (readonly [string, Adapter])[] = [
 ]
 
 export const platformCloudSupplementalAdapters: readonly (readonly [string, readonly SupplementalAdapter[]])[] = [
+  ['heroku',[herokuCredits]],
   ['northflank',[northflankCredits,northflankInvoices]],
   ['aircloud',[{path:'/v1/billing/accounts/{billingAccountUuid}/usage',auth:'bearer',resourceId:aircloudId,
     window:'previous_utc_day_from_underscore_to',history:'day',decode:aircloudDaily}]]

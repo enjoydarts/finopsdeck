@@ -14,7 +14,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page' | 'cursor' | 'cursor_only' | 'offset'
+  readonly pageParameter?: 'page' | 'pageNo' | 'cursor' | 'cursor_only' | 'offset'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -25,6 +25,7 @@ export interface Endpoint {
     | 'previous_day_unit_reference' | 'previous_utc_day_from_to_boundary_dates' | 'previous_utc_day_start_end_snake_dates'
     | 'previous_utc_day_padded_start_end_dates' | 'previous_utc_day_venice_history'
     | 'previous_month_billing_dates' | 'previous_utc_day_start_end_time_unix_camel' | 'previous_utc_day_from_underscore_to'
+    | 'previous_utc_month_novita_bill' | 'previous_utc_month_novita_transactions'
   readonly graphql?: {
     readonly query: string
     readonly operationName: string
@@ -50,6 +51,8 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   const allowed = new Set(manifest.fields.map(f => f.id))
   // Preserve resource-scoped credentials from connections saved before inventory discovery.
   if (manifest.id === 'sentry') allowed.add('projectId')
+  // Older Heroku connections stored an invoice currency before USD was established from the billing documentation.
+  if (manifest.id === 'heroku') allowed.add('billingCurrency')
   if (manifest.id === 'hetzner') allowed.add('serverId')
   if (Object.keys(credentials).some(key => !allowed.has(key))) throw new ProviderError('invalid_credentials')
   for (const f of manifest.fields) {
@@ -251,6 +254,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const northflank = requestUrl.origin === 'https://api.northflank.com'
       const runpod = requestUrl.origin === 'https://api.runpod.io'
       const dnsimple = requestUrl.origin === 'https://api.dnsimple.com'
+      const atlasCloud = requestUrl.origin === 'https://api.atlascloud.ai'
+      const novita = requestUrl.origin === 'https://api.novita.ai'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
@@ -259,12 +264,12 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage ||
         northflank || runpod || dnsimple || auth === 'hyperstack' ||
         requestUrl.origin === 'https://api.apify.com' || requestUrl.origin === 'https://api.venice.ai'
-      if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if ((completeOnly || atlasCloud || novita) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage ||
+      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita ||
         (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
-        if (/;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
+        if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
         }
       }
@@ -278,7 +283,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
           linode || dnsimple || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
-      return {payload:await readJson(response,controller.signal,format),headers:response.headers}
+      return {payload:await readJson(response,controller.signal,format),headers:response.headers,status:response.status}
     })()])
   } catch (error) {
     if (controller.signal.aborted) throw new ProviderError('timeout')
@@ -302,6 +307,35 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   if (endpoint.emptyPost && (manifest.id !== 'nanogpt' || endpoint.path !== '/api/check-balance' || endpoint.auth !== 'x-api-key' ||
     endpoint.json || endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation)) {
     throw new ProviderError('invalid_manifest')
+  }
+  if (manifest.id === 'heroku' || endpoint.auth === 'heroku') {
+    const origin = 'https://api.heroku.com'
+    if (manifest.id !== 'heroku' || endpoint.auth !== 'heroku' || !manifest.allowedOrigins.includes(origin) ||
+        !['/account/invoices','/account/credits'].includes(endpoint.path) || endpoint.origin || endpoint.json ||
+        endpoint.graphql || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.awsOperation) {
+      throw new ProviderError('invalid_manifest')
+    }
+    const field = endpoint.path === '/account/invoices' ? 'number' : 'id'
+    const url = new URL(endpoint.path,origin)
+    let nextRange: string | null = null
+    let remaining = manifest.jobs[0]!.maxRequests
+    return {async get(page) {
+      if (page !== undefined && (typeof page !== 'string' || page !== nextRange)) throw new ProviderError('unsupported_cursor')
+      if (remaining-- <= 0) throw new ProviderError('upstream_error')
+      nextRange = null
+      const headers = {accept:'application/vnd.heroku+json; version=3',authorization:'Bearer ' + credentials.apiKey,
+        range:page ?? field + ' ..; max=200;'}
+      const result = await fetchProviderJson(url,() => ({method:'GET',headers}),fetcher,deadline,'heroku')
+      const range = result.headers.get('next-range')
+      if (result.status === 206) {
+        if (!range?.startsWith(field + ' ') || !range.includes('..') || range.length > 256 ||
+            !/^[a-z\d .,;=()\[\]"'-]+$/i.test(range)) {
+          throw new ProviderError('invalid_response')
+        }
+        nextRange = range
+      } else if (result.status !== 200 || range !== null) throw new ProviderError('invalid_response')
+      return {rows:result.payload,nextRange}
+    }}
   }
   if (endpoint.auth === 'oci-usage' || manifest.id === 'oci') {
     if (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage' || endpoint.path !== ociUsagePath || endpoint.origin ||
@@ -412,6 +446,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const month = previousUtcMonth(asOf)
       url.searchParams.set('start_time',month.periodStart)
       url.searchParams.set('end_time',month.periodEnd)
+    } else if (endpoint.window === 'previous_utc_month_novita_bill' || endpoint.window === 'previous_utc_month_novita_transactions') {
+      const month = previousUtcMonth(asOf)
+      const transactions = endpoint.window === 'previous_utc_month_novita_transactions'
+      url.searchParams.set(transactions ? 'transactionTimeStart' : 'startTime',String(Date.parse(month.periodStart) / 1000))
+      url.searchParams.set(transactions ? 'transactionTimeEnd' : 'endTime',String(Date.parse(month.periodEnd) / 1000 - 1))
     } else if (endpoint.window === 'previous_utc_month_invoice_dates') {
       const month = previousUtcMonth(asOf)
       url.searchParams.set('dateFrom',month.periodStart)
@@ -482,6 +521,17 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     body = JSON.stringify(endpoint.json(asOf))
   }
   const cursorOnly = endpoint.pageParameter === 'cursor_only'
+  const atlasCloudPage = manifest.id === 'atlas_cloud' && endpoint.pageParameter === 'page'
+  if (manifest.id === 'atlas_cloud') {
+    if (/^(?:mgmt-|ak_)/.test(credentials.apiKey ?? '')) throw new ProviderError('invalid_credentials')
+    const balance = endpoint.path === '/public/v1/balance'
+    const grouped = /^\/public\/v1\/model-(?:costs|usage)\?scope=account&group_by\[\]=model&group_by\[\]=api_key$/.test(endpoint.path)
+    const total = /^\/public\/v1\/model-(?:costs|usage)\?scope=account$/.test(endpoint.path)
+    if (origin !== 'https://api.atlascloud.ai' || endpoint.auth !== 'bearer' || body !== undefined || endpoint.responseFormat ||
+        (balance ? endpoint.window !== undefined || endpoint.pageParameter !== undefined :
+          (!grouped && !total) || endpoint.window !== 'previous_utc_day_start_end_snake_dates' ||
+          endpoint.pageParameter !== (grouped ? 'page' : undefined))) throw new ProviderError('invalid_manifest')
+  }
   if (cursorOnly && (manifest.id !== 'venice' || origin !== 'https://api.venice.ai' ||
       url.pathname !== '/api/v1/billing/usage-history' || endpoint.window !== 'previous_utc_day_venice_history')) {
     throw new ProviderError('invalid_manifest')
@@ -492,11 +542,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       let requestUrl = url
       if (page !== undefined) {
         const parameter = endpoint.pageParameter
-        const numbered = (parameter === 'page' || parameter === 'offset') && typeof page === 'number' &&
+        const numbered = (parameter === 'page' || parameter === 'pageNo' || parameter === 'offset') && typeof page === 'number' &&
           Number.isSafeInteger(page) && page >= (parameter === 'offset' ? 0 : 1)
-        const opaque = parameter === 'cursor' && typeof page === 'string' && /^[\x21-\x7e]{1,2048}$/.test(page)
+        const opaque = (parameter === 'cursor' || atlasCloudPage) && typeof page === 'string' && /^[\x21-\x7e]{1,2048}$/.test(page)
         const historyCursor = cursorOnly && typeof page === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(page)
-        if (!parameter || (!numbered && !opaque && !historyCursor)) throw new ProviderError('unsupported_cursor')
+        if (!parameter || (atlasCloudPage && !opaque) || (!numbered && !opaque && !historyCursor)) throw new ProviderError('unsupported_cursor')
         requestUrl = new URL(url)
         if (cursorOnly) requestUrl.search = ''
         requestUrl.searchParams.set(cursorOnly ? 'cursor' : parameter, String(page))
@@ -561,12 +611,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
           requestUrl.pathname !== '/billing/v3/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
         headers['fastly-key'] = credentials.apiKey!
       }
-      else if (endpoint.auth === 'heroku') {
-        if (manifest.id !== 'heroku' || requestUrl.origin !== 'https://api.heroku.com' ||
-          requestUrl.pathname !== '/account/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
-        headers.authorization = 'Bearer ' + credentials.apiKey
-        headers.accept = 'application/vnd.heroku+json; version=3'
-      }
       else if (endpoint.auth === 'clickhouse-cloud') {
         const [,version,scope,organization,route,...suffix] = requestUrl.pathname.split('/')
         if (manifest.id !== 'clickhouse_cloud' || requestUrl.origin !== clickHouseOrigin || version !== 'v1' ||
@@ -619,7 +663,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         headers.authorization = 'Basic ' + btoa(username + ':' + credentials.apiKey)
       }
       else if (endpoint.auth !== 'aws-freetier') headers.authorization = 'Bearer ' + credentials.apiKey
-      if (body !== undefined) headers['content-type'] = 'application/json'
+      if (body !== undefined || manifest.id === 'novita') headers['content-type'] = 'application/json'
       const result = await fetchProviderJson(requestUrl,() => endpoint.auth === 'aws-freetier'
         ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation, endpoint.awsNextToken)
         : {method:body === undefined && !endpoint.emptyPost ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)

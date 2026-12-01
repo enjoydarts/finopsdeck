@@ -65,7 +65,7 @@ export const nextCloudGuides: readonly (readonly [string, ConnectionGuide])[] = 
   ['atlas_cloud',{
     url:'https://www.atlascloud.ai/docs/public-api',
     steps:[
-      ['open','Atlas Cloud Console → API Keys'],
+      ['open','Atlas Cloud Console → API Keys (personal owner, Team Account Admin or Finance)'],
       ['choose','Create a Model API key'],
       ['assign','Account balance read and account-level model billing read'],
       ['copy','Model API key','apiKey']

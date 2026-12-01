@@ -1,18 +1,21 @@
 import { northflankCategoryCostKeys, northflankCreditDocs, northflankInvoiceDocs, northflankQuantityFields, northflankRequestBudget, northflankUsageDocs } from '../../northflank/adapter.ts'
+import { herokuCreditDocs, herokuInvoiceDocs, herokuPagesPerReport } from '../../heroku/adapter.ts'
 import type { ProviderDefinition } from '../../src/provider-registration.ts'
 
 const apiKey = {id:'apiKey',labelKey:'apiKey',kind:'secret',required:true} as const
 const cloudToken = {category:'cloud',auth:'api_token'} as const
 const daily = {grain:'daily',scope:'account',aggregation:'sum',history:true} as const
-const invoice = {grain:'monthly',scope:'resource',aggregation:'last'} as const
+const invoice = {grain:'monthly',scope:'resource',aggregation:'none',semantic:'money',sourceDocsUrl:herokuInvoiceDocs} as const
+const credit = {grain:'instant',scope:'resource',aggregation:'last',semantic:'money',sourceDocsUrl:herokuCreditDocs} as const
 
 export const platformCloudDefinitions = [
   {
     ...cloudToken,id:'heroku',name:'Heroku',origin:'https://api.heroku.com',
-    docsUrl:'https://devcenter.heroku.com/articles/platform-api-reference#invoice-list',risk:'broad',capabilities:['cost'],
-    fields:[apiKey,{id:'billingCurrency',labelKey:'billingCurrency',kind:'text',required:true}],
-    metrics:[['invoice_total','money','cost'],['invoice_charges','money','gauge'],['invoice_credits','money','gauge']],
-    metadata:{invoice_total:invoice,invoice_charges:invoice,invoice_credits:invoice}
+    docsUrl:'https://devcenter.heroku.com/articles/platform-api-reference#invoice-list',risk:'broad',scopes:['global'],
+    capabilities:['cost','balance'],maxRequests:2 * herokuPagesPerReport,fields:[apiKey],
+    metrics:[['invoice_total','money','cost'],['invoice_charges','money','gauge'],['invoice_credits','money','gauge'],
+      ['credit_grant_amount','money','gauge'],['credit_grant_balance','money','balance']],
+    metadata:{invoice_total:invoice,invoice_charges:invoice,invoice_credits:invoice,credit_grant_amount:credit,credit_grant_balance:credit}
   },
   {
     ...cloudToken,id:'northflank',name:'Northflank',origin:'https://api.northflank.com',

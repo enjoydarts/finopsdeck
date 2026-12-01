@@ -1,5 +1,5 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
-import { activeLeasewebAmounts, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
+import { activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 export interface DashboardInterval {
@@ -17,7 +17,8 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
-const chartPagedResourceProviders = new Set(['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud','venice']);
+const chartPagedResourceProviders = new Set(['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb',
+  'northflank','novita','runpod','upcloud','venice']);
 
 export function usesChartPagedResources(providerId: string) {
   return chartPagedResourceProviders.has(providerId);
@@ -38,6 +39,16 @@ const leasewebResourceFilters: Readonly<Record<string,string>> = {
   observations:`AND ${activeLeasewebAmounts}`,
   cost_records:"AND m.mapping_version <> 'leaseweb/cancelled_invoice'"
 };
+const novitaResourceFilters: Readonly<Record<string,string>> = {
+  metric_current:`AND ${activeNovitaAmounts}`,
+  observations:`AND ${activeNovitaAmounts}`,
+  cost_records:`AND ${activeNovitaInvoice('m')}`
+};
+const auditedResourceFilters: Readonly<Record<string,string>> = {
+  metric_current:`AND ${auditedCostObservations}`,
+  observations:`AND ${auditedCostObservations}`,
+  cost_records:"AND m.mapping_version NOT IN ('heroku/legacy_invoice','atlas_cloud/legacy_daily')"
+};
 
 export async function loadProviderDashboardResources(db: D1Database, providerId: string,
   connections: readonly {id:string}[], resourceId?: string): Promise<DashboardResource[]> {
@@ -51,7 +62,8 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
     ['cost_records','scope','resource_id','observed_at'],
     ['quota_windows','scope','scope_id','observed_at']
   ] as const;
-  const filters = providerId === 'fastly' ? fastlyResourceFilters : providerId === 'leaseweb' ? leasewebResourceFilters : undefined;
+  const filters = providerId === 'fastly' ? fastlyResourceFilters : providerId === 'leaseweb' ? leasewebResourceFilters :
+    providerId === 'novita' ? novitaResourceFilters : providerId === 'heroku' || providerId === 'atlas_cloud' ? auditedResourceFilters : undefined;
   const explicitResource = resourceId !== undefined;
   const candidates = sources.map(([table,scope,id,time]) => `
     SELECT m.connection_id, ${scope} AS scope,
@@ -153,7 +165,8 @@ const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.r
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding'
-  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${currentNorthflankDailyCurrency}`;
+  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
+  AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;

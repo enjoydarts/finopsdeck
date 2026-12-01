@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "Factures émises du compte personnel, avec les frais et les crédits.",
-  "permissions": "Utilisez un jeton d’autorisation personnelle pouvant lire les factures et indiquez la devise qui y figure.",
+  "description": "Factures et crédits individuels du compte personnel en USD.",
+  "permissions": "Utilisez une autorisation personnelle donnant accès aux factures et aux crédits. La portée global de Heroku autorise la lecture et l’écriture sur tout le compte.",
   "apiKey": "Jeton d’autorisation personnelle",
-  "billingCurrency": "Code de devise de la facture",
-  "invoice_total": "Total de la facture émise",
+  "invoice_total": "Total indiqué sur la facture",
   "invoice_charges": "Frais de la facture",
-  "invoice_credits": "Crédits sur la facture"
+  "invoice_credits": "Crédits sur la facture",
+  "credit_grant_amount": "Montant du crédit accordé",
+  "credit_grant_balance": "Solde indiqué du crédit"
 }

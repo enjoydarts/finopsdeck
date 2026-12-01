@@ -54,5 +54,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 11 | Apify | [Audit](apify.md) |
 | 11 | DNSimple | [Audit](dnsimple.md) |
 | 11 | Venice | [Audit](venice.md) |
+| 12 | Heroku | [Audit](heroku.md) |
+| 12 | Novita AI | [Audit](novita.md) |
+| 12 | Atlas Cloud | [Audit](atlas_cloud.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

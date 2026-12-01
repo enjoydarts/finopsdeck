@@ -12,6 +12,7 @@ function database() {
   db.exec(migration('0001_initial'));
   db.exec(migration('0003_projects'));
   db.exec(migration('0013_collection_inventory'));
+  db.exec(migration('0015_cost_records'));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
     ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
     ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),

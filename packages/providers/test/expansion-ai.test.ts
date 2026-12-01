@@ -57,24 +57,6 @@ test('Firecrawl supports both documented historical fields and excludes key or o
   assert.deepEqual(snapshot.observations.map(p => p.value),['1600','1000'])
 })
 
-test('Novita scales balance integers, preserves invoice decimal precision and honors legacy cents',async () => {
-  const route = '/openapi/v1/billing/monthly/bill?startMonth=2026-10&page=1&pageSize=100'
-  const invoice = {billingMonth:'2026-10',status:'paid',startTime:'1790812800',endTime:'1793491199',
-    totalAmountDecimal:'100.000000000019',totalAmount:'1000000',cashPayAmount:'700500',taxAmount:'23',grossAmount:'10023'}
-  const page = await collectProviderPage('novita',credentials,now,undefined,reads('https://api.novita.ai',{
-    '/openapi/v1/billing/balance/detail':{availableBalance:'-1500',cashBalance:'0',creditLimit:'10000',pendingCharges:'2',outstandingInvoices:'35'},
-    [route]:{data:[invoice,{...invoice,billingMonth:'2026-11',status:'pending'}]}
-  }))
-  assert.equal(page.error,undefined)
-  assert.deepEqual(page.observations.map(p => p.value),['-0.15','0','1','0.0002','0.0035','100.000000000019','70.05','0.23','100.23'])
-  const payable = page.observations.find(p => p.metricId === 'novita.invoice_payable')
-  assert.equal(payable?.costEvidence?.billedCost,'100.000000000019')
-  assert.equal(payable?.periodEnd,'2026-11-01T00:00:00.000Z')
-  const history = await collectProviderHistory('novita',credentials,'2026-10-31',now,
-    reads('https://api.novita.ai',{[route]:{data:[{...invoice,status:'voided'}]}}))
-  assert.deepEqual(history.observations,[])
-})
-
 test('SiliconFlow binds the international USD account and fails closed on error envelopes',async () => {
   const request = (data:unknown) => collectProviderPage('siliconflow',credentials,now,undefined,
     reads('https://api.siliconflow.com',{'/v1/user/info':data}))

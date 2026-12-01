@@ -34,6 +34,9 @@ const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inact
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   apify:{billing:['apify-monthly-usage'],usage:['apify-account-limits','apify-monthly-usage'],quotas:['apify-account-limits'],
     historicalUsage:['apify-monthly-usage'],pricing:['apify-account-plan','apify-monthly-usage']},
+  atlas_cloud:{billing:['atlas-account-costs','atlas-model-key-costs'],usage:['atlas-account-usage','atlas-model-key-usage'],
+    historicalUsage:['atlas-account-costs','atlas-account-usage','atlas-model-key-costs','atlas-model-key-usage'],
+    balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
   aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
     historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
@@ -49,6 +52,7 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  heroku:{billing:['heroku-invoices'],balance:['heroku-credits'],resources:['heroku-invoices','heroku-credits']},
   hyperstack:{billing:['hyperstack-previous-day-cost'],usage:hyperstackResources,resources:hyperstackResources,balance:['hyperstack-credit']},
   ionos_cloud:{billing:['/billing/invoices/{yearMonth}'],historicalUsage:['/billing/invoices/{yearMonth}']},
   leaseweb:{billing:[leasewebInvoiceSource],historicalUsage:[leasewebInvoiceSource]},
@@ -56,6 +60,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
   northflank:{billing:['northflank-daily-usage','northflank-invoices'],usage:['northflank-daily-usage'],
     balance:['northflank-credit-balance'],historicalUsage:['northflank-daily-usage']},
+  novita:{billing:['novita-invoice','novita-payg','novita-fixed','novita-key'],balance:['novita-balance'],
+    usage:['novita-llm','novita-key'],quotas:['novita-quotas'],resources:['novita-invoice','novita-llm','novita-fixed','novita-key','novita-quotas'],
+    historicalUsage:['novita-invoice','novita-payg','novita-llm','novita-fixed','novita-key','novita-transactions']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
   runpod:{billing:['runpod-daily-billing',...runpodResourceBilling],balance:['runpod-prepaid-balance'],resources:runpodResourceBilling,
     historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
@@ -280,14 +287,14 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
-    ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
+    ['aws','oci','qdrant','cloudflare','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
     capabilities.resources = 'unsupported'
     capabilities.nativeFocus = 'unsupported'
   }
-  if (['apify','dnsimple','grafana','hyperstack','runpod','upcloud','venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
+  if (['apify','atlas_cloud','dnsimple','grafana','heroku','hyperstack','novita','runpod','upcloud','venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
@@ -304,7 +311,13 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     for (const key of ['resources','quotas','balance','nativeFocus'] as const) verificationByCapability[key] = 'planned'
   }
   if (id === 'grafana') verificationByCapability.nativeFocus = 'planned'
-  if (['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud','venice'].includes(id)) verificationByCapability.nativeFocus = 'planned'
+  if (['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','upcloud','venice'].includes(id)) verificationByCapability.nativeFocus = 'planned'
+  if (id === 'atlas_cloud' || id === 'heroku' || id === 'novita') {
+    for (const key of ['pricing','quotas','usage'] as const) {
+      if (capabilities[key] !== 'supported') verificationByCapability[key] = 'planned'
+    }
+  }
+  if (id === 'heroku') verificationByCapability.historicalUsage = 'planned'
   if (id === 'apify') {
     for (const key of ['resources','balance'] as const) verificationByCapability[key] = 'planned'
   }
@@ -348,14 +361,17 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (['apify','dnsimple','scaleway','fastly','ionos_cloud','leaseweb','northflank','runpod','venice'].includes(id) && key === 'historicalUsage' && kind !== 'history')) continue
+    if (!keys || (['apify','atlas_cloud','dnsimple','scaleway','fastly','ionos_cloud','leaseweb','northflank','novita','runpod','venice'].includes(id) &&
+        key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
     // Report success alone cannot establish which measurements were returned.
     const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing' ||
       id === 'upcloud' && (key === 'usage' || key === 'quotas') || id === 'northflank' && key === 'usage' ||
       id === 'runpod' && (key === 'balance' || key === 'quotas') ||
       id === 'apify' && (key === 'usage' || key === 'quotas' || key === 'pricing') ||
-      id === 'venice' && (key === 'usage' || key === 'resources' || key === 'quotas')
+      id === 'venice' && (key === 'usage' || key === 'resources' || key === 'quotas') ||
+      id === 'atlas_cloud' && key === 'resources' || id === 'heroku' && (key === 'balance' || key === 'resources') ||
+      id === 'novita' && (key === 'usage' || key === 'quotas' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -377,11 +393,19 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||
       id === 'northflank' && !point.periodStart && point.unit === 'money' || point.metricId === 'hyperstack.credit_threshold'
     const pricing = priceMetrics.has(point.metricId)
-    const billingDetail = ['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','scaleway','venice'].includes(id) &&
+    const billingDetail = ['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
     if (pricing && id === 'apify') continue
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
+    // Provider grant and wallet readings do not establish spend or usage capability.
+    if (id === 'heroku' && point.metricId.startsWith('heroku.credit_grant_')) {
+      if (point.metricId === 'heroku.credit_grant_balance') states.balance = 'supported'
+      states.resources = 'supported'
+      continue
+    }
+    if (id === 'atlas_cloud' && point.metricId.startsWith('atlas_cloud.credit_line_')) continue
+    if (id === 'novita' && point.metricId.startsWith('novita.monthly_transaction_')) continue
     if (id === 'upcloud' && (point.metricId === 'upcloud.network_quota_hourly_increase_bytes' ||
         point.kind === 'limit' && point.quality === 'estimated')) continue
     const key = point.kind === 'limit' ? 'quotas' : point.kind === 'balance' || creditCounter ? 'balance' :

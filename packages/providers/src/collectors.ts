@@ -12,7 +12,7 @@ import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts'
 import { openRouterCredits } from '../openrouter/adapter.ts'
 import { digitalOceanBalanceAdapter } from './digitalocean-billing.ts'
-import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
+import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type WithdrawnCost } from '../../plugin-sdk/src/index.ts'
 
 export { observations } from './observations.ts'
 
@@ -33,6 +33,9 @@ export interface Adapter extends Endpoint {
   decodeResponse?: (payload: unknown, ctx: ReadContext) => RawMetric[]
   /** Earlier periods included alongside ongoing observations in a snapshot response. */
   decodeSnapshotArchive?: Decoder
+  decodeWithdrawnCosts?: (payload: Record<string,unknown>,ctx: ReadContext) => readonly WithdrawnCost[]
+  /** Verified account identifier from the billing profile read with these same credentials. */
+  decodeBillingAccountId?: (payload: Record<string,unknown>) => string
   pagination?: {maxRequests: number; read(http: ProviderContext['http']): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   source?: string

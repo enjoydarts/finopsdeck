@@ -108,6 +108,12 @@ export interface CollectionResource {
   readonly id: string
   readonly name: string
 }
+export interface WithdrawnCost {
+  readonly metricId: string
+  readonly resourceId: string
+  readonly observedAt: string
+  readonly billingAccountId?: string
+}
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
   /** Earlier periods from this snapshot, preserved without replacing current readings. */
@@ -115,7 +121,7 @@ export interface CollectionPage {
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
   /** Explicit provider withdrawals of previously issued cost documents. */
-  readonly withdrawnCosts?: readonly {metricId:string;resourceId:string;observedAt:string}[]
+  readonly withdrawnCosts?: readonly WithdrawnCost[]
   readonly resources?: readonly CollectionResource[]
   readonly nextCursor?: string
   readonly error?: ProviderErrorCode

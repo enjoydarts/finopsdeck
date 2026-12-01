@@ -30,9 +30,9 @@ export const aiGuides: readonly (readonly [string,ConnectionGuide])[] = [
       ['copy','Team API key','apiKey']]
   }],
   ['novita',{
-    url:'https://novita.ai/docs/api-reference/basic-authentication',
-    steps:[['open','Novita AI → Settings → API Keys'],['choose','Create API Key → FinOpsDeck'],
-      ['copy','API key for the billing account','apiKey']]
+    url:'https://novita.ai/settings/key-management',
+    steps:[['open','Novita AI → Settings → Key Management'],['choose','Billing account → Create API Key'],
+      ['copy','API key with access to billing details and transactions','apiKey']]
   }],
   ['siliconflow',{
     url:'https://docs.siliconflow.com/en/userguide/quickstart',

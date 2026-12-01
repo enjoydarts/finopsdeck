@@ -11,9 +11,8 @@ export const platformCloudGuides: readonly (readonly [string, ConnectionGuide])[
     url:'https://devcenter.heroku.com/articles/oauth#direct-authorization',
     steps:[
       ['open','Heroku CLI → personal account'],
-      ['run','heroku authorizations:create --description FinOpsDeck --scope identity'],
-      ['copy','Personal authorization token','apiKey'],
-      ['copy','Heroku billing statement → three-letter currency','billingCurrency']
+      ['run','heroku authorizations:create --description FinOpsDeck --scope global'],
+      ['copy','Personal authorization token','apiKey']
     ]
   }],
   ['northflank',{

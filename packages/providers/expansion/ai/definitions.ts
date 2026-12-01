@@ -1,3 +1,4 @@
+import {novitaDefinition} from '../../novita/definition.ts'
 import type { ProviderDefinition, ProviderMetric, ProviderMetricMetadata } from '../../src/provider-registration.ts'
 
 const key = {auth:'api_key',category:'ai',risk:'broad'} as const
@@ -12,24 +13,12 @@ const veniceDetails = veniceModelKeys.flatMap((key):ProviderMetric[] => [
 ])
 const veniceSettlement:ProviderMetric[] = [['daily_ledger_usd_debits','money','gauge'],['daily_ledger_diem_debits','diem','period_total'],
   ['daily_ledger_bundled_debits','money','gauge'],['daily_ledger_earned_debits','money','gauge']]
-const novitaBillDocs = 'https://novita.ai/docs/api-reference/basic-query-monthly-bill'
 const nanoQuotaDocs = 'https://docs.nano-gpt.com/api-reference/endpoint/subscription-usage'
 export const tavilyOperations = ['search','extract','crawl','map','research'] as const
 export const nanoQuotas = [
   ['dailyInputTokens','daily_input_tokens','tokens'],['weeklyInputTokens','weekly_input_tokens','tokens'],
   ['dailyImages','daily_images','count'],['tokens','trial_tokens','tokens']
 ] as const
-export const novitaBillFields = [
-  ['totalAmountDecimal','totalAmount','invoice_payable',4],
-  ['originAmountDecimal','originTotalAmount','invoice_original',4],
-  ['cashPayAmountDecimal','cashPayAmount','invoice_cash_paid',4],
-  ['voucherPayAmountDecimal','voucherPayAmount','invoice_vouchers',4],
-  ['debtAmountDecimal','debtAmount','invoice_debt',4],
-  ['repaidAmountDecimal','repaidAmount','invoice_repaid',4],
-  ['taxAmountDecimal','taxAmount','invoice_tax',2],
-  ['grossAmountDecimal','grossAmount','invoice_gross',2]
-] as const
-
 const nanoQuotaMetrics = nanoQuotas.flatMap(([,id,unit]): ProviderMetric[] => [
   [id + '_used',unit,'gauge'],[id + '_remaining',unit,'gauge'],[id + '_limit',unit,'limit']
 ])
@@ -69,12 +58,7 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
     metrics:[['remaining_credits','credits','balance'],['plan_credits','credits','limit'],['period_usage','credits','period_total']],
     metadata:{remaining_credits:gauge,period_usage:{...historicalMonth,aggregation:'sum',
       sourceDocsUrl:'https://docs.firecrawl.dev/api-reference/endpoint/credit-usage-historical'}}},
-  {...key,id:'novita',name:'Novita AI',origin:'https://api.novita.ai',
-    docsUrl:'https://novita.ai/docs/api-reference/basic-get-user-balance',capabilities:['balance','quota','cost'],history:'month',
-    metrics:[['available_balance','money','balance'],['cash_balance','money','balance'],['credit_limit','money','limit'],
-      ['pending_charges','money','gauge'],['outstanding_invoices','money','gauge'],
-      ...novitaBillFields.map(([, ,id]): ProviderMetric => [id,'money',id === 'invoice_payable' ? 'cost' : 'gauge'])],
-    metadata:Object.fromEntries(novitaBillFields.map(([, ,id]) => [id,{...historicalMonth,semantic:'money',sourceDocsUrl:novitaBillDocs}]))},
+  novitaDefinition,
   {...key,id:'siliconflow',name:'SiliconFlow',origin:'https://api.siliconflow.com',
     docsUrl:'https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info',capabilities:['balance'],
     metrics:[['total_balance','money','balance'],['charge_balance','money','balance'],['credit_balance','money','balance']]},

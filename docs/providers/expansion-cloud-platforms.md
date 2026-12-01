@@ -4,9 +4,9 @@ Each connection monitors a vendor billing account, organization, or wallet. The 
 
 ## Heroku
 
-Create a personal CLI authorization for the Heroku account that owns the invoices. Start with `heroku authorizations:create --description FinOpsDeck --scope identity` and use an authorization that can read account invoices. Enter the three-letter currency code shown on the Heroku statement. The invoice API omits currency, and the connector uses the currency you enter for every returned invoice. [OAuth scope and authorization setup](https://devcenter.heroku.com/articles/oauth#direct-authorization)
+Sign in to the personal account that owns the invoices and create a direct authorization with `heroku authorizations:create --description FinOpsDeck --scope global`. This scope grants read and write access across the account. FinOpsDeck uses the token for two GET routes on `api.heroku.com`. Heroku bills personal accounts in USD. Connections saved with an earlier currency selection use USD for new observations. [Authorization scopes](https://devcenter.heroku.com/articles/oauth#scopes) · [Invoice currency](https://help.heroku.com/KANEH8I1/where-can-i-find-my-invoices)
 
-`GET https://api.heroku.com/account/invoices` with the version 3 Accept header reads the first page of personal account invoices. The response gives the combined total, charges, and credits. Each observation retains the provider's invoice ID and original inclusive calendar dates. The connector stores those dates as a UTC interval with an exclusive end. Heroku classifies the invoice API as development. [Invoice schema](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list)
+The invoice list reports each document’s total, charges and credits for its billing period. The credit list reports each grant’s original amount and remaining balance in cents, which FinOpsDeck converts to USD. Each list follows up to four pages independently. Team billing and Enterprise license usage have separate APIs. [Heroku audit and coverage](../audits/heroku.md)
 
 ## Northflank
 

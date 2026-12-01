@@ -2,6 +2,7 @@ import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { accountUsageDays, calendarMonthSnapshotMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
+import { auditedCostObservations } from './cost-records.ts';
 import type { Metric } from './data.ts';
 
 interface CostSnapshot extends Metric {
@@ -86,6 +87,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
+        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection} OR NOT EXISTS (
           SELECT 1 FROM connections q JOIN observations other ON other.connection_id = q.id

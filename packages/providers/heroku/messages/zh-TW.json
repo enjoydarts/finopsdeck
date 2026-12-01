@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "個人帳戶已開立的發票，含費用與抵免額。",
-  "permissions": "使用可讀取帳戶發票的個人授權權杖，並輸入發票上的幣別。",
+  "description": "以美元顯示個人帳戶的發票和每筆獲贈的額度。",
+  "permissions": "請使用可讀取發票和額度的個人授權權杖。Heroku 的 global 權限允許讀寫整個帳戶。",
   "apiKey": "個人授權權杖",
-  "billingCurrency": "發票幣別代碼",
-  "invoice_total": "已開立發票總額",
+  "invoice_total": "發票所列總額",
   "invoice_charges": "發票費用",
-  "invoice_credits": "發票抵免額"
+  "invoice_credits": "發票抵免額",
+  "credit_grant_amount": "授予的額度",
+  "credit_grant_balance": "每筆額度的回報餘額"
 }

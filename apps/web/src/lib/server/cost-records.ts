@@ -62,11 +62,51 @@ export const currentNorthflankDailyCurrency = `(m.metric_id <> 'northflank.daily
     AND daily.billing_currency <> m.currency
 ))`;
 
+export const novitaInvoiceMetrics = "m.metric_id GLOB 'novita.invoice_*'";
+
+// An issued revision or cancellation supersedes older copies from the same account.
+export function activeNovitaInvoice(alias: 'm' | 'invoice') {
+  return `(${alias}.metric_id <> 'novita.invoice_gross' OR
+    (${alias}.mapping_version = 'novita/2' AND NOT EXISTS (
+      SELECT 1 FROM cost_records revised WHERE revised.metric_id = 'novita.invoice_gross'
+        AND revised.source_record_key = ${alias}.source_record_key
+        AND (revised.observed_at > ${alias}.observed_at OR
+          (revised.observed_at = ${alias}.observed_at AND revised.mapping_version = 'novita/cancelled_invoice'))
+    )))`;
+}
+
+const novitaObservation = `invoice.connection_id = m.connection_id AND invoice.resource_id = m.resource_id
+  AND invoice.metric_id = 'novita.invoice_gross' AND invoice.observed_at = m.observed_at
+  AND invoice.billing_currency = m.currency AND ${activeNovitaInvoice('invoice')}`;
+
+export const activeNovitaAmounts = `(NOT (${novitaInvoiceMetrics}) OR EXISTS (
+  SELECT 1 FROM cost_records invoice WHERE ${novitaObservation}
+))`;
+
+export const auditedCostObservations = `(
+  (m.metric_id NOT IN ('heroku.invoice_total','heroku.invoice_charges','heroku.invoice_credits') OR NOT EXISTS (
+    SELECT 1 FROM cost_records legacy WHERE legacy.connection_id = m.connection_id AND legacy.resource_id = m.resource_id
+      AND legacy.metric_id = 'heroku.invoice_total' AND legacy.mapping_version = 'heroku/legacy_invoice'
+      AND legacy.observed_at = m.observed_at
+  ))
+  AND (m.metric_id <> 'atlas_cloud.daily_model_cost' OR EXISTS (
+    SELECT 1 FROM cost_records daily WHERE daily.connection_id = m.connection_id AND daily.metric_id = m.metric_id
+      AND daily.mapping_version = 'atlas_cloud/2' AND daily.observed_at = m.observed_at
+      AND daily.charge_period_start = m.period_start AND daily.charge_period_end = m.period_end AND daily.billing_currency = m.currency
+  ))
+)`;
+
+export const currentNovitaInvoiceRows = `
+  FROM (SELECT DISTINCT connection_id,resource_id FROM metric_current WHERE metric_id = 'novita.invoice_gross') tracked
+  JOIN observations m ON m.connection_id = tracked.connection_id AND m.resource_id = tracked.resource_id
+  JOIN cost_records invoice ON ${novitaObservation}
+  WHERE ${novitaInvoiceMetrics}`;
+
 export function costRecordWrites(db: D1Database, job: { connectionId:string; generation:number; leaseToken:string; historyDate?:string }, records: readonly CostRecord[]) {
   const statements: D1PreparedStatement[] = [];
   for (let offset = 0; offset < records.length; offset += 64) {
-    const rows = records.slice(offset,offset + 64).filter(record => record.connectionId === job.connectionId)
-      .map(record => fieldEntries.map(([,key]) => record[key]));
+    const batch = records.slice(offset,offset + 64).filter(record => record.connectionId === job.connectionId);
+    const rows = batch.map(record => fieldEntries.map(([,key]) => record[key]));
     if (rows.length === 0) continue;
     const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
       WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?)` : '';
@@ -80,6 +120,21 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
         OR (COALESCE(excluded.source_revision,excluded.observed_at) = COALESCE(cost_records.source_revision,cost_records.observed_at)
           AND excluded.observed_at > cost_records.observed_at)
     `).bind(JSON.stringify(rows),job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : [])));
+    const withdrawals = batch.filter(record => record.mappingVersion === 'novita/cancelled_invoice')
+      .map(record => [record.sourceRecordKey,record.observedAt]);
+    if (!withdrawals.length) continue;
+    // Preserve a confirmed void on existing copies if the connection that observed it is removed later.
+    statements.push(db.prepare(`WITH withdrawn AS (
+      SELECT value ->> '$[0]' AS record_key,value ->> '$[1]' AS received_at FROM json_each(?)
+    )
+    UPDATE cost_records AS prior SET billed_cost = NULL,reported_cost = NULL,source_revision = NULL,
+      billing_period_start = NULL,billing_period_end = NULL,mapping_version = 'novita/cancelled_invoice',
+      observed_at = (SELECT max(received_at) FROM withdrawn WHERE record_key = prior.source_record_key)
+    WHERE prior.metric_id = 'novita.invoice_gross' AND prior.connection_id <> ?
+      AND EXISTS (SELECT 1 FROM withdrawn w WHERE w.record_key = prior.source_record_key AND w.received_at >= prior.observed_at)
+      AND EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.provider_id = 'novita'
+        AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard})`)
+      .bind(JSON.stringify(withdrawals),job.connectionId,job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : [])));
   }
   return statements;
 }
@@ -87,7 +142,9 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
-    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice','apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day')
+    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
+      'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable','atlas_cloud/legacy_daily')
+      AND ${activeNovitaInvoice('m')}
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,
       CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,
@@ -265,7 +322,8 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   return db.prepare(`SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
-      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending','apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day') AND m.observed_at <= ? AND
+      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
+        'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','atlas_cloud/legacy_daily') AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''} LIMIT 5001`)

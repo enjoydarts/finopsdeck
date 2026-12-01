@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "個人アカウントの発行済み請求書、請求額、クレジット。",
-  "permissions": "個人アカウントの請求書を閲覧できる認可トークンと、請求書に記載された通貨を入力します。",
+  "description": "個人アカウントの請求書と付与されたクレジットを米ドルで表示します。",
+  "permissions": "請求書とクレジットを閲覧できる個人認可トークンを使用します。Heroku の global スコープはアカウント全体の読み書きを許可します。",
   "apiKey": "個人認可トークン",
-  "billingCurrency": "請求書の通貨コード",
-  "invoice_total": "発行済み請求書の合計額",
+  "invoice_total": "請求書に記載された合計額",
   "invoice_charges": "請求書の料金",
-  "invoice_credits": "請求書のクレジット"
+  "invoice_credits": "請求書のクレジット",
+  "credit_grant_amount": "付与されたクレジット額",
+  "credit_grant_balance": "付与分ごとの報告残高"
 }

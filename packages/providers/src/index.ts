@@ -34,6 +34,7 @@ import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
 import {collectLinodeSnapshot} from '../linode/adapter.ts'
 import {upcloudHistoryFloor,upcloudNetworkUsage} from '../upcloud/adapter.ts'
 import {collectLeasewebInvoices} from '../leaseweb/adapter.ts'
+import {atlasBalance} from '../atlas_cloud/adapter.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -230,20 +231,27 @@ export async function collectProviderHistory(
   const resourceId = adapters.get(id)?.resourceId?.(credentials) ?? resourceFor(id,credentials)
   const reports = id === 'cloudflare' ? [] : historyAdapters(id).flatMap((adapter): CollectionReport[] => {
       if (adapter.history === 'month' && !isMonthEnd) return []
+      // These two reports have different documented history floors.
+      if ((adapter.source === 'novita-invoice' && date < '2025-10-01') ||
+          (adapter.source === 'novita-key' && date < '2026-01-01')) return []
       const asOf = adapter.window === 'current_utc_billing_month' ? start :
         adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : end
       if (asOf > now) return []
       return [{adapter,asOf,resourceId}]
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
+  if (id === 'atlas_cloud') reports.push({adapter:atlasBalance,asOf:now,resourceId,identityOnly:true})
   const result = id === 'cloudflare' ? await collectCloudflareHistorical(manifest,credentials,end,fetcher)
     : id === 'openrouter' ? await collectOpenRouterReports(manifest,credentials,now,fetcher,end)
       : await collectReports(manifest,credentials,reports,fetcher,'history')
   return {
-    ...result,observations:result.observations.filter(point => point.reportedDate === date || (
+    ...result,
+    ...(result.withdrawnCosts ? {withdrawnCosts:result.withdrawnCosts.map(cost => ({...cost,observedAt:now}))} : {}),
+    observations:result.observations.filter(point => point.reportedDate === date || (
       point.periodStart && point.periodEnd && point.periodStart < point.periodEnd && point.periodEnd <= now &&
       point.periodEnd > start && point.periodStart < end
-    )).map(point => ({...point,observedAt:now}))
+    ) || (id === 'novita' && isMonthEnd && point.reportedDate === date.slice(0,7) + '-01' &&
+      point.periodEnd && point.periodEnd <= now)).map(point => ({...point,observedAt:now}))
   }
 }
 

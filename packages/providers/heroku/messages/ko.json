@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "요금과 크레딧을 포함한 개인 계정의 발행된 청구서입니다.",
-  "permissions": "계정 청구서를 읽을 수 있는 개인 인증 토큰과 청구서에 표시된 통화를 입력하세요.",
+  "description": "개인 계정 청구서와 개별 지급 크레딧을 미국 달러로 표시합니다.",
+  "permissions": "청구서와 크레딧을 조회할 수 있는 개인 인증 토큰을 사용하세요. Heroku의 global 범위는 계정 전체의 읽기 및 쓰기를 허용합니다.",
   "apiKey": "개인 인증 토큰",
-  "billingCurrency": "청구서 통화 코드",
-  "invoice_total": "발행된 청구서 총액",
+  "invoice_total": "청구서에 표시된 총액",
   "invoice_charges": "청구서 요금",
-  "invoice_credits": "청구서 크레딧"
+  "invoice_credits": "청구서 크레딧",
+  "credit_grant_amount": "지급된 크레딧 금액",
+  "credit_grant_balance": "크레딧 지급 건별 보고 잔액"
 }

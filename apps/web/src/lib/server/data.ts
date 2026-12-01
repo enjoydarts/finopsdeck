@@ -1,6 +1,7 @@
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { connectionLimit } from './connection-limit.ts';
-import { activeLeasewebAmounts, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts } from './cost-records.ts';
+import { activeLeasewebAmounts, activeNovitaAmounts, auditedCostObservations, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, currentNovitaInvoiceRows,
+  fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts, novitaInvoiceMetrics } from './cost-records.ts';
 import { northflankCategoryCostKeys } from '../../../../../packages/providers/northflank/adapter.ts';
 
 export interface Connection {
@@ -86,6 +87,7 @@ const fastlyInvoiceMetrics = `'fastly.invoiced_amount','${fastlyProductRegionCos
 // Backfill can revise a current invoice. Only invoice IDs tracked by the latest snapshot are current.
 const currentMetricRows = `(
   SELECT ${storageColumns} FROM metric_current m WHERE m.metric_id NOT IN (${fastlyInvoiceMetrics},${leasewebInvoiceAmounts})
+    AND NOT (${novitaInvoiceMetrics})
   UNION ALL
   SELECT ${storageColumns}
   FROM (SELECT DISTINCT connection_id,resource_id FROM metric_current WHERE metric_id = 'fastly.invoiced_amount') tracked
@@ -96,6 +98,8 @@ const currentMetricRows = `(
   WHERE m.metric_id IN (${fastlyInvoiceMetrics})
   UNION ALL
   SELECT ${storageColumns} ${currentLeasewebInvoiceRows}
+  UNION ALL
+  SELECT ${storageColumns} ${currentNovitaInvoiceRows}
 )`;
 
 export async function connections(db: D1Database, limit = connectionLimit, offset = 0): Promise<Connection[]> {
@@ -162,7 +166,8 @@ interface MetricQuery {
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
-  const conditions: string[] = [activeLeasewebAmounts,currentNorthflankDailyCurrency,"m.metric_id <> 'dnsimple.daily_outstanding'"];
+  const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,auditedCostObservations,currentNorthflankDailyCurrency,
+    "m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];
   const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';

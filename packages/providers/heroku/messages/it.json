@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "Fatture emesse dell’account personale, con addebiti e crediti.",
-  "permissions": "Usa un token di autorizzazione personale con accesso alle fatture e inserisci la valuta indicata.",
+  "description": "Fatture e singoli crediti concessi all’account personale in USD.",
+  "permissions": "Usa un’autorizzazione personale con accesso a fatture e crediti. L’ambito global di Heroku concede accesso in lettura e scrittura all’intero account.",
   "apiKey": "Token di autorizzazione personale",
-  "billingCurrency": "Codice valuta della fattura",
-  "invoice_total": "Totale della fattura emessa",
+  "invoice_total": "Totale indicato in fattura",
   "invoice_charges": "Addebiti della fattura",
-  "invoice_credits": "Crediti della fattura"
+  "invoice_credits": "Crediti della fattura",
+  "credit_grant_amount": "Importo del credito concesso",
+  "credit_grant_balance": "Saldo dichiarato del credito"
 }

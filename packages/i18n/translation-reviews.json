@@ -826,7 +826,7 @@
     ]
   },
   "provider/novita": {
-    "revision": "7618ee640ca809c738b233f1973561c5683afdaaa4466a0a3e18a393af856591",
+    "revision": "9a0c7063c74136f66300f1e5a8f8916165b8ae3eadd9e3dfebb7e72499af4d23",
     "locales": [
       "de",
       "es",
@@ -1050,7 +1050,7 @@
     ]
   },
   "provider/atlas_cloud": {
-    "revision": "5fcbfafede48c37528568ad311ec3c110b3996210a26b1fa4c84a82b44137ee8",
+    "revision": "06e5114c6d610d5c90820bee81457dda6dbebae791628af89363d4376c0577ff",
     "locales": [
       "de",
       "es",
@@ -1344,7 +1344,7 @@
     ]
   },
   "provider/heroku": {
-    "revision": "54110fa8236bde2e83a966f7289ba19013e8c701d5b60069a93383f5464ac551",
+    "revision": "5a863c3fc874d535dbd37e072c7d5c25ca750b76ae60369618c7d7d833656df0",
     "locales": [
       "de",
       "es",

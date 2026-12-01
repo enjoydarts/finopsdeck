@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import { mapCostRecords, mapNovitaWithdrawals } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { costRecordWrites, loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
@@ -16,6 +16,116 @@ const cloud: ProviderObservation = {
   observedAt,periodStart:start,periodEnd:end,source:'api',quality:'actual',coverage:'account',completeness:'unknown',
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
+
+test('audited invoice and usage reports preserve their evidenced cost axes and periods', async () => {
+  const invoice = {...cloud,resourceId:'invoice/cc4ee4e3-ec5c-4b05-a121-1e5e672cad17',coverage:'resource' as const,
+    completeness:'complete' as const,providerUpdatedAt:end};
+  const [heroku] = await mapCostRecords('heroku','fixture',[{...invoice,metricId:'heroku.invoice_total'}]);
+  assert.ok(heroku);
+  assert.deepEqual([heroku.billedCost,heroku.reportedCost,heroku.effectiveCost,heroku.billingPeriodStart,
+    heroku.sourceRecordKey,heroku.sourceRevision],
+    [null,'0',null,start,JSON.stringify(['heroku.invoice_total',invoice.resourceId]),end]);
+
+  const novita = {...invoice,metricId:'novita.invoice_gross',resourceId:'invoice/bill-001',value:'112.14',reportedDate:'2026-10-01',
+    periodStart:'2026-09-30T16:00:00.000Z',periodEnd:'2026-10-31T16:00:00.000Z',
+    costEvidence:{billingAccountId:'account-1',billedCost:'112.14',effectiveCost:'100'}};
+  const [issued,restated] = await mapCostRecords('novita','fixture',[novita,{
+    ...novita,value:'0',costEvidence:{billingAccountId:'account-1',billedCost:'0'}
+  }]);
+  assert.ok(issued && restated);
+  assert.deepEqual([issued.billedCost,issued.reportedCost,issued.effectiveCost,issued.billingPeriodStart,issued.billingPeriodEnd,
+    issued.sourceRecordKey,restated.billedCost],
+    ['112.14',null,null,novita.periodStart,novita.periodEnd,restated.sourceRecordKey,'0']);
+  const [reportedInvoice] = await mapCostRecords('novita','fixture',[
+    {...novita,costEvidence:{billingAccountId:'account-1'}}
+  ]);
+  assert.deepEqual([reportedInvoice?.billedCost,reportedInvoice?.reportedCost],[null,'112.14']);
+  assert.deepEqual(await mapCostRecords('novita','fixture',[
+    {...novita,metricId:'novita.invoice_payable'},
+    {...novita,costEvidence:{billingAccountId:'account-1',billedCost:'100'}},
+    {...novita,costEvidence:{billedCost:'112.14'}},
+    {...novita,reportedDate:undefined}
+  ]),[]);
+
+  const atlas = {...cloud,metricId:'atlas_cloud.daily_model_cost',completeness:'complete' as const};
+  const [cost] = await mapCostRecords('atlas_cloud','fixture',[atlas]);
+  assert.ok(cost);
+  assert.deepEqual([cost.billedCost,cost.reportedCost,cost.chargePeriodStart,cost.billingPeriodStart],
+    [null,'0',start,null]);
+  assert.ok(cost.billingAccountKey);
+  assert.deepEqual(await mapCostRecords('atlas_cloud','fixture',[
+    {...atlas,completeness:'partial'}, {...atlas,currency:'EUR'}, {...atlas,resourceId:'model/a',coverage:'resource'},
+    {...atlas,periodEnd:observedAt}
+  ]),[]);
+});
+
+test('a Novita cancellation hides the same account invoice across credentials and is reversible by a later issued revision',async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query: string) {
+    return {bind(...args: string[]) {
+      return {all: async () => ({results:sql.prepare(query).all(...args)}),run: () => sql.prepare(query).run(...args)};
+    }};
+  }} as unknown as D1Database;
+  const addConnection = sql.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'novita',?,'connected',?,0,'fixture-lease')`);
+  for (const id of ['first','second','unrelated']) addConnection.run(id,id,start);
+  const write = (id:string,records: Awaited<ReturnType<typeof mapCostRecords>>) => Promise.all(
+    costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'fixture-lease'},records).map(statement=>statement.run()));
+  const bill = {...cloud,metricId:'novita.invoice_gross',resourceId:'invoice/m11',value:'6.13',
+    reportedDate:'2026-11-01',coverage:'resource',completeness:'complete'} as const;
+  const issued = async (id:string,account:string,receipt = observedAt) => write(id,await mapCostRecords('novita',id,[
+    {...bill,observedAt:receipt,costEvidence:{billingAccountId:account,billedCost:bill.value}}
+  ]));
+  await issued('first','invoice-owner');
+  await issued('unrelated','another-owner');
+  assert.equal((await loadConnectionCostRecords(db,'first'))[0]?.billedCost,'6.13');
+  assert.equal((await loadConnectionCostRecords(db,'unrelated'))[0]?.billedCost,'6.13');
+  const cancellation = '2026-11-25T00:00:00.000Z';
+  await write('second',await mapNovitaWithdrawals('second',[
+    {metricId:bill.metricId,resourceId:bill.resourceId,billingAccountId:'invoice-owner',observedAt:cancellation}
+  ]));
+  await issued('first','invoice-owner');
+  assert.deepEqual(await loadConnectionCostRecords(db,'first'),[]);
+  assert.deepEqual(await loadConnectionCostRecords(db,'second'),[]);
+  assert.equal((await loadConnectionCostRecords(db,'unrelated'))[0]?.billedCost,'6.13');
+  sql.exec("DELETE FROM connections WHERE id = 'second'");
+  assert.deepEqual(await loadConnectionCostRecords(db,'first'),[]);
+  addConnection.run('second','second',start);
+  await issued('second','invoice-owner','2026-11-26T00:00:00.000Z');
+  assert.equal((await loadConnectionCostRecords(db,'second'))[0]?.billedCost,'6.13');
+  assert.deepEqual(await loadConnectionCostRecords(db,'first'),[]);
+});
+
+test('audited cost migration quarantines unsupported historical amounts and preserves their raw readings', () => {
+  using db = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0015_cost_records']) {
+    db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const add = db.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected',?,0)");
+  const reading = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+    VALUES (?,'account',?,'cost','5','money','USD','api','actual','account','complete',?)`);
+  const record = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+    billed_cost,effective_cost,metric_id,grain,scope,completeness,observed_at) VALUES (?,?,?,'provider_api','fixture','USD','5','2',?,
+      'billing_cycle','account','complete',?)`);
+  for (const [id,metric,version] of [['atlas_cloud','daily_model_cost','1'],['heroku','invoice_total','1'],
+    ['novita','invoice_payable','1'],['openai','daily_cost','1'],['novita','invoice_gross','2']] as const) {
+    const conn = id+'-'+version;
+    const metricId = id+'.'+metric;
+    add.run(conn,id,id,start);
+    reading.run(conn,metricId,observedAt);
+    record.run(conn,metricId,id+'/'+version,metricId,observedAt);
+  }
+  db.exec(readFileSync(new URL('../../../packages/db/migrations/0036_audited_cost_evidence.sql',import.meta.url),'utf8'));
+  const rows = db.prepare('SELECT mapping_version,billed_cost,effective_cost,reported_cost FROM cost_records ORDER BY connection_id').all();
+  assert.deepEqual(rows.map(Object.values),[
+    ['atlas_cloud/legacy_daily',null,null,'5'], ['heroku/legacy_invoice',null,null,'5'], ['novita/legacy_payable',null,null,'5'],
+    ['novita/2','5','2',null], ['openai/1','5','2',null]
+  ]);
+  assert.equal(db.prepare("SELECT count(*) AS total FROM observations WHERE value='5' AND quality='actual'").get()?.total,5);
+});
 
 test('cost axes keep zero and negative adjustments while missing billed amounts stay null', async () => {
   const [zero,credit,contract,estimate] = await mapCostRecords('cloudflare','c',[

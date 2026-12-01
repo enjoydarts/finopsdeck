@@ -1,7 +1,8 @@
+import {novitaBalance,novitaReports} from '../../novita/adapter.ts'
 import { decimal, instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
 import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
-import { nanoQuotas, novitaBillFields, tavilyOperations } from './definitions.ts'
+import { nanoQuotas, tavilyOperations } from './definitions.ts'
 
 const usd = {currency:'USD'} as const
 function invalid(): never { throw new ProviderError('invalid_response') }
@@ -56,41 +57,11 @@ const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/cred
   return result
 }}
 
-function fixedUsd(value:unknown,places:number) {
-  const integer = decimal(value)
-  if (!/^-?\d+$/.test(integer)) invalid()
-  return decimal(integer + 'e-' + places)
-}
-const novita: Adapter = {auth:'bearer',path:'/openapi/v1/billing/balance/detail',decode(row) {
-  return ([['availableBalance','available_balance'],['cashBalance','cash_balance'],['creditLimit','credit_limit'],
-    ['pendingCharges','pending_charges'],['outstandingInvoices','outstanding_invoices']] as const)
-    .map(([field,id]) => [id,fixedUsd(row[field],4),usd])
-}}
 function unixInstant(value:unknown,scale:number,increment = 0) {
   const milliseconds = Number(decimal(value,true)) * scale + increment
   if (!Number.isSafeInteger(milliseconds) || milliseconds > 8.64e15) invalid()
   return new Date(milliseconds).toISOString()
 }
-const novitaHistory: SupplementalAdapter = {auth:'bearer',history:'month',window:'previous_utc_month_path',
-  path:'/openapi/v1/billing/monthly/bill?startMonth={yearMonth}&page=1&pageSize=100',decode(row,ctx) {
-    const month = previousUtcMonth(ctx.asOf).periodStart.slice(0,7)
-    if (!Array.isArray(row.data)) invalid()
-    const bills = row.data.map(object).filter(b => b.billingMonth === month && b.status !== 'voided' && b.status !== 'pending')
-    if (!bills.length) return []
-    if (bills.length !== 1) invalid()
-    const bill = bills[0]!
-    if (!['paid','outed','overdue'].includes(String(bill.status))) invalid()
-    const periodStart = unixInstant(bill.startTime,1000)
-    const periodEnd = unixInstant(bill.endTime,1000,1000)
-    if (periodEnd <= periodStart || periodEnd > ctx.asOf) invalid()
-    const details = {periodStart,periodEnd,...usd}
-    return novitaBillFields.flatMap(([field,legacy,id,places]): RawMetric[] => {
-      if (bill[field] == null && bill[legacy] == null && id !== 'invoice_payable') return []
-      const value = bill[field] == null ? fixedUsd(bill[legacy],places) : decimal(bill[field])
-      return [[id,value,id === 'invoice_payable' ? {...details,costEvidence:{billedCost:value}} : details]]
-    })
-  }}
-
 const siliconflow: Adapter = {auth:'bearer',path:'/v1/user/info',decode(row) {
   if (row.status !== true || decimal(row.code,true) !== '20000') invalid()
   const data = object(row.data)
@@ -119,8 +90,8 @@ const nanoSubscription: SupplementalAdapter = {auth:'bearer',path:'/api/subscrip
 
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
   ['aimlapi',aimlapi],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
-  ['novita',novita],['siliconflow',siliconflow],['nanogpt',nanogpt]
+  ['novita',novitaBalance],['siliconflow',siliconflow],['nanogpt',nanogpt]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',[novitaHistory]],['nanogpt',[nanoSubscription]]
+  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',novitaReports],['nanogpt',[nanoSubscription]]
 ]

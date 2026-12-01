@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "Ausgestellte Rechnungen des persönlichen Kontos mit Gebühren und Gutschriften.",
-  "permissions": "Verwende ein persönliches Autorisierungstoken mit Rechnungszugriff und gib die Rechnungswährung an.",
+  "description": "Rechnungen und einzelne Gutschriften des persönlichen Kontos in USD.",
+  "permissions": "Verwende ein persönliches Token mit Zugriff auf Rechnungen und Gutschriften. Der Heroku-Berechtigungsumfang global erlaubt Lese- und Schreibzugriff auf das gesamte Konto.",
   "apiKey": "Persönliches Autorisierungstoken",
-  "billingCurrency": "Rechnungswährungscode",
-  "invoice_total": "Betrag der ausgestellten Rechnung",
+  "invoice_total": "Ausgewiesener Rechnungsbetrag",
   "invoice_charges": "Rechnungsposten",
-  "invoice_credits": "Gutschriften der Rechnung"
+  "invoice_credits": "Gutschriften der Rechnung",
+  "credit_grant_amount": "Ursprünglicher Gutschriftbetrag",
+  "credit_grant_balance": "Ausgewiesenes Restguthaben der Gutschrift"
 }

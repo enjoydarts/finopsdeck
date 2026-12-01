@@ -1,5 +1,5 @@
 import {
-  createProviderHttp, instant, object, ProviderError, type CollectionPage, type CollectionSource, type Manifest, type ProviderErrorCode
+  createProviderHttp, instant, object, ProviderError, type CollectionPage, type CollectionSource, type Manifest, type ProviderErrorCode, type WithdrawnCost
 } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from './collectors.ts'
 import { anthropicLegacyCost, anthropicLegacyUsage } from './anthropic-legacy.ts'
@@ -10,6 +10,7 @@ export interface CollectionReport {
   asOf: string
   resourceId: string
   receivedAt?: () => string
+  identityOnly?: true
 }
 
 const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
@@ -30,9 +31,11 @@ export async function collectReports(
   if (!reports.length || requestBudget > manifest.jobs[0]!.maxRequests) throw new ProviderError('invalid_manifest')
   const points: CollectionPage['observations'][number][] = []
   const historical: CollectionPage['observations'][number][] = []
+  const withdrawnCosts: WithdrawnCost[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['apify','digitalocean','dnsimple','hyperstack','ionos_cloud','northflank','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
+  const trackBillingSources = ['apify','atlas_cloud','digitalocean','dnsimple','heroku','hyperstack','ionos_cloud','northflank','novita',
+    'runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -40,7 +43,8 @@ export async function collectReports(
   let errorHttpStatus: number | undefined
   let retryAt = 0
   let completed = false
-  async function read({adapter,asOf,resourceId,receivedAt}: CollectionReport) {
+  let billingAccountId: string | undefined
+  async function read({adapter,asOf,resourceId,receivedAt,identityOnly}: CollectionReport) {
     let status: number | undefined
     const observedFetch: typeof fetch = async (input,init) => {
       const response = await fetcher(input,init)
@@ -55,7 +59,9 @@ export async function collectReports(
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
       const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
       const archive = adapter.decodeSnapshotArchive?.(object(payload),ctx) ?? []
-      return {points:raw.length ? observations(ctx,raw) : [],historical:archive.length ? observations(ctx,archive) : []}
+      return {points:!identityOnly && raw.length ? observations(ctx,raw) : [],historical:archive.length ? observations(ctx,archive) : [],
+        withdrawnCosts:adapter.decodeWithdrawnCosts?.(object(payload),ctx) ?? [],
+        billingAccountId:adapter.decodeBillingAccountId?.(object(payload))}
     } catch (cause) {
       // Only reviewed paths, status and normalized codes are recorded for diagnostics.
       if (logResponseStatus) console.warn('provider_report_failed',manifest.id,adapter.path.split('?')[0],errorCode(cause),status ?? null)
@@ -91,14 +97,19 @@ export async function collectReports(
       const {adapter} = batch[index]!
       const status = result.status === 'rejected' && result.reason instanceof ProviderError ? result.reason.httpStatus : undefined
       const noResource = adapter.optionalNotFound && status === 404
-      if (result.status === 'fulfilled' || noResource) {
+      if ((result.status === 'fulfilled' || noResource) && !batch[index]!.identityOnly) {
         for (const metric of adapter.refreshMetrics ?? []) refreshed?.add(manifest.id + '.' + metric)
       }
       if (result.status === 'fulfilled') {
-        completed = true
+        if (!batch[index]!.identityOnly) completed = true
         points.push(...result.value.points)
         historical.push(...result.value.historical)
-        if (trackSources) sources.push({id,status:result.value.points.length || result.value.historical.length ? 'available' : 'no_data'})
+        withdrawnCosts.push(...result.value.withdrawnCosts)
+        billingAccountId ??= result.value.billingAccountId
+        if (trackSources) sources.push({
+          id,status:result.value.points.length || result.value.historical.length || result.value.withdrawnCosts.length ||
+            result.value.billingAccountId ? 'available' : 'no_data'
+        })
       } else {
         if (noResource) {
           completed = true
@@ -108,7 +119,7 @@ export async function collectReports(
         const code = errorCode(result.reason)
         const planRequired = manifest.id === 'dnsimple' && status === 412
         if (trackSources) sources.push(planRequired ? {id,status:'unavailable',restriction:'plan_required'} : {id,status:'unavailable',error:code})
-        if (planRequired || adapter.optionalPermission && status === 403) continue
+        if (planRequired || batch[index]!.identityOnly || adapter.optionalPermission && status === 403) continue
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
           error = code
           errorHttpStatus = status
@@ -117,12 +128,16 @@ export async function collectReports(
       }
     }
   }
-  if (!completed || (!points.length && !historical.length && !refreshed?.size && error)) {
+  if (!completed || (!points.length && !historical.length && !withdrawnCosts.length && !refreshed?.size && error)) {
     const planRestricted = !error && sources.some(source => source.restriction === 'plan_required')
     throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
       errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources ? sources : undefined)
   }
-  return {observations:points, ...(historical.length ? {historicalObservations:historical} : {}),
+  const identifiedPoints = manifest.id === 'atlas_cloud' && billingAccountId ?
+    points.map(point => point.metricId === 'atlas_cloud.daily_model_cost'
+      ? {...point,costEvidence:{...point.costEvidence,billingAccountId}} : point) : points
+  return {observations:identifiedPoints, ...(historical.length ? {historicalObservations:historical} : {}),
+    ...(withdrawnCosts.length ? {withdrawnCosts} : {}),
     ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {}),
     ...(refreshed ? {refreshMetricIds:[...refreshed]} : {})}
 }

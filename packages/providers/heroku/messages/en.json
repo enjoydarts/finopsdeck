@@ -1,10 +1,11 @@
 {
   "name": "Heroku",
-  "description": "Issued personal account invoices, including charges and credits.",
-  "permissions": "Use a personal authorization token that can read account invoices. Enter the currency shown on your invoices.",
+  "description": "Personal account invoices and individual credit grants in USD.",
+  "permissions": "Use a personal authorization with access to invoices and credits. Heroku’s global scope grants account-wide read and write access.",
   "apiKey": "Personal authorization token",
-  "billingCurrency": "Invoice currency code",
-  "invoice_total": "Issued invoice total",
+  "invoice_total": "Reported invoice total",
   "invoice_charges": "Invoice charges",
-  "invoice_credits": "Invoice credits"
+  "invoice_credits": "Invoice credits",
+  "credit_grant_amount": "Credit grant amount",
+  "credit_grant_balance": "Reported balance of credit grant"
 }
