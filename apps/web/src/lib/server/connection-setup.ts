@@ -4,6 +4,7 @@ import { validateCredentials } from '../../../../../packages/plugin-sdk/src/http
 import { expansionById } from '../../../../../packages/providers/expansion/definitions.ts';
 import { findProvider } from '$lib/providers';
 import { sessionCookie } from './auth';
+import { validateAnthropicKey } from './anthropic-key-recovery';
 import { enqueueConnection } from './collector';
 import { connectionLimit } from './connection-limit.ts';
 import { readForm } from './forms';
@@ -51,6 +52,13 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
     try { validateCredentials(provider,values); }
     catch { return fail(400, {error:'connections.failedCredential' as const}); }
   }
+  if (provider.id === 'anthropic') {
+    const access = await validateAnthropicKey(values.apiKey!);
+    if (access === 'denied') return fail(403,{error:'connections.anthropicReportingAccess' as const});
+    if (access === 'throttled') return fail(429,{error:'connections.failedRateLimit' as const});
+    if (access === 'unavailable') return fail(502,{error:'connections.failedUpstream' as const});
+  }
+
   const env = locals.env;
   const id = crypto.randomUUID();
   const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, values);

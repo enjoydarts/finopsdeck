@@ -71,6 +71,7 @@ function anthropicRow(payload: Record<string,unknown>, ctx: ReadContext) {
   if (updated === null) throw new ProviderError('invalid_response')
   const row = object(payload.data[0])
   if (instant(row.starting_at) !== window.periodStart || instant(row.ending_at) !== window.periodEnd) throw new ProviderError('invalid_response')
+  if (Object.values(object(row.group)).some(value => value != null)) throw new ProviderError('invalid_response')
   if (updated < window.periodEnd) return
   return {row,details:{...window,providerUpdatedAt:updated}}
 }
@@ -82,7 +83,9 @@ function anthropic(payload: Record<string,unknown>, ctx: ReadContext): RawMetric
   if (cost.currency !== 'USD') throw new ProviderError('invalid_response')
   // The endpoint returns decimal cents. Shift the decimal point exactly two places.
   const usd = decimal(decimal(cost.amount) + 'e-2')
-  return [['daily_cost',usd,{...details,currency:'USD'}], ['daily_requests',cost.requests,details]]
+  const metrics:RawMetric[] = [['daily_cost',usd,{...details,currency:'USD'}]]
+  if (cost.requests != null) metrics.push(['daily_requests',cost.requests,details])
+  return metrics
 }
 
 export function anthropicUsage(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {

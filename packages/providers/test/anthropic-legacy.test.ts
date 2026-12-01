@@ -4,7 +4,7 @@ import {object, parseLosslessJson} from '../../plugin-sdk/src/index.ts'
 import {anthropicLegacyCost, anthropicLegacyUsage} from '../src/anthropic-legacy.ts'
 import {findProvider} from '../src/catalog.ts'
 import {observations} from '../src/collectors.ts'
-import {collectProviderPage} from '../src/index.ts'
+import {collectProviderHistory} from '../src/index.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
 
 const starting_at = '2026-11-29T00:00:00Z'
@@ -83,7 +83,7 @@ const testKey = 'sk-ant-admin01-synthetic'
 
 function runReports(key:string, routes:Record<string,number | object>) {
   const calls:string[] = []
-  const result = collectProviderPage('anthropic',{apiKey:key},ctx.asOf,undefined,async (input,init) => {
+  const result = collectProviderHistory('anthropic',{apiKey:key},'2026-11-29',ctx.asOf,async (input,init) => {
     const url = new URL(String(input))
     calls.push(url.pathname)
     const beta = url.pathname === betaCost || url.pathname === betaUsage

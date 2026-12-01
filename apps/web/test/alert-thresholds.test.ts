@@ -833,7 +833,7 @@ test('exact closed-period reports compact until the provider watermark or report
     const ending_at = new Date(Date.parse(starting_at) + 86_400_000).toISOString();
     return {
       has_more: false, next_page: null, data_refreshed_at: updatedAt,
-      data: [{ starting_at, ending_at, cost: { currency: 'USD', amount: '100', requests: '7' } }]
+      data: [{ starting_at, ending_at, group: {}, cost: { currency: 'USD', amount: '100', requests: '7' } }]
     };
   };
   try {

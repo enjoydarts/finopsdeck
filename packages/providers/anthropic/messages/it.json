@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "Costo e richieste dell’organizzazione nel giorno UTC precedente.",
+  "description": "Utilizzo e costi dichiarati dell’organizzazione per un massimo di 31 giorni UTC completi.",
   "permissions": "In Claude Console, usa una chiave API di amministrazione oppure una chiave personale o di un account di servizio con accesso ai report dell’organizzazione e senza vincoli di area di lavoro. Le chiavi di inferenza limitate a un’area di lavoro non possono leggere questi report. Per Claude Enterprise, usa una chiave con il permesso read:analytics.",
   "apiKey": "Chiave API",
-  "daily_cost": "Costo del giorno UTC precedente",
-  "daily_requests": "Richieste del giorno UTC precedente",
-  "daily_uncached_input_tokens": "Giorno precedente · Senza cache · Input · Token",
-  "daily_cache_read_input_tokens": "Giorno precedente · Lettura cache · Input · Token",
-  "daily_output_tokens": "Giorno precedente · Output · Token",
-  "daily_total_tokens": "Giorno precedente · Totale · Token",
-  "daily_ephemeral_1h_input_tokens": "Giorno precedente · Scrittura cache · (1h) · Input · Token",
-  "daily_ephemeral_5m_input_tokens": "Giorno precedente · Scrittura cache · (5m) · Input · Token",
-  "daily_web_search_requests": "Giorno precedente · Web search · Richieste",
-  "daily_usage_requests": "Giorno precedente · Utilizzo · Richieste"
+  "daily_cost": "Costo giornaliero dichiarato (UTC)",
+  "daily_requests": "Richieste giornaliere (UTC)",
+  "daily_uncached_input_tokens": "Giornaliero · Senza cache · Input · Token",
+  "daily_cache_read_input_tokens": "Giornaliero · Lettura cache · Input · Token",
+  "daily_output_tokens": "Giornaliero · Output · Token",
+  "daily_total_tokens": "Giornaliero · Totale · Token",
+  "daily_ephemeral_1h_input_tokens": "Giornaliero · Scrittura cache · (1h) · Input · Token",
+  "daily_ephemeral_5m_input_tokens": "Giornaliero · Scrittura cache · (5m) · Input · Token",
+  "daily_web_search_requests": "Giornaliero · Web search · Richieste",
+  "daily_usage_requests": "Giornaliero · Utilizzo · Richieste"
 }

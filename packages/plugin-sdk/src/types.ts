@@ -74,7 +74,7 @@ export interface ProviderObservation {
   costEvidence?: CostEvidence
 }
 export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'
-  | 'unauthorized' | 'rate_limited' | 'upstream_error' | 'timeout' | 'response_too_large'
+  | 'unauthorized' | 'rate_limited' | 'billing_limit' | 'upstream_error' | 'timeout' | 'response_too_large'
   | 'invalid_response' | 'invalid_manifest' | 'unsupported_cursor'
 export class ProviderError extends Error {
   readonly code: ProviderErrorCode

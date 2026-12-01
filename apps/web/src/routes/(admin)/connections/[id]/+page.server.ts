@@ -12,6 +12,7 @@ import { discoverConnectionCapabilities, findProviderContract } from '$lib/provi
 import type { CapabilityKey } from '../../../../../../../packages/plugin-sdk/src/metric-definitions.ts';
 import { getBackfill, historyRange, latestHistoryDate, queueBackfill } from '$lib/server/history';
 import { enqueueConnection } from '$lib/server/collector';
+import { replaceAnthropicKey } from '$lib/server/anthropic-key-recovery';
 import { readForm } from '$lib/server/forms';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
@@ -116,8 +117,11 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     view === 'resources' ? resourceList(db, found.id, /^[1-9]\d{0,5}$/.test(resourcePage) ? Number(resourcePage) : 1) : null,
     view === 'billing' ? loadConnectionCostRecords(db, found.id) : []
   ]);
+  const wait = found.lastError === 'rate_limited' ? await db.prepare('SELECT retry_not_before FROM connections WHERE id=?')
+    .bind(found.id).first<number>('retry_not_before') : null;
+  const retryAt = wait && wait > Date.now() && wait < 8_640_000_000_000_000 ? new Date(wait).toISOString() : null;
   return {
-    connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    retryAt, connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: latestHistoryDate(found.providerId)
@@ -125,6 +129,24 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 };
 
 export const actions: Actions = {
+  replaceAnthropic: async ({locals,params,request}) => {
+    const submitted = (await readForm(request,locals.locale)).get('apiKey');
+    if (typeof submitted !== 'string' || !submitted.trim() || submitted.length > 4096) {
+      return fail(400,{error:'error.missingCredential' as const});
+    }
+    const outcome = await replaceAnthropicKey(locals.env,params.id,submitted.trim());
+    switch (outcome) {
+      case 'not_found': return fail(404,{error:'error.connectionNotFound' as const});
+      case 'denied': return fail(403,{error:'connections.anthropicReportingAccess' as const});
+      case 'throttled': return fail(429,{error:'connections.failedRateLimit' as const});
+      case 'unavailable': return fail(502,{error:'connections.failedUpstream' as const});
+      case 'different_organization': return fail(409,{error:'connections.anthropicOrganizationUnconfirmed' as const});
+      case 'conflict': return fail(409,{error:'error.conflict' as const});
+      case 'updated':
+        await enqueueConnection(locals.env,params.id);
+        return {success:'connections.anthropicKeyUpdated' as const};
+    }
+  },
   history: async ({locals,params,request}) => {
     const { DB } = locals.env;
     const found = await connection(DB,params.id);

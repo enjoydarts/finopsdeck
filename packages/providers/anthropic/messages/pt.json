@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "Custo e solicitações da organização no dia UTC anterior.",
+  "description": "Utilização e custos reportados da organização para até 31 dias UTC completos.",
   "permissions": "No Claude Console, use uma chave de API de administrador ou uma chave pessoal ou de conta de serviço com permissão para ler os relatórios da organização e sem restrição de espaço de trabalho. Chaves de inferência limitadas a um espaço de trabalho não podem ler esses relatórios. No Claude Enterprise, use uma chave com read:analytics.",
   "apiKey": "Chave de API",
-  "daily_cost": "Custo do dia UTC anterior",
-  "daily_requests": "Solicitações do dia UTC anterior",
-  "daily_uncached_input_tokens": "Dia anterior · Sem cache · Entrada · Tokens",
-  "daily_cache_read_input_tokens": "Dia anterior · Leitura do cache · Entrada · Tokens",
-  "daily_output_tokens": "Dia anterior · Saída · Tokens",
-  "daily_total_tokens": "Dia anterior · Total · Tokens",
-  "daily_ephemeral_1h_input_tokens": "Dia anterior · Gravação no cache · (1h) · Entrada · Tokens",
-  "daily_ephemeral_5m_input_tokens": "Dia anterior · Gravação no cache · (5m) · Entrada · Tokens",
-  "daily_web_search_requests": "Dia anterior · Web search · Solicitações",
-  "daily_usage_requests": "Dia anterior · Uso · Solicitações"
+  "daily_cost": "Custo diário reportado (UTC)",
+  "daily_requests": "Pedidos diários (UTC)",
+  "daily_uncached_input_tokens": "Diário · Sem cache · Entrada · Tokens",
+  "daily_cache_read_input_tokens": "Diário · Leitura do cache · Entrada · Tokens",
+  "daily_output_tokens": "Diário · Saída · Tokens",
+  "daily_total_tokens": "Diário · Total · Tokens",
+  "daily_ephemeral_1h_input_tokens": "Diário · Gravação no cache · (1h) · Entrada · Tokens",
+  "daily_ephemeral_5m_input_tokens": "Diário · Gravação no cache · (5m) · Entrada · Tokens",
+  "daily_web_search_requests": "Diário · Web search · Solicitações",
+  "daily_usage_requests": "Diário · Uso · Solicitações"
 }

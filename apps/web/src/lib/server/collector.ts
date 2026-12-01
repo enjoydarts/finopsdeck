@@ -2,7 +2,7 @@ import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { previousUtcMonth, utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -58,8 +58,10 @@ export async function enqueueConnection(env: Env, connectionId: string, manual =
       AND ((? = 0 AND (due_at <= ? OR EXISTS (
         SELECT 1 FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
       ))) OR (? = 1 AND (last_attempt_at IS NULL OR last_attempt_at <= ?)))
-    RETURNING generation, CASE WHEN ? = 0 AND due_at > ? THEN (
+    RETURNING generation, CASE WHEN ? = 0 THEN (
       SELECT next_date FROM connection_backfills WHERE connection_id = connections.id AND status = 'pending'
+        AND (connections.due_at > ? OR (connections.provider_id = 'openai'
+          AND connections.collection_cursor IS NULL AND after_resource IS NOT NULL))
     ) END AS historyDate
   `).bind(leaseToken, now + leaseMilliseconds, now, connectionId, now, now, manual ? 1 : 0, now, manual ? 1 : 0,
     now - manualCooldown, manual ? 1 : 0, now).first<{ generation: number; historyDate: string | null }>();
@@ -317,10 +319,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
-        cursor:['aimlapi','bitly','mailtrap','namesilo','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
+        cursor:['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
         receivedAt:['firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
           ? receiptClock : undefined});
-      if (['aimlapi','bitly','mailtrap','namesilo','sendgrid'].includes(target.providerId)) {
+      if (['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId)) {
         afterResource = page.nextCursor ?? null;
         if (afterResource) status = 'pending';
       }
@@ -332,7 +334,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
       (!['dnsimple','tavily'].includes(target.providerId) || !page.sources!.some(source => source.status !== 'unavailable'));
     error = planRestricted ? 'plan_required' : page.error ?? null;
-    if (planRestricted) status = 'failed';
+    if (planRestricted || target.providerId === 'openai' && (error === 'billing_limit' || error === 'unauthorized')) status = 'failed';
     retryAt = page.retryAt;
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
@@ -346,11 +348,14 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     }
     status = 'failed';
   }
-  const retry = retryDelay(target.retryCount,error,retryAt);
-  const retrying = retry.count > 0 && target.retryCount < 3;
+  const openai = target.providerId === 'openai';
+  const previousAttempts = openai && afterResource && afterResource !== history.afterResource ? 0 : target.retryCount;
+  const retry = retryDelay(previousAttempts,error,retryAt);
+  const retrying = retry.count > 0 && retry.count <= 3;
   if (retrying) {
     status = 'pending';
-    afterResource = history.afterResource;
+    if (!openai) afterResource = history.afterResource;
+    else afterResource ??= history.afterResource;
   } else if (retry.count > 0) status = 'failed';
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
   const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
@@ -366,10 +371,13 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(page.observations.length || page.sources?.length
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
-      UPDATE connection_backfills SET next_date = ?, status = ?, last_error = COALESCE(?,last_error), after_resource = ?
+      UPDATE connection_backfills SET next_date = ?, status = ?,
+        last_error = CASE WHEN ? = 1 AND ? IS NULL AND last_error IN ('rate_limited','upstream_error') THEN NULL ELSE COALESCE(?,last_error) END,
+        after_resource = ?
       WHERE connection_id = ? AND next_date = ? AND status = 'pending'
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-    `).bind(retrying || status === 'failed' || afterResource ? job.historyDate : next,status,error,afterResource,job.connectionId,job.historyDate,...lease),
+    `).bind(retrying || status === 'failed' || afterResource ? job.historyDate : next,status,
+      openai && history.afterResource ? 1 : 0,error,error,afterResource,job.connectionId,job.historyDate,...lease),
     DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
   ]);
@@ -478,8 +486,14 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const points = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId)
     ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
-  const error = page.error ?? (target.cursor ? target.lastError : null);
-  const retry = retryDelay(target.retryCount,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
+  const openai = target.providerId === 'openai';
+  const resumedError = openai && target.cursor && sources
+    ? (JSON.parse(sources) as CollectionSource[]).find(source =>
+      source.status === 'unavailable' && source.error && source.id !== '/v1/organization/spend_limit')?.error
+    : target.cursor ? target.lastError : null;
+  const error = page.error ?? resumedError ?? null;
+  const previousAttempts = openai && page.nextCursor && page.nextCursor !== target.cursor ? 0 : target.retryCount;
+  const retry = retryDelay(previousAttempts,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
     ? 'rate_limited' : null),page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   if (['dataforseo','brevo','postmark'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3 && !points.length) {
@@ -491,7 +505,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     return;
   }
   const retryCurrentPage = ['aimlapi','mailtrap','namesilo','sendgrid'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3;
-  const nextCursor = retryCurrentPage ? target.cursor : page.nextCursor;
+  const abandonOpenAICursor = openai && retry.count > 3;
+  const nextCursor = retryCurrentPage ? target.cursor : abandonOpenAICursor ? undefined : page.nextCursor;
   const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
     ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
     ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
@@ -582,7 +597,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['aimlapi','brevo','dataforseo','dynadot','turso','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['aimlapi','brevo','dataforseo','dynadot','turso','mailersend','mailtrap','namesilo','openai','sendgrid','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))
@@ -591,12 +606,15 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
   if (nextCursor || retryCurrentPage) {
     writes.push(DB.prepare(`
-      UPDATE connections SET status = 'pending', last_error = ?, due_at = ?, collection_cursor = ?,
+      UPDATE connections SET status = ?, last_error = ?, due_at = ?, collection_cursor = ?,
         collection_started_at = ?, collection_sources = COALESCE(?,collection_sources),
+        last_collected_at = CASE WHEN ? IS NULL THEN last_collected_at ELSE MAX(COALESCE(last_collected_at,''),?) END,
         resource_inventory_at = COALESCE(?,resource_inventory_at), lease_token = NULL, lease_until = NULL,
         retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(retryCurrentPage ? target.lastError : error,retry.notBefore || Date.now(),nextCursor ?? null,scanStartedAt,sources,
+    `).bind(openai && retry.notBefore ? 'partial' : 'pending',retryCurrentPage ? target.lastError : error,
+      retry.notBefore || Date.now(),nextCursor ?? null,scanStartedAt,sources,
+      openai && (points.length || historicalObservations.length) ? job.observedAt : null,job.observedAt,
       historyInventory ? job.observedAt : null,retry.notBefore,retry.count,...lease));
     const results = await DB.batch(writes);
     if (results.at(-1)?.meta.changes && !retry.notBefore) await enqueueConnection(env,job.connectionId);
@@ -604,6 +622,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
 
   const seconds = findProvider(target.providerId)?.jobs[0]?.intervalSeconds ?? 3600;
+  // A completed retry cycle leaves room for a pending history day after the provider's deadline.
+  const dueAt = abandonOpenAICursor
+    ? retry.notBefore + seconds * 1000 : retry.notBefore || Date.now() + seconds * 1000;
+  const collected = !openai || page.sources?.some(source => source.status !== 'unavailable');
   // A listed resource may omit its latest measurement. Keep its last measured value.
   const inventoryFilter = resources === undefined ? '' : `
     AND NOT EXISTS (
@@ -645,15 +667,15 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
   writes.push(
     DB.prepare(`
-      UPDATE connections SET status = ?, last_collected_at = MAX(COALESCE(last_collected_at, ''), ?),
+      UPDATE connections SET status = ?, last_collected_at = CASE WHEN ? THEN MAX(COALESCE(last_collected_at, ''), ?) ELSE last_collected_at END,
         last_error = ?, due_at = ?, resource_inventory_at = COALESCE(?, resource_inventory_at),
         collection_sources = COALESCE(?,collection_sources),
         retry_not_before = ?, retry_count = ?,
         lease_token = NULL, lease_until = NULL, collection_cursor = NULL, collection_started_at = NULL
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(error ? 'partial' : 'connected',job.observedAt,error,retry.notBefore || Date.now() + seconds * 1000,
+    `).bind(error ? 'partial' : 'connected',collected ? 1 : 0,job.observedAt,error,dueAt,
       (resourceCollection?.inventoryPrefixes ? historyInventory : resources !== undefined) ? job.observedAt : null,
-      sources,retry.notBefore,retry.count,...lease)
+      sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
   await DB.batch(writes);
 }

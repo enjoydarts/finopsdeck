@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "Kosten und Anfragen der Organisation für den vorherigen UTC-Tag.",
+  "description": "Tägliche Nutzung und gemeldete Kosten der Organisation für bis zu 31 abgeschlossene UTC-Tage.",
   "permissions": "Verwenden Sie in der Claude Console einen Admin-API-Schlüssel oder einen persönlichen bzw. Dienstkontoschlüssel mit Zugriff auf Organisationsberichte und ohne Workspace-Beschränkung. Auf einen Workspace beschränkte Inferenzschlüssel können diese Berichte nicht lesen. Für Claude Enterprise ist ein Schlüssel mit read:analytics erforderlich.",
   "apiKey": "API-Schlüssel",
-  "daily_cost": "Kosten des vorherigen UTC-Tages",
-  "daily_requests": "Anfragen des vorherigen UTC-Tages",
-  "daily_uncached_input_tokens": "Vortag · Ungecacht · Eingabe · Token",
-  "daily_cache_read_input_tokens": "Vortag · Cache-Lesezugriff · Eingabe · Token",
-  "daily_output_tokens": "Vortag · Ausgabe · Token",
-  "daily_total_tokens": "Vortag · Summe · Token",
-  "daily_ephemeral_1h_input_tokens": "Vortag · Cache-Schreibzugriff · (1h) · Eingabe · Token",
-  "daily_ephemeral_5m_input_tokens": "Vortag · Cache-Schreibzugriff · (5m) · Eingabe · Token",
-  "daily_web_search_requests": "Vortag · Web search · Anfragen",
-  "daily_usage_requests": "Vortag · Nutzung · Anfragen"
+  "daily_cost": "Täglich gemeldete Kosten (UTC)",
+  "daily_requests": "Tägliche Anfragen (UTC)",
+  "daily_uncached_input_tokens": "Täglich · Ungecacht · Eingabe · Token",
+  "daily_cache_read_input_tokens": "Täglich · Cache-Lesezugriff · Eingabe · Token",
+  "daily_output_tokens": "Täglich · Ausgabe · Token",
+  "daily_total_tokens": "Täglich · Summe · Token",
+  "daily_ephemeral_1h_input_tokens": "Täglich · Cache-Schreibzugriff · (1h) · Eingabe · Token",
+  "daily_ephemeral_5m_input_tokens": "Täglich · Cache-Schreibzugriff · (5m) · Eingabe · Token",
+  "daily_web_search_requests": "Täglich · Web search · Anfragen",
+  "daily_usage_requests": "Täglich · Nutzung · Anfragen"
 }

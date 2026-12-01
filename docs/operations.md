@@ -65,6 +65,14 @@ Cron processes up to three queued deliveries per tick. A transient failure is re
 
 See the official [Slack incoming webhooks guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) and [Discord webhook reference](https://docs.discord.com/developers/resources/webhook#execute-webhook).
 
+## Repair provider collection
+
+Open **Connections** and select the affected connection to see its last collection result. A scheduled retry time is the earliest point the collector will try again. The next scheduler run may happen later.
+
+**Anthropic.** Scheduled collection reads up to 31 complete UTC days and rechecks the window so late exports can be picked up. **Import history** on the connection page can request older supported days. If Anthropic denies organization-report access, open **Replace Anthropic API key** on the connection. Enter a Console key authorized to read organization usage and costs or an Enterprise key with `read:analytics`. FinOpsDeck checks both report families before saving the key. A connection with existing readings requires both keys to identify the same organization to prevent mixing billing accounts. [Anthropic report coverage](audits/anthropic.md) · [Claude Admin credential types](https://platform.claude.com/docs/en/manage-claude/admin-api-keys)
+
+**OpenAI.** Usage reports collected before a throttled costs report remain available. The collector resumes the interrupted report using the original UTC range and honors the provider’s retry deadline. A reported spending or credit limit appears separately from a temporary throttle. Review billing and usage limits in the affected organization’s OpenAI API Platform settings when that error is shown. [OpenAI report coverage](audits/openai.md) · [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes)
+
 ## Balance thresholds
 
 Open **Alerts → Balance rules** and choose an observed balance and threshold in its original currency. One rule can be saved for each connection. An alert opens at or below its threshold and rearms after a later observation exceeds 105% of the threshold. A zero threshold rearms on a positive balance. When a provider omits a sample, its previous alert state is preserved.

@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "Organization cost and requests for the previous UTC day.",
+  "description": "Daily organization usage and reported cost for up to 31 completed UTC days.",
   "permissions": "In Claude Console, use an Admin API key or a personal or service account key with permission to read organization reports and no workspace restriction. Workspace-scoped inference keys cannot read these reports. For Claude Enterprise, use a key with read:analytics.",
   "apiKey": "API key",
-  "daily_cost": "Previous UTC day cost",
-  "daily_requests": "Previous UTC day requests",
-  "daily_uncached_input_tokens": "Previous day · Uncached · Input · Tokens",
-  "daily_cache_read_input_tokens": "Previous day · Cache read · Input · Tokens",
-  "daily_output_tokens": "Previous day · Output · Tokens",
-  "daily_total_tokens": "Previous day · Total · Tokens",
-  "daily_ephemeral_1h_input_tokens": "Previous day · Cache write · (1h) · Input · Tokens",
-  "daily_ephemeral_5m_input_tokens": "Previous day · Cache write · (5m) · Input · Tokens",
-  "daily_web_search_requests": "Previous day · Web search · Requests",
-  "daily_usage_requests": "Previous day · Usage · Requests"
+  "daily_cost": "Daily reported cost (UTC)",
+  "daily_requests": "Daily requests (UTC)",
+  "daily_uncached_input_tokens": "Daily · Uncached · Input · Tokens",
+  "daily_cache_read_input_tokens": "Daily · Cache read · Input · Tokens",
+  "daily_output_tokens": "Daily · Output · Tokens",
+  "daily_total_tokens": "Daily · Total · Tokens",
+  "daily_ephemeral_1h_input_tokens": "Daily · Cache write · (1h) · Input · Tokens",
+  "daily_ephemeral_5m_input_tokens": "Daily · Cache write · (5m) · Input · Tokens",
+  "daily_web_search_requests": "Daily · Web search · Requests",
+  "daily_usage_requests": "Daily · Usage · Requests"
 }

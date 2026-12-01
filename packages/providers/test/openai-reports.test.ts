@@ -53,20 +53,27 @@ test('OpenAI dashboard definitions distinguish daily flows, daily storage and cu
   }
 })
 
-test('OpenAI retains the exact day cost and retry deadline when a usage report is throttled',async () => {
-  const retryAfter = 'Sat, 01 Dec 2029 08:00:00 GMT'
-  const page = await collectProviderHistory('openai',{apiKey:'fixture'},day,asOf,async input => {
-    const path = new URL(String(input)).pathname
-    if (path.endsWith('/completions')) return new Response(null,{status:429,headers:{'Retry-After':retryAfter}})
-    return path.endsWith('/costs') ? Response.json({...emptyReport,data:[{...bucket,results:[
-      {object:'organization.costs.result',amount:{currency:'usd',value:'0.01234567890123456789'}}
-    ]}]}) : Response.json(emptyReport)
+test('OpenAI manual history stops at the first throttled source and resumes the same dated request',async () => {
+  const retryAfter='Sat, 01 Dec 2029 08:00:00 GMT'
+  const calls:string[]=[]
+  const page=await collectProviderHistory('openai',{apiKey:'fixture'},day,asOf,async input=>{
+    const path=new URL(String(input)).pathname
+    calls.push(path)
+    if(path.endsWith('/embeddings'))return new Response(null,{status:429,headers:{'Retry-After':retryAfter}})
+    if(path.endsWith('/completions'))return Response.json({...emptyReport,data:[{...bucket,results:[{object:'organization.usage.completions.result',input_tokens:3}]}]})
+    return Response.json(emptyReport)
   })
-  assert.equal(page.error,'rate_limited')
-  assert.equal(page.retryAt,Date.parse(retryAfter))
-  assert.deepEqual(page.sources?.find(source => source.id.endsWith('/completions')),
-    {id:'/v1/organization/usage/completions',status:'unavailable',error:'rate_limited'})
-  assert.deepEqual(page.sources?.find(source => source.id.endsWith('/embeddings')),
-    {id:'/v1/organization/usage/embeddings',status:'no_data'})
-  assert.deepEqual(page.observations.map(row => [row.metricId,row.value]),[['openai.daily_cost','0.01234567890123456789']])
+  assert.equal(page.error,'rate_limited');assert.equal(page.retryAt,Date.parse(retryAfter));assert.ok(page.nextCursor)
+  assert.equal(calls.at(-1),'/v1/organization/usage/embeddings')
+  assert.deepEqual(page.observations.map(r=>[r.metricId,r.value]),[['openai.daily_completion_input_tokens','3']])
+  const resumed=await collectProviderHistory('openai',{apiKey:'fixture'},day,asOf,async input=>{
+    const url=new URL(String(input))
+    assert.equal(url.searchParams.get('start_time'),String(bucket.start_time))
+    assert.ok(!url.pathname.endsWith('/completions'))
+    return url.pathname.endsWith('/costs')?Response.json({...emptyReport,data:[{...bucket,results:[
+      {object:'organization.costs.result',amount:{currency:'usd',value:'0.01234567890123456789'}}
+    ]}]}):Response.json(emptyReport)
+  },page.nextCursor)
+  assert.equal(resumed.error,undefined);assert.equal(resumed.nextCursor,undefined)
+  assert.deepEqual(resumed.observations.map(r=>[r.metricId,r.value]),[['openai.daily_cost','0.01234567890123456789']])
 })

@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "UTC 基準の前日1日分の組織の費用とリクエスト数。",
+  "description": "直近の完了済み UTC 日について、最大31日分の組織の利用量と報告費用を取得します。",
   "permissions": "Claude Console では、管理者 API キー、または組織のレポートを閲覧できる個人キーかサービスアカウントキーを使います。特定のワークスペースに限定された推論用キーでは取得できません。Claude Enterprise では read:analytics 権限のあるキーを使います。",
   "apiKey": "API キー",
-  "daily_cost": "前日（UTC）の費用",
-  "daily_requests": "前日（UTC）のリクエスト数",
-  "daily_uncached_input_tokens": "前日 · 非キャッシュ · 入力 · トークン数",
-  "daily_cache_read_input_tokens": "前日 · キャッシュ読み取り · 入力 · トークン数",
-  "daily_output_tokens": "前日 · 出力 · トークン数",
-  "daily_total_tokens": "前日 · 合計 · トークン数",
-  "daily_ephemeral_1h_input_tokens": "前日 · キャッシュ書き込み · (1h) · 入力 · トークン数",
-  "daily_ephemeral_5m_input_tokens": "前日 · キャッシュ書き込み · (5m) · 入力 · トークン数",
-  "daily_web_search_requests": "前日 · Web search · リクエスト数",
-  "daily_usage_requests": "前日 · 使用量 · リクエスト数"
+  "daily_cost": "日別の報告費用（UTC）",
+  "daily_requests": "日別リクエスト数（UTC）",
+  "daily_uncached_input_tokens": "日別 · 非キャッシュ · 入力 · トークン数",
+  "daily_cache_read_input_tokens": "日別 · キャッシュ読み取り · 入力 · トークン数",
+  "daily_output_tokens": "日別 · 出力 · トークン数",
+  "daily_total_tokens": "日別 · 合計 · トークン数",
+  "daily_ephemeral_1h_input_tokens": "日別 · キャッシュ書き込み · (1h) · 入力 · トークン数",
+  "daily_ephemeral_5m_input_tokens": "日別 · キャッシュ書き込み · (5m) · 入力 · トークン数",
+  "daily_web_search_requests": "日別 · Web search · リクエスト数",
+  "daily_usage_requests": "日別 · 使用量 · リクエスト数"
 }

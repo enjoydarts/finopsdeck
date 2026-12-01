@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "이전 UTC 일자의 조직 비용과 요청 수입니다.",
+  "description": "완료된 UTC 날짜 최대 31일의 조직 사용량과 보고 비용입니다.",
   "permissions": "Claude Console에서는 관리자 API 키 또는 조직 보고서를 읽을 권한이 있고 특정 워크스페이스로 제한되지 않은 개인 키나 서비스 계정 키를 사용하세요. 워크스페이스 전용 추론 키로는 이 보고서를 읽을 수 없습니다. Claude Enterprise에서는 read:analytics 권한이 있는 키를 사용하세요.",
   "apiKey": "API 키",
-  "daily_cost": "이전 UTC 일자의 비용",
-  "daily_requests": "이전 UTC 일자의 요청 수",
-  "daily_uncached_input_tokens": "전날 · 캐시 미사용 · 입력 · 토큰 수",
-  "daily_cache_read_input_tokens": "전날 · 캐시 읽기 · 입력 · 토큰 수",
-  "daily_output_tokens": "전날 · 출력 · 토큰 수",
-  "daily_total_tokens": "전날 · 합계 · 토큰 수",
-  "daily_ephemeral_1h_input_tokens": "전날 · 캐시 쓰기 · (1h) · 입력 · 토큰 수",
-  "daily_ephemeral_5m_input_tokens": "전날 · 캐시 쓰기 · (5m) · 입력 · 토큰 수",
-  "daily_web_search_requests": "전날 · Web search · 요청 수",
-  "daily_usage_requests": "전날 · 사용량 · 요청 수"
+  "daily_cost": "일별 보고 비용 (UTC)",
+  "daily_requests": "일별 요청 수 (UTC)",
+  "daily_uncached_input_tokens": "일별 · 캐시 미사용 · 입력 · 토큰 수",
+  "daily_cache_read_input_tokens": "일별 · 캐시 읽기 · 입력 · 토큰 수",
+  "daily_output_tokens": "일별 · 출력 · 토큰 수",
+  "daily_total_tokens": "일별 · 합계 · 토큰 수",
+  "daily_ephemeral_1h_input_tokens": "일별 · 캐시 쓰기 · (1h) · 입력 · 토큰 수",
+  "daily_ephemeral_5m_input_tokens": "일별 · 캐시 쓰기 · (5m) · 입력 · 토큰 수",
+  "daily_web_search_requests": "일별 · Web search · 요청 수",
+  "daily_usage_requests": "일별 · 사용량 · 요청 수"
 }

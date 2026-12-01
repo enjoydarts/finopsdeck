@@ -152,3 +152,93 @@ test('automatic OpenAI collection publishes closed-day history, latest readings 
   assert.equal(raw.length,costs.size + tokens.size);
   assert.ok(raw.every(row => row.revisions === 1),'refreshing unchanged daily buckets should preserve one observation per metric and period');
 });
+
+test('OpenAI throttling preserves earlier reports and resumes only the failed report after its deadline',async t=>{
+  let now=Date.parse('2026-11-30T23:58:30Z');
+  t.mock.method(Date,'now',()=>now);
+  using sqlite=new DatabaseSync(':memory:');
+  const db=migratedD1(sqlite);
+  sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES ('c','openai','Organization','pending','2026-11-30',0)`);
+  const key=createToken();
+  sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run('c',await encryptCredentials(key,'c',{apiKey:'fixture'}));
+  const jobs:CollectionJob[]=[];
+  const env={DB:db,DATA_ENCRYPTION_KEY_V1:key,COLLECT_QUEUE:{send:async(job:CollectionJob)=>{jobs.push(job);}}} as unknown as Env;
+  const urls:URL[]=[];
+  let denied=true;
+  t.mock.method(globalThis,'fetch',async(input:RequestInfo|URL)=>{
+    const url=new URL(String(input));urls.push(url);
+    if(url.pathname.endsWith('/spend_alerts'))return Response.json({object:'list',has_more:false,data:[]});
+    if(url.pathname.endsWith('/spend_limit'))return new Response(null,{status:404});
+    if(url.pathname.endsWith('/costs')&&denied)return new Response(null,{status:429,headers:{'retry-after':'120'}});
+    return Response.json(dailyReport(url));
+  });
+  const find=()=>sqlite.prepare("SELECT status,last_error,collection_cursor,retry_not_before,retry_count FROM connections WHERE id='c'").get()!;
+  const initial=now;
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  await runCollection(env,jobs.shift());
+  assert.equal(find().last_error,'rate_limited');
+  assert.equal(find().retry_not_before,initial+120_000);
+  assert.ok(String(find().collection_cursor).startsWith('oa1:snapshot:'));
+  assert.ok((await queryMetrics(db,{connectionId:'c',metricId:'openai.daily_completion_input_tokens',limit:5})).length);
+  assert.equal(await enqueueConnection(env,'c',true),'unavailable');
+  const cost=urls.at(-1)!.href;
+  now=initial+120_000;
+  urls.length=0;denied=false;
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  await runCollection(env,jobs.shift());
+  assert.deepEqual(urls.map(url=>url.href),[cost]);
+  assert.deepEqual(Object.values(find()),['connected',null,null,0,0]);
+});
+
+test('repeated OpenAI cost throttles preserve the last successful receipt and let a waiting history day resume',async t=>{
+  const start=Date.parse('2026-11-30T18:00:00Z');
+  let now=start;
+  t.mock.method(Date,'now',()=>now);
+  using sql=new DatabaseSync(':memory:');
+  const db=migratedD1(sql);
+  sql.exec("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('c','openai','Organization','pending','2026-11-30',0)");
+  const key=createToken();
+  sql.prepare('INSERT INTO credentials VALUES (?,?)').run('c',await encryptCredentials(key,'c',{apiKey:'fixture'}));
+  await queueBackfill(db,'c',{first:'2026-11-01',last:'2026-11-01'});
+  const jobs:CollectionJob[]=[];
+  const env={DB:db,DATA_ENCRYPTION_KEY_V1:key,COLLECT_QUEUE:{send:async(job:CollectionJob)=>{jobs.push(job);}}} as unknown as Env;
+  const reads:URL[]=[];
+  let throttled=true;
+  t.mock.method(globalThis,'fetch',async(input:RequestInfo|URL)=>{
+    const url=new URL(String(input));
+    reads.push(url);
+    if(url.pathname.endsWith('/spend_limit'))return new Response(null,{status:404});
+    if(url.pathname.endsWith('/spend_alerts'))return Response.json({object:'list',data:[],has_more:false});
+    if(url.pathname.endsWith('/costs')&&throttled)return new Response(null,{status:429,headers:{'retry-after':'7200'}});
+    return Response.json(dailyReport(url));
+  });
+  const state=()=>sql.prepare('SELECT due_at,retry_not_before,retry_count,collection_cursor,last_collected_at FROM connections').get()!;
+  const run=async()=>{
+    assert.equal(await enqueueConnection(env,'c'),'queued');
+    const job=jobs.shift()!;
+    await runCollection(env,job);
+    return job.historyDate;
+  };
+  for(let attempt=1;attempt<=4;attempt++){
+    assert.equal(await run(),undefined);
+    assert.equal(await enqueueConnection(env,'c'),'unavailable','provider deadline applies to every report');
+    now=Number(state().retry_not_before);
+  }
+  assert.deepEqual({
+    receipt:state().last_collected_at,cursor:state().collection_cursor,
+    attempts:state().retry_count,historyCanRun:Number(state().due_at)>now
+  },{receipt:new Date(start).toISOString(),cursor:null,attempts:0,historyCanRun:true});
+  assert.equal(await run(),'2026-11-01');
+  const waiting=await getBackfill(db,'c');
+  assert.equal(waiting?.status,'pending');
+  assert.ok(waiting?.afterResource?.startsWith('oa1:history:2026-11-01:'));
+  const costUrl=reads.at(-1)!.href;
+  assert.equal(state().retry_count,1);
+  now=Number(state().retry_not_before);
+  reads.length=0;
+  throttled=false;
+  assert.equal(await run(),'2026-11-01');
+  assert.deepEqual(reads.map(url=>url.href),[costUrl]);
+  assert.equal((await getBackfill(db,'c'))?.status,'completed');
+});

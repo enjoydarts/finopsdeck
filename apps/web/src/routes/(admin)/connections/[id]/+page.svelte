@@ -88,10 +88,33 @@
     {#if connection.lastError}
       <div>
         <dt>{t(locale, 'connections.lastError')}</dt>
-        <dd>{collectionError(locale, connection.lastError)}</dd>
+        <dd>
+          {collectionError(locale, connection.lastError)}
+          {#if data.retryAt}
+            <p>{t(locale, 'connections.retryScheduled', { when: formatDateTime(locale, timeZone, data.retryAt) })}</p>
+          {/if}
+        </dd>
       </div>
     {/if}
   </dl>
+  {#if connection.providerId === 'anthropic'}
+    <details class="disclosure" open={connection.lastError === 'unauthorized'}>
+      <summary>{t(locale, 'connections.anthropicReplaceKey')}</summary>
+      <div class="disclosure-body">
+        <p>{t(locale, 'connections.anthropicReportingAccess')}</p>
+        <p><a href="https://platform.claude.com/docs/en/manage-claude/admin-api-keys" target="_blank" rel="noreferrer">
+          {t(locale, 'connectionGuide.reference')}
+        </a></p>
+        <form method="POST" action="?/replaceAnthropic" class="stack-form">
+          <label class="field">
+            <span>{providerText(locale, 'anthropic', 'apiKey')}</span>
+            <input name="apiKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" required />
+          </label>
+          <div><button class="button button-primary" type="submit">{t(locale, 'connections.anthropicReplaceKey')}</button></div>
+        </form>
+      </div>
+    </details>
+  {/if}
   {#if data.sources.length}
     <dl class="data-facts">
       {#each data.sources as source (source.id)}

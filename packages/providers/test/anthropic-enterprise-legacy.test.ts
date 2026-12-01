@@ -4,7 +4,7 @@ import {object, parseLosslessJson} from '../../plugin-sdk/src/index.ts'
 import {anthropicEnterpriseLegacyCost,anthropicEnterpriseLegacyUsage} from '../src/anthropic-enterprise-legacy.ts'
 import {findProvider} from '../src/catalog.ts'
 import {observations} from '../src/collectors.ts'
-import {collectProviderPage} from '../src/index.ts'
+import {collectProviderHistory} from '../src/index.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
 
 const starting_at = '2026-11-29T00:00:00.000Z'
@@ -55,7 +55,7 @@ const admin = ['/v1/organizations/cost_report','/v1/organizations/usage_report/m
 function collectKey(reports:Record<string,number|object>) {
   const key = 'sk-ant-api03-test-only'
   const calls:string[] = []
-  const result = collectProviderPage('anthropic',{apiKey:key},ctx.asOf,undefined,async (input,init) => {
+  const result = collectProviderHistory('anthropic',{apiKey:key},'2026-11-29',ctx.asOf,async (input,init) => {
     const url = new URL(String(input))
     calls.push(url.pathname)
     assert.equal(url.origin,'https://api.anthropic.com')

@@ -42,6 +42,7 @@ import {accountReportRead,isAccountReport,isAccountReportAuth,tavilyOrganization
 import {isScrapingUsage,isScrapingUsageAuth,scrapingUsageRead,type ScrapingUsageAuth} from './scraping-usage-reads.ts'
 import {isSearchReport,isSearchReportAuth,searchReportRead,SerpexRateLimitError,type SearchReportAuth} from './search-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
+import {isOpenAIReport,openaiReportError} from './openai-report-errors.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
@@ -464,6 +465,11 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (auth === 'github') {
         const rateLimit = await githubRateLimitError(response,controller.signal)
         if (rateLimit) throw rateLimit
+      }
+      if ((response.status===429||response.status===503)&&isOpenAIReport(requestUrl)) {
+        const body=response.status===429?await readJson(response,controller.signal,undefined,
+          {readErrorBody:true,rejectDuplicateKeys:true,maxBytes:8192}).catch(()=>undefined):undefined
+        throw openaiReportError(response,body,retryTimestamp(response))
       }
       if (response.status === 429) {
         if (mailgun) {

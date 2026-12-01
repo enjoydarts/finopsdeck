@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collectProviderPage, findPlugin, providerHistoryFloor } from '../src/index.ts'
+import { collectProviderHistory, findPlugin, providerHistoryFloor } from '../src/index.ts'
 
 const asOf = '2026-11-30T12:00:00.000Z'
 const starting_at = '2026-11-29T00:00:00.000Z'
@@ -10,7 +10,7 @@ const period = {starting_at, ending_at, group:{}}
 const credentials = {apiKey:'synthetic-analytics-key'}
 
 function collect(cost: unknown, usage: unknown) {
-  return collectProviderPage('anthropic',credentials,asOf,undefined,async input => {
+  return collectProviderHistory('anthropic',credentials,'2026-11-29',asOf,async input => {
     const url = new URL(String(input))
     assert.equal(url.origin,'https://api.anthropic.com')
     assert.deepEqual(Object.fromEntries(url.searchParams),{limit:'1',starting_at,ending_at})
@@ -74,8 +74,18 @@ test('Anthropic rejects malformed or contradictory export metadata', async () =>
 test('Anthropic propagates denied reads, rate limits and upstream failures', async () => {
   for (const [status,code] of [[401,'unauthorized'],[403,'unauthorized'],[429,'rate_limited'],[500,'upstream_error']] as const) {
     const deadline = Date.UTC(2027,0,1)
-    await assert.rejects(collectProviderPage('anthropic',credentials,asOf,undefined,async () =>
+    await assert.rejects(collectProviderHistory('anthropic',credentials,'2026-11-29',asOf,async () =>
       new Response(null,{status,headers:{'retry-after':new Date(deadline).toUTCString()}})),
     status === 429 ? {code,retryAt:deadline} : {code})
   }
+})
+
+test('an organization total rejects grouped rows and retains reported cost when its request count is null',async()=>{
+  const cost = {amount:'0.50',currency:'USD',requests:null}
+  const empty = {...terminal,data:[]}
+  const eligible = await collect({...terminal,data:[{...period,cost}]},empty)
+  assert.deepEqual(eligible.observations.map(p=>[p.metricId,p.value]),[['anthropic.daily_cost','0.005']])
+  const grouped = {...period,group:{model:'model-a'}}
+  await assert.rejects(collect({...terminal,data:[{...grouped,cost}]},
+    {...terminal,data:[{...grouped,usage:{output_tokens:10}}]}),{code:'invalid_response'})
 })

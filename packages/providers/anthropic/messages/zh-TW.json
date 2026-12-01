@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "組織在前一個 UTC 日的費用與請求數。",
+  "description": "組織最多31個已結束 UTC 日的每日用量和回報費用。",
   "permissions": "在 Claude Console 中，請使用管理員 API 金鑰，或使用有權讀取組織報告且不限於特定工作區的個人金鑰或服務帳戶金鑰。限用於特定工作區的推論金鑰無法讀取這些報告。在 Claude Enterprise 中，請使用具有 read:analytics 權限的金鑰。",
   "apiKey": "API 金鑰",
-  "daily_cost": "前一個 UTC 日的費用",
-  "daily_requests": "前一個 UTC 日的請求數",
-  "daily_uncached_input_tokens": "前一天 · 未快取 · 輸入 · 權杖數",
-  "daily_cache_read_input_tokens": "前一天 · 快取讀取 · 輸入 · 權杖數",
-  "daily_output_tokens": "前一天 · 輸出 · 權杖數",
-  "daily_total_tokens": "前一天 · 合計 · 權杖數",
-  "daily_ephemeral_1h_input_tokens": "前一天 · 快取寫入 · (1h) · 輸入 · 權杖數",
-  "daily_ephemeral_5m_input_tokens": "前一天 · 快取寫入 · (5m) · 輸入 · 權杖數",
-  "daily_web_search_requests": "前一天 · Web search · 請求數",
-  "daily_usage_requests": "前一天 · 用量 · 請求數"
+  "daily_cost": "每日回報費用（UTC）",
+  "daily_requests": "每日請求數（UTC）",
+  "daily_uncached_input_tokens": "每日 · 未快取 · 輸入 · 權杖數",
+  "daily_cache_read_input_tokens": "每日 · 快取讀取 · 輸入 · 權杖數",
+  "daily_output_tokens": "每日 · 輸出 · 權杖數",
+  "daily_total_tokens": "每日 · 合計 · 權杖數",
+  "daily_ephemeral_1h_input_tokens": "每日 · 快取寫入 · (1h) · 輸入 · 權杖數",
+  "daily_ephemeral_5m_input_tokens": "每日 · 快取寫入 · (5m) · 輸入 · 權杖數",
+  "daily_web_search_requests": "每日 · Web search · 請求數",
+  "daily_usage_requests": "每日 · 用量 · 請求數"
 }

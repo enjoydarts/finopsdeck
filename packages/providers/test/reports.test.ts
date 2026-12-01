@@ -32,7 +32,7 @@ interface Example {
 const examples: Example[] = [
   {id:'twilio',url:'https://api.twilio.com/2010-04-01/Accounts/AC' + account + '/Balance.json',credentials:{...key,accountSid:'AC' + account},auth:['authorization','Basic ' + btoa('AC' + account + ':' + key.apiKey)],values:['48.23']},
   {id:'openai',url:'https://api.openai.com/v1/organization/costs?bucket_width=1d&limit=31&start_time=1793232000&end_time=1795910400',values:['0.000000000000000123']},
-  {id:'anthropic',url:'https://api.anthropic.com/v1/organizations/analytics/cost?limit=1&starting_at=2026-11-28T00%3A00%3A00.000Z&ending_at=2026-11-29T00%3A00%3A00.000Z',auth:['x-api-key',key.apiKey],values:['-12.34000001','50']},
+  {id:'anthropic',url:'https://api.anthropic.com/v1/organizations/analytics/cost?time_bucket_width=1d&limit=31&starting_at=2026-10-29T00%3A00%3A00.000Z&ending_at=2026-11-29T00%3A00%3A00.000Z',auth:['x-api-key',key.apiKey],values:['-12.34000001','50']},
   {id:'sendgrid',url:'https://api.sendgrid.com/v3/user/credits',values:['650','1000','350','0']}
 ]
 for (const example of examples) {

@@ -10,6 +10,7 @@ export const messageParamNames = {
   "connections.authorizeProvider": ["provider"],
   "connections.reauthorizeProvider": ["provider"],
   "connections.resourceCount": ["count"],
+  "connections.retryScheduled": ["when"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "dashboard.seriesCount": ["count"],

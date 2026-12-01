@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "组织在上一 UTC 日的费用和请求数。",
+  "description": "组织最多31个已结束 UTC 日的每日用量和报告费用。",
   "permissions": "在 Claude Console 中，请使用管理员 API 密钥，或使用有权读取组织报告且不限于某个工作区的个人密钥或服务账号密钥。仅限特定工作区的推理密钥无法读取这些报告。在 Claude Enterprise 中，请使用具有 read:analytics 权限的密钥。",
   "apiKey": "API 密钥",
-  "daily_cost": "上一 UTC 日的费用",
-  "daily_requests": "上一 UTC 日的请求数",
-  "daily_uncached_input_tokens": "前一天 · 未缓存 · 输入 · 令牌数",
-  "daily_cache_read_input_tokens": "前一天 · 缓存读取 · 输入 · 令牌数",
-  "daily_output_tokens": "前一天 · 输出 · 令牌数",
-  "daily_total_tokens": "前一天 · 合计 · 令牌数",
-  "daily_ephemeral_1h_input_tokens": "前一天 · 缓存写入 · (1h) · 输入 · 令牌数",
-  "daily_ephemeral_5m_input_tokens": "前一天 · 缓存写入 · (5m) · 输入 · 令牌数",
-  "daily_web_search_requests": "前一天 · Web search · 请求数",
-  "daily_usage_requests": "前一天 · 用量 · 请求数"
+  "daily_cost": "每日报告费用（UTC）",
+  "daily_requests": "每日请求数（UTC）",
+  "daily_uncached_input_tokens": "每日 · 未缓存 · 输入 · 令牌数",
+  "daily_cache_read_input_tokens": "每日 · 缓存读取 · 输入 · 令牌数",
+  "daily_output_tokens": "每日 · 输出 · 令牌数",
+  "daily_total_tokens": "每日 · 合计 · 令牌数",
+  "daily_ephemeral_1h_input_tokens": "每日 · 缓存写入 · (1h) · 输入 · 令牌数",
+  "daily_ephemeral_5m_input_tokens": "每日 · 缓存写入 · (5m) · 输入 · 令牌数",
+  "daily_web_search_requests": "每日 · Web search · 请求数",
+  "daily_usage_requests": "每日 · 用量 · 请求数"
 }

@@ -5,7 +5,8 @@ import { createProviderHttp, instant, object, ProviderError, validateCredentials
 import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } from '../cloudflare/adapter.ts'
 import { collectAwsFreeTier } from '../aws/adapter.ts'
 import { collectOciUsage } from '../oci/adapter.ts'
-import { collectOpenAISnapshot } from '../openai/collection.ts'
+import { collectOpenAIPage } from '../openai/collection.ts'
+import { collectAnthropicSnapshot } from '../anthropic/collection.ts'
 import { collectOpenRouterReports } from '../openrouter/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
@@ -264,9 +265,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectPlivoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
   }
-  if (id === 'openai') {
+  if (id === 'openai') return collectOpenAIPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'anthropic') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return collectOpenAISnapshot(plugin.manifest,credentials,now,fetcher)
+    return collectAnthropicSnapshot(plugin.manifest,credentials,now,fetcher)
   }
   if (id === 'github') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -424,6 +426,7 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id === 'openai') return collectOpenAIPage(declared,credentials,now,fetcher,cursor,date)
   if (id==='searchapi'||id==='firecrawl') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     const latest = (id==='searchapi' ? searchApiLatestDate : firecrawlLatestDate)(Date.parse(now))
@@ -563,6 +566,21 @@ export async function collectProvider(id: string, credentials: Record<string,str
       points.push(...page.observations)
     }
     if (!points.length && error) throw new ProviderError(error)
+    return points
+  }
+  if (id === 'openai') {
+    const points:ProviderObservation[] = []
+    let cursor:string|undefined
+    do {
+      const page = await collectProviderPage(id,credentials,asOf,cursor,fetcher)
+      points.push(...page.observations)
+      if (page.error) {
+        if (!points.length) throw new ProviderError(page.error,page.retryAt,undefined,page.sources)
+        break
+      }
+      if (page.nextCursor && page.nextCursor === cursor) throw new ProviderError('upstream_error')
+      cursor = page.nextCursor
+    } while (cursor)
     return points
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')

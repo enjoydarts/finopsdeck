@@ -1,16 +1,16 @@
 {
   "name": "Anthropic",
-  "description": "Coût et requêtes de l’organisation pour le jour UTC précédent.",
+  "description": "Usage et coût déclaré de l’organisation sur 31 jours UTC complets au maximum.",
   "permissions": "Dans Claude Console, utilisez une clé API d’administration ou une clé personnelle ou de compte de service autorisée à lire les rapports de l’organisation et sans restriction d’espace de travail. Les clés d’inférence limitées à un espace de travail ne permettent pas de lire ces rapports. Pour Claude Enterprise, utilisez une clé avec le droit read:analytics.",
   "apiKey": "Clé API",
-  "daily_cost": "Coût du jour UTC précédent",
-  "daily_requests": "Requêtes du jour UTC précédent",
-  "daily_uncached_input_tokens": "Jour précédent · Hors cache · Entrée · Jetons",
-  "daily_cache_read_input_tokens": "Jour précédent · Lecture du cache · Entrée · Jetons",
-  "daily_output_tokens": "Jour précédent · Sortie · Jetons",
-  "daily_total_tokens": "Jour précédent · Total · Jetons",
-  "daily_ephemeral_1h_input_tokens": "Jour précédent · Écriture du cache · (1h) · Entrée · Jetons",
-  "daily_ephemeral_5m_input_tokens": "Jour précédent · Écriture du cache · (5m) · Entrée · Jetons",
-  "daily_web_search_requests": "Jour précédent · Web search · Requêtes",
-  "daily_usage_requests": "Jour précédent · Utilisation · Requêtes"
+  "daily_cost": "Coût quotidien déclaré (UTC)",
+  "daily_requests": "Requêtes quotidiennes (UTC)",
+  "daily_uncached_input_tokens": "Quotidien · Hors cache · Entrée · Jetons",
+  "daily_cache_read_input_tokens": "Quotidien · Lecture du cache · Entrée · Jetons",
+  "daily_output_tokens": "Quotidien · Sortie · Jetons",
+  "daily_total_tokens": "Quotidien · Total · Jetons",
+  "daily_ephemeral_1h_input_tokens": "Quotidien · Écriture du cache · (1h) · Entrée · Jetons",
+  "daily_ephemeral_5m_input_tokens": "Quotidien · Écriture du cache · (5m) · Entrée · Jetons",
+  "daily_web_search_requests": "Quotidien · Web search · Requêtes",
+  "daily_usage_requests": "Quotidien · Utilisation · Requêtes"
 }

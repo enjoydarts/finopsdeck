@@ -101,13 +101,13 @@ test('OpenAI bounds continuation requests and propagates a later-page 429 withou
     assert.equal(pages,throttled ? 2 : 3)
     assert.equal(calls.filter(url=>url.pathname===embeddings).length,1)
     assert.deepEqual(collected.observations.map(p=>p.value),['0','0'])
-    assert.equal(collected.sources?.find(s=>s.id===costs)?.error,throttled ? 'rate_limited' : 'upstream_error')
+    assert.equal(collected.sources?.find(s=>s.id===costs)?.error,throttled ? 'rate_limited' : 'response_too_large')
     assert.equal(collected.sources?.find(s=>s.id.endsWith('spend_limit'))?.status,'unavailable')
     assert.equal(collected.retryAt,throttled ? Date.parse(retryAfter) : undefined)
   }
 })
 
-test('OpenAI reserves a first read for all 14 sources when reports compete for both continuations',async () => {
+test('OpenAI defers the unfinished source when paginated reports reach the per-pass budget',async () => {
   const paged = [costs,embeddings,'/v1/organization/usage/completions']
   const {result,calls} = collect(url => {
     if (paged.includes(url.pathname)) return Response.json(url.searchParams.has('page')
@@ -116,9 +116,11 @@ test('OpenAI reserves a first read for all 14 sources when reports compete for b
   const collected = await result
   assert.equal(calls.length,16)
   assert.equal(new Set(calls.map(call => call.pathname)).size,14)
-  assert.equal(collected.sources?.filter(source=>source.status==='unavailable').length,1)
+  assert.equal(collected.sources?.filter(source=>source.status==='unavailable').length,0)
   assert.equal(collected.sources?.filter(source=>source.status==='no_data').length,13)
-  assert.equal(collected.error,'upstream_error')
+  assert.equal(collected.error,undefined)
+  assert.equal(collected.nextCursor,'oa1:snapshot:2026-11-30:13')
+  assert.ok(!collected.refreshMetricIds?.includes('openai.daily_cost'))
 })
 
 test('a full 31-bucket cost response needs one GET and keeps thirty distinct historical dates',async () => {

@@ -13,6 +13,8 @@ export interface CollectionReport {
   collectedAt?: string
   receivedAt?: () => string
   identityOnly?: true
+  /** Compatibility reads using the same reporting window as this primary Anthropic report. */
+  anthropicCompatibility?: {console:Adapter; enterprise:Adapter}
 }
 
 const errorCode = (error: unknown): ProviderErrorCode => error instanceof ProviderError ? error.code : 'upstream_error'
@@ -98,9 +100,10 @@ export async function collectReports(
       try {
         return await read(report)
       } catch (cause) {
-        const legacy = manifest.id === 'anthropic' && cause instanceof ProviderError && cause.httpStatus === 404
+        const compatible = manifest.id === 'anthropic' && cause instanceof ProviderError && cause.httpStatus === 404
           ? anthropicCompatibility.get(sourceIds[index]!) : undefined
-        if (!legacy) throw cause
+        if (!compatible) throw cause
+        const legacy = report.anthropicCompatibility ?? compatible
         const readCompatibility = (adapter: Adapter) => {
           sourceIds[index] = adapter.path.split('?')[0]!
           return read({...report,adapter})
