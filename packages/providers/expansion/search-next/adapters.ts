@@ -1,42 +1,20 @@
+import {searchApiAdapter} from '../../searchapi/adapter.ts'
+import {serpapiAdapter} from '../../serpapi/adapter.ts'
 import {scraperapiAdapter} from '../../scraperapi/adapter.ts'
 import {scrapingAntAdapter} from '../../scrapingant/adapter.ts'
 import {scrapingBeeAdapter} from '../../scrapingbee/adapter.ts'
 import {dataForSeoPrimary} from '../../dataforseo/adapter.ts'
 import {brightdataBalance,brightdataReports} from '../../brightdata/adapter.ts'
-import { decimal, instant, object, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import { decimal, object, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
 import { apifyHistory, apifyLimits, apifyPlan, apifyUsage } from '../../apify/adapter.ts'
 
 type Row = Record<string,unknown>
 type Detail = RawMetric[2]
-const usd = {currency:'USD'}
 function bad():never { throw new ProviderError('invalid_response') }
 function fields(row:Row,mapping:readonly (readonly [string,string])[],details?:Detail):RawMetric[] {
   return mapping.flatMap(([field,id]):RawMetric[] => row[field] == null ? [] : [[id,row[field],details]])
 }
-function dated(start:unknown,end:unknown) {
-  const periodStart = instant(start)
-  const periodEnd = instant(end)
-  if (periodEnd <= periodStart) bad()
-  return {periodStart,periodEnd}
-}
-
-const serpapi:Adapter = {auth:'account-query-key',path:'/account.json',decode(row) {
-  const result = fields(row,[['searches_per_month','monthly_search_limit'],['plan_searches_left','plan_searches_left'],
-    ['extra_credits','extra_credits'],['total_searches_left','searches_left'],['this_month_usage','monthly_searches'],
-    ['this_hour_searches','hourly_searches'],['last_hour_searches','last_hour_searches'],['account_rate_limit_per_hour','hourly_limit']])
-  if (row.plan_monthly_price != null) result.push(['plan_price',row.plan_monthly_price,usd])
-  return result
-}}
-const searchapi:Adapter = {auth:'bearer',path:'/api/v1/me',decode(row) {
-  const account = object(row.account)
-  const subscription = row.subscription == null ? null : object(row.subscription)
-  const dates = subscription?.period_start != null && subscription.period_end != null
-    ? dated(subscription.period_start,subscription.period_end) : undefined
-  return [...fields(account,[['current_month_usage','monthly_searches'],['monthly_allowance','monthly_search_limit'],
-    ['remaining_credits','remaining_credits'],['remaining_searches','searches_left']],dates),
-    ...fields(object(row.api_usage),[['searches_this_hour','hourly_searches'],['hourly_rate_limit','hourly_limit']])]
-}}
 const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
   if (decimal(row.effective_days,true) !== '7') bad()
   return [...fields(object(row.credits),[['balance','remaining_credits'],['totalUsed','credits_used']]),
@@ -44,7 +22,7 @@ const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
       ['failedRequests','failed_7d'],['noResultsRequests','no_results_7d']])]
 }}
 export const nextSearchAdapters:readonly (readonly [string,Adapter])[] = [
-  ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingBeeAdapter],['scrapingant',scrapingAntAdapter],
+  ['apify',apifyLimits],['serpapi',serpapiAdapter],['searchapi',searchApiAdapter],['scrapingbee',scrapingBeeAdapter],['scrapingant',scrapingAntAdapter],
   ['scraperapi',scraperapiAdapter],['dataforseo',dataForSeoPrimary],['serpex',serpex],['brightdata',brightdataBalance]
 ]
 export const nextSearchSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[] = [

@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "Chiave API",
-  "permissions": "Usa una chiave API del team da monitorare.",
-  "description": "Saldo, quota e consumo mensile di crediti del team.",
-  "remaining_credits": "Crediti residui del team",
-  "plan_credits": "Quota di crediti del piano",
-  "period_usage": "Crediti usati al mese"
+  "permissions": "Seleziona il team in Firecrawl o usa la sua chiave API. Entrambe le credenziali consentono anche di avviare processi.",
+  "description": "Consulta i crediti usati dal team, l’equivalente in token, la coda e le attività recenti. Il saldo può essere condiviso tra più team.",
+  "remaining_credits": "Saldo crediti dichiarato",
+  "plan_credits": "Crediti inclusi nel piano",
+  "remaining_tokens": "Saldo crediti in token equivalenti",
+  "plan_tokens": "Crediti del piano in token equivalenti",
+  "concurrent_jobs": "Processi in esecuzione simultanea",
+  "concurrency_limit": "Limite di processi simultanei",
+  "queue_jobs": "Processi nella coda",
+  "active_queue_jobs": "Processi attivi nella coda",
+  "waiting_queue_jobs": "Processi in attesa",
+  "queue_concurrency_limit": "Limite di concorrenza indicato dalla coda",
+  "seconds_since_queue_success": "Tempo dall’ultimo processo riuscito",
+  "period_usage": "Crediti usati al mese",
+  "period_token_equivalent": "Utilizzo mensile in token equivalenti",
+  "daily_credits": "Crediti usati al giorno",
+  "daily_endpoint_credits": "Crediti giornalieri per endpoint, ricerca inclusa",
+  "recent_activity_jobs": "Processi recenti elencati",
+  "recent_endpoint_jobs": "Processi recenti elencati per endpoint"
 }

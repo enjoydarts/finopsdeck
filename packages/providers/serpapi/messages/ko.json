@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "API 키",
-  "permissions": "청구 계정의 API 키를 사용하세요.",
-  "description": "월간 검색량, 잔여 크레딧 및 시간당 처리량입니다.",
+  "permissions": "모니터링할 SerpApi 계정의 비공개 키를 사용하세요. 팀은 크레딧을 공유하며 읽기 전용 Viewer 역할을 지정할 수 있습니다.",
+  "description": "계정의 검색 한도, 결제 주기 및 시간별 사용량, 추가 크레딧, 월 요금과 갱신일입니다.",
   "monthly_search_limit": "월간 검색 한도",
   "searches_left": "잔여 검색 수",
-  "monthly_searches": "월간 검색 수",
+  "monthly_searches": "이번 결제 주기의 검색 사용량",
   "hourly_searches": "이번 시간 검색 수",
   "hourly_limit": "시간당 검색 한도",
-  "plan_price": "요금제 월 가격",
+  "plan_price": "표시된 월 요금(USD)",
   "plan_searches_left": "요금제 잔여 검색 수",
   "extra_credits": "추가 크레딧",
-  "last_hour_searches": "지난 시간 검색 수"
+  "last_hour_searches": "지난 시간 검색 수",
+  "plan_tier": "현재 요금제",
+  "renewal_scheduled": "갱신 예정일",
+  "account_active": "활성으로 보고된 계정"
 }

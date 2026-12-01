@@ -44,7 +44,7 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   bunny:['daily','account'], scaleway:['monthly','account'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
-const priceMetrics = new Set(['compute_network.model_input_price_per_million_tokens',
+const priceMetrics = new Set(['serpapi.plan_price','compute_network.model_input_price_per_million_tokens',
   'compute_network.model_output_price_per_million_tokens','getblock.plan_base_quote','getblock.plan_first_quote','getblock.plan_renewal_quote',
   'pdfshift.catalog_period_price','apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
   'apify.daily_tier_unit_price','apify.cycle_tier_unit_price','betterstack.plan_price','betterstack.price_quantity',
@@ -79,7 +79,8 @@ const bitlyHistory=[bitlySources.orgDay,bitlySources.history,bitlySources.links,
 const bannerbearCredits=['bannerbear-v5-account','bannerbear-v5-ai-quota','bannerbear-v2-account']
 const bannerbearResources=[...bannerbearInventories.map(bannerbearInventorySource),'bannerbear-v2-projects','bannerbear-v2-current-project']
 const scrapingProviders=['scraperapi','scrapingant','scrapingbee']
-const accountProviders=['compute_network','getblock','tavily',...scrapingProviders]
+const searchProviders=['firecrawl','searchapi','serpapi']
+const accountProviders=['compute_network','getblock','tavily',...scrapingProviders,...searchProviders]
 const getblockResources=['tokens','dedicated','limitless','subscriptions','webhooks','address_lists'].map(getblockSource)
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
@@ -133,6 +134,16 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   compute_network:{balance:[computeSources.balance],usage:[computeSources.balance],pricing:[computeSources.models],resources:[computeSources.models]},
   getblock:{balance:['getblock-prepaid','getblock-cu'],usage:['getblock-limits','getblock-stats'],
     quotas:['getblock-plan','getblock-limits'],pricing:['getblock-pricing'],resources:getblockResources},
+  firecrawl:{balance:['firecrawl-credits','firecrawl-tokens'],usage:['firecrawl-concurrency','firecrawl-queue','firecrawl-activity',
+    'firecrawl-monthly-credits','firecrawl-monthly-tokens','firecrawl-daily-credits','firecrawl-daily-endpoints'],
+    quotas:['firecrawl-credits','firecrawl-tokens','firecrawl-concurrency','firecrawl-queue'],
+    resources:['firecrawl-daily-endpoints','firecrawl-activity'],
+    historicalUsage:['firecrawl-monthly-credits','firecrawl-monthly-tokens','firecrawl-daily-credits','firecrawl-daily-endpoints']},
+  searchapi:{balance:['searchapi-account'],usage:['searchapi-account','searchapi-hourly','searchapi-analytics'],
+    quotas:['searchapi-account','searchapi-hourly'],resources:['searchapi-analytics-engines'],
+    historicalUsage:['searchapi-analytics','searchapi-analytics-engines']},
+  serpapi:{balance:['serpapi-extra-credits'],usage:['serpapi-monthly-searches','serpapi-hourly-throughput'],
+    quotas:['serpapi-monthly-searches','serpapi-hourly-throughput'],pricing:['serpapi-plan'],resources:['serpapi-plan','serpapi-renewal']},
   scraperapi:{balance:['scraperapi-account'],usage:['scraperapi-account','scraperapi-jobs'],
     quotas:['scraperapi-account'],resources:['scraperapi-parsers','scraperapi-projects','scraperapi-jobs']},
   scrapingant:{balance:['scrapingant-subscription'],usage:['scrapingant-subscription'],
@@ -749,7 +760,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['bitly','brevo','cloudconvert','pagerduty','resend','scrapingbee','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['bitly','brevo','cloudconvert','firecrawl','pagerduty','resend','scrapingbee','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -847,7 +858,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       states.balance='supported'
       continue
     }
-    if (point.metricId === 'scraperapi.plan_selected') continue
+    if (['scraperapi.plan_selected','searchapi.subscription_period_active','searchapi.automatic_early_renewal_enabled',
+      'serpapi.account_active'].includes(point.metricId)) continue
+    if (point.metricId==='serpapi.plan_tier'||point.metricId==='serpapi.renewal_scheduled') {
+      states.resources='supported'
+      continue
+    }
     if (scrapingProviders.includes(id) &&
         /^(?:scraperapi\.(?:parsers|parser_state|parser_version|projects|project_scheduling_enabled|project_jobs|job_state)|scrapingant\.(?:plan_tier|subscription_period)|scrapingbee\.renewal_scheduled)$/.test(point.metricId)) {
       states.resources = 'supported'
@@ -876,7 +892,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
-    if (pricing && ['compute_network','getblock','pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
+    if (pricing && ['serpapi','compute_network','getblock','pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
     if (id==='getblock'&&point.kind==='gauge'&&!/^getblock\.webhook_(addresses_used|delivered_total|failed_total|rate_limited_total|window_delivered|window_failed)$/.test(point.metricId)){
       if(point.coverage==='resource')states.resources='supported'
       if(point.metricId==='getblock.webhook_addresses_unlimited'&&point.value==='1')states.quotas='supported'
@@ -939,7 +955,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
     if (point.coverage === 'resource' && states.resources !== 'unsupported' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
-    if (kind === 'history' || (['pagerduty','saucelabs','bitly','pdfshift','tavily'].includes(id))&&point.reportedDate!==undefined&&
+    if (kind === 'history' || (['pagerduty','saucelabs','bitly','pdfshift','tavily','firecrawl','searchapi'].includes(id))&&point.reportedDate!==undefined&&
       point.metricId.startsWith(id+'.daily_')) states.historicalUsage = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'
   }

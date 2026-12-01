@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "API 密钥",
-  "permissions": "使用计费账户的 API 密钥。",
-  "description": "每月搜索量、剩余积分和每小时吞吐量。",
+  "permissions": "使用要监控的 SerpApi 账户的私钥。团队共享额度，可以分配只读的 Viewer 角色。",
+  "description": "账户搜索限额、账期和每小时用量、额外积分、套餐月价和续订日期。",
   "monthly_search_limit": "每月搜索配额",
   "searches_left": "剩余搜索次数",
-  "monthly_searches": "每月搜索量",
+  "monthly_searches": "本账期已用搜索次数",
   "hourly_searches": "本小时搜索次数",
   "hourly_limit": "每小时搜索上限",
-  "plan_price": "套餐月费",
+  "plan_price": "套餐月报价（美元）",
   "plan_searches_left": "套餐剩余搜索次数",
   "extra_credits": "额外积分",
-  "last_hour_searches": "上小时搜索次数"
+  "last_hour_searches": "上小时搜索次数",
+  "plan_tier": "当前套餐",
+  "renewal_scheduled": "预计续订日期",
+  "account_active": "账户报告为有效"
 }

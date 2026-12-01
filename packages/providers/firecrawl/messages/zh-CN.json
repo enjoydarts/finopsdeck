@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "API 密钥",
-  "permissions": "使用待监控团队的 API 密钥。",
-  "description": "团队积分余额、配额和每月用量。",
-  "remaining_credits": "团队剩余积分",
-  "plan_credits": "套餐积分配额",
-  "period_usage": "每月已用积分"
+  "permissions": "在 Firecrawl 中选择团队，或使用该团队的 API 密钥。两种凭据均可执行任务。",
+  "description": "查看所选团队的额度用量、折算的词元数、队列和近期活动。多个团队可能共用余额。",
+  "remaining_credits": "报告的额度余额",
+  "plan_credits": "套餐包含的额度",
+  "remaining_tokens": "额度余额折算的词元数",
+  "plan_tokens": "套餐额度折算的词元数",
+  "concurrent_jobs": "正在并发运行的任务数",
+  "concurrency_limit": "并发任务上限",
+  "queue_jobs": "队列中的任务数",
+  "active_queue_jobs": "队列中的活跃任务数",
+  "waiting_queue_jobs": "队列中的等待任务数",
+  "queue_concurrency_limit": "队列报告的并发任务上限",
+  "seconds_since_queue_success": "距上次任务成功的时间",
+  "period_usage": "每月额度用量",
+  "period_token_equivalent": "每月用量折算的词元数",
+  "daily_credits": "每日额度用量",
+  "daily_endpoint_credits": "各接口每日额度用量（含搜索）",
+  "recent_activity_jobs": "近期活动记录的任务数",
+  "recent_endpoint_jobs": "近期活动记录中各接口的任务数"
 }

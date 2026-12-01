@@ -48,6 +48,9 @@ import {collectGetblockPage} from '../getblock/adapter.ts'
 import {collectScraperapiPage} from '../scraperapi/adapter.ts'
 import {collectScrapingAntPage} from '../scrapingant/adapter.ts'
 import {collectScrapingBeePage} from '../scrapingbee/adapter.ts'
+import {collectSearchApiPage,searchApiHistoryFloor,searchApiLatestDate} from '../searchapi/adapter.ts'
+import {collectSerpapiPage} from '../serpapi/adapter.ts'
+import {collectFirecrawlPage,firecrawlHistoryFloor,firecrawlLatestDate} from '../firecrawl/adapter.ts'
 import {collectTavilyPage,tavilyLatestDate} from '../tavily/adapter.ts'
 import {collectBrowserStackPage} from '../browserstack/adapter.ts'
 import {collectSauceLabsPage} from '../saucelabs/adapter.ts'
@@ -167,6 +170,15 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
   if (id==='getblock') return collectGetblockPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
+  if (id==='firecrawl') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectFirecrawlPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
+  if (id==='searchapi'||id==='serpapi') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return id==='searchapi'?collectSearchApiPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt):
+      collectSerpapiPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id==='scraperapi') return collectScraperapiPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
   if (id==='scrapingant'||id==='scrapingbee') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -337,13 +349,15 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['aimlapi','algolia','bird','bitly','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','pdfshift','plivo','postmark','resend','saucelabs','segment','sendgrid','tavily','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','bitly','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','firecrawl','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','pdfshift','plivo','postmark','resend','saucelabs','searchapi','segment','sendgrid','tavily','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'searchapi') return searchApiHistoryFloor(now)
+  if (id === 'firecrawl') return firecrawlHistoryFloor(now)
   if (id === 'convertapi') return convertapiHistoryFloor(now)
   if (id === 'algolia') return algoliaHistoryFloor(now)
   if (id === 'moonshot') return moonshotHistoryFloor(now)
@@ -405,6 +419,12 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='searchapi'||id==='firecrawl') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    const latest = (id==='searchapi' ? searchApiLatestDate : firecrawlLatestDate)(Date.parse(now))
+    if (date>latest) throw new ProviderError('invalid_timestamp')
+    return (id==='searchapi' ? collectSearchApiPage : collectFirecrawlPage)(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='tavily') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectTavilyPage(declared,credentials,now,fetcher,date,receivedAt)
@@ -542,7 +562,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','scraperapi','scrapingant','scrapingbee','sendgrid','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','firecrawl','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','scraperapi','scrapingant','scrapingbee','searchapi','sendgrid','serpapi','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

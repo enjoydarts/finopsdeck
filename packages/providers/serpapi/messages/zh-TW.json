@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "API 金鑰",
-  "permissions": "使用計費帳戶的 API 金鑰。",
-  "description": "每月搜尋量、剩餘點數與每小時吞吐量。",
+  "permissions": "請使用要監控的 SerpApi 帳戶私密金鑰。團隊共用額度，可指派唯讀的 Viewer 角色。",
+  "description": "帳戶搜尋額度、帳單週期與每小時用量、額外點數、方案月價與續訂日期。",
   "monthly_search_limit": "每月搜尋配額",
   "searches_left": "剩餘搜尋次數",
-  "monthly_searches": "每月搜尋量",
+  "monthly_searches": "本期已使用的搜尋次數",
   "hourly_searches": "此小時搜尋次數",
   "hourly_limit": "每小時搜尋上限",
-  "plan_price": "方案月費",
+  "plan_price": "方案每月報價（美元）",
   "plan_searches_left": "方案剩餘搜尋次數",
   "extra_credits": "額外點數",
-  "last_hour_searches": "上小時搜尋次數"
+  "last_hour_searches": "上小時搜尋次數",
+  "plan_tier": "目前方案",
+  "renewal_scheduled": "預定續訂日期",
+  "account_active": "帳戶回報為有效"
 }

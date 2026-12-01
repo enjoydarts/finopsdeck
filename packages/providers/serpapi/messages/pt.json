@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "Chave de API",
-  "permissions": "Use uma chave de API da conta de cobrança.",
-  "description": "Buscas mensais, créditos restantes e capacidade por hora.",
+  "permissions": "Use a chave privada da conta SerpApi que deseja monitorar. As equipes compartilham os créditos e podem atribuir a função Viewer, de somente leitura.",
+  "description": "Limites de pesquisa, uso por ciclo de cobrança e por hora, créditos extras, preço mensal do plano e data de renovação.",
   "monthly_search_limit": "Franquia mensal de buscas",
   "searches_left": "Buscas restantes",
-  "monthly_searches": "Buscas mensais",
+  "monthly_searches": "Pesquisas usadas no ciclo de cobrança",
   "hourly_searches": "Buscas nesta hora",
   "hourly_limit": "Limite de buscas por hora",
-  "plan_price": "Preço mensal do plano",
+  "plan_price": "Preço mensal informado para o plano (USD)",
   "plan_searches_left": "Buscas restantes do plano",
   "extra_credits": "Créditos extras",
-  "last_hour_searches": "Buscas na hora anterior"
+  "last_hour_searches": "Buscas na hora anterior",
+  "plan_tier": "Plano atual",
+  "renewal_scheduled": "Data prevista de renovação",
+  "account_active": "Conta indicada como ativa"
 }

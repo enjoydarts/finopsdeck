@@ -1,3 +1,4 @@
+import { beginFirecrawlOAuth, collectFirecrawlOAuth, firecrawlIssuer } from './firecrawl-oauth.ts';
 import { beginScrapingBeeOAuth, collectScrapingBeeOAuth } from './scrapingbee-oauth.ts';
 import { scrapingBeeIssuer } from './scrapingbee-mcp.ts';
 import { collectBitlyOAuth } from './bitly-oauth.ts';
@@ -21,8 +22,8 @@ interface OutboundProvider {
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions' | 'connections.bitlyPermissions' | 'connections.scrapingBeePermissions';
-  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed' | 'connections.bitlyAuthorizationFailed' | 'connections.scrapingBeeAuthorizationFailed';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions' | 'connections.bitlyPermissions' | 'connections.scrapingBeePermissions' | 'connections.firecrawlPermissions';
+  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed' | 'connections.bitlyAuthorizationFailed' | 'connections.scrapingBeeAuthorizationFailed' | 'connections.firecrawlAuthorizationFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: [...Parameters<typeof collectDigitalOceanOAuth>,cursor?:string]): Promise<CollectionPage>;
   collectHistory?: typeof collectGitHubAppHistory;
@@ -54,6 +55,15 @@ export const outboundProviders = new Map<string, OutboundProvider>([
     collect:(_env,_id,_encrypted,values,at,fetcher,receivedAt,cursor)=>collectBitlyOAuth(values,at,fetcher,receivedAt,undefined,cursor),
     collectAuthenticatedHistory:(_env,_id,_encrypted,values,date,at,fetcher,receivedAt,cursor)=>
       collectBitlyOAuth(values,at,fetcher,receivedAt,date,cursor)
+  }],
+  ['firecrawl', {
+    transport: 'firecrawl-oauth', authorize: { origin: firecrawlIssuer, start: beginFirecrawlOAuth },
+    setupAction: '/connections/new/firecrawl?/oauth', setupGuide: 'https://docs.firecrawl.dev/oauth', setupDescriptionKey: 'connections.firecrawlPermissions',
+    failureKey: 'connections.firecrawlAuthorizationFailed', canceledKey: 'connections.emailOAuthCanceled',
+    collect: (env,id,encrypted,values,at,fetcher,receivedAt,cursor) =>
+      collectFirecrawlOAuth(env,id,encrypted,values,at,fetcher,receivedAt,undefined,cursor),
+    collectAuthenticatedHistory: (env,id,encrypted,values,date,at,fetcher,receivedAt,cursor) =>
+      collectFirecrawlOAuth(env,id,encrypted,values,at,fetcher,receivedAt,date,cursor)
   }],
   ['scrapingbee', {
     transport: 'scrapingbee-mcp', reconnect: false,

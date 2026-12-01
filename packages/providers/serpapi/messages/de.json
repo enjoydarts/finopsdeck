@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "API-Schlüssel",
-  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
-  "description": "Monatliche Suchanfragen, verbleibende Credits und stündlicher Durchsatz.",
+  "permissions": "Verwende den privaten Schlüssel des SerpApi-Kontos, das du überwachen möchtest. Teams teilen sich das Guthaben und können die schreibgeschützte Rolle Viewer vergeben.",
+  "description": "Suchkontingente, Verbrauch im Abrechnungszeitraum und pro Stunde, Zusatzguthaben, monatlicher Tarifpreis und Verlängerungsdatum.",
   "monthly_search_limit": "Monatliches Suchkontingent",
   "searches_left": "Verbleibende Suchanfragen",
-  "monthly_searches": "Monatliche Suchanfragen",
+  "monthly_searches": "Suchanfragen im laufenden Abrechnungszeitraum",
   "hourly_searches": "Suchanfragen in dieser Stunde",
   "hourly_limit": "Stündliches Suchlimit",
-  "plan_price": "Monatlicher Tarifpreis",
+  "plan_price": "Ausgewiesener monatlicher Tarifpreis (USD)",
   "plan_searches_left": "Verbleibende Tarif-Suchanfragen",
   "extra_credits": "Zusätzliche Credits",
-  "last_hour_searches": "Suchanfragen der letzten Stunde"
+  "last_hour_searches": "Suchanfragen der letzten Stunde",
+  "plan_tier": "Aktueller Tarif",
+  "renewal_scheduled": "Geplantes Verlängerungsdatum",
+  "account_active": "Konto als aktiv gemeldet"
 }

@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
+const receiptStampedReports = new Set(['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','mailtrap','matmul_cloud','mistral','namesilo','northflank','novita','pdfco','railway','runpod','sendgrid','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -318,7 +318,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         cursor:['aimlapi','bitly','mailtrap','namesilo','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
-        receivedAt:['aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
+        receivedAt:['firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
           ? receiptClock : undefined});
       if (['aimlapi','bitly','mailtrap','namesilo','sendgrid'].includes(target.providerId)) {
         afterResource = page.nextCursor ?? null;
@@ -326,7 +326,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       }
       if (receiptStamped) {
         receivedAt = receiptClock();
-        if (!['bitly','pdfshift','tavily','aimlapi','bulksms','convertapi','dynadot','mailtrap','namesilo','sendgrid'].includes(target.providerId)) page = observeAtReceipt(page,receivedAt);
+        if (!['firecrawl','searchapi','bitly','pdfshift','tavily','aimlapi','bulksms','convertapi','dynadot','mailtrap','namesilo','sendgrid'].includes(target.providerId)) page = observeAtReceipt(page,receivedAt);
       }
     }
     planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
@@ -381,7 +381,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const { DB } = env;
   const now = Date.now();
   const claim = await DB.prepare(`
-    UPDATE connections SET processing_until = ? + CASE WHEN provider_id IN ('aimlapi','algolia','bannerbear','bitly','getblock','pdfshift','browserstack','cloudconvert','dynadot','namesilo','scraperapi','scrapingbee') THEN 120000 WHEN provider_id IN (${extendedProcessingProviders})
+    UPDATE connections SET processing_until = ? + CASE WHEN provider_id IN ('aimlapi','algolia','bannerbear','bitly','getblock','pdfshift','browserstack','cloudconvert','dynadot','namesilo','firecrawl','scraperapi','scrapingbee') THEN 120000 WHEN provider_id IN (${extendedProcessingProviders})
       THEN ${collectionRetrySeconds * 1000} ELSE ${processingSeconds * 1000} END
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
@@ -429,7 +429,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // These reads preserve receipt times for independent sources.
-      if (!['scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      if (!['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -504,7 +504,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   // Preserve observations stamped by the provider reader before the completed queue receipt.
-  const refreshJob = ['scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
+  const refreshJob = ['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   if (['bitly','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));
@@ -540,7 +540,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }
-  const alertInputs = ['scraperapi','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
+  const alertInputs = ['firecrawl','searchapi','serpapi','scraperapi','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
     ? [...Map.groupBy(points,point => point.observedAt)] : [[job.observedAt,points] as const];
   const alertWrites = await Promise.all(alertInputs.flatMap(([observedAt,measured]) => [
     balanceAlertWrites(DB,{...job,observedAt},measured),
@@ -623,7 +623,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     );
   }
   // These collectors return inventory only after a complete scan. Independent reports can fail.
-  if (resources !== undefined && !resourceCollection && !['aimlapi','bitly','getblock','mailtrap','namesilo','scraperapi','scrapingbee','sendgrid'].includes(target.providerId) &&
+  if (resources !== undefined && !resourceCollection && !['aimlapi','bitly','firecrawl','getblock','mailtrap','namesilo','scraperapi','scrapingbee','sendgrid','serpapi'].includes(target.providerId) &&
       (refreshed === undefined || !error || ['aws','gandi'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?

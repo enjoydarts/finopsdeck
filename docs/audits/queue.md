@@ -40,7 +40,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | ElevenLabs | Experimental | [Batch 17](elevenlabs.md) | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
 | fal.ai | Experimental | [Batch 15](fal.md) | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/focus) |
 | Fastly | Experimental | [Batch 8](fastly.md) | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
-| Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
+| Firecrawl | Experimental | [Batch 33](firecrawl.md) | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
 | Gandi | Experimental | [Batch 17](gandi.md) | [Vendor documentation](https://api.gandi.net/docs/billing/) |
 | GetBlock | Experimental | [Batch 31](getblock.md) | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
@@ -84,9 +84,9 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | ScraperAPI | Experimental | [Batch 32](scraperapi.md) | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
 | ScrapingAnt | Experimental | [Batch 32](scrapingant.md) | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
 | ScrapingBee | Experimental | [Batch 32](scrapingbee.md) | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
-| SearchApi | Experimental | Pending | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
+| SearchApi | Experimental | [Batch 33](searchapi.md) | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
 | Sentry | Experimental | [Batch 18](sentry.md) | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
-| SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |
+| SerpApi | Experimental | [Batch 33](serpapi.md) | [Vendor documentation](https://serpapi.com/account-api) |
 | Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
 | SiliconFlow | Experimental | [Batch 24](siliconflow.md) | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
 | Sumo Logic | Experimental | [Batch 25](sumologic.md) | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |

@@ -117,5 +117,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 32 | ScraperAPI | [Audit](scraperapi.md) |
 | 32 | ScrapingAnt | [Audit](scrapingant.md) |
 | 32 | ScrapingBee | [Audit](scrapingbee.md) |
+| 33 | Firecrawl | [Audit](firecrawl.md) |
+| 33 | SearchApi | [Audit](searchapi.md) |
+| 33 | SerpApi | [Audit](serpapi.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

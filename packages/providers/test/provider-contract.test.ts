@@ -37,6 +37,32 @@ test('GetBlock, Compute Network and Tavily distinguish payable amounts, balances
   assert.deepEqual(mapProviderQuotaWindows('tavily','fixture',[key]).map(row=>[row.used,row.limit,row.resetAt]),[['0',null,null]])
 })
 
+test('Firecrawl, SearchApi and SerpApi separate history, reported limits and prices from charges',()=>{
+  for (const id of ['firecrawl','searchapi','serpapi']) {
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(contract.verificationByCapability.billing,'planned')
+    assert.equal(contract.verificationByCapability.nativeFocus,'planned')
+    assert.equal(contract.verificationByCapability.historicalUsage,id==='serpapi'?'planned':'experimental')
+    assert.equal(contract.verificationByCapability.pricing,id==='serpapi'?'experimental':'planned')
+    assert.equal(providerHistoryCadence(id),id==='serpapi'?undefined:'day')
+    assert.equal(contract.authMethods.includes('oauth_authorization_code'),id==='firecrawl')
+  }
+  const active:ProviderObservation={metricId:'firecrawl.concurrent_jobs',resourceId:'account',kind:'gauge',unit:'count',
+    value:'0',observedAt:'2026-12-01T00:00:00Z',source:'api',quality:'actual',coverage:'account',completeness:'complete'}
+  const limit:ProviderObservation={...active,metricId:'firecrawl.concurrency_limit',kind:'limit',value:'4'}
+  assert.deepEqual(mapProviderQuotaWindows('firecrawl','fixture',[active,limit]).map(row=>
+    [row.used,row.limit,row.windowType,row.resetAt]),[['0','4','instant',null]])
+  const quote:ProviderObservation={...active,metricId:'serpapi.plan_price',unit:'money',currency:'USD',value:'25'}
+  const priced=discoverConnectionCapabilities('serpapi',{observations:[quote]})
+  assert.deepEqual([priced.pricing,priced.usage,priced.billing],['supported','unknown','unknown'])
+  const hourly:ProviderObservation={...active,metricId:'searchapi.hourly_searches',unit:'requests'}
+  const quota:ProviderObservation={...hourly,metricId:'searchapi.hourly_limit',kind:'limit',value:'100'}
+  assert.deepEqual(mapProviderQuotaWindows('searchapi','fixture',[hourly,quota]).map(row=>
+    [row.used,row.limit,row.windowStart,row.resetAt]),[['0','100',null,null]])
+})
+
 test('scraping account reports separate measured quotas and inventories from billing',()=>{
   for (const id of ['scraperapi','scrapingant','scrapingbee']) {
     const contract = findProviderContract(id)!

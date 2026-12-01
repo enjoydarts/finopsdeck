@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "Chave de API",
-  "permissions": "Use uma chave de API da equipe que deseja monitorar.",
-  "description": "Saldo, franquia e consumo mensal de créditos da equipe.",
-  "remaining_credits": "Créditos restantes da equipe",
-  "plan_credits": "Franquia de créditos do plano",
-  "period_usage": "Créditos usados por mês"
+  "permissions": "Selecione a equipe no Firecrawl ou use a chave de API dela. Os dois métodos também permitem executar tarefas.",
+  "description": "Consulte os créditos usados pela equipe, o equivalente em tokens, a fila e a atividade recente. O saldo pode ser compartilhado entre equipes.",
+  "remaining_credits": "Saldo de créditos informado",
+  "plan_credits": "Créditos incluídos no plano",
+  "remaining_tokens": "Saldo de créditos em tokens equivalentes",
+  "plan_tokens": "Créditos do plano em tokens equivalentes",
+  "concurrent_jobs": "Tarefas em execução simultânea",
+  "concurrency_limit": "Limite de tarefas simultâneas",
+  "queue_jobs": "Tarefas na fila",
+  "active_queue_jobs": "Tarefas ativas na fila",
+  "waiting_queue_jobs": "Tarefas em espera",
+  "queue_concurrency_limit": "Limite de simultaneidade informado pela fila",
+  "seconds_since_queue_success": "Tempo desde a última tarefa bem-sucedida",
+  "period_usage": "Créditos usados por mês",
+  "period_token_equivalent": "Uso mensal em tokens equivalentes",
+  "daily_credits": "Créditos usados por dia",
+  "daily_endpoint_credits": "Créditos diários por endpoint, incluindo pesquisa",
+  "recent_activity_jobs": "Tarefas recentes listadas",
+  "recent_endpoint_jobs": "Tarefas recentes listadas por endpoint"
 }

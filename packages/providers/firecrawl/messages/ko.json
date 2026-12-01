@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "API 키",
-  "permissions": "확인할 팀의 API 키를 사용하세요.",
-  "description": "팀 크레딧 잔액, 할당량 및 월별 사용량입니다.",
-  "remaining_credits": "팀 잔여 크레딧",
-  "plan_credits": "요금제 크레딧 할당량",
-  "period_usage": "월별 크레딧 사용량"
+  "permissions": "Firecrawl에서 팀을 선택하거나 해당 팀의 API 키를 사용하세요. 두 인증 방식 모두 작업을 실행할 수 있습니다.",
+  "description": "선택한 팀의 크레딧 사용량, 토큰 환산량, 대기열, 최근 활동을 확인합니다. 여러 팀이 잔액을 공유할 수 있습니다.",
+  "remaining_credits": "보고된 크레딧 잔액",
+  "plan_credits": "요금제에 포함된 크레딧",
+  "remaining_tokens": "크레딧 잔액의 토큰 환산량",
+  "plan_tokens": "요금제 크레딧의 토큰 환산량",
+  "concurrent_jobs": "동시에 실행 중인 작업 수",
+  "concurrency_limit": "동시 실행 작업 한도",
+  "queue_jobs": "대기열의 작업 수",
+  "active_queue_jobs": "대기열에서 실행 중인 작업 수",
+  "waiting_queue_jobs": "실행 대기 중인 작업 수",
+  "queue_concurrency_limit": "대기열에서 보고한 동시 실행 한도",
+  "seconds_since_queue_success": "마지막 작업 성공 후 경과 시간",
+  "period_usage": "월별 크레딧 사용량",
+  "period_token_equivalent": "월별 사용량의 토큰 환산량",
+  "daily_credits": "일별 크레딧 사용량",
+  "daily_endpoint_credits": "검색을 포함한 엔드포인트별 일일 크레딧 사용량",
+  "recent_activity_jobs": "최근 목록에 기록된 작업 수",
+  "recent_endpoint_jobs": "최근 목록에 기록된 엔드포인트별 작업 수"
 }

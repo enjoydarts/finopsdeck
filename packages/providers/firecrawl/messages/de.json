@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "API-Schlüssel",
-  "permissions": "Verwenden Sie einen API-Schlüssel des gewünschten Teams.",
-  "description": "Guthaben, Kontingent und monatlicher Credit-Verbrauch des Teams.",
-  "remaining_credits": "Verbleibende Team-Credits",
-  "plan_credits": "Credit-Kontingent des Tarifs",
-  "period_usage": "Monatlich verbrauchte Credits"
+  "permissions": "Wählen Sie das Team in Firecrawl oder verwenden Sie seinen API-Schlüssel. Mit beiden Zugangsdaten lassen sich auch Aufträge ausführen.",
+  "description": "Zeigt die Credit-Nutzung des Teams, Token-Äquivalente, Warteschlange und letzte Aktivitäten. Mehrere Teams können dasselbe Guthaben nutzen.",
+  "remaining_credits": "Gemeldetes Credit-Guthaben",
+  "plan_credits": "Im Tarif enthaltene Credits",
+  "remaining_tokens": "Credit-Guthaben in Token-Äquivalenten",
+  "plan_tokens": "Tarifkontingent in Token-Äquivalenten",
+  "concurrent_jobs": "Parallel laufende Aufträge",
+  "concurrency_limit": "Limit für parallele Aufträge",
+  "queue_jobs": "Aufträge in der Warteschlange",
+  "active_queue_jobs": "Aktive Aufträge in der Warteschlange",
+  "waiting_queue_jobs": "Wartende Aufträge",
+  "queue_concurrency_limit": "Von der Warteschlange gemeldetes Parallelitätslimit",
+  "seconds_since_queue_success": "Zeit seit dem letzten erfolgreichen Auftrag",
+  "period_usage": "Monatlich verbrauchte Credits",
+  "period_token_equivalent": "Monatlicher Verbrauch in Token-Äquivalenten",
+  "daily_credits": "Täglich verbrauchte Credits",
+  "daily_endpoint_credits": "Tägliche Credits je Endpunkt einschließlich Suche",
+  "recent_activity_jobs": "Zuletzt aufgeführte Aufträge",
+  "recent_endpoint_jobs": "Zuletzt aufgeführte Aufträge je Endpunkt"
 }

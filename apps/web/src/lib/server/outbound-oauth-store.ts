@@ -26,7 +26,7 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert' | 'pagerduty' | 'bitly' | 'scrapingbee';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert' | 'pagerduty' | 'bitly' | 'scrapingbee' | 'firecrawl';
   issuer: string;
   responseIssuers?: ReadonlySet<string>;
   name: string;
@@ -175,49 +175,61 @@ export async function consumeOAuthAttempt(
   }};
 }
 
-export async function saveOAuthGrant(env: Env, provider: ProviderIdentity, attempt: Attempt, values: Values) {
+export async function saveOAuthGrant(env: Env, provider: ProviderIdentity, attempt: Attempt, values: Values,
+  revokeReplaced?: (previous: Values) => Promise<boolean>) {
   const now = Date.now();
   const id = attempt.connection_id;
   const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, values);
   const db = env.DB;
   const generation = attempt.expected_generation;
   const create = generation === null;
-  const [saved] = await db.batch(
-    create
-      ? [
-          db
-            .prepare(
-              `INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-      SELECT ?, ?,?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`
-            )
-            .bind(id, provider.id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
-          db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
-          db
-            .prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?')
-            .bind(id)
-        ]
-      : [
-          db
-            .prepare(
-              `UPDATE credentials SET encrypted=? WHERE connection_id=? AND EXISTS
-      (SELECT 1 FROM connections WHERE id=? AND generation=?)`
-            )
-            .bind(encrypted, id, id, generation),
-          db
-            .prepare(
-              `UPDATE outbound_oauth_grants SET version=version+1,refresh_owner=NULL,refresh_until=NULL,reauthorize=0
-      WHERE connection_id=? AND EXISTS(SELECT 1 FROM credentials WHERE connection_id=? AND encrypted=?)`
-            )
-            .bind(id, id, encrypted),
-          db
-            .prepare(
-              `UPDATE connections SET generation=generation+1,status='pending',last_error=NULL,due_at=?,lease_token=NULL,lease_until=NULL,processing_until=NULL
-      WHERE id=? AND generation=?`
-            )
-            .bind(now, id, generation)
-        ]
-  );
+  const statements = create
+    ? [
+        db
+          .prepare(
+            `INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    SELECT ?, ?,?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`
+          )
+          .bind(id, provider.id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
+        db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
+        db
+          .prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?')
+          .bind(id)
+      ]
+    : [
+        db
+          .prepare(
+            `UPDATE credentials SET encrypted=? WHERE connection_id=? AND EXISTS
+    (SELECT 1 FROM connections WHERE id=? AND generation=?)`
+          )
+          .bind(encrypted, id, id, generation),
+        db
+          .prepare(
+            `UPDATE outbound_oauth_grants SET version=version+1,refresh_owner=NULL,refresh_until=NULL,reauthorize=0
+    WHERE connection_id=? AND EXISTS(SELECT 1 FROM credentials WHERE connection_id=? AND encrypted=?)`
+          )
+          .bind(id, id, encrypted),
+        db
+          .prepare(
+            `UPDATE connections SET generation=generation+1,status='pending',last_error=NULL,due_at=?,lease_token=NULL,lease_until=NULL,processing_until=NULL
+    WHERE id=? AND generation=?`
+          )
+          .bind(now, id, generation)
+      ];
+  if (create || revokeReplaced === undefined) {
+    const [saved] = await db.batch(statements);
+    if (!saved?.meta.changes) throw invalid();
+    return id;
+  }
+  // Capture the old grant in the same transaction that replaces it and invalidates old leases.
+  const [previous,saved] = await db.batch<{encrypted:string}>([
+    db.prepare(`SELECT k.encrypted FROM credentials k JOIN connections c ON c.id=k.connection_id
+      WHERE c.id=? AND c.provider_id=? AND c.generation=?`).bind(id, provider.id, generation),
+    ...statements
+  ]);
   if (!saved?.meta.changes) throw invalid();
+  const replaced = previous?.results[0]?.encrypted;
+  if (replaced) await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, replaced).then(revokeReplaced).catch(() => false);
   return id;
 }
 

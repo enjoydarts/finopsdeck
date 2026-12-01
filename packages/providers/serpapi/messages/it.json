@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "Chiave API",
-  "permissions": "Usa una chiave API dell’account di fatturazione.",
-  "description": "Ricerche mensili, crediti residui e capacità oraria.",
+  "permissions": "Usa la chiave privata dell’account SerpApi da monitorare. I team condividono i crediti e possono assegnare il ruolo Viewer di sola lettura.",
+  "description": "Limiti delle ricerche, utilizzo nel ciclo di fatturazione e per ora, crediti aggiuntivi, prezzo mensile e data di rinnovo.",
   "monthly_search_limit": "Quota mensile di ricerche",
   "searches_left": "Ricerche residue",
-  "monthly_searches": "Ricerche mensili",
+  "monthly_searches": "Ricerche utilizzate nel ciclo di fatturazione",
   "hourly_searches": "Ricerche in questa ora",
   "hourly_limit": "Limite orario di ricerche",
-  "plan_price": "Prezzo mensile del piano",
+  "plan_price": "Prezzo mensile indicato per il piano (USD)",
   "plan_searches_left": "Ricerche residue nel piano",
   "extra_credits": "Crediti aggiuntivi",
-  "last_hour_searches": "Ricerche nell’ora precedente"
+  "last_hour_searches": "Ricerche nell’ora precedente",
+  "plan_tier": "Piano attuale",
+  "renewal_scheduled": "Data di rinnovo prevista",
+  "account_active": "Account segnalato come attivo"
 }

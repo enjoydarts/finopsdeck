@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "API key",
-  "permissions": "Use an API key from the team you want to monitor.",
-  "description": "Team credit balance, allowance and monthly credit usage.",
-  "remaining_credits": "Remaining team credits",
+  "permissions": "Select the team in Firecrawl or use its API key. Both credentials can also run jobs.",
+  "description": "View the selected team’s credit usage, credit-equivalent tokens, queue and recent activity. Balances can be shared across teams.",
+  "remaining_credits": "Reported credit balance",
   "plan_credits": "Plan credit allowance",
-  "period_usage": "Monthly credits used"
+  "remaining_tokens": "Credit balance in equivalent tokens",
+  "plan_tokens": "Plan allowance in equivalent tokens",
+  "concurrent_jobs": "Jobs running concurrently",
+  "concurrency_limit": "Concurrent job limit",
+  "queue_jobs": "Jobs in the queue",
+  "active_queue_jobs": "Active jobs in the queue",
+  "waiting_queue_jobs": "Jobs waiting in the queue",
+  "queue_concurrency_limit": "Concurrent job limit reported by the queue",
+  "seconds_since_queue_success": "Time since the last successful job",
+  "period_usage": "Monthly credits used",
+  "period_token_equivalent": "Monthly usage in equivalent tokens",
+  "daily_credits": "Daily credits used",
+  "daily_endpoint_credits": "Daily credits by endpoint, including search",
+  "recent_activity_jobs": "Recent jobs listed",
+  "recent_endpoint_jobs": "Recent jobs listed by endpoint"
 }

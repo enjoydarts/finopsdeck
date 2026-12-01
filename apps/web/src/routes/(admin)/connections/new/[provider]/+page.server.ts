@@ -45,7 +45,9 @@ export const load: PageServerLoad = ({ locals, params, url }) => {
   } : null;
   const oauth = url.searchParams.get('oauth');
   const feedback = outbound && oauth === 'failed' ? { status: 'alert', message: t(locals.locale, outbound.failureKey) }
-    : outbound && oauth === 'canceled' ? { status: 'status', message: t(locals.locale, outbound.canceledKey) } : null;
+    : outbound && oauth === 'canceled' ? { status: 'status', message: t(locals.locale, outbound.canceledKey) }
+      : provider.id === 'firecrawl' && oauth === 'previous-grant-active'
+        ? { status: 'alert', message: t(locals.locale, 'connections.firecrawlPreviousGrantActive') } : null;
   return { provider, steps, guide: guide?.url ?? null, browserAuthorization, feedback };
 };
 

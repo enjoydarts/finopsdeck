@@ -1,51 +1,16 @@
+import {firecrawlAdapter} from '../../firecrawl/adapter.ts'
 import {aimlapiAdapter} from '../../aimlapi/adapter.ts'
 import {novitaBalance,novitaReports} from '../../novita/adapter.ts'
-import { instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
-import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
+import type { Adapter, SupplementalAdapter } from '../../src/collectors.ts'
 import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
 import {nanoBalance} from '../../nanogpt/adapter.ts'
 import {siliconflowBalance} from '../../siliconflow/adapter.ts'
 import {tavilyAdapter} from '../../tavily/adapter.ts'
 
-function invalid(): never { throw new ProviderError('invalid_response') }
-
-function optionalWindow(start:unknown,end:unknown) {
-  const periodStart = start == null ? undefined : instant(start)
-  const periodEnd = end == null ? undefined : instant(end)
-  if (periodStart && periodEnd && periodEnd <= periodStart) invalid()
-  return {...(periodStart ? {periodStart} : {}),...(periodEnd ? {periodEnd} : {})}
-}
-const firecrawl: Adapter = {auth:'bearer',path:'/v2/team/credit-usage',decode(row) {
-  if (row.success !== true) invalid()
-  const data = object(row.data)
-  const window = optionalWindow(data.billingPeriodStart,data.billingPeriodEnd)
-  const metrics: RawMetric[] = [['remaining_credits',data.remainingCredits,window]]
-  if (data.planCredits != null) metrics.push(['plan_credits',data.planCredits,window])
-  return metrics
-}}
-const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/credit-usage/historical',history:'month',decode(row,ctx) {
-  if (row.success !== true || !Array.isArray(row.periods)) invalid()
-  const month = previousUtcMonth(ctx.asOf)
-  const result: RawMetric[] = []
-  for (const item of row.periods) {
-    const p = object(item)
-    if (p.apiKey != null) invalid()
-    // Open periods and rows without a start have no attributable closed interval.
-    if (p.startDate == null || p.endDate == null) continue
-    const start = instant(p.startDate)
-    const end = instant(p.endDate)
-    if (end <= start) invalid()
-    if (start.slice(0,7) !== month.periodStart.slice(0,7) || end > ctx.asOf) continue
-    if (result.length) invalid()
-    result.push(['period_usage',p.creditsUsed ?? p.totalCredits,{periodStart:start,periodEnd:end}])
-  }
-  return result
-}}
-
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
-  ['aimlapi',aimlapiAdapter],['venice',veniceBalance],['tavily',tavilyAdapter],['firecrawl',firecrawl],
+  ['aimlapi',aimlapiAdapter],['venice',veniceBalance],['tavily',tavilyAdapter],['firecrawl',firecrawlAdapter],
   ['novita',novitaBalance],['siliconflow',siliconflowBalance],['nanogpt',nanoBalance]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',novitaReports]
+  ['venice',[veniceAnalytics,veniceLedger]],['novita',novitaReports]
 ]

@@ -17,7 +17,7 @@ export const nextSearchGuides: readonly (readonly [string,ConnectionGuide])[] = 
   ['serpapi',{url:'https://serpapi.com/manage-api-key',steps:[
     ['open','SerpApi Dashboard → Your Account → API Key'],['copy','Private API key','apiKey']]}],
   ['searchapi',{url:'https://www.searchapi.io/api_tokens',steps:[
-    ['open','SearchApi → Account → API Keys'],['choose','Create API Key'],['copy','API key','apiKey']]}],
+    ['open','SearchApi → Account → API Keys'],['choose','Create API Key'],['copy','API key','apiKey'],['copy','true','zeroRetention']]}],
   ['scrapingbee',{url:'https://www.scrapingbee.com/documentation/',steps:[
     ['open','ScrapingBee Dashboard → API Key'],['copy','Private API key','apiKey']]}],
   ['scrapingant',{url:'https://docs.scrapingant.com/api-basics',steps:[

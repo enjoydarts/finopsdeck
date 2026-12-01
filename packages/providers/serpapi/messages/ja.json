@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "APIキー",
-  "permissions": "請求対象アカウントのAPIキーを使用してください。",
-  "description": "月間検索数、残りクレジット、時間当たりの処理量。",
+  "permissions": "監視するSerpApiアカウントのプライベートキーを使用してください。チームでクレジットを共有している場合は、読み取り専用のViewerロールを割り当てられます。",
+  "description": "アカウントの検索上限、請求サイクルと時間ごとの使用量、追加クレジット、プラン月額と更新日。",
   "monthly_search_limit": "月間検索上限",
   "searches_left": "残り検索数",
-  "monthly_searches": "月間検索数",
+  "monthly_searches": "この請求サイクルの使用検索数",
   "hourly_searches": "この時間の検索数",
   "hourly_limit": "時間当たり検索上限",
-  "plan_price": "プラン月額",
+  "plan_price": "プランの提示月額（USD）",
   "plan_searches_left": "プランの残り検索数",
   "extra_credits": "追加クレジット",
-  "last_hour_searches": "前の時間の検索数"
+  "last_hour_searches": "前の時間の検索数",
+  "plan_tier": "現在のプラン",
+  "renewal_scheduled": "更新予定日",
+  "account_active": "アカウントが有効と報告"
 }

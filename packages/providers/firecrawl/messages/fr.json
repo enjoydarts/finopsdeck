@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "Clé API",
-  "permissions": "Utilisez une clé API de l’équipe à suivre.",
-  "description": "Solde, quota et consommation mensuelle des crédits de l’équipe.",
-  "remaining_credits": "Crédits restants de l’équipe",
-  "plan_credits": "Allocation de crédits du forfait",
-  "period_usage": "Crédits utilisés par mois"
+  "permissions": "Sélectionnez l’équipe dans Firecrawl ou utilisez sa clé API. Les deux modes d’accès permettent aussi de lancer des tâches.",
+  "description": "Consultez les crédits utilisés par l’équipe, leur équivalent en jetons, la file d’attente et l’activité récente. Le solde peut être partagé entre équipes.",
+  "remaining_credits": "Solde de crédits déclaré",
+  "plan_credits": "Crédits inclus dans le forfait",
+  "remaining_tokens": "Solde de crédits en équivalent jetons",
+  "plan_tokens": "Crédits du forfait en équivalent jetons",
+  "concurrent_jobs": "Tâches en cours simultanément",
+  "concurrency_limit": "Limite de tâches simultanées",
+  "queue_jobs": "Tâches dans la file",
+  "active_queue_jobs": "Tâches actives dans la file",
+  "waiting_queue_jobs": "Tâches en attente",
+  "queue_concurrency_limit": "Limite de tâches simultanées déclarée par la file",
+  "seconds_since_queue_success": "Temps écoulé depuis la dernière tâche réussie",
+  "period_usage": "Crédits utilisés par mois",
+  "period_token_equivalent": "Consommation mensuelle en équivalent jetons",
+  "daily_credits": "Crédits utilisés par jour",
+  "daily_endpoint_credits": "Crédits quotidiens par point d’accès, recherche incluse",
+  "recent_activity_jobs": "Tâches récentes recensées",
+  "recent_endpoint_jobs": "Tâches récentes recensées par point d’accès"
 }

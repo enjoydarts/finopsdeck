@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "API key",
-  "permissions": "Use an API key for the billing account.",
-  "description": "Monthly searches, remaining credits and hourly throughput.",
+  "permissions": "Use the private key for the SerpApi account you want to monitor. Teams share a credit pool and can assign the read-only Viewer role.",
+  "description": "Account search allowances, billing-cycle and hourly usage, extra credits, monthly plan price and renewal date.",
   "monthly_search_limit": "Monthly search allowance",
   "searches_left": "Remaining searches",
-  "monthly_searches": "Monthly searches",
+  "monthly_searches": "Searches used this billing cycle",
   "hourly_searches": "Searches this hour",
   "hourly_limit": "Hourly search limit",
-  "plan_price": "Monthly plan price",
+  "plan_price": "Quoted monthly plan price (USD)",
   "plan_searches_left": "Remaining plan searches",
   "extra_credits": "Extra credits",
-  "last_hour_searches": "Searches last hour"
+  "last_hour_searches": "Searches last hour",
+  "plan_tier": "Current plan",
+  "renewal_scheduled": "Scheduled renewal date",
+  "account_active": "Account reports active"
 }

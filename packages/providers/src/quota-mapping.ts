@@ -17,6 +17,7 @@ interface Rule {
   usageKind: ProviderObservation['kind'];
   usageQuality?: 'estimated';
   remaining?: boolean;
+  undatedWindow?: true;
   timezone?: string;
   unit: Unit;
   currency?: string;
@@ -38,6 +39,16 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['firecrawl',[{
+    used:'concurrent_jobs',limit:'concurrency_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
+    scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'firecrawl.concurrency-check'
+  }]],
+  ...(['searchapi','serpapi'] as const).map((provider):[string, Rule[]]=>[provider,[
+    {used:'monthly_searches',limit:'monthly_search_limit',kind:'included',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',undatedWindow:true,sourceRef:provider+'.account.monthly'},
+    {used:'hourly_searches',limit:'hourly_limit',kind:'rate_limit',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'calendar',undatedWindow:true,sourceRef:provider+'.account.hourly'}
+  ]]),
   ['scraperapi',[
     {used:'request_count',limit:'request_limit',kind:'included',usageKind:'gauge',unit:'requests',
       scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'scraperapi.account.cycle-requests'},
@@ -223,7 +234,7 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
-    return matches && (rule.windowType === 'instant' || point.periodStart || ['bannerbear.used_credits','bannerbear.credit_limit','bannerbear.ai_used_credits','bannerbear.ai_credit_limit',
+    return matches && (rule.windowType === 'instant' || rule.undatedWindow || point.periodStart || ['bannerbear.used_credits','bannerbear.credit_limit','bannerbear.ai_used_credits','bannerbear.ai_credit_limit',
       'pdfshift.used_credits','pdfshift.effective_limit','tavily.plan_used','tavily.plan_limit','tavily.paygo_used','tavily.paygo_limit',
       'convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit',
       'scraperapi.request_count','scraperapi.request_limit','scrapingant.credits_used','scrapingant.credit_limit',

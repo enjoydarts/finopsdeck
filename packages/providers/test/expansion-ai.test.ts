@@ -56,22 +56,36 @@ test('Tavily retains account counters when paid logs are forbidden and keeps the
   assert.ok(page.sources?.some(source=>source.id==='tavily-logs'&&source.status==='unavailable'))
 })
 
-test('Firecrawl supports both documented historical fields and excludes key or open rows',async () => {
-  const route = '/v2/team/credit-usage/historical'
-  const period = {startDate:'2026-10-01T00:00:00Z',endDate:'2026-10-31T23:59:59Z',apiKey:null}
-  const history = (periods:unknown[]) => collectProviderHistory('firecrawl',credentials,'2026-10-31',now,
-    reads('https://api.firecrawl.dev',{[route]:{success:true,periods}}))
-  for (const field of ['creditsUsed','totalCredits']) {
-    const page = await history([{...period,[field]:13},{startDate:'2026-11-01T00:00:00Z',endDate:null,creditsUsed:2}])
-    assert.equal(page.observations[0]?.metricId,'firecrawl.period_usage')
-    assert.equal(page.observations[0]?.value,'13')
+test('Firecrawl preserves monthly series identity and excludes key-scoped rows from team totals',async () => {
+  const route='/v2/team/credit-usage/historical'
+  const tokenRoute='/v2/team/token-usage/historical'
+  const period={startDate:'2026-10-01T00:00:00Z',endDate:'2026-10-31T23:59:59Z',apiKey:null}
+  const otherHistory={
+    [route+'?bin=day']:{success:true,bin:'day',periods:[]},
+    [route+'?bin=day&byEndpoint=true']:{success:true,bin:'day',periods:[]},
+    [tokenRoute]:{success:true,periods:[]}
   }
-  await assert.rejects(history([{...period,creditsUsed:2,apiKey:'key 1'}]),{code:'invalid_response'})
-  const snapshot = await collectProviderPage('firecrawl',credentials,now,undefined,reads('https://api.firecrawl.dev',{
-    '/v2/team/credit-usage':{success:true,data:{remainingCredits:1600,planCredits:1000,billingPeriodStart:null,billingPeriodEnd:null}},
-    [route]:{success:true,periods:[]}
+  const history=(periods:unknown[])=>collectProviderHistory('firecrawl',credentials,'2026-10-31',now,
+    reads('https://api.firecrawl.dev',{...otherHistory,[route]:{success:true,periods}}))
+  for (const field of ['creditsUsed','totalCredits']) {
+    const page=await history([{...period,[field]:13},{startDate:'2026-11-01T00:00:00Z',endDate:null,creditsUsed:2}])
+    assert.equal(page.error,undefined)
+    assert.deepEqual(page.observations.map(p=>[p.metricId,p.resourceId,p.value,p.periodEnd,p.reportedDate]),
+      [['firecrawl.period_usage','account','13','2026-10-31T23:59:59.000Z',undefined]])
+  }
+  const mixed=await history([{...period,creditsUsed:2,apiKey:'key 1'}])
+  assert.equal(mixed.error,'invalid_response')
+  assert.equal(mixed.observations.length,0)
+  const snapshot=await collectProviderPage('firecrawl',credentials,now,undefined,reads('https://api.firecrawl.dev',{
+    ...otherHistory,'/v2/team/credit-usage':{success:true,data:{remainingCredits:1600,planCredits:1000,billingPeriodStart:null,billingPeriodEnd:null}},
+    '/v2/team/token-usage':{success:true,data:{remainingTokens:24000,planTokens:15000}},
+    '/v2/concurrency-check':{success:true,concurrency:0,maxConcurrency:2},
+    '/v2/team/queue-status':{success:true,jobsInQueue:0,activeJobsInQueue:0,waitingJobsInQueue:0,maxConcurrency:2,mostRecentSuccess:null},
+    '/v2/team/activity?limit=100':{success:true,data:[],cursor:null,has_more:false},[route]:{success:true,periods:[]}
   }))
-  assert.deepEqual(snapshot.observations.map(p => p.value),['1600','1000'])
+  assert.equal(snapshot.error,undefined)
+  assert.deepEqual(snapshot.observations.filter(p=>p.unit==='credits').map(p=>p.value),['1600','1000'])
+  assert.ok(snapshot.observations.every(p=>p.resourceId==='account'&&p.currency===undefined))
 })
 
 test('SiliconFlow binds the international USD account and fails closed on error envelopes',async () => {

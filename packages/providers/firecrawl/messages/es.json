@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "Clave API",
-  "permissions": "Usa una clave API del equipo que quieres supervisar.",
-  "description": "Saldo, cupo y uso mensual de créditos del equipo.",
-  "remaining_credits": "Créditos restantes del equipo",
-  "plan_credits": "Cupo de créditos del plan",
-  "period_usage": "Créditos usados al mes"
+  "permissions": "Selecciona el equipo en Firecrawl o usa su clave de API. Ambos métodos permiten también ejecutar trabajos.",
+  "description": "Consulta los créditos usados por el equipo, su equivalencia en tokens, la cola y la actividad reciente. Varios equipos pueden compartir el saldo.",
+  "remaining_credits": "Saldo de créditos declarado",
+  "plan_credits": "Créditos incluidos en el plan",
+  "remaining_tokens": "Saldo de créditos en tokens equivalentes",
+  "plan_tokens": "Créditos del plan en tokens equivalentes",
+  "concurrent_jobs": "Trabajos en ejecución simultánea",
+  "concurrency_limit": "Límite de trabajos simultáneos",
+  "queue_jobs": "Trabajos en la cola",
+  "active_queue_jobs": "Trabajos activos en la cola",
+  "waiting_queue_jobs": "Trabajos en espera",
+  "queue_concurrency_limit": "Límite de concurrencia indicado por la cola",
+  "seconds_since_queue_success": "Tiempo desde el último trabajo completado con éxito",
+  "period_usage": "Créditos usados al mes",
+  "period_token_equivalent": "Uso mensual en tokens equivalentes",
+  "daily_credits": "Créditos usados al día",
+  "daily_endpoint_credits": "Créditos diarios por endpoint, incluida la búsqueda",
+  "recent_activity_jobs": "Trabajos recientes registrados",
+  "recent_endpoint_jobs": "Trabajos recientes registrados por endpoint"
 }

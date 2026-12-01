@@ -1,3 +1,4 @@
+import {firecrawlDefinition} from '../../firecrawl/definition.ts'
 import {tavilyDefinition} from '../../tavily/definition.ts'
 import {aimlapiDefinition} from '../../aimlapi/definition.ts'
 import {nanogptDefinition} from '../../nanogpt/definition.ts'
@@ -7,8 +8,6 @@ import type { ProviderDefinition, ProviderMetric, ProviderMetricMetadata } from 
 
 const key = {auth:'api_key',category:'ai',risk:'broad'} as const
 const gauge = {semantic:'gauge',aggregation:'last',grain:'instant',scope:'account'} as const
-const monthly = {grain:'monthly',scope:'account',aggregation:'last'} as const
-const historicalMonth = {...monthly,history:true} as const
 const veniceUsageDocs = 'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics'
 const veniceLedgerDocs = 'https://docs.venice.ai/api-reference/endpoint/billing/usage-history'
 const veniceModelKeys = ['daily_model','daily_model_breakdown','daily_key'] as const
@@ -38,11 +37,7 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
       ...describe(veniceSettlement,{grain:'daily',aggregation:'none',scope:'account',history:true,sourceDocsUrl:veniceLedgerDocs})
     }},
   tavilyDefinition,
-  {...key,id:'firecrawl',name:'Firecrawl',origin:'https://api.firecrawl.dev',
-    docsUrl:'https://docs.firecrawl.dev/api-reference/endpoint/credit-usage',capabilities:['balance','quota','usage'],history:'month',
-    metrics:[['remaining_credits','credits','balance'],['plan_credits','credits','limit'],['period_usage','credits','period_total']],
-    metadata:{remaining_credits:gauge,period_usage:{...historicalMonth,aggregation:'sum',
-      sourceDocsUrl:'https://docs.firecrawl.dev/api-reference/endpoint/credit-usage-historical'}}},
+  firecrawlDefinition,
   novitaDefinition,
   siliconflowDefinition,
   nanogptDefinition

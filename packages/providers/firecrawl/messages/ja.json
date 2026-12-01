@@ -1,9 +1,23 @@
 {
   "name": "Firecrawl",
   "apiKey": "APIキー",
-  "permissions": "確認するチームが発行したAPIキーを使用してください。",
-  "description": "チームのクレジット残高、割当量、月別の消費量。",
-  "remaining_credits": "チームの残りクレジット",
-  "plan_credits": "プランの割当クレジット",
-  "period_usage": "月別の消費クレジット"
+  "permissions": "Firecrawl で対象チームを選ぶか、そのチームの API キーを使います。いずれの認証情報でもジョブを実行できます。",
+  "description": "選択したチームのクレジット使用量、トークン換算値、キュー、最近の利用状況を確認できます。残高はチーム間で共有される場合があります。",
+  "remaining_credits": "報告されたクレジット残高",
+  "plan_credits": "プランのクレジット付与量",
+  "remaining_tokens": "クレジット残高のトークン換算値",
+  "plan_tokens": "プラン付与量のトークン換算値",
+  "concurrent_jobs": "同時実行中のジョブ数",
+  "concurrency_limit": "ジョブの同時実行上限",
+  "queue_jobs": "キュー内のジョブ数",
+  "active_queue_jobs": "キュー内の実行中ジョブ数",
+  "waiting_queue_jobs": "キュー内の待機ジョブ数",
+  "queue_concurrency_limit": "キューが報告した同時実行上限",
+  "seconds_since_queue_success": "直近のジョブ成功からの経過時間",
+  "period_usage": "月間クレジット使用量",
+  "period_token_equivalent": "月間使用量のトークン換算値",
+  "daily_credits": "日別クレジット使用量",
+  "daily_endpoint_credits": "検索を含むエンドポイント別の日次クレジット使用量",
+  "recent_activity_jobs": "最近の履歴にあるジョブ数",
+  "recent_endpoint_jobs": "最近の履歴にあるエンドポイント別ジョブ数"
 }

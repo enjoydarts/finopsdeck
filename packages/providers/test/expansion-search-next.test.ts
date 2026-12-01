@@ -66,11 +66,20 @@ test('SerpApi discards its echoed secret and keeps plan price separate from spen
 test('SearchApi distinguishes remaining searches and credits, and dates only subscription readings',async () => {
   const page = await collectProviderPage('searchapi',key,now,undefined,mock('www.searchapi.io',{
     '/api/v1/me':{account:{current_month_usage:4800,monthly_allowance:10000,remaining_credits:0,remaining_searches:5200},
-      api_usage:{searches_this_hour:250,hourly_rate_limit:200000},subscription:{period_start:'2026-11-05T00:32:04Z',period_end:'2026-12-05T00:32:04Z'}}
+      api_usage:{searches_this_hour:250,hourly_rate_limit:200000},subscription:{period_start:'2026-11-05T00:32:04Z',period_end:'2026-12-05T00:32:04Z'}},
+    '/api/v1/search_analytics?bucket=daily&time_period_min=2026-11-23T00%3A00%3A00.000Z&time_period_max=2026-11-23T23%3A59%3A59.999Z':{
+      search_parameters:{engine:'all',bucket:'daily',time_period_min:'2026-11-23T00:00:00Z',
+        time_period_max:'2026-11-23T23:59:59.999Z'},summary:{total_searches:0},buckets:[],performance_by_engine:[]
+    }
   }))
-  assert.deepEqual(page.observations.map(p=>p.value),['4800','10000','0','5200','250','200000'])
-  assert.equal(page.observations[0]?.periodStart,'2026-11-05T00:32:04.000Z')
-  assert.equal(page.observations.at(-1)?.periodStart,undefined)
+  assert.equal(page.error,undefined)
+  const metrics = new Map(page.observations.map(p=>[p.metricId.split('.')[1],p]))
+  assert.deepEqual([...metrics.values()].map(p=>p.value),['1','4800','10000','0','5200','250','200000','0'])
+  assert.equal(metrics.get('monthly_searches')?.periodStart,'2026-11-05T00:32:04.000Z')
+  assert.equal(metrics.get('remaining_credits')?.periodStart,undefined)
+  assert.equal(metrics.get('searches_left')?.periodStart,undefined)
+  assert.equal(metrics.get('daily_searches')?.reportedDate,'2026-11-23')
+  assert.deepEqual(await mapCostRecords('searchapi','fixture',page.observations),[])
 })
 
 test('ScrapingBee reads credit and concurrency counters and keeps its published renewal separate from reset',async () => {

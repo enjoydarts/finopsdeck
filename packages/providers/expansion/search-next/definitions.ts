@@ -1,3 +1,5 @@
+import {searchApiDefinition} from '../../searchapi/definition.ts'
+import {serpapiDefinition} from '../../serpapi/definition.ts'
 import {scraperapiDefinition} from '../../scraperapi/definition.ts'
 import {scrapingAntDefinition} from '../../scrapingant/definition.ts'
 import {scrapingBeeDefinition} from '../../scrapingbee/definition.ts'
@@ -47,15 +49,8 @@ export const nextSearchDefinitions: readonly ProviderDefinition[] = [
           sourceDocsUrl:apifyUsageDocs,semantic:unit.startsWith('money') ? 'money' : unit === 'percent' ? 'ratio' : 'gauge'}
       ])))
     }},
-  {...base,id:'serpapi',name:'SerpApi',origin:'https://serpapi.com',docsUrl:searchDocs.serpapi,capabilities:['usage','quota','balance'],
-    metrics:[['plan_price','money','gauge'],['monthly_search_limit','requests','limit'],['plan_searches_left','requests','gauge'],
-      ['extra_credits','credits','balance'],['searches_left','requests','gauge'],['monthly_searches','requests','gauge'],
-      ['hourly_searches','requests','gauge'],['last_hour_searches','requests','gauge'],['hourly_limit','requests','limit']],
-    metadata:{extra_credits:gauge,plan_price:{grain:'monthly',semantic:'money',aggregation:'last'}}},
-  {...base,id:'searchapi',name:'SearchApi',origin:'https://www.searchapi.io',docsUrl:searchDocs.searchapi,capabilities:['usage','quota','balance'],
-    metrics:[['monthly_searches','requests','gauge'],['monthly_search_limit','requests','limit'],['remaining_credits','credits','balance'],
-      ['searches_left','requests','gauge'],['hourly_searches','requests','gauge'],['hourly_limit','requests','limit']],
-    metadata:{remaining_credits:gauge}},
+  serpapiDefinition,
+  searchApiDefinition,
   scrapingBeeDefinition,
   scrapingAntDefinition,
   scraperapiDefinition,

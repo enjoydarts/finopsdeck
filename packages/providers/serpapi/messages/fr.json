@@ -1,15 +1,18 @@
 {
   "name": "SerpApi",
   "apiKey": "Clé API",
-  "permissions": "Utilisez une clé API du compte de facturation.",
-  "description": "Recherches mensuelles, crédits restants et débit horaire.",
+  "permissions": "Utilisez la clé privée du compte SerpApi à suivre. Les équipes partagent les crédits et peuvent attribuer le rôle Viewer en lecture seule.",
+  "description": "Quotas de recherche, utilisation par cycle de facturation et par heure, crédits supplémentaires, prix mensuel et date de renouvellement.",
   "monthly_search_limit": "Quota mensuel de recherches",
   "searches_left": "Recherches restantes",
-  "monthly_searches": "Recherches mensuelles",
+  "monthly_searches": "Recherches utilisées dans le cycle en cours",
   "hourly_searches": "Recherches cette heure-ci",
   "hourly_limit": "Limite de recherches par heure",
-  "plan_price": "Prix mensuel du forfait",
+  "plan_price": "Tarif mensuel annoncé (USD)",
   "plan_searches_left": "Recherches restantes du forfait",
   "extra_credits": "Crédits supplémentaires",
-  "last_hour_searches": "Recherches de l’heure précédente"
+  "last_hour_searches": "Recherches de l’heure précédente",
+  "plan_tier": "Forfait actuel",
+  "renewal_scheduled": "Date de renouvellement prévue",
+  "account_active": "Compte déclaré actif"
 }

@@ -13,12 +13,15 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     if (!metric) throw new ProviderError('invalid_manifest')
     const id = details?.resourceId ?? resourceId
     const unit = details?.unit ?? metric.unit
-    const count = ['emails','requests','commands','characters','bytes','rows','tokens','images','days','count'].includes(unit)
+    const firecrawlTokenEquivalent = unit === 'tokens' &&
+      ['firecrawl.remaining_tokens','firecrawl.plan_tokens','firecrawl.period_token_equivalent'].includes(metric.id)
+    const count = !firecrawlTokenEquivalent && ['emails','requests','commands','characters','bytes','rows','tokens','images','days','count'].includes(unit)
     const value = decimal(rawValue,count)
+    const signedFirecrawlBalance = ['firecrawl.remaining_credits','firecrawl.remaining_tokens'].includes(metric.id)
     const signedFocusQuantity = unit === 'units' && ['vercel.daily_consumed_quantity','vercel.daily_pricing_quantity'].includes(metric.id)
     const signedDiemBalance = metric.id === 'venice.diem_balance' && unit === 'diem'
     const signedVariance = unit==='percent'&&['sumologic.child_usage_change_percent','sumologic.child_usage_wow_change_percent'].includes(metric.id)
-    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity && !signedDiemBalance && !signedVariance) throw new ProviderError('invalid_response')
+    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity && !signedDiemBalance && !signedVariance && !signedFirecrawlBalance) throw new ProviderError('invalid_response')
     return {
       metricId:metric.id, kind:metric.kind, unit, value, resourceId:id,
       observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',

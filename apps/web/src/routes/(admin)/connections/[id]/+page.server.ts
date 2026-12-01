@@ -74,6 +74,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
           'aimlapi.auto_topup_amount','aimlapi.low_balance','aimlapi.low_balance_threshold','bulksms.daily_messages_remaining','convertapi.account_active','mailtrap.accessible_accounts',
           'sendgrid.visible_subusers','sendgrid.subuser_disabled','sendgrid.account_paid','sendgrid.sender_reputation',
           'sendgrid.emails_remaining','sendgrid.subuser_credits_remaining','sendgrid.subuser_credits_unlimited',
+          'searchapi.subscription_period_active','searchapi.automatic_early_renewal_enabled',
+          'serpapi.plan_price','serpapi.plan_tier','serpapi.renewal_scheduled','serpapi.account_active',
           'deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
           'deepseek.model_context_window_tokens','deepseek.model_max_output_tokens','siliconflow.model_listed','siliconflow.visible_model_count')`)
       .bind(found.id).all<{kind: string}>(),
