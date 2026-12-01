@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "Saldo crediti e crediti depositati e consumati complessivi.",
-  "permissions": "Usa la chiave API dell’account. La stessa chiave può eseguire richieste a consumo.",
+  "description": "Saldo dei crediti dell’account, depositi e consumi cumulativi, disponibilità dei modelli e prezzi di catalogo.",
+  "permissions": "Usa la chiave API di inferenza nella scheda API delle impostazioni dell’account. La chiave permette anche richieste a consumo.",
   "apiKey": "Chiave API",
-  "usd_balance": "Saldo crediti disponibile in USD",
+  "usd_balance": "Valore dichiarato del saldo dei crediti in USD",
   "remaining_credits": "Crediti residui",
   "deposited_credits": "Totale crediti depositati",
-  "spent_credits": "Totale crediti consumati"
+  "spent_credits": "Totale crediti consumati",
+  "catalog_model_count": "Identificativi dei modelli in catalogo",
+  "model_available": "Modello attualmente disponibile (1 = sì)",
+  "model_input_price_per_million_tokens": "Prezzo di catalogo per milione di token in ingresso",
+  "model_output_price_per_million_tokens": "Prezzo di catalogo per milione di token in uscita"
 }

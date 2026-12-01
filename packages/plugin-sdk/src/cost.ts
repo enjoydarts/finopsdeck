@@ -7,7 +7,7 @@ export interface CostAmounts {
 }
 
 export interface CostEvidence extends CostAmounts {
-  reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus';
+  reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus' | 'tavily-organization-usage';
   billingAccountId?: string;
   billingPeriodStart?: string;
   billingPeriodEnd?: string;

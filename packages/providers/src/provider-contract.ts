@@ -20,6 +20,8 @@ import {algoliaDefinition} from '../algolia/definition.ts'
 import {sources as aimlapiSources} from '../aimlapi/definition.ts'
 import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {cloudConvertSources} from '../cloudconvert/definition.ts'
+import {computeSources} from '../compute_network/definition.ts'
+import {source as getblockSource} from '../getblock/definition.ts'
 import {bitlySources} from '../bitly/definition.ts'
 import {inventories as bannerbearInventories,inventorySource as bannerbearInventorySource} from '../bannerbear/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
@@ -42,7 +44,9 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   bunny:['daily','account'], scaleway:['monthly','account'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
-const priceMetrics = new Set(['pdfshift.catalog_period_price','apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
+const priceMetrics = new Set(['compute_network.model_input_price_per_million_tokens',
+  'compute_network.model_output_price_per_million_tokens','getblock.plan_base_quote','getblock.plan_first_quote','getblock.plan_renewal_quote',
+  'pdfshift.catalog_period_price','apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
   'apify.daily_tier_unit_price','apify.cycle_tier_unit_price','betterstack.plan_price','betterstack.price_quantity',
   'hyperstack.active_resource_rate','mistral.monthly_metric_unit_price','brightdata.plan_unit_price','brightdata.plan_monthly_commitment',
   'aircloud.realtime_input_price','aircloud.realtime_output_price','aircloud.realtime_cached_input_price',
@@ -74,6 +78,8 @@ const workspaceProviders=['bannerbear','bitly','pdfshift']
 const bitlyHistory=[bitlySources.orgDay,bitlySources.history,bitlySources.links,bitlySources.engagements,bitlySources.clicks,bitlySources.scans]
 const bannerbearCredits=['bannerbear-v5-account','bannerbear-v5-ai-quota','bannerbear-v2-account']
 const bannerbearResources=[...bannerbearInventories.map(bannerbearInventorySource),'bannerbear-v2-projects','bannerbear-v2-current-project']
+const accountProviders=['compute_network','getblock','tavily']
+const getblockResources=['tokens','dedicated','limitless','subscriptions','webhooks','address_lists'].map(getblockSource)
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
     usage:[aimlapiSources.cost,aimlapiSources.usage,aimlapiSources.managed,aimlapiSources.models,aimlapiSources.managedModels],
@@ -123,6 +129,11 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   cloudconvert:{balance:[cloudConvertSources.user],
     usage:[cloudConvertSources.jobs,cloudConvertSources.tasks,cloudConvertSources.credits,cloudConvertSources.duration],
     resources:[cloudConvertSources.tasks]},
+  compute_network:{balance:[computeSources.balance],usage:[computeSources.balance],pricing:[computeSources.models],resources:[computeSources.models]},
+  getblock:{balance:['getblock-prepaid','getblock-cu'],usage:['getblock-limits','getblock-stats'],
+    quotas:['getblock-plan','getblock-limits'],pricing:['getblock-pricing'],resources:getblockResources},
+  tavily:{billing:['tavily-org'],usage:['tavily-account-usage','tavily-key-usage','tavily-logs','tavily-org'],
+    historicalUsage:['tavily-logs','tavily-org'],quotas:['tavily-account-usage','tavily-key-usage'],resources:['tavily-key-usage','tavily-org-breakdown']},
   convertapi:{usage:['convertapi-account','convertapi-statistics','convertapi-statistics-formats'],
     quotas:['convertapi-account'],resources:['convertapi-statistics-formats'],
     historicalUsage:['convertapi-statistics','convertapi-statistics-formats']},
@@ -618,7 +629,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if ([...operationsProviders,...workspaceProviders,'aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
+  if ([...operationsProviders,...workspaceProviders,...accountProviders,'aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -766,7 +777,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
       'bird','brevo','bulksms','convertapi','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['aimlapi','bitly','brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
+    const scopedSources = ['aimlapi','bitly','brevo','getblock','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -801,7 +812,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key) ||
       ['segment','sumologic'].includes(id) && (key==='usage'||key==='quotas'||key==='resources') || id==='algolia'&&key==='resources' ||
       operationsProviders.includes(id)&&['usage','resources','quotas','historicalUsage'].includes(key) ||
-      workspaceProviders.includes(id)&&['usage','resources','quotas','historicalUsage','balance','pricing'].includes(key)
+      workspaceProviders.includes(id)&&['usage','resources','quotas','historicalUsage','balance','pricing'].includes(key) ||
+      accountProviders.includes(id)&&['billing','usage','resources','quotas','historicalUsage','balance','pricing'].includes(key)
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -820,6 +832,18 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (['money','money_per_hour','money_per_minute','money_per_unit'].includes(point.unit) && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     if (point.metricId === 'vultr.pending_charges') continue
+    if (id==='compute_network'&&['model_available','catalog_model_count','remaining_credits','deposited_credits'].includes(point.metricId.slice(id.length+1))){
+      if(point.coverage==='resource')states.resources='supported'
+      continue
+    }
+    if (id==='getblock'&&point.metricId.endsWith('compute_units_remaining')){
+      states.balance='supported'
+      continue
+    }
+    if (point.metricId==='tavily.daily_org_segment_paygo_cost'){
+      states.resources='supported'
+      continue
+    }
     if (id==='deepseek' && !point.metricId.startsWith('deepseek.listed_file') && point.kind!=='balance' ||
         id==='siliconflow' && point.kind!=='balance') {
       if (point.coverage==='resource') states.resources='supported'
@@ -839,7 +863,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
-    if (pricing && ['pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
+    if (pricing && ['compute_network','getblock','pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
+    if (id==='getblock'&&point.kind==='gauge'&&!/^getblock\.webhook_(addresses_used|delivered_total|failed_total|rate_limited_total|window_delivered|window_failed)$/.test(point.metricId)){
+      if(point.coverage==='resource')states.resources='supported'
+      if(point.metricId==='getblock.webhook_addresses_unlimited'&&point.value==='1')states.quotas='supported'
+      continue
+    }
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     // Provider grant and wallet readings do not establish spend or usage capability.
     if (id === 'heroku' && point.metricId.startsWith('heroku.credit_grant_')) {
@@ -882,7 +911,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (point.metricId === 'nanogpt.subscription_active') continue
     if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
     if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited' ||
-        point.metricId === 'pagerduty.allocated_seats' && point.quotaLimitKind === 'unlimited') states.quotas = 'supported'
+        ['pagerduty.allocated_seats','tavily.key_used','getblock.webhook_addresses_used'].includes(point.metricId) &&
+          point.quotaLimitKind === 'unlimited') states.quotas = 'supported'
     if (['aircloud','brightdata','matmul_cloud'].includes(id) && point.kind === 'gauge' &&
         (point.unit === 'money' || point.unit === 'money_per_hour' || /(?:_enabled|_available|_frozen|_verified)$/.test(point.metricId))) {
       if (point.coverage === 'resource') states.resources = 'supported'
@@ -896,7 +926,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
     if (point.coverage === 'resource' && states.resources !== 'unsupported' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
-    if (kind === 'history' || (['pagerduty','saucelabs','bitly','pdfshift'].includes(id))&&point.reportedDate!==undefined&&
+    if (kind === 'history' || (['pagerduty','saucelabs','bitly','pdfshift','tavily'].includes(id))&&point.reportedDate!==undefined&&
       point.metricId.startsWith(id+'.daily_')) states.historicalUsage = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'
   }

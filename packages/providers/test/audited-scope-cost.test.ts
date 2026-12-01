@@ -70,3 +70,32 @@ test('AI/ML API maps only complete native USD wallet debits and reconciles multi
     {...charge,metricId:'aimlapi.daily_key_usage_cost'},{...charge,metricId:'aimlapi.daily_topup_amount'}
   ]),[])
 })
+
+test('Tavily imports native USD pay-as-you-go by provider date only and protects ambiguous organization reports',async()=>{
+  const scope='organization/'+'a'.repeat(64)
+  const charge:ProviderObservation={...base,metricId:'tavily.daily_org_paygo_cost',resourceId:scope,reportedDate:'2026-11-20',
+    periodStart:undefined,periodEnd:undefined,costEvidence:{reportSource:'tavily-organization-usage',
+      billedCost:'99',effectiveCost:'100',focusInputVersion:'1.4'}}
+  const [zero]=await mapCostRecords('tavily','org-one',[charge])
+  assert.ok(zero)
+  assert.deepEqual([zero.reportedCost,zero.billedCost,zero.effectiveCost,zero.focusInputVersion,zero.billingAccountKey,
+    zero.chargePeriodStart,zero.chargePeriodEnd,zero.billingPeriodStart,zero.reportedDate,zero.resourceId,zero.scope],
+    ['0',null,null,null,null,null,null,null,'2026-11-20',null,'account'])
+  assert.match(zero.sourceRef,/\/enterprise\/org-usage$/)
+  const [corrected]=await mapCostRecords('tavily','org-one',[{...charge,value:'12.71005',observedAt:'2026-11-26T00:00:00Z'}])
+  assert.ok(corrected)
+  assert.equal(corrected.sourceRecordKey,zero.sourceRecordKey)
+  const personal={id:'org-one',providerId:'tavily'}
+  const duplicate={id:'org-two',providerId:'tavily'}
+  const row={...corrected,providerId:'tavily'}
+  assert.deepEqual(sumCurrency(selectMonthlyCostRows([row],[personal]).billable,'reportedCost'),[{currency:'USD',amount:'12.71005'}])
+  assert.deepEqual(selectMonthlyCostRows([row,{...row,connectionId:duplicate.id}],[personal,duplicate]).billable,[])
+  assert.deepEqual(await mapCostRecords('tavily','org-one',[
+    {...charge,metricId:'tavily.daily_org_segment_paygo_cost'},
+    {...charge,resourceId:scope+'/operation/search',coverage:'resource'},{...charge,kind:'gauge'},
+    {...charge,resourceId:'account'},{...charge,currency:'EUR'},{...charge,value:'-1'},
+    {...charge,completeness:'unknown'},{...charge,quality:'estimated'},
+    {...charge,reportedDate:'2026-11-25'},{...charge,reportedDate:'2026-02-29'},{...charge,reportedDate:undefined},
+    {...charge,periodStart:start,periodEnd:end},{...charge,costEvidence:undefined}
+  ]),[])
+})

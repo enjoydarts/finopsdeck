@@ -78,7 +78,16 @@ test('MatMul Cloud converts exact USD cents and retains rolling spend and limits
 })
 
 test('GetBlock uses compute unit counts and USD credits without filling a missing balance', async () => {
-  const fetcher = (response:unknown) => read('https://public-api.getblock.io',{'/api/v1/balance':response})
+  const fetcher = (response:unknown):typeof fetch => async(input,init)=>{
+    const url=new URL(String(input))
+    assert.equal(url.origin,'https://public-api.getblock.io')
+    assert.equal(init?.method,'GET')
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture-key')
+    if(url.pathname==='/api/v1/balance')return Response.json(response)
+    assert.ok(['/api/v1/subscription','/api/v1/webhooks/limits','/api/v1/tokens','/api/v1/dedicated',
+      '/api/v1/limitless','/api/v1/subscriptions'].includes(url.pathname))
+    return new Response(null,{status:403})
+  }
   const page = await collectProviderPage('getblock',credentials,asOf,undefined,fetcher({
     cu:{total_balance:845000000,main_balance:745000000,extra_balance:100000000},credits:{balance_cents:0}
   }))
@@ -86,7 +95,9 @@ test('GetBlock uses compute unit counts and USD credits without filling a missin
     ['getblock.prepaid_balance','0','USD'],['getblock.compute_units_remaining','845000000',undefined],
     ['getblock.plan_compute_units_remaining','745000000',undefined],['getblock.extra_compute_units_remaining','100000000',undefined]
   ])
-  await assert.rejects(collectProviderPage('getblock',credentials,asOf,undefined,fetcher({credits:{balance_cents:0}})),{code:'invalid_response'})
+  const onlyPrepaid=await collectProviderPage('getblock',credentials,asOf,undefined,fetcher({credits:{balance_cents:0}}))
+  assert.deepEqual(onlyPrepaid.observations.map(row=>[row.metricId,row.value]),[['getblock.prepaid_balance','0']])
+  assert.ok(onlyPrepaid.sources?.some(source=>source.id==='getblock-cu'&&source.status==='no_data'))
 })
 
 test('Hanzo reports the caller wallet spendable balance and native USD components as cents', async () => {

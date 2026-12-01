@@ -1,4 +1,5 @@
 import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
+import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
@@ -41,6 +42,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   railway:'https://docs.railway.com/cli/usage',
   runpod:'https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history',
   scaleway:'https://www.scaleway.com/en/developers/api/billing/consumption#get-monthly-consumption',
+  tavily:'https://docs.tavily.com/documentation/enterprise/org-usage',
   turso:'https://docs.turso.tech/api-reference/organizations/invoices',
   twilio:'https://www.twilio.com/docs/usage/api/usage-record',
   upcloud:'https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details',
@@ -67,6 +69,7 @@ export const nanogptKeyCharge = 'nanogpt.daily_key_net_cost'
 export const elevenlabsWorkspaceCharge = 'elevenlabs.daily_workspace_base_usage_cost'
 export const moonshotDailyCharge = 'moonshot.daily_billed_fee'
 export const aimlapiWalletCharge = 'aimlapi.daily_reported_model_cost'
+export const tavilyOrganizationCharge = 'tavily.daily_org_paygo_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
@@ -108,10 +111,10 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
 const reportedOnlyProviders = new Set(['aimlapi','aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana','hanzo',
-  'heroku','ionos_cloud','matmul_cloud','moonshot','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
+  'heroku','ionos_cloud','matmul_cloud','moonshot','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','tavily','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost',plivoAccountCharge])
-export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost'])
+export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost',tavilyOrganizationCharge])
 export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
   'qdrant.monthly_metered_cost','scaleway.current_month_consumption'
 ])
@@ -132,7 +135,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['ionos_cloud.invoice_total','billing_cycle'],
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
-  [moonshotDailyCharge,'daily'],[aimlapiWalletCharge,'daily'],
+  [moonshotDailyCharge,'daily'],[aimlapiWalletCharge,'daily'],[tavilyOrganizationCharge,'daily'],
   ['northflank.daily_cost','daily'],['railway.current_period_resource_cost','billing_cycle'],['runpod.daily_cost','daily'],
   ['novita.invoice_gross','billing_cycle'],['turso.issued_invoice_amount','billing_cycle'],[twilioAccountCharge,'daily'],[plivoAccountCharge,'daily'],
   ['upcloud.monthly_usage_cost','billing_cycle'],
@@ -218,6 +221,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const observedAt = instant(point.observedAt)
       const reported = decimal(point.value)
       const datedAccount = datedCostMetrics.has(point.metricId)
+      const tavilyDay=point.metricId===tavilyOrganizationCharge
       const moonshotDay = point.metricId === moonshotDailyCharge
       const aimlapiDay = point.metricId === aimlapiWalletCharge
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
@@ -230,10 +234,13 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         const native = moonshotReportingDay(reportedDate)
         if (point.periodStart !== native.periodStart || point.periodEnd !== native.periodEnd || observedAt < native.readyAt) continue
       }
-      if (datedAccount && (start || end || billingCurrency !== 'USD' || point.resourceId !== 'account' || point.coverage !== 'account' ||
+      if (datedAccount && (start || end || billingCurrency !== 'USD' ||
+          (tavilyDay ? !/^organization\/[a-f0-9]{64}$/.test(point.resourceId) : point.resourceId !== 'account') || point.coverage !== 'account' ||
           point.completeness !== 'complete' || point.quality !== 'actual' || !reportedDate || reportedDate >= observedAt.slice(0,10) ||
           instant(reportedDate + 'T00:00:00Z',true).slice(0,10) !== reportedDate)) continue
       if (datedAccount && providerId === 'matmul_cloud' && reported.startsWith('-')) continue
+      if (tavilyDay && (evidence?.reportSource!=='tavily-organization-usage'||!reportedDate||
+          reportedDate>tavilyLatestDate(Date.parse(observedAt))||reported.startsWith('-'))) continue
       if (railwayCycle && (billingCurrency !== 'USD' || point.coverage !== 'account' || point.completeness !== 'complete' ||
           point.quality !== 'actual' || !evidence?.billingAccountId || point.resourceId !== 'workspace/' + evidence.billingAccountId ||
           !/^workspace\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(point.resourceId) || !start || !end ||

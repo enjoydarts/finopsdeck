@@ -35,14 +35,25 @@ test('AI/ML API preserves the credit unit and explicit zero threshold',async () 
   ])
 })
 
-test('Tavily reads only the account counters and omits unconfigured limits',async () => {
-  const page = await collectProviderPage('tavily',credentials,now,undefined,reads('https://api.tavily.com',{
+test('Tavily retains account counters when paid logs are forbidden and keeps the supplied key separate',async () => {
+  const usage=reads('https://api.tavily.com',{
     '/usage':{key:{usage:55,limit:60},account:{plan_usage:70,plan_limit:800,paygo_usage:0,paygo_limit:null,search_usage:15}}
-  }))
-  assert.deepEqual(page.observations.map(p => [p.metricId,p.value,p.resourceId]),[
+  })
+  const page = await collectProviderPage('tavily',credentials,now,undefined,async(input,init)=>{
+    if(String(input)==='https://api.tavily.com/usage')return usage(input,init)
+    assert.equal(String(input),'https://api.tavily.com/logs')
+    assert.equal(init?.method,'POST')
+    assert.deepEqual(JSON.parse(String(init?.body)),{start_date:'2026-11-23',end_date:'2026-11-23',limit:1000,filter_by_api_key:false})
+    return new Response(null,{status:403})
+  })
+  assert.deepEqual(page.observations.filter(p=>p.coverage==='account').map(p => [p.metricId,p.value,p.resourceId]),[
     ['tavily.plan_used','70','account'],['tavily.plan_limit','800','account'],['tavily.paygo_used','0','account'],
     ['tavily.search_credits','15','account']
   ])
+  assert.deepEqual(page.observations.filter(p=>p.coverage==='resource').map(p=>[p.metricId,p.value]),
+    [['tavily.key_used','55'],['tavily.key_limit','60']])
+  assert.ok(page.observations.filter(p=>p.coverage==='resource').every(p=>/^key\/[a-f0-9]{64}$/.test(p.resourceId)))
+  assert.ok(page.sources?.some(source=>source.id==='tavily-logs'&&source.status==='unavailable'))
 })
 
 test('Firecrawl supports both documented historical fields and excludes key or open rows',async () => {

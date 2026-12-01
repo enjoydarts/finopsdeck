@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "アカウントのクレジット残高と入金・消費の累計。",
-  "permissions": "アカウントの API キーを使用します。同じキーで従量課金のリクエストも実行できます。",
+  "description": "口座のクレジット残高、累積入金・消費クレジット、モデルの稼働状況とカタログ価格。",
+  "permissions": "設定の API タブで取得した口座の推論 API キーを使用します。このキーでは従量課金のリクエストも実行できます。",
   "apiKey": "API キー",
-  "usd_balance": "利用可能なクレジット残高（USD）",
+  "usd_balance": "クレジット残高の報告評価額（USD）",
   "remaining_credits": "残りクレジット",
   "deposited_credits": "入金済みクレジット累計",
-  "spent_credits": "消費済みクレジット累計"
+  "spent_credits": "消費済みクレジット累計",
+  "catalog_model_count": "掲載モデル ID 数",
+  "model_available": "モデル利用可否（1＝利用可能）",
+  "model_input_price_per_million_tokens": "入力100万トークンあたりのカタログ価格",
+  "model_output_price_per_million_tokens": "出力100万トークンあたりのカタログ価格"
 }

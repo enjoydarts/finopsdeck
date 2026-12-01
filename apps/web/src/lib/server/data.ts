@@ -37,7 +37,9 @@ export interface Metric {
   resetAt: string | null;
 }
 
-export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
+export const financialMetricKind = `CASE WHEN m.metric_id IN (
+  'getblock.compute_units_remaining','getblock.plan_compute_units_remaining','getblock.extra_compute_units_remaining') THEN 'balance'
+  WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
   'ionos_cloud.invoice_meter_amount', 'ionos_cloud.invoice_datacenter_rebate',
   'leaseweb.invoice_subtotal', 'leaseweb.invoice_tax', 'leaseweb.invoice_open_amount', 'leaseweb.monthly_invoice_subtotal', 'leaseweb.monthly_invoice_tax',
   'apify.monthly_usage_cost', 'apify.cycle_usage_before_discount', 'apify.cycle_usage_after_discount',

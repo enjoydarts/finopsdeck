@@ -28,7 +28,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | CloudConvert | Experimental | [Batch 28](cloudconvert.md) | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
 | Cloudflare | Beta | [Batch 1](cloudflare.md) | [Vendor documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) |
 | Cloudinary | Experimental | [Batch 15](cloudinary.md) | [Vendor documentation](https://cloudinary.com/documentation/provisioning_api) |
-| Compute Network | Experimental | Pending | [Vendor documentation](https://docs.compute.tech/api#balance) |
+| Compute Network | Experimental | [Batch 31](compute-network.md) | [Vendor documentation](https://docs.compute.tech/api#balance) |
 | ConvertAPI | Experimental | [Batch 28](convertapi.md) | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
 | Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
 | DataForSEO | Experimental | [Batch 22](dataforseo.md) | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
@@ -42,7 +42,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Fastly | Experimental | [Batch 8](fastly.md) | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
 | Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
 | Gandi | Experimental | [Batch 17](gandi.md) | [Vendor documentation](https://api.gandi.net/docs/billing/) |
-| GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
+| GetBlock | Experimental | [Batch 31](getblock.md) | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
 | GitLab.com | Experimental | [Batch 18](gitlab.md) | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
 | Grafana Cloud | Experimental | [Batch 7](grafana.md) | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
@@ -91,7 +91,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | SiliconFlow | Experimental | [Batch 24](siliconflow.md) | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
 | Sumo Logic | Experimental | [Batch 25](sumologic.md) | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
 | Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |
-| Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
+| Tavily | Experimental | [Batch 31](tavily.md) | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
 | Telnyx | Experimental | [Batch 21](telnyx.md) | [Vendor documentation](https://raw.githubusercontent.com/team-telnyx/openapi/master/openapi/spec3.json) |
 | Turso | Experimental | [Batch 16](turso.md) | [Vendor documentation](https://docs.turso.tech/api-reference/organizations/invoices) |
 | Twilio | Experimental | [Batch 16](twilio.md) | [Vendor documentation](https://www.twilio.com/docs/usage/billing) |

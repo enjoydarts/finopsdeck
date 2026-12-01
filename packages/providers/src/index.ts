@@ -43,6 +43,9 @@ import {collectPdfcoPage} from '../pdfco/adapter.ts'
 import {collectBannerbearPage} from '../bannerbear/adapter.ts'
 import {collectBitlyPage} from '../bitly/adapter.ts'
 import {collectPdfshiftPage} from '../pdfshift/adapter.ts'
+import {collectComputeNetworkPage} from '../compute_network/adapter.ts'
+import {collectGetblockPage} from '../getblock/adapter.ts'
+import {collectTavilyPage,tavilyLatestDate} from '../tavily/adapter.ts'
 import {collectBrowserStackPage} from '../browserstack/adapter.ts'
 import {collectSauceLabsPage} from '../saucelabs/adapter.ts'
 import {collectPagerdutyPage,pagerdutyLatestDate} from '../pagerduty/adapter.ts'
@@ -160,6 +163,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='getblock') return collectGetblockPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
+  if (id==='compute_network'||id==='tavily') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return id==='compute_network'?collectComputeNetworkPage(plugin.manifest,credentials,now,fetcher,receivedAt):
+      collectTavilyPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='bitly') return collectBitlyPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='bannerbear'||id==='pdfshift') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -319,7 +328,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['aimlapi','algolia','bird','bitly','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','pdfshift','plivo','postmark','resend','saucelabs','segment','sendgrid','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','bitly','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','pdfshift','plivo','postmark','resend','saucelabs','segment','sendgrid','tavily','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -382,10 +391,15 @@ export async function collectProviderHistory(
       (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
       (id==='mailtrap'&&date>mailtrapReportingDate(now)) || (id==='namesilo'&&date>nameSiloReportingDate(now)) ||
       (id==='dynadot'&&date>dynadotReportingDate(now)) || (id==='convertapi'&&date>convertapiReportingDate(now)) ||
-      (id==='pagerduty'&&date>pagerdutyLatestDate(Date.parse(now)))) throw new ProviderError('invalid_timestamp')
+      (id==='pagerduty'&&date>pagerdutyLatestDate(Date.parse(now))) ||
+      (id==='tavily'&&date>tavilyLatestDate(Date.parse(now)))) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='tavily') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectTavilyPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='bitly') return collectBitlyPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='pdfshift') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -519,7 +533,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

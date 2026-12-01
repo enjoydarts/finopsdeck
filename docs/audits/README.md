@@ -111,5 +111,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 30 | Bannerbear | [Audit](bannerbear.md) |
 | 30 | PDFShift | [Audit](pdfshift.md) |
 | 30 | Bitly | [Audit](bitly.md) |
+| 31 | GetBlock | [Audit](getblock.md) |
+| 31 | Compute Network | [Audit](compute-network.md) |
+| 31 | Tavily | [Audit](tavily.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

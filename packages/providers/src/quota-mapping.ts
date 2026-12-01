@@ -38,6 +38,18 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['getblock',[{
+    used:'webhook_addresses_used',limit:'webhook_addresses_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
+    scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'getblock.webhooks.address-limit'
+  }]],
+  ['tavily',[
+    {used:'plan_used',limit:'plan_limit',kind:'included',usageKind:'gauge',unit:'credits',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'tavily.usage.plan'},
+    {used:'paygo_used',limit:'paygo_limit',kind:'budget',usageKind:'gauge',unit:'credits',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'tavily.usage.paygo'},
+    {used:'key_used',limit:'key_limit',kind:'hard_limit',usageKind:'gauge',unit:'credits',
+      scope:'resource',resourcePattern:/^key\/[a-f0-9]{64}$/,windowType:'billing',sourceRef:'tavily.usage.key'}
+  ]],
   ['bannerbear',[
     {used:'used_credits',limit:'credit_limit',kind:'included',usageKind:'gauge',unit:'credits',
       scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'bannerbear.native-credits'},
@@ -196,7 +208,8 @@ function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
     return matches && (rule.windowType === 'instant' || point.periodStart || ['bannerbear.used_credits','bannerbear.credit_limit','bannerbear.ai_used_credits','bannerbear.ai_credit_limit',
-      'pdfshift.used_credits','pdfshift.effective_limit','convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
+      'pdfshift.used_credits','pdfshift.effective_limit','tavily.plan_used','tavily.plan_limit','tavily.paygo_used','tavily.paygo_limit',
+      'convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -340,8 +353,9 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       const allowance = limits.get(key);
       if (usage.length !== 1) continue;
       const used = usage[0]!;
-      const unlimitedSeat = providerId==='pagerduty'&&used.quotaLimitKind==='unlimited'&&allowance===undefined;
-      if (!unlimitedSeat&&allowance?.length!==1) continue;
+      const unlimitedUsage = ['pagerduty','getblock','tavily'].includes(providerId)&&
+        used.quotaLimitKind==='unlimited'&&allowance===undefined;
+      if (!unlimitedUsage&&allowance?.length!==1) continue;
       const limit = allowance?.[0] ?? used;
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
       if (['apify','mailtrap'].includes(providerId) && rule.windowType === 'billing' &&
@@ -355,7 +369,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           if (used.periodStart !== month.periodStart || used.periodEnd !== month.periodEnd || used.resetAt !== month.periodEnd) continue;
         }
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
-        const limitKind = unlimitedSeat || (['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited') ? 'unlimited' : 'finite';
+        const limitKind = unlimitedUsage || (['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited') ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
           used: amount, limit: limitKind === 'finite' ? limit.value : null, limitKind, unit: rule.unit, currency: rule.currency ?? null,

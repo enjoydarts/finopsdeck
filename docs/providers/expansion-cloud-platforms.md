@@ -24,7 +24,7 @@ Connect an organization-scoped API key and its billing account UUID. The connect
 
 ## GetBlock
 
-Generate a Platform API key in the GetBlock dashboard. This is the credential for the Platform API, which also manages resources such as RPC endpoints. `GET https://public-api.getblock.io/api/v1/balance` keeps the prepaid USD balance and remaining Compute Units apart. The plan and top-up Compute Units are also displayed independently. [Platform API](https://docs.getblock.dev/platform-api/) · [Balance schema](https://docs.getblock.dev/platform-api/api-reference/get-balance/)
+Generate a Platform API key under Settings → API Keys. FinOpsDeck reads prepaid USD balance, Compute Units, plan caps and current account offers. It enumerates RPC inventories and collects documented webhook limits and delivery statistics. Invoices and detailed usage charges remain in the vendor portal. [GetBlock audit](../audits/getblock.md)
 
 ## Hanzo
 

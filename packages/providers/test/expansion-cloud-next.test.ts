@@ -78,13 +78,15 @@ test('IONOS Cloud sums only final invoices for the selected posting month per na
 })
 
 test('Compute Network preserves the reported USD value and cumulative credits separately', async () => {
-  const fetcher = read('https://api.compute.tech',{'/v1/balance':{object:'balance',credits:12500,usd:12.50,total_deposited:20000,total_spent:7500}})
+  const fetcher = read('https://api.compute.tech',{'/v1/balance':{object:'balance',credits:12500,usd:12.50,total_deposited:20000,total_spent:7500},
+    '/v1/models':{object:'list',data:[]}})
   const page = await collectProviderPage('compute_network',credentials,asOf,undefined,fetcher)
   assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.unit]),[
     ['compute_network.usd_balance','12.5','money'],
     ['compute_network.remaining_credits','12500','credits'],
     ['compute_network.deposited_credits','20000','credits'],
-    ['compute_network.spent_credits','7500','credits']
+    ['compute_network.spent_credits','7500','credits'],
+    ['compute_network.catalog_model_count','0','count']
   ])
 })
 

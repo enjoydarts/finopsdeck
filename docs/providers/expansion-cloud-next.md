@@ -27,7 +27,7 @@ In the Data Center Designer, open **Management → Token Manager**, select **Gen
 
 ## Compute Network
 
-Create a bearer API key in the Compute Network dashboard. The same key can make metered requests. `GET https://api.compute.tech/v1/balance` returns the available balance in USD and credits, plus lifetime credits deposited and consumed. Credit counts retain the published units, and the USD amount comes directly from the response. [Balance schema and credential](https://docs.compute.tech/api#balance)
+Create an inference API key under Settings → API in the Compute Network dashboard. FinOpsDeck collects the owning account’s USD balance valuation, remaining credits and cumulative deposited and spent credits. The model catalog supplies explicit availability and USD prices per million input or output tokens. [Compute Network audit](../audits/compute-network.md)
 
 ## Wasabi
 

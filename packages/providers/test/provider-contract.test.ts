@@ -6,6 +6,37 @@ import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metri
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
 
+test('GetBlock, Compute Network and Tavily distinguish payable amounts, balances and plan quotes',()=>{
+  for(const id of ['compute_network','getblock','tavily']){
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(contract.verificationByCapability.billing,id==='tavily'?'experimental':'planned')
+    assert.equal(contract.verificationByCapability.nativeFocus,'planned')
+    assert.equal(contract.verificationByCapability.pricing,id==='tavily'?'planned':'experimental')
+    assert.equal(providerHistoryCadence(id),id==='tavily'?'day':undefined)
+  }
+  const price:ProviderObservation={metricId:'compute_network.model_input_price_per_million_tokens',resourceId:'model/sample',
+    kind:'gauge',unit:'money_per_unit',currency:'USD',value:'0.15',observedAt:'2026-12-01T00:00:00Z',
+    source:'api',quality:'actual',coverage:'resource',completeness:'complete'}
+  const model=discoverConnectionCapabilities('compute_network',{observations:[price]})
+  assert.deepEqual([model.pricing,model.billing,model.usage],['supported','unknown','unknown'])
+  const quoted=discoverConnectionCapabilities('getblock',{observations:[{...price,metricId:'getblock.plan_renewal_quote',resourceId:'offer/sample/1m'}]})
+  assert.deepEqual([quoted.pricing,quoted.billing],['supported','unknown'])
+  const configuration:ProviderObservation={...price,metricId:'getblock.has_plan',resourceId:'account',coverage:'account',
+    unit:'count',currency:undefined,value:'0'}
+  const stock:ProviderObservation={...configuration,metricId:'getblock.compute_units_remaining',unit:'units'}
+  const balances=discoverConnectionCapabilities('getblock',{observations:[configuration,stock]})
+  assert.deepEqual([balances.balance,balances.usage,balances.billing],['supported','unknown','unknown'])
+
+  const usage:ProviderObservation={...price,metricId:'getblock.webhook_addresses_used',resourceId:'account',coverage:'account',
+    unit:'count',currency:undefined,value:'0',quotaLimitKind:'unlimited'}
+  const [window]=mapProviderQuotaWindows('getblock','fixture',[usage])
+  assert.deepEqual([window?.used,window?.limit,window?.limitKind],['0',null,'unlimited'])
+  const key={...usage,metricId:'tavily.key_used',resourceId:'key/'+'a'.repeat(64),coverage:'resource' as const,unit:'credits' as const}
+  assert.deepEqual(mapProviderQuotaWindows('tavily','fixture',[key]).map(row=>[row.used,row.limit,row.resetAt]),[['0',null,null]])
+})
+
 test('workspace provider contracts distinguish catalog price and credit counters from official cost',()=>{
   for(const id of ['bannerbear','bitly','pdfshift']){
     const contract=findProviderContract(id)!

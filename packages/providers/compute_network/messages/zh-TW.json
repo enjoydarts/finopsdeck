@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "帳戶點數餘額及累計儲值與消耗點數。",
-  "permissions": "使用帳戶 API 金鑰。同一金鑰可送出按用量計費的請求。",
+  "description": "帳戶點數餘額、累計儲值與消耗、模型可用狀態及目錄價格。",
+  "permissions": "使用帳戶設定中 API 分頁的推論 API 金鑰。此金鑰也可發出按量計費的請求。",
   "apiKey": "API 金鑰",
-  "usd_balance": "可用點數餘額（USD）",
+  "usd_balance": "點數餘額的報告估值（美元）",
   "remaining_credits": "剩餘點數",
   "deposited_credits": "累計儲值點數",
-  "spent_credits": "累計消耗點數"
+  "spent_credits": "累計消耗點數",
+  "catalog_model_count": "目錄中的模型 ID 數量",
+  "model_available": "模型目前可用（1 表示是）",
+  "model_input_price_per_million_tokens": "每百萬輸入 token 的目錄價格",
+  "model_output_price_per_million_tokens": "每百萬輸出 token 的目錄價格"
 }

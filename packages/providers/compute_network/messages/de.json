@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "Kontoguthaben und kumulierte Einzahlungen und Nutzung in Credits.",
-  "permissions": "Verwende den API-Schlüssel des Kontos. Er kann auch kostenpflichtige Anfragen ausführen.",
+  "description": "Credit-Guthaben des Kontos, kumulierte Einzahlungen und Nutzung, Modellverfügbarkeit und Listenpreise.",
+  "permissions": "Den Inferenz-API-Schlüssel aus dem API-Tab der Kontoeinstellungen verwenden. Er erlaubt auch kostenpflichtige Anfragen.",
   "apiKey": "API-Schlüssel",
-  "usd_balance": "Verfügbares Guthaben in USD",
+  "usd_balance": "Gemeldeter USD-Wert des Credit-Guthabens",
   "remaining_credits": "Verbleibende Credits",
   "deposited_credits": "Insgesamt eingezahlte Credits",
-  "spent_credits": "Insgesamt verbrauchte Credits"
+  "spent_credits": "Insgesamt verbrauchte Credits",
+  "catalog_model_count": "Gelistete Modell-IDs",
+  "model_available": "Modell derzeit verfügbar (1 = ja)",
+  "model_input_price_per_million_tokens": "Listenpreis pro Million Eingabetokens",
+  "model_output_price_per_million_tokens": "Listenpreis pro Million Ausgabetokens"
 }

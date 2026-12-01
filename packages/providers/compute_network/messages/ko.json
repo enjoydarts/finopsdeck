@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "계정 크레딧 잔액과 누적 충전 및 사용 크레딧입니다.",
-  "permissions": "계정의 API 키를 사용하세요. 같은 키로 사용량에 따라 과금되는 요청도 보낼 수 있습니다.",
+  "description": "계정 크레딧 잔액, 누적 충전량과 사용량, 모델 가용 여부와 카탈로그 가격입니다.",
+  "permissions": "계정 설정의 API 탭에서 발급한 추론 API 키를 사용하세요. 이 키로 유료 요청도 실행할 수 있습니다.",
   "apiKey": "API 키",
-  "usd_balance": "사용 가능한 크레딧 잔액(USD)",
+  "usd_balance": "크레딧 잔액의 보고된 달러 가치(USD)",
   "remaining_credits": "남은 크레딧",
   "deposited_credits": "충전한 크레딧 합계",
-  "spent_credits": "사용한 크레딧 합계"
+  "spent_credits": "사용한 크레딧 합계",
+  "catalog_model_count": "카탈로그에 표시된 모델 ID 수",
+  "model_available": "현재 모델 사용 가능 여부(1 = 가능)",
+  "model_input_price_per_million_tokens": "입력 토큰 100만 개당 카탈로그 가격",
+  "model_output_price_per_million_tokens": "출력 토큰 100만 개당 카탈로그 가격"
 }

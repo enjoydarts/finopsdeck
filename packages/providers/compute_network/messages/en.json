@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "Account credit balance and cumulative credit deposits and consumption.",
-  "permissions": "Use the account’s API key. The same key can run metered requests.",
+  "description": "Account credit balance, cumulative deposits and consumption, model availability and catalog prices.",
+  "permissions": "Use the account inference API key from the API tab in Settings. The key can run metered requests.",
   "apiKey": "API key",
-  "usd_balance": "Available credit balance in USD",
+  "usd_balance": "Reported USD value of credit balance",
   "remaining_credits": "Remaining credits",
   "deposited_credits": "Total credits deposited",
-  "spent_credits": "Total credits consumed"
+  "spent_credits": "Total credits consumed",
+  "catalog_model_count": "Listed model IDs",
+  "model_available": "Model currently available (1 = yes)",
+  "model_input_price_per_million_tokens": "Catalog price per million input tokens",
+  "model_output_price_per_million_tokens": "Catalog price per million output tokens"
 }

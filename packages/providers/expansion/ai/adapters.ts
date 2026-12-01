@@ -5,21 +5,9 @@ import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collecto
 import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
 import {nanoBalance} from '../../nanogpt/adapter.ts'
 import {siliconflowBalance} from '../../siliconflow/adapter.ts'
-import { tavilyOperations } from './definitions.ts'
+import {tavilyAdapter} from '../../tavily/adapter.ts'
 
 function invalid(): never { throw new ProviderError('invalid_response') }
-
-const tavily: Adapter = {auth:'bearer',path:'/usage',decode(row) {
-  const account = object(row.account)
-  const metrics: RawMetric[] = [['plan_used',account.plan_usage]]
-  for (const [field,id] of [
-    ['plan_limit','plan_limit'],['paygo_usage','paygo_used'],['paygo_limit','paygo_limit'],
-    ...tavilyOperations.map(op => [op + '_usage',op + '_credits'] as const)
-  ] as const) {
-    if (account[field] != null) metrics.push([id,account[field]])
-  }
-  return metrics
-}}
 
 function optionalWindow(start:unknown,end:unknown) {
   const periodStart = start == null ? undefined : instant(start)
@@ -55,7 +43,7 @@ const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/cred
 }}
 
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
-  ['aimlapi',aimlapiAdapter],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
+  ['aimlapi',aimlapiAdapter],['venice',veniceBalance],['tavily',tavilyAdapter],['firecrawl',firecrawl],
   ['novita',novitaBalance],['siliconflow',siliconflowBalance],['nanogpt',nanoBalance]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [

@@ -24,7 +24,8 @@ export const aiGuides: readonly (readonly [string,ConnectionGuide])[] = [
   ['tavily',{
     url:'https://app.tavily.com/',
     steps:[['open','Tavily Dashboard → API Keys'],['choose','+ → FinOpsDeck → Create'],
-      ['copy','API key for the account','apiKey']]
+      ['copy','API key for the account','apiKey'],
+      ['copy','Organization name','organizationName']]
   }],
   ['firecrawl',{
     url:'https://www.firecrawl.dev/app/api-keys',

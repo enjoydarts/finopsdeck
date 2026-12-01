@@ -1,3 +1,4 @@
+import {getblockDefinition} from '../../getblock/definition.ts'
 import {hanzoDefinition} from '../../hanzo/definition.ts'
 import {aircloudDefinition} from '../../aircloud/definition.ts'
 import {matmulDefinition} from '../../matmul_cloud/definition.ts'
@@ -45,14 +46,6 @@ export const platformCloudDefinitions = [
   },
   matmulDefinition,
   aircloudDefinition,
-  {
-    ...cloudToken,id:'getblock',name:'GetBlock',origin:'https://public-api.getblock.io',
-    docsUrl:'https://docs.getblock.dev/platform-api/api-reference/get-balance/',auth:'api_key',risk:'broad',
-    capabilities:['balance','usage'],
-    metrics:[
-      ['prepaid_balance','money','balance'],['compute_units_remaining','units','gauge'],
-      ['plan_compute_units_remaining','units','gauge'],['extra_compute_units_remaining','units','gauge']
-    ]
-  },
+  getblockDefinition,
   hanzoDefinition
 ] satisfies readonly ProviderDefinition[]

@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "账户积分余额及累计充值和消耗积分。",
-  "permissions": "使用账户 API 密钥。同一密钥可发送按量计费的请求。",
+  "description": "账户点数余额、累计充值和消耗、模型可用状态及目录价格。",
+  "permissions": "使用账户设置中 API 选项卡里的推理 API 密钥。此密钥也可发起按量计费的请求。",
   "apiKey": "API 密钥",
-  "usd_balance": "可用积分余额（USD）",
+  "usd_balance": "点数余额的报告估值（美元）",
   "remaining_credits": "剩余积分",
   "deposited_credits": "累计充值积分",
-  "spent_credits": "累计消耗积分"
+  "spent_credits": "累计消耗积分",
+  "catalog_model_count": "目录中的模型 ID 数量",
+  "model_available": "模型当前可用（1 表示是）",
+  "model_input_price_per_million_tokens": "每百万输入 token 的目录价格",
+  "model_output_price_per_million_tokens": "每百万输出 token 的目录价格"
 }

@@ -1,10 +1,14 @@
 {
   "name": "Compute Network",
-  "description": "Solde de crédits, crédits déposés et consommés cumulés.",
-  "permissions": "Utilisez la clé API du compte. Elle peut aussi lancer des requêtes facturées à l’usage.",
+  "description": "Solde de crédits du compte, dépôts et consommation cumulés, disponibilité des modèles et tarifs du catalogue.",
+  "permissions": "Utilisez la clé API d’inférence de l’onglet API des paramètres du compte. Elle permet aussi d’effectuer des requêtes facturables.",
   "apiKey": "Clé API",
-  "usd_balance": "Solde de crédits disponible en USD",
+  "usd_balance": "Valeur déclarée du solde de crédits en USD",
   "remaining_credits": "Crédits restants",
   "deposited_credits": "Total des crédits déposés",
-  "spent_credits": "Total des crédits consommés"
+  "spent_credits": "Total des crédits consommés",
+  "catalog_model_count": "Identifiants de modèles répertoriés",
+  "model_available": "Modèle disponible actuellement (1 = oui)",
+  "model_input_price_per_million_tokens": "Prix catalogue par million de jetons en entrée",
+  "model_output_price_per_million_tokens": "Prix catalogue par million de jetons en sortie"
 }

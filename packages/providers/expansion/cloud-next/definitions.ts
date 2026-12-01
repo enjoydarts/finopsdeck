@@ -1,3 +1,4 @@
+import {computeNetworkDefinition} from '../../compute_network/definition.ts'
 import {atlasDefinition} from '../../atlas_cloud/definition.ts'
 import {wasabiDefinition} from '../../wasabi/definition.ts'
 import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
@@ -95,14 +96,7 @@ export const nextCloudDefinitions = [
       invoice_datacenter_rebate:{grain:'monthly',scope:'resource',semantic:'money',aggregation:'none',history:true}
     }
   },
-  {
-    ...cloudToken,id:'compute_network',name:'Compute Network',origin:'https://api.compute.tech',
-    docsUrl:'https://docs.compute.tech/api#balance',auth:'api_key',risk:'broad',capabilities:['balance','usage'],
-    metrics:[
-      ['usd_balance','money','balance'],['remaining_credits','credits','gauge'],
-      ['deposited_credits','credits','counter'],['spent_credits','credits','counter']
-    ]
-  },
+  computeNetworkDefinition,
   wasabiDefinition,
   atlasDefinition
 ] satisfies readonly ProviderDefinition[]

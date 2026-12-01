@@ -1,3 +1,4 @@
+import {tavilyDefinition} from '../../tavily/definition.ts'
 import {aimlapiDefinition} from '../../aimlapi/definition.ts'
 import {nanogptDefinition} from '../../nanogpt/definition.ts'
 import {novitaDefinition} from '../../novita/definition.ts'
@@ -16,11 +17,6 @@ const veniceDetails = veniceModelKeys.flatMap((key):ProviderMetric[] => [
 ])
 const veniceSettlement:ProviderMetric[] = [['daily_ledger_usd_debits','money','gauge'],['daily_ledger_diem_debits','diem','period_total'],
   ['daily_ledger_bundled_debits','money','gauge'],['daily_ledger_earned_debits','money','gauge']]
-export const tavilyOperations = ['search','extract','crawl','map','research'] as const
-const tavilyMetrics: ProviderMetric[] = [
-  ['plan_used','credits','gauge'],['plan_limit','credits','limit'],['paygo_used','credits','gauge'],
-  ['paygo_limit','credits','limit'],...tavilyOperations.map((op): ProviderMetric => [op + '_credits','credits','gauge'])
-]
 function describe(metrics: readonly ProviderMetric[], metadata: ProviderMetricMetadata) {
   return Object.fromEntries(metrics.map(([id]) => [id,metadata]))
 }
@@ -41,9 +37,7 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
       ...describe(veniceDetails,{grain:'daily',aggregation:'none',scope:'resource',history:true,sourceDocsUrl:veniceUsageDocs}),
       ...describe(veniceSettlement,{grain:'daily',aggregation:'none',scope:'account',history:true,sourceDocsUrl:veniceLedgerDocs})
     }},
-  {...key,id:'tavily',name:'Tavily',origin:'https://api.tavily.com',
-    docsUrl:'https://docs.tavily.com/documentation/api-reference/endpoint/usage',capabilities:['usage','quota'],
-    metrics:tavilyMetrics,metadata:describe(tavilyMetrics,monthly)},
+  tavilyDefinition,
   {...key,id:'firecrawl',name:'Firecrawl',origin:'https://api.firecrawl.dev',
     docsUrl:'https://docs.firecrawl.dev/api-reference/endpoint/credit-usage',capabilities:['balance','quota','usage'],history:'month',
     metrics:[['remaining_credits','credits','balance'],['plan_credits','credits','limit'],['period_usage','credits','period_total']],
