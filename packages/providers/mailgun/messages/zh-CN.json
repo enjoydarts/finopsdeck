@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "API 密钥",
-  "description": "美国区域月发送上限，以及账户和子账户的计费邮件、产品用量和每日邮件事件。",
-  "permissions": "请先配置自定义月度上限，并使用具有 Analyst 角色的账户 API 密钥。",
+  "description": "获取各区域的每月发送上限、计费邮件数、产品用量及每日投递事件。区域指标 API 支持时纳入子账户。",
+  "permissions": "使用美国/欧盟账户 API 密钥。Analyst 角色可读取发送上限，Developer 角色可执行 POST 指标查询。澳大利亚 Send 需要该合同区域的专用密钥。",
   "monthly_messages_sent": "本月已发送邮件数",
   "monthly_custom_limit": "自定义月度邮件上限",
   "daily_billable_processed": "每日已处理的计费邮件",
   "daily_product_usage": "产品指标每日用量",
-  "daily_event_count": "各类每日邮件事件数"
+  "daily_event_count": "各类每日邮件事件数",
+  "australiaApiKey": "澳大利亚账户 API 密钥（可选）",
+  "monthly_custom_remaining": "月度自定义发送额度剩余量",
+  "subaccount_count": "子账户数"
 }

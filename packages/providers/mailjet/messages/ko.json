@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "연결된 Mailjet API 키로 보낸 누적 이메일 수입니다.",
-  "permissions": "Mailjet의 공개 API 키와 비공개 키를 사용하세요. 이 자격 증명으로 이메일도 보낼 수 있습니다.",
+  "description": "인증한 Mailjet API 키의 이메일 통계와 연락처 수입니다.",
+  "permissions": "공개 키와 비밀 키를 입력하세요. 미국 인프라를 사용하는 계정은 us를 입력하세요. 기본 호스트는 비워 두거나 eu를 입력하세요. 이 키로 이메일을 보낼 수도 있습니다. 하위 계정은 각각 연결하세요.",
   "keyId": "공개 API 키",
   "apiKey": "비공개 API 키",
   "lifetime_messages_sent": "누적 발송 이메일 수",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "누적 · 구독 취소",
   "lifetime_messages_queued": "누적 · 대기 중인 메시지",
   "lifetime_messages_deferred": "누적 · 지연된 메시지",
-  "daily_event_count": "유형별 일일 이메일 이벤트 수"
+  "daily_event_count": "이벤트 발생일 및 유형별 건수",
+  "apiRegion": "API 리전(eu 또는 us)",
+  "lifetime_messages_hard_bounced": "누적 영구 반송 메시지 수",
+  "lifetime_messages_soft_bounced": "누적 일시 반송 메시지 수",
+  "lifetime_workflow_exits": "누적 워크플로 이탈 수",
+  "lifetime_messages_processed": "누적 처리 메시지 수",
+  "lifetime_event_count": "유형별 누적 이벤트 수",
+  "lifetime_event_delay_seconds": "최초 열람 또는 최초 클릭까지 걸린 누적 시간",
+  "daily_message_count": "발송일 및 유형별 건수",
+  "daily_event_delay_seconds": "이벤트 발생일별 최초 열람 또는 클릭까지 걸린 총시간",
+  "daily_message_delay_seconds": "발송일별 최초 열람 또는 클릭까지 걸린 총시간",
+  "contacts_count": "이 키로 볼 수 있는 연락처 수",
+  "contact_lists_count": "이 키로 볼 수 있는 연락처 목록 수",
+  "visible_api_keys_count": "이 키로 볼 수 있는 API 키 수"
 }

@@ -78,5 +78,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 19 | Hostinger | [Audit](hostinger.md) |
 | 19 | Civo | [Audit](civo.md) |
 | 19 | Hetzner Cloud | [Audit](hetzner.md) |
+| 20 | Mailgun | [Audit](mailgun.md) |
+| 20 | Mailjet | [Audit](mailjet.md) |
+| 20 | MailerSend | [Audit](mailersend.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

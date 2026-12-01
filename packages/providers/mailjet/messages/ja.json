@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "接続した Mailjet API キーの累計送信メール数です。",
-  "permissions": "Mailjet の公開 API キーと秘密キーを使用します。この認証情報ではメール送信も可能です。",
+  "description": "認証した Mailjet API キーのメール統計と連絡先件数です。",
+  "permissions": "公開キーと秘密キーを入力します。米国のインフラを使用するアカウントは us、標準ホストは空欄または eu を指定します。このキーではメール送信も可能です。サブアカウントごとに接続してください。",
   "keyId": "公開 API キー",
   "apiKey": "秘密 API キー",
   "lifetime_messages_sent": "累計送信メール数",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "累計配信解除",
   "lifetime_messages_queued": "累計キュー内メール",
   "lifetime_messages_deferred": "累計配信保留",
-  "daily_event_count": "種類別の日次メールイベント数"
+  "daily_event_count": "発生日・種類別の日次件数",
+  "apiRegion": "API リージョン（eu または us）",
+  "lifetime_messages_hard_bounced": "累計ハードバウンスメール数",
+  "lifetime_messages_soft_bounced": "累計ソフトバウンスメール数",
+  "lifetime_workflow_exits": "累計ワークフロー離脱数",
+  "lifetime_messages_processed": "累計処理メール数",
+  "lifetime_event_count": "種類別の累計イベント数",
+  "lifetime_event_delay_seconds": "初回開封・初回クリックまでの累計時間（種類別）",
+  "daily_message_count": "送信日・種類別の日次件数",
+  "daily_event_delay_seconds": "発生日別の初回開封・初回クリックまでの合計時間",
+  "daily_message_delay_seconds": "送信日別の初回開封・初回クリックまでの合計時間",
+  "contacts_count": "このキーで参照できる連絡先数",
+  "contact_lists_count": "このキーで参照できる連絡先リスト数",
+  "visible_api_keys_count": "このキーで参照できる API キー数"
 }

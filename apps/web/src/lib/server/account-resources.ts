@@ -6,6 +6,7 @@ import {
   collectQdrantResourcePage, collectSentryResourcePage, collectSupabaseResourcePage, collectTursoAccountReports,
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
   listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResourcePage, listTursoResources, listUpstashResources,
+  collectMailersendAccountReports, collectMailersendResourcePage, listMailersendResources, mailersendBatchSize,
   neonPageSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
 } from '../../../../../packages/providers/src/index.ts';
 import type { CollectionPage, CollectionResource, Manifest, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
@@ -52,6 +53,10 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     inventoryPrefixes:['subscription/','vps/','gpu/','reach-order/'],collectionPrefixes:['vps/','gpu/','reach-order/'],historyPrefixes:['vps/'],
     list:(manifest,credentials,observedAt,cursor,receivedAt) => listHostingerResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectHostingerResourcePage,account:collectHostingerAccountReports}],
+  ['mailersend',{prefix:'domain/',batchSize:mailersendBatchSize,
+    inventoryPrefixes:['domain/'],collectionPrefixes:['domain/'],historyPrefixes:['domain/'],
+    list:(manifest,credentials,observedAt,cursor,receivedAt)=>listMailersendResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
+    collect:collectMailersendResourcePage,account:collectMailersendAccountReports}],
   ['neon',{prefix:'project/',batchSize:neonPageSize,
     list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectNeonResourcePage}],

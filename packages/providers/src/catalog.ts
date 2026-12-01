@@ -18,6 +18,8 @@ import { githubMaxSnapshotRequests } from '../github/billing.ts'
 import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
 import { sentryOrigins } from '../../plugin-sdk/src/sentry.ts'
 import { hetznerMetrics } from '../hetzner/definition.ts'
+import { mailgunOrigins } from '../../plugin-sdk/src/mailgun.ts'
+import { mailgunMaxRequests } from '../mailgun/adapter.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const twilioLegacyFields: readonly CredentialField[] = [
@@ -56,7 +58,7 @@ function manifest(def: ProviderDefinition): Manifest {
     aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'],
     supabase: ['organizations_read','organization_projects_read','analytics_usage_read','infra_add_ons_read','organization_admin_read'],
     fal: ['auth:keys:read','account:users:read'], brevo: ['Account: Read'], sendgrid: ['stats.global.read'],
-    mailersend: ['analytics_read']
+    mailersend: ['analytics_read','domains_read']
   }
   const origins = typeof def.origin === 'string' ? [def.origin] : def.origin ?? []
   const allowedOrigins = [...new Set([...origins,...reports.flatMap(report => report.origin ? [report.origin] : [])])]
@@ -224,8 +226,11 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'mailgun', name:'Mailgun', category:'email', docsUrl:'https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit',
-    origin:'https://api.mailgun.net', capabilities:['usage','quota'], auth:'basic', risk:'read_only', scopes:['Analyst'],
-    metrics:[['monthly_messages_sent','emails','period_total'],['monthly_custom_limit','emails','limit']]
+    origin:Object.values(mailgunOrigins), capabilities:['usage','quota'], auth:'basic', risk:'broad',
+    scopes:['Custom Message Limit: Read','Sub-Accounts: Read','Metrics: POST'],maxRequests:mailgunMaxRequests,
+    fields:[apiKey,{id:'australiaApiKey',kind:'secret',labelKey:'australiaApiKey',required:false}],
+    metrics:[['monthly_messages_sent','emails','period_total'],['monthly_custom_limit','emails','limit'],
+      ['monthly_custom_remaining','emails','gauge'],['subaccount_count','count','gauge']]
   }),
   manifest({
     id:'openai', name:'OpenAI', category:'ai', docsUrl:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',
@@ -288,7 +293,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'mailersend', name:'MailerSend', category:'email', docsUrl:'https://developers.mailersend.com/guides/checking-api-quota',
-    origin:'https://api.mailersend.com', capabilities:['usage','quota'], auth:'api_token', risk:'broad',
+    origin:'https://api.mailersend.com', capabilities:['usage','quota'], auth:'api_token', risk:'broad',maxRequests:6,
     metrics:[['daily_requests_used','requests','gauge'], ['daily_request_limit','requests','limit']]
   }),
   manifest({
@@ -356,8 +361,8 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'mailjet', name:'Mailjet', category:'email', docsUrl:'https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats',
-    origin:'https://api.mailjet.com', capabilities:['usage'], auth:'basic', risk:'broad',
-    fields:[{id:'keyId',kind:'text',labelKey:'keyId',required:true}, apiKey],
+    origin:['https://api.mailjet.com','https://api.us.mailjet.com'], capabilities:['usage'], auth:'basic', risk:'broad',maxRequests:6,
+    fields:[{id:'keyId',kind:'text',labelKey:'keyId',required:true},apiKey,{id:'apiRegion',kind:'text',labelKey:'apiRegion',required:false}],
     metrics:[['lifetime_messages_sent','emails','counter']]
   }),
   manifest({

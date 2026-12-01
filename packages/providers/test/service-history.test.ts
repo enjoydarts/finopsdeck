@@ -32,34 +32,31 @@ test('Mailjet imports only the requested UTC event timeslice, accepting the docu
     reads++
     const url = new URL(String(input))
     assert.equal(url.pathname,'/v3/REST/statcounters')
-    assert.equal(url.searchParams.get('CounterTiming'),'Event')
+    assert.ok(['Event','Message'].includes(url.searchParams.get('CounterTiming')!))
     assert.equal(url.searchParams.get('FromTS'),String(start))
-    assert.equal(url.searchParams.get('ToTS'),String(start+86399))
+    assert.equal(url.searchParams.get('ToTS'),String(start+86400))
     assert.equal(new Headers(init?.headers).get('authorization'),'Basic '+btoa('public:fixture'))
     return Response.json({StatCounters:{Count:1,Data:[{APIKeyID:'345',Timeslice:String(start),MessageSentCount:12,MessageQueuedCount:'0'}]},Total:1})
   })
-  assert.equal(reads,1)
+  assert.equal(reads,2)
   assert.deepEqual(page.observations.map(p=>[p.resourceId,p.value,p.periodStart,p.periodEnd]),[
-    ['event/MessageQueuedCount','0',date+'T00:00:00.000Z','2026-10-16T00:00:00.000Z'],
-    ['event/MessageSentCount','12',date+'T00:00:00.000Z','2026-10-16T00:00:00.000Z']])
+    ...['event','message'].flatMap(timing=>[['MessageSentCount','12'],['MessageQueuedCount','0']].map(([field,value])=>
+      ['api-key/345/'+timing+'/'+field,value,date+'T00:00:00.000Z','2026-10-16T00:00:00.000Z']))
+  ])
   for (const body of [{Count:1,Total:1,Data:[{APIKeyID:345,Timeslice:start-86400,MessageSentCount:12}]},
     {Count:1,Total:2,Data:[{APIKeyID:345,Timeslice:start,MessageSentCount:12}]}]) {
     await assert.rejects(collectProviderHistory('mailjet',mailjetKey,date,asOf,async()=>Response.json(body)),{code:'invalid_response'})
   }
 })
 
-test('Brevo and Mailjet daily history reads are excluded from ordinary quota and lifetime collection',async()=>{
-  for (const [id,key,calls] of [['brevo',credentials,2],['mailjet',mailjetKey,1]] as const) {
-    const visited:string[] = []
-    await collectProviderPage(id,key,asOf,undefined,async(input)=>{
-      const url = new URL(String(input))
-      visited.push(url.pathname)
-      if (url.pathname==='/v3/account') return Response.json({plan:[{type:'free',credits:100,creditsType:'sendLimit'}]})
-      if (id==='brevo') return Response.json({range:'2026-11-30|2026-11-30',requests:1,delivered:1})
-      assert.equal(url.searchParams.get('CounterResolution'),'Lifetime')
-      return Response.json({Count:1,Total:1,Data:[{APIKeyID:345,Timeslice:'',MessageSentCount:1}]})
-    })
-    assert.equal(visited.length,calls)
-    assert.ok(!visited.includes('/v3/smtp/statistics/reports'))
-  }
+test('Brevo daily history is excluded from ordinary quota collection',async()=>{
+  const visited:string[] = []
+  await collectProviderPage('brevo',credentials,asOf,undefined,async(input)=>{
+    const url = new URL(String(input))
+    visited.push(url.pathname)
+    if (url.pathname==='/v3/account') return Response.json({plan:[{type:'free',credits:100,creditsType:'sendLimit'}]})
+    return Response.json({range:'2026-11-30|2026-11-30',requests:1,delivered:1})
+  })
+  assert.equal(visited.length,2)
+  assert.ok(!visited.includes('/v3/smtp/statistics/reports'))
 })

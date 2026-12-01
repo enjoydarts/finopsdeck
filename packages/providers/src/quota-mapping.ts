@@ -32,6 +32,20 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['mailgun',[{
+    used:'monthly_messages_sent',limit:'monthly_custom_limit',kind:'hard_limit',usageKind:'period_total',
+    unit:'emails',scope:'resource',resourcePattern:/^region\/(?:us|eu|au)$/,windowType:'calendar',cadence:'month',
+    sourceRef:'mailgun.region.custom-monthly-cap'
+  }]],
+  ['mailersend',[
+    {used:'daily_requests_used',limit:'daily_request_limit',kind:'hard_limit',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'calendar',cadence:'day',timezone:'UTC',sourceRef:'mailersend.account.api-quota'},
+    {used:'cycle_usage',limit:'cycle_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
+      scope:'resource',resourcePattern:/^channel\/(?:email|sms|whatsapp)$/,windowType:'billing',sourceRef:'mailersend.account.channel-cap'},
+    {used:'resource_used',limit:'resource_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
+      scope:'resource',resourcePattern:/^resource\/(?:domains|users|free_accountant_seat|templates|smtp_users|api_tokens|webhooks)$/,
+      windowType:'instant',sourceRef:'mailersend.account.resource-cap'}
+  ]],
   ['civo', civoQuotaFields.map(([,key,unit]): Rule => ({
     used:key+'_used',limit:key+'_limit',kind:'hard_limit',usageKind:'gauge',unit,
     scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'civo.account.quota'
@@ -158,7 +172,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           if (used.periodStart !== month.periodStart || used.periodEnd !== month.periodEnd || used.resetAt !== month.periodEnd) continue;
         }
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
-        const limitKind = providerId === 'turso' && limit.quotaLimitKind === 'unlimited' ? 'unlimited' : 'finite';
+        const limitKind = ['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited' ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
           used: amount, limit: limitKind === 'finite' ? limit.value : null, limitKind, unit: rule.unit, currency: rule.currency ?? null,

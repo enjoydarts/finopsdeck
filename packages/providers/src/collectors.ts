@@ -4,6 +4,7 @@ import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
 import { awsAdapter } from '../aws/adapter.ts'
 import { ociUsageAdapter } from '../oci/adapter.ts'
 import { waveAdapters } from './usage-adapters.ts'
+import { mailgunPrimaryAdapter } from '../mailgun/adapter.ts'
 import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
@@ -46,6 +47,8 @@ export interface Adapter extends Endpoint {
   optionalPermission?: true
   /** A documented absence of an optional resource is an empty source. */
   optionalNotFound?: true
+  /** A documented missing resource retires these current metrics only in its own scope. */
+  notFoundResourceRefresh?: readonly ResourceMetricRefresh[]
   /** Successful reads replace these current metric families. Keys are relative to the provider. */
   refreshMetrics?: readonly string[]
   /** Descendant or exact resource families corroborated by the decoded snapshot payload. */
@@ -105,6 +108,7 @@ export const adapters = new Map<string,Adapter>([
   ['oci', ociUsageAdapter],
   ...additionalAdapters,
   ...waveAdapters,
+  ['mailgun',mailgunPrimaryAdapter],
   ...usageExpansionAdapters,
   ...cloudCdnAdapters,
   ['scaleway', scalewayConsumption],

@@ -373,6 +373,7 @@
   "metric.quality": "Qualité",
   "metric.requests": "Requêtes",
   "metric.requestsPerSecond": "Requêtes/s",
+  "metric.requestsPerMinute": "Requêtes/min",
   "metric.runsPerDay": "Exécutions/jour",
   "metric.resetAt": "Date de réinitialisation",
   "metric.resource": "Ressource",

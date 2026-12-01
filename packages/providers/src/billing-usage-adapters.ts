@@ -4,7 +4,7 @@ import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
 import { dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import { algoliaUsageFields } from './platform-metrics.ts'
-import { mailjetCounters } from './service-metrics.ts'
+import {mailjetLifetime} from '../mailjet/adapter.ts'
 
 function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const period = previousUtcDay(ctx.asOf)
@@ -25,16 +25,6 @@ function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
     const billable = decimal(combineDecimals(decimal(search[1],true),decimal(suggestions[1],true),'subtract'),true)
     metrics.push(['daily_billed_search_requests',billable,period])
   }
-  return metrics
-}
-
-function mailjet(row: Record<string,unknown>): RawMetric[] {
-  if (decimal(row.Count,true) !== '1' || decimal(row.Total,true) !== '1' ||
-      !Array.isArray(row.Data) || row.Data.length !== 1) throw new ProviderError('invalid_response')
-  const counts = object(row.Data[0])
-  if (counts.Timeslice !== '' || decimal(counts.APIKeyID,true) === '0') throw new ProviderError('invalid_response')
-  const metrics: RawMetric[] = [['lifetime_messages_sent',counts.MessageSentCount]]
-  for (const [field,id] of mailjetCounters) if (counts[field] != null) metrics.push([id,counts[field]])
   return metrics
 }
 
@@ -81,8 +71,7 @@ export const billingUsageAdapters: readonly (readonly [string,Adapter])[] = [
   ['railway',railwayWorkspace],
   ['algolia',{path:'/1/usage/' + algoliaUsageFields.map(([field]) => field).join(',') + '?granularity=daily',auth:'algolia',
     window:'previous_utc_day_start_end_date',history:'day',decode:algolia,resourceId:credentials => 'application/' + credentials.applicationId}],
-  ['mailjet',{path:'/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime',
-    auth:'mailjet',decode:mailjet,resourceId:credentials => 'api-key/' + credentials.keyId}],
+  ['mailjet',mailjetLifetime],
   ['grafana',{path:'/api/orgs/{organization}/billed-usage',auth:'bearer',window:'previous_utc_month_parts',history:'month',
     allowEmpty:true,decode:grafana,resourceId:credentials => 'organization/' + credentials.organization!.toLowerCase()}]
 ]

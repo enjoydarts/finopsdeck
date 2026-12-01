@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "Recuento acumulado de correos enviados con la clave de API de Mailjet conectada.",
-  "permissions": "Usa la clave pública de API de Mailjet y su clave privada. Estas credenciales también permiten enviar correos.",
+  "description": "Estadísticas de Mailjet y recuentos de contactos para la clave API autenticada.",
+  "permissions": "Introduce las claves pública y privada. Usa us para las cuentas alojadas en Estados Unidos. Para el servidor predeterminado, deja la región en blanco o usa eu. Las claves también permiten enviar correos. Conecta cada subcuenta por separado.",
   "keyId": "Clave pública de API",
   "apiKey": "Clave privada de API",
   "lifetime_messages_sent": "Total histórico de correos enviados",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "Acumulado · Bajas",
   "lifetime_messages_queued": "Acumulado · Mensajes en cola",
   "lifetime_messages_deferred": "Acumulado · Mensajes aplazados",
-  "daily_event_count": "Eventos diarios de correo por tipo"
+  "daily_event_count": "Recuentos por fecha del evento y tipo",
+  "apiRegion": "Región de la API (eu o us)",
+  "lifetime_messages_hard_bounced": "Mensajes con rebote permanente acumulados",
+  "lifetime_messages_soft_bounced": "Mensajes con rebote temporal acumulados",
+  "lifetime_workflow_exits": "Salidas de flujos de trabajo acumuladas",
+  "lifetime_messages_processed": "Mensajes procesados acumulados",
+  "lifetime_event_count": "Eventos acumulados por tipo",
+  "lifetime_event_delay_seconds": "Tiempo acumulado hasta la primera apertura o el primer clic",
+  "daily_message_count": "Recuentos por fecha de envío y tipo",
+  "daily_event_delay_seconds": "Tiempo total hasta la primera apertura o el primer clic por fecha del evento",
+  "daily_message_delay_seconds": "Tiempo total hasta la primera apertura o el primer clic por fecha de envío",
+  "contacts_count": "Contactos visibles con esta clave",
+  "contact_lists_count": "Listas de contactos visibles con esta clave",
+  "visible_api_keys_count": "Claves API visibles con esta clave"
 }

@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "Kumulierte Anzahl der mit dem verbundenen Mailjet-API-Schlüssel gesendeten E-Mails.",
-  "permissions": "Verwenden Sie den öffentlichen Mailjet-API-Schlüssel und den zugehörigen privaten Schlüssel. Mit diesen Zugangsdaten können Sie auch E-Mails senden.",
+  "description": "Mailjet-Statistiken und Kontaktzahlen für den verwendeten API-Schlüssel.",
+  "permissions": "Geben Sie den öffentlichen und den privaten Schlüssel ein. Für US-Konten verwenden Sie us. Für den Standardhost lassen Sie die Region leer oder wählen eu. Die Schlüssel erlauben auch den E-Mail-Versand. Verbinden Sie jedes Unterkonto separat.",
   "keyId": "Öffentlicher API-Schlüssel",
   "apiKey": "Privater API-Schlüssel",
   "lifetime_messages_sent": "Gesendete E-Mails insgesamt",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "Gesamt · Abmeldungen",
   "lifetime_messages_queued": "Gesamt · Nachrichten in der Warteschlange",
   "lifetime_messages_deferred": "Gesamt · Zurückgestellte Nachrichten",
-  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ"
+  "daily_event_count": "Anzahl nach Ereignistag und Typ",
+  "apiRegion": "API-Region (eu oder us)",
+  "lifetime_messages_hard_bounced": "Nachrichten mit dauerhaftem Zustellfehler insgesamt",
+  "lifetime_messages_soft_bounced": "Nachrichten mit vorübergehendem Zustellfehler insgesamt",
+  "lifetime_workflow_exits": "Workflow-Austritte insgesamt",
+  "lifetime_messages_processed": "Verarbeitete Nachrichten insgesamt",
+  "lifetime_event_count": "Ereignisse insgesamt nach Typ",
+  "lifetime_event_delay_seconds": "Gesamtzeit bis zur ersten Öffnung oder zum ersten Klick",
+  "daily_message_count": "Anzahl nach Versandtag und Typ",
+  "daily_event_delay_seconds": "Gesamtzeit bis zur ersten Öffnung oder zum ersten Klick nach Ereignistag",
+  "daily_message_delay_seconds": "Gesamtzeit bis zur ersten Öffnung oder zum ersten Klick nach Versandtag",
+  "contacts_count": "Für diesen Schlüssel sichtbare Kontakte",
+  "contact_lists_count": "Für diesen Schlüssel sichtbare Kontaktlisten",
+  "visible_api_keys_count": "Für diesen Schlüssel sichtbare API-Schlüssel"
 }

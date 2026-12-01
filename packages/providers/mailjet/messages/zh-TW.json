@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "已連線的 Mailjet API 金鑰累計傳送的電子郵件數量。",
-  "permissions": "請使用 Mailjet 的公開 API 金鑰及其私密金鑰。這組憑證也可用於傳送電子郵件。",
+  "description": "目前 Mailjet API 金鑰的郵件統計與聯絡人數。",
+  "permissions": "輸入公開金鑰與私密金鑰。使用美國基礎架構的帳戶請填 us；使用預設主機請留白或填 eu。這組金鑰也能用來寄信。請分別連接各子帳戶。",
   "keyId": "公開 API 金鑰",
   "apiKey": "私密 API 金鑰",
   "lifetime_messages_sent": "累計傳送郵件數",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "累計取消訂閱",
   "lifetime_messages_queued": "累計排隊郵件",
   "lifetime_messages_deferred": "累計延遲郵件",
-  "daily_event_count": "各類每日郵件事件數"
+  "daily_event_count": "依事件日期與類型統計的每日數量",
+  "apiRegion": "API 區域（eu 或 us）",
+  "lifetime_messages_hard_bounced": "累計永久退信郵件數",
+  "lifetime_messages_soft_bounced": "累計暫時退信郵件數",
+  "lifetime_workflow_exits": "累計退出工作流程次數",
+  "lifetime_messages_processed": "累計處理郵件數",
+  "lifetime_event_count": "依類型統計的累計事件數",
+  "lifetime_event_delay_seconds": "首次開啟或首次點擊的累計延遲時間",
+  "daily_message_count": "依寄送日期與類型統計的每日數量",
+  "daily_event_delay_seconds": "依事件日期統計的首次開啟或點擊總延遲時間",
+  "daily_message_delay_seconds": "依寄送日期統計的首次開啟或點擊總延遲時間",
+  "contacts_count": "此金鑰可見的聯絡人數",
+  "contact_lists_count": "此金鑰可見的聯絡人清單數",
+  "visible_api_keys_count": "此金鑰可見的 API 金鑰數"
 }

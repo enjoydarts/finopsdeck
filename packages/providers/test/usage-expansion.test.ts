@@ -16,7 +16,8 @@ function collect(id: string, credentials: Record<string,string>, body: unknown) 
 
 const snapshots = [
   {id:'mailersend',credentials:key,url:'https://api.mailersend.com/v1/api-quota',resource:'account',
-    expected:[['daily_requests_used','1000'],['daily_request_limit','1000']]},
+    expected:[['daily_requests_used','1000'],['daily_request_limit','1000'],['daily_requests_remaining','0']],
+    period:{periodStart:'2026-11-29T00:00:00.000Z',periodEnd:'2026-11-30T00:00:00.000Z'}},
   {id:'moonshot',credentials:key,url:'https://api.moonshot.ai/v1/users/me/balance',resource:'account',
     expected:[['available_balance','49.00000000000000001']]},
   {id:'turso',credentials:turso,resource:'database/2bf12f67-992d-441d-b5fb-dcb5cc7012ea',
@@ -52,7 +53,7 @@ for (const snapshot of snapshots) {
       }
       return new Response(body, {headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(requests, { turso:6, postmark:2, mailersend:3, moonshot:1, cloudinary:1 }[snapshot.id as
+    assert.equal(requests, { turso:6, postmark:2, mailersend:4, moonshot:1, cloudinary:1 }[snapshot.id as
       'turso' | 'postmark' | 'mailersend' | 'moonshot' | 'cloudinary'])
     assert.deepEqual(rows.map(row => [row.metricId, row.value]), snapshot.expected.map(([id, value]) => [snapshot.id + '.' + id, value]))
     for (const row of rows) {

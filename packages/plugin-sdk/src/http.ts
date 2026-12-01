@@ -1,6 +1,9 @@
 import {bunnyDailyPath,bunnyInventoryPath,bunnyUrl} from './bunny.ts'
+import {mailjetUrl} from './mailjet.ts'
 import {circleciInsightsPath,circleciOrganizationPath} from './circleci.ts'
 import {civoOrigin,civoUrl} from './civo.ts'
+import {mailgunOrigins,mailgunPaths,mailgunReportGroups,mailgunReportRequest} from './mailgun.ts'
+import {mailersendOrigin,mailersendUrl,type MailersendRead} from './mailersend.ts'
 import {hetznerId,hetznerLinks,hetznerUrl} from './hetzner.ts'
 import {sentryInventoryPath,sentryNext,sentryOrigins,sentryUrl} from './sentry.ts'
 import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
@@ -24,6 +27,7 @@ import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly mailersendRead?:MailersendRead
   readonly gitlabRead?:GitlabRead
   readonly hostingerRead?:HostingerRead
   readonly mistralUsage?: 'total' | 'detail'
@@ -83,6 +87,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
+  if (manifest.id === 'mailjet' && !['eu','us'].includes(credentials.apiRegion ?? 'eu')) throw new ProviderError('invalid_credentials')
   if(manifest.id==='hetzner'&&credentials.serverId!==undefined&&!hetznerId(credentials.serverId))throw new ProviderError('invalid_credentials')
   if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
   if (manifest.id === 'mongodb_atlas' && (!/^[a-f\d]{24}$/.test(credentials.organizationId ?? '') ||
@@ -279,6 +284,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
       const bunny = requestUrl.origin === 'https://api.bunny.net'
+      const mailersend=requestUrl.origin===mailersendOrigin
+      if(mailersend&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-total-count','x-total-pages','x-pagination','x-has-more'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       const civo = requestUrl.origin === civoOrigin
       if(civo && response.ok && (response.status!==200 || response.headers.has('content-range') ||
         ['x-next-page','x-next-cursor','x-continuation-token'].some(name=>responseHeaders.get(name)?.trim())))throw new ProviderError('invalid_response')
@@ -299,6 +306,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (supabase && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
       const elevenlabs = requestUrl.origin === 'https://api.elevenlabs.io'
+      const mailjet=auth==='mailjet'
+      if(mailjet&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-pagination'].some(h=>responseHeaders.has(h)))) throw new ProviderError('invalid_response')
       if (elevenlabs && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const twilio = auth === 'twilio'
       if (twilio && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
@@ -308,6 +317,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (fal && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const brightData = requestUrl.origin === 'https://api.brightdata.com'
       const wasabi = auth === 'wasabi-stats'
+      const mailgun = auth === 'mailgun'
+      if (mailgun && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       if (wasabi && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const cloudinary = auth === 'cloudinary'
       if (cloudinary && response.ok && (response.status!==200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
@@ -337,7 +348,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || mailgun || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -348,6 +359,12 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         if (rateLimit) throw rateLimit
       }
       if (response.status === 429) {
+        if (mailgun) {
+          const reset=response.headers.get('x-ratelimit-reset')?.trim()
+          const milliseconds=reset && /^\d+$/.test(reset)?Number(reset):undefined
+          throw new ProviderError('rate_limited',retryTimestamp(response) ??
+            (Number.isSafeInteger(milliseconds)?milliseconds:undefined),429)
+        }
         if (sentry) throw new ProviderError('rate_limited',retryTimestamp(response,'sentry'),429)
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
         throw rateLimitError(response,digitalOcean || hetzner ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
@@ -357,7 +374,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -374,6 +391,33 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(manifest.id==='mailjet'||endpoint.auth==='mailjet'){
+    if(manifest.id!=='mailjet'||endpoint.auth!=='mailjet'||Object.keys(endpoint).some(k=>
+      !['path','auth','history','window','source','decode','allowEmpty','optionalPermission','refreshMetrics'].includes(k)))throw new ProviderError('invalid_manifest')
+    const url=mailjetUrl(endpoint.path,credentials.apiRegion,endpoint.window,asOf)
+    if(!manifest.allowedOrigins.includes(url.origin))throw new ProviderError('invalid_manifest')
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{
+        authorization:'Basic '+btoa(credentials.keyId+':'+credentials.apiKey),accept:'application/json'
+      }}),fetcher,deadline,'mailjet')).payload
+    }}
+  }
+  if(manifest.id==='mailersend'||endpoint.mailersendRead){
+    if(manifest.id!=='mailersend'||manifest.allowedOrigins.length!==1||manifest.allowedOrigins[0]!==mailersendOrigin||endpoint.auth!=='bearer'||
+      Object.keys(endpoint).some(k=>!['path','auth','window','history','source','decode','mailersendRead','refreshMetrics','decodeResourceRefresh'].includes(k)))throw new ProviderError('invalid_manifest')
+    const url=mailersendUrl(endpoint.path,endpoint.window,endpoint.mailersendRead,asOf)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'bearer')).payload
+    }}
+  }
   if(manifest.id==='civo'){
     if(manifest.allowedOrigins.length!==1 || manifest.allowedOrigins[0]!==civoOrigin || endpoint.auth!=='bearer' ||
       Object.keys(endpoint).some(key=>!['path','auth','window','history','source','decode','decodeResponse','allowEmpty','refreshMetrics'].includes(key))) {
@@ -886,9 +930,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     } else if (endpoint.window === 'previous_utc_day_mailersend') {
       url.searchParams.set('date_from',periodStart)
       url.searchParams.set('date_to',new Date(Date.parse(periodEnd) - 1000).toISOString())
-    } else if (endpoint.window === 'previous_utc_day_mailjet') {
-      url.searchParams.set('FromTS',String(Date.parse(periodStart) / 1000))
-      url.searchParams.set('ToTS',String(Date.parse(periodEnd) / 1000 - 1))
     } else if (endpoint.window === 'previous_utc_day_brevo') {
       url.searchParams.set('startDate',periodStart.slice(0,10))
       url.searchParams.set('endDate',periodStart.slice(0,10))
@@ -953,6 +994,19 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   if (endpoint.json) {
     if (graphql || !asOf || endpoint.auth === 'aws-freetier' || endpoint.responseFormat) throw new ProviderError('invalid_manifest')
     body = JSON.stringify(endpoint.json(asOf))
+  }
+  if (manifest.id === 'mailgun' || endpoint.auth === 'mailgun') {
+    const australia=origin===mailgunOrigins.au
+    const cap=endpoint.path===mailgunPaths.cap
+    const subaccounts=origin===mailgunOrigins.us && endpoint.path===mailgunPaths.subaccounts
+    const report=endpoint.path===mailgunPaths.event?'event':!australia&&endpoint.path===mailgunPaths.usage?'usage':undefined
+    if(manifest.id!=='mailgun'||endpoint.auth!=='mailgun'||!Object.values<string>(mailgunOrigins).includes(origin)||
+        (australia&&!credentials.australiaApiKey)||endpoint.window||endpoint.pageParameter||endpoint.emptyPost||
+        endpoint.graphql||endpoint.responseFormat||
+        (cap||subaccounts?body!==undefined:!asOf||!report||
+          !mailgunReportGroups(report,australia).some(group=>JSON.stringify(mailgunReportRequest(asOf,group))===body))) {
+      throw new ProviderError('invalid_manifest')
+    }
   }
   const cursorOnly = endpoint.pageParameter === 'cursor_only'
   if (manifest.id === 'elevenlabs' || endpoint.auth === 'xi-api-key') {
@@ -1028,8 +1082,8 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
-      else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
-      else if (endpoint.auth === 'mailjet') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' +
+        (origin===mailgunOrigins.au?credentials.australiaApiKey:credentials.apiKey))
       else if (endpoint.auth === 'postmark-account') {
         if (manifest.id !== 'postmark' || requestUrl.origin !== 'https://api.postmarkapp.com' ||
             !/^\/servers(?:\/[1-9]\d{0,18})?$/.test(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')

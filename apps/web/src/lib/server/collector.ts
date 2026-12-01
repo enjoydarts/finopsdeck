@@ -13,7 +13,7 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
-import { quotaWindowWrites, retireQuotaWindows } from './quota-windows.ts';
+import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
@@ -217,7 +217,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
 }
 
 const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','civo','dnsimple','elevenlabs','fal','gandi',
-  'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
+  'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
   'supabase','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
@@ -408,7 +408,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // Apify limits and Venice funding allocation are timestamped when that source responds.
-      if (target.providerId !== 'apify' && target.providerId !== 'venice') page = observeAtReceipt(page,observedAt);
+      if (!['apify','mailersend','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -452,7 +452,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   const { observations, historicalObservations = [], resources, nextCursor } = page;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
-  const points = target.providerId === 'turso' ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
+  const points = ['turso','mailersend'].includes(target.providerId)
+    ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
   const retry = retryDelay(target.retryCount,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
@@ -469,6 +470,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
+  if (target.providerId === 'mailgun') writes.push(...retireScopedQuotaWindows(DB,job,page.refreshResourceMetrics));
+  if (target.providerId === 'mailersend') {
+    const complete = ['mailersend.cycle_usage','mailersend.resource_used']
+      .filter(key=>page.refreshMetricIds?.includes(key));
+    writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
+  }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,job,page.refreshResourceMetrics));
@@ -513,9 +520,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     `).bind(job.connectionId,scanStartedAt,...lease));
   }
 
-  // Turso account reports are completed in the inventory job before DB paging.
+  // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || target.providerId === 'turso')) {
+  if (refreshed?.length && (!nextCursor || ['turso','mailersend'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))

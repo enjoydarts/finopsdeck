@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "API 키",
-  "description": "미국 지역 월간 발송 한도, 계정과 하위 계정의 과금 대상 메시지, 제품 사용량 및 일일 이메일 이벤트입니다.",
-  "permissions": "사용자 지정 월간 한도를 설정하고 Analyst 역할의 계정 API 키를 사용하세요.",
+  "description": "리전별 월간 발송 한도, 과금 대상 메시지 수, 제품 사용량, 일별 전송 이벤트입니다. 리전 집계 API가 지원하는 하위 계정도 포함합니다.",
+  "permissions": "미국/유럽 계정 API 키를 사용하세요. Analyst 역할은 한도를 읽을 수 있고, Developer 역할은 POST로 지표를 조회할 수 있습니다. 호주 Send에는 계약 리전 전용 키가 필요합니다.",
   "monthly_messages_sent": "이번 달 발송한 이메일 수",
   "monthly_custom_limit": "사용자 지정 월간 이메일 한도",
   "daily_billable_processed": "하루에 처리된 과금 대상 이메일",
   "daily_product_usage": "제품 지표별 일일 사용량",
-  "daily_event_count": "유형별 일일 이메일 이벤트 수"
+  "daily_event_count": "유형별 일일 이메일 이벤트 수",
+  "australiaApiKey": "호주 계정 API 키(선택 사항)",
+  "monthly_custom_remaining": "월별 사용자 지정 한도 잔여량",
+  "subaccount_count": "하위 계정 수"
 }

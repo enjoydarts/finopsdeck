@@ -9,7 +9,7 @@ export const metricUnits = [
   'capacity_microseconds', 'bytes_per_second', 'operations_per_second',
   'hours', 'vcpu_hours', 'gib_hours', 'gpu_hours', 'money_per_hour', 'money_per_minute',
   'days', 'gigabytes', 'compute_units', 'money_per_unit', 'diem', 'images', 'gb_minutes', 'vcpu_minutes',
-  'megabytes', 'credits_per_hour', 'tflops', 'connections_per_second', 'packets_per_second'
+  'megabytes', 'credits_per_hour', 'tflops', 'connections_per_second', 'packets_per_second', 'requests_per_minute'
 ] as const
 export type Unit = typeof metricUnits[number]
 export interface CredentialField {

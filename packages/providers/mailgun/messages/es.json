@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "Clave de API",
-  "description": "Límite mensual de EE. UU., mensajes facturables, uso de productos y eventos de correo diarios de la cuenta y las subcuentas.",
-  "permissions": "Configura un límite mensual personalizado y usa una clave de API de cuenta con el rol Analyst.",
+  "description": "Límites mensuales de envío, mensajes facturables, uso de productos y eventos diarios de entrega por región. Incluye las subcuentas que admite la API regional de métricas.",
+  "permissions": "Usa una clave de cuenta de EE. UU./UE. El rol Analyst permite leer cuotas y Developer permite consultar métricas por POST. Send en Australia requiere su propia clave de región contractual.",
   "monthly_messages_sent": "Correos enviados este mes",
   "monthly_custom_limit": "Límite mensual personalizado de correos",
   "daily_billable_processed": "Correos facturables procesados por día",
   "daily_product_usage": "Uso diario por métrica de producto",
-  "daily_event_count": "Eventos diarios de correo por tipo"
+  "daily_event_count": "Eventos diarios de correo por tipo",
+  "australiaApiKey": "Clave API de la cuenta australiana (opcional)",
+  "monthly_custom_remaining": "Envíos restantes del límite mensual personalizado",
+  "subaccount_count": "Subcuentas"
 }

@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "API キー",
-  "description": "米国リージョンの月間送信上限と、アカウントおよびサブアカウントの課金対象メール数、製品使用量、日次メールイベント。",
-  "permissions": "月間送信上限を設定し、Analyst ロールのアカウント API キーを使います。",
+  "description": "リージョンごとの月間送信上限、課金対象メール数、製品利用量、日次配信イベントを取得します。地域の集計APIが対応する範囲でサブアカウントを含みます。",
+  "permissions": "US/EUのアカウントAPIキーを使用します。送信上限の参照にはAnalyst、POSTの集計にはDeveloperの権限を使います。豪州のSendには専用の契約リージョンのキーが必要です。",
   "monthly_messages_sent": "今月のメール送信数",
   "monthly_custom_limit": "設定した月間メール送信上限",
   "daily_billable_processed": "処理済みの課金対象メール数（日次）",
   "daily_product_usage": "製品別の日次利用数",
-  "daily_event_count": "種類別の日次メールイベント数"
+  "daily_event_count": "種類別の日次メールイベント数",
+  "australiaApiKey": "オーストラリアのアカウントAPIキー（任意）",
+  "monthly_custom_remaining": "月間カスタム送信上限の残り",
+  "subaccount_count": "サブアカウント数"
 }

@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "Cumulative sent email count scoped to the connected Mailjet API key.",
-  "permissions": "Use the public API key and its private key from Mailjet. These credentials can also send email.",
+  "description": "Mailjet statistics and contact counts for the authenticated API key.",
+  "permissions": "Enter the public and private keys. Set the API region to us for accounts on US infrastructure. Leave it blank or use eu for the default host. The keys can also send email. Connect each subaccount separately.",
   "keyId": "Public API key",
   "apiKey": "Private API key",
   "lifetime_messages_sent": "Lifetime emails sent",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "Lifetime · Unsubscribes",
   "lifetime_messages_queued": "Lifetime · Queued messages",
   "lifetime_messages_deferred": "Lifetime · Deferred messages",
-  "daily_event_count": "Daily email events by type"
+  "daily_event_count": "Daily counts by event date and type",
+  "apiRegion": "API region (eu or us)",
+  "lifetime_messages_hard_bounced": "Lifetime hard-bounced messages",
+  "lifetime_messages_soft_bounced": "Lifetime soft-bounced messages",
+  "lifetime_workflow_exits": "Lifetime workflow exits",
+  "lifetime_messages_processed": "Lifetime processed messages",
+  "lifetime_event_count": "Lifetime events by type",
+  "lifetime_event_delay_seconds": "Lifetime total first-open or first-click delay",
+  "daily_message_count": "Daily counts by send date and type",
+  "daily_event_delay_seconds": "Total first-open or first-click delay by event date",
+  "daily_message_delay_seconds": "Total first-open or first-click delay by send date",
+  "contacts_count": "Contacts visible to this key",
+  "contact_lists_count": "Contact lists visible to this key",
+  "visible_api_keys_count": "API keys visible to this key"
 }

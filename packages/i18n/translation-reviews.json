@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "ad33e37778853e897ba145aad3ac318ecef5e1a6072945b9980e58ac7405dfa0",
+    "revision": "1ffaf22ff060a156978ac2c1b4e92a5bebf1bbf2db400dd5f652d3e083d7cb47",
     "locales": [
       "de",
       "es",
@@ -210,7 +210,7 @@
     ]
   },
   "provider/mailgun": {
-    "revision": "1db93e37ca610e7c161d1a11940a03a3a3a9fb8379fb5d3767b142596cd727f0",
+    "revision": "79bbd2f838f8aa8f257dbb4df004f782f34aad5b9457c384dfa21ea29aa2cc38",
     "locales": [
       "de",
       "es",
@@ -280,7 +280,7 @@
     ]
   },
   "provider/mailersend": {
-    "revision": "23142988d31bfe26d3e3d2bf3eb55a98d52afcab1bf30ad3842f20c1fb86a9e1",
+    "revision": "881d7f4726c9cc4363f3ea2050320a2f4ffe09e0be4b2e0a8b407e42902d67a5",
     "locales": [
       "de",
       "es",
@@ -420,7 +420,7 @@
     ]
   },
   "provider/mailjet": {
-    "revision": "686cb26dd64800172d70281add04a00b6cd1438743f2578754d3ba0d851e3f93",
+    "revision": "80930ea1ce414dd55a7c134fa93a59b0ba7d836a57a77886d7f1ae0a00fece8e",
     "locales": [
       "de",
       "es",

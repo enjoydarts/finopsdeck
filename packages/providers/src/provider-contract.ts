@@ -9,6 +9,7 @@ import {supplementalAdapters} from './supplemental-adapters.ts'
 import {isCostObservation} from './observations.ts'
 import {expansionById} from '../expansion/definitions.ts'
 import {leasewebInvoiceSource} from '../leaseweb/adapter.ts'
+import {mailgunSources} from '../mailgun/adapter.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -41,6 +42,7 @@ const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','ru
 const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
 const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
 const gitlabUsageSources = ['gitlab-monthly-compute','gitlab-project-compute','gitlab-subscription-credits','gitlab-subscription-credit-days']
+const mailjetStatsSources = ['mailjet-key-lifetime','mailjet-key-event-day','mailjet-key-message-day']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aircloud:{billing:['aircloud-usage','aircloud-invoices'],balance:['aircloud-balance'],
     usage:['aircloud-usage','aircloud-inference-detail','aircloud-chargeback'],historicalUsage:['aircloud-usage','aircloud-chargeback'],
@@ -98,6 +100,13 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   leaseweb:{billing:[leasewebInvoiceSource],historicalUsage:[leasewebInvoiceSource]},
   linode:{billing:['/v4/account/invoices'],balance:['/v4/account'],
     usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
+  mailgun:{usage:[...mailgunSources.usage,...mailgunSources.quotas,'mailgun-subaccounts'],
+    historicalUsage:mailgunSources.usage,quotas:mailgunSources.quotas},
+  mailjet:{usage:[...mailjetStatsSources,'mailjet-contacts-count','mailjet-contact-lists-count','mailjet-visible-keys-count'],
+    historicalUsage:mailjetStatsSources.slice(1)},
+  mailersend:{usage:['mailersend-account','mailersend-api-quota','mailersend-daily-analytics','mailersend-domain-analytics'],
+    quotas:['mailersend-account','mailersend-api-quota'],resources:['mailersend-domains'],
+    historicalUsage:['mailersend-daily-analytics','mailersend-domain-analytics']},
   matmul_cloud:{billing:['matmul-ledger'],balance:['matmul-billing'],usage:['matmul-instances'],quotas:['matmul-billing'],
     resources:['matmul-ledger','matmul-instances'],historicalUsage:['matmul-ledger'],pricing:['matmul-offers','matmul-instances']},
   mistral:{usage:['mistral-usage-total','mistral-usage-detail'],quotas:['mistral-overage','mistral-rates','mistral-spending-limits'],
@@ -179,6 +188,28 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
   if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
+  if (provider.id === 'mailgun') {
+    const daily=key.startsWith('daily_')
+    return {...fallback,scope:key==='subaccount_count'?'account':'resource',
+      grain:daily?'daily':key.startsWith('monthly_')?'monthly':'instant',history:daily,aggregation:daily?'none':'last',
+      sourceDocsUrl:key==='subaccount_count'?'https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/subaccounts':
+        daily?'https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/metrics':provider.docsUrl}
+  }
+  if (provider.id === 'mailjet') {
+    const daily=key.startsWith('daily_')
+    const stats=daily||key.startsWith('lifetime_')
+    return {...fallback,scope:'resource',grain:daily?'daily':'instant',history:daily,aggregation:daily?'none':'last',
+      sourceDocsUrl:stats?provider.docsUrl:'https://dev.mailjet.com/docs/api-reference'}
+  }
+  if (provider.id === 'mailersend') {
+    const dailyAnalytics=key==='daily_event_count'||key==='domain_daily_event_count'
+    const requestQuota=key.startsWith('daily_request')
+    return {...fallback,scope:requestQuota||key==='daily_event_count'||key==='activity_retention_days'?'account':'resource',
+      grain:dailyAnalytics||requestQuota?'daily':key.startsWith('cycle_')?'unknown':'instant',history:dailyAnalytics,
+      aggregation:dailyAnalytics?'none':'last',sourceDocsUrl:dailyAnalytics?'https://developers.mailersend.com/api/v1/email/analytics':
+        requestQuota?provider.docsUrl:key.startsWith('domain_')?'https://developers.mailersend.com/api/v1/email/domains':
+          'https://developers.mailersend.com/api/v1/account/account'}
+  }
   if (provider.id === 'hetzner') {
     const daily = key.startsWith('daily_sampled_peak_')
     return {...fallback,scope:'resource',grain:daily?'daily':'instant',aggregation:daily?'max':'last',history:daily,
@@ -433,7 +464,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','bunny','cloudinary','elevenlabs','fal','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','bunny','cloudinary','elevenlabs','fal','mailersend','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -443,7 +474,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','grafana','heroku','hyperstack','matmul_cloud','mistral','novita','railway','runpod','upcloud',
     'venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
-  if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
+  if (['cloudflare','oci','mailgun','mailersend','mailjet'].includes(id) || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
@@ -453,6 +484,12 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (['mailersend','mailgun','mailjet'].includes(id)) {
+    capabilities.nativeFocus='unsupported'
+    capabilities.pricing='unsupported'
+    for (const key of ['billing','balance','pricing','nativeFocus'] as const) verificationByCapability[key]='planned'
+    if(id==='mailjet') verificationByCapability.quotas='planned'
+  }
   if (id === 'aws' || id === 'vast_ai' || id === 'neon') verificationByCapability.billing = 'planned'
   if (id === 'scaleway') {
     for (const key of ['resources','quotas','balance','nativeFocus'] as const) verificationByCapability[key] = 'planned'
@@ -555,9 +592,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'novita','railway','runpod','sentry','twilio','venice','wasabi'].includes(id) &&
+      'mailersend','mailgun','mailjet','novita','railway','runpod','sentry','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['gitlab','hetzner','hostinger','sentry'].includes(id)
+    const scopedSources = ['gitlab','hetzner','hostinger','mailersend','sentry'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -578,6 +615,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'gandi' && key === 'balance' ||
       id === 'civo' && key === 'quotas' ||
       id === 'gitlab' && key === 'quotas' ||
+      ['mailersend','mailgun'].includes(id) && key === 'quotas' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'

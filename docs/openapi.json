@@ -1209,7 +1209,8 @@
           "credits_per_hour",
           "tflops",
           "connections_per_second",
-          "packets_per_second"
+          "packets_per_second",
+          "requests_per_minute"
         ]
       },
       "CredentialField": {

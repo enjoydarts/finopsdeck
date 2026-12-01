@@ -23,9 +23,9 @@ const fixtures = [
     metrics:[['daily_search_requests','120','requests','period_total',undefined,'2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z'],
       ['daily_index_data_size','8192','bytes','gauge',undefined,'2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z']]},
   {id:'mailjet',credentials:{apiKey,keyId},method:'GET',
-    url:'https://api.mailjet.com/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime',
+    url:'https://api.mailjet.com/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime&Limit=2',
     headers:{authorization:'Basic ' + btoa(keyId + ':' + apiKey)},
-    resourceId:'api-key/' + keyId,coverage:'resource',
+    resourceId:'api-key/320046',coverage:'resource',
     metrics:[['lifetime_messages_sent','123456','emails','counter',undefined,undefined,undefined]]},
   {id:'grafana',credentials:{apiKey,organization},method:'GET',
     url:'https://grafana.com/api/orgs/fixture-org/billed-usage?month=10&year=2026',headers:{authorization:'Bearer ' + apiKey},
@@ -45,6 +45,7 @@ for (const example of fixtures) {
     const result = await collectProvider(example.id,example.credentials,asOf,async (url,init) => {
       reads++
       if (example.id === 'railway' && JSON.parse(String(init?.body)).operationName !== 'WorkspaceUsageContext') return new Response(null,{status:403})
+      if (example.id === 'mailjet' && String(url)!==example.url) return new Response(null,{status:403})
       assert.equal(String(url),example.url)
       assert.equal(init?.method,example.method)
       assert.equal(init?.redirect,'manual')
@@ -61,7 +62,7 @@ for (const example of fixtures) {
       } else assert.equal(init?.body,undefined)
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,example.id === 'railway' ? 6 : 1)
+    assert.equal(reads,example.id === 'railway' || example.id === 'mailjet' ? 6 : 1)
     assert.deepEqual(result.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency,row.periodStart,row.periodEnd]),
       example.metrics.map(([id,...values]) => [example.id + '.' + id,...values]))
     for (const row of result) {
@@ -83,7 +84,7 @@ test('missing, duplicate and out-of-window results do not become usage or cost',
     }}}}}],
     [fixtures[1],{total_search_requests:[{...sample,t:bucket + 86_400_000}]}],
     [fixtures[1],{total_search_requests:[sample,sample]}],
-    [fixtures[2],{Count:0,Data:[],Total:0}],
+    [fixtures[2],{Count:1,Data:[],Total:0}],
     [fixtures[2],{Count:1,Data:[{Timeslice:'123456',MessageSentCount:0}],Total:1}],
     [fixtures[3],{items:[{...grafana.items[0],periodEnd:'2026-10-29T23:59:59Z'}]}],
     [fixtures[3],{items:[grafana.items[0],grafana.items[0]]}]

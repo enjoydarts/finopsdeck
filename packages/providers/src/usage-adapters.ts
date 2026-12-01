@@ -53,11 +53,5 @@ export const waveAdapters: [string,Adapter][] = [
   ['github',githubAiUsageAdapter],
   ['neon',{auth:'bearer',path:'/api/v2/consumption_history/v2/projects?granularity=daily&org_id={organizationId}&project_ids={projectId}&metrics=' +
     [...neonMetrics.keys()].join(','),window:'previous_utc_day_from_to',history:'day',decode:neon}],
-  ['mailgun',{auth:'mailgun',path:'/v5/accounts/limit/custom/monthly',
-    decode(row) {
-      if (row.period !== '1m') throw new ProviderError('invalid_response')
-      return [['monthly_messages_sent',row.current],['monthly_custom_limit',row.limit]]
-    }
-  }],
   ['brevo',{auth:'brevo',path:'/v3/smtp/statistics/aggregatedReport?days=1',decode:brevo}]
 ]

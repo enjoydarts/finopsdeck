@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "Numero cumulativo di email inviate con la chiave API Mailjet collegata.",
-  "permissions": "Usa la chiave API pubblica di Mailjet e la relativa chiave privata. Queste credenziali consentono anche di inviare email.",
+  "description": "Statistiche Mailjet e conteggi dei contatti per la chiave API autenticata.",
+  "permissions": "Inserisci le chiavi pubblica e privata. Usa us per gli account ospitati negli Stati Uniti. Per il server predefinito lascia vuota la regione o inserisci eu. Le chiavi consentono anche di inviare email. Collega ogni sottoaccount separatamente.",
   "keyId": "Chiave API pubblica",
   "apiKey": "Chiave API privata",
   "lifetime_messages_sent": "Totale storico delle email inviate",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "Cumulativo · Disiscrizioni",
   "lifetime_messages_queued": "Cumulativo · Messaggi in coda",
   "lifetime_messages_deferred": "Cumulativo · Messaggi rinviati",
-  "daily_event_count": "Eventi email giornalieri per tipo"
+  "daily_event_count": "Conteggi per data e tipo di evento",
+  "apiRegion": "Regione API (eu o us)",
+  "lifetime_messages_hard_bounced": "Messaggi con mancato recapito permanente totali",
+  "lifetime_messages_soft_bounced": "Messaggi con mancato recapito temporaneo totali",
+  "lifetime_workflow_exits": "Uscite dai flussi di lavoro totali",
+  "lifetime_messages_processed": "Messaggi elaborati totali",
+  "lifetime_event_count": "Eventi totali per tipo",
+  "lifetime_event_delay_seconds": "Tempo totale fino alla prima apertura o al primo clic",
+  "daily_message_count": "Conteggi per data di invio e tipo",
+  "daily_event_delay_seconds": "Tempo totale fino alla prima apertura o al primo clic per data evento",
+  "daily_message_delay_seconds": "Tempo totale fino alla prima apertura o al primo clic per data di invio",
+  "contacts_count": "Contatti visibili con questa chiave",
+  "contact_lists_count": "Liste di contatti visibili con questa chiave",
+  "visible_api_keys_count": "Chiavi API visibili con questa chiave"
 }

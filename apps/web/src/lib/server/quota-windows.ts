@@ -1,5 +1,6 @@
 import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
+import type { ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
 
 interface CollectionLease {
   connectionId: string;
@@ -77,6 +78,34 @@ export function retireQuotaWindows(db:D1Database, job:CollectionLease & {observe
     " AND q.metric_key IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM connections c" +
     " WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')")
     .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(metricKeys),job.generation,job.leaseToken)];
+}
+
+export function retireScopedQuotaWindows(db:D1Database,job:CollectionLease & {observedAt:string},
+  refreshes:readonly ResourceMetricRefresh[]|undefined) {
+  if (!refreshes?.length) return [];
+  return [db.prepare(`DELETE FROM quota_windows AS q
+    WHERE q.connection_id = ? AND q.origin = 'provider' AND q.observed_at < ?
+      AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)
+      AND EXISTS (SELECT 1 FROM json_each(?) scopes JOIN json_each(scopes.value,'$.metricIds') metrics
+        WHERE q.scope_id = json_extract(scopes.value,'$.resourceId') AND q.metric_key = metrics.value)
+      AND EXISTS (SELECT 1 FROM connections c
+        WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
+    .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(refreshes),job.generation,job.leaseToken)];
+}
+
+export function retireMissingQuotaScopes(db:D1Database,job:CollectionLease & {observedAt:string},
+  completeMetricKeys:readonly string[],windows:readonly QuotaWindow[]) {
+  if (!completeMetricKeys.length) return [];
+  return [db.prepare(`DELETE FROM quota_windows AS q
+    WHERE q.connection_id = ? AND q.origin = 'provider' AND q.observed_at < ?
+      AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)
+      AND q.metric_key IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) present
+        WHERE q.metric_key = present.value ->> '$[0]' AND q.scope_id = present.value ->> '$[1]')
+      AND EXISTS (SELECT 1 FROM connections c
+        WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
+    .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(completeMetricKeys),
+      JSON.stringify(windows.map(window=>[window.metricKey,window.scopeId])),job.generation,job.leaseToken)];
 }
 
 // The initial quota integrations collect hourly. Allow one scheduled retry before treating a sample as stale.

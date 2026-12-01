@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "API key",
-  "description": "Monthly US sending cap, billable messages, product usage and daily email events across the account and its subaccounts.",
-  "permissions": "Use an account API key with the Analyst role and a configured custom monthly limit.",
+  "description": "Regional monthly sending caps, billable message counts, product usage and daily delivery events, including subaccounts where the regional Metrics API supports them.",
+  "permissions": "Use a US/EU account API key. The Analyst role covers quota reads. Mailgun lists POST metrics under Read/Write, which the Developer role provides. Australian Send requires its own contract-region key.",
   "monthly_messages_sent": "Emails sent this month",
   "monthly_custom_limit": "Custom monthly email limit",
   "daily_billable_processed": "Billable emails processed per day",
   "daily_product_usage": "Daily usage by product metric",
-  "daily_event_count": "Daily email events by type"
+  "daily_event_count": "Daily email events by type",
+  "australiaApiKey": "Australian account API key (optional)",
+  "monthly_custom_remaining": "Remaining under the custom monthly cap",
+  "subaccount_count": "Subaccounts"
 }

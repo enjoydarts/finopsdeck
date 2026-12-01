@@ -373,6 +373,7 @@
   "metric.quality": "品質",
   "metric.requests": "請求數",
   "metric.requestsPerSecond": "請求/秒",
+  "metric.requestsPerMinute": "請求/分鐘",
   "metric.runsPerDay": "執行次數/日",
   "metric.resetAt": "重設時間",
   "metric.resource": "資源",

@@ -53,9 +53,9 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Hyperstack | Experimental | [Batch 10](hyperstack.md) | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
 | IONOS Cloud | Experimental | [Batch 9](ionos-cloud.md) | [Vendor documentation](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) |
 | Leaseweb | Experimental | [Batch 9](leaseweb.md) | [Vendor documentation](https://developer.leaseweb.com/docs/#tag/invoices) |
-| MailerSend | Experimental | Pending | [Vendor documentation](https://developers.mailersend.com/guides/checking-api-quota) |
-| Mailgun | Experimental | Pending | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
-| Mailjet | Experimental | Pending | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
+| MailerSend | Experimental | [Batch 20](mailersend.md) | [Vendor documentation](https://developers.mailersend.com/api/v1/account/account) |
+| Mailgun | Experimental | [Batch 20](mailgun.md) | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
+| Mailjet | Experimental | [Batch 20](mailjet.md) | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
 | Mailtrap | Experimental | Pending | [Vendor documentation](https://mailtrap.io/blog/email-sending-stats-api-launch/) |
 | MatMul Cloud | Experimental | [Batch 14](matmul-cloud.md) | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
 | Mistral AI | Experimental | [Batch 13](mistral.md) | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |

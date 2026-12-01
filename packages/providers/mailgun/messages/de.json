@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "API-Schlüssel",
-  "description": "Monatliches US-Versandlimit, abrechenbare Nachrichten, Produktnutzung und tägliche E-Mail-Ereignisse für Konto und Unterkonten.",
-  "permissions": "Legen Sie ein eigenes Monatslimit fest und verwenden Sie einen Konto-API-Schlüssel mit der Rolle Analyst.",
+  "description": "Monatliche Versandlimits, abrechenbare Nachrichten, Produktnutzung und tägliche Zustellereignisse je Region. Unterkonten sind enthalten, soweit die regionale Metrik-API sie erfasst.",
+  "permissions": "Verwende einen US-/EU-Kontoschlüssel. Analyst darf Kontingente lesen, Developer darf Metriken per POST abrufen. Send in Australien erfordert den regionalen Vertragsschlüssel.",
   "monthly_messages_sent": "Diesen Monat versendete E-Mails",
   "monthly_custom_limit": "Eigenes monatliches E-Mail-Limit",
   "daily_billable_processed": "Täglich verarbeitete abrechenbare E-Mails",
   "daily_product_usage": "Tägliche Nutzung je Produktkennzahl",
-  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ"
+  "daily_event_count": "Tägliche E-Mail-Ereignisse je Typ",
+  "australiaApiKey": "API-Schlüssel des australischen Kontos (optional)",
+  "monthly_custom_remaining": "Verbleibende E-Mails bis zum eigenen Monatslimit",
+  "subaccount_count": "Unterkonten"
 }

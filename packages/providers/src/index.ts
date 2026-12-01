@@ -38,6 +38,9 @@ import {collectGitlabPage} from '../gitlab/adapter.ts'
 export {gitlabNamespaceBatchSize,listGitlabResources,collectGitlabResourcePage} from '../gitlab/adapter.ts'
 import {collectCircleCIPage} from '../circleci/adapter.ts'
 import {collectCivoSnapshot} from '../civo/adapter.ts'
+import {collectMailgun,mailgunHistoryFloor} from '../mailgun/adapter.ts'
+import {collectMailersendPage} from '../mailersend/adapter.ts'
+export {mailersendBatchSize,listMailersendResources,collectMailersendResourcePage,collectMailersendAccountReports} from '../mailersend/adapter.ts'
 import {collectHetznerPage} from '../hetzner/adapter.ts'
 export {hetznerInventoryPrefixes} from '../hetzner/adapter.ts'
 import {collectHostingerPage} from '../hostinger/adapter.ts'
@@ -121,6 +124,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'mailersend') return collectMailersendPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'bunny') return collectBunnyPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'gitlab') return collectGitlabPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'hetzner' && !Object.hasOwn(credentials,'serverId')) return collectHetznerPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
@@ -136,6 +140,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if(id==='gandi'){
     if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectGandi(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
+  if (id==='mailgun') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectMailgun(plugin.manifest,credentials,now,fetcher)
   }
   if (id === 'openai') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -200,7 +208,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     const page = await collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
       adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'elevenlabs' || id === 'supabase' || id === 'twilio' || id === 'vultr' ||
         (id === 'turso' && !adapter.history) || adapter === upcloudNetworkUsage ||
-        ['aircloud-balance','aircloud-forecast','aircloud-inference-detail','aircloud-invoices','aircloud-transactions','aircloud-prices',
+      id === 'mailjet' || ['aircloud-balance','aircloud-forecast','aircloud-inference-detail','aircloud-invoices','aircloud-transactions','aircloud-prices',
           'apify-account-limits','matmul-billing','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
     })),fetcher)
     if (id === 'turso') return applyTursoSubscription(page)
@@ -221,13 +229,23 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (id === 'cloudflare' || id === 'hostinger') return 'day'
+  if (id === 'cloudflare' || id === 'hostinger' || id === 'mailgun') return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'mailgun') return mailgunHistoryFloor(now)
+  if (id === 'mailjet') {
+    const current = new Date(now)
+    const target = new Date(now)
+    target.setUTCMonth(current.getUTCMonth()-13,1)
+    const last = new Date(Date.UTC(target.getUTCFullYear(),target.getUTCMonth()+1,0)).getUTCDate()
+    target.setUTCDate(Math.min(current.getUTCDate(),last))
+    return new Date(Math.ceil(target.getTime()/86_400_000)*86_400_000).toISOString().slice(0,10)
+  }
+  if (id === 'mailersend') return new Date((Math.ceil(now/86_400_000)-183)*86_400_000).toISOString().slice(0,10)
   if (id === 'cloudinary') return cloudinaryHistoryFloor(now)
   if (id === 'neon') return neonHistoryFloor(now)
   if (id === 'github') return githubHistoryFloor(now)
@@ -251,7 +269,7 @@ export function providerHistoryFloor(id: string, now: number) {
     return new Date(earliest).toISOString().slice(0,10)
   }
   const documentedRetention: Record<string,number> = {
-    cloudflare:90, openrouter:30, upstash:upstashHistoryDays, mailersend:183
+    cloudflare:90, openrouter:30, upstash:upstashHistoryDays
   }
   const days = documentedRetention[id]
   return days ? new Date(now - days * 86_400_000).toISOString().slice(0,10) : undefined
@@ -270,6 +288,11 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id === 'mailgun') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectMailgun(declared,credentials,now,fetcher,date)
+  }
+  if (id === 'mailersend') return collectMailersendPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'bunny') return collectBunnyPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'hetzner' && !Object.hasOwn(credentials,'serverId')) return collectHetznerPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'hostinger') return collectHostingerPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
@@ -312,7 +335,7 @@ export async function collectProviderHistory(
       const asOf = adapter.window === 'current_utc_billing_month' ? start :
         adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : end
       if (asOf > now) return []
-      return [{adapter,asOf,resourceId,collectedAt:id === 'wasabi' || id === 'fal' || id === 'twilio' ? now : undefined}]
+      return [{adapter,asOf,resourceId,collectedAt:['wasabi','fal','twilio','mailjet'].includes(id) ? now : undefined}]
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   if (id === 'atlas_cloud') reports.push({adapter:atlasBalance,asOf:now,resourceId,identityOnly:true})
@@ -351,7 +374,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || id === 'hetzner' || id === 'hostinger' ||
+  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || id === 'hetzner' || id === 'hostinger' || id === 'mailersend' ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
@@ -377,7 +400,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if (['aws','circleci','civo'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','circleci','civo','mailgun'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "Nombre cumulé d’e-mails envoyés avec la clé API Mailjet connectée.",
-  "permissions": "Utilisez la clé API publique Mailjet et sa clé privée. Ces identifiants permettent également d’envoyer des e-mails.",
+  "description": "Statistiques et nombre de contacts pour la clé API Mailjet utilisée.",
+  "permissions": "Saisissez les clés publique et privée. Choisissez us pour un compte hébergé aux États-Unis. Pour l’hôte par défaut, laissez la région vide ou saisissez eu. Ces clés permettent aussi d’envoyer des e-mails. Connectez chaque sous-compte séparément.",
   "keyId": "Clé API publique",
   "apiKey": "Clé API privée",
   "lifetime_messages_sent": "Total cumulé des e-mails envoyés",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "Cumul · Désabonnements",
   "lifetime_messages_queued": "Cumul · Messages en file",
   "lifetime_messages_deferred": "Cumul · Messages différés",
-  "daily_event_count": "Événements e-mail quotidiens par type"
+  "daily_event_count": "Comptages par date et type d’événement",
+  "apiRegion": "Région de l’API (eu ou us)",
+  "lifetime_messages_hard_bounced": "Messages en échec définitif cumulés",
+  "lifetime_messages_soft_bounced": "Messages en échec temporaire cumulés",
+  "lifetime_workflow_exits": "Sorties de workflow cumulées",
+  "lifetime_messages_processed": "Messages traités cumulés",
+  "lifetime_event_count": "Événements cumulés par type",
+  "lifetime_event_delay_seconds": "Délai cumulé avant la première ouverture ou le premier clic",
+  "daily_message_count": "Comptages par date d’envoi et par type",
+  "daily_event_delay_seconds": "Délai total avant la première ouverture ou le premier clic par date d’événement",
+  "daily_message_delay_seconds": "Délai total avant la première ouverture ou le premier clic par date d’envoi",
+  "contacts_count": "Contacts visibles avec cette clé",
+  "contact_lists_count": "Listes de contacts visibles avec cette clé",
+  "visible_api_keys_count": "Clés API visibles avec cette clé"
 }

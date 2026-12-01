@@ -1,8 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {discoverConnectionCapabilities,findProviderContract,providerCatalog,providerLocales,providerText} from '../src/public.ts'
-import {providerHistoryCadence,syncProviderPage} from '../src/index.ts'
+import {providerHistoryCadence,providerHistoryFloor,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
+
+test('email provider capabilities expose evidence by source without upgrading billable quantities to costs',()=>{
+  for(const id of ['mailgun','mailersend','mailjet']) {
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.equal(providerHistoryCadence(id),'day')
+    assert.equal(contract.verificationByCapability.historicalUsage,'experimental')
+    for(const capability of ['billing','balance','pricing','nativeFocus'] as const) {
+      assert.equal(contract.capabilities[capability],'unsupported')
+      assert.equal(contract.verificationByCapability[capability],'planned')
+    }
+    assert.ok(contract.metrics.every(metric=>metric.unit!=='money'))
+  }
+  assert.equal(providerHistoryFloor('mailjet',Date.parse('2026-03-31T00:00:00Z')),'2025-02-28')
+  assert.equal(providerHistoryFloor('mailersend',Date.parse('2026-11-30T12:00:00Z')),'2026-06-01')
+  const mailgun=discoverConnectionCapabilities('mailgun',{observations:[],sources:[
+    {id:'mailgun-us-custom-cap',status:'no_data'},{id:'mailgun-eu-custom-cap',status:'unavailable',error:'unauthorized'},
+    {id:'mailgun-us-event-1',status:'no_data'}
+  ]},'history')
+  assert.deepEqual([mailgun.usage,mailgun.quotas,mailgun.historicalUsage,mailgun.billing],['supported','permission_required','supported','unknown'])
+  const mailersend=discoverConnectionCapabilities('mailersend',{observations:[],sources:[
+    {id:'mailersend-domains',status:'unavailable',error:'unauthorized'},{id:'domain/sample/mailersend-domain-analytics',status:'available'}
+  ]},'history')
+  assert.deepEqual([mailersend.usage,mailersend.resources,mailersend.historicalUsage],['supported','permission_required','supported'])
+})
 
 test('CircleCI, GitLab and Sentry retain separate source outcomes and planned financial axes', () => {
   for (const provider of ['circleci','gitlab','sentry']) {

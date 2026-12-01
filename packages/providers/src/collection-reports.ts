@@ -38,7 +38,7 @@ export async function collectReports(
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
   const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','civo','cloudinary','digitalocean','dnsimple','elevenlabs',
-    'fal','gandi','gitlab','heroku','hyperstack','ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway',
+    'fal','gandi','gitlab','heroku','hyperstack','ionos_cloud','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway',
     'sentry','supabase','turso','twilio','upcloud','venice','vultr','wasabi'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
@@ -59,7 +59,8 @@ export async function collectReports(
       const http = createProviderHttp(manifest,adapter,values,logResponseStatus ? observedFetch : fetcher,undefined,asOf)
       const payload = await (adapter.pagination ? adapter.pagination.read(http,asOf) : http.get())
       const receipt = receivedAt ? instant(receivedAt(),true) : undefined
-      const requestedWindow = manifest.id === 'twilio' || manifest.id === 'elevenlabs' && adapter.history === 'day'
+      const requestedWindow = manifest.id === 'twilio' ||
+        ['elevenlabs','mailgun','mailjet','mailersend'].includes(manifest.id) && adapter.history === 'day'
       const ctx = {manifest,asOf:requestedWindow ? asOf : receipt ?? asOf,
         collectedAt:requestedWindow ? receipt ?? collectedAt : collectedAt,
         resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
@@ -153,6 +154,7 @@ export async function collectReports(
         if (noResource) {
           completed = true
           if (trackSources) sources.push({id,status:'no_data'})
+          if(mode==='snapshot'&&!batch[index]!.identityOnly) resourceRefresh.push(...adapter.notFoundResourceRefresh??[])
           continue
         }
         const code = errorCode(result.reason)
@@ -168,7 +170,7 @@ export async function collectReports(
       }
     }
   }
-  if (!completed || (!points.length && !historical.length && !withdrawnCosts.length && !refreshed?.size && error)) {
+  if (!completed || (!points.length && !historical.length && !withdrawnCosts.length && !refreshed?.size && !resourceRefresh.length && error)) {
     const planRestricted = !error && sources.some(source => source.restriction === 'plan_required')
     throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
       errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources ? sources : undefined)

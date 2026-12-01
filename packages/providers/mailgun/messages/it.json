@@ -1,11 +1,14 @@
 {
   "name": "Mailgun",
   "apiKey": "Chiave API",
-  "description": "Limite mensile USA, messaggi fatturabili, uso dei prodotti ed eventi email giornalieri dell’account e dei suoi sottoaccount.",
-  "permissions": "Configura un limite mensile personalizzato e usa una chiave API dell’account con il ruolo Analyst.",
+  "description": "Limiti di invio mensili, messaggi fatturabili, utilizzo dei prodotti ed eventi di consegna giornalieri per regione. Include i sottoaccount supportati dall’API regionale delle metriche.",
+  "permissions": "Usa una chiave dell’account USA/UE. Il ruolo Analyst legge le quote e Developer può interrogare le metriche con POST. Send in Australia richiede la chiave dedicata alla regione contrattuale.",
   "monthly_messages_sent": "Email inviate questo mese",
   "monthly_custom_limit": "Limite mensile personalizzato di email",
   "daily_billable_processed": "Email fatturabili elaborate al giorno",
   "daily_product_usage": "Utilizzo giornaliero per metrica prodotto",
-  "daily_event_count": "Eventi email giornalieri per tipo"
+  "daily_event_count": "Eventi email giornalieri per tipo",
+  "australiaApiKey": "Chiave API dell’account australiano (facoltativa)",
+  "monthly_custom_remaining": "Invii residui del limite mensile personalizzato",
+  "subaccount_count": "Sottoaccount"
 }

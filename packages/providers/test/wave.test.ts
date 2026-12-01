@@ -97,10 +97,11 @@ test('Mailgun reads the US account custom monthly sending limit', async () => {
     assert.equal(new Headers(init?.headers).get('authorization'),'Basic ' + btoa('api:' + key.apiKey))
     return json(text)
   })
-  assert.equal(calls,5)
-  assert.deepEqual(rows.map(r=>[r.metricId,r.value,r.unit,r.kind]),[
-    ['mailgun.monthly_messages_sent','1251','emails','period_total'],
-    ['mailgun.monthly_custom_limit','16000','emails','limit']
+  assert.equal(calls,15)
+  assert.deepEqual(rows.map(r=>[r.metricId,r.value,r.unit,r.kind,r.resourceId]),[
+    ['mailgun.monthly_messages_sent','1251','emails','period_total','region/us'],
+    ['mailgun.monthly_custom_limit','16000','emails','limit','region/us'],
+    ['mailgun.monthly_custom_remaining','14749','emails','gauge','region/us']
   ])
   for (const invalid of [{period:'1d',current:10,limit:50},{period:'1m',current:10},{period:'1m',current:-1,limit:50}]) {
     await assert.rejects(collectProvider('mailgun',key,asOf,async()=>Response.json(invalid)),{code:'invalid_response'})

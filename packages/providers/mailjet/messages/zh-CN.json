@@ -1,7 +1,7 @@
 {
   "name": "Mailjet",
-  "description": "已连接的 Mailjet API 密钥累计发送的电子邮件数量。",
-  "permissions": "请使用 Mailjet 的公开 API 密钥及其私钥。这些凭据也可用于发送电子邮件。",
+  "description": "当前 Mailjet API 密钥的邮件统计和联系人数。",
+  "permissions": "输入公钥和私钥。使用美国基础设施的账户请填写 us；使用默认主机请留空或填写 eu。这组密钥也可用于发送邮件。请分别连接每个子账户。",
   "keyId": "公开 API 密钥",
   "apiKey": "私有 API 密钥",
   "lifetime_messages_sent": "累计发送邮件数",
@@ -13,5 +13,18 @@
   "lifetime_messages_unsubscribed": "累计退订",
   "lifetime_messages_queued": "累计排队邮件",
   "lifetime_messages_deferred": "累计延迟邮件",
-  "daily_event_count": "各类每日邮件事件数"
+  "daily_event_count": "按事件日期与类型统计的每日数量",
+  "apiRegion": "API 区域（eu 或 us）",
+  "lifetime_messages_hard_bounced": "累计硬退信邮件数",
+  "lifetime_messages_soft_bounced": "累计软退信邮件数",
+  "lifetime_workflow_exits": "累计退出工作流次数",
+  "lifetime_messages_processed": "累计处理邮件数",
+  "lifetime_event_count": "按类型统计的累计事件数",
+  "lifetime_event_delay_seconds": "首次打开或首次点击的累计延迟时间",
+  "daily_message_count": "按发送日期与类型统计的每日数量",
+  "daily_event_delay_seconds": "按事件日期统计的首次打开或点击总延迟时间",
+  "daily_message_delay_seconds": "按发送日期统计的首次打开或点击总延迟时间",
+  "contacts_count": "此密钥可见的联系人数",
+  "contact_lists_count": "此密钥可见的联系人列表数",
+  "visible_api_keys_count": "此密钥可见的 API 密钥数"
 }

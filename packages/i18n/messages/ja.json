@@ -373,6 +373,7 @@
   "metric.quality": "品質",
   "metric.requests": "リクエスト",
   "metric.requestsPerSecond": "リクエスト/秒",
+  "metric.requestsPerMinute": "リクエスト/分",
   "metric.runsPerDay": "実行/日",
   "metric.resetAt": "リセット予定日時",
   "metric.resource": "リソース",

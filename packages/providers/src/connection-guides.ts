@@ -139,8 +139,9 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     url: 'https://documentation.mailgun.com/docs/mailgun/user-manual/api-key-mgmt/rbac-mgmt',
     steps: [
       ['open', 'Mailgun → Account Settings → API keys'],
-      ['choose', 'Create key → Analyst → Create Key'],
-      ['copy', 'API key', 'apiKey']
+      ['choose', 'Create key → Analyst (custom cap and subaccounts) or Developer (metrics POST)'],
+      ['copy', 'US/EU account API key', 'apiKey'],
+      ['copy', 'AU account API key (optional, contract only)', 'australiaApiKey']
     ]
   }],
   ['openai', {
@@ -241,7 +242,7 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     url: 'https://www.mailersend.com/help/managing-api-tokens',
     steps: [
       ['open', 'MailerSend → Developer Tools → API tokens'],
-      ['assign', 'Custom access → Analytics → Read'],
+      ['assign', 'Custom access → Analytics → Read; Domains → Read'],
       ['choose', 'Create new token → Expiration → Generate token'],
       ['copy', 'API token', 'apiKey']
     ]
@@ -344,7 +345,8 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     steps: [
       ['open', 'Mailjet → Account settings → API Key Management (Primary and Subaccounts)'],
       ['copy', 'API Key', 'keyId'],
-      ['copy', 'Secret Key saved at creation', 'apiKey']
+      ['copy', 'Secret Key saved at creation', 'apiKey'],
+      ['copy', 'Data region: eu (default) / us', 'apiRegion']
     ]
   }],
   ['grafana', {
