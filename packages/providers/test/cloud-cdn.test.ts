@@ -48,7 +48,7 @@ for (const example of cases) {
       assert.equal(credentials.filter(header => headers.has(header)).length,1)
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,example.id === 'fal' ? 6 : example.id === 'scaleway' ? 3 : example.id === 'bunny' ? 2 : 1)
+    assert.equal(reads,example.id === 'fal' ? 6 : example.id === 'scaleway' ? 3 : example.id === 'bunny' ? 5 : 1)
     assert.deepEqual(rows.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency]),
       example.expected.map(([id,...rest]) => [example.id + '.' + id,...rest]))
     for (const row of rows) {

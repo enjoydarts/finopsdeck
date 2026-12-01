@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Saldo prepagato e ordini in sospeso dell’organizzazione.",
-  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
-  "account_balance": "Saldo del conto",
-  "apiKey": "Chiave o token API",
-  "organizationId": "ID del conto o dell’organizzazione",
-  "billingCurrency": "Valuta originale di fatturazione",
+  "description": "Fondi prepagati, acquisti, ordini da fatturare e domini visibili con il token dell’organizzazione.",
+  "permissions": "Usa un token di accesso personale per una sola organizzazione con il permesso di consultare la fatturazione. Il rilevamento automatico richiede anche la lettura dei dati dell’organizzazione. L’inventario facoltativo dei domini richiede il permesso sia di consultare sia di rinnovare i domini.",
+  "account_balance": "Saldo prepagato disponibile",
+  "apiKey": "Token di accesso personale dell’organizzazione",
+  "organizationId": "ID organizzazione (facoltativo con rilevamento automatico)",
+  "billingCurrency": "Valuta confermata sulla fattura di questa organizzazione (facoltativa)",
   "prepaid_warning_threshold": "Soglia di avviso del saldo prepagato",
-  "annual_purchases": "Acquisti degli ultimi 12 mesi",
-  "outstanding_orders": "Ordini in sospeso"
+  "rolling_12_month_purchases": "Acquisti degli ultimi dodici mesi",
+  "uninvoiced_term_orders": "Importo degli ordini con pagamento differito da fatturare",
+  "prepaid_monthly_invoice": "Raggruppamento mensile delle fatture attivo",
+  "price_grid": "Fascia tariffaria attuale",
+  "domain_count": "Domini visibili",
+  "domain_autorenew_count": "Domini visibili con rinnovo automatico",
+  "domain_autorenew_enabled": "Rinnovo automatico attivo",
+  "domain_days_until_registry_expiry": "Giorni alla scadenza presso il registro"
 }

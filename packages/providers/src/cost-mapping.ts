@@ -8,10 +8,12 @@ const sourceRefs: Readonly<Record<string,string>> = {
   atlas_cloud:'https://www.atlascloud.ai/docs/public-api/model-costs',
   betterstack:'https://betterstack.com/docs/uptime/api/usage/overview/',
   brightdata:'https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown',
+  bunny:'https://core-api-public-docs.b-cdn.net/docs/v3/public.json',
   cloudflare:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
   datadog:'https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/',
   digitalocean:'https://docs.digitalocean.com/reference/api/reference/billing/#balance_get',
   dnsimple:'https://developer.dnsimple.com/v2/billing-charges/',
+  elevenlabs:'https://elevenlabs.io/docs/api-reference/analytics/workspace/cost-usage',
   elastic_cloud:'https://www.elastic.co/docs/api/cloud-billing/operation/operation-gethistoryv1',
   fal:'https://fal.ai/docs/platform-apis/v1/account/focus',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
@@ -53,6 +55,7 @@ const falReportRefs = {
 } as const
 export const falInvoiceCharge = 'fal.focus_invoice_billed_cost'
 export const twilioAccountCharge = 'twilio.daily_account_usage_cost'
+export const elevenlabsWorkspaceCharge = 'elevenlabs.daily_workspace_base_usage_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
@@ -90,7 +93,7 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
-const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','digitalocean','dnsimple','github','grafana',
+const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana',
   'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost'])
@@ -102,6 +105,7 @@ export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
 const recordedGrains = new Map<string,CostRecord['grain']>([
   ['aircloud.daily_cost','daily'],['apify.daily_usage_cost','daily'],
   ['atlas_cloud.daily_model_cost','daily'],['betterstack.previous_day_account_cost','daily'],['brightdata.daily_cost','daily'],
+  ['bunny.monthly_reported_charges','month_to_date'],[elevenlabsWorkspaceCharge,'daily'],
   ['aiven.invoice_total','billing_cycle'], ['aiven.marketplace_cost','billing_cycle'],
   ['datadog.historical_cost','billing_cycle'], ['datadog.estimated_cost','month_to_date'],
   ['digitalocean.month_to_date_usage','month_to_date'], ['digitalocean.invoice_total','billing_cycle'],
@@ -215,6 +219,13 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const brightDay = point.metricId === 'brightdata.daily_cost'
       const aircloudDay = point.metricId === 'aircloud.daily_cost'
       const twilioDay = point.metricId === twilioAccountCharge
+      const bunnyMonth = point.metricId === 'bunny.monthly_reported_charges'
+      const elevenlabsDay = point.metricId === elevenlabsWorkspaceCharge
+      if (bunnyMonth && (point.quality !== 'actual' || point.coverage !== 'account' || point.resourceId !== 'account' ||
+          billingCurrency !== 'USD' || start || end || point.reportedDate)) continue
+      if (elevenlabsDay && (point.quality !== 'actual' || point.coverage !== 'account' || point.completeness !== 'unknown' ||
+          !/^workspace\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(point.resourceId) || !start || !end ||
+          !start.endsWith('T00:00:00.000Z') || Date.parse(end) - Date.parse(start) !== 86_400_000 || end > observedAt)) continue
       if (twilioDay) {
         const owner = evidence?.billingAccountId
         const account = /^account\/(AC[a-f\d]{32})$/i.exec(point.resourceId)?.[1]
@@ -251,7 +262,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const hasBillingPeriod = !datedAccount && !twilioDay && !upcloudUsage && !isAccountUsageDay &&
+      const hasBillingPeriod = !datedAccount && !twilioDay && !bunnyMonth && !elevenlabsDay && !upcloudUsage && !isAccountUsageDay &&
         (!invoiceDocument || ['fastly','heroku','novita'].includes(providerId))
       const billingPeriodStart = !hasBillingPeriod ? null : (herokuInvoice || novitaInvoice || railwayCycle) ? start : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
@@ -259,7 +270,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
       const sourceRevision = !datedAccount && !railwayCycle && !['dnsimple','leaseweb','novita'].includes(providerId) &&
         !isAccountUsageDay && point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
-      if ((grain !== 'billing_cycle' && !datedAccount && (!start || !end)) || (start && end && start >= end) ||
+      if ((grain !== 'billing_cycle' && !datedAccount && !bunnyMonth && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
       if (point.metricId === 'digitalocean.month_to_date_usage') {
         if (!sourceRevision || point.coverage !== 'account') continue
@@ -273,12 +284,12 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billedCost = amount(evidence?.billedCost)
       const billedAxisOnly = invoiceDocument || brightDay
       const focusInputVersion = reportedOnly || billedAxisOnly ? null : evidence?.focusInputVersion ?? null
-      const accountIdentityMissing = datedAccount || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay
+      const accountIdentityMissing = datedAccount || bunnyMonth || elevenlabsDay || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay
       const account = accountIdentityMissing ? undefined : twilioDay
         ? evidence!.billingAccountId!.toLowerCase() : evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const billingAccountKey = account ? await accounts.get(account)! : null
-      const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
+      const resourceId = point.coverage === 'resource' || invoiceDocument || elevenlabsDay ? point.resourceId : null
       const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
       const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita','turso'].includes(providerId)
@@ -309,7 +320,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,
         serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? 'Redis' : providerId === 'openrouter' ? 'Inference' : null),
-        resourceId,metricId:point.metricId,grain,scope:invoiceDocument ? 'resource' : point.coverage,completeness:point.completeness,observedAt
+        resourceId,metricId:point.metricId,grain,scope:invoiceDocument ? 'resource' : point.coverage,
+        completeness:elevenlabsDay ? 'partial' : point.completeness,observedAt
       })
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause

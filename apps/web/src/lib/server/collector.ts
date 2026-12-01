@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','heroku','hyperstack','ionos_cloud',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','elevenlabs','fal','gandi','heroku','hyperstack','ionos_cloud',
   'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','supabase','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
@@ -397,7 +397,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     if (receiptStampedReports.has(target.providerId)) job = {...job,observedAt:snapshotClock()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
     const receivedAt = receiptStampedReports.has(target.providerId) ||
-      ['digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
+      ['bunny','digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor,receivedAt)
@@ -547,8 +547,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
     );
   }
-  // AWS returns an inventory only after all offer pages have completed. The plan read can fail independently.
-  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error || target.providerId === 'aws')) {
+  // These collectors return inventory only after a complete scan. Independent reports can fail.
+  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error || ['aws','gandi'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

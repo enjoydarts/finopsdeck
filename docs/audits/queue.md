@@ -21,7 +21,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
 | BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
 | BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
-| bunny.net | Experimental | Pending | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
+| bunny.net | Experimental | [Batch 17](bunny.md) | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
 | CircleCI | Experimental | Pending | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
 | Civo | Experimental | Pending | [Vendor documentation](https://www.civo.com/api/quota) |
 | ClickHouse Cloud | Experimental | [Batch 5](clickhouse-cloud.md) | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
@@ -37,11 +37,11 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | DNSimple | Experimental | [Batch 11](dnsimple.md) | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
 | Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
 | Elastic Cloud | Experimental | [Batch 5](elastic-cloud.md) | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
-| ElevenLabs | Experimental | Pending | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
+| ElevenLabs | Experimental | [Batch 17](elevenlabs.md) | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
 | fal.ai | Experimental | [Batch 15](fal.md) | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/focus) |
 | Fastly | Experimental | [Batch 8](fastly.md) | [Vendor documentation](https://www.fastly.com/documentation/reference/api/account/invoices/) |
 | Firecrawl | Experimental | Pending | [Vendor documentation](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage) |
-| Gandi | Experimental | Pending | [Vendor documentation](https://api.gandi.net/docs/billing/) |
+| Gandi | Experimental | [Batch 17](gandi.md) | [Vendor documentation](https://api.gandi.net/docs/billing/) |
 | GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
 | GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |

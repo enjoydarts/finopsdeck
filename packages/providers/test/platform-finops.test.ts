@@ -49,9 +49,10 @@ test('bunny.net publishes balances, current expenses and service usage separatel
     ['bunny.daily_bandwidth_bytes','1500','period_total',undefined],
     ['bunny.daily_origin_traffic_bytes','800','period_total',undefined],
     ['bunny.daily_requests_served','20','period_total',undefined],
-    ['bunny.monthly_ai_gateway_charges','0.05','cost','USD'],
+    ['bunny.monthly_ai_gateway_charges','0.05','gauge','USD'],
     ['bunny.monthly_ai_gateway_input_tokens','128','period_total',undefined],
-    ['bunny.monthly_charges','15.89','cost','USD']
+    ['bunny.monthly_component_quantity','128','gauge',undefined],
+    ['bunny.monthly_reported_charges','15.89','cost','USD']
   ])
 })
 
@@ -100,7 +101,7 @@ test('Cloudinary history requests the selected date and attributes the report to
   ])
 })
 
-test('ElevenLabs legacy analytics collects per-product daily credits from the reported unit', async () => {
+test('ElevenLabs workspace analytics collects per-product daily credits from the reported unit', async () => {
   const page = await collectProviderHistory('elevenlabs',{apiKey},'2026-11-25',asOf,async (input,init) => {
     const url = new URL(String(input))
     assert.equal(init?.method,'POST')
@@ -110,11 +111,11 @@ test('ElevenLabs legacy analytics collects per-product daily credits from the re
     if (url.pathname === '/v1/workspace/analytics/usage') return new Response(null,{status:403})
     assert.equal(url.pathname,'/v1/workspace/analytics/query/usage-by-product-over-time')
     assert.deepEqual(request.group_by,['product_type'])
-    return read({columns:['bucket','product_type','total_credits'],column_units:[null,null,'credits'],
+    return read({columns:['bucket','product_type','total_credits'],column_types:['DateTime','String','Float'],column_units:[null,null,'credits'],
       rows:[['2026-11-25T00:00:00Z','text_to_speech',4.5]]})
   })
   assert.deepEqual(page.observations.map(row => [row.metricId,row.value,row.resourceId]),[
-    ['elevenlabs.daily_credits_used','4.5','product/text_to_speech']
+    ['elevenlabs.daily_workspace_product_credits','4.5','product/text_to_speech']
   ])
 })
 
@@ -164,12 +165,12 @@ test('Algolia reports the billable search count only when both documented compon
   assert.deepEqual(incomplete.map(row=>row.metricId),['algolia.daily_search_requests'])
 })
 
-test('ElevenLabs preserves remaining included allowance and exact issued and projected charges', async () => {
+test('ElevenLabs preserves remaining included allowance, open invoice amounts and projected charges', async () => {
   const rows = await collectProvider('elevenlabs',{apiKey},asOf,async input => new URL(String(input)).pathname === '/v1/user/subscription'
     ? read({character_count:135,character_limit:100,voice_slots_used:0,voice_limit:3,current_overage:{amount:'1.25',currency:'eur'},
-      currency:'eur',open_invoices:[{amount_due_cents:1099}],next_invoice:{amount_due_cents:1999}})
+      currency:'eur',has_open_invoices:true,open_invoices:[{amount_due_cents:1099}],next_invoice:{amount_due_cents:1999}})
     : new Response(null,{status:403}))
-  assert.deepEqual(rows.filter(row=>row.kind === 'cost' || row.metricId === 'elevenlabs.characters_remaining').map(row=>[row.metricId,row.value,row.currency,row.quality]),[
+  assert.deepEqual(rows.filter(row=>row.unit === 'money' || row.metricId === 'elevenlabs.characters_remaining').map(row=>[row.metricId,row.value,row.currency,row.quality]),[
     ['elevenlabs.characters_remaining','0',undefined,'actual'],
     ['elevenlabs.current_overage_cost','1.25','EUR','actual'],
     ['elevenlabs.next_invoice_amount','19.99','EUR','estimated'],

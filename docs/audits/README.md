@@ -69,5 +69,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 16 | Twilio | [Audit](twilio.md) |
 | 16 | Turso | [Audit](turso.md) |
 | 16 | Supabase | [Audit](supabase.md) |
+| 17 | ElevenLabs | [Audit](elevenlabs.md) |
+| 17 | bunny.net | [Audit](bunny.md) |
+| 17 | Gandi | [Audit](gandi.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

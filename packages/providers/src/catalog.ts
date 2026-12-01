@@ -278,7 +278,8 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'elevenlabs', name:'ElevenLabs', category:'ai', docsUrl:'https://elevenlabs.io/docs/api-reference/user/subscription/get',
-    origin:'https://api.elevenlabs.io', capabilities:['usage','quota'], auth:'api_key', risk:'read_only', scopes:['user_read'],
+    origin:'https://api.elevenlabs.io', capabilities:['usage','quota','cost'], auth:'api_key', risk:'read_only',
+    scopes:['user_read','workspace_analytics_full_read (optional)'],
     metrics:[['characters_used','characters','period_total'], ['character_limit','characters','limit']]
   }),
   manifest({
@@ -327,7 +328,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'bunny', name:'bunny.net', category:'platform', docsUrl:'https://bunny.net/docs/api-reference/core/statistics/get-statistics',
-    origin:'https://api.bunny.net', capabilities:['usage'], auth:'api_key', risk:'broad',
+    origin:'https://api.bunny.net', capabilities:['usage','cost','balance','quota'], auth:'api_key', risk:'broad',maxRequests:10,
     metrics:[['daily_bandwidth_bytes','bytes','period_total'], ['daily_requests_served','requests','period_total']]
   }),
   manifest({

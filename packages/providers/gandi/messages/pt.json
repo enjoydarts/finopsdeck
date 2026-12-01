@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Saldo pré-pago e pedidos pendentes da organização.",
-  "permissions": "Use credenciais para toda a conta de cobrança.",
-  "account_balance": "Saldo da conta",
-  "apiKey": "Chave ou token de API",
-  "organizationId": "ID da conta ou organização",
-  "billingCurrency": "Moeda de cobrança original",
-  "prepaid_warning_threshold": "Limite de aviso do saldo pré-pago",
-  "annual_purchases": "Compras dos últimos 12 meses",
-  "outstanding_orders": "Pedidos pendentes de pagamento"
+  "description": "Saldo pré-pago, compras, pedidos ainda não faturados e domínios visíveis com o token da organização.",
+  "permissions": "Use um token de acesso pessoal limitado a uma organização, com permissão para consultar o faturamento. A detecção automática também exige permissão para visualizar a organização. O inventário opcional de domínios exige a permissão que permite consultar e renovar domínios.",
+  "account_balance": "Saldo pré-pago disponível",
+  "apiKey": "Token de acesso pessoal da organização",
+  "organizationId": "ID da organização (opcional na detecção automática)",
+  "billingCurrency": "Moeda confirmada na fatura desta organização (opcional)",
+  "prepaid_warning_threshold": "Limite de alerta do saldo pré-pago",
+  "rolling_12_month_purchases": "Compras nos últimos doze meses",
+  "uninvoiced_term_orders": "Valor de pedidos a prazo ainda não faturados",
+  "prepaid_monthly_invoice": "Faturamento mensal consolidado ativado",
+  "price_grid": "Faixa de preços atual",
+  "domain_count": "Domínios visíveis",
+  "domain_autorenew_count": "Domínios visíveis com renovação automática",
+  "domain_autorenew_enabled": "Renovação automática ativada",
+  "domain_days_until_registry_expiry": "Dias até o vencimento no registro"
 }

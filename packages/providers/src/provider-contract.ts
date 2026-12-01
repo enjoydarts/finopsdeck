@@ -32,7 +32,9 @@ const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount
   'apify.daily_tier_unit_price','apify.cycle_tier_unit_price','betterstack.plan_price','betterstack.price_quantity',
   'hyperstack.active_resource_rate','mistral.monthly_metric_unit_price','brightdata.plan_unit_price','brightdata.plan_monthly_commitment',
   'aircloud.realtime_input_price','aircloud.realtime_output_price','aircloud.realtime_cached_input_price',
-  'matmul_cloud.instance_hourly_rate','matmul_cloud.offer_hourly_rate','fal.model_unit_price','fal.serverless_unit_price'])
+  'matmul_cloud.instance_hourly_rate','matmul_cloud.offer_hourly_rate','fal.model_unit_price','fal.serverless_unit_price',
+  'bunny.pull_zone_price_per_byte','bunny.pull_zone_optimizer_monthly_price','bunny.optimizer_monthly_price_per_zone',
+  'bunny.drm_monthly_price_per_library','bunny.drm_price_per_license'])
 const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','runpod-daily-network-volumes','runpod-daily-clusters']
 const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
@@ -51,6 +53,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   brightdata:{billing:['brightdata-cost-products'],balance:['brightdata-balance','brightdata-free-tier'],
     usage:['brightdata-free-tier'],quotas:['brightdata-free-tier'],pricing:['brightdata-pricing'],
     historicalUsage:['brightdata-cost-products'],resources:['brightdata-cost-products','brightdata-cost-zones','brightdata-cost-datasets']},
+  bunny:{billing:['bunny-billing','bunny-billing-records','bunny-zone-summary','bunny-payment-requests'],balance:['bunny-billing'],
+    usage:['bunny-daily-statistics','bunny-billing-components'],resources:['bunny-pull-zones'],historicalUsage:['bunny-daily-statistics']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
     historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
   digitalocean:{billing:['/v2/customers/my/balance','/v2/customers/my/invoices'],
@@ -59,6 +63,11 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   dnsimple:{billing:['dnsimple-billing-charges'],usage:['dnsimple-dns-analytics','dnsimple-zone-analytics'],
     resources:['dnsimple-domains','dnsimple-zones','dnsimple-zone-analytics'],
     historicalUsage:['dnsimple-billing-charges','dnsimple-dns-analytics','dnsimple-zone-analytics']},
+  elevenlabs:{billing:['elevenlabs-invoices','elevenlabs-workspace-cost','elevenlabs-product-cost'],
+    usage:['elevenlabs-subscription','elevenlabs-workspace-credits','elevenlabs-product-cost'],
+    quotas:['elevenlabs-subscription'],resources:['elevenlabs-workspace-cost','elevenlabs-product-cost','elevenlabs-workspace-credits'],
+    historicalUsage:['elevenlabs-workspace-cost','elevenlabs-product-cost','elevenlabs-workspace-credits']},
+  gandi:{balance:['gandi-billing-info'],usage:['gandi-domain-inventory'],resources:['gandi-domain-inventory']},
   elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
     historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
   datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
@@ -154,6 +163,23 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       sourceDocsUrl:offer ? 'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetFreeTierUsage.html' : provider.docsUrl}
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
+  if (provider.id === 'bunny') {
+    const daily = key.startsWith('daily_')
+    const resource = /(?:pull_zone|monthly_component|_record_amount|payment_request|invoice_available)/.test(key)
+    const history = daily || /(?:_record_amount|invoice_available)/.test(key)
+    return {...fallback,scope:daily ? 'unknown' : resource ? 'resource' : 'account',
+      grain:daily ? 'daily' : key.startsWith('monthly_') ? 'monthly' : history ? 'unknown' : 'instant',
+      aggregation:history || key.startsWith('monthly_') ? 'none' : 'last',history,
+      sourceDocsUrl:daily ? provider.docsUrl : 'https://core-api-public-docs.b-cdn.net/docs/v3/public.json'}
+  }
+  if (provider.id === 'elevenlabs') {
+    const daily = key.startsWith('daily_')
+    const workspaceCost = key === 'daily_workspace_base_usage_cost'
+    return {...fallback,scope:workspaceCost ? 'account' : daily || key.startsWith('subscription_') || key === 'character_refresh_period' ? 'resource' : 'unknown',
+      grain:daily ? 'daily' : 'instant',aggregation:daily ? 'none' : 'last',history:daily,
+      sourceDocsUrl:key === 'daily_workspace_product_credits' ? 'https://elevenlabs.io/docs/api-reference/analytics/workspace/usage' :
+        daily ? 'https://elevenlabs.io/docs/api-reference/analytics/workspace/cost-usage' : provider.docsUrl}
+  }
   if (provider.id === 'cloudinary') {
     const cycle = key.includes('cycle') || key === 'credits_used' || key === 'credit_limit'
     const adminRate = key.startsWith('admin_hourly_')
@@ -386,7 +412,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['aws','oci','qdrant','cloudflare','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','cloudinary','fal','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','bunny','cloudinary','elevenlabs','fal','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -428,6 +454,17 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     for (const key of ['billing','balance','historicalUsage'] as const) verificationByCapability[key] = 'planned'
   }
   if (id === 'turso') verificationByCapability.balance = 'planned'
+  if (['bunny','elevenlabs','gandi'].includes(id)) {
+    capabilities.nativeFocus = 'unsupported'
+    verificationByCapability.nativeFocus = 'planned'
+  }
+  if (id === 'gandi') {
+    for (const key of ['billing','historicalUsage','pricing','quotas'] as const) verificationByCapability[key] = 'planned'
+  }
+  if (id === 'elevenlabs') {
+    verificationByCapability.balance = 'planned'
+    verificationByCapability.pricing = 'planned'
+  }
   if (id === 'twilio') verificationByCapability.quotas = 'planned'
   if (id === 'aircloud') verificationByCapability.quotas = 'planned'
   if (id === 'railway' || id === 'betterstack' || id === 'mistral') verificationByCapability.balance = 'planned'
@@ -498,6 +535,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'railway' && (key === 'quotas' || key === 'resources') ||
       id === 'aircloud' && (key === 'pricing' || key === 'resources') ||
       id === 'brightdata' && (key === 'pricing' || key === 'resources') ||
+      id === 'bunny' && (key === 'balance' || key === 'billing' || key === 'usage') ||
+      id === 'elevenlabs' && (key === 'billing' || key === 'quotas') ||
+      id === 'gandi' && key === 'balance' ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
@@ -520,7 +560,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||
       id === 'northflank' && !point.periodStart && point.unit === 'money' || point.metricId === 'hyperstack.credit_threshold'
     const pricing = priceMetrics.has(point.metricId)
-    const billingDetail = ['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
+    const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
     if (pricing && ['aircloud','apify','betterstack','brightdata','matmul_cloud','mistral'].includes(id)) continue
@@ -533,6 +573,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
     if (id === 'atlas_cloud' && point.metricId.startsWith('atlas_cloud.credit_line_')) continue
     if (id === 'novita' && point.metricId.startsWith('novita.monthly_transaction_')) continue
+    if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
+    if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited') states.quotas = 'supported'
     if (['aircloud','brightdata','matmul_cloud'].includes(id) && point.kind === 'gauge' &&
         (point.unit === 'money' || point.unit === 'money_per_hour' || /(?:_enabled|_available|_frozen|_verified)$/.test(point.metricId))) {
       if (point.coverage === 'resource') states.resources = 'supported'

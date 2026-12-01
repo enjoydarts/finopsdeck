@@ -1,4 +1,5 @@
 import {
+  bunnyPageSize, collectBunnyAccountReports, collectBunnyResourcePage, listBunnyResources,
   collectHetznerResourcePage, collectNeonResourcePage, collectPostmarkResourcePage, collectQdrantAccountReports,
   collectQdrantResourcePage, collectSentryResourcePage, collectSupabaseResourcePage, collectTursoAccountReports,
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
@@ -13,7 +14,7 @@ interface AccountResourceCollection {
   batchSize: number;
   historyResources?: boolean;
   supports?(credentials: Record<string,string>): boolean;
-  list(manifest: Manifest, credentials: Record<string,string>, observedAt: string, cursor?: string):
+  list(manifest: Manifest, credentials: Record<string,string>, observedAt: string, cursor?: string, receivedAt?: () => string):
     Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
       Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
@@ -22,6 +23,9 @@ interface AccountResourceCollection {
 }
 
 export const accountResourceCollections: ReadonlyMap<string,AccountResourceCollection> = new Map([
+  ['bunny',{prefix:'pull-zone/',batchSize:bunnyPageSize,
+    list:(manifest,credentials,observedAt,cursor,receivedAt) => listBunnyResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
+    collect:collectBunnyResourcePage,account:collectBunnyAccountReports}],
   ['upstash', {prefix:'redis/', batchSize:4,
     list:async (manifest,credentials,observedAt) => ({resources:await listUpstashResources(manifest,credentials,observedAt)}),
     collect:collectUpstashResourcePage}],
@@ -67,7 +71,7 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
   credentials: Record<string,string>, observedAt: string, cursor: string | null, receivedAt?: () => string): Promise<CollectionPage> {
   if (!cursor || cursor.startsWith(inventoryCursorPrefix)) {
     const [list, account] = await Promise.allSettled([
-      settings.list(manifest,credentials,observedAt,cursor?.slice(inventoryCursorPrefix.length)),
+      settings.list(manifest,credentials,observedAt,cursor?.slice(inventoryCursorPrefix.length),receivedAt),
       !cursor && settings.account ? settings.account(manifest,credentials,observedAt,{receivedAt}) : undefined
     ] as const);
     if (list.status === 'rejected' && (account.status === 'rejected' || !account.value)) {

@@ -1,10 +1,11 @@
+import {bunnyBilling} from '../bunny/adapter.ts'
 import {
   combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError, utcCalendarMonth
 } from '../../plugin-sdk/src/index.ts'
 import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
 import {
-  bunnyBillingFields, bunnyNestedBillingFields, elevenLabsSubscriptionFields, neonProjectGaugeFields,
+  neonProjectGaugeFields,
   neonProjectQuotaFields, neonProjectUsageFields, upstashDailyFields, upstashLimitFields, upstashLiveFields, upstashMonthlyFields
 } from './platform-metrics.ts'
 import { hetznerHistory } from './hetzner-history.ts'
@@ -12,6 +13,7 @@ import { sentryExtraReports } from './report-adapters.ts'
 import { cloudinaryHistory } from './usage-expansion-adapters.ts'
 import {falReports} from '../fal/adapter.ts'
 import {tursoReports} from '../turso/adapter.ts'
+import {elevenlabsSupplementalAdapters} from '../elevenlabs/adapter.ts'
 import { isUpstashCommandUpperBound } from '../upstash/limits.ts'
 import { supabaseUsageReads } from '../supabase/adapter.ts'
 
@@ -119,123 +121,6 @@ function upstashLimits(row: Record<string,unknown>, ctx: ReadContext): RawMetric
 
 function shiftInteger(value: unknown, scale: number): string {
   return decimal(decimal(value,true) + 'e-' + scale)
-}
-
-const elevenInvoiceFields = [
-  ['amount_due_cents','amount'], ['subtotal_cents','subtotal'], ['tax_cents','tax']
-] as const
-
-export function elevenlabsSubscription(row: Record<string,unknown>): RawMetric[] {
-  const details: Details = {}
-  if (row.next_character_count_reset_unix != null) {
-    const resetMs = Number(decimal(row.next_character_count_reset_unix,true)) * 1000
-    if (!Number.isSafeInteger(resetMs) || resetMs >= 253402300800000) throw new ProviderError('invalid_response')
-    details.resetAt = new Date(resetMs).toISOString()
-  }
-  const used = decimal(row.character_count,true)
-  const limit = decimal(row.character_limit,true)
-  const remaining = combineDecimals(limit,used,'subtract')
-  const metrics: RawMetric[] = [
-    ['characters_used',used,details], ['character_limit',limit,details],
-    ['characters_remaining',remaining.startsWith('-') ? '0' : remaining,details],
-    ...optionalFields(row,elevenLabsSubscriptionFields)
-  ]
-  if (row.max_credit_limit_extension != null && row.max_credit_limit_extension !== 'unlimited') {
-    metrics.push(['maximum_credit_overage',row.max_credit_limit_extension,details])
-  }
-  if (row.current_overage != null) {
-    const overage = object(row.current_overage)
-    metrics.push(['current_overage_cost',overage.amount,{...details,currency:currency(overage.currency)}])
-  }
-  if (row.currency == null) return metrics
-  const code = currency(row.currency)
-  if (row.next_invoice != null) {
-    const invoice = object(row.next_invoice)
-    for (const [field,suffix] of elevenInvoiceFields) {
-      if (invoice[field] != null) metrics.push(['next_invoice_' + suffix,shiftInteger(invoice[field],2),{currency:code,quality:'estimated'}])
-    }
-  }
-  if (row.open_invoices != null) {
-    if (!Array.isArray(row.open_invoices)) throw new ProviderError('invalid_response')
-    const invoices = row.open_invoices.map(object)
-    for (const [field,suffix] of elevenInvoiceFields) {
-      if (invoices.length && invoices.every(invoice => invoice[field] != null)) {
-        const sum = invoices.reduce((total,invoice) => total + BigInt(decimal(invoice[field],true)),0n)
-        metrics.push(['open_invoice_' + suffix,shiftInteger(sum.toString(),2),{currency:code}])
-      }
-    }
-  }
-  return metrics
-}
-
-function elevenCostRequest(asOf: string) {
-  const period = previousUtcDay(asOf)
-  return {
-    start_time:Date.parse(period.periodStart), end_time:Date.parse(period.periodEnd), interval_seconds:86_400,
-    group_by:['fiat_currency']
-  }
-}
-
-function elevenCost(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(row.columns) || row.columns.some(column => typeof column !== 'string') ||
-      new Set(row.columns).size !== row.columns.length || !Array.isArray(row.rows)) throw new ProviderError('invalid_response')
-  const period = previousUtcDay(ctx.asOf)
-  const cost = row.columns.indexOf('total_cost')
-  const billed = row.columns.indexOf('total_charge_count')
-  const currencyColumn = row.columns.indexOf('fiat_currency')
-  if (cost < 0 || currencyColumn < 0) throw new ProviderError('invalid_response')
-  const width = row.columns.length
-  const codes = new Set<string>()
-  return row.rows.flatMap((entry): RawMetric[] => {
-    if (!Array.isArray(entry) || entry.length !== width) throw new ProviderError('invalid_response')
-    const code = currency(entry[currencyColumn])
-    if (codes.has(code)) throw new ProviderError('invalid_response')
-    codes.add(code)
-    return [
-      ['daily_base_usage_cost',entry[cost],{...period,currency:code}],
-      ...(billed >= 0 && entry[billed] != null ? [['daily_billed_quantity',entry[billed],{...period,resourceId:'account/' + code.toLowerCase(),coverage:'account'}]] as const : [])
-    ]
-  })
-}
-
-function elevenCreditRequest(asOf: string) {
-  return {...elevenCostRequest(asOf),group_by:['product_type']}
-}
-
-function elevenCredits(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(row.columns) || !Array.isArray(row.column_units) || !Array.isArray(row.rows) ||
-      row.columns.length !== row.column_units.length) throw new ProviderError('invalid_response')
-  if (!row.rows.length) return []
-  const product = row.columns.indexOf('product_type')
-  const credits = row.column_units.indexOf('credits')
-  if (product < 0 || credits < 0 || row.column_units.lastIndexOf('credits') !== credits) throw new ProviderError('invalid_response')
-  const width = row.columns.length
-  const period = previousUtcDay(ctx.asOf)
-  const products = new Set<string>()
-  return row.rows.flatMap((entry): RawMetric[] => {
-    if (!Array.isArray(entry) || entry.length !== width) throw new ProviderError('invalid_response')
-    const key = entry[product]
-    if (typeof key !== 'string' || !/^[a-zA-Z0-9_-]{1,48}$/.test(key) || products.has(key)) throw new ProviderError('invalid_response')
-    products.add(key)
-    return entry[credits] == null ? [] : [['daily_credits_used',entry[credits],{...period,resourceId:'product/' + key,coverage:'resource'}]]
-  })
-}
-
-function bunnyBilling(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const period = utcCalendarMonth(ctx.asOf)
-  const collected: RawMetric[] = []
-  for (const [field,id,unit] of bunnyBillingFields) {
-    if (row[field] == null) continue
-    const details: Details = field.startsWith('Monthly') || field === 'ThisMonthCharges' ? {...period} : {}
-    if (unit === 'money') details.currency = 'USD'
-    collected.push([id,row[field],details])
-  }
-  for (const [field,id] of bunnyNestedBillingFields) {
-    if (row[field] == null) continue
-    const usage = object(row[field])
-    if (usage.TotalUnits != null) collected.push([id,usage.TotalUnits,period])
-  }
-  return collected
 }
 
 function monthPieces(period: {periodStart: string}) {
@@ -361,12 +246,8 @@ export const platformSupplemental = new Map<string, readonly SupplementalAdapter
     {path:'/v2/redis/database/{databaseId}?credentials=hide',auth:'basic',decode:upstashLimits},
     {path:'/v2/redis/stats/{databaseId}?period=7d',auth:'basic',history:'day',snapshot:false,decode:upstashPastDay}
   ]],
-  ['elevenlabs',[
-    {path:'/v1/workspace/analytics/usage',auth:'xi-api-key',history:'day',json:elevenCostRequest,decode:elevenCost},
-    {path:'/v1/workspace/analytics/query/usage-by-product-over-time',auth:'xi-api-key',history:'day',snapshot:false,
-      json:elevenCreditRequest,decode:elevenCredits}
-  ]],
-  ['bunny',[{path:'/billing',auth:'accesskey',decode:bunnyBilling}]],
+  ['elevenlabs',elevenlabsSupplementalAdapters],
+  ['bunny',[bunnyBilling]],
   ['qdrant',[
     {path:qdrantMetering + '/meterings',auth:'qdrant',decode:qdrantMonthly,resourceId:qdrantAccount},
     {path:qdrantMetering + '/meterings',auth:'qdrant',history:'month',snapshot:false,decode:(row,ctx) => qdrantMonthly(row,ctx,true),resourceId:qdrantAccount},

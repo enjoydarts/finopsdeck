@@ -106,7 +106,7 @@ export const cloudinaryMediaFields = [
 
 export const bunnyDailyFields = [
   ['TotalOriginTraffic','daily_origin_traffic_bytes','bytes','period_total'],
-  ['AverageOriginResponseTime','daily_origin_response_ms','ms','gauge'],
+  ['AverageOriginResponseTime','daily_median_origin_response_ms','ms','gauge'],
   ['CacheHitRate','daily_cache_hit_rate','percent','gauge']
 ] as const satisfies readonly Field[]
 export const bunnyDailyChartFields = [
@@ -123,7 +123,7 @@ export const bunnyBillingFields = [
   ['AvailableBalance','available_balance','money','balance'],
   ['CouponBalance','coupon_balance','money','balance'],
   ['LastRechargeBalance','last_recharge_balance','money','gauge'],
-  ['ThisMonthCharges','monthly_charges','money','cost'],
+  ['ThisMonthCharges','monthly_reported_charges','money','cost'],
   ['MonthlyCouponUsage','monthly_coupon_usage','money','period_total'],
   ['MonthlyChargesEUTraffic','monthly_eu_traffic_charges','money','cost'],
   ['MonthlyChargesUSTraffic','monthly_us_traffic_charges','money','cost'],
@@ -250,7 +250,20 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ['cluster_cpu_capacity','cores','limit'],['cluster_ram_capacity_bytes','bytes','limit'],
     ['cluster_disk_capacity_bytes','bytes','limit'],['cluster_gpu_ram_capacity_bytes','bytes','limit']
   ],
-  bunny:[...declared(bunnyDailyFields),...declared(bunnyDailyChartFields),...declared(bunnyBillingFields),...declared(bunnyNestedBillingFields)],
+  bunny:[...declared(bunnyDailyFields),...declared(bunnyDailyChartFields),
+    ...bunnyBillingFields.map(([field,id,unit,kind]):Metric => [id,unit,kind === 'cost' && field !== 'ThisMonthCharges' ? 'gauge' : kind]),
+    ...declared(bunnyNestedBillingFields),
+    ['monthly_pull_zone_bandwidth_bytes','bytes','period_total'],['monthly_pull_zone_bandwidth_limit_bytes','bytes','limit'],
+    ['monthly_pull_zone_charges','money','gauge'],['pull_zone_price_per_byte','money_per_unit','gauge'],
+    ['monthly_pull_zone_bandwidth_unlimited','count','gauge'],['pull_zone_optimizer_monthly_price','money_per_unit','gauge'],
+    ['automatic_recharge_enabled','count','gauge'],
+    ['monthly_pull_zone_credit_usage','credits','gauge'],['monthly_pull_zone_summary_bandwidth_bytes','bytes','period_total'],
+    ['monthly_usage_record_amount','money','gauge'],['payment_record_amount','money','gauge'],['refund_record_amount','money','gauge'],
+    ['coupon_record_amount','money','gauge'],['affiliate_record_amount','money','gauge'],['usage_invoice_available','count','gauge'],
+    ['pending_payment_request_amount','money','gauge'],['pending_payment_request_taxed_amount','money','gauge'],
+    ['optimizer_monthly_price_per_zone','money_per_unit','gauge'],['drm_monthly_price_per_library','money_per_unit','gauge'],
+    ['drm_price_per_license','money_per_unit','gauge'],['monthly_component_usage_charge','money','gauge'],
+    ['monthly_component_quantity','units','gauge']],
   hetzner:[['inbound_traffic_bytes','bytes','gauge'],...declared(hetznerHistoricalMetrics)],
   cloudinary:[
     ...cloudinaryUsageFields.slice(2).flatMap(([,usage,limit,unit]): Metric[] => [[usage,unit,'gauge'],[limit,unit,'limit']]),
@@ -267,11 +280,14 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ['previous_day_cost','money','cost'],['previous_day_requests','requests','period_total']],
   elevenlabs:[
     ...declared(elevenLabsSubscriptionFields),['characters_remaining','characters','gauge'],['maximum_credit_overage','credits','limit'],
-    ['current_overage_cost','money','cost'],['next_invoice_amount','money','cost'],
-    ['next_invoice_subtotal','money','cost'],['next_invoice_tax','money','cost'],
-    ['open_invoice_amount','money','cost'],['open_invoice_subtotal','money','cost'],['open_invoice_tax','money','cost'],
-    ['daily_base_usage_cost','money','cost'],['daily_billed_quantity','units','period_total'],
-    ['daily_credits_used','credits','period_total']
+    ['current_overage_cost','money','gauge'],['next_invoice_amount','money','gauge'],
+    ['next_invoice_subtotal','money','gauge'],['next_invoice_tax','money','gauge'],
+    ['open_invoice_amount','money','gauge'],['open_invoice_subtotal','money','gauge'],['open_invoice_tax','money','gauge'],
+    ['daily_workspace_base_usage_cost','money','cost'],['daily_product_base_usage_cost','money','gauge'],
+    ['daily_product_billed_quantity','units','period_total'],['daily_workspace_product_credits','credits','period_total'],
+    ['overage_unlimited','count','gauge'],['usage_based_billing_entitled','count','gauge'],
+    ['subscription_tier','count','gauge'],['subscription_status','count','gauge'],
+    ['subscription_billing_period','count','gauge'],['character_refresh_period','count','gauge']
   ],
   turso:[
     ['daily_storage_bytes','bytes','gauge'],

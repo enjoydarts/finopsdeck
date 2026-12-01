@@ -93,7 +93,8 @@ test('DigitalOcean uses the upstream data month and retains credit signs', async
 })
 test('ElevenLabs reports the supplied subscription reset',async () => {
   const rows = await collectFixture('elevenlabs')
-  assert.deepEqual(rows.map(row=>row.value), ['99','1000','901'])
+  assert.deepEqual(rows.filter(row=>row.unit==='characters').map(row=>row.value), ['99','1000','901'])
+  assert.equal(rows.find(row=>row.metricId==='elevenlabs.subscription_tier')?.resourceId,'subscription/tier/starter')
   assert.equal(rows[0]?.resetAt,new Date(1796083200000).toISOString())
 })
 test('only fixed GET URLs receive each credential, redirects disabled', async () => {

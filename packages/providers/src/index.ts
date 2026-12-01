@@ -32,6 +32,9 @@ import {collectProjectInventoryPage,usesProjectInventory} from './project-resour
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
 import {applyTursoSubscription} from '../turso/adapter.ts'
+import {collectGandi} from '../gandi/adapter.ts'
+import {collectBunnyPage} from '../bunny/account.ts'
+export {bunnyPageSize,collectBunnyAccountReports,collectBunnyResourcePage,listBunnyResources} from '../bunny/account.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
 import {collectLinodeSnapshot} from '../linode/adapter.ts'
 import {upcloudHistoryFloor,upcloudNetworkUsage} from '../upcloud/adapter.ts'
@@ -109,6 +112,11 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'bunny') return collectBunnyPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if(id==='gandi'){
+    if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectGandi(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id === 'openai') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectOpenAISnapshot(plugin.manifest,credentials,now,fetcher)
@@ -170,7 +178,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     const page = await collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'supabase' || id === 'twilio' || id === 'vultr' ||
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'elevenlabs' || id === 'supabase' || id === 'twilio' || id === 'vultr' ||
         (id === 'turso' && !adapter.history) || adapter === upcloudNetworkUsage ||
         ['aircloud-balance','aircloud-forecast','aircloud-inference-detail','aircloud-invoices','aircloud-transactions','aircloud-prices',
           'apify-account-limits','matmul-billing','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
@@ -203,6 +211,11 @@ export function providerHistoryFloor(id: string, now: number) {
   if (id === 'neon') return neonHistoryFloor(now)
   if (id === 'github') return githubHistoryFloor(now)
   if (id === 'upcloud') return upcloudHistoryFloor
+  if (id === 'bunny') {
+    const floor = new Date(now)
+    floor.setUTCFullYear(floor.getUTCFullYear() - 1)
+    return floor.toISOString().slice(0,10)
+  }
   if (id === 'railway') {
     const day = 86_400_000
     return new Date(Math.ceil((now - 90 * day) / day) * day).toISOString().slice(0,10)
@@ -232,6 +245,7 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id === 'bunny') return collectBunnyPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
@@ -306,7 +320,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
+  if (neonAccount || qdrantAccount || id === 'bunny' || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
     const points: ProviderObservation[] = []

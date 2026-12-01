@@ -29,17 +29,18 @@ test('registrar balances use fixed connection endpoints and keep their original 
 
 test('Gandi only assigns denomination to the fields backed by the source or the confirmed invoice currency',async () => {
   const fetcher: typeof fetch = async input => {
+    if(new URL(String(input)).pathname==='/v5/domain/domains') return new Response(null,{status:403})
     assert.equal(String(input),'https://api.gandi.net/v5/billing/info/org-2')
     return Response.json({grid:'A',annual_balance:50,outstanding_amount:5.1,prepaid:{amount:0,currency:'USD',warning_threshold:10}})
   }
   const credentials = {organizationId:'org-2',apiKey:'fake'}
   const base = await collectProviderPage('gandi',credentials,now,undefined,fetcher)
-  assert.deepEqual(base.observations.map(p => [p.metricId,p.value,p.currency]),[
+  assert.deepEqual(base.observations.filter(p=>p.unit==='money').map(p => [p.metricId,p.value,p.currency]),[
     ['gandi.account_balance','0','USD'],['gandi.prepaid_warning_threshold','10','USD']
   ])
   const page = await collectProviderPage('gandi',{...credentials,billingCurrency:'EUR'},now,undefined,fetcher)
-  assert.deepEqual(page.observations.slice(2).map(p => [p.metricId,p.value,p.currency]),[
-    ['gandi.annual_purchases','50','EUR'],['gandi.outstanding_orders','5.1','EUR']
+  assert.deepEqual(page.observations.slice(2).filter(p=>p.unit==='money').map(p => [p.metricId,p.value,p.currency]),[
+    ['gandi.rolling_12_month_purchases','50','EUR'],['gandi.uninvoiced_term_orders','5.1','EUR']
   ])
 })
 

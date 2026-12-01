@@ -25,9 +25,19 @@ export const domainDefinitions: readonly ProviderDefinition[] = [
   },
   {
     id:'gandi',name:'Gandi',category:'platform',origin:'https://api.gandi.net',
-    docsUrl:'https://api.gandi.net/docs/billing/',auth:'api_token',risk:'read_only',capabilities:['balance','cost'],
-    scopes:['Billing information read'],fields:[org,apiKey,{...billingCurrency,required:false}],
-    metrics:[balance,['prepaid_warning_threshold','money','gauge'],['annual_purchases','money','gauge'],['outstanding_orders','money','cost']]
+    docsUrl:'https://api.gandi.net/docs/billing/',auth:'api_token',risk:'broad',capabilities:['balance','usage'],resources:true,maxRequests:10,
+    scopes:['View billing admin','View organization (automatic discovery)','See and renew domain names (optional)'],
+    fields:[{...org,required:false},apiKey,{...billingCurrency,required:false}],
+    metrics:[balance,['prepaid_warning_threshold','money','gauge'],['rolling_12_month_purchases','money','gauge'],
+      ['uninvoiced_term_orders','money','gauge'],['prepaid_monthly_invoice','count','gauge'],['price_grid','count','gauge'],
+      ['domain_count','count','gauge'],['domain_autorenew_count','count','gauge'],['domain_autorenew_enabled','count','gauge'],
+      ['domain_days_until_registry_expiry','days','gauge']],
+    metadata:{
+      ...Object.fromEntries(['account_balance','prepaid_warning_threshold','rolling_12_month_purchases','uninvoiced_term_orders','prepaid_monthly_invoice','price_grid'].map(key=>
+        [key,{grain:'instant',scope:key==='price_grid'?'resource':'account',aggregation:'last',sourceDocsUrl:'https://api.gandi.net/docs/billing/'}])),
+      ...Object.fromEntries(['domain_count','domain_autorenew_count','domain_autorenew_enabled','domain_days_until_registry_expiry'].map(key=>
+        [key,{grain:'instant',scope:['domain_count','domain_autorenew_count'].includes(key)?'unknown':'resource',aggregation:'last',sourceDocsUrl:'https://api.gandi.net/docs/domains/'}]))
+    }
   },
   {
     id:'dnsimple',name:'DNSimple',category:'platform',origin:'https://api.dnsimple.com',

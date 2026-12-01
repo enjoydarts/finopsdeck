@@ -1,9 +1,12 @@
+import {bunnyDailyPath,bunnyInventoryPath,bunnyUrl} from './bunny.ts'
 import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
 import {falRoutes,falPageBudget,falReportUrl,falCursor} from './fal.ts'
 import {twilioReader,validateTwilioCredentials} from './twilio.ts'
+import {elevenlabsPaths,elevenlabsUsageRequest} from './elevenlabs.ts'
 import {tursoAccountPaths,tursoDatabasePath,tursoInventoryPath} from './turso.ts'
+import {gandiDomainsPath,gandiInfoPath,gandiOrganizationsPath,readGandi} from './gandi.ts'
 import {aircloudRoutes,aircloudPageBudgets,aircloudPageSize} from './aircloud.ts'
 import {cloudinaryAdminPath,cloudinaryBillingPath,cloudinaryPreviousYearPath,cloudinaryOrigins} from './cloudinary.ts'
 import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
@@ -264,9 +267,15 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     return await Promise.race([timeout, (async () => {
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
+      const bunny = requestUrl.origin === 'https://api.bunny.net'
+      if (bunny && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const supabase = requestUrl.origin === 'https://api.supabase.com'
+      const gandi=requestUrl.origin==='https://api.gandi.net'
+      if(gandi&&response.ok&&(response.status!==200||response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       if (supabase && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const elevenlabs = requestUrl.origin === 'https://api.elevenlabs.io'
+      if (elevenlabs && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const twilio = auth === 'twilio'
       if (twilio && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const fal = requestUrl.origin === 'https://api.fal.ai'
@@ -304,7 +313,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        turso || twilio || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -323,7 +332,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -340,6 +349,21 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(manifest.id==='gandi'){
+    if(!manifest.allowedOrigins.includes('https://api.gandi.net')||endpoint.auth!=='bearer'||endpoint.origin!==undefined||
+      endpoint.window||endpoint.json||endpoint.graphql||endpoint.emptyPost||endpoint.responseFormat||endpoint.awsOperation||endpoint.awsNextToken||
+      endpoint.ociGrouping||endpoint.mistralUsage||endpoint.pageParameter||
+      ![gandiOrganizationsPath,gandiInfoPath,gandiDomainsPath].includes(endpoint.path)||
+      (endpoint.path!==gandiOrganizationsPath&&!credentials.organizationId)) throw new ProviderError('invalid_manifest')
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
+      if(used) throw new ProviderError('upstream_error')
+      used=true
+      return readGandi(endpoint.path,credentials.organizationId,url=>fetchProviderJson(url,()=>({method:'GET',
+        headers:{authorization:'Bearer '+credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'bearer'))
+    }}
+  }
   if (manifest.id === 'turso') {
     const origin='https://api.turso.tech'
     const database=endpoint.path===tursoDatabasePath
@@ -369,6 +393,22 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       endpoint.ociGrouping || endpoint.mistralUsage) throw new ProviderError('invalid_manifest')
     return twilioReader(manifest,endpoint.path,credentials,asOf,async(url,init)=>
       (await fetchProviderJson(url,()=>init,fetcher,deadline,'twilio')).payload)
+  }
+  if (manifest.id === 'bunny') {
+    const inventory=endpoint.path===bunnyInventoryPath
+    const stats=endpoint.path===bunnyDailyPath || endpoint.path.startsWith(bunnyDailyPath+'&pullZone=')
+    if (!manifest.allowedOrigins.includes('https://api.bunny.net') || endpoint.auth!=='accesskey' || endpoint.origin || endpoint.json ||
+        endpoint.graphql || endpoint.emptyPost || endpoint.responseFormat || endpoint.awsOperation || endpoint.awsNextToken ||
+        endpoint.ociGrouping || endpoint.mistralUsage || endpoint.window!==(stats?'previous_utc_day_inclusive':undefined) ||
+        endpoint.pageParameter!==(inventory?'page':undefined)) throw new ProviderError('invalid_manifest')
+    bunnyUrl(endpoint.path,asOf)
+    let used=false
+    return {async get(page) {
+      if (used) throw new ProviderError('upstream_error')
+      used=true
+      const url=bunnyUrl(endpoint.path,asOf,page)
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{AccessKey:credentials.apiKey,accept:'application/json'}}),fetcher,deadline,'accesskey')).payload
+    }}
   }
   if (manifest.id === 'supabase') {
     const origin = 'https://api.supabase.com'
@@ -809,6 +849,17 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     body = JSON.stringify(endpoint.json(asOf))
   }
   const cursorOnly = endpoint.pageParameter === 'cursor_only'
+  if (manifest.id === 'elevenlabs' || endpoint.auth === 'xi-api-key') {
+    const subscription=endpoint.path===elevenlabsPaths.subscription
+    const views=endpoint.path===elevenlabsPaths.cost?['workspace','product'] as const:
+      endpoint.path===elevenlabsPaths.credits?['credits'] as const:[]
+    if (manifest.id!=='elevenlabs' || endpoint.auth!=='xi-api-key' || origin!=='https://api.elevenlabs.io' ||
+        endpoint.origin || endpoint.window || endpoint.pageParameter || endpoint.responseFormat || endpoint.graphql ||
+        endpoint.awsOperation || endpoint.awsNextToken || endpoint.emptyPost || url.pathname!==endpoint.path || url.search ||
+        (subscription ? body!==undefined : !asOf || !views.some(view=>body===JSON.stringify(elevenlabsUsageRequest(view,asOf))))) {
+      throw new ProviderError('invalid_manifest')
+    }
+  }
   if (manifest.id === 'brightdata') {
     const exported = endpoint.path === '/costs/export/json'
     const get = ['/status','/customer/balance','/trials/free_tier','/pricing_plans','/billing/autorecharge'].includes(endpoint.path)

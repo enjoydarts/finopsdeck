@@ -1,4 +1,5 @@
 import { supabaseAdapter } from '../supabase/adapter.ts'
+import { elevenlabsSubscriptionAdapter } from '../elevenlabs/adapter.ts'
 import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
 import { awsAdapter } from '../aws/adapter.ts'
 import { ociUsageAdapter } from '../oci/adapter.ts'
@@ -10,7 +11,7 @@ import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
 import { scalewayConsumption } from '../scaleway/billing.ts'
 import { billingUsageAdapters } from './billing-usage-adapters.ts'
 import { organizationUsageAdapters } from './organization-usage-adapters.ts'
-import { upstashStats, elevenlabsSubscription } from './platform-supplemental.ts'
+import { upstashStats } from './platform-supplemental.ts'
 import { openRouterCredits } from '../openrouter/adapter.ts'
 import { digitalOceanBalanceAdapter } from './digitalocean-billing.ts'
 import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type WithdrawnCost } from '../../plugin-sdk/src/index.ts'
@@ -114,5 +115,5 @@ export const adapters = new Map<string,Adapter>([
   ['resend', {path:'/usage', auth:'bearer', decode:resend}],
   ['upstash', {path:'/v2/redis/stats/{databaseId}?period=1h', auth:'basic', decode:upstashStats}],
   ['digitalocean', digitalOceanBalanceAdapter],
-  ['elevenlabs', {path:'/v1/user/subscription', auth:'xi-api-key', decode:elevenlabsSubscription}]
+  ['elevenlabs', elevenlabsSubscriptionAdapter]
 ])

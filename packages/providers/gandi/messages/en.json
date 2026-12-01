@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Prepaid balance and outstanding orders for the organization.",
-  "permissions": "Use credentials for the complete billing account.",
-  "account_balance": "Account balance",
-  "apiKey": "API key or token",
-  "organizationId": "Account or organization ID",
-  "billingCurrency": "Source billing currency",
+  "description": "Prepaid funds, purchases, uninvoiced orders and domains visible to the organization’s token.",
+  "permissions": "Use a personal access token for one organization with View billing admin. Automatic discovery also uses View organization. Domain inventory is optional and requires See and renew domain names, which also permits renewals.",
+  "account_balance": "Available prepaid balance",
+  "apiKey": "Organization personal access token",
+  "organizationId": "Organization ID (optional for automatic discovery)",
+  "billingCurrency": "Invoice currency confirmed for this organization (optional)",
   "prepaid_warning_threshold": "Prepaid balance warning threshold",
-  "annual_purchases": "Purchases over the last 12 months",
-  "outstanding_orders": "Outstanding orders"
+  "rolling_12_month_purchases": "Purchases over the preceding 12 months",
+  "uninvoiced_term_orders": "Uninvoiced payment-term orders",
+  "prepaid_monthly_invoice": "Monthly invoice consolidation enabled",
+  "price_grid": "Current pricing grid",
+  "domain_count": "Visible domains",
+  "domain_autorenew_count": "Visible domains with automatic renewal enabled",
+  "domain_autorenew_enabled": "Automatic renewal enabled",
+  "domain_days_until_registry_expiry": "Days until registry expiry"
 }

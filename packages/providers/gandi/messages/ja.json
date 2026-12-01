@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "組織の前払い残高と未払い注文額。",
-  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
-  "account_balance": "アカウント残高",
-  "apiKey": "APIキーまたはトークン",
-  "organizationId": "アカウントまたは組織ID",
-  "billingCurrency": "請求元の通貨",
+  "description": "組織のトークンで参照できる前払い残高、購入額、未請求注文額、ドメインを表示します。",
+  "permissions": "1つの組織に限定した個人アクセストークンに請求管理の閲覧権限を付与してください。自動検出には組織の閲覧権限も必要です。任意のドメイン一覧には、ドメインの閲覧と更新の両方を許可する権限が必要です。",
+  "account_balance": "利用可能な前払い残高",
+  "apiKey": "組織の個人アクセストークン",
+  "organizationId": "組織ID（自動検出の場合は省略可）",
+  "billingCurrency": "この組織の請求書で確認した通貨（任意）",
   "prepaid_warning_threshold": "前払い残高の警告しきい値",
-  "annual_purchases": "直近12か月の購入額",
-  "outstanding_orders": "未払いの注文額"
+  "rolling_12_month_purchases": "直近12か月の購入額",
+  "uninvoiced_term_orders": "後払い注文の未請求額",
+  "prepaid_monthly_invoice": "月ごとの請求書の集約が有効",
+  "price_grid": "現在の料金ランク",
+  "domain_count": "参照可能なドメイン数",
+  "domain_autorenew_count": "自動更新が有効な参照可能ドメイン数",
+  "domain_autorenew_enabled": "ドメインの自動更新が有効",
+  "domain_days_until_registry_expiry": "レジストリの有効期限までの日数"
 }

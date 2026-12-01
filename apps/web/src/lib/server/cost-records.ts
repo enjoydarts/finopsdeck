@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -228,7 +228,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   const scoped = new Map<string,MonthlyRow[]>();
   let ambiguous = false;
   for (const row of rows) {
-    if (superseded.has(row) || row.metricId === falInvoiceCharge || row.metricId === twilioAccountCharge) continue;
+    if (superseded.has(row) || [elevenlabsWorkspaceCharge,falInvoiceCharge,twilioAccountCharge].includes(row.metricId)) continue;
     const identity = row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
@@ -291,6 +291,15 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
       [...Map.groupBy(family,row => row.resourceId?.toLowerCase()).values()].map(rows => rows.sort(latestFirst)[0]!);
     selected.push(...independent);
     billable.push(...independent);
+  }
+  // Consolidated and child credentials can report the same native workspace day.
+  const workspaceDays = Map.groupBy(rows.filter(row => row.metricId === elevenlabsWorkspaceCharge && row.resourceId && row.chargePeriodStart),
+    row => JSON.stringify([row.resourceId,row.chargePeriodStart]));
+  for (const group of workspaceDays.values()) {
+    const latest = group.sort(latestFirst)[0]!;
+    const snapshot = group.filter(row => row.connectionId === latest.connectionId && row.observedAt === latest.observedAt);
+    selected.push(...snapshot);
+    billable.push(...snapshot);
   }
   return {selected,billable,ambiguous:ambiguous || billable.length < selected.length};
 }

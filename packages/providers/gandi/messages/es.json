@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Saldo prepagado y pedidos pendientes de la organización.",
-  "permissions": "Utiliza credenciales de toda la cuenta de facturación.",
-  "account_balance": "Saldo de la cuenta",
-  "apiKey": "Clave o token de API",
-  "organizationId": "ID de cuenta u organización",
-  "billingCurrency": "Moneda original de facturación",
-  "prepaid_warning_threshold": "Umbral de aviso del saldo prepagado",
-  "annual_purchases": "Compras de los últimos 12 meses",
-  "outstanding_orders": "Pedidos pendientes de pago"
+  "description": "Fondos de prepago, compras, pedidos pendientes de facturar y dominios visibles para el token de la organización.",
+  "permissions": "Usa un token de acceso personal de una sola organización con permiso para ver la administración de facturación. La detección automática también requiere permiso para ver la organización. El inventario opcional de dominios requiere un permiso que permite ver y renovar los dominios.",
+  "account_balance": "Saldo de prepago disponible",
+  "apiKey": "Token de acceso personal de la organización",
+  "organizationId": "ID de la organización (opcional con detección automática)",
+  "billingCurrency": "Moneda confirmada en la factura de esta organización (opcional)",
+  "prepaid_warning_threshold": "Umbral de aviso del saldo de prepago",
+  "rolling_12_month_purchases": "Compras de los últimos doce meses",
+  "uninvoiced_term_orders": "Importe de pedidos con pago aplazado pendientes de facturar",
+  "prepaid_monthly_invoice": "Facturación mensual agrupada activada",
+  "price_grid": "Tarifa vigente",
+  "domain_count": "Dominios visibles",
+  "domain_autorenew_count": "Dominios visibles con renovación automática",
+  "domain_autorenew_enabled": "Renovación automática activada",
+  "domain_days_until_registry_expiry": "Días hasta el vencimiento en el registro"
 }

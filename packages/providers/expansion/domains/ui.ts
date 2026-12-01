@@ -18,9 +18,10 @@ export const domainGuides: readonly (readonly [string,ConnectionGuide])[] = [
   }],
   ['gandi',{
     url:'https://api.gandi.net/docs/billing/',
-    steps:[['open','Gandi Admin → Organizations → select your billing organization'],['copy','Organization ID','organizationId'],
-      ['choose','Sharing → Create a token'],['assign','Read billing information for the organization'],
-      ['copy','Personal access token','apiKey'],['copy','Optional invoice currency for purchases and outstanding orders','billingCurrency']]
+    steps:[['open','Gandi Admin → Organizations → select the billing organization'],['choose','Sharing → Create a token'],
+      ['assign','View billing admin. For domain inventory, optionally add See and renew domain names.'],
+      ['copy','Organization personal access token','apiKey'],['copy','Optional organization ID to select the account explicitly','organizationId'],
+      ['copy','Optional currency confirmed on this organization’s invoices','billingCurrency']]
   }],
   ['dnsimple',{
     url:'https://developer.dnsimple.com/v2/billing-charges/',

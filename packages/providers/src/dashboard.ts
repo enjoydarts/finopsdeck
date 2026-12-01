@@ -36,6 +36,15 @@ const layouts = new Map<string, ProviderDashboardLayout>([
   ['turso', {
     sections: [{id:'billing',label:'billing',metricIds:['turso.issued_invoice_amount','turso.upcoming_invoice_amount']}]
   }],
+  ['bunny', {
+    sections: [{id:'billing',label:'billing',metricIds:['bunny.monthly_reported_charges','bunny.monthly_usage_record_amount',
+      'bunny.monthly_pull_zone_charges','bunny.monthly_component_usage_charge','bunny.monthly_tax_charges']}]
+  }],
+  ['elevenlabs', {
+    sections: [{id:'billing',label:'billing',metricIds:['elevenlabs.daily_workspace_base_usage_cost','elevenlabs.daily_product_base_usage_cost',
+      'elevenlabs.open_invoice_amount','elevenlabs.next_invoice_amount','elevenlabs.current_overage_cost',
+      'elevenlabs.open_invoice_subtotal','elevenlabs.open_invoice_tax','elevenlabs.next_invoice_subtotal','elevenlabs.next_invoice_tax']}]
+  }],
   ['cloudflare', {
     sections: [
       {id:'billing', label:'billing', metricIds:[

@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "組織預付餘額及未付款訂單。",
-  "permissions": "請使用可存取整個帳單帳戶的憑證。",
-  "account_balance": "帳戶余額",
-  "apiKey": "API 金鑰或權杖",
-  "organizationId": "帳戶或組織 ID",
-  "billingCurrency": "帳單原幣別",
+  "description": "顯示組織權杖可存取的預付餘額、採購額、未開立發票的訂單金額及網域。",
+  "permissions": "請使用僅限單一組織的個人存取權杖，並授予檢視帳務管理的權限。自動偵測也需要檢視組織的權限。如需讀取網域清單，還須授予同時允許檢視及續訂網域的權限。",
+  "account_balance": "可用預付餘額",
+  "apiKey": "組織的個人存取權杖",
+  "organizationId": "組織 ID（自動偵測時可省略）",
+  "billingCurrency": "此組織發票上確認的幣別（選填）",
   "prepaid_warning_threshold": "預付餘額警示門檻",
-  "annual_purchases": "最近 12 個月的購買額",
-  "outstanding_orders": "未付款訂單"
+  "rolling_12_month_purchases": "過去 12 個月的採購額",
+  "uninvoiced_term_orders": "延期付款訂單的未開票金額",
+  "prepaid_monthly_invoice": "已啟用按月合併開立發票",
+  "price_grid": "目前的價格級距",
+  "domain_count": "可見網域數",
+  "domain_autorenew_count": "已啟用自動續訂的可見網域數",
+  "domain_autorenew_enabled": "已啟用網域自動續訂",
+  "domain_days_until_registry_expiry": "距註冊管理機構到期日的天數"
 }

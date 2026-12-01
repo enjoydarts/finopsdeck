@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Prepaid-Guthaben und offene Bestellungen der Organisation.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
-  "account_balance": "Kontostand",
-  "apiKey": "API-Schlüssel oder Token",
-  "organizationId": "Konto- oder Organisations-ID",
-  "billingCurrency": "Originale Abrechnungswährung",
+  "description": "Verfügbares Prepaid-Guthaben, Einkäufe, noch nicht abgerechnete Bestellungen und Domains im Sichtbereich des Organisationstokens.",
+  "permissions": "Verwenden Sie ein persönliches Zugriffstoken für eine Organisation mit Leserechten für die Abrechnung. Die automatische Erkennung erfordert zusätzlich Leserechte für die Organisation. Das optionale Domaininventar erfordert die Berechtigung zum Anzeigen und Verlängern von Domains.",
+  "account_balance": "Verfügbares Prepaid-Guthaben",
+  "apiKey": "Persönliches Zugriffstoken der Organisation",
+  "organizationId": "Organisations-ID (bei automatischer Erkennung optional)",
+  "billingCurrency": "Auf der Rechnung dieser Organisation bestätigte Währung (optional)",
   "prepaid_warning_threshold": "Warnschwelle für Prepaid-Guthaben",
-  "annual_purchases": "Käufe der letzten 12 Monate",
-  "outstanding_orders": "Offene Bestellungen"
+  "rolling_12_month_purchases": "Einkäufe der vergangenen zwölf Monate",
+  "uninvoiced_term_orders": "Noch nicht abgerechnete Bestellungen mit Zahlungsziel",
+  "prepaid_monthly_invoice": "Monatliche Sammelrechnung aktiviert",
+  "price_grid": "Aktuelle Preisstaffel",
+  "domain_count": "Sichtbare Domains",
+  "domain_autorenew_count": "Sichtbare Domains mit automatischer Verlängerung",
+  "domain_autorenew_enabled": "Automatische Verlängerung aktiviert",
+  "domain_days_until_registry_expiry": "Tage bis zum Ablauf bei der Registry"
 }

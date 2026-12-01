@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "机构预付余额及未付款订单。",
-  "permissions": "请使用可访问整个账单账户的凭据。",
-  "account_balance": "账户余额",
-  "apiKey": "API 密钥或令牌",
-  "organizationId": "账户或组织 ID",
-  "billingCurrency": "账单原币种",
-  "prepaid_warning_threshold": "预付余额告警阈值",
-  "annual_purchases": "最近 12 个月的采购额",
-  "outstanding_orders": "未付款订单"
+  "description": "显示组织令牌可访问的预付余额、采购额、未开票订单金额和域名。",
+  "permissions": "请使用仅限一个组织的个人访问令牌，并授予查看账单管理的权限。自动识别还需要查看组织的权限。如需读取域名清单，还须授予同时允许查看和续订域名的权限。",
+  "account_balance": "可用预付余额",
+  "apiKey": "组织个人访问令牌",
+  "organizationId": "组织 ID（自动识别时可省略）",
+  "billingCurrency": "此组织发票上确认的币种（可选）",
+  "prepaid_warning_threshold": "预付余额提醒阈值",
+  "rolling_12_month_purchases": "过去 12 个月的采购额",
+  "uninvoiced_term_orders": "延期付款订单的未开票金额",
+  "prepaid_monthly_invoice": "已启用按月合并开票",
+  "price_grid": "当前价格档位",
+  "domain_count": "可见域名数",
+  "domain_autorenew_count": "已启用自动续订的可见域名数",
+  "domain_autorenew_enabled": "已启用域名自动续订",
+  "domain_days_until_registry_expiry": "距注册局到期日的天数"
 }

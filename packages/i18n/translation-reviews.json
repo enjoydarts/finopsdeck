@@ -70,7 +70,7 @@
     ]
   },
   "provider/elevenlabs": {
-    "revision": "94bf56582041d91668d22ecaa4c5fda0013282de0698df3c5ec561503a2c59de",
+    "revision": "7b451b4e2dd7bdb61c06651fcf976024af25d76624c04b2b54af3e800623c77d",
     "locales": [
       "de",
       "es",
@@ -336,7 +336,7 @@
     ]
   },
   "provider/bunny": {
-    "revision": "1720cdce572b48e264ac911b15e43c4b189e7ec2a823ec5e7f5ff2538403b4ee",
+    "revision": "5b96301e0d67c77afc1f2cbbfd1d70f0ac4e7d6e2486b85ebc91410e8433075c",
     "locales": [
       "de",
       "es",
@@ -1316,7 +1316,7 @@
     ]
   },
   "provider/gandi": {
-    "revision": "e48f988d6beb3a4f246a4de826c005bbce6ffb2600cbceb30ef8bdf822b14942",
+    "revision": "b5a9a1ef2eec63434f57252ac7f7129a0d71db2a55e9fd77cfd1201bd4af588b",
     "locales": [
       "de",
       "es",

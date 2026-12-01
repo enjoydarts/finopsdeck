@@ -1,12 +1,18 @@
 {
   "name": "Gandi",
-  "description": "Solde prépayé et commandes en attente de l’organisation.",
-  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
-  "account_balance": "Solde du compte",
-  "apiKey": "Clé ou jeton API",
-  "organizationId": "Identifiant du compte ou de l’organisation",
-  "billingCurrency": "Devise de facturation d’origine",
+  "description": "Solde prépayé, achats, commandes à facturer et domaines visibles avec le jeton de l’organisation.",
+  "permissions": "Utilisez un jeton d’accès personnel limité à une organisation avec le droit de consulter sa facturation. La détection automatique exige aussi le droit de consulter l’organisation. L’inventaire facultatif des domaines nécessite un droit qui permet à la fois de les consulter et de les renouveler.",
+  "account_balance": "Solde prépayé disponible",
+  "apiKey": "Jeton d’accès personnel de l’organisation",
+  "organizationId": "Identifiant de l’organisation (facultatif en détection automatique)",
+  "billingCurrency": "Devise confirmée sur la facture de cette organisation (facultatif)",
   "prepaid_warning_threshold": "Seuil d’alerte du solde prépayé",
-  "annual_purchases": "Achats des 12 derniers mois",
-  "outstanding_orders": "Commandes en attente de paiement"
+  "rolling_12_month_purchases": "Achats des douze derniers mois",
+  "uninvoiced_term_orders": "Montant des commandes à paiement différé restant à facturer",
+  "prepaid_monthly_invoice": "Regroupement mensuel des factures activé",
+  "price_grid": "Grille tarifaire actuelle",
+  "domain_count": "Domaines visibles",
+  "domain_autorenew_count": "Domaines visibles avec renouvellement automatique",
+  "domain_autorenew_enabled": "Renouvellement automatique activé",
+  "domain_days_until_registry_expiry": "Jours avant expiration auprès du registre"
 }

@@ -17,6 +17,70 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+test('Bunny current charges and ElevenLabs daily base usage retain reported evidence only',async () => {
+  const bunny:ProviderObservation = {...cloud,metricId:'bunny.monthly_reported_charges',value:'14.25',periodStart:undefined,periodEnd:undefined};
+  const elevenlabs:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',
+    resourceId:'workspace/workspace.example',value:'0',currency:'EUR'};
+  const [current] = await mapCostRecords('bunny','cdn',[bunny]);
+  const [daily] = await mapCostRecords('elevenlabs','audio',[elevenlabs]);
+  assert.ok(current && daily);
+  assert.deepEqual([current.grain,current.reportedCost,current.billingPeriodStart,current.chargePeriodStart],['month_to_date','14.25',null,null]);
+  assert.deepEqual([daily.grain,daily.reportedCost,daily.billingCurrency,daily.billingPeriodStart,daily.chargePeriodStart,daily.chargePeriodEnd,daily.completeness],
+    ['daily','0','EUR',null,start,end,'partial']);
+  for (const row of [current,daily]) {
+    assert.deepEqual([row.billedCost,row.effectiveCost,row.contractedCost,row.listCost,row.billingAccountKey,row.focusInputVersion],Array(6).fill(null));
+  }
+  assert.deepEqual(await mapCostRecords('bunny','cdn',[
+    {...bunny,periodStart:start,periodEnd:end},{...bunny,resourceId:'pull-zone/2'},
+    {...bunny,currency:'EUR'},{...bunny,metricId:'bunny.payment_record_amount'},
+  ]),[]);
+  assert.deepEqual(await mapCostRecords('elevenlabs','audio',[
+    {...elevenlabs,periodEnd:observedAt},{...elevenlabs,periodStart:undefined},{...elevenlabs,resourceId:'account'},
+    {...elevenlabs,metricId:'elevenlabs.open_invoice_amount'},{...elevenlabs,metricId:'elevenlabs.daily_product_base_usage_cost'},
+  ]),[]);
+  assert.deepEqual(await mapCostRecords('gandi','registrar',[{...cloud,metricId:'gandi.uninvoiced_term_orders'}]),[]);
+});
+
+test('amount provenance migration archives unsupported API readings and keeps attributable values',() => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  for (const [provider,retired,retained] of [
+    ['bunny','bunny.monthly_charges','bunny.account_balance'],
+    ['elevenlabs','elevenlabs.daily_base_usage_cost','elevenlabs.characters_used'],
+    ['gandi','gandi.outstanding_orders','gandi.account_balance'],
+  ]) {
+    sql.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected',?,0)`)
+      .run(provider,provider,'fixture',observedAt);
+    for (const table of ['observations','metric_current']) {
+      const write = sql.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+        quality,coverage,completeness,observed_at,period_start,period_end) VALUES (?,'account',?,?,?,'money','USD',?,'actual','account','unknown',?,?,?)`);
+      write.run(provider,retired,'cost','7','api',observedAt,start,end);
+      write.run(provider,retained,'balance','2','api',observedAt,null,null);
+    }
+  }
+  migrate('0041_provider_amount_provenance');
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM unverified_provider_observations_0041').get()?.n,3);
+  for (const table of ['observations','metric_current']) {
+    assert.deepEqual(sql.prepare(`SELECT value FROM ${table} ORDER BY connection_id`).all().map(row => row.value),['2','2','2']);
+  }
+});
+
+test('ElevenLabs workspace day is counted once across consolidated and child credentials',async () => {
+  const parent = 'parent', child = 'child';
+  const point:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',resourceId:'workspace/A',value:'20'};
+  const rows = [
+    ...await mapCostRecords('elevenlabs',parent,[point,{...point,resourceId:'workspace/B',value:'40'},{...point,currency:'EUR',value:'8'}]),
+    ...await mapCostRecords('elevenlabs',child,[{...point,observedAt:'2026-11-25T00:00:00.000Z',value:'21'}]),
+  ].map(row=>({...row,providerId:'elevenlabs'}));
+  const scope = [parent,child].map(id => ({id,providerId:'elevenlabs'}));
+  const result = selectMonthlyCostRows(rows,scope);
+  assert.deepEqual(result.billable.map(row=>[row.resourceId,row.billingCurrency,row.reportedCost]).sort(),
+    [['workspace/A','USD','21'],['workspace/B','USD','40']]);
+  assert.equal(result.ambiguous,false);
+  assert.ok(result.billable.every(row=>row.billingAccountKey === null && row.billedCost === null && row.completeness === 'partial'));
+});
+
 test('Twilio account hierarchy counts whole-account usage once and keeps separate owner scopes',async () => {
   const parent='AC'+'a'.repeat(32), child='AC'+'b'.repeat(32), other='AC'+'c'.repeat(32);
   const mock = async (connectionId:string,sid:string,owner:string,value:string,observedAt:string,currency = 'USD') => {

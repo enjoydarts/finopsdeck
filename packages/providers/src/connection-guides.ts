@@ -228,11 +228,11 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['elevenlabs', {
-    url: 'https://elevenlabs.io/docs/help-center/technical/how-do-i-authorize-myself-using-an-api-key',
+    url: 'https://elevenlabs.io/docs/overview/administration/workspaces/api-keys',
     steps: [
       ['open', 'ElevenLabs → Developers → API Keys'],
       ['choose', 'Restricted API key'],
-      ['assign', 'user_read'],
+      ['assign', 'user_read · workspace_analytics_full_read'],
       ['copy', 'API key', 'apiKey']
     ]
   }],
