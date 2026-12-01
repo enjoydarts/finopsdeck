@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "所選區域的組織並行用量與裝置配額。",
+  "description": "所選區域的組織並行數、目前配額、團隊占比與每日測試活動。",
   "permissions": "使用此資料中心的使用者名稱與存取金鑰。",
   "keyId": "使用者名稱",
   "apiKey": "存取金鑰",
@@ -9,5 +9,22 @@
   "vms_in_use": "使用中的 Windows/Android 虛擬機器",
   "mac_vm_limit": "Mac 虛擬機器上限",
   "vm_limit": "Windows/Android 虛擬機器上限",
-  "real_device_limit": "實體裝置上限"
+  "real_device_limit": "實體裝置上限",
+  "team_mac_vms_in_use": "團隊 · 使用中的 Mac 虛擬機器",
+  "team_vms_in_use": "團隊 · 使用中的 Windows/Android 虛擬機器",
+  "team_mac_vm_limit": "團隊 · Mac 虛擬機器上限",
+  "team_vm_limit": "團隊 · Windows/Android 虛擬機器上限",
+  "team_real_device_limit": "團隊 · 實體裝置上限",
+  "daily_peak_concurrency": "每日最高並行數",
+  "daily_min_concurrency": "每日最低並行數",
+  "daily_team_peak_share": "組織達到並行峰值時的團隊占比（%）",
+  "daily_team_mean_concurrency": "組織達到並行峰值時的團隊平均並行數",
+  "analytics_total_limit": "目前的並行總上限",
+  "analytics_resource_limit": "目前的資源並行上限",
+  "analytics_original_total_limit": "原始並行總上限",
+  "analytics_original_resource_limit": "原始資源並行上限",
+  "daily_activity_jobs": "此序列的每日工作數",
+  "daily_activity_minutes": "此序列的每日測試分鐘數",
+  "daily_activity_peak": "此序列的每日最高並行數",
+  "daily_activity_mean": "此序列的每日平均並行數"
 }

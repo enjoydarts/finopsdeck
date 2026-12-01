@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "Organization concurrency and device allowances in the selected region.",
+  "description": "Regional organization concurrency, current allocations, team shares and daily test activity.",
   "permissions": "Use your Sauce Labs username and access key for this data center.",
   "keyId": "Username",
   "apiKey": "Access key",
@@ -9,5 +9,22 @@
   "vms_in_use": "Windows/Android VMs in use",
   "mac_vm_limit": "Mac VM limit",
   "vm_limit": "Windows/Android VM limit",
-  "real_device_limit": "Real device limit"
+  "real_device_limit": "Real device limit",
+  "team_mac_vms_in_use": "Team · Mac VMs in use",
+  "team_vms_in_use": "Team · Windows/Android VMs in use",
+  "team_mac_vm_limit": "Team · Mac VM limit",
+  "team_vm_limit": "Team · Windows/Android VM limit",
+  "team_real_device_limit": "Team · Real device limit",
+  "daily_peak_concurrency": "Daily peak concurrency",
+  "daily_min_concurrency": "Daily minimum concurrency",
+  "daily_team_peak_share": "Team share of organization peak (%)",
+  "daily_team_mean_concurrency": "Mean team concurrency at the organization peak",
+  "analytics_total_limit": "Current total concurrency limit",
+  "analytics_resource_limit": "Current resource concurrency limit",
+  "analytics_original_total_limit": "Original total concurrency limit",
+  "analytics_original_resource_limit": "Original resource concurrency limit",
+  "daily_activity_jobs": "Daily jobs in this activity series",
+  "daily_activity_minutes": "Daily test minutes in this activity series",
+  "daily_activity_peak": "Daily peak concurrency in this activity series",
+  "daily_activity_mean": "Daily mean concurrency in this activity series"
 }

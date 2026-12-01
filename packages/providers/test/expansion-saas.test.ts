@@ -21,12 +21,14 @@ function mock(origin: string, routes: Routes, authorization: string, accept?:str
 const basic = 'Basic ' + btoa('user:example')
 const bearer = 'Bearer example'
 
-test('BrowserStack keeps plan-wide concurrency and queue limits distinct',async()=>{
-  const page=await collectProviderPage('browserstack',{...key,keyId:'user'},now,undefined,mock('https://api.browserstack.com',{
+test('BrowserStack keeps the Automate caller’s capacity, queue and team allocation distinct',async()=>{
+  const automate=mock('https://api.browserstack.com',{
     '/automate/plan.json':{parallel_sessions_running:2,parallel_sessions_max_allowed:10,queued_sessions:0,queued_sessions_max_allowed:50,team_parallel_sessions_max_allowed:3}
-  },basic))
+  },basic)
+  const page=await collectProviderPage('browserstack',{...key,keyId:'user'},now,undefined,(input,init)=>
+    String(input)==='https://api.browserstack.com/automate/plan.json'?automate(input,init):Promise.resolve(new Response(null,{status:403})))
   assert.deepEqual(page.observations.map(x=>[x.metricId,x.value]),[
-    ['browserstack.running_sessions','2'],['browserstack.session_limit','10'],['browserstack.queued_sessions','0'],['browserstack.queue_limit','50']])
+    ['browserstack.running_sessions','2'],['browserstack.session_limit','10'],['browserstack.queued_sessions','0'],['browserstack.queue_limit','50'],['browserstack.team_session_limit','3']])
 })
 test('Sauce Labs reads organization allocations for the selected region and omits unreliable real device usage',async()=>{
   const site='api.eu-central-1.saucelabs.com'
@@ -62,10 +64,13 @@ test('Sumo Logic keeps a fractional forecast separate from actual contract credi
 })
 test('PagerDuty reports each license separately and preserves unlimited availability as absent',async()=>{
   const site='api.eu.pagerduty.com'
-  const page=await collectProviderPage('pagerduty',{...key,site},now,undefined,mock('https://'+site,{
+  const licenses=mock('https://'+site,{
     '/licenses':{licenses:[{id:'P123',current_value:13,allocations_available:17},{id:'P456',current_value:9,allocations_available:null}]}
-  },'Token token=example','application/vnd.pagerduty+json;version=2'))
-  assert.deepEqual(page.observations.map(x=>[x.value,x.resourceId]),[['13','license/P123'],['17','license/P123'],['9','license/P456']])
+  },'Token token=example','application/vnd.pagerduty+json;version=2')
+  const page=await collectProviderPage('pagerduty',{...key,site},now,undefined,(url,init)=>
+    init?.method==='POST'?Promise.resolve(new Response(null,{status:403})):licenses(url,init))
+  assert.deepEqual(page.observations.map(x=>[x.value,x.resourceId]),[['13','license/P123'],['17','license/P123'],['30','license/P123'],['9','license/P456']])
+  assert.equal(page.observations.at(-1)?.quotaLimitKind,'unlimited')
 })
 test('Segment selects the requested UTC date from cumulative workspace records across the month boundary',async()=>{
   const site='eu1.api.segmentapis.com'
@@ -114,8 +119,8 @@ test('Regional credentials are never sent to an unlisted origin',async()=>{
 test('PagerDuty rejects duplicate license series',async()=>{
   const site='api.pagerduty.com'
   const payload={id:'P123',current_value:2,allocations_available:1}
-  const run=collectProviderPage('pagerduty',{...key,site},now,undefined,mock('https://'+site,{
-    '/licenses':{licenses:[payload,payload]}
-  },'Token token=example'))
+  const licenses=mock('https://'+site,{'/licenses':{licenses:[payload,payload]}},'Token token=example')
+  const run=collectProviderPage('pagerduty',{...key,site},now,undefined,(url,init)=>
+    init?.method==='POST'?Promise.resolve(new Response(null,{status:403})):licenses(url,init))
   await assert.rejects(run,{code:'invalid_response'})
 })

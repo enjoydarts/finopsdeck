@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "所选区域的组织并发使用量和设备配额。",
+  "description": "所选区域的组织并发数、当前配额、团队占比和每日测试活动。",
   "permissions": "使用此数据中心的用户名和访问密钥。",
   "keyId": "用户名",
   "apiKey": "访问密钥",
@@ -9,5 +9,22 @@
   "vms_in_use": "正在使用的 Windows/Android 虚拟机",
   "mac_vm_limit": "Mac 虚拟机上限",
   "vm_limit": "Windows/Android 虚拟机上限",
-  "real_device_limit": "真机上限"
+  "real_device_limit": "真机上限",
+  "team_mac_vms_in_use": "团队 · 正在使用的 Mac 虚拟机",
+  "team_vms_in_use": "团队 · 正在使用的 Windows/Android 虚拟机",
+  "team_mac_vm_limit": "团队 · Mac 虚拟机上限",
+  "team_vm_limit": "团队 · Windows/Android 虚拟机上限",
+  "team_real_device_limit": "团队 · 真机上限",
+  "daily_peak_concurrency": "每日最高并发数",
+  "daily_min_concurrency": "每日最低并发数",
+  "daily_team_peak_share": "组织达到并发峰值时的团队占比（%）",
+  "daily_team_mean_concurrency": "组织达到并发峰值时的团队平均并发数",
+  "analytics_total_limit": "当前并发总上限",
+  "analytics_resource_limit": "当前资源并发上限",
+  "analytics_original_total_limit": "原始并发总上限",
+  "analytics_original_resource_limit": "原始资源并发上限",
+  "daily_activity_jobs": "此序列每日任务数",
+  "daily_activity_minutes": "此序列每日测试分钟数",
+  "daily_activity_peak": "此序列每日最高并发数",
+  "daily_activity_mean": "此序列每日平均并发数"
 }

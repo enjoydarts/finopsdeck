@@ -13,6 +13,12 @@ export class ReauthorizationRequired extends ProviderError {
     super('unauthorized', undefined, undefined, sources);
   }
 }
+/** The token endpoint gave an explicit throttling response before a new grant was accepted. */
+export class OAuthTokenThrottled extends ProviderError {
+  constructor(retryAt?:number) {
+    super('rate_limited',retryAt,429);
+  }
+}
 type Values = Record<string, string>;
 
 export function oauthToken(value: unknown): value is string {
@@ -20,8 +26,9 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert' | 'pagerduty';
   issuer: string;
+  responseIssuers?: ReadonlySet<string>;
   name: string;
 }
 
@@ -94,7 +101,8 @@ export async function beginOAuthAttempt(
     clientId,
     ...(clientSecret ? { clientSecret } : {}),
     ...(clientState===undefined?{}:{clientState}),
-    ...(expectedAccount ? { expectedAccount } : {})
+    ...(expectedAccount ? { expectedAccount } : {}),
+    ...(provider.id==='pagerduty'&&previous?.site?{previousSite:previous.site}:{})
   });
   const now = Date.now();
   const [, saved] = await env.DB.batch([
@@ -133,12 +141,14 @@ export async function consumeOAuthAttempt(
 ) {
   const params = callback.searchParams;
   const state = params.get('state');
+  const callbackIssuer=params.get('iss');
   if (
     !isToken(session) ||
     !isToken(state) ||
     callback.pathname !== '/oauth/callback/' + provider.id ||
     ['state', 'iss', 'code', 'error'].some((key) => params.getAll(key).length > 1) ||
-    ((requireIssuer || params.has('iss')) && params.get('iss') !== provider.issuer)
+    ((requireIssuer || callbackIssuer!==null) && (callbackIssuer===null ||
+      !(provider.responseIssuers?.has(callbackIssuer) ?? callbackIssuer===provider.issuer)))
   )
     throw invalid();
   const stateHash = await digestToken(state);
@@ -154,13 +164,13 @@ export async function consumeOAuthAttempt(
   if (params.has('error')) return null;
   const code = params.get('code');
   if (!oauthToken(code)) throw invalid();
-  const { verifier, clientId, clientSecret, expectedAccount, clientState } = await decryptCredentials(
+  const { verifier, clientId, clientSecret, expectedAccount, clientState, previousSite } = await decryptCredentials(
     env.DATA_ENCRYPTION_KEY_V1,
     'oauth-state:' + stateHash,
     attempt.encrypted
   );
   if (!isToken(verifier) || !clientId) throw invalid();
-  return { attempt, clientId, clientSecret, expectedAccount, clientState, params: {
+  return { attempt, clientId, clientSecret, expectedAccount, clientState, previousSite, params: {
     grant_type: 'authorization_code', code, redirect_uri: callback.origin + callback.pathname, code_verifier: verifier
   }};
 }
@@ -237,7 +247,13 @@ export async function rotateOAuthGrant<T extends Values>(
   let rotated;
   try {
     rotated = await exchange();
-  } catch {
+  } catch (cause) {
+    if(cause instanceof OAuthTokenThrottled){
+      const released=await db.prepare(`UPDATE outbound_oauth_grants SET refresh_owner=NULL,refresh_until=NULL
+        WHERE connection_id=? AND refresh_owner=? AND version=?`).bind(id,owner,claim.version).run();
+      if(released.meta.changes)throw cause;
+      throw new ReauthorizationRequired();
+    }
     await db
       .prepare('UPDATE outbound_oauth_grants SET reauthorize=1 WHERE connection_id=? AND refresh_owner=?')
       .bind(id, owner)

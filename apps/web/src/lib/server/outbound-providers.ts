@@ -5,6 +5,7 @@ import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/inde
 import { collectGitHubApp, collectGitHubAppHistory } from './github-app.ts';
 import { collectEmailOAuth, type EmailOAuthId } from './email-provider-oauth.ts';
 import { collectCloudConvertOAuth } from './cloudconvert-oauth.ts';
+import { collectPagerDutyOAuth } from './pagerduty-oauth.ts';
 import { collectSumologicOAuth } from './sumologic-oauth.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
@@ -17,7 +18,7 @@ interface OutboundProvider {
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions';
   failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
@@ -48,6 +49,12 @@ export const outboundProviders = new Map<string, OutboundProvider>([
     setupGuide:'https://cloudconvert.com/dashboard/api/v2/clients',
     setupDescriptionKey:'connections.cloudconvertPermissions',failureKey:'connections.emailOAuthFailed',
     canceledKey:'connections.emailOAuthCanceled',collect:collectCloudConvertOAuth
+  }],
+  ['pagerduty',{
+    transport:'pagerduty-oauth',setupAction:'/oauth/connect/pagerduty',setupFields:['site'],configuredClient:'confidential',
+    setupGuide:'https://docs.pagerduty.com/developer/oauth-functionality',
+    setupDescriptionKey:'connections.pagerdutyPermissions',failureKey:'connections.emailOAuthFailed',
+    canceledKey:'connections.emailOAuthCanceled',collect:collectPagerDutyOAuth
   }],
   ['sumologic',{
     transport:'sumologic-oauth',setupAction:'/oauth/connect/sumologic',setupFields:['site'],configuredClient:'confidential',reconnect:false,

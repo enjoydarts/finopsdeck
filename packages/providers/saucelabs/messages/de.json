@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "Parallelnutzung und Gerätelimits der Organisation in der gewählten Region.",
+  "description": "Regionale Parallelität der Organisation, aktuelle Zuteilungen, Teamanteile und tägliche Testaktivität.",
   "permissions": "Benutzername und Zugriffsschlüssel für dieses Rechenzentrum verwenden.",
   "keyId": "Benutzername",
   "apiKey": "Zugriffsschlüssel",
@@ -9,5 +9,22 @@
   "vms_in_use": "Genutzte Windows-/Android-VMs",
   "mac_vm_limit": "Mac-VM-Limit",
   "vm_limit": "Windows-/Android-VM-Limit",
-  "real_device_limit": "Limit physischer Geräte"
+  "real_device_limit": "Limit physischer Geräte",
+  "team_mac_vms_in_use": "Team · Genutzte Mac-VMs",
+  "team_vms_in_use": "Team · Genutzte Windows-/Android-VMs",
+  "team_mac_vm_limit": "Team · Mac-VM-Limit",
+  "team_vm_limit": "Team · Windows-/Android-VM-Limit",
+  "team_real_device_limit": "Team · Limit physischer Geräte",
+  "daily_peak_concurrency": "Höchste Parallelität pro Tag",
+  "daily_min_concurrency": "Niedrigste Parallelität pro Tag",
+  "daily_team_peak_share": "Teamanteil an der Spitzenlast der Organisation (%)",
+  "daily_team_mean_concurrency": "Mittlere Teamparallelität bei Spitzenlast der Organisation",
+  "analytics_total_limit": "Aktuelles Gesamtlimit für parallele Tests",
+  "analytics_resource_limit": "Aktuelles Ressourcenlimit für parallele Tests",
+  "analytics_original_total_limit": "Ursprüngliches Gesamtlimit für parallele Tests",
+  "analytics_original_resource_limit": "Ursprüngliches Ressourcenlimit für parallele Tests",
+  "daily_activity_jobs": "Tägliche Jobs dieser Zeitreihe",
+  "daily_activity_minutes": "Tägliche Testminuten dieser Zeitreihe",
+  "daily_activity_peak": "Höchste tägliche Parallelität dieser Zeitreihe",
+  "daily_activity_mean": "Mittlere tägliche Parallelität dieser Zeitreihe"
 }

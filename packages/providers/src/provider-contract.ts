@@ -64,6 +64,10 @@ const segmentWorkspace=['segment-workspace-api-calls','segment-workspace-mtu','s
 const segmentResources=['segment-source-api-calls','segment-source-mtu','segment-source-event-volume']
 const algoliaUsageSources=['algolia-application-usage','algolia-operation-and-capacity']
 const sumoQuotas=[sumoSources.status,sumoSources.children,sumoSources.monitors,sumoSources.slos,sumoSources.ingest,...quotaSources.map(([, ,source])=>source)]
+const browserStackUsage=['browserstack-automate-plan','browserstack-app-plan','browserstack-app-pool','browserstack-js-status']
+const sauceHistory=['saucelabs-vdc-usage','saucelabs-rdc-usage','saucelabs-org-activity']
+const pagerDutyHistory=['pagerduty-advance-usage','pagerduty-incident-usage']
+const operationsProviders=['browserstack','saucelabs','pagerduty']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
     usage:[aimlapiSources.cost,aimlapiSources.usage,aimlapiSources.managed,aimlapiSources.models,aimlapiSources.managedModels],
@@ -81,6 +85,12 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
   bird:{balance:['bird-legacy-balance','bird-wallets'],usage:birdDailySources,historicalUsage:birdDailySources,
     quotas:['bird-workspace-quotas','bird-workspace-rates']},
+  browserstack:{usage:browserStackUsage,quotas:[...browserStackUsage,'browserstack-team-allocation'],
+    resources:['browserstack-app-pool','browserstack-team-allocation']},
+  saucelabs:{usage:['saucelabs-live-concurrency',...sauceHistory],quotas:['saucelabs-live-concurrency',...sauceHistory.slice(0,2)],
+    historicalUsage:sauceHistory,resources:['saucelabs-live-concurrency',...sauceHistory]},
+  pagerduty:{usage:['pagerduty-licenses',...pagerDutyHistory],quotas:['pagerduty-licenses'],
+    resources:['pagerduty-licenses','pagerduty-advance-usage'],historicalUsage:pagerDutyHistory},
   bulksms:{balance:['bulksms-profile'],quotas:['bulksms-profile'],
     usage:['bulksms-message-counts','bulksms-message-parts','bulksms-message-credits'],
     historicalUsage:['bulksms-message-counts','bulksms-message-parts','bulksms-message-credits']},
@@ -595,7 +605,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (['aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
+  if ([...operationsProviders,'aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -708,7 +718,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['brevo','cloudconvert','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['brevo','cloudconvert','pagerduty','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -776,7 +786,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key) ||
       id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas' ||
       ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key) ||
-      ['segment','sumologic'].includes(id) && (key==='usage'||key==='quotas'||key==='resources') || id==='algolia'&&key==='resources'
+      ['segment','sumologic'].includes(id) && (key==='usage'||key==='quotas'||key==='resources') || id==='algolia'&&key==='resources' ||
+      operationsProviders.includes(id)&&['usage','resources','quotas','historicalUsage'].includes(key)
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -856,7 +867,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
     if (point.metricId === 'nanogpt.subscription_active') continue
     if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
-    if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited') states.quotas = 'supported'
+    if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited' ||
+        point.metricId === 'pagerduty.allocated_seats' && point.quotaLimitKind === 'unlimited') states.quotas = 'supported'
     if (['aircloud','brightdata','matmul_cloud'].includes(id) && point.kind === 'gauge' &&
         (point.unit === 'money' || point.unit === 'money_per_hour' || /(?:_enabled|_available|_frozen|_verified)$/.test(point.metricId))) {
       if (point.coverage === 'resource') states.resources = 'supported'
@@ -870,7 +882,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
     if (point.coverage === 'resource' && states.resources !== 'unsupported' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
-    if (kind === 'history') states.historicalUsage = 'supported'
+    if (kind === 'history' || (id==='pagerduty'||id==='saucelabs')&&point.reportedDate!==undefined&&
+      point.metricId.startsWith(id+'.daily_')) states.historicalUsage = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'
   }
   return states

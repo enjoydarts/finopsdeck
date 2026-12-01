@@ -38,6 +38,23 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['browserstack',([
+    ['running_sessions','session_limit','automate-plan'],
+    ['queued_sessions','queue_limit','automate-plan'],
+    ['app_running_sessions','app_session_limit','app-plan'],
+    ['app_queued_sessions','app_queue_limit','app-plan'],
+    ['js_running_sessions','js_session_limit','javascript-status'],
+    ['pool_running_sessions','pool_session_limit','app-pool'],
+    ['pool_queued_sessions','pool_queue_limit','app-pool']
+  ] as const).map(([used,limit,source]):Rule=>({
+    used,limit,scope:source==='app-pool'?'resource':'account',kind:'hard_limit',usageKind:'gauge',unit:'count',
+    windowType:'instant',resourcePattern:source==='app-pool'?/^app-automate\/caller-pool$/:/^account$/,
+    sourceRef:'browserstack.'+source
+  }))],
+  ['pagerduty',[{
+    used:'allocated_seats',limit:'seat_capacity',scope:'resource',kind:'hard_limit',usageKind:'gauge',unit:'count',
+    windowType:'instant',resourcePattern:/^license\/[^/]+$/,sourceRef:'pagerduty.licenses'
+  }]],
   ['mailtrap',['sandbox_sent','sandbox_forwarded','sending_sent','marketing_sent'].map((meter): Rule => ({
     used:'cycle_'+meter+'_used',limit:'cycle_'+meter+'_limit',kind:'included',usageKind:'gauge',
     unit:'emails',scope:'account',resourcePattern:/^billing\/subscription$/,
@@ -301,9 +318,11 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
     const limits = readings(rule.limit, 'limit', 'actual');
     for (const [key, usage] of readings(rule.used, rule.usageKind, rule.usageQuality ?? 'actual')) {
       const allowance = limits.get(key);
-      if (usage.length !== 1 || allowance?.length !== 1) continue;
+      if (usage.length !== 1) continue;
       const used = usage[0]!;
-      const limit = allowance[0]!;
+      const unlimitedSeat = providerId==='pagerduty'&&used.quotaLimitKind==='unlimited'&&allowance===undefined;
+      if (!unlimitedSeat&&allowance?.length!==1) continue;
+      const limit = allowance?.[0] ?? used;
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
       if (['apify','mailtrap'].includes(providerId) && rule.windowType === 'billing' &&
           (used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;
@@ -316,7 +335,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           if (used.periodStart !== month.periodStart || used.periodEnd !== month.periodEnd || used.resetAt !== month.periodEnd) continue;
         }
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
-        const limitKind = ['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited' ? 'unlimited' : 'finite';
+        const limitKind = unlimitedSeat || (['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited') ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
           used: amount, limit: limitKind === 'finite' ? limit.value : null, limitKind, unit: rule.unit, currency: rule.currency ?? null,
@@ -349,7 +368,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || !['apify','civo','convertapi','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
+  if (!refreshed || !['apify','browserstack','civo','convertapi','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;

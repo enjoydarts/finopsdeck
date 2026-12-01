@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "Concurrencia y cupos de dispositivos de la organización por región.",
+  "description": "Concurrencia regional de la organización, asignaciones actuales, participación de los equipos y actividad diaria.",
   "permissions": "Usa el usuario y la clave del centro de datos.",
   "keyId": "Nombre de usuario",
   "apiKey": "Clave de acceso",
@@ -9,5 +9,22 @@
   "vms_in_use": "VM Windows/Android en uso",
   "mac_vm_limit": "Límite de VM Mac",
   "vm_limit": "Límite de VM Windows/Android",
-  "real_device_limit": "Límite de dispositivos físicos"
+  "real_device_limit": "Límite de dispositivos físicos",
+  "team_mac_vms_in_use": "Equipo · VM Mac en uso",
+  "team_vms_in_use": "Equipo · VM Windows/Android en uso",
+  "team_mac_vm_limit": "Equipo · Límite de VM Mac",
+  "team_vm_limit": "Equipo · Límite de VM Windows/Android",
+  "team_real_device_limit": "Equipo · Límite de dispositivos físicos",
+  "daily_peak_concurrency": "Máximo diario de pruebas simultáneas",
+  "daily_min_concurrency": "Mínimo diario de pruebas simultáneas",
+  "daily_team_peak_share": "Porcentaje del equipo en el pico de la organización (%)",
+  "daily_team_mean_concurrency": "Media de pruebas simultáneas del equipo en el pico de la organización",
+  "analytics_total_limit": "Límite total actual de concurrencia",
+  "analytics_resource_limit": "Límite actual de concurrencia del recurso",
+  "analytics_original_total_limit": "Límite total original de concurrencia",
+  "analytics_original_resource_limit": "Límite original de concurrencia del recurso",
+  "daily_activity_jobs": "Trabajos diarios en esta serie",
+  "daily_activity_minutes": "Minutos de pruebas diarios en esta serie",
+  "daily_activity_peak": "Pico diario de concurrencia en esta serie",
+  "daily_activity_mean": "Concurrencia media diaria en esta serie"
 }

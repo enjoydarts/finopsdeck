@@ -99,6 +99,7 @@
   "connections.sumologicPermissions": "Sumo Logic의 Administration → Account Security Settings → OAuth Clients에서 Authorization Code 클라이언트를 만드세요. 이 콜백 URL을 등록하고 Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations, Usage Management 읽기 권한을 켜세요. 해당 환경의 API 호스트 이름, 클라이언트 ID 및 클라이언트 시크릿을 입력하세요.",
   "connections.oauthRedirect": "등록할 콜백 URL",
   "connections.cloudconvertPermissions": "CloudConvert 대시보드의 API → OAuth 클라이언트에서 클라이언트 시크릿을 사용하는 OAuth 클라이언트를 만드세요. 이 콜백 URL을 등록한 후 클라이언트 ID와 시크릿을 입력하세요. FinOpsDeck은 크레딧, 작업 및 태스크에 대한 읽기 권한을 요청합니다.",
+  "connections.pagerdutyPermissions": "PagerDuty에서 Integrations → App Registration을 엽니다. 클라이언트 시크릿을 사용하는 Scoped OAuth 앱을 만들고 licenses.read를 활성화한 뒤 아래 콜백 URL을 등록합니다. 클라이언트 ID, 클라이언트 시크릿, 리전의 REST 호스트를 입력하고 로그인하여 라이선스 읽기를 승인합니다. Analytics 보고서는 수동 연결 양식에서 읽기 전용 General Access REST API 키를 사용합니다.",
   "connections.oauthClientId": "클라이언트 ID",
   "connections.oauthClientSecret": "클라이언트 시크릿",
   "connections.oauthOptionalClientSecret": "클라이언트 시크릿(비공개 앱 전용)",

@@ -3,6 +3,7 @@ import { t } from '$lib/i18n';
 import { sessionCookie } from '$lib/server/auth';
 import { beginEmailOAuth, isEmailOAuthId } from '$lib/server/email-provider-oauth';
 import { beginCloudConvertOAuth } from '$lib/server/cloudconvert-oauth';
+import { beginPagerDutyOAuth } from '$lib/server/pagerduty-oauth';
 import { beginSumologicOAuth } from '$lib/server/sumologic-oauth';
 import { readForm } from '$lib/server/forms';
 import { providerText } from '$lib/providers';
@@ -10,7 +11,7 @@ import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, params, locals, cookies, url }) => {
   const { provider } = params;
-  if (provider!=='sumologic'&&provider!=='cloudconvert'&&!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
+  if (provider!=='pagerduty'&&provider!=='sumologic'&&provider!=='cloudconvert'&&!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
   const form = await readForm(request,locals.locale);
   const label = form.get('label');
   const id = form.get('connectionId');
@@ -22,6 +23,9 @@ export const POST: RequestHandler = async ({ request, params, locals, cookies, u
       if(id!==null)redirect(303,failed);
       authorization=await beginSumologicOAuth(locals.env,cookies.get(sessionCookie),url.origin,label,form.get('site'),
         form.get('oauthClientId'),form.get('oauthClientSecret'));
+    }else if(provider==='pagerduty'){
+      authorization=await beginPagerDutyOAuth(locals.env,cookies.get(sessionCookie),url.origin,label,form.get('site'),
+        form.get('oauthClientId'),form.get('oauthClientSecret'),id??undefined);
     }else if(provider==='cloudconvert'){
       authorization=await beginCloudConvertOAuth(locals.env,cookies.get(sessionCookie),url.origin,label,
         form.get('oauthClientId'),form.get('oauthClientSecret'),id??undefined);

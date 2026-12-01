@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "選択リージョンの組織全体の同時実行数と端末上限。",
+  "description": "選択したリージョンの組織の同時実行数、現在の割り当て、チームの割合、日別テスト実績。",
   "permissions": "このデータセンターのユーザー名とアクセスキーを使用します。",
   "keyId": "ユーザー名",
   "apiKey": "アクセスキー",
@@ -9,5 +9,22 @@
   "vms_in_use": "使用中のWindows／Android VM",
   "mac_vm_limit": "Mac VM上限",
   "vm_limit": "Windows／Android VM上限",
-  "real_device_limit": "実機の上限"
+  "real_device_limit": "実機の上限",
+  "team_mac_vms_in_use": "チーム · 使用中のMac VM",
+  "team_vms_in_use": "チーム · 使用中のWindows／Android VM",
+  "team_mac_vm_limit": "チーム · Mac VM上限",
+  "team_vm_limit": "チーム · Windows／Android VM上限",
+  "team_real_device_limit": "チーム · 実機の上限",
+  "daily_peak_concurrency": "日別の最大同時実行数",
+  "daily_min_concurrency": "日別の最小同時実行数",
+  "daily_team_peak_share": "組織のピークに占めるチームの割合（%）",
+  "daily_team_mean_concurrency": "組織のピーク時のチーム平均同時実行数",
+  "analytics_total_limit": "現在の同時実行数上限（全体）",
+  "analytics_resource_limit": "現在の同時実行数上限（リソース）",
+  "analytics_original_total_limit": "当初の同時実行数上限（全体）",
+  "analytics_original_resource_limit": "当初の同時実行数上限（リソース）",
+  "daily_activity_jobs": "この系列の日別ジョブ数",
+  "daily_activity_minutes": "この系列の日別テスト時間（分）",
+  "daily_activity_peak": "この系列の日別最大同時実行数",
+  "daily_activity_mean": "この系列の日別平均同時実行数"
 }

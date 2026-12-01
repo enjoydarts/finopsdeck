@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "Concorrenza e quote dispositivi dell’organizzazione per regione.",
+  "description": "Test simultanei dell’organizzazione per regione, capacità attuale, quote dei team e attività di test giornaliera.",
   "permissions": "Usa il nome utente e la chiave del data center.",
   "keyId": "Nome utente",
   "apiKey": "Chiave di accesso",
@@ -9,5 +9,22 @@
   "vms_in_use": "VM Windows/Android in uso",
   "mac_vm_limit": "Limite VM Mac",
   "vm_limit": "Limite VM Windows/Android",
-  "real_device_limit": "Limite dispositivi reali"
+  "real_device_limit": "Limite dispositivi reali",
+  "team_mac_vms_in_use": "Team · VM Mac in uso",
+  "team_vms_in_use": "Team · VM Windows/Android in uso",
+  "team_mac_vm_limit": "Team · Limite VM Mac",
+  "team_vm_limit": "Team · Limite VM Windows/Android",
+  "team_real_device_limit": "Team · Limite dispositivi reali",
+  "daily_peak_concurrency": "Picco giornaliero di test simultanei",
+  "daily_min_concurrency": "Minimo giornaliero di test simultanei",
+  "daily_team_peak_share": "Quota del team al picco dell’organizzazione (%)",
+  "daily_team_mean_concurrency": "Media dei test simultanei del team al picco dell’organizzazione",
+  "analytics_total_limit": "Limite totale attuale di test simultanei",
+  "analytics_resource_limit": "Limite attuale di test simultanei per risorsa",
+  "analytics_original_total_limit": "Limite totale originario di test simultanei",
+  "analytics_original_resource_limit": "Limite originario di test simultanei per risorsa",
+  "daily_activity_jobs": "Processi giornalieri di questa serie",
+  "daily_activity_minutes": "Minuti di test giornalieri di questa serie",
+  "daily_activity_peak": "Picco giornaliero di test simultanei di questa serie",
+  "daily_activity_mean": "Media giornaliera di test simultanei di questa serie"
 }

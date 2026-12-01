@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
+const receiptStampedReports = new Set(['browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','mailtrap','matmul_cloud','mistral','namesilo','northflank','novita','pdfco','railway','runpod','sendgrid','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -313,7 +313,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         cursor:['aimlapi','mailtrap','namesilo','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
-        receivedAt:['aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid'].includes(target.providerId)
+        receivedAt:['aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty'].includes(target.providerId)
           ? receiptClock : undefined});
       if (['aimlapi','mailtrap','namesilo','sendgrid'].includes(target.providerId)) {
         afterResource = page.nextCursor ?? null;
@@ -373,7 +373,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const { DB } = env;
   const now = Date.now();
   const claim = await DB.prepare(`
-    UPDATE connections SET processing_until = ? + CASE WHEN provider_id IN ('aimlapi','algolia','cloudconvert','dynadot','namesilo') THEN 120000 WHEN provider_id IN (${extendedProcessingProviders})
+    UPDATE connections SET processing_until = ? + CASE WHEN provider_id IN ('aimlapi','algolia','browserstack','cloudconvert','dynadot','namesilo') THEN 120000 WHEN provider_id IN (${extendedProcessingProviders})
       THEN ${collectionRetrySeconds * 1000} ELSE ${processingSeconds * 1000} END
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
@@ -421,7 +421,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // These reads preserve receipt times for independent sources.
-      if (!['aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      if (!['browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -503,6 +503,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ? scope.metricIds.filter(id=>/^moonshot\.project_(?:daily|monthly|total)_spend_limit$/.test(id)) : []) ?? [];
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
+  if (target.providerId === 'pagerduty' && page.refreshMetricIds?.includes('pagerduty.allocated_seats')) {
+    writes.push(...retireMissingQuotaScopes(DB,job,['pagerduty.allocated_seats'],quotas));
+  }
   if (target.providerId === 'mailersend') {
     const complete = ['mailersend.cycle_usage','mailersend.resource_used']
       .filter(key=>page.refreshMetricIds?.includes(key));
@@ -517,13 +520,13 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
-  const refreshJob = ['aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
+  const refreshJob = ['saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }
-  const alertInputs = ['aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
+  const alertInputs = ['browserstack','pagerduty','saucelabs','aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
     ? [...Map.groupBy(points,point => point.observedAt)] : [[job.observedAt,points] as const];
   const alertWrites = await Promise.all(alertInputs.flatMap(([observedAt,measured]) => [
     balanceAlertWrites(DB,{...job,observedAt},measured),

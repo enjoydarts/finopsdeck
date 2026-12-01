@@ -40,6 +40,9 @@ import {collectMailtrapPage,mailtrapReportingDate} from '../mailtrap/adapter.ts'
 import {collectCloudConvertPage} from '../cloudconvert/adapter.ts'
 import {collectConvertapiPage,convertapiHistoryFloor,convertapiReportingDate} from '../convertapi/adapter.ts'
 import {collectPdfcoPage} from '../pdfco/adapter.ts'
+import {collectBrowserStackPage} from '../browserstack/adapter.ts'
+import {collectSauceLabsPage} from '../saucelabs/adapter.ts'
+import {collectPagerdutyPage,pagerdutyLatestDate} from '../pagerduty/adapter.ts'
 import {collectDynadotPage,dynadotReportingDate} from '../dynadot/adapter.ts'
 import {collectNameSiloPage,nameSiloReportingDate} from '../namesilo/adapter.ts'
 import {collectAimlapiPage} from '../aimlapi/adapter.ts'
@@ -154,6 +157,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='browserstack'||id==='saucelabs'||id==='pagerduty') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    if (id==='browserstack') return collectBrowserStackPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+    if (id==='saucelabs') return collectSauceLabsPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+    return collectPagerdutyPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='cloudconvert'||id==='convertapi'||id==='pdfco') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     if (id==='cloudconvert') return collectCloudConvertPage(plugin.manifest,credentials,now,fetcher,receivedAt)
@@ -301,7 +310,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','plivo','postmark','resend','saucelabs','segment','sendgrid','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -363,10 +372,16 @@ export async function collectProviderHistory(
   if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now ||
       (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
       (id==='mailtrap'&&date>mailtrapReportingDate(now)) || (id==='namesilo'&&date>nameSiloReportingDate(now)) ||
-      (id==='dynadot'&&date>dynadotReportingDate(now)) || (id==='convertapi'&&date>convertapiReportingDate(now))) throw new ProviderError('invalid_timestamp')
+      (id==='dynadot'&&date>dynadotReportingDate(now)) || (id==='convertapi'&&date>convertapiReportingDate(now)) ||
+      (id==='pagerduty'&&date>pagerdutyLatestDate(Date.parse(now)))) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='saucelabs'||id==='pagerduty') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return id==='saucelabs'?collectSauceLabsPage(declared,credentials,now,fetcher,date,receivedAt):
+      collectPagerdutyPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='convertapi') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectConvertapiPage(declared,credentials,now,fetcher,date,receivedAt)

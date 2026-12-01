@@ -99,6 +99,7 @@
   "connections.sumologicPermissions": "Erstellen Sie in Sumo Logic unter Administration → Account Security Settings → OAuth Clients einen Authorization-Code-Client. Registrieren Sie diese Rückruf-URL und aktivieren Sie die Leserechte für Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations und Usage Management. Geben Sie API-Hostnamen, Client-ID und Client-Secret dieser Umgebung ein.",
   "connections.oauthRedirect": "Zu registrierende Rückruf-URL",
   "connections.cloudconvertPermissions": "Erstellen Sie in CloudConvert unter Dashboard → API → OAuth-Clients einen vertraulichen OAuth-Client. Registrieren Sie diese Rückruf-URL und geben Sie anschließend Client-ID und Client-Geheimnis ein. FinOpsDeck fordert Lesezugriff auf Credits, Jobs und Aufgaben an.",
+  "connections.pagerdutyPermissions": "Öffnen Sie in PagerDuty Integrations → App Registration. Erstellen Sie eine vertrauliche Scoped-OAuth-App, aktivieren Sie licenses.read und registrieren Sie die unten angezeigte Rückruf-URL. Geben Sie Client-ID, Client-Geheimnis und regionalen REST-Host ein und melden Sie sich an, um den Lesezugriff auf Lizenzen zu erlauben. Für Analytics-Berichte verwenden Sie im manuellen Formular einen schreibgeschützten General Access REST API-Schlüssel.",
   "connections.oauthClientId": "Client-ID",
   "connections.oauthClientSecret": "Client-Geheimnis",
   "connections.oauthOptionalClientSecret": "Client-Geheimnis (nur private Apps)",

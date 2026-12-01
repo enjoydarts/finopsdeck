@@ -99,6 +99,7 @@
   "connections.sumologicPermissions": "Sumo Logicの Administration → Account Security Settings → OAuth Clients で Authorization Code クライアントを作成してください。このコールバックURLを登録し、Account Overview、Scheduled Views、Partitions、Fields、Field Extraction Rules、Monitors、SLOs、Organizations、Usage Management の読み取り権限を選びます。その環境のAPIホスト名、クライアントID、クライアントシークレットを入力してください。",
   "connections.oauthRedirect": "登録するコールバックURL",
   "connections.cloudconvertPermissions": "CloudConvertのダッシュボードで「API → OAuth Clients」を開き、クライアントシークレットを使うOAuthクライアントを作成します。このコールバックURLを登録し、クライアントIDとシークレットを入力してください。FinOpsDeckはクレジット、ジョブ、タスクの読み取り権限を要求します。",
+  "connections.pagerdutyPermissions": "PagerDuty の Integrations → App Registration で、クライアントシークレットを使う Scoped OAuth アプリを作成します。licenses.read を有効にし、下記のコールバック URL を登録します。クライアント ID、クライアントシークレット、リージョンの REST ホストを入力してサインインすると、ライセンスの読み取りを許可できます。Analytics のレポートには、手動接続フォームで読み取り専用の General Access REST API キーを使用します。",
   "connections.oauthClientId": "クライアントID",
   "connections.oauthClientSecret": "クライアントシークレット",
   "connections.oauthOptionalClientSecret": "クライアントシークレット（非公開アプリのみ）",

@@ -19,7 +19,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
 | Brevo | Experimental | [Batch 23](brevo.md) | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
-| BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
+| BrowserStack | Experimental | [Batch 29](browserstack.md) | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
 | BulkSMS | Experimental | [Batch 26](bulksms.md) | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
 | bunny.net | Experimental | [Batch 17](bunny.md) | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
 | CircleCI | Experimental | [Batch 18](circleci.md) | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
@@ -69,7 +69,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
 | OpenRouter | Experimental | [Batch 6](openrouter.md) | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
 | Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
-| PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
+| PagerDuty | Experimental | [Batch 29](pagerduty.md) | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
 | PDF.co | Experimental | [Batch 28](pdfco.md) | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
 | PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
 | Plivo | Experimental | [Batch 21](plivo.md) | [Vendor documentation](https://www.plivo.com/docs/account/api/usage-summary) |
@@ -79,7 +79,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Railway | Experimental | [Batch 13](railway.md) | [Vendor documentation](https://docs.railway.com/integrations/api) |
 | Resend | Experimental | [Batch 23](resend.md) | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
 | Runpod | Experimental | [Batch 10](runpod.md) | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
-| Sauce Labs | Experimental | Pending | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
+| Sauce Labs | Experimental | [Batch 29](saucelabs.md) | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
 | Scaleway | Experimental | [Batch 7](scaleway.md) | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
 | ScraperAPI | Experimental | Pending | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
 | ScrapingAnt | Experimental | Pending | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |

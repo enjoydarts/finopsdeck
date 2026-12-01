@@ -11,9 +11,11 @@ export const saasMessages={browserstack,saucelabs,circleci,sumologic,pagerduty,s
 export const saasGuides:readonly (readonly [string,ConnectionGuide])[]=[
   ['browserstack',{url:'https://www.browserstack.com/docs/automate/api-reference/selenium/plan',steps:[
     ['open','BrowserStack → Account → Settings → Automate'],
+    ['assign','Automate / App Automate'],
     ['copy','Username','keyId'],['copy','Access Key','apiKey']]}],
   ['saucelabs',{url:'https://docs.saucelabs.com/dev/api/',steps:[
     ['open','Sauce Labs → User Settings'],['copy','Username','keyId'],['copy','Access Key','apiKey'],
+    ['assign','Organization Owner'],
     ['copy','API hostname for your data center, e.g. api.us-west-1.saucelabs.com','site']]}],
   ['circleci',{url:'https://circleci.com/docs/guides/toolkit/managing-api-tokens/',steps:[
     ['open','CircleCI → User settings → Personal API Tokens'],['choose','Create New Token → Token name → Expiry date → Add API Token'],

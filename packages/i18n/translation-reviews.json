@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "4f467d4cac9522b3dc160ed5a8bda012b48abddd774c21457f042dabde54d870",
+    "revision": "b5722aef767a8fa7c59f48dc1804a265f8bd91ad873b642cdb983ae29fc9a95d",
     "locales": [
       "de",
       "es",
@@ -868,7 +868,7 @@
     ]
   },
   "provider/browserstack": {
-    "revision": "02eb4c2c5fd5ad1c8b91fe12ba4d626cc4aa2861ff7692f5ac24089fea916de6",
+    "revision": "9c24ba56666a866b15473c460315b27a3ec215366e6248616cf77a51809e4b76",
     "locales": [
       "de",
       "es",
@@ -882,7 +882,7 @@
     ]
   },
   "provider/saucelabs": {
-    "revision": "e1277769609ea02d4f753920a119f4fe2f7d42b7b43328e5210e4ab2f393b238",
+    "revision": "12699e2b5f362c1230229736110ce038f57ad0eff56002a72b76e92ac2b597e8",
     "locales": [
       "de",
       "es",
@@ -924,7 +924,7 @@
     ]
   },
   "provider/pagerduty": {
-    "revision": "aee0d3ecba54f1ef3244bcca59dc064dc3bc337f47df17f7b5a0ba09f2ef71b9",
+    "revision": "824fe58f15e7f02d3b600d3ff0416551913d8c2619d2019009423c9f8a60ce4f",
     "locales": [
       "de",
       "es",

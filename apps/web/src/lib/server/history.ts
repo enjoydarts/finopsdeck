@@ -1,3 +1,4 @@
+import { pagerdutyLatestDate } from '../../../../../packages/providers/pagerduty/adapter.ts';
 import { convertapiReportingDate } from '../../../../../packages/providers/convertapi/adapter.ts';
 import { dynadotReportingDate } from '../../../../../packages/providers/dynadot/adapter.ts';
 import { nameSiloReportingDate } from '../../../../../packages/providers/namesilo/adapter.ts';
@@ -25,6 +26,7 @@ export function nextHistoryDate(date: string, providerId: string) {
 }
 
 export function latestHistoryDate(providerId: string, now = Date.now()) {
+  if (providerId === 'pagerduty') return pagerdutyLatestDate(now);
   if (providerId === 'sendgrid') return sendGridLatestDate(now);
   if (providerId === 'convertapi') return convertapiReportingDate(new Date(now).toISOString());
   if (providerId === 'dynadot') return dynadotReportingDate(new Date(now).toISOString());

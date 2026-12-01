@@ -1,6 +1,6 @@
 {
   "name": "Sauce Labs",
-  "description": "Uso simultâneo e cotas de dispositivos da organização na região escolhida.",
+  "description": "Testes simultâneos da organização por região, alocações atuais, participação das equipes e atividade diária.",
   "permissions": "Use o nome de usuário e a chave do centro de dados.",
   "keyId": "Nome de usuário",
   "apiKey": "Chave de acesso",
@@ -9,5 +9,22 @@
   "vms_in_use": "VMs Windows/Android em uso",
   "mac_vm_limit": "Limite de VMs Mac",
   "vm_limit": "Limite de VMs Windows/Android",
-  "real_device_limit": "Limite de dispositivos físicos"
+  "real_device_limit": "Limite de dispositivos físicos",
+  "team_mac_vms_in_use": "Equipe · VMs Mac em uso",
+  "team_vms_in_use": "Equipe · VMs Windows/Android em uso",
+  "team_mac_vm_limit": "Equipe · Limite de VMs Mac",
+  "team_vm_limit": "Equipe · Limite de VMs Windows/Android",
+  "team_real_device_limit": "Equipe · Limite de dispositivos físicos",
+  "daily_peak_concurrency": "Pico diário de testes simultâneos",
+  "daily_min_concurrency": "Mínimo diário de testes simultâneos",
+  "daily_team_peak_share": "Participação da equipe no pico da organização (%)",
+  "daily_team_mean_concurrency": "Média de testes simultâneos da equipe no pico da organização",
+  "analytics_total_limit": "Limite total atual de testes simultâneos",
+  "analytics_resource_limit": "Limite atual de testes simultâneos do recurso",
+  "analytics_original_total_limit": "Limite total original de testes simultâneos",
+  "analytics_original_resource_limit": "Limite original de testes simultâneos do recurso",
+  "daily_activity_jobs": "Tarefas diárias desta série",
+  "daily_activity_minutes": "Minutos de teste diários desta série",
+  "daily_activity_peak": "Pico diário de testes simultâneos desta série",
+  "daily_activity_mean": "Média diária de testes simultâneos desta série"
 }

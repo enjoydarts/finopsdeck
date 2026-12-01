@@ -6,6 +6,34 @@ import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metri
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
 
+test('operational provider contracts protect financial capabilities and handle native unlimited seats',()=>{
+  for(const id of ['browserstack','saucelabs','pagerduty']){
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(contract.verificationByCapability.usage,'experimental')
+    assert.equal(contract.verificationByCapability.quotas,'experimental')
+    assert.equal(contract.verificationByCapability.historicalUsage,id==='browserstack'?'planned':'experimental')
+    assert.equal(contract.authMethods.includes('oauth_authorization_code'),id==='pagerduty')
+    for(const key of ['billing','balance','pricing','nativeFocus'] as const){
+      assert.equal(contract.capabilities[key],'unsupported')
+      assert.equal(contract.verificationByCapability[key],'planned')
+    }
+    assert.ok(contract.metrics.every(metric=>metric.unit!=='money'))
+  }
+  const allocated:ProviderObservation={metricId:'pagerduty.allocated_seats',resourceId:'license/PFIXTURE',kind:'gauge',
+    unit:'count',value:'0',observedAt:'2026-12-01T00:00:00Z',source:'api',quality:'actual',coverage:'resource',completeness:'complete'}
+  const capacity={...allocated,metricId:'pagerduty.seat_capacity',kind:'limit' as const,value:'8'}
+  const unlimited={...allocated,quotaLimitKind:'unlimited' as const}
+  assert.equal(discoverConnectionCapabilities('pagerduty',{observations:[unlimited]}).quotas,'supported')
+  const views=(points:ProviderObservation[])=>mapProviderQuotaWindows('pagerduty','connection',points)
+    .map(row=>[row.scopeId,row.used,row.limit,row.limitKind])
+  assert.deepEqual(views([allocated,capacity]),[['license/PFIXTURE','0','8','finite']])
+  assert.deepEqual(views([unlimited]),[['license/PFIXTURE','0',null,'unlimited']])
+  assert.deepEqual(views([allocated,{...capacity,resourceId:'license/OTHER'}]),[])
+  assert.deepEqual(views([allocated,{...capacity,observedAt:'2026-12-01T00:01:00Z'}]),[])
+})
+
 test('SaaS provider contracts keep credits and metered usage independent from actual charges',()=>{
   for(const id of ['algolia','segment','sumologic']){
     const c=findProviderContract(id)!

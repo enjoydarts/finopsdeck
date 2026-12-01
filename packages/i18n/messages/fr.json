@@ -99,6 +99,7 @@
   "connections.sumologicPermissions": "Créez un client à code d’autorisation dans Sumo Logic sous Administration → Account Security Settings → OAuth Clients. Enregistrez cette URL de rappel et activez la lecture de Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations et Usage Management. Saisissez le nom d’hôte de l’API, l’identifiant client et le secret de cet environnement.",
   "connections.oauthRedirect": "URL de rappel à enregistrer",
   "connections.cloudconvertPermissions": "Créez un client OAuth confidentiel dans CloudConvert, sous Tableau de bord → API → Clients OAuth. Enregistrez cette URL de rappel, puis saisissez l’identifiant et le secret du client. FinOpsDeck demande un accès en lecture aux crédits, aux traitements et aux tâches.",
+  "connections.pagerdutyPermissions": "Dans PagerDuty, ouvrez Integrations → App Registration. Créez une application Scoped OAuth confidentielle, activez licenses.read et enregistrez l’URL de rappel affichée ci-dessous. Saisissez l’ID et le secret du client ainsi que l’hôte REST régional, puis connectez-vous pour autoriser la lecture des licences. Pour les rapports Analytics, utilisez une clé General Access REST API en lecture seule dans le formulaire manuel.",
   "connections.oauthClientId": "Identifiant client",
   "connections.oauthClientSecret": "Secret client",
   "connections.oauthOptionalClientSecret": "Secret client (applications privées uniquement)",

@@ -36,6 +36,7 @@ import {communicationReportRead,isCommunicationReport,isCommunicationReportAuth}
 import {aimlapiLedgerMaxPages,aimlapiNextLedgerCursor,aimlapiRead,isAimlapiRead} from './aimlapi-reads.ts'
 import {isRegistrarReport,registrarReportRead} from './registrar-report-reads.ts'
 import {documentReportRead,isDocumentReport,isDocumentReportAuth} from './document-report-reads.ts'
+import {isOperationsReport,isOperationsReportAuth,operationsReportRead,type OperationsReportAuth} from './operations-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -61,6 +62,11 @@ export interface Endpoint {
   readonly dynadotPage?:number
   readonly cloudConvertPage?:number
   readonly convertapiDate?:string
+  readonly browserStackPage?:number
+  readonly sauceDate?:string
+  readonly sauceOrganization?:string
+  readonly sauceSource?:'vdc'|'rdc'
+  readonly pagerdutyDate?:string
   readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
@@ -80,7 +86,7 @@ export interface Endpoint {
   readonly awsNextToken?: string
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | OperationsReportAuth | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -150,7 +156,11 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   }
   if (manifest.id === 'plivo' && !/^MA[A-Za-z0-9]{8,126}$/.test(credentials.authId ?? '')) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'dnsimple' && !/^[1-9]\d{0,18}$/.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
-  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName, credentials.keyId, credentials.authId]) {
+  if (manifest.id==='saucelabs' && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(credentials.keyId??'')) {
+    throw new ProviderError('invalid_credentials')
+  }
+  for (const id of [credentials.organization, credentials.organizationId, credentials.projectId, credentials.cloudName,
+    manifest.id==='saucelabs'?undefined:credentials.keyId, credentials.authId]) {
     if (id !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(id)) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'sentry' && credentials.projectId !== undefined && (typeof credentials.projectId !== 'string' || !/^[1-9]\d{0,19}$/.test(credentials.projectId))) throw new ProviderError('invalid_credentials')
@@ -326,7 +336,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      const auditedAccountReport=isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
+      const auditedAccountReport=isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
       if (auditedAccountReport&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
@@ -500,8 +510,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return payload
     }}
   }
-  if(isDocumentReport(manifest,endpoint)||isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
-    const {url,init}=isDocumentReport(manifest,endpoint)?documentReportRead(manifest,endpoint,credentials):
+  if(isOperationsReport(manifest.id,endpoint)||isDocumentReport(manifest,endpoint)||isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
+    const {url,init}=isOperationsReport(manifest.id,endpoint)?operationsReportRead(manifest,endpoint,credentials):
+      isDocumentReport(manifest,endpoint)?documentReportRead(manifest,endpoint,credentials):
       isRegistrarReport(manifest,endpoint)?registrarReportRead(manifest,endpoint,credentials):communicationReportRead(manifest,endpoint,credentials)
     let used=false
     return {origin:url.origin,async get(cursor){
@@ -1357,11 +1368,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         if (manifest.id !== 'leaseweb' || requestUrl.origin !== 'https://api.leaseweb.com' ||
           requestUrl.pathname !== '/invoices/v1/invoices' || body !== undefined) throw new ProviderError('invalid_manifest')
         headers['x-lsw-auth'] = credentials.apiKey!
-      }
-      else if (endpoint.auth === 'pagerduty') {
-        if (manifest.id !== 'pagerduty' || requestUrl.pathname !== '/licenses' || body !== undefined) throw new ProviderError('invalid_manifest')
-        headers.authorization = 'Token token=' + credentials.apiKey
-        headers.accept = 'application/vnd.pagerduty+json;version=2'
       }
       else if (endpoint.auth === 'hyperstack') {
         const path = requestUrl.pathname + requestUrl.search

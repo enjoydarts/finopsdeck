@@ -105,5 +105,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 28 | CloudConvert | [Audit](cloudconvert.md) |
 | 28 | ConvertAPI | [Audit](convertapi.md) |
 | 28 | PDF.co | [Audit](pdfco.md) |
+| 29 | BrowserStack | [Audit](browserstack.md) |
+| 29 | Sauce Labs | [Audit](saucelabs.md) |
+| 29 | PagerDuty | [Audit](pagerduty.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.
