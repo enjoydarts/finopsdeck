@@ -1,10 +1,21 @@
-# FinOpsDeck
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="apps/web/static/brand/logo-horizontal-reverse.svg">
+  <img src="apps/web/static/brand/logo-horizontal.svg" alt="FinOpsDeck" width="255">
+</picture>
+</h1>
 
-FinOpsDeck is a self-hosted dashboard for tracking API usage, quotas, balances, and costs across cloud and SaaS services. It runs in your Cloudflare account using Workers, D1, Queues, and Cron. The dashboard shows each observation's source, time, currency, and data quality.
+**Track what your cloud and API services cost, how much credit is left, and which quotas are running low.** FinOpsDeck is an open-source dashboard you host in your own Cloudflare account. It brings reports from 100 cloud, AI, database and SaaS providers into one place, with the source, reporting period and original currency attached to each reading.
+
+[Run locally](#run-locally) · [Documentation](docs/README.md) · [Provider coverage](docs/audits/README.md) · [MIT license](LICENSE)
+
+[![FinOpsDeck overview showing collected costs, estimated spend, credit balances and the latest source observations](docs/screenshots/overview.webp)](docs/screenshots/overview.webp)
+
+*All screenshots show the running application with fictional accounts and seeded sample data.*
 
 ## Run locally
 
-Use Node.js 26.12.1 and pnpm 10.34.9.
+From a clone of this repository, use **Node.js 26.12.1** and **pnpm 10.34.9**. The local Worker includes an emulated database and collection queue.
 
 ```sh
 npm install --global pnpm@10.34.9
@@ -15,40 +26,49 @@ pnpm build
 pnpm preview
 ```
 
-1. Open [http://localhost:8787](http://localhost:8787). The instance opens the initial setup screen. Keep using the same hostname for passkey registration and sign-in.
-2. Enter the setup token from `apps/web/.dev.vars` and the administrator access key from `.finopsdeck/local-admin-key`. Save the access key in your password manager. Both files are excluded from Git.
-3. Pick your language, time zone, and display currency. In **Connections**, add **Synthetic fixture** to verify collection without a provider account.
-4. Return to the dashboard after the Queue processes the first job. Sample observations carry a synthetic label. You can export observations as CSV or JSON from the Usage or Costs screen.
+1. Open [localhost:8787](http://localhost:8787). Use the setup token from `apps/web/.dev.vars` and the administrator access key from `.finopsdeck/local-admin-key`. Save the administrator key in your password manager.
+2. Choose your language, time zone and display currency. Open the [synthetic fixture setup](http://localhost:8787/connections/new/fixture), give the connection a label and save it. This gives you a first reading without a provider account.
+3. After the queue processes the connection, open **Connected dashboards** to inspect its latest observation. To add a real provider, its setup page lists the account data collected, required permissions and supported sign-in methods.
 
-`pnpm preview` runs the built Cloudflare Worker with local D1 and Queue bindings. `pnpm dev` runs the Vite UI development server. Use the built Worker when testing Queue consumption and scheduled collection. See the [operations guide](docs/operations.md) for local state and deployment details.
+For a hosted instance, provision Workers, D1 and a Queue in your Cloudflare account, set your hostname and bootstrap secrets, then apply the database migrations and deploy. Scheduled collections run through Cron and Queues. [Deployment and operations](docs/operations.md)
 
-## Connect providers and read data
+## Find the source of a cost
 
-Select **Configure connection** in the provider catalog to open that provider's setup page. It shows the data FinOpsDeck collects, the menu steps and permissions for issuing credentials, and where to enter each value. A provider-hosted authorization option appears first when FinOpsDeck supports it. The application encrypts provider credentials and makes read-only collection requests. The [provider matrix](docs/provider-matrix.md) records endpoints, coverage and verification. The provider logos are [served from local assets](docs/provider-logo-sources.md).
+Start with a provider, then select a connection, resource, date range or metric group. The charts below show a fictional OpenAI workload. Its daily cost, input tokens, output tokens and request count can be inspected together. Each chart includes its collection time and an expandable history of the readings.
 
-See the [provider matrix](docs/provider-matrix.md) for data coverage and retention. The [provider audits](docs/audits/README.md) record verification status, source limitations, and the capabilities confirmed with real accounts.
+[![Dark-mode OpenAI dashboard with four daily charts for cost, input tokens, output tokens and requests](docs/screenshots/provider-dashboard.webp)](docs/screenshots/provider-dashboard.webp)
 
-Supported account connections discover accessible databases, projects, clusters, or servers automatically. The [account scope guide](docs/account-scopes.md) explains the credential boundaries and supported discovery for each resource-based integration.
+FinOpsDeck keeps provider-reported charges, billed amounts, estimates and credit balances distinct. A monthly subscription price can appear as a quote, and an unavailable amount stays unknown. Providers differ in the history, account scope and billing fields they expose. Each provider audit lists the evidence for the individual capabilities. [Billing coverage](docs/billing-coverage.md) · [Provider audits](docs/audits/README.md)
 
-Open **Connected dashboards** from the sidebar to see each provider's reported or billed costs and resource breakdown. Open a resource to see its costs and charts, or filter charts by date range and metric group. [Provider dashboards](docs/provider-dashboards.md)
+| Choose an integration | Connect the right account |
+| --- | --- |
+| [![Provider catalog with category, capability, and authentication filters](docs/screenshots/catalog.webp)](docs/screenshots/catalog.webp) | [![Firecrawl setup showing the collected metrics and provider-hosted authorization option](docs/screenshots/connection-guide.webp)](docs/screenshots/connection-guide.webp) |
+| Filter the catalog by capability or authentication method. Each card links to the provider’s official documentation. | Review the reporting permissions and account boundary. Supported integrations offer provider-hosted authorization. |
 
-Use **Projects** to assign a percentage of a connection's reported costs to a project. The app displays allocated and unallocated amounts for each source, currency, and reporting period. Date-range reports use the allocation rules in effect at the reporting cutoff.
+| Review connected services | Inspect the reported charges |
+| --- | --- |
+| [![Connected dashboards showing provider cards, connection state and recent charges](docs/screenshots/connected-dashboards.webp)](docs/screenshots/connected-dashboards.webp) | [![Costs page listing dated charge observations in their original currency](docs/screenshots/cost-reports.webp)](docs/screenshots/cost-reports.webp) |
+| Open a service to compare its accounts and available resources. | Filter readings by date, import available history from a connection, or export the observations as CSV or JSON. |
 
-Use **Costs** and **Usage** to filter measurements by reporting date. From a supported connection's detail page, use **Import history** to request past reports. Available dates and metrics depend on the provider, plan, and credential. **Costs** also shows the current UTC month's projected Anthropic API usage charges when enough complete daily data is available.
+## Track limits and allocate spend
 
-Use **Alerts → Rules** to set quota and spending thresholds. The DigitalOcean setup page offers read-only Accounts MCP OAuth. The GitHub setup page guides an organization owner through installing a private GitHub App for AI-credit billing. See the [operations guide](docs/operations.md) for setup and permissions.
+A request allowance and a cash balance answer different questions. Usage shows the provider’s unit, utilization and reset time where available. In the example below, the email account has used 37,240 of its 50,000 monthly emails. Alerts can notify you when a quota or spending threshold is reached.
 
-Use **Settings** to change the language, time zone, or display currency independently. The app automatically fetches ECB reference rates when a view needs a display conversion. Use the theme control to choose system, light, or dark for this browser. Language auto-detection follows the browser until you make a selection. The UI ships in English, Japanese, Simplified Chinese, Traditional Chinese, Spanish, Italian, French, German, Korean, and Portuguese.
+Projects let you split a connection’s cost by percentage and see the amount assigned to each team. Here, a $62.10 daily API charge is divided into $37.26 for Storefront and $24.84 for Research. The original charge and allocation date remain visible.
 
-Enroll a passkey from **Settings → Passkeys**. Keep your administrator access key for recovery and for confirming changes to passkeys.
+| Usage and quotas | Project allocations |
+| --- | --- |
+| [![Two provider quota windows with used, remaining, utilization and reset time](docs/screenshots/usage-quotas.webp)](docs/screenshots/usage-quotas.webp) | [![Historical cost allocation showing the source charge and each project’s share](docs/screenshots/projects.webp)](docs/screenshots/projects.webp) |
 
-To connect an API or MCP client, create an expiring read-only access token in **Settings**. Save it when it is shown and send it in the `Authorization: Bearer` header. REST endpoints are under `/api/v1` and the MCP endpoint is `/mcp`. An instance with a dedicated Workers KV binding can also [authorize preregistered MCP clients with OAuth](docs/mcp-oauth.md). See [API and MCP usage](docs/api.md).
+## Use your data outside the dashboard
 
-## Deploy to your Cloudflare account
+Create an expiring read-only token in **Settings** to query costs, usage, quotas and balances through `/api/v1`, or connect an MCP client at `/mcp`. REST and MCP read the observations already stored in your instance. Eligible daily usage charges can also support a current-month forecast. [REST and MCP guide](docs/api.md) · [OpenAPI contract](docs/openapi.json) · [MCP client authorization](docs/mcp-oauth.md)
 
-The Worker requires a D1 database, a Queue, and two bootstrap secrets. Provider credentials and display settings are entered in the dashboard. Follow the [operations guide](docs/operations.md) to provision the resources, configure a hostname, apply migrations, and deploy.
+The UI ships in ten languages and supports light, dark and system themes. Display-currency conversions use ECB reference rates. Provider credentials are encrypted, and administrators can enroll a passkey under **Settings → Passkeys**. [Operations and security](docs/operations.md) · [Security policy](SECURITY.md)
 
-## Development
+## Contribute
+
+Use `pnpm dev` for UI development and `pnpm preview` to exercise the built Worker and its queue. Run the repository checks from the root directory.
 
 ```sh
 pnpm lint
@@ -58,9 +78,4 @@ pnpm build
 pnpm test:integration
 ```
 
-- [Implementation status](IMPLEMENTATION_STATUS.md)
-- [Contributing](CONTRIBUTING.md)
-- [Provider development](docs/provider-development.md)
-- [Translation maintenance](docs/translation.md)
-- [Security policy](SECURITY.md)
-- [MIT License](LICENSE)
+[Contribution guide](CONTRIBUTING.md) · [Provider development](docs/provider-development.md) · [Translation maintenance](docs/translation.md) · [Implementation status](IMPLEMENTATION_STATUS.md)
