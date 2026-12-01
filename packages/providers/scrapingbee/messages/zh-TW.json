@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "API 金鑰",
-  "permissions": "使用計費帳戶的 API 金鑰。",
-  "description": "擷取點數與並行請求上限。",
+  "permissions": "透過 ScrapingBee 登入或使用 API 金鑰。每位團隊成員的點數和並行請求配額可分別設定。",
+  "description": "帳戶點數用量、剩餘點數、並行請求數與回報的續訂時間。",
   "credit_limit": "方案點數配額",
   "credits_used": "已用點數",
   "concurrent_requests": "並行請求數",
-  "concurrency_limit": "並行上限"
+  "concurrency_limit": "並行上限",
+  "remaining_credits": "剩餘點數",
+  "renewal_scheduled": "預定續訂時間"
 }

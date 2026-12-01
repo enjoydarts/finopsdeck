@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "API key",
-  "permissions": "Use an API key for the billing account.",
-  "description": "Subscription credit balance and allowance.",
+  "permissions": "Use the API key from your ScrapingAnt profile. This key can also spend the account’s API credits.",
+  "description": "Current subscription allowance, remaining and used API credits, plan and period.",
   "remaining_credits": "Remaining credits",
-  "credit_limit": "Plan credit allowance"
+  "credit_limit": "Plan credit allowance",
+  "credits_used": "API credits used in the active subscription",
+  "plan_tier": "Active subscription plan",
+  "subscription_period": "Subscription period (provider dates)"
 }

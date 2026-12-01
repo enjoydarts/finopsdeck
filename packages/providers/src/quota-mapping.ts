@@ -38,6 +38,22 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['scraperapi',[
+    {used:'request_count',limit:'request_limit',kind:'included',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'scraperapi.account.cycle-requests'},
+    {used:'concurrent_requests',limit:'concurrency_limit',kind:'hard_limit',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'scraperapi.account.concurrency'}
+  ]],
+  ['scrapingant',[{
+    used:'credits_used',limit:'credit_limit',kind:'included',usageKind:'gauge',unit:'credits',
+    scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'scrapingant.subscription.credits'
+  }]],
+  ['scrapingbee',[
+    {used:'credits_used',limit:'credit_limit',kind:'included',usageKind:'gauge',unit:'credits',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'scrapingbee.usage.credits'},
+    {used:'concurrent_requests',limit:'concurrency_limit',kind:'hard_limit',usageKind:'gauge',unit:'requests',
+      scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'scrapingbee.usage.concurrency'}
+  ]],
   ['getblock',[{
     used:'webhook_addresses_used',limit:'webhook_addresses_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
     scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'getblock.webhooks.address-limit'
@@ -209,7 +225,9 @@ function scopeId(point: ProviderObservation, rule: Rule): string | null {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
     return matches && (rule.windowType === 'instant' || point.periodStart || ['bannerbear.used_credits','bannerbear.credit_limit','bannerbear.ai_used_credits','bannerbear.ai_credit_limit',
       'pdfshift.used_credits','pdfshift.effective_limit','tavily.plan_used','tavily.plan_limit','tavily.paygo_used','tavily.paygo_limit',
-      'convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
+      'convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit',
+      'scraperapi.request_count','scraperapi.request_limit','scrapingant.credits_used','scrapingant.credit_limit',
+      'scrapingbee.credits_used','scrapingbee.credit_limit'].includes(point.metricId)) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;

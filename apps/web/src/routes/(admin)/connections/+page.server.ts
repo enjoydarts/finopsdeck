@@ -1,3 +1,4 @@
+import { revokeScrapingBeeOAuth } from '$lib/server/scrapingbee-oauth';
 import { readForm } from '$lib/server/forms';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -58,6 +59,10 @@ export const actions: Actions = {
       const values = await decryptCredentials(locals.env.DATA_ENCRYPTION_KEY_V1, id, encrypted).catch(() => null);
       const provider = grant.results[0]!.provider_id;
       if (provider==='sumologic') return {success:'connections.outboundDisconnectLocal' as const};
+      if (provider==='scrapingbee') {
+        const revoked = values && await revokeScrapingBeeOAuth(values);
+        return { success: revoked ? 'connections.disconnected' as const : 'connections.outboundDisconnectLocal' as const };
+      }
       if (isEmailOAuthId(provider)) {
         const revoked = values && await revokeEmailOAuth(provider,values);
         return { success: revoked ? 'connections.disconnected' as const : 'connections.outboundDisconnectLocal' as const };

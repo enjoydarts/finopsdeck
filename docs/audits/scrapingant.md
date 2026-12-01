@@ -1,0 +1,27 @@
+# ScrapingAnt provider audit
+
+Reviewed 2026-12-01. Experimental. The account connector was verified against synthetic responses. Staging had zero authorized ScrapingAnt connections.
+
+| Capability | Status | Evidence and scope |
+| --- | --- | --- |
+| Subscription credit balance, allowance and usage | Experimental | The connected account’s active subscription supplies a total and a remaining integer credit balance. Their difference gives used credits for that same subscription. |
+| Active plan and period | Experimental | The response names the active plan and supplies both subscription boundaries. FinOpsDeck displays recognized public tiers and the provider’s calendar dates. |
+| Invoice amounts, payments and currency | Planned | The public reporting schema contains credits only. The pricing page publishes retail offers. |
+| Historical imports and resource inventory | Planned | The public subscription report exposes the current subscription only. The reviewed API has no date selector, previous cycles, resource list, per-request history or account identifier. |
+| Delegated reporting access | Planned | Browser OAuth is documented for the hosted MCP server. Its available tools retrieve web pages. |
+
+## Subscription report
+
+A snapshot makes one GET request to `https://api.scrapingant.com/v2/usage`. The source is `scrapingant-subscription`. The route-specific OpenAPI operation and ScrapingAnt’s n8n credential test both put the account’s API key in the `x-api-key` query parameter. FinOpsDeck pins the destination, rejects redirects and excludes the authenticated URL from stored data. A user obtains the API key from their profile. It can authorize other API calls and spend credits. The reporting contract provides no separate read-only role or organization selector. [Subscription status](https://docs.scrapingant.com/api-credits-usage) · [Public OpenAPI](https://api.scrapingant.com/openapi.json) · [ScrapingAnt n8n credential test](https://github.com/ScrapingAnt/n8n-nodes-scrapingant/blob/c13bbda2a81ca5ef908643efba7fa276b83c6afd/credentials/ScrapingAntApi.credentials.ts) · [Key security](https://docs.scrapingant.com/api-key-security)
+
+The five required fields are `plan_name`, `start_date`, `end_date`, `plan_total_credits` and `remained_credits`. FinOpsDeck subtracts the remaining balance from the allowance using exact integer arithmetic. It preserves an explicit zero. Missing, negative or fractional credits, a remaining balance above the allowance, contradictory dates, and error or pagination envelopes invalidate the snapshot. A failed read preserves the previous observations. The report has no pagination or per-project measurements. [Usage fields](https://docs.scrapingant.com/api-credits-usage) · [Response schema](https://api.scrapingant.com/openapi.json)
+
+The published example uses local timestamps without offsets. The connector displays those dates under `subscription-period/YYYY-MM-DD/YYYY-MM-DD` and leaves UTC quota bounds unknown. The connector compares up to nine fractional digits when checking that a subscription is active. It attaches UTC quota bounds when both native timestamps contain explicit offsets and fit the millisecond precision of the stored window. Finer timestamps still supply the subscription dates and credit observations. The end identifies expiry of the current credits. Unused credits expire and customers may restart a plan mid-cycle, so the connector schedules no inferred monthly renewal. A plan label appears only when it matches a documented public tier. Unrecognized or private labels are discarded while the credit balances remain available. [Subscription dates](https://docs.scrapingant.com/api-credits-usage) · [Credit expiry](https://docs.scrapingant.com/credits-cost) · [Plans and early restart](https://scrapingant.com/#pricing)
+
+## Pricing, errors and authentication
+
+API credits measure consumption. ScrapingAnt publishes a recurring free offer of 10,000 credits per month and separate paid plans. Actual allowance comes from each account response. Request credit prices vary by operation and settings. The public pricing table, per-request credit charges and separate bandwidth-priced proxy plans provide no verified account currency, paid invoice amount or refund. FinOpsDeck emits no money or FOCUS cost record. [Published plans](https://scrapingant.com/#pricing) · [API credit metering](https://docs.scrapingant.com/credits-cost)
+
+The usage guide documents HTTP 422 for a missing key and 403 for an invalid key. The broader error guide also describes 403 responses for quota exhaustion and IP restrictions, and 409 when free-plan requests overlap. The publisher’s marketing copy and error reference differ on free-plan concurrency. The account report exposes neither a measured concurrency count nor a rate allowance. FinOpsDeck sends a single request per snapshot. There is no historical paging or request to any scraping or proxy endpoint. [Subscription errors](https://docs.scrapingant.com/api-credits-usage) · [Error reference](https://docs.scrapingant.com/errors) · [Product overview](https://scrapingant.com/)
+
+ScrapingAnt offers a browser sign-in for its hosted MCP server. That grant is bound to the account key active at consent. Its three documented tools retrieve HTML, Markdown or plain text from a target URL. The available tooling and REST documentation provide no delegated subscription-read grant. [Hosted MCP authorization and tools](https://docs.scrapingant.com/mcp-server)

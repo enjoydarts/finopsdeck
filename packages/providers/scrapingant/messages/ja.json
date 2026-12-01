@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "APIキー",
-  "permissions": "請求対象アカウントのAPIキーを使用してください。",
-  "description": "サブスクリプションのクレジット残高と割当量。",
+  "permissions": "ScrapingAntのプロフィールにあるAPIキーを使用します。このキーはアカウントのAPIクレジットを消費する操作にも使えます。",
+  "description": "現在の契約のAPIクレジット割当量、残量、使用量、プラン、契約期間。",
   "remaining_credits": "残りクレジット",
-  "credit_limit": "プランのクレジット割当量"
+  "credit_limit": "プランのクレジット割当量",
+  "credits_used": "現在の契約で使用したAPIクレジット",
+  "plan_tier": "現在の契約プラン",
+  "subscription_period": "契約期間（提供元の日付）"
 }

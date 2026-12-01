@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "API 密钥",
-  "permissions": "使用计费账户的 API 密钥。",
-  "description": "订阅积分余额与配额。",
+  "permissions": "使用 ScrapingAnt 个人资料中的 API 密钥。此密钥也可用于消耗账户的 API 点数。",
+  "description": "当前订阅的 API 点数配额、剩余点数、已用点数、套餐和订阅周期。",
   "remaining_credits": "剩余积分",
-  "credit_limit": "套餐积分配额"
+  "credit_limit": "套餐积分配额",
+  "credits_used": "当前订阅已用 API 点数",
+  "plan_tier": "当前订阅套餐",
+  "subscription_period": "订阅周期（服务商日期）"
 }

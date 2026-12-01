@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "Clave API",
-  "permissions": "Usa una clave API de la cuenta de facturación.",
-  "description": "Saldo y cupo de créditos de la suscripción.",
+  "permissions": "Usa la clave API de tu perfil de ScrapingAnt. Esta clave también permite consumir los créditos API de la cuenta.",
+  "description": "Cupo de créditos API, créditos restantes y usados, plan y periodo de la suscripción vigente.",
   "remaining_credits": "Créditos restantes",
-  "credit_limit": "Cupo de créditos del plan"
+  "credit_limit": "Cupo de créditos del plan",
+  "credits_used": "Créditos API usados en la suscripción vigente",
+  "plan_tier": "Plan de suscripción vigente",
+  "subscription_period": "Periodo de suscripción (fechas del proveedor)"
 }

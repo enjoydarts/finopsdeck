@@ -45,6 +45,9 @@ import {collectBitlyPage} from '../bitly/adapter.ts'
 import {collectPdfshiftPage} from '../pdfshift/adapter.ts'
 import {collectComputeNetworkPage} from '../compute_network/adapter.ts'
 import {collectGetblockPage} from '../getblock/adapter.ts'
+import {collectScraperapiPage} from '../scraperapi/adapter.ts'
+import {collectScrapingAntPage} from '../scrapingant/adapter.ts'
+import {collectScrapingBeePage} from '../scrapingbee/adapter.ts'
 import {collectTavilyPage,tavilyLatestDate} from '../tavily/adapter.ts'
 import {collectBrowserStackPage} from '../browserstack/adapter.ts'
 import {collectSauceLabsPage} from '../saucelabs/adapter.ts'
@@ -164,6 +167,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
   if (id==='getblock') return collectGetblockPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
+  if (id==='scraperapi') return collectScraperapiPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
+  if (id==='scrapingant'||id==='scrapingbee') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return id==='scrapingant'?collectScrapingAntPage(plugin.manifest,credentials,now,fetcher,receivedAt):
+      collectScrapingBeePage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id==='compute_network'||id==='tavily') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return id==='compute_network'?collectComputeNetworkPage(plugin.manifest,credentials,now,fetcher,receivedAt):
@@ -533,7 +542,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','scraperapi','scrapingant','scrapingbee','sendgrid','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

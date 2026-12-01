@@ -102,6 +102,8 @@
   "connections.pagerdutyPermissions": "In PagerDuty, open Integrations → App Registration. Create a confidential Scoped OAuth app, enable licenses.read, and register the callback URL shown below. Enter the client ID, client secret and regional REST host, then sign in to authorize license reads. For Analytics reports, use a read-only General Access REST API key in the manual form.",
   "connections.bitlyPermissions": "In Bitly, open Developer settings and choose Register new app. Complete the registration, set the callback URL shown below, and enter your client ID and secret. Sign in to authorize access to the organizations you can see. The Bitly grant inherits your account permissions. FinOpsDeck uses it for read-only collection.",
   "connections.bitlyAuthorizationFailed": "Bitly authorization failed. Check the registered callback URL and client credentials, then sign in with the Bitly account for this connection.",
+  "connections.scrapingBeePermissions": "Open the ScrapingBee sign-in page, paste the API key from ScrapingBee Dashboard → API Key, and approve MCP access. FinOpsDeck reads credit usage, concurrency and the renewal date for the connected account. The grant covers the MCP server. FinOpsDeck only calls its usage tool.",
+  "connections.scrapingBeeAuthorizationFailed": "ScrapingBee authorization failed. Sign in with the account that owns the subscription and approve MCP access, or connect using that account’s API key.",
   "connections.oauthClientId": "Client ID",
   "connections.oauthClientSecret": "Client secret",
   "connections.oauthOptionalClientSecret": "Client secret (private apps only)",

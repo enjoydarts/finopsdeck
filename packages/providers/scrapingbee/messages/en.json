@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "API key",
-  "permissions": "Use an API key for the billing account.",
-  "description": "Scraping credits and concurrent request limits.",
+  "permissions": "Sign in with ScrapingBee or use an API key. Each team member can have a separate credit and concurrency allowance.",
+  "description": "Account credit usage, remaining credits, concurrency, and the reported renewal time.",
   "credit_limit": "Plan credit allowance",
   "credits_used": "Credits used",
   "concurrent_requests": "Concurrent requests",
-  "concurrency_limit": "Concurrency limit"
+  "concurrency_limit": "Concurrency limit",
+  "remaining_credits": "Credits remaining",
+  "renewal_scheduled": "Scheduled subscription renewal"
 }

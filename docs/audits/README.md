@@ -114,5 +114,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 31 | GetBlock | [Audit](getblock.md) |
 | 31 | Compute Network | [Audit](compute-network.md) |
 | 31 | Tavily | [Audit](tavily.md) |
+| 32 | ScraperAPI | [Audit](scraperapi.md) |
+| 32 | ScrapingAnt | [Audit](scrapingant.md) |
+| 32 | ScrapingBee | [Audit](scrapingbee.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

@@ -78,7 +78,8 @@ const workspaceProviders=['bannerbear','bitly','pdfshift']
 const bitlyHistory=[bitlySources.orgDay,bitlySources.history,bitlySources.links,bitlySources.engagements,bitlySources.clicks,bitlySources.scans]
 const bannerbearCredits=['bannerbear-v5-account','bannerbear-v5-ai-quota','bannerbear-v2-account']
 const bannerbearResources=[...bannerbearInventories.map(bannerbearInventorySource),'bannerbear-v2-projects','bannerbear-v2-current-project']
-const accountProviders=['compute_network','getblock','tavily']
+const scrapingProviders=['scraperapi','scrapingant','scrapingbee']
+const accountProviders=['compute_network','getblock','tavily',...scrapingProviders]
 const getblockResources=['tokens','dedicated','limitless','subscriptions','webhooks','address_lists'].map(getblockSource)
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
@@ -132,6 +133,12 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   compute_network:{balance:[computeSources.balance],usage:[computeSources.balance],pricing:[computeSources.models],resources:[computeSources.models]},
   getblock:{balance:['getblock-prepaid','getblock-cu'],usage:['getblock-limits','getblock-stats'],
     quotas:['getblock-plan','getblock-limits'],pricing:['getblock-pricing'],resources:getblockResources},
+  scraperapi:{balance:['scraperapi-account'],usage:['scraperapi-account','scraperapi-jobs'],
+    quotas:['scraperapi-account'],resources:['scraperapi-parsers','scraperapi-projects','scraperapi-jobs']},
+  scrapingant:{balance:['scrapingant-subscription'],usage:['scrapingant-subscription'],
+    quotas:['scrapingant-subscription'],resources:['scrapingant-subscription']},
+  scrapingbee:{balance:['scrapingbee-credit-usage'],usage:['scrapingbee-credit-usage','scrapingbee-concurrency'],
+    quotas:['scrapingbee-credit-usage','scrapingbee-concurrency'],resources:['scrapingbee-renewal']},
   tavily:{billing:['tavily-org'],usage:['tavily-account-usage','tavily-key-usage','tavily-logs','tavily-org'],
     historicalUsage:['tavily-logs','tavily-org'],quotas:['tavily-account-usage','tavily-key-usage'],resources:['tavily-key-usage','tavily-org-breakdown']},
   convertapi:{usage:['convertapi-account','convertapi-statistics','convertapi-statistics-formats'],
@@ -742,7 +749,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['bitly','brevo','cloudconvert','pagerduty','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['bitly','brevo','cloudconvert','pagerduty','resend','scrapingbee','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -777,7 +784,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
       'bird','brevo','bulksms','convertapi','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['aimlapi','bitly','brevo','getblock','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
+    const scopedSources = ['aimlapi','bitly','brevo','getblock','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','scraperapi','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -838,6 +845,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
     if (id==='getblock'&&point.metricId.endsWith('compute_units_remaining')){
       states.balance='supported'
+      continue
+    }
+    if (point.metricId === 'scraperapi.plan_selected') continue
+    if (scrapingProviders.includes(id) &&
+        /^(?:scraperapi\.(?:parsers|parser_state|parser_version|projects|project_scheduling_enabled|project_jobs|job_state)|scrapingant\.(?:plan_tier|subscription_period)|scrapingbee\.renewal_scheduled)$/.test(point.metricId)) {
+      states.resources = 'supported'
       continue
     }
     if (point.metricId==='tavily.daily_org_segment_paygo_cost'){

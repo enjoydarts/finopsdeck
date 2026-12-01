@@ -81,9 +81,9 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Runpod | Experimental | [Batch 10](runpod.md) | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
 | Sauce Labs | Experimental | [Batch 29](saucelabs.md) | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
 | Scaleway | Experimental | [Batch 7](scaleway.md) | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
-| ScraperAPI | Experimental | Pending | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
-| ScrapingAnt | Experimental | Pending | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
-| ScrapingBee | Experimental | Pending | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
+| ScraperAPI | Experimental | [Batch 32](scraperapi.md) | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |
+| ScrapingAnt | Experimental | [Batch 32](scrapingant.md) | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
+| ScrapingBee | Experimental | [Batch 32](scrapingbee.md) | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
 | SearchApi | Experimental | Pending | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
 | Sentry | Experimental | [Batch 18](sentry.md) | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
 | SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |

@@ -1,3 +1,5 @@
+import { beginScrapingBeeOAuth, collectScrapingBeeOAuth } from './scrapingbee-oauth.ts';
+import { scrapingBeeIssuer } from './scrapingbee-mcp.ts';
 import { collectBitlyOAuth } from './bitly-oauth.ts';
 import { collectBirdOAuth } from './bird-oauth.ts';
 import { beginDigitalOcean, collectDigitalOceanOAuth } from './digitalocean-oauth.ts';
@@ -19,8 +21,8 @@ interface OutboundProvider {
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions' | 'connections.bitlyPermissions';
-  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed' | 'connections.bitlyAuthorizationFailed';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions' | 'connections.bitlyPermissions' | 'connections.scrapingBeePermissions';
+  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed' | 'connections.bitlyAuthorizationFailed' | 'connections.scrapingBeeAuthorizationFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: [...Parameters<typeof collectDigitalOceanOAuth>,cursor?:string]): Promise<CollectionPage>;
   collectHistory?: typeof collectGitHubAppHistory;
@@ -52,6 +54,14 @@ export const outboundProviders = new Map<string, OutboundProvider>([
     collect:(_env,_id,_encrypted,values,at,fetcher,receivedAt,cursor)=>collectBitlyOAuth(values,at,fetcher,receivedAt,undefined,cursor),
     collectAuthenticatedHistory:(_env,_id,_encrypted,values,date,at,fetcher,receivedAt,cursor)=>
       collectBitlyOAuth(values,at,fetcher,receivedAt,date,cursor)
+  }],
+  ['scrapingbee', {
+    transport: 'scrapingbee-mcp', reconnect: false,
+    authorize: { origin: scrapingBeeIssuer, start: beginScrapingBeeOAuth },
+    setupGuide: 'https://www.scrapingbee.com/documentation/remote-mcp/',
+    setupDescriptionKey: 'connections.scrapingBeePermissions',
+    failureKey: 'connections.scrapingBeeAuthorizationFailed', canceledKey: 'connections.emailOAuthCanceled',
+    collect: collectScrapingBeeOAuth
   }],
   ['brevo',emailOAuth('brevo')],
   ['resend',emailOAuth('resend')],

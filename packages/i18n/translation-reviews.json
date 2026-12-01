@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "b33d8c4d5507be82392f6be2d15305703e8f3a518929676c6b8773c349550d03",
+    "revision": "3ac0547ad0ed23aab60101f432c6ea0fa993037374f698e00b7ce2e7248f57e2",
     "locales": [
       "de",
       "es",
@@ -1106,7 +1106,7 @@
     ]
   },
   "provider/scrapingbee": {
-    "revision": "416ec5f26ca3e5a67a1ba613411fc04a43afc37626d39ced858821c525e25d34",
+    "revision": "82f23f3756fd877f9dea693f4e8377f9a90a5fbb1def81908a0b44d7f366335b",
     "locales": [
       "de",
       "es",
@@ -1120,7 +1120,7 @@
     ]
   },
   "provider/scrapingant": {
-    "revision": "3b0174dccde21000da72eb212e9e8a28ce5fb8c6b788ca910c6b9d5863d10c1e",
+    "revision": "4f8e7d1bbd2035bc66b25b83ef616b4982118bbf4a788b0f16b024da4e0be460",
     "locales": [
       "de",
       "es",
@@ -1134,7 +1134,7 @@
     ]
   },
   "provider/scraperapi": {
-    "revision": "9d920bd733239b5343aba4f3289e0e65ba83c87f1edec93ff94158943c27a50b",
+    "revision": "dfe7c1313148f618fc84d3f522bc929c4223df49c60e9bb73b1c0d42c19b6546",
     "locales": [
       "de",
       "es",

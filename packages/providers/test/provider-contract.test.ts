@@ -37,6 +37,37 @@ test('GetBlock, Compute Network and Tavily distinguish payable amounts, balances
   assert.deepEqual(mapProviderQuotaWindows('tavily','fixture',[key]).map(row=>[row.used,row.limit,row.resetAt]),[['0',null,null]])
 })
 
+test('scraping account reports separate measured quotas and inventories from billing',()=>{
+  for (const id of ['scraperapi','scrapingant','scrapingbee']) {
+    const contract = findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(providerHistoryCadence(id),undefined)
+    for (const key of ['billing','historicalUsage','nativeFocus','pricing'] as const) {
+      assert.equal(contract.capabilities[key],'unsupported')
+      assert.equal(contract.verificationByCapability[key],'planned')
+    }
+    assert.equal(contract.authMethods.includes('oauth_authorization_code'),id==='scrapingbee')
+    assert.equal(contract.verificationByCapability.quotas,'experimental')
+  }
+  const base:ProviderObservation={metricId:'scrapingbee.credits_used',resourceId:'account',kind:'gauge',unit:'credits',
+    value:'0',observedAt:'2026-12-01T00:00:00Z',source:'api',quality:'actual',coverage:'account',completeness:'complete'}
+  const limit:ProviderObservation={...base,metricId:'scrapingbee.credit_limit',kind:'limit',value:'500'}
+  assert.deepEqual(mapProviderQuotaWindows('scrapingbee','fixture',[base,limit]).map(row=>
+    [row.used,row.limit,row.windowType,row.windowStart,row.resetAt]),[['0','500','billing',null,null]])
+  assert.deepEqual(mapProviderQuotaWindows('scrapingbee','fixture',[
+    base,{...limit,observedAt:'2026-12-01T00:00:01Z'}
+  ]),[])
+  const plan:ProviderObservation={...base,metricId:'scraperapi.plan_selected',resourceId:'plan/hobby',coverage:'resource',
+    value:'1',unit:'count'}
+  const result=discoverConnectionCapabilities('scraperapi',{observations:[plan],sources:[
+    {id:'scraperapi-account',status:'available'},{id:'scraperapi-projects',status:'unavailable',error:'unauthorized'}
+  ]})
+  assert.deepEqual([result.resources,result.usage,result.billing],['permission_required','unknown','unknown'])
+  const bee=discoverConnectionCapabilities('scrapingbee',{observations:[base,limit]})
+  assert.deepEqual([bee.usage,bee.quotas,bee.balance,bee.billing],['supported','supported','unknown','unknown'])
+})
+
 test('workspace provider contracts distinguish catalog price and credit counters from official cost',()=>{
   for(const id of ['bannerbear','bitly','pdfshift']){
     const contract=findProviderContract(id)!

@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "API-Schlüssel",
-  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
-  "description": "Credit-Guthaben und Kontingent des Abos.",
+  "permissions": "Verwenden Sie den API-Schlüssel aus Ihrem ScrapingAnt-Profil. Mit diesem Schlüssel lässt sich auch das API-Guthaben des Kontos verbrauchen.",
+  "description": "Enthaltenes, verbleibendes und verbrauchtes API-Guthaben sowie Tarif und Laufzeit des aktuellen Abonnements.",
   "remaining_credits": "Verbleibende Credits",
-  "credit_limit": "Credit-Kontingent des Tarifs"
+  "credit_limit": "Credit-Kontingent des Tarifs",
+  "credits_used": "Verbrauchtes API-Guthaben im aktuellen Abonnement",
+  "plan_tier": "Aktiver Abonnementtarif",
+  "subscription_period": "Abonnementzeitraum (Datumsangaben des Anbieters)"
 }

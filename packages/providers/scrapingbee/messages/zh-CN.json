@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "API 密钥",
-  "permissions": "使用计费账户的 API 密钥。",
-  "description": "抓取积分与并发请求上限。",
+  "permissions": "通过 ScrapingBee 登录或使用 API 密钥。每位团队成员可以有独立的点数和并发配额。",
+  "description": "账户点数用量、剩余点数、并发请求以及报告的续订时间。",
   "credit_limit": "套餐积分配额",
   "credits_used": "已用积分",
   "concurrent_requests": "并发请求数",
-  "concurrency_limit": "并发上限"
+  "concurrency_limit": "并发上限",
+  "remaining_credits": "剩余点数",
+  "renewal_scheduled": "计划续订时间"
 }

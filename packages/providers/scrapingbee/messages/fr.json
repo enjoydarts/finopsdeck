@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "Clé API",
-  "permissions": "Utilisez une clé API du compte de facturation.",
-  "description": "Crédits de collecte et limites de requêtes simultanées.",
+  "permissions": "Connectez-vous via ScrapingBee ou utilisez une clé API. Chaque membre de l’équipe peut avoir ses propres limites de crédits et de requêtes simultanées.",
+  "description": "Crédits consommés et restants, requêtes simultanées et date de renouvellement communiquée pour le compte.",
   "credit_limit": "Quota de crédits du forfait",
   "credits_used": "Crédits utilisés",
   "concurrent_requests": "Requêtes simultanées",
-  "concurrency_limit": "Limite de simultanéité"
+  "concurrency_limit": "Limite de simultanéité",
+  "remaining_credits": "Crédits restants",
+  "renewal_scheduled": "Renouvellement prévu de l’abonnement"
 }

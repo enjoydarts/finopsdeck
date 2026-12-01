@@ -171,8 +171,10 @@ export function completedInventoryWrites(db: D1Database,
     db.prepare(`DELETE FROM quota_windows AS m WHERE m.connection_id = ? AND m.origin = 'provider' AND (m.window_end IS NULL OR m.window_end > ?)
       AND ${stillLeased} AND ${absent('m.scope_id')}`)
       .bind(job.connectionId,startedAt,...lease,families,startedAt),
-    db.prepare(`DELETE FROM collection_resources AS r WHERE r.connection_id = ? AND r.seen_at < ? AND ${stillLeased}
-      AND EXISTS (SELECT 1 FROM json_each(?) family WHERE substr(r.resource_id,1,length(family.value)) = family.value)`)
-      .bind(job.connectionId,startedAt,...lease,families)
+    // A complete parent inventory can remove a vanished subtree. Preserve children
+    // of a still-visible parent until their own inventory also completes.
+    db.prepare(`DELETE FROM collection_resources AS m WHERE m.connection_id = ? AND m.seen_at < ? AND ${stillLeased}
+      AND ${absent('m.resource_id')}`)
+      .bind(job.connectionId,startedAt,...lease,families,startedAt)
   ];
 }

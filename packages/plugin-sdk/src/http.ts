@@ -39,6 +39,7 @@ import {documentReportRead,isDocumentReport,isDocumentReportAuth} from './docume
 import {isOperationsReport,isOperationsReportAuth,operationsReportRead,type OperationsReportAuth} from './operations-report-reads.ts'
 import {isWorkspaceReport,isWorkspaceReportAuth,workspaceReportRead,type WorkspaceReportAuth} from './workspace-report-reads.ts'
 import {accountReportRead,isAccountReport,isAccountReportAuth,tavilyOrganizationName,type AccountReportAuth} from './account-report-reads.ts'
+import {isScrapingUsage,isScrapingUsageAuth,scrapingUsageRead,type ScrapingUsageAuth} from './scraping-usage-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -79,6 +80,7 @@ export interface Endpoint {
   readonly getblockCursor?:string
   readonly getblockWebhook?:string
   readonly tavilyDate?:string
+  readonly scraperApiProject?:string
   readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
@@ -98,7 +100,7 @@ export interface Endpoint {
   readonly awsNextToken?: string
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | OperationsReportAuth | WorkspaceReportAuth | AccountReportAuth | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | OperationsReportAuth | WorkspaceReportAuth | AccountReportAuth | ScrapingUsageAuth | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -121,9 +123,7 @@ const clickHouseOrigin = 'https://api.clickhouse.cloud'
 const elasticCloudOrigin = 'https://cloud.elastic.co'
 const siteScoped = new Set(['segment','sumologic','saucelabs','pagerduty'])
 const queryKeyRoutes = new Map<string,readonly [string,string]>([
-  ['serpapi',['https://serpapi.com/account.json','api_key']],
-  ['scraperapi',['https://api.scraperapi.com/account','api_key']],
-  ['scrapingant',['https://api.scrapingant.com/v2/usage','x-api-key']]
+  ['serpapi',['https://serpapi.com/account.json','api_key']]
 ])
 
 export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
@@ -353,7 +353,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      const auditedAccountReport=isAccountReportAuth(auth)||isWorkspaceReportAuth(auth)||isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
+      const auditedAccountReport=isScrapingUsageAuth(auth)||isAccountReportAuth(auth)||isWorkspaceReportAuth(auth)||isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
       if (auditedAccountReport&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
@@ -470,7 +470,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
             (Number.isSafeInteger(milliseconds)?milliseconds:undefined),429)
         }
         if (sentry) throw new ProviderError('rate_limited',retryTimestamp(response,'sentry'),429)
-        if (isAccountReportAuth(auth)) throw new ProviderError('rate_limited',retryTimestamp(response),429)
+        if (isAccountReportAuth(auth)||isScrapingUsageAuth(auth)) throw new ProviderError('rate_limited',retryTimestamp(response),429)
         if (auth==='pdfshift-report-read') throw new ProviderError('rate_limited',retryTimestamp(response,'unix'),429)
         if (auth==='sendgrid-report-read') throw rateLimitError(response,'unix')
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
@@ -529,8 +529,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return payload
     }}
   }
-  if(isAccountReport(manifest.id,endpoint)||isWorkspaceReport(manifest.id,endpoint)||isOperationsReport(manifest.id,endpoint)||isDocumentReport(manifest,endpoint)||isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
-    const {url,init}=isAccountReport(manifest.id,endpoint)?accountReportRead(manifest,endpoint,credentials):
+  if(isScrapingUsage(manifest.id,endpoint)||isAccountReport(manifest.id,endpoint)||isWorkspaceReport(manifest.id,endpoint)||isOperationsReport(manifest.id,endpoint)||isDocumentReport(manifest,endpoint)||isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
+    const {url,init}=isScrapingUsage(manifest.id,endpoint)?scrapingUsageRead(manifest,endpoint,credentials):
+      isAccountReport(manifest.id,endpoint)?accountReportRead(manifest,endpoint,credentials):
       isWorkspaceReport(manifest.id,endpoint)?workspaceReportRead(manifest,endpoint,credentials):
       isOperationsReport(manifest.id,endpoint)?operationsReportRead(manifest,endpoint,credentials):
       isDocumentReport(manifest,endpoint)?documentReportRead(manifest,endpoint,credentials):

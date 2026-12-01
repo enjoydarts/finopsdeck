@@ -1,3 +1,6 @@
+import {scraperapiAdapter} from '../../scraperapi/adapter.ts'
+import {scrapingAntAdapter} from '../../scrapingant/adapter.ts'
+import {scrapingBeeAdapter} from '../../scrapingbee/adapter.ts'
 import {dataForSeoPrimary} from '../../dataforseo/adapter.ts'
 import {brightdataBalance,brightdataReports} from '../../brightdata/adapter.ts'
 import { decimal, instant, object, ProviderError } from '../../../plugin-sdk/src/index.ts'
@@ -34,17 +37,6 @@ const searchapi:Adapter = {auth:'bearer',path:'/api/v1/me',decode(row) {
     ['remaining_credits','remaining_credits'],['remaining_searches','searches_left']],dates),
     ...fields(object(row.api_usage),[['searches_this_hour','hourly_searches'],['hourly_rate_limit','hourly_limit']])]
 }}
-const scrapingbee:Adapter = {auth:'bearer',path:'/api/v1/usage',decode(row) {
-  return fields(row,[['max_api_credit','credit_limit'],['used_api_credit','credits_used'],
-    ['max_concurrency','concurrency_limit'],['current_concurrency','concurrent_requests']])
-}}
-const scrapingant:Adapter = {auth:'account-query-key',path:'/v2/usage',decode(row) {
-  return [['remaining_credits',row.remained_credits],['credit_limit',row.plan_total_credits]]
-}}
-const scraperapi:Adapter = {auth:'account-query-key',path:'/account',decode(row) {
-  return fields(row,[['requestCount','request_count'],['failedRequestCount','failed_requests'],['concurrentRequests','concurrent_requests']])
-}}
-
 const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
   if (decimal(row.effective_days,true) !== '7') bad()
   return [...fields(object(row.credits),[['balance','remaining_credits'],['totalUsed','credits_used']]),
@@ -52,8 +44,8 @@ const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
       ['failedRequests','failed_7d'],['noResultsRequests','no_results_7d']])]
 }}
 export const nextSearchAdapters:readonly (readonly [string,Adapter])[] = [
-  ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingbee],['scrapingant',scrapingant],
-  ['scraperapi',scraperapi],['dataforseo',dataForSeoPrimary],['serpex',serpex],['brightdata',brightdataBalance]
+  ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingBeeAdapter],['scrapingant',scrapingAntAdapter],
+  ['scraperapi',scraperapiAdapter],['dataforseo',dataForSeoPrimary],['serpex',serpex],['brightdata',brightdataBalance]
 ]
 export const nextSearchSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
   ['apify',[apifyUsage,apifyPlan,apifyHistory]],['brightdata',brightdataReports]

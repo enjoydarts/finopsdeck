@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "API 키",
-  "permissions": "청구 계정의 API 키를 사용하세요.",
-  "description": "스크래핑 크레딧과 동시 요청 한도입니다.",
+  "permissions": "ScrapingBee로 로그인하거나 API 키를 사용하세요. 팀원별로 크레딧과 동시 요청 한도를 따로 설정할 수 있습니다.",
+  "description": "계정의 크레딧 사용량과 잔여량, 동시 요청 수, 제공자가 보고한 갱신 일정을 확인합니다.",
   "credit_limit": "요금제 크레딧 할당량",
   "credits_used": "사용 크레딧",
   "concurrent_requests": "동시 요청 수",
-  "concurrency_limit": "동시 실행 한도"
+  "concurrency_limit": "동시 실행 한도",
+  "remaining_credits": "잔여 크레딧",
+  "renewal_scheduled": "구독 갱신 예정 일시"
 }

@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "API 키",
-  "permissions": "청구 계정의 API 키를 사용하세요.",
-  "description": "구독 크레딧 잔액과 할당량입니다.",
+  "permissions": "ScrapingAnt 프로필의 API 키를 사용합니다. 이 키로 계정의 API 크레딧을 소모할 수도 있습니다.",
+  "description": "현재 구독의 API 크레딧 할당량, 잔여량, 사용량, 요금제 및 구독 기간입니다.",
   "remaining_credits": "잔여 크레딧",
-  "credit_limit": "요금제 크레딧 할당량"
+  "credit_limit": "요금제 크레딧 할당량",
+  "credits_used": "현재 구독에서 사용한 API 크레딧",
+  "plan_tier": "현재 구독 요금제",
+  "subscription_period": "구독 기간(제공업체 기준 날짜)"
 }

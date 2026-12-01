@@ -16,13 +16,14 @@ export async function authorizeProvider({ request, locals, url, cookies }: Reque
   if (typeof label !== 'string' || label.length > 80 || (id !== null && (typeof id !== 'string' || id.length > 80))) {
     return fail(400, { error: 'error.invalidForm' as const });
   }
-  const authorization = outboundProviders.get(providerId)?.authorize;
-  if (!authorization) return fail(400, { error: 'error.providerUnavailable' as const });
+  const outbound = outboundProviders.get(providerId);
+  const authorization = outbound?.authorize;
+  if (!outbound || !authorization) return fail(400, { error: 'error.providerUnavailable' as const });
   let location;
   try {
     location = await authorization.start(locals.env, cookies.get(sessionCookie), url.origin, label, id ?? undefined);
   } catch {
-    return fail(400, { error: 'connections.oauthFailed' as const });
+    return fail(400, { error: outbound.failureKey });
   }
   redirect(303, location, { external: [authorization.origin] });
 }

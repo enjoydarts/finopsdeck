@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "Chave de API",
-  "permissions": "Use uma chave de API da conta de cobrança.",
-  "description": "Saldo e franquia de créditos da assinatura.",
+  "permissions": "Use a chave de API do seu perfil no ScrapingAnt. Essa chave também permite consumir os créditos de API da conta.",
+  "description": "Créditos de API incluídos, restantes e usados, plano e período da assinatura vigente.",
   "remaining_credits": "Créditos restantes",
-  "credit_limit": "Franquia de créditos do plano"
+  "credit_limit": "Franquia de créditos do plano",
+  "credits_used": "Créditos de API usados na assinatura vigente",
+  "plan_tier": "Plano da assinatura vigente",
+  "subscription_period": "Período da assinatura (datas do provedor)"
 }

@@ -1,3 +1,6 @@
+import {scraperapiDefinition} from '../../scraperapi/definition.ts'
+import {scrapingAntDefinition} from '../../scrapingant/definition.ts'
+import {scrapingBeeDefinition} from '../../scrapingbee/definition.ts'
 import {dataForSeoDefinition} from '../../dataforseo/definition.ts'
 import {brightdataDefinition} from '../../brightdata/definition.ts'
 import { apifyDetailFields, apifyLimitsDocs, apifyMeters, apifyPlanDocs, apifyPlanFields, apifyTierFields, apifyUsageDocs, apifyUsedKey } from '../../apify/adapter.ts'
@@ -53,12 +56,9 @@ export const nextSearchDefinitions: readonly ProviderDefinition[] = [
     metrics:[['monthly_searches','requests','gauge'],['monthly_search_limit','requests','limit'],['remaining_credits','credits','balance'],
       ['searches_left','requests','gauge'],['hourly_searches','requests','gauge'],['hourly_limit','requests','limit']],
     metadata:{remaining_credits:gauge}},
-  {...base,id:'scrapingbee',name:'ScrapingBee',origin:'https://app.scrapingbee.com',docsUrl:searchDocs.scrapingbee,capabilities:['usage','quota'],
-    metrics:[['credits_used','credits','gauge'],['credit_limit','credits','limit'],['concurrent_requests','requests','gauge'],['concurrency_limit','requests','limit']]},
-  {...base,id:'scrapingant',name:'ScrapingAnt',origin:'https://api.scrapingant.com',docsUrl:searchDocs.scrapingant,capabilities:['quota','balance'],
-    metrics:[['remaining_credits','credits','balance'],['credit_limit','credits','limit']],metadata:{remaining_credits:gauge}},
-  {...base,id:'scraperapi',name:'ScraperAPI',origin:'https://api.scraperapi.com',docsUrl:searchDocs.scraperapi,capabilities:['usage'],
-    metrics:[['request_count','requests','gauge'],['failed_requests','requests','gauge'],['concurrent_requests','requests','gauge']]},
+  scrapingBeeDefinition,
+  scrapingAntDefinition,
+  scraperapiDefinition,
   dataForSeoDefinition,
   {...base,id:'serpex',name:'Serpex',origin:'https://api.serpex.dev',docsUrl:searchDocs.serpex,capabilities:['usage','balance'],
     metrics:[['remaining_credits','credits','balance'],['credits_used','credits','gauge'],['requests_7d','requests','gauge'],

@@ -1,10 +1,12 @@
 {
   "name": "ScrapingBee",
   "apiKey": "API-Schlüssel",
-  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
-  "description": "Scraping-Credits und Grenzen paralleler Anfragen.",
+  "permissions": "Über ScrapingBee anmelden oder einen API-Schlüssel verwenden. Für jedes Teammitglied können eigene Credit- und Parallelitätslimits gelten.",
+  "description": "Credit-Verbrauch, verbleibende Credits, parallele Anfragen und gemeldeter Verlängerungstermin des Kontos.",
   "credit_limit": "Credit-Kontingent des Tarifs",
   "credits_used": "Verbrauchte Credits",
   "concurrent_requests": "Parallele Anfragen",
-  "concurrency_limit": "Parallelitätslimit"
+  "concurrency_limit": "Parallelitätslimit",
+  "remaining_credits": "Verbleibende Credits",
+  "renewal_scheduled": "Geplante Aboverlängerung"
 }

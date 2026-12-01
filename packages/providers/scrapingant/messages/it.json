@@ -1,8 +1,11 @@
 {
   "name": "ScrapingAnt",
   "apiKey": "Chiave API",
-  "permissions": "Usa una chiave API dell’account di fatturazione.",
-  "description": "Saldo e quota di crediti dell’abbonamento.",
+  "permissions": "Usa la chiave API del tuo profilo ScrapingAnt. Questa chiave permette anche di consumare i crediti API dell’account.",
+  "description": "Crediti API inclusi, residui e utilizzati, piano e periodo dell’abbonamento attivo.",
   "remaining_credits": "Crediti residui",
-  "credit_limit": "Quota crediti del piano"
+  "credit_limit": "Quota crediti del piano",
+  "credits_used": "Crediti API utilizzati nell’abbonamento attivo",
+  "plan_tier": "Piano di abbonamento attivo",
+  "subscription_period": "Periodo di abbonamento (date del fornitore)"
 }
