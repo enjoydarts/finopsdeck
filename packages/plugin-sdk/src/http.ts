@@ -247,15 +247,19 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
       const linode = requestUrl.origin === 'https://api.linode.com'
       const vultr = requestUrl.origin === 'https://api.vultr.com'
+      const northflank = requestUrl.origin === 'https://api.northflank.com'
+      const runpod = requestUrl.origin === 'https://api.runpod.io'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
         auth === 'x-auth-token' || auth === 'fastly' || auth === 'x-lsw-auth' || format === 'jsonl' || digitalOcean || linode || vultr ||
-        requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage
+        requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage ||
+        northflank || runpod || auth === 'hyperstack'
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if (response.ok && (grafanaBilledUsage || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage ||
+        (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -267,7 +271,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       }
       if (response.status === 429) {
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
-        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' ? 'relative' :
+        throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank ? 'relative' :
           linode || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
@@ -519,8 +523,10 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         headers.authorization = 'AccessKey ' + credentials.apiKey
       }
       else if (endpoint.auth === 'hyperstack') {
+        const path = requestUrl.pathname + requestUrl.search
         if (manifest.id !== 'hyperstack' || requestUrl.origin !== 'https://infrahub-api.nexgencloud.com' ||
-          requestUrl.pathname !== '/v1/billing/billing/last-day-cost' || body !== undefined) throw new ProviderError('invalid_manifest')
+          !['/v1/billing/billing/last-day-cost','/v1/billing/billing/usage','/v1/billing/billing/usage?deleted=true',
+            '/v1/billing/user-credit/credit'].includes(path) || body !== undefined) throw new ProviderError('invalid_manifest')
         headers.api_key = credentials.apiKey!
       }
       else if (endpoint.auth === 'wasabi-stats') {

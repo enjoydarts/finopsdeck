@@ -38,33 +38,27 @@ test('Runpod uses the V2 account balance and complete UTC billing bucket', async
   const path = '/v2/billing?bucketSize=day&startTime=2026-11-18T00%3A00%3A00.000Z&endTime=2026-11-19T00%3A00%3A00.000Z'
   const fetcher = (count:number) => read('https://api.runpod.io',{
     '/v2/billing/balance':{balanceAmount:0,billingMode:'PREPAID'},
+    '/v2/account/limits':{spendRate:{current:0,limit:null},serverlessWorkers:{limit:2}},
+    ...Object.fromEntries([['pods','uniquePodCount'],['serverless','uniqueServerlessCount'],
+      ['network-volumes','uniqueNetworkVolumeCount'],['clusters','uniqueClusterCount']].map(([route,countField]) => [
+      path.replace('/billing?','/billing/' + route + '?'),{records:[],metadata:{query:{...range,bucketSize:'day'},
+        recordCount:0,[countField!]:0,totals:{totalAmount:0}}}
+    ])),
     [path]:{records:[{...range,totalAmount:42.34,podGpuAmount:18.2,serverlessFeeAmount:0}],
       metadata:{query:{...range,bucketSize:'day'},recordCount:count,totals:{totalAmount:42.34}}}
   })
   const current = await collectProviderPage('runpod',credentials,asOf,undefined,fetcher(1))
   assert.deepEqual(current.observations.map(row=>[row.metricId,row.value,row.kind]),[
-    ['runpod.account_balance','0','balance'],['runpod.daily_cost','42.34','cost'],
-    ['runpod.daily_pod_gpu_cost','18.2','gauge'],['runpod.daily_serverless_fee','0','gauge']
+    ['runpod.daily_cost','42.34','cost'],['runpod.daily_pod_gpu_cost','18.2','gauge'],
+    ['runpod.account_balance','0','balance'],['runpod.current_spend_rate','0','gauge'],['runpod.serverless_worker_limit','2','limit']
   ])
-  assert.equal(current.observations[1]?.periodStart,'2026-11-18T00:00:00.000Z')
+  assert.equal(current.observations[0]?.periodStart,'2026-11-18T00:00:00.000Z')
   assert.equal(providerHistoryCadence('runpod'),'day')
   const history = await collectProviderHistory('runpod',credentials,'2026-11-18',asOf,fetcher(1))
-  assert.equal(history.observations.length,3)
+  assert.equal(history.observations.length,2)
   const partial = await collectProviderPage('runpod',credentials,asOf,undefined,fetcher(2))
   assert.equal(partial.error,'invalid_response')
-  assert.equal(partial.observations.length,1)
-})
-
-test('Hyperstack exposes account costs and does not infer an unpublished date boundary', async () => {
-  const fetcher = read('https://infrahub-api.nexgencloud.com',{
-    '/v1/billing/billing/last-day-cost':{status:true,data:{instances_cost:10.22,volumes_cost:0,clusters_cost:4.11,total_cost:14.33}}
-  },'api_key','fixture-token')
-  const page = await collectProviderPage('hyperstack',credentials,asOf,undefined,fetcher)
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value]),[
-    ['hyperstack.previous_day_cost','14.33'],['hyperstack.previous_day_vm_cost','10.22'],
-    ['hyperstack.previous_day_volume_cost','0'],['hyperstack.previous_day_cluster_cost','4.11']
-  ])
-  assert.equal(page.observations[0]?.reportedDate,undefined)
+  assert.equal(partial.observations.length,3)
 })
 
 test('IONOS Cloud sums only final invoices for the selected posting month per native currency', async () => {

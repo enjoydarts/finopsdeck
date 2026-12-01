@@ -1,9 +1,9 @@
 {
   "name": "Runpod",
-  "description": "帳戶餘額與運算、儲存和端點的每日支出。",
-  "permissions": "在要監控的帳戶或團隊建立 API 金鑰並授予 billing:read。",
+  "description": "帳戶與各項資源的每日費用、預付餘額、每小時支出及帳戶上限。",
+  "permissions": "在目標帳戶或團隊中建立受限金鑰並授予 billing:read。若要讀取帳戶上限，請新增 account:read。若要查看整個組織的費用，請使用管理員或帳務角色。",
   "apiKey": "API 金鑰",
-  "account_balance": "帳戶餘額",
+  "account_balance": "預付餘額",
   "daily_cost": "每日費用總額",
   "daily_pod_gpu_cost": "Pod GPU 每日費用",
   "daily_pod_cpu_cost": "Pod CPU 每日費用",
@@ -11,11 +11,18 @@
   "daily_serverless_gpu_cost": "Serverless GPU 每日費用",
   "daily_serverless_cpu_cost": "Serverless CPU 每日費用",
   "daily_serverless_disk_cost": "Serverless 磁碟每日費用",
-  "daily_serverless_fee": "Serverless 平台每日費用",
+  "daily_serverless_fee": "Serverless 平台費用（已停用）",
   "daily_standard_storage_cost": "標準儲存每日費用",
   "daily_high_performance_storage_cost": "高效能儲存每日費用",
   "daily_public_endpoint_cost": "公開端點每日費用",
   "daily_cluster_gpu_cost": "叢集 GPU 每日費用",
   "daily_cluster_disk_cost": "叢集磁碟每日費用",
-  "daily_cluster_network_cost": "叢集網路每日費用"
+  "daily_cluster_network_cost": "叢集網路每日費用",
+  "current_spend_rate": "目前每小時支出（含儲存空間）",
+  "spend_rate_limit": "啟動 Pod 和工作程序時的每小時支出上限",
+  "serverless_worker_limit": "可設定的 Serverless 工作程序數量上限",
+  "daily_pod_resource_cost": "每個 Pod 的每日費用",
+  "daily_serverless_resource_cost": "每個 Serverless 端點的每日費用",
+  "daily_network_volume_resource_cost": "每個網路磁碟區的每日費用",
+  "daily_cluster_resource_cost": "每個叢集的每日費用"
 }

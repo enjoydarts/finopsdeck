@@ -1,3 +1,4 @@
+import { northflankCredits, northflankInvoices, northflankUsage } from '../../northflank/adapter.ts'
 import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext, SupplementalAdapter } from '../../src/collectors.ts'
 import { dimensionId } from '../../src/usage-quantities.ts'
@@ -36,57 +37,6 @@ function herokuInvoices(payload: unknown, ctx: ReadContext): RawMetric[] {
       ['invoice_total',total,{...details,costEvidence:{billedCost:total}}],
       ['invoice_charges',invoice.charges_total,details],['invoice_credits',invoice.credits_total,details]
     ]
-  })
-}
-
-function northflankCredits(payload: Record<string,unknown>): RawMetric[] {
-  const data = object(payload.data)
-  const total = object(data.total)
-  const details = {currency:currency(data.currency),
-    ...(data.lastSyncedAt == null ? {} : {providerUpdatedAt:instant(data.lastSyncedAt)})}
-  return [
-    ['available_credit',total.available,details],['pending_credit',total.pending,details],
-    ['customer_balance_adjustment',object(data.customerBalance).amount,details]
-  ]
-}
-
-function timestamp(value: unknown) {
-  const seconds = Number(decimal(value,true))
-  if (!Number.isSafeInteger(seconds) || seconds > 253402300799) throw new ProviderError('invalid_response')
-  return new Date(seconds * 1000).toISOString()
-}
-
-function northflankUsage(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const period = previousUtcDay(ctx.asOf)
-  const data = object(payload.data)
-  const window = object(data.window)
-  const pagination = object(payload.pagination)
-  if (data.scope != null || data.granularity !== 'day' || timestamp(window.start) !== period.periodStart ||
-      timestamp(window.end) !== period.periodEnd || pagination.hasNextPage !== false ||
-      !Array.isArray(data.usage) || data.usage.length > 1 ||
-      decimal(pagination.count,true) !== String(data.usage.length)) throw new ProviderError('invalid_response')
-  if (!data.usage.length) return []
-  const row = object(data.usage[0])
-  if (timestamp(row.timestamp) !== period.periodStart) throw new ProviderError('invalid_response')
-  return [['daily_cost',row.total,{...period,currency:currency(row.currency)}]]
-}
-
-function northflankInvoices(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const data = object(payload.data)
-  if (!Array.isArray(data.invoices) || data.invoices.length > 50) throw new ProviderError('invalid_response')
-  const seen = new Set<string>()
-  return data.invoices.flatMap((entry): RawMetric[] => {
-    const invoice = object(entry)
-    if (invoice.scope != null) throw new ProviderError('invalid_response')
-    if (invoice.status === 'draft' || invoice.status === 'void') return []
-    if (!['open','payment_failed','paid','uncollectible'].includes(String(invoice.status))) throw new ProviderError('invalid_response')
-    const period = object(invoice.period)
-    const periodStart = timestamp(period.start)
-    const periodEnd = timestamp(period.end)
-    const resourceId = dimensionId('invoice',invoice.id)
-    if (periodStart >= periodEnd || periodEnd > ctx.asOf || seen.has(resourceId)) throw new ProviderError('invalid_response')
-    seen.add(resourceId)
-    return [['invoice_total',invoice.total,{periodStart,periodEnd,resourceId,coverage:'resource',currency:currency(invoice.currency)}]]
   })
 }
 
@@ -152,7 +102,7 @@ function hanzoBalance(payload: Record<string,unknown>): RawMetric[] {
 
 export const platformCloudAdapters: readonly (readonly [string, Adapter])[] = [
   ['heroku',{path:'/account/invoices',auth:'heroku',allowEmpty:true,decode:herokuInvoices,decodeResponse:herokuInvoices}],
-  ['northflank',{path:'/v1/billing/credit-balance',auth:'bearer',decode:northflankCredits}],
+  ['northflank',northflankUsage],
   ['matmul_cloud',{path:'/v1/billing/',auth:'bearer',decode:matmulBilling}],
   ['aircloud',{path:'/v1/billing/balance?account_id={billingAccountUuid}',auth:'bearer',resourceId:aircloudId,decode:aircloudBalance}],
   ['getblock',{path:'/api/v1/balance',auth:'bearer',decode:getblockBalance}],
@@ -160,10 +110,7 @@ export const platformCloudAdapters: readonly (readonly [string, Adapter])[] = [
 ]
 
 export const platformCloudSupplementalAdapters: readonly (readonly [string, readonly SupplementalAdapter[]])[] = [
-  ['northflank',[
-    {path:'/v1/billing/usage?granularity=day',auth:'bearer',window:'previous_utc_day_start_end_time_unix_camel',history:'day',decode:northflankUsage},
-    {path:'/v1/billing/invoices?perPage=50',auth:'bearer',decode:northflankInvoices}
-  ]],
+  ['northflank',[northflankCredits,northflankInvoices]],
   ['aircloud',[{path:'/v1/billing/accounts/{billingAccountUuid}/usage',auth:'bearer',resourceId:aircloudId,
     window:'previous_utc_day_from_underscore_to',history:'day',decode:aircloudDaily}]]
 ]

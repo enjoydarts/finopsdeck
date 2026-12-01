@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "Nutzungskosten des Vortages für Organisation, virtuelle Maschinen, Volumes und Cluster.",
-  "permissions": "Verwende einen Schlüssel der Abrechnungsorganisation, der von einem Benutzer mit Lesezugriff auf die Abrechnung erstellt wurde. Der Schlüssel übernimmt dessen Berechtigungen.",
+  "description": "Nutzungskosten des Vortags, Abrechnungsdaten aktiver und inaktiver Ressourcen und Guthaben der Organisation.",
+  "permissions": "Verwende einen persönlichen API-Schlüssel der abzurechnenden Organisation. Die zugehörige Rolle benötigt billing:view und billing:credit-view.",
   "apiKey": "API-Schlüssel",
   "previous_day_cost": "Gesamte Nutzungskosten des Vortages",
   "previous_day_vm_cost": "VM-Kosten des Vortages",
   "previous_day_volume_cost": "Volume-Kosten des Vortages",
-  "previous_day_cluster_cost": "Cluster-Kosten des Vortages"
+  "previous_day_cluster_cost": "Cluster-Kosten des Vortages",
+  "active_resource_uptime": "Bisherige Laufzeit der aktiven Ressource",
+  "active_resource_total_cost": "Bisherige Kosten der aktiven Ressource",
+  "active_resource_rate": "Minutenpreis der aktiven Ressource",
+  "inactive_resource_uptime": "Gesamtlaufzeit der inaktiven Ressource",
+  "inactive_resource_total_cost": "Gesamtkosten der inaktiven Ressource",
+  "credit_balance": "Guthaben der Organisation",
+  "credit_threshold": "Guthabenschwelle der Organisation"
 }

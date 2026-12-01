@@ -56,6 +56,12 @@ export const activeLeasewebAmounts = `(
             AND revised.reported_date >= substr(m.period_start,1,10) AND revised.reported_date < substr(m.period_end,1,10)))))
 )`;
 
+export const currentNorthflankDailyCurrency = `(m.metric_id <> 'northflank.daily_cost' OR NOT EXISTS (
+  SELECT 1 FROM cost_records daily WHERE daily.connection_id = m.connection_id
+    AND daily.source_record_key = json_array(m.metric_id,m.resource_id,m.period_start,m.period_end)
+    AND daily.billing_currency <> m.currency
+))`;
+
 export function costRecordWrites(db: D1Database, job: { connectionId:string; generation:number; leaseToken:string; historyDate?:string }, records: readonly CostRecord[]) {
   const statements: D1PreparedStatement[] = [];
   for (let offset = 0; offset < records.length; offset += 64) {

@@ -17,12 +17,12 @@ export const platformCloudGuides: readonly (readonly [string, ConnectionGuide])[
     ]
   }],
   ['northflank',{
-    url:'https://northflank.com/docs/v1/api/billing-api',
+    url:'https://northflank.com/docs/v1/application/secure/grant-api-access',
     steps:[
-      ['open','Northflank → Organisation Settings → API'],
+      ['open','Northflank → Team or organisation → API tokens'],
       ['assign','Organisation → Admin → Billing → Read'],
       ['choose','Create a token using the billing-read role'],
-      ['copy','Organisation API token','apiKey']
+      ['copy','Billing-read API token','apiKey']
     ]
   }],
   ['matmul_cloud',{

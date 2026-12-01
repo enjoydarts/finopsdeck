@@ -182,6 +182,34 @@ test('UpCloud delayed snapshots select billing months at execution and pair the 
   ]);
 });
 
+test('Runpod retires an absent balance and cap even when all independent billing sources fail', async () => {
+  const {collect,all,sqlite} = await fixture('runpod');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  async function snapshot(received: string, changed = false) {
+    await collect(received,(input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v2/billing/balance') return Response.json({billingMode:changed ? 'POSTPAID' : 'PREPAID',balanceAmount:0});
+      if (url.pathname === '/v2/account/limits') return Response.json({spendRate:{limit:changed ? null : 0},serverlessWorkers:{limit:null}});
+      if (changed) return new Response(null,{status:503});
+      const range = {startTime:url.searchParams.get('startTime'),endTime:url.searchParams.get('endTime')};
+      const family = {'pods':'uniquePodCount','serverless':'uniqueServerlessCount','network-volumes':'uniqueNetworkVolumeCount',
+        'clusters':'uniqueClusterCount'}[url.pathname.split('/').at(-1)!];
+      return family ? Response.json({records:[],metadata:{query:{...range,bucketSize:'day'},recordCount:0,[family]:0,totals:{totalAmount:0}}}) :
+        Response.json({records:[{...range,totalAmount:1.25}],metadata:{query:{...range,bucketSize:'day'},recordCount:1,totals:{totalAmount:1.25}}});
+    });
+  }
+  await snapshot('2026-11-30T13:00:00.000Z');
+  const current = 'SELECT metric_id,value FROM metric_current ORDER BY metric_id';
+  assert.deepEqual(all(current),[{metric_id:'runpod.account_balance',value:'0'},
+    {metric_id:'runpod.daily_cost',value:'1.25'},{metric_id:'runpod.spend_rate_limit',value:'0'}]);
+  await snapshot('2026-11-30T14:00:00.000Z',true);
+  assert.deepEqual(all(current),[{metric_id:'runpod.daily_cost',value:'1.25'}]);
+  assert.deepEqual(all('SELECT metric_id,value FROM observations ORDER BY metric_id'),[
+    {metric_id:'runpod.account_balance',value:'0'},{metric_id:'runpod.daily_cost',value:'1.25'},
+    {metric_id:'runpod.spend_rate_limit',value:'0'}]);
+  assert.deepEqual(all('SELECT status,last_error FROM connections'),[{status:'partial',last_error:'upstream_error'}]);
+});
+
 test('Vultr stores previous transfer history while publishing the active bandwidth window', async () => {
   const {sqlite,db,collect} = await fixture('vultr');
   try {

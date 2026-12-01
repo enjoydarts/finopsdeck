@@ -1,5 +1,5 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
-import { activeLeasewebAmounts, latestFastlyInvoice } from './cost-records.ts';
+import { activeLeasewebAmounts, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 export interface DashboardInterval {
@@ -17,7 +17,7 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
-const chartPagedResourceProviders = new Set(['ionos_cloud','leaseweb','upcloud']);
+const chartPagedResourceProviders = new Set(['hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud']);
 
 export function usesChartPagedResources(providerId: string) {
   return chartPagedResourceProviders.has(providerId);
@@ -150,8 +150,9 @@ const timestamp = `CASE
   ELSE COALESCE(m.provider_updated_at,m.observed_at) END`;
 const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
   OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
-const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> '' AND (m.unit <> 'money' OR length(m.currency) = 3)
-  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts}`;
+const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
+  AND (m.unit NOT IN ('money','money_per_hour','money_per_minute') OR length(m.currency) = 3)
+  AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${currentNorthflankDailyCurrency}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page } = options;

@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "Previous-day organization usage costs and virtual machine, volume, and cluster charges.",
-  "permissions": "Use a key created in the billing organization by a user who can read billing. The key inherits the user’s permissions.",
+  "description": "Previous-day usage costs, active and inactive resource billing details, and the organization’s credit balance.",
+  "permissions": "Use a personal API key for the billing organization. Its user role needs billing:view and billing:credit-view.",
   "apiKey": "API key",
   "previous_day_cost": "Previous day total usage cost",
   "previous_day_vm_cost": "Previous day virtual machine cost",
   "previous_day_volume_cost": "Previous day volume cost",
-  "previous_day_cluster_cost": "Previous day cluster cost"
+  "previous_day_cluster_cost": "Previous day cluster cost",
+  "active_resource_uptime": "Active resource uptime to date",
+  "active_resource_total_cost": "Active resource cost to date",
+  "active_resource_rate": "Active resource rate per minute",
+  "inactive_resource_uptime": "Inactive resource total uptime",
+  "inactive_resource_total_cost": "Inactive resource total cost",
+  "credit_balance": "Organization credit balance",
+  "credit_threshold": "Organization credit threshold"
 }

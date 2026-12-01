@@ -52,8 +52,7 @@
 
   function displayValue(value: string, currency: string | null, unit: string) {
     if (!/^-?\d+(?:\.\d+)?$/.test(value)) return value;
-    if (currency) return formatNumber(locale,value,{style:'currency',currency,maximumFractionDigits:100});
-    const formatted = formatNumber(locale,value,{maximumFractionDigits:100});
+    const formatted = formatNumber(locale,value,{maximumFractionDigits:100,...(currency ? {style:'currency',currency} : {})});
     return unit ? formatted + ' ' + unit : formatted;
   }
 </script>

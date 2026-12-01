@@ -1,47 +1,14 @@
+import { runpodDaily, runpodReports } from '../../runpod/adapter.ts'
 import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import {hyperstackLastDay, hyperstackActiveUsage, hyperstackInactiveUsage, hyperstackCredit} from '../../hyperstack/adapter.ts'
 import { ionosInvoiceAdapter } from '../../ionos_cloud/adapter.ts'
 import type { Adapter, RawMetric, ReadContext, SupplementalAdapter } from '../../src/collectors.ts'
-import { atlasBalanceFields, runpodAmounts, wasabiMetrics } from './definitions.ts'
+import { atlasBalanceFields, wasabiMetrics } from './definitions.ts'
 
 const usd = {currency:'USD'} as const
 
 function vastBalance(payload: Record<string,unknown>): RawMetric[] {
   return [['credit_balance',payload.balance,usd]]
-}
-
-function runpodBalance(payload: Record<string,unknown>): RawMetric[] {
-  if (payload.billingMode !== 'PREPAID' && payload.billingMode !== 'POSTPAID') throw new ProviderError('invalid_response')
-  return [['account_balance',payload.balanceAmount,usd]]
-}
-
-function runpodDaily(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const period = previousUtcDay(ctx.asOf)
-  const metadata = object(payload.metadata)
-  const query = object(metadata.query)
-  if (query.bucketSize !== 'day' || instant(query.startTime) !== period.periodStart || instant(query.endTime) !== period.periodEnd ||
-      !Array.isArray(payload.records) || payload.records.length > 1 ||
-      decimal(metadata.recordCount,true) !== String(payload.records.length)) throw new ProviderError('invalid_response')
-  if (!payload.records.length) return []
-  const row = object(payload.records[0])
-  const total = decimal(row.totalAmount)
-  if (instant(row.startTime) !== period.periodStart || instant(row.endTime) !== period.periodEnd ||
-      decimal(object(metadata.totals).totalAmount) !== total) throw new ProviderError('invalid_response')
-  const details = {...period,...usd}
-  return [
-    ['daily_cost',total,details],
-    ...runpodAmounts.flatMap(([field,key]): RawMetric[] => row[field] == null ? [] : [[key,row[field],details]])
-  ]
-}
-
-function hyperstackLastDay(payload: Record<string,unknown>): RawMetric[] {
-  if (payload.status !== true) throw new ProviderError('invalid_response')
-  const cost = object(payload.data)
-  return [
-    ['previous_day_cost',cost.total_cost,usd],
-    ['previous_day_vm_cost',cost.instances_cost,usd],
-    ['previous_day_volume_cost',cost.volumes_cost,usd],
-    ['previous_day_cluster_cost',cost.clusters_cost,usd]
-  ]
 }
 
 function computeBalance(payload: Record<string,unknown>): RawMetric[] {
@@ -116,8 +83,8 @@ function atlasCosts(payload: Record<string,unknown>, ctx: ReadContext): RawMetri
 
 export const nextCloudAdapters: readonly (readonly [string, Adapter])[] = [
   ['vast_ai',{path:'/api/v0/users/current/',auth:'bearer',decode:vastBalance}],
-  ['runpod',{path:'/v2/billing/balance',auth:'bearer',decode:runpodBalance}],
-  ['hyperstack',{path:'/v1/billing/billing/last-day-cost',auth:'hyperstack',decode:hyperstackLastDay}],
+  ['runpod',runpodDaily],
+  ['hyperstack',hyperstackLastDay],
   ['ionos_cloud',ionosInvoiceAdapter],
   ['compute_network',{path:'/v1/balance',auth:'bearer',decode:computeBalance}],
   ['wasabi',{path:'/v1/standalone/utilizations?pageNum=0&pageSize=100',auth:'wasabi-stats',
@@ -126,8 +93,8 @@ export const nextCloudAdapters: readonly (readonly [string, Adapter])[] = [
 ]
 
 export const nextCloudSupplementalAdapters: readonly (readonly [string, readonly SupplementalAdapter[]])[] = [
-  ['runpod',[{path:'/v2/billing?bucketSize=day',auth:'bearer',window:'previous_utc_day_start_end_time_camel',
-    history:'day',decode:runpodDaily}]],
+  ['runpod',runpodReports],
+  ['hyperstack',[hyperstackActiveUsage,hyperstackInactiveUsage,hyperstackCredit]],
   ['atlas_cloud',[{path:'/public/v1/model-costs?scope=account',auth:'bearer',window:'previous_utc_day_start_end_snake_dates',
     history:'day',decode:atlasCosts}]]
 ]

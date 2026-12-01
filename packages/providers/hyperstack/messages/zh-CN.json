@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "组织前一日用量费用及虚拟机、卷和集群费用。",
-  "permissions": "使用有账单读取权限的用户在结算组织中创建的密钥。密钥继承用户权限。",
+  "description": "组织前一日的使用费用、活跃及非活跃资源的计费明细和组织的信用余额。",
+  "permissions": "使用在计费组织内创建的个人 API 密钥。用户角色需要 billing:view 和 billing:credit-view 权限。",
   "apiKey": "API 密钥",
   "previous_day_cost": "前一日用量费用总额",
   "previous_day_vm_cost": "前一日虚拟机费用",
   "previous_day_volume_cost": "前一日卷费用",
-  "previous_day_cluster_cost": "前一日集群费用"
+  "previous_day_cluster_cost": "前一日集群费用",
+  "active_resource_uptime": "活跃资源累计运行时间",
+  "active_resource_total_cost": "活跃资源累计费用",
+  "active_resource_rate": "活跃资源每分钟费率",
+  "inactive_resource_uptime": "非活跃资源总运行时间",
+  "inactive_resource_total_cost": "非活跃资源总费用",
+  "credit_balance": "组织信用余额",
+  "credit_threshold": "组织信用余额阈值"
 }

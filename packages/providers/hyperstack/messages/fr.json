@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "Coûts d’utilisation de la veille pour l’organisation, les machines virtuelles, les volumes et les clusters.",
-  "permissions": "Utilisez une clé de l’organisation de facturation créée par un utilisateur autorisé à lire les frais. La clé hérite de ses autorisations.",
+  "description": "Coûts de la veille, utilisation des ressources actives et inactives et solde créditeur de l’organisation.",
+  "permissions": "Utilisez une clé API personnelle de l’organisation facturée. Le rôle associé doit disposer des permissions billing:view et billing:credit-view.",
   "apiKey": "Clé API",
   "previous_day_cost": "Coût d’utilisation total de la veille",
   "previous_day_vm_cost": "Coût des machines virtuelles de la veille",
   "previous_day_volume_cost": "Coût des volumes de la veille",
-  "previous_day_cluster_cost": "Coût des clusters de la veille"
+  "previous_day_cluster_cost": "Coût des clusters de la veille",
+  "active_resource_uptime": "Durée cumulée de fonctionnement de la ressource active",
+  "active_resource_total_cost": "Coût cumulé de la ressource active",
+  "active_resource_rate": "Tarif par minute de la ressource active",
+  "inactive_resource_uptime": "Durée totale de fonctionnement de la ressource inactive",
+  "inactive_resource_total_cost": "Coût total de la ressource inactive",
+  "credit_balance": "Solde créditeur de l’organisation",
+  "credit_threshold": "Seuil de crédit de l’organisation"
 }

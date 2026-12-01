@@ -48,5 +48,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 9 | Leaseweb | [Audit](leaseweb.md) |
 | 9 | IONOS Cloud | [Audit](ionos-cloud.md) |
 | 9 | UpCloud | [Audit](upcloud.md) |
+| 10 | Runpod | [Audit](runpod.md) |
+| 10 | Northflank | [Audit](northflank.md) |
+| 10 | Hyperstack | [Audit](hyperstack.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

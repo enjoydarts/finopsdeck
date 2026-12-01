@@ -1,6 +1,7 @@
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { connectionLimit } from './connection-limit.ts';
-import { activeLeasewebAmounts, currentLeasewebInvoiceRows, fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts } from './cost-records.ts';
+import { activeLeasewebAmounts, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts } from './cost-records.ts';
+import { northflankCategoryCostKeys } from '../../../../../packages/providers/northflank/adapter.ts';
 
 export interface Connection {
   id: string;
@@ -38,7 +39,12 @@ export interface Metric {
 export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
   'ionos_cloud.invoice_meter_amount', 'ionos_cloud.invoice_datacenter_rebate',
   'leaseweb.invoice_subtotal', 'leaseweb.invoice_tax', 'leaseweb.invoice_open_amount', 'leaseweb.monthly_invoice_subtotal', 'leaseweb.monthly_invoice_tax',
-  'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'vultr.pending_charges', 'upcloud.current_month_usage_cost')
+  'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'northflank.team_daily_cost', 'northflank.invoice_total',
+  ${northflankCategoryCostKeys.map(key => `'northflank.${key}'`).join(',')},
+  'hyperstack.previous_day_vm_cost', 'hyperstack.previous_day_volume_cost', 'hyperstack.previous_day_cluster_cost',
+  'hyperstack.active_resource_total_cost', 'hyperstack.inactive_resource_total_cost',
+  'runpod.daily_pod_resource_cost', 'runpod.daily_serverless_resource_cost', 'runpod.daily_network_volume_resource_cost', 'runpod.daily_cluster_resource_cost',
+  'vultr.pending_charges', 'upcloud.current_month_usage_cost')
   THEN 'cost' ELSE m.kind END`;
 
 export interface Alert {
@@ -151,7 +157,8 @@ interface MetricQuery {
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
-  const conditions: string[] = options.history ? [latestFastlyInvoice,activeLeasewebAmounts] : [activeLeasewebAmounts];
+  const conditions: string[] = [activeLeasewebAmounts,currentNorthflankDailyCurrency];
+  if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];
   const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';
   if (options.connectionId) {

@@ -27,7 +27,9 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   bunny:['daily','account'], scaleway:['monthly','account'], algolia:['daily','resource'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
-const priceMetrics = new Set(['betterstack.plan_price','betterstack.price_quantity'])
+const priceMetrics = new Set(['betterstack.plan_price','betterstack.price_quantity','hyperstack.active_resource_rate'])
+const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','runpod-daily-network-volumes','runpod-daily-clusters']
+const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
@@ -41,11 +43,16 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  hyperstack:{billing:['hyperstack-previous-day-cost'],usage:hyperstackResources,resources:hyperstackResources,balance:['hyperstack-credit']},
   ionos_cloud:{billing:['/billing/invoices/{yearMonth}'],historicalUsage:['/billing/invoices/{yearMonth}']},
   leaseweb:{billing:[leasewebInvoiceSource],historicalUsage:[leasewebInvoiceSource]},
   linode:{billing:['/v4/account/invoices'],balance:['/v4/account'],
     usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
+  northflank:{billing:['northflank-daily-usage','northflank-invoices'],usage:['northflank-daily-usage'],
+    balance:['northflank-credit-balance'],historicalUsage:['northflank-daily-usage']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
+  runpod:{billing:['runpod-daily-billing',...runpodResourceBilling],balance:['runpod-prepaid-balance'],resources:runpodResourceBilling,
+    historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
   upcloud:{billing:['upcloud-current-month-summary','upcloud-previous-month-summary'],historicalUsage:['upcloud-previous-month-summary'],
@@ -244,7 +251,7 @@ function definition(provider: Manifest,metric: Metric): MetricDefinition {
   const {history,...meta} = metadata(provider,metric)
   const semantic = metric.kind === 'counter' ? 'cumulative' : metric.kind === 'period_total' ? 'delta' :
     metric.kind === 'cost' || metric.kind === 'balance' ? 'money' : metric.unit === 'percent' ? 'ratio' : 'gauge'
-  const display = metric.kind === 'limit' ? 'quota' : metric.unit === 'money' ? 'currency' :
+  const display = metric.kind === 'limit' ? 'quota' : ['money','money_per_hour','money_per_minute'].includes(metric.unit) ? 'currency' :
     metric.kind === 'gauge' || metric.kind === 'balance' ? 'gauge' : 'counter'
   const result: MetricDefinition = {key:metric.id,labelKey:metric.id,semantic,unit:metric.unit,display,...meta,
     capabilities:{history,forecast:forecastMetrics.has(metric.id),alert:metric.kind === 'cost'}}
@@ -268,11 +275,11 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     ['aws','oci','qdrant','cloudflare','supabase','upstash','neon','vercel','hetzner','sentry','postmark'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel') capabilities.nativeFocus = 'supported'
-  if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'vultr') {
+  if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
     capabilities.resources = 'unsupported'
     capabilities.nativeFocus = 'unsupported'
   }
-  if (id === 'grafana' || id === 'upcloud') capabilities.nativeFocus = 'unsupported'
+  if (id === 'grafana' || id === 'hyperstack' || id === 'runpod' || id === 'upcloud') capabilities.nativeFocus = 'unsupported'
   if (id === 'cloudflare' || id === 'oci' || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
@@ -288,7 +295,14 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     for (const key of ['resources','quotas','balance','nativeFocus'] as const) verificationByCapability[key] = 'planned'
   }
   if (id === 'grafana') verificationByCapability.nativeFocus = 'planned'
-  if (['ionos_cloud','leaseweb','upcloud'].includes(id)) verificationByCapability.nativeFocus = 'planned'
+  if (['hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud'].includes(id)) verificationByCapability.nativeFocus = 'planned'
+  if (id === 'hyperstack') {
+    verificationByCapability.historicalUsage = 'planned'
+    verificationByCapability.quotas = 'planned'
+  }
+  if (id === 'northflank') {
+    for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
+  }
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -302,7 +316,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const states = unknownCapabilities()
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
-  if (id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'vultr') states.resources = 'unsupported'
+  if (id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') states.resources = 'unsupported'
   else if (page.resources !== undefined) states.resources = 'supported'
   if (id === 'cloudinary') {
     const usage = page.sources?.find(({id}) => id === 'billing_usage')
@@ -319,11 +333,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (['scaleway','fastly','ionos_cloud','leaseweb'].includes(id) && key === 'historicalUsage' && kind !== 'history')) continue
+    if (!keys || (['scaleway','fastly','ionos_cloud','leaseweb','northflank','runpod'].includes(id) && key === 'historicalUsage' && kind !== 'history')) continue
     const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
     // Report success alone cannot establish which measurements were returned.
     const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing' ||
-      id === 'upcloud' && (key === 'usage' || key === 'quotas')
+      id === 'upcloud' && (key === 'usage' || key === 'quotas') || id === 'northflank' && key === 'usage' ||
+      id === 'runpod' && (key === 'balance' || key === 'quotas')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
@@ -338,11 +353,13 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
   }
   for (const point of page.observations) {
-    if (point.unit === 'money' && !point.currency) continue
+    if (['money','money_per_hour','money_per_minute'].includes(point.unit) && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     if (point.metricId === 'vultr.pending_charges') continue
-    const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used')
-    const billingDetail = ['ionos_cloud','leaseweb','scaleway'].includes(id) && point.unit === 'money'
+    const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||
+      id === 'northflank' && !point.periodStart && point.unit === 'money' || point.metricId === 'hyperstack.credit_threshold'
+    const billingDetail = ['hyperstack','ionos_cloud','leaseweb','northflank','runpod','scaleway'].includes(id) && point.unit === 'money' ||
+      point.metricId === 'runpod.current_spend_rate'
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     if (id === 'upcloud' && (point.metricId === 'upcloud.network_quota_hourly_increase_bytes' ||
         point.kind === 'limit' && point.quality === 'estimated')) continue

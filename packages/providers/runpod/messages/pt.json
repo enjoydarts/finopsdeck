@@ -1,9 +1,9 @@
 {
   "name": "Runpod",
-  "description": "Saldo da conta e gastos diários com computação, armazenamento e endpoints.",
-  "permissions": "Crie uma chave de API na conta ou equipe a monitorar e conceda billing:read.",
+  "description": "Custos diários por conta e recurso, saldo pré-pago, gastos por hora e limites da conta.",
+  "permissions": "Crie uma chave restrita com billing:read na conta ou equipe. Adicione account:read para consultar os limites. Para acessar o faturamento de toda a organização, use uma função de administração ou faturamento.",
   "apiKey": "Chave de API",
-  "account_balance": "Saldo da conta",
+  "account_balance": "Saldo pré-pago",
   "daily_cost": "Custo diário total",
   "daily_pod_gpu_cost": "Custo diário de GPU dos Pods",
   "daily_pod_cpu_cost": "Custo diário de CPU dos Pods",
@@ -11,11 +11,18 @@
   "daily_serverless_gpu_cost": "Custo diário de GPU do Serverless",
   "daily_serverless_cpu_cost": "Custo diário de CPU do Serverless",
   "daily_serverless_disk_cost": "Custo diário de disco do Serverless",
-  "daily_serverless_fee": "Taxa diária de plataforma do Serverless",
+  "daily_serverless_fee": "Taxa da plataforma Serverless (descontinuada)",
   "daily_standard_storage_cost": "Custo diário de armazenamento padrão",
   "daily_high_performance_storage_cost": "Custo diário de armazenamento de alto desempenho",
   "daily_public_endpoint_cost": "Custo diário de endpoints públicos",
   "daily_cluster_gpu_cost": "Custo diário de GPU dos clusters",
   "daily_cluster_disk_cost": "Custo diário de disco dos clusters",
-  "daily_cluster_network_cost": "Custo diário de rede dos clusters"
+  "daily_cluster_network_cost": "Custo diário de rede dos clusters",
+  "current_spend_rate": "Gasto atual por hora incluindo armazenamento",
+  "spend_rate_limit": "Limite de gasto por hora ao iniciar Pods e workers",
+  "serverless_worker_limit": "Número máximo de workers Serverless configuráveis",
+  "daily_pod_resource_cost": "Custo diário por Pod",
+  "daily_serverless_resource_cost": "Custo diário por endpoint Serverless",
+  "daily_network_volume_resource_cost": "Custo diário por volume de rede",
+  "daily_cluster_resource_cost": "Custo diário por cluster"
 }

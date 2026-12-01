@@ -431,6 +431,44 @@ test('Leaseweb documents, IONOS net invoices and UpCloud usage retain different 
   assert.equal(corrected[0]?.sourceRecordKey,upcloud[0]?.sourceRecordKey);
 });
 
+test('Runpod and Northflank admit only closed account usage under their reported cost axis', async () => {
+  for (const provider of ['runpod','northflank']) {
+    const metricId = `${provider}.daily_cost`;
+    const reported = {...cloud,metricId,value:'0',costEvidence:{...cloud.costEvidence,focusInputVersion:'1.4'}};
+    const [row,...rest] = await mapCostRecords(provider,provider,[reported,
+      {...reported,coverage:'resource',resourceId:'team/another'},
+      {...reported,periodStart:'2026-11-20T01:00:00Z'},
+      {...reported,metricId:`${provider}.invoice_total`},
+      {...reported,observedAt:'2026-11-20T23:00:00.000Z'}]);
+    assert.deepEqual(rest,[]);
+    assert.deepEqual([row?.billedCost,row?.effectiveCost,row?.listCost,row?.contractedCost,row?.reportedCost,
+      row?.focusInputVersion,row?.billingPeriodStart,row?.billingPeriodEnd,row?.chargePeriodStart,row?.chargePeriodEnd],
+    [null,null,null,null,'0',null,null,null,start,end]);
+  }
+});
+
+test('Northflank backfill corrects a day across currency partitions and retains the source observations', async () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('nf','northflank','Northflank','connected','2026-11-01',0);
+    INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,
+      observed_at,period_start,period_end) VALUES
+    ('nf','account','northflank.daily_cost','cost','8','money','GBP','api','actual','account','complete','${observedAt}','${start}','${end}'),
+    ('nf','account','northflank.daily_cost','cost','0','money','USD','api','actual','account','complete','2026-11-25T00:00:00.000Z','${start}','${end}');
+    INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,
+      charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    SELECT connection_id,json_array(metric_id,resource_id,currency,period_start,period_end),'northflank/1','provider_api','source',currency,
+      period_start,period_end,value,metric_id,'daily','account','complete',observed_at FROM observations;`);
+  migrate('0034_northflank_usage_day_revision');
+  const [replacement] = await mapCostRecords('northflank','nf',[{...cloud,metricId:'northflank.daily_cost',currency:'EUR'}]);
+  assert.deepEqual(db.prepare('SELECT source_record_key,billing_currency,reported_cost FROM cost_records').all().map(row=>({...row})),[
+    {source_record_key:replacement?.sourceRecordKey,billing_currency:'USD',reported_cost:'0'}]);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM observations').get()?.n,2);
+});
+
 test('billing-period provenance migration retains observation history and removes invented invoice or usage billing periods', () => {
   using db = new DatabaseSync(':memory:');
   const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));

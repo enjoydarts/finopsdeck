@@ -149,7 +149,8 @@ export async function collectProviderPage(id: string, credentials: Record<string
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
-      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ? receivedAt : undefined
+      adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ||
+        id === 'northflank' && adapter.source === 'northflank-credit-balance' ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter
@@ -237,7 +238,7 @@ export async function collectProviderHistory(
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   const result = id === 'cloudflare' ? await collectCloudflareHistorical(manifest,credentials,end,fetcher)
     : id === 'openrouter' ? await collectOpenRouterReports(manifest,credentials,now,fetcher,end)
-      : await collectReports(manifest,credentials,reports,fetcher)
+      : await collectReports(manifest,credentials,reports,fetcher,'history')
   return {
     ...result,observations:result.observations.filter(point => point.reportedDate === date || (
       point.periodStart && point.periodEnd && point.periodStart < point.periodEnd && point.periodEnd <= now &&

@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "組織の前日の利用料と仮想マシン、ボリューム、クラスター別の費用。",
-  "permissions": "請求を閲覧できるユーザーが対象組織で作成したキーを使用します。キーはユーザー権限を継承します。",
+  "description": "組織の前日の利用料、稼働中・終了済みのリソース別の利用実績とクレジット残高を表示します。",
+  "permissions": "請求対象の組織で個人用 API キーを作成します。ユーザーロールには billing:view と billing:credit-view が必要です。",
   "apiKey": "API キー",
   "previous_day_cost": "前日の利用料合計",
   "previous_day_vm_cost": "前日の仮想マシン費用",
   "previous_day_volume_cost": "前日のボリューム費用",
-  "previous_day_cluster_cost": "前日のクラスター費用"
+  "previous_day_cluster_cost": "前日のクラスター費用",
+  "active_resource_uptime": "稼働中のリソースの累計稼働時間",
+  "active_resource_total_cost": "稼働中のリソースの累計利用料",
+  "active_resource_rate": "稼働中のリソースの分単価",
+  "inactive_resource_uptime": "終了済みのリソースの総稼働時間",
+  "inactive_resource_total_cost": "終了済みのリソースの利用料合計",
+  "credit_balance": "組織のクレジット残高",
+  "credit_threshold": "組織のクレジットしきい値"
 }

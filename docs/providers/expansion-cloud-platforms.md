@@ -10,13 +10,9 @@ Create a personal CLI authorization for the Heroku account that owns the invoice
 
 ## Northflank
 
-Create an organization API token with **Organisation → Admin → Billing → Read**. An organization token can see billing-customer totals. A team token can see them only if the team has its own billing customer. This connector rejects team-scoped slices of another organization's billing report. [Token setup](https://northflank.com/docs/v1/api/use-the-api) · [Billing permission](https://northflank.com/docs/v1/api/org/billing/list-invoices)
+Create a team or organisation API token with **Organisation → Admin → Billing → Read**. An organisation or independently billed team can read the complete billing customer. For a team billed by an organisation, the collector shows the team's usage and spending under its own ID. Customer credits require customer-level access. [Token setup](https://northflank.com/docs/v1/application/secure/grant-api-access) · [Billing scope](https://northflank.com/docs/v1/api/billing-api)
 
-- `GET https://api.northflank.com/v1/billing/credit-balance` records available and pending credit and the signed customer balance adjustment.
-- `GET /v1/billing/usage?granularity=day&startTime=…&endTime=…` uses the requested complete UTC day. It records the unfiltered usage total when the returned window and bucket agree and there are no other pages.
-- `GET /v1/billing/invoices?perPage=50` reads the visible first page, newest first, and records each finalized invoice with its reported native currency and original billing interval. Invoice amounts are displayed separately from daily metered usage.
-
-[Northflank endpoint and response schemas](https://northflank.com/docs/v1/api/billing-api)
+The daily report records native usage quantities and reported spend for one complete UTC day. PaaS, BYOC and network charge breakdowns are displayed separately from the daily total. Historical import requests one such day at a time. The credit report records current spendable and pending totals, available and pending grants, and the signed balance adjustment. The invoice report follows up to four pages of 50 documents and displays each customer invoice total separately. If further pages remain, that read is marked unavailable and the other complete reports can still be shown. The daily usage and invoice lists select the current billing schema and retain the response currency. [Experimental capability audit, scope and limits](../audits/northflank.md)
 
 ## MatMul Cloud
 

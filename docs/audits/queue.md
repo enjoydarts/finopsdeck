@@ -50,7 +50,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Heroku | Experimental | Pending | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
 | Hetzner Cloud | Experimental | Pending | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
 | Hostinger | Experimental | Pending | [Vendor documentation](https://developers.hostinger.com/openapi/openapi.json) |
-| Hyperstack | Experimental | Pending | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
+| Hyperstack | Experimental | [Batch 10](hyperstack.md) | [Vendor documentation](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/) |
 | IONOS Cloud | Experimental | [Batch 9](ionos-cloud.md) | [Vendor documentation](https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod) |
 | Leaseweb | Experimental | [Batch 9](leaseweb.md) | [Vendor documentation](https://developer.leaseweb.com/docs/#tag/invoices) |
 | MailerSend | Experimental | Pending | [Vendor documentation](https://developers.mailersend.com/guides/checking-api-quota) |
@@ -64,7 +64,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
 | NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
 | Neon | Beta | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
-| Northflank | Experimental | Pending | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
+| Northflank | Experimental | [Batch 10](northflank.md) | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
 | Novita AI | Experimental | Pending | [Vendor documentation](https://novita.ai/docs/api-reference/basic-get-user-balance) |
 | OpenAI | Beta | [Batch 2](openai.md) | [Vendor documentation](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) |
 | OpenRouter | Experimental | [Batch 6](openrouter.md) | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
@@ -78,7 +78,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Qdrant Cloud | Experimental | [Batch 7](qdrant.md) | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
 | Railway | Experimental | Pending | [Vendor documentation](https://docs.railway.com/integrations/api) |
 | Resend | Experimental | Pending | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
-| Runpod | Experimental | Pending | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
+| Runpod | Experimental | [Batch 10](runpod.md) | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
 | Sauce Labs | Experimental | Pending | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
 | Scaleway | Experimental | [Batch 7](scaleway.md) | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |
 | ScraperAPI | Experimental | Pending | [Vendor documentation](https://docs.scraperapi.com/account-management/credit-usage) |

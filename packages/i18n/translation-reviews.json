@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "07c97c8df77f0ffd653b22af95c759cd074616b13dbad4b71efaf1729d9b8847",
+    "revision": "226095ac8d0729d792c050638a93834f75c1c28e54bde2e4f0eb12960a7e7aeb",
     "locales": [
       "de",
       "es",
@@ -980,7 +980,7 @@
     ]
   },
   "provider/runpod": {
-    "revision": "c37dd0b219b4375e4b5ce80f21a14a610e8415543ac9186bf8531c6ec5a9c62d",
+    "revision": "5447d403fd824f405210f9c69fcab766972cdcf01853b9b40c8431557ba75f63",
     "locales": [
       "de",
       "es",
@@ -994,7 +994,7 @@
     ]
   },
   "provider/hyperstack": {
-    "revision": "79322002cd6636be070b32fe04ad00a7bd1b81b7ce2462e57f20cd4af94c32b4",
+    "revision": "3b99388b9fae246991f34f9aeaa9d047c938cf9c36a0d090806f7d7926ed8fa2",
     "locales": [
       "de",
       "es",
@@ -1358,7 +1358,7 @@
     ]
   },
   "provider/northflank": {
-    "revision": "dd520ebc77984da1f0bbe74c4093bd5cbabf712222f3f9fd3bf1a1d663065632",
+    "revision": "cc55780d50a063eb720e18f4282c8512e5d5128a2e58800ddda035842e8daf2f",
     "locales": [
       "de",
       "es",

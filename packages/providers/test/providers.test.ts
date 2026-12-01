@@ -195,6 +195,19 @@ test('Akamai Linode 429 carries the documented Unix reset fallback and invoice r
   }
 })
 
+test('Hyperstack authenticates only reviewed account billing reads and rejects a continuation', async () => {
+  const hyperstack = findProvider('hyperstack')!
+  const approved = '/v1/billing/billing/usage?deleted=true'
+  const read = (path: string, fetcher: typeof fetch) => createProviderHttp(hyperstack,{path,auth:'hyperstack'},credentials,fetcher).get()
+  assert.deepEqual(await read(approved,async (input,init) => {
+    assert.equal(String(input),'https://infrahub-api.nexgencloud.com'+approved)
+    assert.equal(new Headers(init?.headers).get('api_key'),credentials.apiKey)
+    return reply('{}')
+  }),{})
+  await assert.rejects(read(approved,async () => reply('{}',200,{link:'</next>; rel="next"'})),failure('invalid_response'))
+  await assert.rejects(read('/v1/billing/billing/usage?deleted=true&offset=10',async () => assert.fail()),failure('invalid_manifest'))
+})
+
 test('timeout applies to fetch and to a stalled body', async () => {
   const endpoint = {path:'/user/balance',auth:'bearer'} as const
   const never: typeof fetch = () => new Promise(() => {})

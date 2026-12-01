@@ -63,6 +63,10 @@ const unitKeys = {
   percent: 'metric.percent',
   seconds: 'metric.seconds',
   minutes: 'metric.minutes',
+  hours: 'metric.hours',
+  vcpu_hours: 'metric.vcpuHours',
+  gib_hours: 'metric.gibHours',
+  gpu_hours: 'metric.gpuHours',
   cores: 'metric.cores',
   requests_per_second: 'metric.requestsPerSecond',
   commands_per_second: 'metric.commandsPerSecond',
@@ -81,6 +85,11 @@ const unitKeys = {
   emails: 'metric.emails',
   commands: 'metric.commands',
   characters: 'metric.characters'
+} as const;
+
+const moneyRateKeys = {
+  money_per_hour:'metric.perHour',
+  money_per_minute:'metric.perMinute'
 } as const;
 
 const kindKeys = {
@@ -172,7 +181,7 @@ export function metricName(locale: Locale, row: Pick<Measurement,'providerId' | 
 }
 
 export function metricValue(locale: Locale, row: Measurement): string {
-  if (row.quality === 'unavailable' || (row.unit === 'money' && !row.currency)) {
+  if (row.quality === 'unavailable' || (!row.currency && (row.unit === 'money' || lookup(moneyRateKeys,row.unit)))) {
     return t(locale, 'common.emptyValue');
   }
   return row.currency ? formatMoney(locale, row.currency, row.value) : formatNumber(locale, row.value);
@@ -185,13 +194,16 @@ export function measurementReading(locale: Locale, row: Measurement): string {
 }
 
 export function exactReading(locale: Locale, row: Measurement): string | undefined {
-  if (row.quality === 'unavailable' || (row.unit === 'money' && !row.currency)) return;
+  const rate = lookup(moneyRateKeys,row.unit);
+  if (row.quality === 'unavailable' || (!row.currency && (row.unit === 'money' || rate))) return;
   const value = /^-?\d+(?:\.\d+)?$/.test(row.value)
     ? formatNumber(locale, row.value, { maximumFractionDigits: 100 }) : row.value;
-  return [value, row.currency ?? metricUnit(locale, row)].filter(Boolean).join(' ');
+  return [value, row.currency ?? metricUnit(locale, row), rate ? t(locale,rate) : ''].filter(Boolean).join(' ');
 }
 
 export function metricUnit(locale: Locale, row: Pick<Measurement, 'unit' | 'currency'>): string {
+  const rate = lookup(moneyRateKeys,row.unit);
+  if (rate) return row.currency ? t(locale,rate) : '';
   const key = lookup(unitKeys, row.unit);
   return row.currency || row.unit === 'money' ? '' : key ? t(locale, key) : row.unit;
 }

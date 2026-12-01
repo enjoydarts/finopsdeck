@@ -1,10 +1,17 @@
 {
   "name": "Hyperstack",
-  "description": "Custos de uso da organização no dia anterior, com máquinas virtuais, volumes e clusters.",
-  "permissions": "Use uma chave da organização de faturamento criada por um usuário com acesso de leitura. A chave herda as permissões do usuário.",
+  "description": "Custos do dia anterior, dados de faturamento dos recursos ativos e inativos e saldo de crédito da organização.",
+  "permissions": "Use uma chave de API pessoal da organização de faturamento. Sua função precisa das permissões billing:view e billing:credit-view.",
   "apiKey": "Chave de API",
   "previous_day_cost": "Custo total de uso do dia anterior",
   "previous_day_vm_cost": "Custo de máquinas virtuais do dia anterior",
   "previous_day_volume_cost": "Custo de volumes do dia anterior",
-  "previous_day_cluster_cost": "Custo de clusters do dia anterior"
+  "previous_day_cluster_cost": "Custo de clusters do dia anterior",
+  "active_resource_uptime": "Tempo de atividade acumulado do recurso ativo",
+  "active_resource_total_cost": "Custo acumulado do recurso ativo",
+  "active_resource_rate": "Tarifa por minuto do recurso ativo",
+  "inactive_resource_uptime": "Tempo total de atividade do recurso inativo",
+  "inactive_resource_total_cost": "Custo total do recurso inativo",
+  "credit_balance": "Saldo de crédito da organização",
+  "credit_threshold": "Limiar de crédito da organização"
 }

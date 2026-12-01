@@ -1,9 +1,9 @@
 {
   "name": "Runpod",
-  "description": "Kontostand und tägliche Kosten für Rechenleistung, Speicher und Endpunkte.",
-  "permissions": "Erstelle im gewünschten Konto oder Team einen API-Schlüssel mit billing:read.",
+  "description": "Tägliche Konto- und Ressourcenkosten, Prepaid-Guthaben, stündliche Ausgaben und Kontolimits.",
+  "permissions": "Erstellen Sie im Konto oder Team einen eingeschränkten Schlüssel mit billing:read. Ergänzen Sie account:read für den Zugriff auf Kontolimits. Verwenden Sie für die organisationsweite Abrechnung eine Administrator- oder Abrechnungsrolle.",
   "apiKey": "API-Schlüssel",
-  "account_balance": "Kontostand",
+  "account_balance": "Prepaid-Guthaben",
   "daily_cost": "Tägliche Gesamtkosten",
   "daily_pod_gpu_cost": "Tägliche GPU-Kosten der Pods",
   "daily_pod_cpu_cost": "Tägliche CPU-Kosten der Pods",
@@ -11,11 +11,18 @@
   "daily_serverless_gpu_cost": "Tägliche Serverless-GPU-Kosten",
   "daily_serverless_cpu_cost": "Tägliche Serverless-CPU-Kosten",
   "daily_serverless_disk_cost": "Tägliche Serverless-Datenträgerkosten",
-  "daily_serverless_fee": "Tägliche Serverless-Plattformgebühr",
+  "daily_serverless_fee": "Serverless-Plattformgebühr (eingestellt)",
   "daily_standard_storage_cost": "Tägliche Kosten für Standardspeicher",
   "daily_high_performance_storage_cost": "Tägliche Kosten für Hochleistungsspeicher",
   "daily_public_endpoint_cost": "Tägliche Kosten für öffentliche Endpunkte",
   "daily_cluster_gpu_cost": "Tägliche GPU-Kosten der Cluster",
   "daily_cluster_disk_cost": "Tägliche Datenträgerkosten der Cluster",
-  "daily_cluster_network_cost": "Tägliche Netzwerkkosten der Cluster"
+  "daily_cluster_network_cost": "Tägliche Netzwerkkosten der Cluster",
+  "current_spend_rate": "Aktuelle stündliche Ausgaben einschließlich Speicher",
+  "spend_rate_limit": "Stündliches Ausgabenlimit beim Start von Pods und Workern",
+  "serverless_worker_limit": "Maximale Anzahl konfigurierbarer Serverless-Worker",
+  "daily_pod_resource_cost": "Tägliche Kosten je Pod",
+  "daily_serverless_resource_cost": "Tägliche Kosten je Serverless-Endpunkt",
+  "daily_network_volume_resource_cost": "Tägliche Kosten je Netzwerkvolume",
+  "daily_cluster_resource_cost": "Tägliche Kosten je Cluster"
 }

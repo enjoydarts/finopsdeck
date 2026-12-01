@@ -1,6 +1,6 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { activeLeasewebAmounts, currentLeasewebInvoiceRows, loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
+import { activeLeasewebAmounts, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','qdrant','runpod','scaleway','venice']);
@@ -15,9 +15,10 @@ const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS conn
     THEN COALESCE(m.provider_updated_at,m.reported_date || 'T00:00:00.000Z',m.period_start,m.observed_at)
     ELSE m.observed_at END AS readingAt
   FROM metric_current m JOIN connections c ON c.id = m.connection_id
-  WHERE c.provider_id <> 'fastly' AND m.kind = 'cost' AND m.unit = 'money' AND m.source = 'api'
+  WHERE c.provider_id <> 'fastly' AND (m.kind = 'cost' OR m.metric_id = 'northflank.team_daily_cost')
+    AND m.unit = 'money' AND m.source = 'api'
     AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
-    AND m.metric_id <> 'leaseweb.invoice_total' AND ${activeLeasewebAmounts}
+    AND m.metric_id <> 'leaseweb.invoice_total' AND ${activeLeasewebAmounts} AND ${currentNorthflankDailyCurrency}
     AND (c.provider_id NOT IN ('ionos_cloud','leaseweb','upcloud')
       OR m.metric_id NOT IN (SELECT value FROM json_each('${JSON.stringify(nonAdditiveSpendMetrics)}')))
   UNION ALL

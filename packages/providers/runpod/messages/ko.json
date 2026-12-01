@@ -1,9 +1,9 @@
 {
   "name": "Runpod",
-  "description": "계정 잔액과 컴퓨팅, 스토리지, 엔드포인트의 일별 비용입니다.",
-  "permissions": "모니터링할 계정 또는 팀에서 API 키를 만들고 billing:read를 부여하세요.",
+  "description": "계정 및 리소스별 일일 비용, 선불 잔액, 시간당 지출액과 계정 한도를 표시합니다.",
+  "permissions": "대상 계정 또는 팀에서 제한된 키를 만들고 billing:read 권한을 부여하세요. 계정 한도를 읽으려면 account:read 권한을 추가하세요. 조직 전체 청구 내역에는 관리자 또는 청구 역할이 필요합니다.",
   "apiKey": "API 키",
-  "account_balance": "계정 잔액",
+  "account_balance": "선불 크레딧 잔액",
   "daily_cost": "일별 총비용",
   "daily_pod_gpu_cost": "Pod GPU 일별 비용",
   "daily_pod_cpu_cost": "Pod CPU 일별 비용",
@@ -11,11 +11,18 @@
   "daily_serverless_gpu_cost": "Serverless GPU 일별 비용",
   "daily_serverless_cpu_cost": "Serverless CPU 일별 비용",
   "daily_serverless_disk_cost": "Serverless 디스크 일별 비용",
-  "daily_serverless_fee": "Serverless 플랫폼 일별 요금",
+  "daily_serverless_fee": "Serverless 플랫폼 수수료(폐지됨)",
   "daily_standard_storage_cost": "표준 스토리지 일별 비용",
   "daily_high_performance_storage_cost": "고성능 스토리지 일별 비용",
   "daily_public_endpoint_cost": "공개 엔드포인트 일별 비용",
   "daily_cluster_gpu_cost": "클러스터 GPU 일별 비용",
   "daily_cluster_disk_cost": "클러스터 디스크 일별 비용",
-  "daily_cluster_network_cost": "클러스터 네트워크 일별 비용"
+  "daily_cluster_network_cost": "클러스터 네트워크 일별 비용",
+  "current_spend_rate": "스토리지를 포함한 현재 시간당 지출액",
+  "spend_rate_limit": "Pod 및 워커 시작 시 적용되는 시간당 지출 한도",
+  "serverless_worker_limit": "설정 가능한 Serverless 워커 수 한도",
+  "daily_pod_resource_cost": "Pod별 일일 비용",
+  "daily_serverless_resource_cost": "Serverless 엔드포인트별 일일 비용",
+  "daily_network_volume_resource_cost": "네트워크 볼륨별 일일 비용",
+  "daily_cluster_resource_cost": "클러스터별 일일 비용"
 }

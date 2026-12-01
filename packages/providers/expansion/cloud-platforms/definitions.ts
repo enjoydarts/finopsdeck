@@ -1,3 +1,4 @@
+import { northflankCategoryCostKeys, northflankCreditDocs, northflankInvoiceDocs, northflankQuantityFields, northflankRequestBudget, northflankUsageDocs } from '../../northflank/adapter.ts'
 import type { ProviderDefinition } from '../../src/provider-registration.ts'
 
 const apiKey = {id:'apiKey',labelKey:'apiKey',kind:'secret',required:true} as const
@@ -16,12 +17,25 @@ export const platformCloudDefinitions = [
   {
     ...cloudToken,id:'northflank',name:'Northflank',origin:'https://api.northflank.com',
     docsUrl:'https://northflank.com/docs/v1/api/billing-api',risk:'read_only',scopes:['Organisation > Admin > Billing > Read'],
-    capabilities:['balance','cost'],history:'day',maxRequests:3,
+    capabilities:['balance','cost','usage'],history:'day',maxRequests:northflankRequestBudget,
     metrics:[
       ['available_credit','money','balance'],['pending_credit','money','gauge'],['customer_balance_adjustment','money','gauge'],
-      ['daily_cost','money','cost'],['invoice_total','money','gauge']
+      ['available_grant_credit','money','gauge'],['pending_grant_credit','money','gauge'],
+      ['daily_cost','money','cost'],['team_daily_cost','money','gauge'],['invoice_total','money','gauge'],
+      ...northflankCategoryCostKeys.map(key=>[key,'money','gauge'] as const),
+      ...northflankQuantityFields.map(([,key,unit])=>[key,unit,'period_total'] as const)
     ],
-    metadata:{daily_cost:daily,invoice_total:invoice}
+    metadata:{
+      ...Object.fromEntries(['available_credit','pending_credit','customer_balance_adjustment','available_grant_credit','pending_grant_credit']
+        .map(key=>[key,{semantic:'money',sourceDocsUrl:northflankCreditDocs}])),
+      ...Object.fromEntries(northflankCategoryCostKeys.map(key=>[key,{...daily,
+        scope:key.startsWith('paas_') ? 'unknown' : 'account',aggregation:'none',semantic:'money',sourceDocsUrl:northflankUsageDocs}])),
+      ...Object.fromEntries(northflankQuantityFields.map(([,key])=>[key,{...daily,
+        ...(key.startsWith('paas_') ? {scope:'unknown',aggregation:'none'} : {}),sourceDocsUrl:northflankUsageDocs}])),
+      daily_cost:{...daily,sourceDocsUrl:northflankUsageDocs},
+      team_daily_cost:{...daily,scope:'resource',aggregation:'none',semantic:'money',sourceDocsUrl:northflankUsageDocs},
+      invoice_total:{grain:'unknown',scope:'resource',aggregation:'none',semantic:'money',sourceDocsUrl:northflankInvoiceDocs}
+    }
   },
   {
     ...cloudToken,id:'matmul_cloud',name:'MatMul Cloud',origin:'https://api.matmul.cloud',

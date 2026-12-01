@@ -97,6 +97,27 @@ test('UpCloud history withholds unverified combined account scope while keeping 
   assert.deepEqual(selected.map(row=>[row.point.connectionId,row.amount]),[['ua','5']]);
 });
 
+test('Northflank project history selects the corrected native currency and withholds ambiguous combined scope', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('nf','northflank','Northflank','connected','2026-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until) VALUES
+    ('nf','p','Build',10000,'2026-02-01T00:00:00.000Z',NULL);`);
+  const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+    coverage,completeness,observed_at,period_start,period_end) VALUES ('nf','account','northflank.daily_cost','cost',?,
+    'money',?,'api','actual','account','complete',?,'2026-02-09T00:00:00.000Z','2026-02-10T00:00:00.000Z')`);
+  put.run('8','GBP','2026-02-10T01:00:00.000Z');
+  put.run('0','USD','2026-02-10T02:00:00.000Z');
+  const bounds = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  const page = {offset:0,limit:10};
+  const costs = () => queryProjectCosts(adapter(db),'p',bounds,page);
+  assert.deepEqual((await costs()).map(row => [row.currency,row.amount]),[['USD','0']]);
+  db.exec("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('another','northflank','Other','pending','2026-01-01',0)");
+  assert.deepEqual(await costs(),[]);
+  assert.deepEqual((await queryProjectCosts(adapter(db),'p',bounds,{...page,connectionId:'nf'})).map(row => [row.currency,row.amount]),[['USD','0']]);
+});
+
 test('project attribution keeps all currencies from the latest Scaleway snapshot and withholds duplicate organization reports', async () => {
   using db = database();
   db.exec(migration(historyMigration));

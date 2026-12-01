@@ -45,17 +45,17 @@ test('Northflank keeps credit and finalized invoice amounts separate from comple
   const fetcher = (scope?:unknown) => read('https://api.northflank.com',{
     '/v1/billing/credit-balance':{data:{currency:'usd',total:{available:25,pending:0},customerBalance:{amount:-5},
       lastSyncedAt:'2026-11-19T08:00:00Z'}},
-    '/v1/billing/invoices?perPage=50':{data:{invoices:[{id:'1',currency:'usd',status:'paid',total:12.123,
-      period:{start:Date.parse('2026-10-01T00:00:00Z')/1000,end:Date.parse('2026-11-01T00:00:00Z')/1000}}]}},
-    ['/v1/billing/usage?granularity=day&startTime=' + start + '&endTime=' + end]:{
+    '/v1/billing/invoices?perPage=50&removeLegacyFields=true':{data:{invoices:[{id:'1',currency:'usd',status:'paid',total:12.123,
+      period:{start:Date.parse('2026-10-01T00:00:00Z')/1000,end:Date.parse('2026-11-01T00:00:00Z')/1000}}]},pagination:{count:1,hasNextPage:false}},
+    ['/v1/billing/usage?granularity=day&removeLegacyFields=true&startTime=' + start + '&endTime=' + end]:{
       data:{granularity:'day',scope,window:{start,end},usage:[{timestamp:start,currency:'nzd',total:3.46}]},
       pagination:{hasNextPage:false,count:1,unit:'days'}
     }
   })
   const page = await collectProviderPage('northflank',credentials,asOf,undefined,fetcher())
   assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.currency]),[
-    ['northflank.available_credit','25','USD'],['northflank.pending_credit','0','USD'],
-    ['northflank.customer_balance_adjustment','-5','USD'],['northflank.daily_cost','3.46','NZD'],
+    ['northflank.daily_cost','3.46','NZD'],['northflank.available_credit','25','USD'],
+    ['northflank.pending_credit','0','USD'],['northflank.customer_balance_adjustment','-5','USD'],
     ['northflank.invoice_total','12.123','USD']
   ])
   assert.equal((await collectProviderHistory('northflank',credentials,'2026-11-18',asOf,fetcher())).observations.length,1)

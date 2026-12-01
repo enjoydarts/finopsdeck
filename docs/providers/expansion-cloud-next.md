@@ -10,14 +10,14 @@ Create a scoped Cloud API key under **Vast.ai Console → API Keys** with the `u
 
 Create an API key under **Runpod Console → Settings → Credentials → API Keys** with `billing:read`. Create the key inside the team if you intend to monitor a team account. The API key selects its own account or team. [Key setup](https://docs.runpod.io/get-started/credentials)
 
-- `GET https://api.runpod.io/v2/billing/balance` returns the provider-reported USD account balance for a prepaid or postpaid account. [Balance schema](https://docs.runpod.io/api-reference-v2/billing/get-the-account-balance)
-- `GET /v2/billing?bucketSize=day&startTime=…&endTime=…` returns aggregated spend. The collector requests one complete UTC day and verifies the returned record count and time boundaries. The daily total includes Pods, Serverless, storage, Public Endpoints, and clusters. Reported product components are available separately for analysis. An empty billing report supplies no cost row. [Billing history schema](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history)
+- `GET https://api.runpod.io/v2/billing` verifies and imports completed UTC days in USD. Pods, Serverless, network volumes and clusters have separate account-wide resource reports. Product and resource details stay visible alongside the account total. [Billing history schema](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history)
+- `GET /v2/billing/balance` supplies the signed balance for prepaid accounts. Optional `account:read` allows `GET /v2/account/limits` to read current spend rate and finite limits on eligible accounts. [Runpod audit](../audits/runpod.md)
 
 ## Hyperstack
 
 Generate an API key under **Hyperstack Console → API Keys** while signed into the billing organization. Use a user with billing visibility and only the permissions required for that user. The API key is associated with the user in that organization and can have broader resource access. [Organizations and API keys](https://docs.hyperstack.cloud/docs/resource-management/organization/)
 
-`GET https://infrahub-api.nexgencloud.com/v1/billing/billing/last-day-cost` sends the key in `api_key` and reports the prior day's total USD usage charges plus virtual machine, volume, and cluster costs. The API omits actual interval boundaries, so observations retain the collection time. [Last-day costs](https://docs.hyperstack.cloud/docs/api-reference/get-last-day-cost/)
+Use `billing:view` for the previous-day report and the active and inactive resource reports. Grant `billing:credit-view` for the credit balance and threshold. The collector sends four independent reads using the `api_key` header. The previous-day report records its collection time. Resource amounts and durations are lifetime observations. [Hyperstack audit](../audits/hyperstack.md)
 
 ## IONOS Cloud
 

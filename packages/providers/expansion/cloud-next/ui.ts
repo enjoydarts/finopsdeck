@@ -22,7 +22,7 @@ export const nextCloudGuides: readonly (readonly [string, ConnectionGuide])[] = 
     steps:[
       ['open','Runpod Console → Settings → Credentials → API Keys'],
       ['choose','Create API Key'],
-      ['assign','billing:read'],
+      ['assign','billing:read; account:read (optional)'],
       ['copy','Runpod API key','apiKey']
     ]
   }],
@@ -30,7 +30,8 @@ export const nextCloudGuides: readonly (readonly [string, ConnectionGuide])[] = 
     url:'https://docs.hyperstack.cloud/docs/resource-management/organization/',
     steps:[
       ['open','Hyperstack Console → API Keys'],
-      ['choose','Create API key in the billing organization'],
+      ['assign','billing:view, billing:credit-view'],
+      ['choose','Generate a New API Key'],
       ['copy','Hyperstack API key','apiKey']
     ]
   }],

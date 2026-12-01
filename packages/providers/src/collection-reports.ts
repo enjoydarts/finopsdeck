@@ -20,7 +20,8 @@ const anthropicCompatibility = new Map<string,{console:Adapter; enterprise:Adapt
 ])
 
 export async function collectReports(
-  manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch
+  manifest: Manifest, values: Record<string,string>, reports: readonly CollectionReport[], fetcher: typeof fetch,
+  mode: 'snapshot'|'history' = 'snapshot'
 ): Promise<CollectionPage> {
   const consoleAdminKey = values.apiKey?.startsWith('sk-ant-admin01-')
   const possibleFallbacks = manifest.id === 'anthropic'
@@ -30,7 +31,8 @@ export async function collectReports(
   const points: CollectionPage['observations'][number][] = []
   const historical: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
-  const trackBillingSources = ['digitalocean','ionos_cloud','scaleway','upcloud','vultr'].includes(manifest.id)
+  const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
+  const trackBillingSources = ['digitalocean','hyperstack','ionos_cloud','northflank','runpod','scaleway','upcloud','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -86,25 +88,37 @@ export async function collectReports(
     }))
     for (const [index,result] of results.entries()) {
       const id = sourceIds[index]!
+      const {adapter} = batch[index]!
+      const status = result.status === 'rejected' && result.reason instanceof ProviderError ? result.reason.httpStatus : undefined
+      const noResource = adapter.optionalNotFound && status === 404
+      if (result.status === 'fulfilled' || noResource) {
+        for (const metric of adapter.refreshMetrics ?? []) refreshed?.add(manifest.id + '.' + metric)
+      }
       if (result.status === 'fulfilled') {
         completed = true
         points.push(...result.value.points)
         historical.push(...result.value.historical)
         if (trackSources) sources.push({id,status:result.value.points.length || result.value.historical.length ? 'available' : 'no_data'})
       } else {
+        if (noResource) {
+          completed = true
+          if (trackSources) sources.push({id,status:'no_data'})
+          continue
+        }
         const code = errorCode(result.reason)
         if (trackSources) sources.push({id,status:'unavailable',error:code})
-        if (batch[index]!.adapter.optionalPermission && result.reason instanceof ProviderError && result.reason.httpStatus === 403) continue
+        if (adapter.optionalPermission && status === 403) continue
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
           error = code
-          errorHttpStatus = result.reason instanceof ProviderError ? result.reason.httpStatus : undefined
+          errorHttpStatus = status
         }
         if (result.reason instanceof ProviderError && result.reason.retryAt) retryAt = Math.max(retryAt,result.reason.retryAt)
       }
     }
   }
-  if (!completed || (!points.length && !historical.length && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
+  if (!completed || (!points.length && !historical.length && !refreshed?.size && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
     errorHttpStatus,trackBillingSources ? sources : undefined)
   return {observations:points, ...(historical.length ? {historicalObservations:historical} : {}),
-    ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {})}
+    ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {}),
+    ...(refreshed ? {refreshMetricIds:[...refreshed]} : {})}
 }

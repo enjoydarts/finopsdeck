@@ -1,6 +1,6 @@
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { calendarMonthSnapshotMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { accountUsageDays, calendarMonthSnapshotMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
 import type { Metric } from './data.ts';
 
@@ -21,6 +21,7 @@ const day = 86_400_000;
 const liveProviders = JSON.stringify(providerCatalog.filter(provider => !provider.synthetic).map(provider => provider.id));
 const nonAllocatableCosts = JSON.stringify([...nonAdditiveSpendMetrics,...invoiceDocumentMetrics]);
 const monthlyAccountReports = JSON.stringify([...calendarMonthSnapshotMetrics,'upcloud.monthly_usage_cost']);
+const dailyAccountReports = JSON.stringify([...accountUsageDays]);
 
 // A late report uses the last millisecond of its closed, end-exclusive billing period.
 // For an active period or missing end, the observed cost can only speak for its collection instant.
@@ -72,11 +73,13 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
   ` : '';
   const connectionFilter = page.connectionId ? 'AND m.connection_id = ?' : '';
   const upcloudSingleConnection = page.connectionId ? "OR m.metric_id = 'upcloud.monthly_usage_cost'" : '';
+  const dailyScope = page.connectionId ? '' : `AND (m.metric_id NOT IN (SELECT metric_id FROM daily_reports) OR NOT EXISTS (
+    SELECT 1 FROM connections other WHERE other.provider_id = c.provider_id AND other.id <> c.id))`;
   const result = await db.prepare(`
-    WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), ranked AS (
+    WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), daily_reports(metric_id) AS (SELECT value FROM json_each(?)), ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
         DENSE_RANK() OVER (PARTITION BY connection_id, resource_id, metric_id, period_start, period_end,
-          CASE WHEN m.metric_id IN (SELECT metric_id FROM account_reports) THEN '' ELSE currency END
+          CASE WHEN m.metric_id IN (SELECT metric_id FROM account_reports UNION ALL SELECT metric_id FROM daily_reports) THEN '' ELSE currency END
           ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC,
             CASE WHEN m.metric_id NOT IN (SELECT metric_id FROM account_reports) THEN m.rowid END DESC) AS revision
       FROM observations m INDEXED BY project_cost_cutoff JOIN connections c ON c.id = m.connection_id
@@ -91,7 +94,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
             AND (q.provider_id = 'qdrant' OR other.resource_id = m.resource_id)
             AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account'
         ))
-        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL) ${connectionFilter}
+        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL) ${connectionFilter} ${dailyScope}
     ), page AS (
       SELECT * FROM ranked WHERE revision = 1 ${projectFilter}
       ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end
@@ -109,7 +112,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
            AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
          ORDER BY project_name, project_id)) AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(monthlyAccountReports, window.from, window.to, liveProviders,
+    .bind(monthlyAccountReports, dailyAccountReports, window.from, window.to, liveProviders,
       nonAllocatableCosts, ...(page.connectionId ? [page.connectionId] : []),
       ...(projectId ? [projectId] : []), page.limit, page.offset)
     .all<SnapshotWithRules>();

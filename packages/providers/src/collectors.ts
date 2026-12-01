@@ -38,6 +38,10 @@ export interface Adapter extends Endpoint {
   source?: string
   /** A forbidden optional read does not invalidate successful independent reports. */
   optionalPermission?: true
+  /** A documented absence of an optional resource is an empty source. */
+  optionalNotFound?: true
+  /** Successful reads replace these current metric families. Keys are relative to the provider. */
+  refreshMetrics?: readonly string[]
   snapshot?: false
   allowEmpty?: true
 }

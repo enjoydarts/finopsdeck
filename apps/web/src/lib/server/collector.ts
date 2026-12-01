@@ -212,7 +212,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const monthlyReports = new Set(['ionos_cloud','leaseweb','upcloud']);
+const receiptStampedReports = new Set(['hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -300,7 +300,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           retryAt:Math.max(page.retryAt ?? 0,accountReports.retryAt ?? 0) || undefined};
       }
     } else {
-      const receiptStamped = monthlyReports.has(target.providerId);
+      const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
@@ -376,9 +376,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     resourceCollection = accountResourceCollection(target.providerId,values);
     // Free Tier always reports the live month, including when the queue delivered an older job.
     if (target.providerId === 'aws') job = {...job,observedAt:new Date(Date.now()).toISOString()};
-    if (monthlyReports.has(target.providerId)) job = {...job,observedAt:snapshotClock()};
+    if (receiptStampedReports.has(target.providerId)) job = {...job,observedAt:snapshotClock()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
-    const receivedAt = ['digitalocean','fastly','ionos_cloud','leaseweb','linode','upcloud','vultr'].includes(target.providerId) ? snapshotClock : undefined;
+    const receivedAt = receiptStampedReports.has(target.providerId) ||
+      ['digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor)

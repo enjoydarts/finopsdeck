@@ -67,7 +67,8 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set(invoiceResourcePatterns.keys())
 
-const reportedOnlyProviders = new Set(['digitalocean','github','grafana','ionos_cloud','openrouter','qdrant','scaleway','upcloud'])
+const reportedOnlyProviders = new Set(['digitalocean','github','grafana','ionos_cloud','northflank','openrouter','qdrant','runpod','scaleway','upcloud'])
+export const accountUsageDays: ReadonlySet<string> = new Set(['northflank.daily_cost','runpod.daily_cost'])
 export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
   'qdrant.monthly_metered_cost','scaleway.current_month_consumption'
 ])
@@ -132,6 +133,10 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const end = point.periodEnd ? instant(point.periodEnd) : null
       const observedAt = instant(point.observedAt)
       const isCalendarMonthSnapshot = calendarMonthSnapshotMetrics.has(point.metricId)
+      const isAccountUsageDay = accountUsageDays.has(point.metricId)
+      if (isAccountUsageDay && (point.coverage !== 'account' || point.resourceId !== 'account' || point.quality !== 'actual' ||
+          !start || !end || !start.endsWith('T00:00:00.000Z') || Date.parse(end) - Date.parse(start) !== 86_400_000 ||
+          end > observedAt || (providerId === 'runpod' && billingCurrency !== 'USD'))) continue
       const upcloudUsage = providerId === 'upcloud'
       const upcloudEstimate = point.metricId === 'upcloud.current_month_usage_cost'
       if (isCalendarMonthSnapshot || upcloudUsage) {
@@ -143,12 +148,12 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const hasBillingPeriod = !upcloudUsage && (!invoiceDocument || providerId === 'fastly')
+      const hasBillingPeriod = !upcloudUsage && !isAccountUsageDay && (!invoiceDocument || providerId === 'fastly')
       const billingPeriodStart = !hasBillingPeriod ? null : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
       const billingPeriodEnd = !hasBillingPeriod ? null : evidence?.billingPeriodEnd ? instant(evidence.billingPeriodEnd) :
         grain === 'daily' || point.metricId === 'mongodb_atlas.pending_charges' ? null : end
-      const sourceRevision = providerId !== 'leaseweb' && point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
+      const sourceRevision = providerId !== 'leaseweb' && !isAccountUsageDay && point.providerUpdatedAt ? instant(point.providerUpdatedAt) : null
       if ((grain !== 'billing_cycle' && (!start || !end)) || (start && end && start >= end) ||
           (billingPeriodStart && billingPeriodEnd && billingPeriodStart >= billingPeriodEnd)) continue
       if (point.metricId === 'digitalocean.month_to_date_usage') {
@@ -163,21 +168,22 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
       const billedCost = amount(evidence?.billedCost)
       const focusInputVersion = reportedOnly || invoiceDocument ? null : evidence?.focusInputVersion ?? null
-      const account = evidence?.billingAccountId
+      const account = isAccountUsageDay ? undefined : evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
       const atlasIssued = point.metricId === 'mongodb_atlas.issued_charges'
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
       const stableInvoiceKey = invoiceDocument && ['fastly','ionos_cloud','leaseweb'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
-      const sourceKey = stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage
+      const stableAccountDayKey = point.metricId === 'northflank.daily_cost'
+      const sourceKey = stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]
         : [point.metricId,point.resourceId,billingCurrency,atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]
       out.push({
         connectionId,sourceRecordKey:JSON.stringify(sourceKey),
         sourceRevision,
         mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending ||
-          elasticPayment || stableInvoiceKey || upcloudUsage ? '/2' : '/1'),
+          elasticPayment || stableInvoiceKey || upcloudUsage || stableAccountDayKey ? '/2' : '/1'),
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
