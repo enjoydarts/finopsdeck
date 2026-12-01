@@ -7,9 +7,9 @@ import type {ConnectionGuide} from '../../src/provider-registration.ts'
 export const domainMessages = {dynadot,namesilo,gandi,dnsimple}
 export const domainGuides: readonly (readonly [string,ConnectionGuide])[] = [
   ['dynadot',{
-    url:'https://www.dynadot.com/domain/api-commands',
-    steps:[['open','Dynadot → My Info → API'],['choose','Enable API access → Generate API key'],
-      ['copy','Production API key','apiKey']]
+    url:'https://www.dynadot.com/help/question/find-API-settings',
+    steps:[['open','Dynadot → Tools → API'],['choose','Unlock Account'],
+      ['assign','API → Set IP Address'],['copy','Production Key','apiKey']]
   }],
   ['namesilo',{
     url:'https://www.namesilo.com/api-reference',

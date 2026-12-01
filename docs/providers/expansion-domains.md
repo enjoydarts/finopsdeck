@@ -2,7 +2,7 @@
 
 | Service | Scope and reported data | Connection |
 | --- | --- | --- |
-| Dynadot | Native multi-currency balances, current domain inventory, price tier, and daily order amounts and status. Order figures describe submitted orders. | Enable the production API key in My Info → API. [Dynadot audit](../audits/dynadot.md) |
+| Dynadot | Native multi-currency balances, current domain inventory, price tier, and daily order amounts and status. Order figures describe submitted orders. | Unlock the account in Tools → API and copy the production key. [Dynadot audit](../audits/dynadot.md) |
 | NameSilo | USD account funds, account-wide domain and portfolio counts, upcoming expirations and historical orders. Supply the currency confirmed for order amounts if needed. | Create a production key in Account → API Manager. [NameSilo audit](../audits/namesilo.md) |
 | Gandi | Organization prepaid amount and warning threshold in the original currency. Confirm the invoice currency to see rolling purchases and uninvoiced term orders. The optional domain read lists the entire portfolio visible to the token. | Create an organization personal access token under Sharing with **View organization** and **View billing admin**. The token is bound to one organization. [Gandi audit](../audits/gandi.md) |
 | DNSimple | Original invoice amounts, wallet payments and refund status. UTC daily summaries describe the issue-date cohort. DNS Analytics supplies query counts by account and zone, and inventory counts reflect the visible domains and zones. | Create an account token with Billing Read, plus optional Domains and Zones Read. Enter the account ID and the currency shown on its invoices. [DNSimple audit](../audits/dnsimple.md) |

@@ -2,7 +2,7 @@
 
 ## Verification
 
-Experimental as of 2026-12-01. The audit compared Dynadot’s published legacy command examples, beta REST v2 reference, OAuth discovery metadata and account help guides. Synthetic tests exercise the collection path. There were no authorized Dynadot staging connections to verify against. [Legacy API commands](https://www.dynadot.com/domain/api-commands) · [REST v2 reference](https://www.dynadot.com/domain/api-document)
+Experimental as of 2026-12-01. The audit compared Dynadot’s published legacy command examples, beta REST v2 reference, OAuth discovery metadata and account help guides. Synthetic tests exercise the collection path. No authorized live Dynadot account was available. [Legacy API commands](https://www.dynadot.com/domain/api-commands) · [REST v2 reference](https://www.dynadot.com/domain/api-document)
 
 | Capability | Status | Coverage and evidence |
 | --- | --- | --- |
