@@ -43,28 +43,27 @@ test('Gandi only assigns denomination to the fields backed by the source or the 
   ])
 })
 
-test('DNSimple separates collected and refunded states, and rejects incomplete charge sources',async () => {
+test('DNSimple distinguishes issued invoices, collected-state gross totals and wallet funding by issue date',async () => {
   const credentials = {organizationId:'207',apiKey:'test',billingCurrency:'EUR'}
-  function server(totalPages:number):typeof fetch {
-    return async (input,init) => {
-      const url = new URL(String(input))
-      assert.equal(new Headers(init?.headers).get('authorization'),'Bearer test')
-      assert.equal(url.pathname,'/v2/207/billing/charges')
-      assert.deepEqual(Object.fromEntries(url.searchParams),{per_page:'100',start_date:'2026-10-10',end_date:'2026-10-11'})
-      const common = {invoiced_at:'2026-10-10T18:00:00Z',balance_amount:'0',
-        items:[{product_type:'domain-renewal',product_reference:'example.invalid',amount:'0.25'}]}
-      return Response.json({pagination:{total_pages:totalPages,total_entries:2},data:[
-        {...common,reference:'1',state:'collected',total_amount:'0.25'},
-        {...common,reference:'2',state:'refunded',total_amount:'0.25'}
-      ]})
-    }
-  }
-  const history = (pages:number) => collectProviderHistory('dnsimple',credentials,'2026-10-10',now,server(pages))
-  const page = await history(1)
-  assert.deepEqual(page.observations.map(p => [p.metricId,p.value]),[
+  const page = await collectProviderHistory('dnsimple',credentials,'2026-10-10',now,async (input,init) => {
+    const url = new URL(String(input))
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer test')
+    if (url.pathname === '/v2/207/dns_analytics') return new Response(null,{status:403})
+    assert.equal(url.pathname,'/v2/207/billing/charges')
+    assert.deepEqual(Object.fromEntries(url.searchParams),{per_page:'100',start_date:'2026-10-09',end_date:'2026-10-12',page:'1'})
+    const common = {invoiced_at:'2026-10-10T18:00:00Z',balance_amount:'0.10',total_amount:'0.25',
+      items:[{product_type:'domain-renewal',product_reference:'example.invalid',amount:'0.25'}]}
+    return Response.json({pagination:{current_page:1,per_page:100,total_pages:1,total_entries:2},data:[
+      {...common,reference:'1',state:'collected'},{...common,reference:'2',state:'refunded'}
+    ]})
+  })
+  assert.equal(page.error,undefined)
+  assert.deepEqual(page.observations.filter(p => p.kind === 'cost').map(p=>[p.resourceId,p.value]),[
+    ['invoice/207/1','0.25'],['invoice/207/2','0.25']
+  ])
+  assert.deepEqual(page.observations.filter(p => p.metricId.startsWith('dnsimple.daily_')).map(p=>[p.metricId,p.value]),[
     ['dnsimple.daily_issued_charges','0.5'],['dnsimple.daily_collected_charges','0.25'],
-    ['dnsimple.daily_outstanding','0'],['dnsimple.daily_refunded_charges','1'],['dnsimple.daily_product_charges','0.5']
+    ['dnsimple.daily_refunded_charges','1'],['dnsimple.daily_product_charges','0.5']
   ])
   assert.ok(!JSON.stringify(page).includes('example.invalid'))
-  await assert.rejects(history(2),{code:'invalid_response'})
 })

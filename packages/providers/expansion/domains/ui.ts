@@ -24,8 +24,9 @@ export const domainGuides: readonly (readonly [string,ConnectionGuide])[] = [
   }],
   ['dnsimple',{
     url:'https://developer.dnsimple.com/v2/billing-charges/',
-    steps:[['open','DNSimple → Account → Settings'],['copy','Account ID','organizationId'],
-      ['choose','Access Tokens → Create account token'],['copy','Account access token','apiKey'],
+    steps:[['open','DNSimple → Account → API & Access'],['copy','Account ID','organizationId'],
+      ['choose','Add scoped token (Solo Pro or higher)'],['assign','Billing: Read-only; Domains and Zones: Read-only for optional inventory'],
+      ['copy','Account access token','apiKey'],
       ['copy','Currency from the account’s invoice','billingCurrency']]
   }]
 ]

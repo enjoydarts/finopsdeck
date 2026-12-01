@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "226095ac8d0729d792c050638a93834f75c1c28e54bde2e4f0eb12960a7e7aeb",
+    "revision": "890d88ddf3f6a801e7472b13e5b9e9c3576968609beb79041bec61538ba8930a",
     "locales": [
       "de",
       "es",
@@ -784,7 +784,7 @@
     ]
   },
   "provider/venice": {
-    "revision": "02acb2910c93968e0050a40a00ba07fc0cab292eac164b1c815af28ef5ac99df",
+    "revision": "7f29b0223a59e54778e6213cd0c590b0efbb8bffcb083fa78fc2455bef8ecc61",
     "locales": [
       "de",
       "es",
@@ -1064,7 +1064,7 @@
     ]
   },
   "provider/apify": {
-    "revision": "d8a029bcc0508ae14a73bc85864b6958ba36fb03b1c7ecf9ce890d085b831db7",
+    "revision": "71bc94afcb7d13b093c983d3c21cdb21f16beaecf89a5abc3ccd282170394986",
     "locales": [
       "de",
       "es",
@@ -1330,7 +1330,7 @@
     ]
   },
   "provider/dnsimple": {
-    "revision": "31b452bd8454948b80f55557d74ac687fc754f6009fb9d649d85e633a94ab11a",
+    "revision": "dd5007727dfc76f4abea051e4e2f8cc809cd402390d840b287d9a5f2b88223cf",
     "locales": [
       "de",
       "es",

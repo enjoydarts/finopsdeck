@@ -3,12 +3,13 @@ import type {ProviderDefinition,ProviderMetric} from '../../src/provider-registr
 const apiKey = {id:'apiKey',labelKey:'apiKey',kind:'secret',required:true} as const
 const org = {id:'organizationId',labelKey:'organizationId',kind:'text',required:true} as const
 const billingCurrency = {id:'billingCurrency',labelKey:'billingCurrency',kind:'text',required:true} as const
-const daily = {grain:'daily',scope:'account',history:true,aggregation:'sum'} as const
+const daily = {grain:'daily',scope:'account',history:true,aggregation:'none'} as const
 const balance = ['account_balance','money','balance'] as const
 export const dnsimpleFinancialMetrics: readonly ProviderMetric[] = [
-  ['daily_issued_charges','money','cost'],['daily_collected_charges','money','gauge'],
+  ['daily_issued_charges','money','gauge'],['daily_collected_charges','money','gauge'],
   ['daily_outstanding','money','gauge'],['daily_refunded_charges','count','period_total'],
-  ['daily_product_charges','money','cost']
+  ['daily_product_charges','money','gauge'],['invoice_issued_amount','money','cost'],
+  ['invoice_wallet_paid','money','gauge'],['invoice_refunded','count','gauge']
 ]
 
 export const domainDefinitions: readonly ProviderDefinition[] = [
@@ -31,14 +32,22 @@ export const domainDefinitions: readonly ProviderDefinition[] = [
   {
     id:'dnsimple',name:'DNSimple',category:'platform',origin:'https://api.dnsimple.com',
     docsUrl:'https://developer.dnsimple.com/v2/billing-charges/',auth:'api_token',risk:'broad',
-    capabilities:['cost','usage'],history:'day',resources:true,maxRequests:3,
+    capabilities:['cost','usage'],history:'day',resources:true,maxRequests:12,
+    scopes:['Billing: Read-only','Domains: Read-only (optional)','Zones: Read-only (optional)'],
     fields:[org,apiKey,billingCurrency],
-    metrics:[...dnsimpleFinancialMetrics,['domain_count','count','gauge'],['zone_count','count','gauge']],
+    metrics:[...dnsimpleFinancialMetrics,['domain_count','count','gauge'],['zone_count','count','gauge'],
+      ['daily_dns_queries','requests','period_total'],['daily_zone_queries','requests','period_total']],
     metadata:{
-      ...Object.fromEntries(dnsimpleFinancialMetrics.map(([id,,kind]) => [id,{
-        ...daily,aggregation:kind === 'gauge' ? 'last' : 'sum'
+      ...Object.fromEntries(dnsimpleFinancialMetrics.map(([id,unit]) => [id,{
+        ...daily,scope:id.startsWith('invoice_') ? 'resource' : 'account',
+        ...(unit === 'money' ? {semantic:'money'} : {})
       }])),
-      daily_product_charges:{...daily,scope:'resource'}
+      daily_outstanding:{...daily,semantic:'money',history:false},
+      daily_product_charges:{...daily,scope:'resource',semantic:'money'},
+      domain_count:{grain:'instant',scope:'unknown',aggregation:'last',sourceDocsUrl:'https://developer.dnsimple.com/v2/domains/'},
+      zone_count:{grain:'instant',scope:'unknown',aggregation:'last',sourceDocsUrl:'https://developer.dnsimple.com/v2/zones/'},
+      daily_dns_queries:{...daily,aggregation:'sum',sourceDocsUrl:'https://developer.dnsimple.com/v2/dns-analytics/'},
+      daily_zone_queries:{...daily,scope:'resource',aggregation:'sum',sourceDocsUrl:'https://developer.dnsimple.com/v2/dns-analytics/'}
     }
   }
 ]

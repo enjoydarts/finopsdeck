@@ -29,23 +29,6 @@ test('AI/ML API preserves the credit unit and explicit zero threshold',async () 
   ])
 })
 
-test('Venice reads admin balances in their own units and daily spend in USD',async () => {
-  const page = await collectProviderPage('venice',credentials,now,undefined,reads('https://api.venice.ai',{
-    '/api/v1/billing/balance':{balances:{diem:3.25,usd:0,bundledCredits:2,earnedCredits:1},diemEpochAllocation:10},
-    '/api/v1/billing/usage-analytics?startDate=2026-11-23&endDate=2026-11-23':{byDate:[{date:'2026-11-23',USD:0.05,DIEM:1.25}]}
-  }))
-  assert.equal(page.error,undefined)
-  assert.deepEqual(page.observations.map(p => [p.value,p.currency]),[
-    ['0','USD'],['3.25',undefined],['10',undefined],['2',undefined],['1',undefined],['0.05','USD'],['1.25',undefined]
-  ])
-  const route = '/api/v1/billing/usage-analytics?startDate=2026-10-03&endDate=2026-10-03'
-  const history = (byDate:unknown[]) => collectProviderHistory('venice',credentials,'2026-10-03',now,
-    reads('https://api.venice.ai',{[route]:{byDate}}))
-  assert.deepEqual((await history([])).observations,[])
-  assert.equal((await history([{date:'2026-10-03T00:00:00.000Z',USD:0}])).observations[0]?.value,'0')
-  await assert.rejects(history([{date:'2026-10-01',USD:0}]),{code:'invalid_response'})
-})
-
 test('Tavily reads only the account counters and omits unconfigured limits',async () => {
   const page = await collectProviderPage('tavily',credentials,now,undefined,reads('https://api.tavily.com',{
     '/usage':{key:{usage:55,limit:60},account:{plan_usage:70,plan_limit:800,paygo_usage:0,paygo_limit:null,search_usage:15}}

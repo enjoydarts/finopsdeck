@@ -70,6 +70,15 @@ export function quotaWindowWrites(db: D1Database, job: CollectionLease, windows:
   return statements;
 }
 
+export function retireQuotaWindows(db:D1Database, job:CollectionLease & {observedAt:string}, metricKeys:readonly string[]) {
+  if (!metricKeys.length) return [];
+  return [db.prepare("DELETE FROM quota_windows AS q WHERE q.connection_id = ? AND q.origin = 'provider'" +
+    " AND q.observed_at < ? AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)" +
+    " AND q.metric_key IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM connections c" +
+    " WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')")
+    .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(metricKeys),job.generation,job.leaseToken)];
+}
+
 // The initial quota integrations collect hourly. Allow one scheduled retry before treating a sample as stale.
 const maxSnapshotAgeMs = 2 * 60 * 60 * 1000;
 

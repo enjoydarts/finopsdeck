@@ -39,6 +39,11 @@ export interface Metric {
 export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected_cost', 'vercel.daily_effective_cost',
   'ionos_cloud.invoice_meter_amount', 'ionos_cloud.invoice_datacenter_rebate',
   'leaseweb.invoice_subtotal', 'leaseweb.invoice_tax', 'leaseweb.invoice_open_amount', 'leaseweb.monthly_invoice_subtotal', 'leaseweb.monthly_invoice_tax',
+  'apify.monthly_usage_cost', 'apify.cycle_usage_before_discount', 'apify.cycle_usage_after_discount',
+  'apify.daily_service_cost', 'apify.daily_service_base_cost', 'apify.daily_tier_price',
+  'apify.cycle_service_cost', 'apify.cycle_service_base_cost', 'apify.cycle_tier_price',
+  'dnsimple.daily_issued_charges', 'dnsimple.daily_collected_charges', 'dnsimple.daily_product_charges', 'dnsimple.invoice_wallet_paid',
+  'venice.daily_model_usd', 'venice.daily_model_breakdown_usd', 'venice.daily_key_usd', 'venice.daily_ledger_usd_debits',
   'linode.current_invoice_estimate', 'linode.invoice_subtotal', 'linode.invoice_tax', 'northflank.team_daily_cost', 'northflank.invoice_total',
   ${northflankCategoryCostKeys.map(key => `'northflank.${key}'`).join(',')},
   'hyperstack.previous_day_vm_cost', 'hyperstack.previous_day_volume_cost', 'hyperstack.previous_day_cluster_cost',
@@ -157,7 +162,7 @@ interface MetricQuery {
 
 function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
-  const conditions: string[] = [activeLeasewebAmounts,currentNorthflankDailyCurrency];
+  const conditions: string[] = [activeLeasewebAmounts,currentNorthflankDailyCurrency,"m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];
   const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';

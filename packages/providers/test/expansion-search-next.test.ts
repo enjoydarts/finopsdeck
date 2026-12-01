@@ -42,13 +42,14 @@ test('Apify selects the exact daily row inside the queried billing cycle',async 
   const data = {usageCycle:cycle,dailyServiceUsages:[{date:'2026-11-23T00:00:00Z',totalUsageCreditsUsd:'0.12234566789123',
     serviceUsage:{DATA_STORAGE_GBYTE_HOURS:{quantity:30,amountAfterVolumeDiscountUsd:'0.12234566789123'}}}]}
   const page = await collectProviderPage('apify',key,now,undefined,mock('api.apify.com',{
+    '/v2/users/me':{data:{id:'fixture'}},
     '/v2/users/me/limits':{data:{monthlyUsageCycle:cycle,limits:{maxMonthlyUsageUsd:50,maxActorCount:15},current:{monthlyUsageUsd:'4.23',actorCount:2}}},
     '/v2/users/me/usage/monthly?date=2026-11-23':{data}
   }))
   assert.equal(page.error,undefined)
   assert.deepEqual(page.observations.map(p=>[p.metricId,p.value]),[
     ['apify.monthly_usage_cost','4.23'],['apify.monthly_usage_limit','50'],['apify.actors_used','2'],
-    ['apify.actors_limit','15'],['apify.daily_usage_cost','0.12234566789123'],['apify.daily_service_cost','0.12234566789123']
+    ['apify.actors_limit','15'],['apify.daily_usage_cost','0.12234566789123'],['apify.daily_service_quantity','30'],['apify.daily_service_cost','0.12234566789123']
   ])
   assert.equal(page.observations.at(-1)?.resourceId,'service/DATA_STORAGE_GBYTE_HOURS')
   assert.equal(page.observations[0]?.periodStart,'2026-11-05T00:00:00.000Z')

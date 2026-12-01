@@ -290,3 +290,35 @@ test('AWS estimate migration reclassifies retained usage and headroom without ch
     ]);
   }
 });
+
+test('Apify pairs separate cycle limits and instant resource caps without inferring allowances', () => {
+  const usage = observation('apify.monthly_usage_cost','0',{
+    kind:'gauge',resourceId:'account',unit:'money',currency:'USD',periodEnd:end
+  });
+  const cap = {...usage,metricId:'apify.monthly_usage_limit',kind:'limit' as const,value:'10'};
+  const count = observation('apify.actors_used','7',{
+    kind:'gauge',resourceId:'account',unit:'count',periodStart:undefined
+  });
+  const max = {...count,metricId:'apify.actors_limit',kind:'limit' as const,value:'8'};
+  const mapper = (points:ProviderObservation[]) => mapProviderQuotaWindows('apify','apify',points);
+  assert.deepEqual(mapper([usage,cap,count,max]).map(window=>[window.used,window.limit,window.windowType,window.windowStart,window.windowEnd]),[
+    ['0','10','billing',start,end],['7','8','instant',null,null]
+  ]);
+  assert.deepEqual(mapper([usage,{...cap,periodEnd:later},count,{...max,resourceId:'project/b'}]),[]);
+  assert.deepEqual(mapper([usage,{...cap,metricId:'apify.plan_included_usage'},count]),[]);
+});
+
+test('Venice derives DIEM consumption only from the same UTC epoch allocation and remaining balance', () => {
+  const dayEnd = '2026-12-01T00:00:00.000Z';
+  const balance = observation('venice.diem_balance','-0.125',{
+    kind:'balance',resourceId:'account',unit:'diem',periodStart:observedAt,periodEnd:dayEnd,resetAt:dayEnd
+  });
+  const limit = {...balance,metricId:'venice.diem_allocation',kind:'limit' as const,value:'1.25'};
+  const mapper = (points:ProviderObservation[]) => mapProviderQuotaWindows('venice','venice',points);
+  const [window] = mapper([balance,limit]);
+  assert.deepEqual([window?.used,window?.limit,window?.unit,window?.timezone,window?.kind,window?.resetAt],
+    ['1.375','1.25','diem','UTC','included',dayEnd]);
+  assert.deepEqual(mapper([{...balance,value:'2'},limit]),[]);
+  assert.deepEqual(mapper([balance]),[]);
+  assert.deepEqual(mapper([balance,{...limit,periodEnd:later}]),[]);
+});

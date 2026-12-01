@@ -51,5 +51,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 10 | Runpod | [Audit](runpod.md) |
 | 10 | Northflank | [Audit](northflank.md) |
 | 10 | Hyperstack | [Audit](hyperstack.md) |
+| 11 | Apify | [Audit](apify.md) |
+| 11 | DNSimple | [Audit](dnsimple.md) |
+| 11 | Venice | [Audit](venice.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

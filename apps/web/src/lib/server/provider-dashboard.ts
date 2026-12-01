@@ -17,7 +17,7 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
-const chartPagedResourceProviders = new Set(['hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud']);
+const chartPagedResourceProviders = new Set(['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud','venice']);
 
 export function usesChartPagedResources(providerId: string) {
   return chartPagedResourceProviders.has(providerId);
@@ -151,7 +151,8 @@ const timestamp = `CASE
 const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
   OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
-  AND (m.unit NOT IN ('money','money_per_hour','money_per_minute') OR length(m.currency) = 3)
+  AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
+  AND m.metric_id <> 'dnsimple.daily_outstanding'
   AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${currentNorthflankDailyCurrency}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {

@@ -32,7 +32,7 @@ export async function collectReports(
   const historical: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['digitalocean','hyperstack','ionos_cloud','northflank','runpod','scaleway','upcloud','vultr'].includes(manifest.id)
+  const trackBillingSources = ['apify','digitalocean','dnsimple','hyperstack','ionos_cloud','northflank','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -106,8 +106,9 @@ export async function collectReports(
           continue
         }
         const code = errorCode(result.reason)
-        if (trackSources) sources.push({id,status:'unavailable',error:code})
-        if (adapter.optionalPermission && status === 403) continue
+        const planRequired = manifest.id === 'dnsimple' && status === 412
+        if (trackSources) sources.push(planRequired ? {id,status:'unavailable',restriction:'plan_required'} : {id,status:'unavailable',error:code})
+        if (planRequired || adapter.optionalPermission && status === 403) continue
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
           error = code
           errorHttpStatus = status
@@ -116,8 +117,11 @@ export async function collectReports(
       }
     }
   }
-  if (!completed || (!points.length && !historical.length && !refreshed?.size && error)) throw new ProviderError(error ?? 'invalid_response',retryAt || undefined,
-    errorHttpStatus,trackBillingSources ? sources : undefined)
+  if (!completed || (!points.length && !historical.length && !refreshed?.size && error)) {
+    const planRestricted = !error && sources.some(source => source.restriction === 'plan_required')
+    throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
+      errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources ? sources : undefined)
+  }
   return {observations:points, ...(historical.length ? {historicalObservations:historical} : {}),
     ...(error ? {error} : {}), ...(retryAt ? {retryAt} : {}), ...(trackSources ? {sources} : {}),
     ...(refreshed ? {refreshMetricIds:[...refreshed]} : {})}

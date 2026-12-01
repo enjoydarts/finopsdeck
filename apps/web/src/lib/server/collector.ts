@@ -2,7 +2,7 @@ import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { fastlyProductRegionCost, mapCostRecords } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { mapProviderQuotaWindows } from '../../../../../packages/providers/src/quota-mapping.ts';
+import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { balanceAlertWrites } from './balance-rules.ts';
@@ -12,12 +12,13 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
-import { quotaWindowWrites } from './quota-windows.ts';
+import { quotaWindowWrites, retireQuotaWindows } from './quota-windows.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
+const extendedProcessingProviders = "'dnsimple','leaseweb','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -212,7 +213,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud']);
+const receiptStampedReports = new Set(['apify','dnsimple','hyperstack','ionos_cloud','leaseweb','northflank','runpod','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -306,14 +307,18 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
         receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
       if (receiptStamped) page = observeAtReceipt(page,receiptClock());
     }
-    planRestricted = page.sources?.some(source => source.restriction === 'plan_required') ?? false;
+    planRestricted = (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
+      (target.providerId !== 'dnsimple' || !page.sources!.some(source => source.status !== 'unavailable'));
     error = planRestricted ? 'plan_required' : page.error ?? null;
     if (planRestricted) status = 'failed';
     retryAt = page.retryAt;
   } catch (cause) {
     error = cause instanceof ProviderError ? cause.code : 'collection_failed';
     retryAt = cause instanceof ProviderError ? cause.retryAt : undefined;
-    if (cause instanceof ProviderError && cause.sources) page = {observations:[],sources:cause.sources};
+    if (cause instanceof ProviderError && cause.sources) {
+      page = {observations:[],sources:cause.sources};
+      if (target.providerId === 'dnsimple' && cause.httpStatus === 412) error = 'plan_required';
+    }
     status = 'failed';
   }
   const retry = retryDelay(target.retryCount,error,retryAt);
@@ -346,7 +351,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const { DB } = env;
   const now = Date.now();
   const claim = await DB.prepare(`
-    UPDATE connections SET processing_until = ? + CASE WHEN provider_id = 'leaseweb'
+    UPDATE connections SET processing_until = ? + CASE WHEN provider_id IN (${extendedProcessingProviders})
       THEN ${collectionRetrySeconds * 1000} ELSE ${processingSeconds * 1000} END
     WHERE id = ? AND generation = ? AND lease_token = ? AND lease_until > ?
       AND status <> 'paused' AND (processing_until IS NULL OR processing_until <= ?)
@@ -388,7 +393,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
       const observedAt = receivedAt();
       job = {...job,observedAt};
-      page = observeAtReceipt(page,observedAt);
+      // Apify limits and Venice funding allocation are timestamped when that source responds.
+      if (target.providerId !== 'apify' && target.providerId !== 'venice') page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -441,7 +447,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...persistMetrics(DB,job,historicalObservations,'archive')
   ];
   const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...historicalObservations,...(page.costObservations ?? [])]);
-  writes.push(...quotaWindowWrites(DB,job,mapProviderQuotaWindows(target.providerId,job.connectionId,points)));
+  const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,points);
+  const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
+  writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
   const [balanceWrites, thresholdWrites] = await Promise.all([

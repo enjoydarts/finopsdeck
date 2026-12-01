@@ -5,6 +5,13 @@ const gauge = {semantic:'gauge',aggregation:'last',grain:'instant',scope:'accoun
 const monthly = {grain:'monthly',scope:'account',aggregation:'last'} as const
 const historicalMonth = {...monthly,history:true} as const
 const veniceUsageDocs = 'https://docs.venice.ai/api-reference/endpoint/billing/usage-analytics'
+const veniceLedgerDocs = 'https://docs.venice.ai/api-reference/endpoint/billing/usage-history'
+const veniceModelKeys = ['daily_model','daily_model_breakdown','daily_key'] as const
+const veniceDetails = veniceModelKeys.flatMap((key):ProviderMetric[] => [
+  [key+'_usd','money','gauge'],[key+'_diem','diem','period_total'],[key+'_quantity','units','period_total']
+])
+const veniceSettlement:ProviderMetric[] = [['daily_ledger_usd_debits','money','gauge'],['daily_ledger_diem_debits','diem','period_total'],
+  ['daily_ledger_bundled_debits','money','gauge'],['daily_ledger_earned_debits','money','gauge']]
 const novitaBillDocs = 'https://novita.ai/docs/api-reference/basic-query-monthly-bill'
 const nanoQuotaDocs = 'https://docs.nano-gpt.com/api-reference/endpoint/subscription-usage'
 export const tavilyOperations = ['search','extract','crawl','map','research'] as const
@@ -42,13 +49,18 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
     metadata:{balance_credits:gauge}},
   {...key,id:'venice',name:'Venice',origin:'https://api.venice.ai',
     docsUrl:'https://docs.venice.ai/api-reference/endpoint/billing/balance',scopes:['Admin'],
-    capabilities:['balance','cost','quota'],history:'day',
-    metrics:[['usd_balance','money','balance'],['diem_balance','units','balance'],['diem_allocation','units','limit'],
-      ['bundled_credits','credits','balance'],['earned_credits','credits','balance'],
-      ['daily_usd_cost','money','cost'],['daily_diem_used','units','period_total']],
-    metadata:{diem_balance:gauge,bundled_credits:gauge,earned_credits:gauge,
+    capabilities:['balance','cost','quota','usage'],history:'day',maxRequests:10,resources:true,
+    metrics:[['usd_balance','money','balance'],['diem_balance','diem','balance'],['diem_allocation','diem','limit'],
+      ['bundled_credits','money','balance'],['earned_credits','money','balance'],
+      ['daily_usd_cost','money','cost'],['daily_diem_used','diem','period_total'],...veniceDetails,...veniceSettlement],
+    metadata:{
+      ...Object.fromEntries(['usd_balance','diem_balance','diem_allocation','bundled_credits','earned_credits'].map(key => [key,
+        {...gauge,sourceDocsUrl:'https://docs.venice.ai/api-reference/endpoint/billing/balance'}])),
       daily_usd_cost:{grain:'daily',aggregation:'sum',scope:'account',history:true,sourceDocsUrl:veniceUsageDocs},
-      daily_diem_used:{grain:'daily',aggregation:'sum',scope:'account',history:true,sourceDocsUrl:veniceUsageDocs}}},
+      daily_diem_used:{grain:'daily',aggregation:'sum',scope:'account',history:true,sourceDocsUrl:veniceUsageDocs},
+      ...describe(veniceDetails,{grain:'daily',aggregation:'none',scope:'resource',history:true,sourceDocsUrl:veniceUsageDocs}),
+      ...describe(veniceSettlement,{grain:'daily',aggregation:'none',scope:'account',history:true,sourceDocsUrl:veniceLedgerDocs})
+    }},
   {...key,id:'tavily',name:'Tavily',origin:'https://api.tavily.com',
     docsUrl:'https://docs.tavily.com/documentation/api-reference/endpoint/usage',capabilities:['usage','quota'],
     metrics:tavilyMetrics,metadata:describe(tavilyMetrics,monthly)},

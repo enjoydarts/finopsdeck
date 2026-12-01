@@ -14,7 +14,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page' | 'cursor' | 'offset'
+  readonly pageParameter?: 'page' | 'cursor' | 'cursor_only' | 'offset'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -23,6 +23,7 @@ export interface Endpoint {
     | 'previous_utc_day_inclusive_dates_from_to' | 'previous_utc_month_path' | 'current_utc_month_path'
     | 'previous_utc_month_invoice_dates' | 'previous_day_usage_month' | 'previous_utc_day_start_end_time_camel'
     | 'previous_day_unit_reference' | 'previous_utc_day_from_to_boundary_dates' | 'previous_utc_day_start_end_snake_dates'
+    | 'previous_utc_day_padded_start_end_dates' | 'previous_utc_day_venice_history'
     | 'previous_month_billing_dates' | 'previous_utc_day_start_end_time_unix_camel' | 'previous_utc_day_from_underscore_to'
   readonly graphql?: {
     readonly query: string
@@ -249,13 +250,15 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const vultr = requestUrl.origin === 'https://api.vultr.com'
       const northflank = requestUrl.origin === 'https://api.northflank.com'
       const runpod = requestUrl.origin === 'https://api.runpod.io'
+      const dnsimple = requestUrl.origin === 'https://api.dnsimple.com'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
         auth === 'x-auth-token' || auth === 'fastly' || auth === 'x-lsw-auth' || format === 'jsonl' || digitalOcean || linode || vultr ||
         requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage ||
-        northflank || runpod || auth === 'hyperstack'
+        northflank || runpod || dnsimple || auth === 'hyperstack' ||
+        requestUrl.origin === 'https://api.apify.com' || requestUrl.origin === 'https://api.venice.ai'
       if (completeOnly && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage ||
@@ -272,7 +275,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (response.status === 429) {
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
         throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank ? 'relative' :
-          linode || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
+          linode || dnsimple || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
       return {payload:await readJson(response,controller.signal,format),headers:response.headers}
@@ -390,9 +393,15 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const date = periodStart.slice(0,10)
       url.searchParams.set('from_date',date)
       url.searchParams.set('to_date',date)
-    } else if (endpoint.window === 'previous_utc_day_start_end_snake_dates') {
-      url.searchParams.set('start_date',periodStart.slice(0,10))
-      url.searchParams.set('end_date',periodEnd.slice(0,10))
+    } else if (endpoint.window === 'previous_utc_day_start_end_snake_dates' || endpoint.window === 'previous_utc_day_padded_start_end_dates') {
+      const padded = endpoint.window === 'previous_utc_day_padded_start_end_dates'
+      const startDate = padded ? new Date(Date.parse(periodStart) - 86_400_000).toISOString() : periodStart
+      const endDate = padded ? new Date(Date.parse(periodEnd) + 86_400_000).toISOString() : periodEnd
+      url.searchParams.set('start_date',startDate.slice(0,10))
+      url.searchParams.set('end_date',endDate.slice(0,10))
+    } else if (endpoint.window === 'previous_utc_day_venice_history') {
+      url.searchParams.set('startTimestamp',periodStart)
+      url.searchParams.set('endTimestamp',periodEnd)
     } else if (endpoint.window === 'previous_utc_day_date') {
       url.searchParams.set('date',periodStart.slice(0,10))
     } else if (endpoint.window === 'previous_utc_day_twilio' || endpoint.window === 'previous_utc_day_sendgrid') {
@@ -472,6 +481,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     if (graphql || !asOf || endpoint.auth === 'aws-freetier' || endpoint.responseFormat) throw new ProviderError('invalid_manifest')
     body = JSON.stringify(endpoint.json(asOf))
   }
+  const cursorOnly = endpoint.pageParameter === 'cursor_only'
+  if (cursorOnly && (manifest.id !== 'venice' || origin !== 'https://api.venice.ai' ||
+      url.pathname !== '/api/v1/billing/usage-history' || endpoint.window !== 'previous_utc_day_venice_history')) {
+    throw new ProviderError('invalid_manifest')
+  }
   let remaining = manifest.jobs[0]!.maxRequests
   return {
     async get(page?: number | string): Promise<unknown> {
@@ -481,9 +495,11 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         const numbered = (parameter === 'page' || parameter === 'offset') && typeof page === 'number' &&
           Number.isSafeInteger(page) && page >= (parameter === 'offset' ? 0 : 1)
         const opaque = parameter === 'cursor' && typeof page === 'string' && /^[\x21-\x7e]{1,2048}$/.test(page)
-        if (!parameter || (!numbered && !opaque)) throw new ProviderError('unsupported_cursor')
+        const historyCursor = cursorOnly && typeof page === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(page)
+        if (!parameter || (!numbered && !opaque && !historyCursor)) throw new ProviderError('unsupported_cursor')
         requestUrl = new URL(url)
-        requestUrl.searchParams.set(parameter, String(page))
+        if (cursorOnly) requestUrl.search = ''
+        requestUrl.searchParams.set(cursorOnly ? 'cursor' : parameter, String(page))
       }
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }

@@ -1195,7 +1195,13 @@
           "gib_hours",
           "gpu_hours",
           "money_per_hour",
-          "money_per_minute"
+          "money_per_minute",
+          "days",
+          "gigabytes",
+          "compute_units",
+          "money_per_unit",
+          "diem",
+          "images"
         ]
       },
       "CredentialField": {

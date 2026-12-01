@@ -1,7 +1,7 @@
+import { apifyDetailFields, apifyLimitsDocs, apifyMeters, apifyPlanDocs, apifyPlanFields, apifyTierFields, apifyUsageDocs, apifyUsedKey } from '../../apify/adapter.ts'
 import type {ProviderDefinition, ProviderMetric, ProviderMetricMetadata} from '../../src/provider-registration.ts'
 
 const base = {auth:'api_key',category:'developer_tools',risk:'broad'} as const
-export const apifyUsageDocs = 'https://docs.apify.com/api/v2/users-me-usage-monthly-get'
 export const brightCostsDocs = 'https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown'
 export const brightFreeDocs = 'https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits'
 export const searchDocs = {
@@ -16,32 +16,35 @@ export const searchDocs = {
   brightdata:'https://docs.brightdata.com/api-reference/account-management-api/Get_total_balance_through_API'
 } as const
 
-// Provider columns, the shared suffix for usage and limit metrics, and the native unit.
-export const apifyMeters = [
-  ['monthlyUsageUsd','maxMonthlyUsageUsd','monthly_usage','money'],
-  ['monthlyActorComputeUnits','maxMonthlyActorComputeUnits','compute_units','units'],
-  ['monthlyExternalDataTransferGbytes','maxMonthlyExternalDataTransferGbytes','external_gb','units'],
-  ['monthlyProxySerps','maxMonthlyProxySerps','proxy_serps','requests'],
-  ['monthlyResidentialProxyGbytes','maxMonthlyResidentialProxyGbytes','residential_proxy_gb','units'],
-  ['monthlyUnblockerUnits','maxMonthlyUnblockerUnits','unblocker_units','units'],
-  ['actorMemoryGbytes','maxActorMemoryGbytes','actor_memory_gb','units'],
-  ['actorCount','maxActorCount','actors','count'],['actorTaskCount','maxActorTaskCount','tasks','count'],
-  ['activeActorJobCount','maxConcurrentActorJobs','concurrent_jobs','count'],
-  ['teamAccountSeatCount','maxTeamAccountSeatCount','team_seats','count'],
-  ['scheduleCount','maxScheduleCount','schedules','count']
-] as const
 const daily: ProviderMetricMetadata = {grain:'daily',history:true,aggregation:'sum',scope:'account',semantic:'money'}
 const gauge = {semantic:'gauge',aggregation:'last'} as const
 
 export const nextSearchDefinitions: readonly ProviderDefinition[] = [
   {...base,id:'apify',name:'Apify',origin:'https://api.apify.com',docsUrl:searchDocs.apify,
-    capabilities:['cost','usage','quota'],history:'day',resources:true,
+    capabilities:['cost','usage','quota'],history:'day',maxRequests:3,
     metrics:[...apifyMeters.flatMap(([, ,id,unit]):ProviderMetric[] => [
-      [id === 'monthly_usage' ? 'monthly_usage_cost' : id + '_used',unit,id === 'monthly_usage' ? 'cost' : 'gauge'],
-      [id + '_limit',unit,'limit']
-    ]),['daily_usage_cost','money','cost'],['daily_service_cost','money','cost']],
-    metadata:{monthly_usage_cost:{grain:'monthly',aggregation:'last'},daily_usage_cost:{...daily,sourceDocsUrl:apifyUsageDocs},
-      daily_service_cost:{...daily,sourceDocsUrl:apifyUsageDocs,scope:'resource'}}},
+      [apifyUsedKey(id),unit,'gauge'],[id+'_limit',unit,'limit']
+    ]),['retention_days','days','gauge'],['daily_usage_cost','money','cost'],
+    ['cycle_usage_before_discount','money','gauge'],['cycle_usage_after_discount','money','gauge'],
+    ...apifyPlanFields.map(([,key,unit]):ProviderMetric=>[key,unit,'gauge']),
+    ...['daily','cycle'].flatMap(cadence=>[...apifyDetailFields,...apifyTierFields].map(([,key,unit]):ProviderMetric=>[
+      cadence+'_'+key,unit,key==='service_quantity' && cadence==='daily' ? 'period_total' : 'gauge'
+    ]))],
+    metadata:{
+      ...Object.fromEntries(apifyMeters.flatMap(([field,,id,unit])=>[apifyUsedKey(id),id+'_limit'].map(key=>[key,{
+        sourceDocsUrl:apifyLimitsDocs,grain:field.startsWith('monthly') ? 'monthly' : 'instant',
+        semantic:unit === 'money' ? 'money' : 'gauge',aggregation:'last'}]))),
+      retention_days:{sourceDocsUrl:apifyLimitsDocs},
+      ...Object.fromEntries(apifyPlanFields.map(([,key,unit])=>[key,{sourceDocsUrl:apifyPlanDocs,
+        semantic:unit === 'percent' ? 'ratio' : 'money',aggregation:'last'}])),
+      daily_usage_cost:{...daily,sourceDocsUrl:apifyUsageDocs},
+      ...Object.fromEntries(['cycle_usage_before_discount','cycle_usage_after_discount'].map(key=>[key,{
+        grain:'monthly',semantic:'money',aggregation:'none',sourceDocsUrl:apifyUsageDocs}])),
+      ...Object.fromEntries(['daily','cycle'].flatMap(cadence=>[...apifyDetailFields,...apifyTierFields].map(([,key,unit])=>[
+        cadence+'_'+key,{grain:cadence === 'daily' ? 'daily' : 'monthly',scope:'resource',aggregation:'none',history:cadence === 'daily',
+          sourceDocsUrl:apifyUsageDocs,semantic:unit.startsWith('money') ? 'money' : unit === 'percent' ? 'ratio' : 'gauge'}
+      ])))
+    }},
   {...base,id:'serpapi',name:'SerpApi',origin:'https://serpapi.com',docsUrl:searchDocs.serpapi,capabilities:['usage','quota','balance'],
     metrics:[['plan_price','money','gauge'],['monthly_search_limit','requests','limit'],['plan_searches_left','requests','gauge'],
       ['extra_credits','credits','balance'],['searches_left','requests','gauge'],['monthly_searches','requests','gauge'],

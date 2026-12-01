@@ -1,3 +1,5 @@
+import { combineDecimals } from '../../plugin-sdk/src/index.ts';
+import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
 
@@ -7,6 +9,8 @@ interface Rule {
   kind: QuotaWindow['kind'];
   usageKind: ProviderObservation['kind'];
   usageQuality?: 'estimated';
+  remaining?: boolean;
+  timezone?: string;
   unit: Unit;
   currency?: string;
   resourcePattern?: RegExp;
@@ -27,6 +31,17 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['apify', apifyMeters.map(([field,,key,unit]): Rule => ({
+    used:apifyUsedKey(key),limit:key+'_limit',kind:'hard_limit',usageKind:'gauge',unit,
+    ...(unit === 'money' ? {currency:'USD'} : {}),resourcePattern:/^account$/,scope:'account',
+    windowType:field.startsWith('monthly') ? 'billing' : 'instant',
+    sourceRef:'apify.account.limits'
+  }))],
+  ['venice', [{
+    used:'diem_balance',limit:'diem_allocation',kind:'included',usageKind:'balance',remaining:true,
+    unit:'diem',resourcePattern:/^account$/,scope:'account',windowType:'calendar',cadence:'day',timezone:'UTC',
+    sourceRef:'venice.billing.diem-epoch'
+  }]],
   ['aws', [{
     used:'free_tier_used',limit:'free_tier_limit',kind:'free_tier',usageKind:'period_total',usageQuality:'estimated',unit:'units',
     scope:'resource',resourcePattern:/^free-tier\//,windowType:'calendar',cadence:'month',sourceRef:'aws.freetier.usage'
@@ -73,7 +88,7 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
-    return point.periodStart && matches ? 'account' : null;
+    return matches && (rule.windowType === 'instant' || point.periodStart) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -90,14 +105,14 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const requiresWindow = providerId === 'aws' || providerId === 'posthog' || providerId === 'upcloud';
+  const requiresWindow = ['apify','aws','posthog','upcloud','venice'].includes(providerId);
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
     const readings = (metric: string, kind: ProviderObservation['kind'], quality: 'actual' | 'estimated') => Map.groupBy(
       (byMetric.get(providerId + '.' + metric) ?? []).filter((point) => point.kind === kind && point.unit === rule.unit &&
         point.quality === quality && (point.currency ?? undefined) === rule.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
-        (!requiresWindow || Boolean(point.periodStart && point.periodEnd)) &&
+        (!requiresWindow || rule.windowType === 'instant' || Boolean(point.periodStart && point.periodEnd)) &&
         (rule.windowType !== 'instant' || (!point.periodStart && !point.periodEnd && !point.resetAt))), sampleKey
     );
     const limits = readings(rule.limit, 'limit', 'actual');
@@ -107,13 +122,19 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       const used = usage[0]!;
       const limit = allowance[0]!;
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
+      if (providerId === 'apify' && rule.windowType === 'billing' &&
+          (used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;
+      if (rule.remaining && (!used.periodStart?.endsWith('T00:00:00.000Z') ||
+          Date.parse(used.periodEnd!) - Date.parse(used.periodStart) !== 86_400_000 || used.resetAt !== used.periodEnd ||
+          used.observedAt < used.periodStart || used.observedAt >= used.periodEnd!)) continue;
       try {
+        const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
-          used: used.value, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
+          used: amount, limit: limit.value, limitKind: 'finite', unit: rule.unit, currency: rule.currency ?? null,
           kind: rule.kind, windowType: rule.windowType, windowCadence: rule.cadence ?? null,
           windowStart: used.periodStart ?? null, windowEnd: used.periodEnd ?? null, resetAt: used.resetAt ?? null,
-          timezone: null, observedAt: providerId === 'upcloud' ? used.providerUpdatedAt! : used.observedAt,
+          timezone: rule.timezone ?? null, observedAt: providerId === 'upcloud' ? used.providerUpdatedAt! : used.observedAt,
           sourceRef: rule.sourceRef, quality: rule.usageQuality ?? 'actual',
           coverage: used.completeness === 'complete' && limit.completeness === 'complete' ? 'complete' : 'unknown'
         }));
@@ -136,4 +157,15 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
     }
   }
   return windows;
+}
+
+/** A complete source can confirm that its previously measured pair is now absent. */
+export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
+  if (!refreshed || (providerId !== 'apify' && providerId !== 'venice')) return [];
+  const seen = new Set(refreshed);
+  const current = new Set(windows.map(window => window.metricKey));
+  const fullKey = (metric:string) => providerId + '.' + metric;
+  return (rules.get(providerId) ?? []).filter(rule =>
+    seen.has(fullKey(rule.used)) && seen.has(fullKey(rule.limit)) && !current.has(fullKey(rule.used))
+  ).map(rule => fullKey(rule.used));
 }

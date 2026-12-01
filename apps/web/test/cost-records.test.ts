@@ -732,3 +732,59 @@ test('current billing cycle uses one account snapshot and is kept separate from 
   }
   assert.deepEqual((await loadProviderSpend(db,'cloudflare',['primary'],{now,resourceId:'r2/bucket'})).billingCycles,[]);
 });
+
+test('Apify, Venice and DNSimple preserve usage, funding details and issue dates on the appropriate axes', async () => {
+  const [, apify, venice, dnsimple] = await Promise.all([
+    mapCostRecords('dnsimple','dns',[{...cloud,metricId:'dnsimple.daily_issued_charges'}]).then(rows => assert.deepEqual(rows,[])),
+    mapCostRecords('apify','apify',[
+      {...cloud,metricId:'apify.daily_usage_cost'},
+      {...cloud,metricId:'apify.monthly_usage_cost'},
+      {...cloud,metricId:'apify.daily_service_cost',coverage:'resource',resourceId:'service/actor'},
+      {...cloud,metricId:'apify.daily_usage_cost',coverage:'resource',resourceId:'service/actor'}
+    ]),
+    mapCostRecords('venice','venice',[
+      {...cloud,metricId:'venice.daily_usd_cost'},
+      {...cloud,metricId:'venice.daily_ledger_usd_debits'},
+      {...cloud,metricId:'venice.daily_usd_cost',periodStart:'2026-11-20T08:00:00.000Z'},
+      {...cloud,metricId:'venice.daily_usd_cost',currency:'EUR'}
+    ]),
+    mapCostRecords('dnsimple','dns',[
+      {...cloud,metricId:'dnsimple.invoice_issued_amount',resourceId:'invoice/123/1-2',coverage:'resource',
+        reportedDate:'2026-11-20',costEvidence:{...cloud.costEvidence,billingAccountId:'123'}},
+      {...cloud,metricId:'dnsimple.invoice_issued_amount',resourceId:'invoice/1-2',coverage:'resource'}
+    ])
+  ]);
+  assert.deepEqual([apify.length,venice.length,dnsimple.length],[1,1,1]);
+  for (const row of [...apify,...venice,...dnsimple]) {
+    assert.deepEqual([row.billedCost,row.effectiveCost,row.contractedCost,row.reportedCost,row.billingPeriodStart,
+      row.billingPeriodEnd,row.focusInputVersion],[null,null,null,'0',null,null,null]);
+  }
+  assert.deepEqual([...apify,...venice].map(row=>[row.scope,row.chargePeriodStart,row.chargePeriodEnd]),[
+    ['account',start,end],['account',start,end]
+  ]);
+  assert.deepEqual([dnsimple[0]?.scope,dnsimple[0]?.resourceId,dnsimple[0]?.chargePeriodStart,dnsimple[0]?.chargePeriodEnd],
+    ['resource','invoice/123/1-2',null,null]);
+  assert.match(dnsimple[0]?.billingAccountKey ?? '',/^[a-f0-9]{64}$/);
+});
+
+test('provider provenance migration separates older issue-date totals from spending and leaves raw wallet values', async () => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  migrate('0001_initial');
+  migrate('0015_cost_records');
+  db.exec("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('a','apify','A','connected','2026-11-01',0), ('d','dnsimple','D','connected','2026-11-01',0)");
+  const put = db.prepare("INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,charge_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at) VALUES (?,?,?,'provider_api','fixture','USD',?,?,?,?,'daily','account','complete',?)");
+  put.run('a','cycle','apify/1',start,end,'0','apify.monthly_usage_cost',observedAt);
+  put.run('d','issue','dnsimple/1',start,end,'22.5','dnsimple.daily_issued_charges',observedAt);
+  for (const table of ['observations','metric_current']) {
+    db.prepare("INSERT INTO "+table+" (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at) VALUES ('d','account','dnsimple.daily_outstanding','gauge','10','money','USD','api','actual','account','complete',?)").run(observedAt);
+  }
+  migrate('0035_provider_cost_provenance');
+  assert.deepEqual(db.prepare('SELECT mapping_version,reported_cost,billed_cost,charge_period_start FROM cost_records ORDER BY connection_id')
+    .all().map(row=>({...row})),[
+    {mapping_version:'apify/legacy_cycle_snapshot',reported_cost:'0',billed_cost:null,charge_period_start:null},
+    {mapping_version:'dnsimple/legacy_issue_day',reported_cost:'22.5',billed_cost:null,charge_period_start:null}
+  ]);
+  assert.equal(db.prepare('SELECT quality FROM metric_current').get()?.quality,'unavailable');
+  assert.deepEqual({...db.prepare('SELECT value,quality FROM observations').get()},{value:'10',quality:'actual'});
+});

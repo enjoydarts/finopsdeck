@@ -1,5 +1,6 @@
-import { decimal, instant, object, previousUtcDay, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import { decimal, instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
+import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
 import { nanoQuotas, novitaBillFields, tavilyOperations } from './definitions.ts'
 
 const usd = {currency:'USD'} as const
@@ -9,28 +10,6 @@ const aimlapi: Adapter = {auth:'bearer',path:'/v1/billing/balance',decode(row) {
   const stamp = {providerUpdatedAt:instant(row.lastUpdated)}
   return [['balance_credits',row.balance,stamp],['low_balance_threshold',row.lowBalanceThreshold,stamp]]
 }}
-
-const venice: Adapter = {auth:'bearer',path:'/api/v1/billing/balance',decode(row) {
-  const b = object(row.balances)
-  const metrics: RawMetric[] = [['usd_balance',b.usd,usd],['diem_balance',b.diem],['diem_allocation',row.diemEpochAllocation]]
-  if (b.bundledCredits != null) metrics.push(['bundled_credits',b.bundledCredits])
-  if (b.earnedCredits != null) metrics.push(['earned_credits',b.earnedCredits])
-  return metrics
-}}
-const veniceHistory: SupplementalAdapter = {auth:'bearer',path:'/api/v1/billing/usage-analytics',history:'day',
-  window:'previous_utc_day_brevo',decode(row,ctx) {
-    const window = previousUtcDay(ctx.asOf)
-    const date = window.periodStart.slice(0,10)
-    if (!Array.isArray(row.byDate) || row.byDate.length > 1) invalid()
-    if (!row.byDate.length) return []
-    const day = object(row.byDate[0])
-    if (day.date !== date && instant(day.date) !== window.periodStart) invalid()
-    const metrics: RawMetric[] = []
-    if (day.USD != null) metrics.push(['daily_usd_cost',day.USD,{...window,...usd}])
-    if (day.DIEM != null) metrics.push(['daily_diem_used',day.DIEM,window])
-    if (!metrics.length) invalid()
-    return metrics
-  }}
 
 const tavily: Adapter = {auth:'bearer',path:'/usage',decode(row) {
   const account = object(row.account)
@@ -139,9 +118,9 @@ const nanoSubscription: SupplementalAdapter = {auth:'bearer',path:'/api/subscrip
 }}
 
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
-  ['aimlapi',aimlapi],['venice',venice],['tavily',tavily],['firecrawl',firecrawl],
+  ['aimlapi',aimlapi],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
   ['novita',novita],['siliconflow',siliconflow],['nanogpt',nanogpt]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['venice',[veniceHistory]],['firecrawl',[firecrawlHistory]],['novita',[novitaHistory]],['nanogpt',[nanoSubscription]]
+  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',[novitaHistory]],['nanogpt',[nanoSubscription]]
 ]

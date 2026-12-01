@@ -17,7 +17,7 @@ import { decimal, instant, object, readDecimalFields, utcCalendarMonth, Provider
 export { observations } from './observations.ts'
 
 type Details = Partial<Pick<ProviderObservation,
-  'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'reportedDate' | 'resetAt' | 'resourceId' | 'coverage' | 'quality' | 'unit' | 'quotaLimitKind' | 'costEvidence'
+  'currency' | 'providerUpdatedAt' | 'periodStart' | 'periodEnd' | 'reportedDate' | 'resetAt' | 'resourceId' | 'coverage' | 'completeness' | 'quality' | 'unit' | 'quotaLimitKind' | 'costEvidence'
 >>
 export interface ReadContext {
   readonly manifest: Manifest

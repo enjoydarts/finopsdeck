@@ -3,7 +3,7 @@ import { invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../
 import { activeLeasewebAmounts, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, loadBillingCycleCosts, monthlyCostQuery, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
-const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','dnsimple','northflank','qdrant','runpod','scaleway','venice']);
+const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','northflank','qdrant','runpod','scaleway','venice']);
 const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
 const readingOrder = 'readingAt DESC,observedAt DESC';
 
@@ -19,7 +19,7 @@ const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS conn
     AND m.unit = 'money' AND m.source = 'api'
     AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
     AND m.metric_id <> 'leaseweb.invoice_total' AND ${activeLeasewebAmounts} AND ${currentNorthflankDailyCurrency}
-    AND (c.provider_id NOT IN ('ionos_cloud','leaseweb','upcloud')
+    AND (c.provider_id NOT IN ('apify','dnsimple','ionos_cloud','leaseweb','upcloud')
       OR m.metric_id NOT IN (SELECT value FROM json_each('${JSON.stringify(nonAdditiveSpendMetrics)}')))
   UNION ALL
   SELECT 'leaseweb',m.connection_id,m.resource_id,m.coverage,m.reported_date,m.metric_id,m.currency,m.value,

@@ -1,7 +1,7 @@
 import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
 import { dimensionId } from '../../src/usage-quantities.ts'
-import { apifyMeters } from './definitions.ts'
+import { apifyHistory, apifyLimits, apifyPlan, apifyUsage } from '../../apify/adapter.ts'
 
 type Row = Record<string,unknown>
 type Detail = RawMetric[2]
@@ -16,40 +16,6 @@ function dated(start:unknown,end:unknown) {
   if (periodEnd <= periodStart) bad()
   return {periodStart,periodEnd}
 }
-
-const apify:Adapter = {auth:'bearer',path:'/v2/users/me/limits',decode(row) {
-  const data = object(row.data)
-  const cycle = object(data.monthlyUsageCycle)
-  const cycleDates = dated(cycle.startAt,cycle.endAt)
-  const current = object(data.current)
-  const limits = object(data.limits)
-  const result: RawMetric[] = []
-  for (const [field,limit,id,unit] of apifyMeters) {
-    const details = {...(field.startsWith('monthly') ? cycleDates : {}),...(unit === 'money' ? usd : {})}
-    if (current[field] != null) result.push([id === 'monthly_usage' ? 'monthly_usage_cost' : id + '_used',current[field],details])
-    if (limits[limit] != null) result.push([id + '_limit',limits[limit],details])
-  }
-  if (!result.length) bad()
-  return result
-}}
-const apifyHistory:SupplementalAdapter = {auth:'bearer',path:'/v2/users/me/usage/monthly',window:'previous_utc_day_date',history:'day',decode(row,ctx) {
-  const data = object(row.data)
-  const window = previousUtcDay(ctx.asOf)
-  const cycle = object(data.usageCycle)
-  const billing = dated(cycle.startAt,cycle.endAt)
-  if (window.periodStart < billing.periodStart || window.periodStart > billing.periodEnd || !Array.isArray(data.dailyServiceUsages)) bad()
-  const days = data.dailyServiceUsages.map(object).filter(day => instant(day.date) === window.periodStart)
-  if (!days.length) return []
-  if (days.length !== 1) bad()
-  const day = days[0]!
-  const result:RawMetric[] = [['daily_usage_cost',day.totalUsageCreditsUsd,{...usd,...window}]]
-  for (const [name,record] of Object.entries(object(day.serviceUsage))) {
-    const service = object(record)
-    if (service.amountAfterVolumeDiscountUsd != null) result.push(['daily_service_cost',service.amountAfterVolumeDiscountUsd,
-      {...usd,...window,coverage:'resource',resourceId:dimensionId('service',name)}])
-  }
-  return result
-}}
 
 const serpapi:Adapter = {auth:'account-query-key',path:'/account.json',decode(row) {
   const result = fields(row,[['searches_per_month','monthly_search_limit'],['plan_searches_left','plan_searches_left'],
@@ -145,9 +111,9 @@ const brightHistory:SupplementalAdapter = {auth:'bearer',path:'/costs/export/jso
 }}
 
 export const nextSearchAdapters:readonly (readonly [string,Adapter])[] = [
-  ['apify',apify],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingbee],['scrapingant',scrapingant],
+  ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingbee],['scrapingant',scrapingant],
   ['scraperapi',scraperapi],['dataforseo',dataforseo],['serpex',serpex],['brightdata',brightdata]
 ]
 export const nextSearchSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['apify',[apifyHistory]],['brightdata',[brightFree,brightHistory]]
+  ['apify',[apifyUsage,apifyPlan,apifyHistory]],['brightdata',[brightFree,brightHistory]]
 ]

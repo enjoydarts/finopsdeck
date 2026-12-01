@@ -150,7 +150,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
       adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ||
-        id === 'northflank' && adapter.source === 'northflank-credit-balance' ? receivedAt : undefined
+        ['apify-account-limits','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter

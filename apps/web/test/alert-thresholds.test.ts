@@ -928,3 +928,29 @@ for (const measured of [false,true]) {
     } finally { sqlite.close(); }
   });
 }
+
+test('Venice clears a retired current DIEM quota only after the balance source confirms absence', async () => {
+  const {collect,all,sqlite} = await fixture('venice');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  async function snapshot(received: string, balance: number | null | Response) {
+    await collect(received,(input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/balance')) {
+        if (balance instanceof Response) return balance;
+        return Response.json({canConsume:true,consumptionCurrency:balance === null ? 'USD' : 'DIEM',
+          balances:{usd:0,diem:balance,bundledCredits:null,earnedCredits:null},diemEpochAllocation:balance === null ? 0 : 10});
+      }
+      if (url.pathname.endsWith('/usage-history')) return Response.json({data:[],nextCursor:null});
+      const date = url.searchParams.get('startDate');
+      return Response.json({lookback:date+':'+date,byDate:[],byModel:[],byKey:[]});
+    });
+  }
+  const current = 'SELECT metric_key,used,quota_limit FROM quota_windows';
+  await snapshot('2026-11-30T10:15:00.000Z',8);
+  assert.deepEqual(all(current),[{metric_key:'venice.diem_balance',used:'2',quota_limit:'10'}]);
+  await snapshot('2026-11-30T10:25:00.000Z',new Response(null,{status:503}));
+  assert.deepEqual(all(current),[{metric_key:'venice.diem_balance',used:'2',quota_limit:'10'}]);
+  await snapshot('2026-11-30T10:35:00.000Z',null);
+  assert.deepEqual(all(current),[]);
+  assert.deepEqual(all("SELECT value FROM observations WHERE metric_id = 'venice.diem_balance'"),[{value:'8'}]);
+});

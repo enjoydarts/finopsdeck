@@ -13,7 +13,7 @@ export const nextSearchMessages = {apify,serpapi,searchapi,scrapingbee,scrapinga
 export const nextSearchGuides: readonly (readonly [string,ConnectionGuide])[] = [
   ['apify',{url:'https://docs.apify.com/integrations/api',steps:[
     ['open','Apify Console → account or organization → Settings → API & Integrations → Personal API tokens'],
-    ['choose','Create a new token → Description → FinOpsDeck → Create'],['copy','API token','apiKey']]}],
+    ['choose','Create a token for the selected account with access to billing and usage'],['copy','Personal API token','apiKey']]}],
   ['serpapi',{url:'https://serpapi.com/manage-api-key',steps:[
     ['open','SerpApi Dashboard → Your Account → API Key'],['copy','Private API key','apiKey']]}],
   ['searchapi',{url:'https://www.searchapi.io/api_tokens',steps:[

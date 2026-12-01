@@ -64,6 +64,11 @@ const unitKeys = {
   seconds: 'metric.seconds',
   minutes: 'metric.minutes',
   hours: 'metric.hours',
+  days: 'metric.days',
+  gigabytes: 'metric.gigabytes',
+  compute_units: 'metric.computeUnits',
+  diem: 'metric.diem',
+  images: 'metric.images',
   vcpu_hours: 'metric.vcpuHours',
   gib_hours: 'metric.gibHours',
   gpu_hours: 'metric.gpuHours',
@@ -89,7 +94,8 @@ const unitKeys = {
 
 const moneyRateKeys = {
   money_per_hour:'metric.perHour',
-  money_per_minute:'metric.perMinute'
+  money_per_minute:'metric.perMinute',
+  money_per_unit:'metric.perUnit'
 } as const;
 
 const kindKeys = {

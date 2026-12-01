@@ -13,10 +13,11 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     if (!metric) throw new ProviderError('invalid_manifest')
     const id = details?.resourceId ?? resourceId
     const unit = details?.unit ?? metric.unit
-    const count = ['emails','requests','commands','characters','bytes','rows','tokens','count'].includes(unit)
+    const count = ['emails','requests','commands','characters','bytes','rows','tokens','images','days','count'].includes(unit)
     const value = decimal(rawValue,count)
     const signedFocusQuantity = unit === 'units' && ['vercel.daily_consumed_quantity','vercel.daily_pricing_quantity'].includes(metric.id)
-    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity) throw new ProviderError('invalid_response')
+    const signedDiemBalance = metric.id === 'venice.diem_balance' && unit === 'diem'
+    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity && !signedDiemBalance) throw new ProviderError('invalid_response')
     return {
       metricId:metric.id, kind:metric.kind, unit, value, resourceId:id,
       observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',
