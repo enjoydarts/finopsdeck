@@ -57,5 +57,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 12 | Heroku | [Audit](heroku.md) |
 | 12 | Novita AI | [Audit](novita.md) |
 | 12 | Atlas Cloud | [Audit](atlas_cloud.md) |
+| 13 | Railway | [Audit](railway.md) |
+| 13 | Mistral AI | [Audit](mistral.md) |
+| 13 | Better Stack | [Audit](better-stack.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

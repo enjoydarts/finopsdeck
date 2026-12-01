@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "890d88ddf3f6a801e7472b13e5b9e9c3576968609beb79041bec61538ba8930a",
+    "revision": "5628e756c5e4bda856226ad6d4a112d8334f21e6b69cc0dca610e3e3b6030810",
     "locales": [
       "de",
       "es",
@@ -434,7 +434,7 @@
     ]
   },
   "provider/railway": {
-    "revision": "b7280089768a485a5a270f6d4f06bd6443e50fb6b95da0e976efc1681ed32c3f",
+    "revision": "fd626dc835972a17f8a02eed9e4b8366f4a20fe8288eb0bf59d689c22d74742d",
     "locales": [
       "de",
       "es",
@@ -462,7 +462,7 @@
     ]
   },
   "provider/betterstack": {
-    "revision": "d32c025c7a8768616dd1f29d68038d389151a3c7ddbf819673714b77c8d0fcbd",
+    "revision": "2e4fd8bc5770c71e549bcca62c1211c9a33dc07ab0b712df5b8c66ea2ce8ccbe",
     "locales": [
       "de",
       "es",
@@ -476,7 +476,7 @@
     ]
   },
   "provider/mistral": {
-    "revision": "78294aee930228d6a484b3bcd1299ce4e075e26279d2a9c2209ccd3c637acd5c",
+    "revision": "f3d38555bbaeceaf50bb6d064273d46fa5e4d40adc5d80a4575ae3d25e582ed2",
     "locales": [
       "de",
       "es",

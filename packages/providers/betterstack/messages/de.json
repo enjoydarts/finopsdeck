@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "Endgültiges Log-Aufnahmevolumen der gesamten Organisation für das vorangegangene Berichtsdatum.",
-  "permissions": "Verwenden Sie ein globales Better-Stack-API-Token. Es erlaubt die Verwaltung aller Teams der Organisation.",
+  "description": "Produktkosten der Organisation, abgeschlossene Nutzung je Position, aktuelle Planpreise und Inklusivmengen.",
+  "permissions": "Verwenden Sie ein globales API-Token der Organisation mit Lesezugriff. Team-Token gewähren keinen Zugriff auf die Abrechnung.",
   "apiKey": "Globales API-Token",
   "previous_day_log_bytes": "Log-Aufnahme des Vortages",
-  "previous_day_product_cost": "Vortag · Produkt · Kosten",
+  "previous_day_product_cost": "Produktkosten am Berichtstag",
   "included_quantity": "Inklusivkontingent",
   "included_spend": "Inklusivbetrag",
   "plan_price": "Tarifpreis",
-  "price_quantity": "Menge pro Preis"
+  "price_quantity": "Menge pro Preis",
+  "previous_day_account_cost": "Organisationskosten am Berichtstag",
+  "previous_day_log_source_bytes": "Logaufnahme je Quelle am Berichtstag",
+  "previous_day_item_quantity": "Nutzungsmenge je Position am Berichtstag",
+  "previous_day_item_cost": "Kosten je Position am Berichtstag"
 }

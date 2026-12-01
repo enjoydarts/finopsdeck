@@ -43,7 +43,7 @@ test('Mistral reports the current amount against the spending cap and its source
     return reply(body)
   })
   assert.deepEqual(points.map(p => [p.metricId,p.value,p.unit,p.kind,p.currency,p.periodStart]),[
-    ['mistral.current_spend_against_limit','12.34567890123456789','money','cost','EUR',undefined],
+    ['mistral.current_spend_against_limit','12.34567890123456789','money','gauge','EUR',undefined],
     ['mistral.monthly_spend_limit','250','money','limit','EUR',undefined],
     ['mistral.spend_limit_remaining','237.65432109876543211','money','gauge','EUR',undefined],
     ['mistral.api_spend_against_limit','10','money','gauge','EUR',undefined],
@@ -78,7 +78,7 @@ test('unfinalized, duplicate and out-of-range readings fail without publishing a
     ['betterstack',{apiKey},{...betterstack,data:[{...row,attributes:{values:[{date:'2026-11-29',value:1,finalized:false}]}}]}],
     ['betterstack',{apiKey},{...betterstack,meta:{...betterstack.meta,to:'2026-11-30'}}],
     ['mistral',{apiKey},{limits:{...mistral.limits,currency:'ABC'}}],
-    ['mistral',{apiKey},{limits:{...mistral.limits,completion:{monthly_limit_reached:false,total_usage:null,usage_limit:null}}}],
+    ['mistral',{apiKey},{limits:{...mistral.limits,completion:{monthly_limit_reached:false,total_usage:-1,usage_limit:null}}}],
     ['qdrant',qdrantKey,{disk:[{timestamp:'2026-11-30T13:57:00Z',value:0}]}],
     ['qdrant',qdrantKey,{disk:[qdrant.disk[0],qdrant.disk[0]]}],
     ['qdrant',qdrantKey,{ram:[{timestamp:'2026-11-30T15:01:00Z',value:0}]}]

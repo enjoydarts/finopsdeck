@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "整个组织上一报告日的已确定日志摄入量。",
-  "permissions": "请使用 Better Stack 全局 API 令牌。该令牌可管理组织内的所有团队。",
+  "description": "组织的产品费用、按项目统计的已确认用量，以及当前套餐的价格和包含的额度。",
+  "permissions": "请使用该组织的只读全局 API 令牌。团队令牌无权访问账单。",
   "apiKey": "全局 API 令牌",
   "previous_day_log_bytes": "上一日的日志摄入量",
-  "previous_day_product_cost": "前一天 · 按产品 · 费用",
+  "previous_day_product_cost": "报告日各产品的费用",
   "included_quantity": "套餐内额度",
   "included_spend": "套餐包含金额",
   "plan_price": "套餐价格",
-  "price_quantity": "每份价格对应数量"
+  "price_quantity": "每份价格对应数量",
+  "previous_day_account_cost": "报告日的组织费用",
+  "previous_day_log_source_bytes": "报告日各来源的日志摄入量",
+  "previous_day_item_quantity": "报告日各项目的用量",
+  "previous_day_item_cost": "报告日各项目的费用"
 }

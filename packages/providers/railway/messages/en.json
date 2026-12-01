@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "Workspace resource cost and the configured compute cap for the current billing period.",
+  "description": "Workspace resource costs, spending limits, daily project and service usage, Railway Agent usage and end-of-cycle estimates.",
   "permissions": "Use a Railway Workspace Token and the workspace UUID. The token can manage workspace resources.",
   "workspaceId": "Workspace UUID",
   "apiKey": "Workspace token",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "Previous day · CPU · (vCPU·min)",
   "daily_egress_gb": "Previous day · Outbound traffic · (GB)",
   "daily_disk_gb_minutes": "Previous day · Volume storage · (GB·min)",
-  "daily_backup_gb_minutes": "Previous day · Backup storage · (GB·min)"
+  "daily_backup_gb_minutes": "Previous day · Backup storage · (GB·min)",
+  "spend_commitment_minimum": "Minimum spend commitment",
+  "trial_days_remaining": "Trial days remaining",
+  "daily_service_memory_gb_minutes": "Previous day · Service · Memory · (GB·min)",
+  "estimated_memory_gb_minutes": "End-of-cycle estimate · Memory · (GB·min)",
+  "daily_service_vcpu_minutes": "Previous day · Service · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "End-of-cycle estimate · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "Previous day · Service · Outbound traffic · (GB)",
+  "estimated_egress_gb": "End-of-cycle estimate · Outbound traffic · (GB)",
+  "daily_service_disk_gb_minutes": "Previous day · Service · Volume storage · (GB·min)",
+  "estimated_disk_gb_minutes": "End-of-cycle estimate · Volume storage · (GB·min)",
+  "daily_service_backup_gb_minutes": "Previous day · Service · Backup storage · (GB·min)",
+  "estimated_backup_gb_minutes": "End-of-cycle estimate · Backup storage · (GB·min)",
+  "daily_agent_spend": "Previous day · Railway Agent · Spend",
+  "daily_agent_input_tokens": "Previous day · Railway Agent · Input tokens",
+  "daily_agent_output_tokens": "Previous day · Railway Agent · Output tokens",
+  "daily_agent_cache_read_tokens": "Previous day · Railway Agent · Cache read tokens",
+  "daily_agent_cache_write_tokens": "Previous day · Railway Agent · Cache write tokens"
 }

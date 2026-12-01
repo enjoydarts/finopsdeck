@@ -17,6 +17,82 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+test('Railway active resource fees and Better Stack source dates preserve only confirmed cost evidence', async () => {
+  const workspaceId = '98f70058-9f07-4ace-b50b-c10f720f8d6e';
+  const railway = {...cloud,metricId:'railway.current_period_resource_cost',resourceId:'workspace/'+workspaceId,
+    periodEnd:'2026-12-20T00:00:00.000Z',completeness:'complete' as const,
+    costEvidence:{billingAccountId:workspaceId,billedCost:'0',effectiveCost:'97'}};
+  const [cycle] = await mapCostRecords('railway','r',[railway]);
+  assert.ok(cycle);
+  assert.deepEqual([cycle.billingPeriodStart,cycle.billingPeriodEnd,cycle.reportedCost,cycle.billedCost,cycle.effectiveCost],
+    [start,railway.periodEnd,'0',null,null]);
+  assert.ok(cycle.billingAccountKey);
+  assert.deepEqual(await mapCostRecords('railway','r',[
+    {...railway,metricId:'railway.agent_spend'}, {...railway,costEvidence:undefined}, {...railway,periodEnd:end},
+    {...railway,resourceId:'workspace/unverified'}
+  ]),[]);
+
+  const better = {...cloud,metricId:'betterstack.previous_day_account_cost',periodStart:undefined,periodEnd:undefined,
+    reportedDate:'2026-11-22',completeness:'complete' as const,providerUpdatedAt:'2028-01-01T00:00:00.000Z',
+    costEvidence:{...cloud.costEvidence,billingPeriodStart:'2030-01-01T00:00:00.000Z',billingPeriodEnd:'2031-01-01T00:00:00.000Z'}};
+  const [day] = await mapCostRecords('betterstack','b',[better]);
+  assert.ok(day);
+  assert.deepEqual([day.reportedDate,day.reportedCost,day.billedCost,day.chargePeriodStart,day.chargePeriodEnd,day.billingAccountKey],
+    ['2026-11-22','0',null,null,null,null]);
+  assert.deepEqual([day.sourceRevision,day.billingPeriodStart,day.billingPeriodEnd],[null,null,null]);
+  assert.deepEqual(await mapCostRecords('betterstack','b',[
+    {...better,reportedDate:'2026-11-31'}, {...better,periodStart:start,periodEnd:end},
+    {...better,metricId:'betterstack.previous_day_product_cost'}, {...better,completeness:'partial'}
+  ]),[]);
+});
+
+test('active workspace totals deduplicate IDs and date-only spend uses the provider calendar',async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
+    }};
+  }} as unknown as D1Database;
+  const add = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
+  const write = async (id:string,provider:string,...points:ProviderObservation[]) => {
+    add.run(id,provider,id,start);
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'fixture-lease'},
+      await mapCostRecords(provider,id,points))) await statement.run();
+  };
+  const restoredAt = '2026-11-25T12:00:00.000Z';
+  const better = {...cloud,metricId:'betterstack.previous_day_account_cost',periodStart:undefined,periodEnd:undefined,
+    reportedDate:'2026-11-22',completeness:'complete'} as const;
+  await write('b','betterstack',better,{...better,reportedDate:'2026-11-21',value:'7.25'},
+    {...better,reportedDate:'2026-10-31',value:'800'});
+  await write('b','betterstack',{...better,observedAt:restoredAt,value:'-0.25'});
+  const resourceId='workspace/98f70058-9f07-4ace-b50b-c10f720f8d6e';
+  const railway = {...cloud,metricId:'railway.current_period_resource_cost',resourceId,periodEnd:'2026-12-20T00:00:00.000Z',
+    completeness:'complete',value:'12.5',costEvidence:{billingAccountId:resourceId.slice(10)}} as const;
+  await write('r','railway',railway,{...railway,metricId:'railway.agent_spend',value:'60'});
+  await write('r-copy','railway',{...railway,observedAt:restoredAt,value:'14.50'});
+  const now = new Date('2026-11-26T00:00:00.000Z');
+  const summary = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(summary.totals,[]);
+  assert.deepEqual(summary.collected.totals,[]);
+  assert.equal(summary.collected.partial,false);
+  assert.deepEqual(summary.reported.byProvider.betterstack,
+    {totals:[{currency:'USD',amount:'7'}],partial:true,providerDates:true});
+  assert.deepEqual(summary.billingCycles.map(row=>[row.providerId,row.connectionId,row.totals,row.partial]),[
+    ['railway','r-copy',[{currency:'USD',amount:'14.5'}],true]
+  ]);
+  assert.equal((await loadProviderSpend(db,'betterstack',['b'],{now})).providerDates,true);
+  const visible = await loadConnectionCostRecords(db,'b');
+  assert.deepEqual(visible.map(row=>[row.reportedDate,row.billingPeriodStart,row.chargePeriodStart]),
+    [['2026-11-22',null,null],['2026-11-21',null,null],['2026-10-31',null,null]]);
+  await write('b-copy','betterstack',{...better,value:'999'});
+  assert.equal((await loadMonthlyCosts(db,{now})).reported.byProvider.betterstack,undefined);
+  assert.deepEqual((await loadProviderSpend(db,'betterstack',['b'],{now})).reportedTotals,[{currency:'USD',amount:'7'}]);
+});
+
 test('audited invoice and usage reports preserve their evidenced cost axes and periods', async () => {
   const invoice = {...cloud,resourceId:'invoice/cc4ee4e3-ec5c-4b05-a121-1e5e672cad17',coverage:'resource' as const,
     completeness:'complete' as const,providerUpdatedAt:end};
@@ -61,7 +137,7 @@ test('audited invoice and usage reports preserve their evidenced cost axes and p
 
 test('a Novita cancellation hides the same account invoice across credentials and is reversible by a later issued revision',async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query: string) {
@@ -264,6 +340,7 @@ test('OpenRouter migration retains legacy readings and excludes unconfirmed acco
   migrate('0001_initial');
   migrate('0014_collection_history');
   migrate('0015_cost_records');
+  migrate('0037_reported_cost_dates');
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
     ('old','openrouter','OpenRouter','connected','2026-11-01',0),('another','other','Other','connected','2026-11-01',0)`);
   const metric = 'openrouter.daily_inference_cost';
@@ -633,7 +710,7 @@ test('Fastly invoice identity migration selects the latest document revision and
 
 test('the calendar-month overview deduplicates account meters and excludes closed provider reports and ambiguous Qdrant accounts', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query:string) {
@@ -680,7 +757,7 @@ test('the calendar-month overview deduplicates account meters and excludes close
 
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query:string) {
@@ -792,7 +869,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
 
 test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query:string) {

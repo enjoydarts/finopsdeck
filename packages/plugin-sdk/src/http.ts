@@ -1,11 +1,14 @@
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
+import {isRailwayProjectCursor,railwayOperations} from './railway-usage.ts'
+import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly mistralUsage?: 'total' | 'detail'
   readonly ociGrouping?: 'currency'
   readonly path: string
   readonly origin?: string
@@ -14,7 +17,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page' | 'pageNo' | 'cursor' | 'cursor_only' | 'offset'
+  readonly pageParameter?: 'page' | 'pageNo' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -250,12 +253,15 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
       const linode = requestUrl.origin === 'https://api.linode.com'
+      const railway = requestUrl.href === 'https://backboard.railway.com/graphql/v2'
       const vultr = requestUrl.origin === 'https://api.vultr.com'
       const northflank = requestUrl.origin === 'https://api.northflank.com'
       const runpod = requestUrl.origin === 'https://api.runpod.io'
       const dnsimple = requestUrl.origin === 'https://api.dnsimple.com'
       const atlasCloud = requestUrl.origin === 'https://api.atlascloud.ai'
       const novita = requestUrl.origin === 'https://api.novita.ai'
+      const mistral = requestUrl.origin === 'https://api.mistral.ai'
+      const betterstack = requestUrl.origin === 'https://betterstack.com'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
@@ -264,9 +270,9 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage ||
         northflank || runpod || dnsimple || auth === 'hyperstack' ||
         requestUrl.origin === 'https://api.apify.com' || requestUrl.origin === 'https://api.venice.ai'
-      if ((completeOnly || atlasCloud || novita) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if ((completeOnly || atlasCloud || novita || betterstack || railway) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita ||
+      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral ||
         (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
@@ -280,7 +286,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (response.status === 429) {
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
         throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank ? 'relative' :
-          linode || dnsimple || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
+          linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
       return {payload:await readJson(response,controller.signal,format),headers:response.headers,status:response.status}
@@ -299,6 +305,50 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if (manifest.id === 'mistral' || endpoint.mistralUsage !== undefined) {
+    const origin = 'https://api.mistral.ai'
+    const query = endpoint.path === '/v1/admin/usage/query'
+    const spending = endpoint.path === '/v1/admin/spending-limits'
+    const prices = endpoint.path === '/v1/admin/usage'
+    if (manifest.id !== 'mistral' || endpoint.auth !== 'x-api-key' || !manifest.allowedOrigins.includes(origin) ||
+        endpoint.origin || endpoint.json || endpoint.graphql || endpoint.emptyPost || endpoint.pageParameter || endpoint.responseFormat ||
+        endpoint.awsOperation || endpoint.awsNextToken || endpoint.ociGrouping || endpoint.window ||
+        (query ? !['total','detail'].includes(endpoint.mistralUsage ?? '') : endpoint.mistralUsage !== undefined) ||
+        (!query && !spending && !prices && !['/v1/admin/spend-limit','/v1/admin/rate-limit'].includes(endpoint.path))) {
+      throw new ProviderError('invalid_manifest')
+    }
+    if ((query || prices) && !asOf) throw new ProviderError('invalid_timestamp')
+    let remaining = spending || endpoint.mistralUsage === 'detail' ? mistralMaxPages : 1
+    return {async get(page) {
+      const url = new URL(endpoint.path,origin)
+      const headers:Record<string,string> = {accept:'application/json','x-api-key':credentials.apiKey!}
+      let body:string|undefined
+      if (spending) {
+        const n = page ?? 1
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > mistralMaxPages) throw new ProviderError('unsupported_cursor')
+        url.searchParams.set('page',String(n))
+        url.searchParams.set('page_size',String(mistralPageSize))
+      } else if (query) {
+        const offset = page ?? 0
+        const detail = endpoint.mistralUsage === 'detail'
+        if (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset >= mistralMaxPages * mistralPageSize ||
+            offset % mistralPageSize || (!detail && offset !== 0)) throw new ProviderError('unsupported_cursor')
+        headers['content-type'] = 'application/json'
+        body = JSON.stringify(mistralUsageQuery(asOf!,detail,offset))
+      } else {
+        if (page !== undefined) throw new ProviderError('unsupported_cursor')
+        if (prices) {
+          const start = previousUtcMonth(asOf!).periodStart
+          url.searchParams.set('month',String(Number(start.slice(5,7))))
+          url.searchParams.set('year',start.slice(0,4))
+        }
+      }
+      if (remaining-- <= 0) throw new ProviderError('upstream_error')
+      const response = await fetchProviderJson(url,() => ({method:query ? 'POST' : 'GET',headers,body}),fetcher,deadline,'x-api-key')
+      if (response.status !== 200) throw new ProviderError('invalid_response')
+      return response.payload
+    }}
+  }
   if (endpoint.ociGrouping !== undefined && (manifest.id !== 'oci' || endpoint.auth !== 'oci-usage')) {
     throw new ProviderError('invalid_manifest')
   }
@@ -498,7 +548,17 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   }
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) throw new ProviderError('invalid_manifest')
   const graphql = endpoint.graphql
+  const railwayService = manifest.id === 'railway' && graphql?.operationName === 'WorkspaceServiceUsage'
+  if (manifest.id === 'railway') {
+    if (!graphql || !Object.hasOwn(railwayOperations,graphql.operationName)) throw new ProviderError('invalid_manifest')
+    const expected = railwayOperations[graphql.operationName as keyof typeof railwayOperations]
+    if (url.href !== 'https://backboard.railway.com/graphql/v2' || endpoint.path !== '/graphql/v2' || endpoint.auth !== 'bearer' ||
+        endpoint.origin || endpoint.json || endpoint.emptyPost || endpoint.responseFormat || endpoint.window ||
+        graphql.query !== expected.query || graphql.variables.join(',') !== expected.variables.join(',') ||
+        endpoint.pageParameter !== (railwayService ? 'cursor' : undefined)) throw new ProviderError('invalid_manifest')
+  }
   let body: string | undefined
+  let graphqlVariables: Record<string,string | undefined> | undefined
   if (graphql) {
     if (!/^query\s+/.test(graphql.query) || endpoint.responseFormat !== undefined) throw new ProviderError('invalid_manifest')
     const window = asOf ? previousUtcDay(asOf) : undefined
@@ -510,17 +570,27 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       timeFrom: window?.periodStart,
       timeTo: window?.periodEnd
     }
-    const variables = Object.fromEntries(graphql.variables.map(name => {
+    graphqlVariables = Object.fromEntries(graphql.variables.map(name => {
       if (values[name] === undefined) throw new ProviderError('invalid_manifest')
       return [name, values[name]]
     }))
-    body = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables})
+    body = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables:graphqlVariables})
   }
   if (endpoint.json) {
     if (graphql || !asOf || endpoint.auth === 'aws-freetier' || endpoint.responseFormat) throw new ProviderError('invalid_manifest')
     body = JSON.stringify(endpoint.json(asOf))
   }
   const cursorOnly = endpoint.pageParameter === 'cursor_only'
+  const betterstackDimension = endpoint.pageParameter === 'betterstack_dimension'
+  if (betterstackDimension || manifest.id === 'betterstack') {
+    const overview = endpoint.path === '/api/v2/usage'
+    const pricing = endpoint.path === '/api/v2/pricing'
+    const logs = endpoint.path === '/api/v2/usage/logs?dimension=volume&resolution=day'
+    if (manifest.id !== 'betterstack' || origin !== 'https://betterstack.com' || endpoint.auth !== 'bearer' ||
+        body !== undefined || endpoint.responseFormat || (!overview && !pricing && !logs) ||
+        endpoint.window !== (pricing ? undefined : 'previous_utc_day_dates_from_to') ||
+        (endpoint.pageParameter !== undefined && (!overview || !betterstackDimension))) throw new ProviderError('invalid_manifest')
+  }
   const atlasCloudPage = manifest.id === 'atlas_cloud' && endpoint.pageParameter === 'page'
   if (manifest.id === 'atlas_cloud') {
     if (/^(?:mgmt-|ak_)/.test(credentials.apiKey ?? '')) throw new ProviderError('invalid_credentials')
@@ -540,7 +610,18 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   return {
     async get(page?: number | string): Promise<unknown> {
       let requestUrl = url
-      if (page !== undefined) {
+      let requestBody = body
+      if (page !== undefined && railwayService && graphql) {
+        if (!isRailwayProjectCursor(page)) throw new ProviderError('unsupported_cursor')
+        requestBody = JSON.stringify({query:graphql.query,operationName:graphql.operationName,variables:{...graphqlVariables,after:page}})
+      } else if (page !== undefined && betterstackDimension) {
+        const match = typeof page === 'string' && /^([a-z0-9][a-z0-9_-]{0,95})\/([a-z0-9][a-z0-9_-]{0,95})$/.exec(page)
+        if (!match) throw new ProviderError('unsupported_cursor')
+        requestUrl = new URL(url)
+        requestUrl.pathname = '/api/v2/usage/' + match[1]!
+        requestUrl.searchParams.set('dimension',match[2]!)
+        requestUrl.searchParams.set('resolution','day')
+      } else if (page !== undefined) {
         const parameter = endpoint.pageParameter
         const numbered = (parameter === 'page' || parameter === 'pageNo' || parameter === 'offset') && typeof page === 'number' &&
           Number.isSafeInteger(page) && page >= (parameter === 'offset' ? 0 : 1)
@@ -666,7 +747,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       if (body !== undefined || manifest.id === 'novita') headers['content-type'] = 'application/json'
       const result = await fetchProviderJson(requestUrl,() => endpoint.auth === 'aws-freetier'
         ? awsAccountPlanRequest(requestUrl, credentials, undefined, endpoint.awsOperation, endpoint.awsNextToken)
-        : {method:body === undefined && !endpoint.emptyPost ? 'GET' : 'POST', body, headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
+        : {method:requestBody === undefined && !endpoint.emptyPost ? 'GET' : 'POST',body:requestBody,headers},fetcher,deadline,endpoint.auth,endpoint.responseFormat)
       return result.payload
     }
   }

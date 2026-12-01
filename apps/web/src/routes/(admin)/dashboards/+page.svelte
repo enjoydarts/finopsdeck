@@ -83,7 +83,7 @@
             {/if}
             {#if group.reported?.totals.length}
               <div>
-                <p class="table-secondary">{t(locale,'providerDashboard.reported')} · {month} · {zone}</p>
+                <p class="table-secondary">{t(locale,'providerDashboard.reported')} · {month}{#if !group.reported.providerDates} · {zone}{/if}</p>
                 <ul class="provider-amounts">
                   {#each group.reported.totals as total (total.currency)}
                     <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>

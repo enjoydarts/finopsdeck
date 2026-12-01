@@ -1201,7 +1201,9 @@
           "compute_units",
           "money_per_unit",
           "diem",
-          "images"
+          "images",
+          "gb_minutes",
+          "vcpu_minutes"
         ]
       },
       "CredentialField": {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatDateTime, formatMoney, t, type Locale } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, formatMoney, t, type Locale } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import type { loadConnectionCostRecords } from '$lib/server/cost-records';
 
@@ -38,7 +38,8 @@
               <td class="cell-period">
                 {#if start}<span>{t(locale, 'common.from')}</span><time datetime={start}>{formatDateTime(locale, timeZone, start)}</time>{/if}
                 {#if end}<span>{t(locale, 'common.to')}</span><time datetime={end}>{formatDateTime(locale, timeZone, end)}</time>{/if}
-                {#if !start && !end}{t(locale, 'metric.periodUnknown')}{/if}
+                {#if row.reportedDate}<time datetime={row.reportedDate}>{formatCalendarDate(locale,row.reportedDate)}</time>
+                {:else if !start && !end}{t(locale, 'metric.periodUnknown')}{/if}
               </td>
               <td>{t(locale, row.scope === 'resource' ? 'metric.resource' : 'metric.account')}
                 {#if row.resourceId}<span class="table-secondary">{row.resourceId}</span>{/if}

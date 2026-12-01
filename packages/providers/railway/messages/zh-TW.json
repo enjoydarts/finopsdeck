@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "目前帳期的工作區資源費用和已設定的運算費用上限。",
+  "description": "工作區資源費用與支出上限、各專案和服務的每日用量、Railway Agent 用量，以及帳期結束時的預估用量。",
   "permissions": "請使用 Railway 工作區權杖和工作區 UUID。該權杖可管理工作區資源。",
   "workspaceId": "工作區 UUID",
   "apiKey": "工作區權杖",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "前一天 · CPU · (vCPU·min)",
   "daily_egress_gb": "前一天 · 輸出流量 · (GB)",
   "daily_disk_gb_minutes": "前一天 · 磁碟區儲存 · (GB·min)",
-  "daily_backup_gb_minutes": "前一天 · 備份儲存 · (GB·min)"
+  "daily_backup_gb_minutes": "前一天 · 備份儲存 · (GB·min)",
+  "spend_commitment_minimum": "最低承諾消費額",
+  "trial_days_remaining": "試用期剩餘天數",
+  "daily_service_memory_gb_minutes": "前一天 · 服務 · 記憶體 · (GB·min)",
+  "estimated_memory_gb_minutes": "帳期結束時預估用量 · 記憶體 · (GB·min)",
+  "daily_service_vcpu_minutes": "前一天 · 服務 · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "帳期結束時預估用量 · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "前一天 · 服務 · 輸出流量 · (GB)",
+  "estimated_egress_gb": "帳期結束時預估用量 · 輸出流量 · (GB)",
+  "daily_service_disk_gb_minutes": "前一天 · 服務 · 磁碟區儲存 · (GB·min)",
+  "estimated_disk_gb_minutes": "帳期結束時預估用量 · 磁碟區儲存 · (GB·min)",
+  "daily_service_backup_gb_minutes": "前一天 · 服務 · 備份儲存 · (GB·min)",
+  "estimated_backup_gb_minutes": "帳期結束時預估用量 · 備份儲存 · (GB·min)",
+  "daily_agent_spend": "前一天 · Railway Agent · 支出",
+  "daily_agent_input_tokens": "前一天 · Railway Agent · 輸入權杖",
+  "daily_agent_output_tokens": "前一天 · Railway Agent · 輸出權杖",
+  "daily_agent_cache_read_tokens": "前一天 · Railway Agent · 快取讀取權杖",
+  "daily_agent_cache_write_tokens": "前一天 · Railway Agent · 快取寫入權杖"
 }

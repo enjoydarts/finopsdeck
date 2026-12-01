@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "現在の請求期間のワークスペースのリソース費用と設定されたコンピューティング上限です。",
+  "description": "ワークスペースのリソース費用、支出上限、プロジェクトとサービスの日別使用量、Railway Agent の利用状況、請求期間終了時の予測使用量を表示します。",
   "permissions": "Railway のワークスペーストークンとワークスペース UUID を使用します。トークンにはワークスペースリソースの管理権限があります。",
   "workspaceId": "ワークスペース UUID",
   "apiKey": "ワークスペーストークン",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "前日 · CPU · (vCPU·min)",
   "daily_egress_gb": "前日 · 送信トラフィック · (GB)",
   "daily_disk_gb_minutes": "前日 · ボリュームストレージ · (GB·min)",
-  "daily_backup_gb_minutes": "前日 · バックアップストレージ · (GB·min)"
+  "daily_backup_gb_minutes": "前日 · バックアップストレージ · (GB·min)",
+  "spend_commitment_minimum": "最低利用契約額",
+  "trial_days_remaining": "トライアルの残り日数",
+  "daily_service_memory_gb_minutes": "前日 · サービス · メモリ · (GB·min)",
+  "estimated_memory_gb_minutes": "今期末の予測 · メモリ · (GB·min)",
+  "daily_service_vcpu_minutes": "前日 · サービス · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "今期末の予測 · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "前日 · サービス · 送信トラフィック · (GB)",
+  "estimated_egress_gb": "今期末の予測 · 送信トラフィック · (GB)",
+  "daily_service_disk_gb_minutes": "前日 · サービス · ボリュームストレージ · (GB·min)",
+  "estimated_disk_gb_minutes": "今期末の予測 · ボリュームストレージ · (GB·min)",
+  "daily_service_backup_gb_minutes": "前日 · サービス · バックアップストレージ · (GB·min)",
+  "estimated_backup_gb_minutes": "今期末の予測 · バックアップストレージ · (GB·min)",
+  "daily_agent_spend": "前日 · Railway Agent · 利用額",
+  "daily_agent_input_tokens": "前日 · Railway Agent · 入力トークン",
+  "daily_agent_output_tokens": "前日 · Railway Agent · 出力トークン",
+  "daily_agent_cache_read_tokens": "前日 · Railway Agent · キャッシュ読み取りトークン",
+  "daily_agent_cache_write_tokens": "前日 · Railway Agent · キャッシュ書き込みトークン"
 }

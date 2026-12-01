@@ -4,7 +4,8 @@ import { activeLeasewebAmounts, auditedCostObservations, currentLeasewebInvoiceR
   loadBillingCycleCosts, monthlyCostQuery, novitaInvoiceMetrics, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
-const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify','atlas_cloud','northflank','qdrant','runpod','scaleway','venice']);
+const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify',
+  'atlas_cloud','betterstack','northflank','qdrant','runpod','scaleway','venice']);
 const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
 const readingOrder = 'readingAt DESC,observedAt DESC';
 
@@ -19,7 +20,7 @@ const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS conn
   WHERE c.provider_id <> 'fastly' AND (m.kind = 'cost' OR m.metric_id = 'northflank.team_daily_cost')
     AND m.unit = 'money' AND m.source = 'api'
     AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
-    AND m.metric_id <> 'leaseweb.invoice_total' AND NOT (${novitaInvoiceMetrics})
+    AND m.metric_id NOT IN ('leaseweb.invoice_total','mistral.current_spend_against_limit') AND NOT (${novitaInvoiceMetrics})
     AND ${activeLeasewebAmounts} AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency}
     AND (c.provider_id NOT IN ('apify','dnsimple','ionos_cloud','leaseweb','upcloud')
       OR m.metric_id NOT IN (SELECT value FROM json_each('${JSON.stringify(nonAdditiveSpendMetrics)}')))
@@ -79,6 +80,7 @@ export interface ProviderSpend {
   resources:{resourceId:string;connectionId:string;latest:string;totals:Amount[]}[];
   reported:ReportedReading[];
   partial:boolean;
+  providerDates?:true;
 }
 
 export async function loadProviderSpend(db: D1Database, providerId: string, connectionIds: readonly string[],
@@ -102,6 +104,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   spend.partial = ambiguous || selected.some(row => row.completeness === 'partial' || row.grain === 'daily');
   if (reportedMonth && selected.length) {
     spend.reportedTotals = sumCurrency(billable,'reportedCost');
+    if (billable.some(row => row.reportedDate)) spend.providerDates = true;
     spend.latest = billable.reduce<string | null>((latest,row) => !latest || row.observedAt > latest ? row.observedAt : latest,null);
   }
   if (selected.length && (!reportedMonth || redisStats)) {

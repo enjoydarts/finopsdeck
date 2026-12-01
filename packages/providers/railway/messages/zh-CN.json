@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "当前账期的工作区资源费用和已配置的计算费用上限。",
+  "description": "工作区资源费用和支出限额、各项目和服务的每日用量、Railway Agent 用量以及账期结束时的预计用量。",
   "permissions": "请使用 Railway 工作区令牌和工作区 UUID。该令牌可管理工作区资源。",
   "workspaceId": "工作区 UUID",
   "apiKey": "工作区令牌",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "前一天 · CPU · (vCPU·min)",
   "daily_egress_gb": "前一天 · 出站流量 · (GB)",
   "daily_disk_gb_minutes": "前一天 · 卷存储 · (GB·min)",
-  "daily_backup_gb_minutes": "前一天 · 备份存储 · (GB·min)"
+  "daily_backup_gb_minutes": "前一天 · 备份存储 · (GB·min)",
+  "spend_commitment_minimum": "最低承诺消费额",
+  "trial_days_remaining": "试用期剩余天数",
+  "daily_service_memory_gb_minutes": "前一天 · 服务 · 内存 · (GB·min)",
+  "estimated_memory_gb_minutes": "账期末预计用量 · 内存 · (GB·min)",
+  "daily_service_vcpu_minutes": "前一天 · 服务 · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "账期末预计用量 · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "前一天 · 服务 · 出站流量 · (GB)",
+  "estimated_egress_gb": "账期末预计用量 · 出站流量 · (GB)",
+  "daily_service_disk_gb_minutes": "前一天 · 服务 · 卷存储 · (GB·min)",
+  "estimated_disk_gb_minutes": "账期末预计用量 · 卷存储 · (GB·min)",
+  "daily_service_backup_gb_minutes": "前一天 · 服务 · 备份存储 · (GB·min)",
+  "estimated_backup_gb_minutes": "账期末预计用量 · 备份存储 · (GB·min)",
+  "daily_agent_spend": "前一天 · Railway Agent · 支出",
+  "daily_agent_input_tokens": "前一天 · Railway Agent · 输入令牌",
+  "daily_agent_output_tokens": "前一天 · Railway Agent · 输出令牌",
+  "daily_agent_cache_read_tokens": "前一天 · Railway Agent · 缓存读取令牌",
+  "daily_agent_cache_write_tokens": "前一天 · Railway Agent · 缓存写入令牌"
 }

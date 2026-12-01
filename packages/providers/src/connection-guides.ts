@@ -308,8 +308,8 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     url: 'https://docs.railway.com/integrations/api',
     steps: [
       ['open', 'Railway → Account Settings → Tokens'],
-      ['choose', 'Create token'],
-      ['copy', 'Account or workspace API token', 'apiKey'],
+      ['choose', 'Create token → select the workspace'],
+      ['copy', 'Workspace token', 'apiKey'],
       ['copy', 'Workspace Settings → Workspace ID', 'workspaceId']
     ]
   }],
@@ -347,15 +347,15 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     url: 'https://betterstack.com/docs/uptime/api/getting-started-with-uptime-api/',
     steps: [
       ['open', 'Better Stack → API tokens → Global tokens → Global API tokens'],
-      ['choose', 'Global API token'],
+      ['choose', 'Read-only Global API token'],
       ['copy', 'Global API token', 'apiKey']
     ]
   }],
   ['mistral', {
-    url: 'https://docs.mistral.ai/admin/identity-access/api-keys',
+    url: 'https://docs.mistral.ai/admin/admin-api/authentication',
     steps: [
-      ['open', 'Mistral Admin Panel → API keys'],
-      ['choose', 'Create Admin API key'],
+      ['open', 'Mistral Admin Panel → Enterprise → API keys'],
+      ['choose', 'Create key → Organization'],
       ['copy', 'Admin API key', 'apiKey']
     ]
   }],

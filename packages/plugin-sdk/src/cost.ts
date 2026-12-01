@@ -29,6 +29,8 @@ export interface CostRecord extends Required<{[K in keyof CostAmounts]: string |
   billingPeriodEnd: string | null;
   chargePeriodStart: string | null;
   chargePeriodEnd: string | null;
+  /** The provider's calendar date when the exact charge boundary is unspecified. */
+  reportedDate?: string | null;
   reportedCost: string | null;
   estimatedCost: string | null;
   manualCost: string | null;

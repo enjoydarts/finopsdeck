@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "Coût des ressources de l’espace de travail et plafond de calcul configuré pour la période de facturation en cours.",
+  "description": "Coûts des ressources et plafonds de dépenses de l’espace de travail, utilisation quotidienne par projet et service, utilisation de Railway Agent et prévisions de fin de cycle.",
   "permissions": "Utilisez un jeton d’espace de travail Railway et l’UUID de cet espace. Le jeton permet de gérer ses ressources.",
   "workspaceId": "UUID de l’espace de travail",
   "apiKey": "Jeton de l’espace de travail",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "Jour précédent · CPU · (vCPU·min)",
   "daily_egress_gb": "Jour précédent · Trafic sortant · (GB)",
   "daily_disk_gb_minutes": "Jour précédent · Stockage de volumes · (GB·min)",
-  "daily_backup_gb_minutes": "Jour précédent · Stockage des sauvegardes · (GB·min)"
+  "daily_backup_gb_minutes": "Jour précédent · Stockage des sauvegardes · (GB·min)",
+  "spend_commitment_minimum": "Engagement de dépenses minimal",
+  "trial_days_remaining": "Jours d’essai restants",
+  "daily_service_memory_gb_minutes": "Jour précédent · Service · Mémoire · (GB·min)",
+  "estimated_memory_gb_minutes": "Prévision en fin de cycle · Mémoire · (GB·min)",
+  "daily_service_vcpu_minutes": "Jour précédent · Service · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "Prévision en fin de cycle · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "Jour précédent · Service · Trafic sortant · (GB)",
+  "estimated_egress_gb": "Prévision en fin de cycle · Trafic sortant · (GB)",
+  "daily_service_disk_gb_minutes": "Jour précédent · Service · Stockage de volumes · (GB·min)",
+  "estimated_disk_gb_minutes": "Prévision en fin de cycle · Stockage de volumes · (GB·min)",
+  "daily_service_backup_gb_minutes": "Jour précédent · Service · Stockage des sauvegardes · (GB·min)",
+  "estimated_backup_gb_minutes": "Prévision en fin de cycle · Stockage des sauvegardes · (GB·min)",
+  "daily_agent_spend": "Jour précédent · Railway Agent · Dépenses",
+  "daily_agent_input_tokens": "Jour précédent · Railway Agent · Jetons en entrée",
+  "daily_agent_output_tokens": "Jour précédent · Railway Agent · Jetons en sortie",
+  "daily_agent_cache_read_tokens": "Jour précédent · Railway Agent · Jetons lus dans le cache",
+  "daily_agent_cache_write_tokens": "Jour précédent · Railway Agent · Jetons écrits dans le cache"
 }

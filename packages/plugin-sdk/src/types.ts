@@ -8,7 +8,7 @@ export const metricUnits = [
   'requests_per_second', 'commands_per_second', 'compute_unit_seconds', 'byte_hours', 'byte_months', 'branch_months', 'branch_hours',
   'capacity_microseconds', 'bytes_per_second', 'operations_per_second',
   'hours', 'vcpu_hours', 'gib_hours', 'gpu_hours', 'money_per_hour', 'money_per_minute',
-  'days', 'gigabytes', 'compute_units', 'money_per_unit', 'diem', 'images'
+  'days', 'gigabytes', 'compute_units', 'money_per_unit', 'diem', 'images', 'gb_minutes', 'vcpu_minutes'
 ] as const
 export type Unit = typeof metricUnits[number]
 export interface CredentialField {

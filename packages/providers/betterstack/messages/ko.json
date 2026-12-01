@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "직전 보고일에 조직 전체에서 수집한 확정 로그 용량입니다.",
-  "permissions": "Better Stack 글로벌 API 토큰을 사용하세요. 조직 내 모든 팀을 관리할 수 있는 토큰입니다.",
+  "description": "조직 전체의 제품별 비용, 확정된 항목별 사용량, 현재 요금제의 가격 및 포함량입니다.",
+  "permissions": "조직의 읽기 전용 글로벌 API 토큰을 사용하세요. 팀 토큰에는 결제 정보에 대한 권한이 없습니다.",
   "apiKey": "글로벌 API 토큰",
   "previous_day_log_bytes": "직전 날짜의 로그 수집량",
-  "previous_day_product_cost": "전날 · 제품별 · 비용",
+  "previous_day_product_cost": "보고일 기준 제품별 비용",
   "included_quantity": "포함 할당량",
   "included_spend": "포함 금액",
   "plan_price": "요금제 가격",
-  "price_quantity": "요금당 수량"
+  "price_quantity": "요금당 수량",
+  "previous_day_account_cost": "보고일 기준 조직 전체 비용",
+  "previous_day_log_source_bytes": "보고일 기준 소스별 로그 수집량",
+  "previous_day_item_quantity": "보고일 기준 항목별 사용량",
+  "previous_day_item_cost": "보고일 기준 항목별 비용"
 }

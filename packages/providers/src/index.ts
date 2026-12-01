@@ -177,6 +177,10 @@ export function providerHistoryFloor(id: string, now: number) {
   if (id === 'neon') return neonHistoryFloor(now)
   if (id === 'github') return githubHistoryFloor(now)
   if (id === 'upcloud') return upcloudHistoryFloor
+  if (id === 'railway') {
+    const day = 86_400_000
+    return new Date(Math.ceil((now - 90 * day) / day) * day).toISOString().slice(0,10)
+  }
   if (id === 'anthropic') {
     const day = 86_400_000
     const earliest = Math.max(Date.UTC(2026,0,1),Math.ceil((now - 365 * day) / day) * day)

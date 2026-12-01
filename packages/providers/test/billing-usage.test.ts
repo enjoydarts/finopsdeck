@@ -61,7 +61,7 @@ for (const example of fixtures) {
       } else assert.equal(init?.body,undefined)
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,example.id === 'railway' ? 3 : 1)
+    assert.equal(reads,example.id === 'railway' ? 6 : 1)
     assert.deepEqual(result.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency,row.periodStart,row.periodEnd]),
       example.metrics.map(([id,...values]) => [example.id + '.' + id,...values]))
     for (const row of result) {

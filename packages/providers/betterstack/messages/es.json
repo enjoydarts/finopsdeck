@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "Volumen definitivo de incorporación de logs de toda la organización en la fecha anterior del informe.",
-  "permissions": "Usa un token de API global de Better Stack. Permite gestionar todos los equipos de la organización.",
+  "description": "Costes de productos de la organización, uso definitivo por elemento, precios de los planes vigentes y cantidades incluidas.",
+  "permissions": "Utiliza un token de API global de solo lectura de la organización. Los tokens de equipo no dan acceso a los datos de facturación.",
   "apiKey": "Token de API global",
   "previous_day_log_bytes": "Incorporación de logs del día anterior",
-  "previous_day_product_cost": "Día anterior · Producto · Coste",
+  "previous_day_product_cost": "Coste por producto en la fecha del informe",
   "included_quantity": "Cuota incluida",
   "included_spend": "Importe incluido",
   "plan_price": "Precio del plan",
-  "price_quantity": "Cantidad por tarifa"
+  "price_quantity": "Cantidad por tarifa",
+  "previous_day_account_cost": "Coste de la organización en la fecha del informe",
+  "previous_day_log_source_bytes": "Volumen de registros por origen en la fecha del informe",
+  "previous_day_item_quantity": "Cantidad por elemento en la fecha del informe",
+  "previous_day_item_cost": "Coste por elemento en la fecha del informe"
 }

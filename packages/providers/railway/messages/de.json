@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "Ressourcenkosten des Arbeitsbereichs und konfiguriertes Compute-Limit für den aktuellen Abrechnungszeitraum.",
+  "description": "Ressourcenkosten und Ausgabenlimits des Workspaces, tägliche Projekt- und Dienstnutzung, Nutzung von Railway Agent und Prognosen zum Ende des Abrechnungszeitraums.",
   "permissions": "Verwenden Sie ein Railway-Arbeitsbereichstoken und die UUID des Arbeitsbereichs. Das Token erlaubt die Verwaltung von Ressourcen.",
   "workspaceId": "Arbeitsbereichs-UUID",
   "apiKey": "Arbeitsbereichstoken",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "Vortag · CPU · (vCPU·min)",
   "daily_egress_gb": "Vortag · Ausgehender Datenverkehr · (GB)",
   "daily_disk_gb_minutes": "Vortag · Volume-Speicher · (GB·min)",
-  "daily_backup_gb_minutes": "Vortag · Backup-Speicher · (GB·min)"
+  "daily_backup_gb_minutes": "Vortag · Backup-Speicher · (GB·min)",
+  "spend_commitment_minimum": "Vertraglicher Mindestumsatz",
+  "trial_days_remaining": "Verbleibende Testtage",
+  "daily_service_memory_gb_minutes": "Vortag · Dienst · Arbeitsspeicher · (GB·min)",
+  "estimated_memory_gb_minutes": "Prognose zum Periodenende · Arbeitsspeicher · (GB·min)",
+  "daily_service_vcpu_minutes": "Vortag · Dienst · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "Prognose zum Periodenende · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "Vortag · Dienst · Ausgehender Datenverkehr · (GB)",
+  "estimated_egress_gb": "Prognose zum Periodenende · Ausgehender Datenverkehr · (GB)",
+  "daily_service_disk_gb_minutes": "Vortag · Dienst · Volume-Speicher · (GB·min)",
+  "estimated_disk_gb_minutes": "Prognose zum Periodenende · Volume-Speicher · (GB·min)",
+  "daily_service_backup_gb_minutes": "Vortag · Dienst · Backup-Speicher · (GB·min)",
+  "estimated_backup_gb_minutes": "Prognose zum Periodenende · Backup-Speicher · (GB·min)",
+  "daily_agent_spend": "Vortag · Railway Agent · Ausgaben",
+  "daily_agent_input_tokens": "Vortag · Railway Agent · Eingabetoken",
+  "daily_agent_output_tokens": "Vortag · Railway Agent · Ausgabetoken",
+  "daily_agent_cache_read_tokens": "Vortag · Railway Agent · Aus dem Cache gelesene Token",
+  "daily_agent_cache_write_tokens": "Vortag · Railway Agent · In den Cache geschriebene Token"
 }

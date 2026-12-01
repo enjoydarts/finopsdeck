@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "현재 청구 기간의 작업 공간 리소스 비용과 설정된 컴퓨팅 비용 한도입니다.",
+  "description": "워크스페이스 리소스 비용과 지출 한도, 프로젝트 및 서비스별 일일 사용량, Railway Agent 사용량과 청구 기간 말의 예상 사용량을 표시합니다.",
   "permissions": "Railway 작업 공간 토큰과 작업 공간 UUID를 사용하세요. 토큰으로 작업 공간의 리소스를 관리할 수 있습니다.",
   "workspaceId": "작업 공간 UUID",
   "apiKey": "작업 공간 토큰",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "전날 · CPU · (vCPU·min)",
   "daily_egress_gb": "전날 · 송신 트래픽 · (GB)",
   "daily_disk_gb_minutes": "전날 · 볼륨 저장량 · (GB·min)",
-  "daily_backup_gb_minutes": "전날 · 백업 저장량 · (GB·min)"
+  "daily_backup_gb_minutes": "전날 · 백업 저장량 · (GB·min)",
+  "spend_commitment_minimum": "최소 약정 금액",
+  "trial_days_remaining": "남은 평가판 일수",
+  "daily_service_memory_gb_minutes": "전날 · 서비스 · 메모리 · (GB·min)",
+  "estimated_memory_gb_minutes": "청구 기간 말 예상치 · 메모리 · (GB·min)",
+  "daily_service_vcpu_minutes": "전날 · 서비스 · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "청구 기간 말 예상치 · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "전날 · 서비스 · 송신 트래픽 · (GB)",
+  "estimated_egress_gb": "청구 기간 말 예상치 · 송신 트래픽 · (GB)",
+  "daily_service_disk_gb_minutes": "전날 · 서비스 · 볼륨 저장량 · (GB·min)",
+  "estimated_disk_gb_minutes": "청구 기간 말 예상치 · 볼륨 저장량 · (GB·min)",
+  "daily_service_backup_gb_minutes": "전날 · 서비스 · 백업 저장량 · (GB·min)",
+  "estimated_backup_gb_minutes": "청구 기간 말 예상치 · 백업 저장량 · (GB·min)",
+  "daily_agent_spend": "전날 · Railway Agent · 지출액",
+  "daily_agent_input_tokens": "전날 · Railway Agent · 입력 토큰",
+  "daily_agent_output_tokens": "전날 · Railway Agent · 출력 토큰",
+  "daily_agent_cache_read_tokens": "전날 · Railway Agent · 캐시 읽기 토큰",
+  "daily_agent_cache_write_tokens": "전날 · Railway Agent · 캐시 쓰기 토큰"
 }

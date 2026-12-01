@@ -18,7 +18,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'atlas_cloud','dnsimple','heroku','leaseweb','novita','venice'";
+const extendedProcessingProviders = "'atlas_cloud','betterstack','dnsimple','heroku','leaseweb','mistral','novita','railway','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -214,8 +214,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['apify','atlas_cloud','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb','northflank',
-  'novita','runpod','upcloud','venice']);
+const receiptStampedReports = new Set(['apify','atlas_cloud','betterstack','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb',
+  'mistral','northflank','novita','railway','runpod','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),

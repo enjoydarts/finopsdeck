@@ -1,3 +1,5 @@
+import {railwayMaxSnapshotRequests} from '../railway/adapter.ts'
+import {betterstackDefinition} from '../betterstack/definition.ts'
 import type { Capability, CredentialField, Manifest } from '../../plugin-sdk/src/types.ts'
 import type { ProviderDefinition } from './provider-registration.ts'
 import { validateManifests } from '../../plugin-sdk/src/validation.ts'
@@ -316,7 +318,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'railway', name:'Railway', category:'platform', docsUrl:'https://docs.railway.com/integrations/api',
-    origin:'https://backboard.railway.com', capabilities:['cost','quota'], auth:'api_token', risk:'broad',
+    origin:'https://backboard.railway.com', capabilities:['cost','quota','usage'], auth:'api_token', risk:'broad',maxRequests:railwayMaxSnapshotRequests,
     fields:[{id:'workspaceId',kind:'text',labelKey:'workspaceId',required:true}, apiKey],
     metrics:[['current_period_resource_cost','money','cost'], ['compute_hard_limit','money','limit']]
   }),
@@ -338,16 +340,11 @@ export const providerCatalog: readonly Manifest[] = [
     fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
     metrics:[['previous_month_logs_charge','money','cost'], ['previous_month_metrics_charge','money','cost']]
   }),
-  manifest({
-    id:'betterstack', name:'Better Stack', category:'developer_tools',
-    docsUrl:'https://betterstack.com/docs/uptime/api/usage/per-product/',
-    origin:'https://betterstack.com', capabilities:['usage'], auth:'api_token', risk:'broad',
-    metrics:[['previous_day_log_bytes','bytes','period_total']]
-  }),
+  manifest(betterstackDefinition),
   manifest({
     id:'mistral', name:'Mistral AI', category:'ai', docsUrl:'https://docs.mistral.ai/admin/admin-api/usage-metrics',
-    origin:'https://api.mistral.ai', capabilities:['cost','quota'], auth:'api_key', risk:'broad',
-    metrics:[['current_spend_against_limit','money','cost'], ['monthly_spend_limit','money','limit']]
+    origin:'https://api.mistral.ai', capabilities:['usage','quota'], auth:'api_key', risk:'broad', maxRequests:12,
+    metrics:[['current_spend_against_limit','money','gauge'], ['monthly_spend_limit','money','limit']]
   }),
   manifest({
     id:'qdrant', name:'Qdrant Cloud', category:'database', docsUrl:'https://qdrant.tech/documentation/cloud-automation/cloud-api/',

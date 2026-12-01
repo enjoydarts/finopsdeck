@@ -1,3 +1,4 @@
+import {railwayMetrics} from '../railway/metrics.ts'
 import type { MetricKind, Unit } from '../../plugin-sdk/src/types.ts'
 
 type Metric = readonly [string, Unit, MetricKind]
@@ -31,17 +32,19 @@ export const priorityMetrics: Readonly<Record<string,readonly Metric[]>> = {
   aws:[['plan_seconds_remaining','seconds','gauge'],['free_tier_used','units','period_total'],['free_tier_forecast','units','period_total'],['free_tier_limit','units','limit'],['free_tier_remaining','units','gauge']],
   openai:[['monthly_spend_alert','money','limit'],['monthly_spend_limit','money','limit'],...Object.values(openaiUsageFields).flat().map(([,id,unit]): Metric => [id,unit,id === 'daily_vector_store_bytes' ? 'gauge' : 'period_total'])],
   anthropic:[...anthropicUsageFields.map((key): Metric => ['daily_' + key,'tokens','period_total']),['daily_web_search_requests','requests','period_total'],['daily_usage_requests','requests','period_total']],
-  betterstack:[['previous_day_product_cost','money','cost'],['included_quantity','units','limit'],['included_spend','money','limit'],['plan_price','money','gauge'],['price_quantity','units','gauge']],
   digitalocean:[['prepaid_balance','money','balance'],['prepaid_spend_limit','money','limit'],['top_up_threshold','money','limit'],['top_up_amount','money','gauge'],['daily_ledger_amount','money','gauge'],['month_to_date_balance','money','balance'],['invoice_total','money','cost']],
   github:[['hard_budget','money','limit'],['soft_budget','money','limit'],['daily_ai_gross_amount','money','gauge'],['daily_ai_discount_amount','money','gauge'],
     ...['gross','discount','net'].map((s): Metric => ['daily_ai_' + s + '_credits','credits','period_total']),
     ['daily_metered_cost','money','cost'],['daily_net_cost','money','cost'],['daily_gross_amount','money','gauge'],['daily_discount_amount','money','gauge'],
     ...['gross','discount','net'].map((s): Metric => ['daily_' + s + '_quantity','units','period_total'])],
-  railway:[['compute_soft_limit','money','limit'],['agent_hard_limit','money','limit'],['agent_soft_limit','money','limit'],['agent_spend','money','cost'],['agent_remaining_percent','percent','gauge'],
-    ...['daily_memory_gb_minutes','daily_vcpu_minutes','daily_egress_gb','daily_disk_gb_minutes','daily_backup_gb_minutes'].map((id): Metric => [id,'units','period_total'])],
+  railway:railwayMetrics,
   grafana:[['previous_month_product_charge','money','cost'],['previous_month_included','units','limit'],['previous_month_used','units','period_total'],['previous_month_overage','units','period_total']],
   vercel:[['daily_effective_cost','money','gauge'],['daily_consumed_quantity','units','period_total'],['daily_pricing_quantity','units','period_total']],
   scaleway:[['current_month_billed_quantity','units','period_total'],['current_month_discount','money','gauge'],
     ['invoice_taxed_total','money','cost'],['invoice_untaxed_total','money','gauge'],['invoice_tax','money','gauge'],['invoice_discount','money','gauge'],['invoice_before_discount','money','gauge'],['current_month_tax','money','gauge']],
-  mistral:[['daily_api_requests','requests','period_total'],['daily_billing_quantity','units','period_total'],['daily_billing_requests','requests','period_total'],['requests_per_second_limit','requests_per_second','limit'],['tokens_per_minute_limit','tokens','limit'],['tokens_per_month_limit','tokens','limit'],['api_spend_against_limit','money','gauge'],['vibe_spend_against_limit','money','gauge'],['spend_limit_remaining','money','gauge']]
+  mistral:[['daily_api_requests','requests','period_total'],['daily_usage_records','count','period_total'],
+    ['daily_billing_quantity','units','period_total'],['daily_billing_requests','requests','period_total'],
+    ['requests_per_second_limit','requests_per_second','limit'],['tokens_per_minute_limit','tokens','limit'],['tokens_per_month_limit','tokens','limit'],
+    ['api_spend_against_limit','money','gauge'],['vibe_spend_against_limit','money','gauge'],['spend_limit_remaining','money','gauge'],
+    ['spending_limit_amount','money','limit'],['spending_limit_used','money','gauge'],['monthly_metric_unit_price','money_per_unit','gauge']]
 }

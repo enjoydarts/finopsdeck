@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "前のレポート日の組織全体の確定済みログ取り込み量です。",
-  "permissions": "Better Stack のグローバル API トークンを使用します。組織内の全チームを管理できるトークンです。",
+  "description": "組織全体の製品別費用、項目別の確定利用量、現行プランの料金と付帯量。",
+  "permissions": "組織の読み取り専用グローバル API トークンを使用します。チームトークンには請求情報の閲覧権限がありません。",
   "apiKey": "グローバル API トークン",
   "previous_day_log_bytes": "前日のログ取り込み量",
-  "previous_day_product_cost": "前日 · 製品別 · 費用",
+  "previous_day_product_cost": "報告日の製品別費用",
   "included_quantity": "プランに含まれる利用枠",
   "included_spend": "プランに含まれる金額",
   "plan_price": "プラン料金",
-  "price_quantity": "料金あたりの数量"
+  "price_quantity": "料金あたりの数量",
+  "previous_day_account_cost": "報告日の組織全体の費用",
+  "previous_day_log_source_bytes": "報告日のソース別ログ取り込み量",
+  "previous_day_item_quantity": "報告日の項目別利用量",
+  "previous_day_item_cost": "報告日の項目別費用"
 }

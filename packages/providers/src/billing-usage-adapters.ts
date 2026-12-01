@@ -1,47 +1,10 @@
+import {railwayWorkspace} from '../railway/adapter.ts'
 import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
 import { dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import { algoliaUsageFields } from './platform-metrics.ts'
 import { mailjetCounters } from './service-metrics.ts'
-
-const railwayQuery = `query WorkspaceUsageContext($workspaceId: String!) {
-  workspace(workspaceId: $workspaceId) {
-    id
-    customer {
-      currentUsage
-      billingPeriod { start end }
-      usageLimit { hardLimit softLimit }
-    }
-  }
-}`
-
-function railway(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  // GraphQL can return partial data and errors together in an HTTP 200.
-  if (row.errors !== undefined && (!Array.isArray(row.errors) || row.errors.length)) throw new ProviderError('invalid_response')
-  const workspace = object(object(row.data).workspace)
-  if (typeof workspace.id !== 'string' || 'workspace/' + workspace.id.toLowerCase() !== ctx.resourceId) {
-    throw new ProviderError('invalid_response')
-  }
-  const customer = object(workspace.customer)
-  const period = object(customer.billingPeriod)
-  const periodStart = instant(period.start)
-  const periodEnd = instant(period.end)
-  if (ctx.asOf < periodStart || ctx.asOf >= periodEnd) throw new ProviderError('invalid_response')
-  const details = {currency:'USD',periodStart,periodEnd}
-  const value = decimal(customer.currentUsage)
-  if (value.startsWith('-')) throw new ProviderError('invalid_response')
-  const metrics: RawMetric[] = [['current_period_resource_cost',value,details]]
-  if (customer.usageLimit != null) {
-    const limits = object(customer.usageLimit)
-    for (const [field,id] of [['hardLimit','compute_hard_limit'],['softLimit','compute_soft_limit']] as const) {
-      if (limits[field] == null) continue
-      const limit = decimal(limits[field],true)
-      if (limit !== '0') metrics.push([id,limit,details])
-    }
-  }
-  return metrics
-}
 
 function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const period = previousUtcDay(ctx.asOf)
@@ -115,9 +78,7 @@ function grafana(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
 }
 
 export const billingUsageAdapters: readonly (readonly [string,Adapter])[] = [
-  ['railway',{path:'/graphql/v2',auth:'bearer',
-    graphql:{query:railwayQuery,operationName:'WorkspaceUsageContext',variables:['workspaceId']},
-    decode:railway,resourceId:credentials => 'workspace/' + credentials.workspaceId!.toLowerCase()}],
+  ['railway',railwayWorkspace],
   ['algolia',{path:'/1/usage/' + algoliaUsageFields.map(([field]) => field).join(',') + '?granularity=daily',auth:'algolia',
     window:'previous_utc_day_start_end_date',history:'day',decode:algolia,resourceId:credentials => 'application/' + credentials.applicationId}],
   ['mailjet',{path:'/v3/REST/statcounters?CounterSource=ApiKey&CounterTiming=Message&CounterResolution=Lifetime',

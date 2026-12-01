@@ -85,7 +85,7 @@
           {:else}
             <h2 id="provider-spend-heading">{monthlyHeading}</h2>
           {/if}
-          <p class="table-secondary">{month} · {billingZone}</p>
+          <p class="table-secondary">{month}{#if !spend.providerDates} · {billingZone}{/if}</p>
         </div>
         {#if spend.latest}
           <p class="table-secondary">

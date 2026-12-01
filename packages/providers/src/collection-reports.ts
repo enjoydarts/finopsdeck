@@ -34,8 +34,8 @@ export async function collectReports(
   const withdrawnCosts: WithdrawnCost[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['apify','atlas_cloud','digitalocean','dnsimple','heroku','hyperstack','ionos_cloud','northflank','novita',
-    'runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
+  const trackBillingSources = ['apify','atlas_cloud','betterstack','digitalocean','dnsimple','heroku','hyperstack','ionos_cloud','mistral',
+    'northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources

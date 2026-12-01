@@ -1,6 +1,6 @@
 {
   "name": "Railway",
-  "description": "Costo delle risorse dello spazio di lavoro e limite di calcolo configurato per il periodo di fatturazione corrente.",
+  "description": "Costi delle risorse e limiti di spesa dello spazio di lavoro, utilizzo giornaliero per progetto e servizio, utilizzo di Railway Agent e previsioni di fine ciclo.",
   "permissions": "Usa un token Railway per lo spazio di lavoro e il relativo UUID. Il token consente di gestire le risorse dello spazio.",
   "workspaceId": "UUID dello spazio di lavoro",
   "apiKey": "Token dello spazio di lavoro",
@@ -15,5 +15,22 @@
   "daily_vcpu_minutes": "Giorno precedente · CPU · (vCPU·min)",
   "daily_egress_gb": "Giorno precedente · Traffico in uscita · (GB)",
   "daily_disk_gb_minutes": "Giorno precedente · Archiviazione volumi · (GB·min)",
-  "daily_backup_gb_minutes": "Giorno precedente · Archiviazione backup · (GB·min)"
+  "daily_backup_gb_minutes": "Giorno precedente · Archiviazione backup · (GB·min)",
+  "spend_commitment_minimum": "Impegno di spesa minimo",
+  "trial_days_remaining": "Giorni di prova rimanenti",
+  "daily_service_memory_gb_minutes": "Giorno precedente · Servizio · Memoria · (GB·min)",
+  "estimated_memory_gb_minutes": "Stima di fine ciclo · Memoria · (GB·min)",
+  "daily_service_vcpu_minutes": "Giorno precedente · Servizio · CPU · (vCPU·min)",
+  "estimated_vcpu_minutes": "Stima di fine ciclo · CPU · (vCPU·min)",
+  "daily_service_egress_gb": "Giorno precedente · Servizio · Traffico in uscita · (GB)",
+  "estimated_egress_gb": "Stima di fine ciclo · Traffico in uscita · (GB)",
+  "daily_service_disk_gb_minutes": "Giorno precedente · Servizio · Archiviazione volumi · (GB·min)",
+  "estimated_disk_gb_minutes": "Stima di fine ciclo · Archiviazione volumi · (GB·min)",
+  "daily_service_backup_gb_minutes": "Giorno precedente · Servizio · Archiviazione backup · (GB·min)",
+  "estimated_backup_gb_minutes": "Stima di fine ciclo · Archiviazione backup · (GB·min)",
+  "daily_agent_spend": "Giorno precedente · Railway Agent · Spesa",
+  "daily_agent_input_tokens": "Giorno precedente · Railway Agent · Token di input",
+  "daily_agent_output_tokens": "Giorno precedente · Railway Agent · Token di output",
+  "daily_agent_cache_read_tokens": "Giorno precedente · Railway Agent · Token letti dalla cache",
+  "daily_agent_cache_write_tokens": "Giorno precedente · Railway Agent · Token scritti nella cache"
 }

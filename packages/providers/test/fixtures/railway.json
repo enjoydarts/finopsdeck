@@ -3,12 +3,15 @@
     "workspace": {
       "id": "86abe6a1-4671-4d24-86a8-c4bddda985b3",
       "customer": {
+        "isTrialing": false,
+        "trialDaysRemaining": 0,
+        "spendCommitment": null,
         "currentUsage": 18.1234567890123456789,
         "billingPeriod": {
           "start": "2026-11-17T00:00:00Z",
           "end": "2026-12-17T00:00:00Z"
         },
-        "usageLimit": {"hardLimit": 50}
+        "usageLimit": {"hardLimit": 50, "softLimit": 0}
       }
     }
   }

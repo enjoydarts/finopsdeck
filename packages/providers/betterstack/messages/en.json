@@ -1,12 +1,16 @@
 {
   "name": "Better Stack",
-  "description": "Finalized log ingestion volume across the organization for the previous reporting date.",
-  "permissions": "Use a Better Stack global API token. It grants management access across your organization’s teams.",
+  "description": "Organization-wide product costs, finalized usage by item, current plan prices and included amounts.",
+  "permissions": "Use a read-only global API token for the organization. Team tokens do not grant billing access.",
   "apiKey": "Global API token",
   "previous_day_log_bytes": "Previous-day log ingestion",
-  "previous_day_product_cost": "Previous day · Product · Cost",
+  "previous_day_product_cost": "Product cost on reporting date",
   "included_quantity": "Included allowance",
   "included_spend": "Included spend",
   "plan_price": "Plan price",
-  "price_quantity": "Quantity per price"
+  "price_quantity": "Quantity per price",
+  "previous_day_account_cost": "Organization cost on reporting date",
+  "previous_day_log_source_bytes": "Log ingestion by source on reporting date",
+  "previous_day_item_quantity": "Item quantity on reporting date",
+  "previous_day_item_cost": "Item cost on reporting date"
 }

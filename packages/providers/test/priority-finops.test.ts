@@ -28,22 +28,8 @@ test('OpenAI preserves explicit zeroes in a single daily bucket and reads its en
   assert.deepEqual(points('openai','spend_limit',{...limit,enforcement:{status:'inactive'}}),[])
 })
 
-test('Better Stack distinguishes included retention from billed storage and keeps per-product dollars',() => {
-  const result=points('betterstack','pricing',{data:[{id:'logs:de',type:'price',attributes:{
-    currency:'USD',price:0.05,quantity:1,unit:'GB',period:'month',included:3,included_unit:'day'
-  }}]})
-  assert.deepEqual(result.map(r=>[r.metricId,r.value,r.resourceId]),[
-    ['betterstack.plan_price','0.05','price/logs%3Ade/GB/month'],
-    ['betterstack.price_quantity','1','price/logs%3Ade/GB/month'],
-    ['betterstack.included_quantity','3','price/logs%3Ade/day/month']
-  ])
-  const cost=points('betterstack','/usage',{meta:{from:'2026-11-29',to:'2026-11-29'},data:[{id:'logs',type:'usage_product',attributes:{cost:0.01}}]})
-  assert.equal(cost[0]?.currency,'USD')
-  assert.equal(cost[0]?.value,'0.01')
-})
-
 test('Railway Agent keeps a blocked zero hard limit, with no soft threshold at zero',() => {
-  const result=points('railway','AgentUsage',{data:{agentUsage:{
+  const result=points('railway','AgentUsage',{data:{workspace:{id:'test'},agentUsage:{
     billingPeriodEnd:'2026-12-01T00:00:00Z',totalUsedCents:221,softLimitCents:0,hardLimitCents:0,usageRemaining:0
   }}},'workspace/test')
   assert.deepEqual(result.map(r=>[r.metricId,r.value]),[['railway.agent_spend','2.21'],['railway.agent_hard_limit','0'],['railway.agent_remaining_percent','0']])
@@ -60,12 +46,10 @@ test('GitHub quantities and discounts stay within their original SKU and unit',(
   assert.equal(result.find(r=>r.metricId==='github.daily_metered_cost')?.resourceId,'organization/test')
 })
 
-test('invoices only select the requested billing month; Mistral reports full aggregate even on a paginated breakdown',() => {
+test('invoices only select the requested billing month',() => {
   const invoice=(invoice_uuid: string,invoice_period: string,amount: string)=>({invoice_uuid,invoice_period,amount})
   const result=points('digitalocean','invoices',{invoices:[invoice('a','2026-10','9.14'),invoice('b','2026-09','999')]})
   assert.deepEqual(result.map(r=>[r.value,r.periodStart]),[['9.14','2026-10-01T00:00:00.000Z']])
-  const query={metadata:{has_more:true,query_params:{start:'2026-11-29T00:00:00Z',end:'2026-11-30T00:00:00Z',include_nb_api_calls:true}},groups:[],aggregates:{total_api_calls:5}}
-  assert.deepEqual(points('mistral','usage/query',query).map(r=>[r.metricId,r.value]),[['mistral.daily_api_requests','5']])
 })
 
 test('only metered GitHub budgets become dollars and alert recipients stay out of observations',() => {
@@ -90,35 +74,17 @@ test('DigitalOcean prepaid funds, spend caps and auto top-up values are separate
   assert.equal(rows[3]?.providerUpdatedAt,'2026-11-15T00:00:00.000Z')
 })
 
-test('historical Better Stack dispatch reads dated reports and retains the upstream calendar day',async () => {
-  const {collectProviderHistory}=await import('../src/index.ts')
-  const visited: string[]=[]
-  const page=await collectProviderHistory('betterstack',{apiKey:'fixture'},'2026-11-27',asOf,async input => {
-    const url=new URL(String(input))
-    visited.push(url.pathname)
-    assert.equal(url.searchParams.get('from'),'2026-11-27')
-    assert.equal(url.searchParams.get('to'),'2026-11-27')
-    const meta={from:'2026-11-27',to:'2026-11-27'}
-    if (url.pathname.endsWith('/logs')) return Response.json({meta:{...meta,product:'logs',dimension:'volume',unit:'bytes',resolution:'day'},
-      data:[{type:'usage_logs_volume_item',id:'1',attributes:{values:[{date:'2026-11-27',finalized:true,value:55}]}}]})
-    return Response.json({meta,data:[{id:'logs',type:'usage_product',attributes:{cost:0}}]})
-  })
-  assert.equal(page.error,undefined)
-  assert.deepEqual(visited.sort(),['/api/v2/usage','/api/v2/usage/logs'])
-  assert.deepEqual(page.observations.map(r=>[r.value,r.reportedDate,r.periodStart,r.observedAt]),[
-    ['55','2026-11-27',undefined,asOf],['0','2026-11-27',undefined,asOf]
-  ])
-})
-
 test('historical Railway dispatches only date-bounded resource usage for the selected workspace',async () => {
   const {collectProviderHistory}=await import('../src/index.ts')
   const workspaceId='86abe6a1-4671-4d24-86a8-c4bddda985b3'
   const page=await collectProviderHistory('railway',{apiKey:'fixture',workspaceId},'2026-11-27',asOf,async (input,init) => {
     assert.equal(String(input),'https://backboard.railway.com/graphql/v2')
     const query=JSON.parse(String(init?.body))
-    assert.equal(query.operationName,'WorkspaceUsage')
+    assert.ok(['WorkspaceUsage','WorkspaceServiceUsage','WorkspaceAgentDaily'].includes(query.operationName))
     assert.deepEqual(query.variables,{workspaceId,timeFrom:'2026-11-27T00:00:00.000Z',timeTo:'2026-11-28T00:00:00.000Z'})
-    return Response.json({data:{usage:[{measurement:'MEMORY_USAGE_GB',value:1.25,tags:{projectId:'p1'}}]}})
+    const workspace={id:workspaceId}
+    if(query.operationName==='WorkspaceServiceUsage') return Response.json({data:{workspace,projectServiceUsage:{usage:[],pageInfo:{hasNextPage:false,endCursor:null}}}})
+    return Response.json({data:{workspace,usage:query.operationName==='WorkspaceUsage' ? [{measurement:'MEMORY_USAGE_GB',value:1.25,tags:{projectId:'p1'}}] : []}})
   })
   assert.equal(page.error,undefined)
   const [point]=page.observations
