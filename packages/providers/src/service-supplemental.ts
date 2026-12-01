@@ -1,27 +1,11 @@
-import { object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import {overview} from '../postmark/data.ts'
+import { object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { openRouterActivity } from '../openrouter/adapter.ts'
 import {twilioAccountUsage,twilioBillingGroupUsage,twilioInclusiveUsage} from '../twilio/adapter.ts'
 import type { RawMetric, ReadContext, SupplementalAdapter } from './collectors.ts'
-import { postmarkCounters, sendGridCounters } from './service-metrics.ts'
+import { sendGridCounters } from './service-metrics.ts'
 
 const invalid = () => new ProviderError('invalid_response')
-
-function brevoAccount(row: Record<string,unknown>): RawMetric[] {
-  if (!Array.isArray(row.plan)) throw invalid()
-  const unique = new Set<string>()
-  const metrics: RawMetric[] = []
-  for (const candidate of row.plan) {
-    const plan = object(candidate)
-    if (plan.credits == null) continue
-    if (typeof plan.type !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(plan.type) ||
-      typeof plan.creditsType !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(plan.creditsType)) throw invalid()
-    const resourceId = 'plan/' + plan.type + '/' + plan.creditsType
-    if (unique.has(resourceId)) throw invalid()
-    unique.add(resourceId)
-    metrics.push(['account_plan_credits',plan.credits,{resourceId,coverage:'account'}])
-  }
-  return metrics
-}
 
 function sendGridStats(report: unknown, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(report) || report.length > 1) throw invalid()
@@ -33,13 +17,7 @@ function sendGridStats(report: unknown, ctx: ReadContext): RawMetric[] {
   return sendGridCounters.flatMap(field => counts[field] == null ? [] : [['daily_' + field,counts[field],{periodStart,periodEnd}]])
 }
 
-function postmarkOverview(row: Record<string,unknown>,ctx: ReadContext): RawMetric[] {
-  const {periodStart,periodEnd} = previousEstDay(ctx.asOf)
-  return postmarkCounters.flatMap(([field,id]) => row[field] == null ? [] : [[id,row[field],{periodStart,periodEnd}]])
-}
-
 export const serviceSupplemental = new Map<string,readonly SupplementalAdapter[]>([
-  ['brevo',[{path:'/v3/account',auth:'brevo',decode:brevoAccount}]],
   ['twilio',[twilioAccountUsage,twilioInclusiveUsage,twilioBillingGroupUsage]],
   ['sendgrid',[{
     path:'/v3/stats?aggregated_by=day',auth:'bearer',window:'previous_utc_day_sendgrid',history:'day',
@@ -47,6 +25,6 @@ export const serviceSupplemental = new Map<string,readonly SupplementalAdapter[]
   }]],
   ['openrouter',[openRouterActivity]],
   ['postmark',[{
-    path:'/stats/outbound',auth:'postmark',history:'day',window:'previous_est_day_dates',decode:postmarkOverview
+    path:'/stats/outbound',auth:'postmark',history:'day',window:'previous_est_day_dates',decode:(row,ctx)=>overview(row,ctx.asOf)
   }]]
 ])

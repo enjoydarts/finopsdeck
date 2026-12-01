@@ -28,10 +28,20 @@ export const load: PageServerLoad = ({ locals, params, url }) => {
   }) ?? [];
 
   const outbound = outboundProviders.get(provider.id);
+  const client = outbound?.configuredClient;
   const browserAuthorization = outbound ? {
     action: outbound.setupAction ?? '?/oauth',
     description: t(locals.locale, outbound.setupDescriptionKey),
-    fields: provider.fields.filter(({ id }) => outbound.setupFields?.includes(id))
+    fields: client ? [
+      {id:'oauthClientId',label:t(locals.locale,'connections.oauthClientId'),kind:'text' as const,required:true,maxLength:128},
+      {id:'oauthClientSecret',label:t(locals.locale,client==='confidential'?'connections.oauthClientSecret':'connections.oauthOptionalClientSecret'),
+        kind:'secret' as const,required:client==='confidential',maxLength:4096}
+    ] : provider.fields.filter(({ id }) => outbound.setupFields?.includes(id)).map(field=>({
+      ...field,label:providerText(locals.locale,provider.id,field.labelKey),maxLength:80
+    })),
+    redirectUri: client ? url.origin+'/oauth/callback/'+provider.id : null,
+    guide: client ? provider.id==='brevo' ? 'https://developers.brevo.com/docs/oauth-integration-guide' :
+      'https://resend.com/docs/guides/building-a-resend-oauth-client' : null
   } : null;
   const oauth = url.searchParams.get('oauth');
   const feedback = outbound && oauth === 'failed' ? { status: 'alert', message: t(locals.locale, outbound.failureKey) }

@@ -93,6 +93,10 @@
                     {t(locale, 'connections.reauthorizeProvider', { provider: providerName(locale, connection.providerId) })}
                   </button>
                 </form>
+              {:else if data.oauthNewConnections[connection.id] && connection.lastError === 'unauthorized'}
+                <a class="button button-secondary button-compact" href={data.oauthNewConnections[connection.id]}>
+                  {t(locale, 'connections.authorizeProvider', { provider: providerName(locale, connection.providerId) })}
+                </a>
               {/if}
               {#if connection.status !== 'paused'}
                 <form method="POST" action="?/collect">
@@ -107,7 +111,7 @@
                     {t(locale, 'connections.pause')}
                   </button>
                 </form>
-              {:else if !(data.oauthActions[connection.id] && connection.lastError === 'unauthorized')}
+              {:else if !(connection.lastError === 'unauthorized' && (data.oauthActions[connection.id] || data.oauthNewConnections[connection.id]))}
                 <form method="POST" action="?/resume">
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <button type="submit" class="button button-secondary button-compact">

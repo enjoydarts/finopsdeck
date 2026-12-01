@@ -28,7 +28,9 @@ export {listSentryResources,collectSentryResourcePage,collectSentryAccountReport
 export {listPostmarkResources,collectPostmarkResourcePage,postmarkPageSize} from './postmark-account.ts'
 import {collectCloudinaryAccount} from './cloudinary-account.ts'
 import {cloudinaryAdmin,cloudinaryHistoryFloor} from '../cloudinary/admin.ts'
-import {collectPostmarkAccountPage,postmarkServerManifest} from './postmark-account.ts'
+import {collectPostmarkAccountPage,collectPostmarkServerPage} from './postmark-account.ts'
+import {collectBrevoPage} from '../brevo/adapter.ts'
+import {collectResendPage} from '../resend/adapter.ts'
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
@@ -210,7 +212,13 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (Object.hasOwn(credentials,'provisioningAccountId')) return collectCloudinaryAccount(plugin.manifest,credentials,now,fetcher)
     return collectReports(plugin.manifest,credentials,[{adapter:cloudinaryAdmin,asOf:now,resourceId:'environment/'+credentials.cloudName}],fetcher)
   }
-  if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'postmark') {
+    if (Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectPostmarkServerPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
+  if (id==='resend') return collectResendPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='brevo') return collectBrevoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,undefined,cursor)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
@@ -220,7 +228,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   const manifest = id === 'neon' ? neonResourceManifest(plugin.manifest) : id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
     id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
-    id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
+    id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = providerAdapter(id)
   const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false && reportEnabled(report,credentials)) ?? []
   if (adapter && (supplemental.length || id === 'ionos_cloud') && cursor === undefined) {
@@ -250,7 +258,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['bird','cloudflare','dataforseo','hanzo','hostinger','mailgun','nanogpt','plivo','telnyx'].includes(id)) return 'day'
+  if (['bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','nanogpt','plivo','postmark','resend','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -334,7 +342,16 @@ export async function collectProviderHistory(
     if (end.slice(8,10) !== '01') return {observations:[]}
     return collectGitlabPage(declared,credentials,now,fetcher,cursor,date.slice(0,7)+'-01',receivedAt)
   }
-  if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(declared,credentials,now,fetcher,cursor,date)
+  if (id === 'postmark') {
+    if (Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectPostmarkServerPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
+  if (id==='resend') return collectResendPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='brevo') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectBrevoPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
@@ -357,7 +374,7 @@ export async function collectProviderHistory(
   }
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountReports(declared,credentials,now,{date,fetcher})
   const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) : id === 'neon' ? neonResourceManifest(declared) :
-    id === 'upstash' ? upstashResourceManifest(declared) : id === 'postmark' ? postmarkServerManifest(declared) :
+    id === 'upstash' ? upstashResourceManifest(declared) :
     id === 'turso' ? tursoResourceManifest(declared) : declared
   const isMonthEnd = end.slice(8,10) === '01'
   const resourceId = adapters.get(id)?.resourceId?.(credentials) ?? resourceFor(id,credentials)
@@ -408,7 +425,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['brevo','bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

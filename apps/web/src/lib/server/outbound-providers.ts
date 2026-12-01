@@ -3,6 +3,7 @@ import { beginDigitalOcean, collectDigitalOceanOAuth } from './digitalocean-oaut
 import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
 import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectGitHubApp, collectGitHubAppHistory } from './github-app.ts';
+import { collectEmailOAuth, type EmailOAuthId } from './email-provider-oauth.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
 interface OutboundProvider {
@@ -10,14 +11,34 @@ interface OutboundProvider {
   authorize?: { readonly origin: string; readonly start: typeof beginDigitalOcean };
   setupAction?: string;
   setupFields?: readonly string[];
-  setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation';
-  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed';
-  canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled';
+  configuredClient?: 'private-or-public' | 'confidential';
+  reconnect?: false;
+  setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
+    'connections.brevoPermissions' | 'connections.resendPermissions';
+  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed';
+  canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
   collectHistory?: typeof collectGitHubAppHistory;
+  collectAuthenticatedHistory?(env:Env,id:string,encrypted:string,values:Record<string,string>,date:string,at:string,
+    fetcher?:typeof fetch,receivedAt?:()=>string): Promise<CollectionPage>;
+}
+
+function emailOAuth(id:EmailOAuthId):OutboundProvider {
+  return {
+    transport:id+'-oauth',setupAction:'/oauth/connect/'+id,
+    configuredClient:id==='brevo'?'private-or-public':'confidential',
+    ...(id==='resend'?{reconnect:false}:{}),
+    setupDescriptionKey:id==='brevo'?'connections.brevoPermissions':'connections.resendPermissions',
+    failureKey:'connections.emailOAuthFailed',canceledKey:'connections.emailOAuthCanceled',
+    collect:(...args)=>collectEmailOAuth(id,...args),
+    collectAuthenticatedHistory:(env,connectionId,encrypted,values,date,at,fetcher,receivedAt)=>
+      collectEmailOAuth(id,env,connectionId,encrypted,values,at,fetcher,receivedAt,date)
+  };
 }
 
 export const outboundProviders = new Map<string, OutboundProvider>([
+  ['brevo',emailOAuth('brevo')],
+  ['resend',emailOAuth('resend')],
   ['digitalocean', {
     transport: 'digitalocean-mcp',
     authorize: { origin: digitalOceanIssuer, start: beginDigitalOcean },

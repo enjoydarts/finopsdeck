@@ -20,7 +20,7 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend';
   issuer: string;
   name: string;
 }
@@ -55,7 +55,8 @@ export async function registeredClient(env: Env, redirectUri: string, register: 
 
 export async function beginOAuthAttempt(
   provider: ProviderIdentity, env: Env, session: unknown, origin: string, label: string,
-  reconnectId: string | undefined, clientForRedirect: (uri: string) => Promise<string>
+  reconnectId: string | undefined,
+  clientForRedirect: (uri: string, previous?:Values) => Promise<string | {clientId:string;clientSecret?:string}>
 ) {
   if (!isToken(session) || label.length > 80) throw invalid();
   const canonical = await env.DB.prepare('SELECT canonical_origin FROM admin WHERE id=1').first<string>(
@@ -79,17 +80,18 @@ export async function beginOAuthAttempt(
         .first<{ generation: number; encrypted: string }>()
     : null;
   if (reconnectId && !current) throw invalid();
-  const expectedAccount = current
-    ? (await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, connectionId, current.encrypted)).account
-    : undefined;
+  const previous = current ? await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, connectionId, current.encrypted) : undefined;
+  const expectedAccount = previous?.account;
   if (reconnectId && !expectedAccount) throw invalid();
-  const clientId = await clientForRedirect(redirectUri);
+  const client = await clientForRedirect(redirectUri,previous);
+  const {clientId,clientSecret} = typeof client === 'string' ? {clientId:client,clientSecret:undefined} : client;
   const verifier = createToken();
   const state = createToken();
   const stateHash = await digestToken(state);
   const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, 'oauth-state:' + stateHash, {
     verifier,
     clientId,
+    ...(clientSecret ? { clientSecret } : {}),
     ...(expectedAccount ? { expectedAccount } : {})
   });
   const now = Date.now();
@@ -150,13 +152,13 @@ export async function consumeOAuthAttempt(
   if (params.has('error')) return null;
   const code = params.get('code');
   if (!oauthToken(code)) throw invalid();
-  const { verifier, clientId, expectedAccount } = await decryptCredentials(
+  const { verifier, clientId, clientSecret, expectedAccount } = await decryptCredentials(
     env.DATA_ENCRYPTION_KEY_V1,
     'oauth-state:' + stateHash,
     attempt.encrypted
   );
   if (!isToken(verifier) || !clientId) throw invalid();
-  return { attempt, clientId, expectedAccount, params: {
+  return { attempt, clientId, clientSecret, expectedAccount, params: {
     grant_type: 'authorization_code', code, redirect_uri: callback.origin + callback.pathname, code_verifier: verifier
   }};
 }

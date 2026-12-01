@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
+import { emailMetrics } from '../../../packages/providers/resend/definition.ts';
 import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
 import { completedInventoryWrites } from '../src/lib/server/account-resources.ts';
 import collectorWorker from '../src/collector-worker.ts';
@@ -66,6 +67,14 @@ async function fixture(provider: string, credentials: Record<string, string> = {
       }
       if (provider === 'cloudflare' && path.endsWith('/billable-usage')) {
         return Response.json({ success: true, errors: [], result: [] });
+      }
+      if (provider === 'resend' && path === '/emails/metrics') {
+        const query = new URL(String(input)).searchParams;
+        const date = query.get('start_date');
+        assert.equal(query.get('end_date'),date);
+        return Response.json({object:'metrics',start_date:date,end_date:date,timezone:'UTC',granularity:'daily',
+          dimensions:query.get('dimensions')?.split(','),metrics:emailMetrics,data:[],
+          totals:Object.fromEntries(emailMetrics.map(metric=>[metric,0]))});
       }
       newLease?.();
       return Response.json(response);
@@ -573,8 +582,8 @@ function resend(used: number, dailyReset: string | null, dailyLimit = 100) {
   return {
     object: 'usage',
     emails: {
-      daily: { used, limit: dailyLimit, resets_at: dailyReset },
-      monthly: { used: 100, limit: null }
+      daily: { used, sent:used, received:0, limit: dailyLimit, resets_at: dailyReset },
+      monthly: { used: 100, sent:100, received:0,limit:10_000 }
     }
   };
 }
@@ -585,8 +594,9 @@ test('Resend quota uses provider resets and deduplicates each threshold for the 
     const reset = '2026-11-29T18:00:00.000Z';
     const events = () => all('SELECT threshold, amount, resolved_at AS resolvedAt FROM threshold_alerts ORDER BY CAST(threshold AS INTEGER), created_at');
     await collect('2026-11-29T10:00:00.000Z', resend(100, null));
-    const observations = all('SELECT metric_id FROM metric_current');
-    assert.equal(observations.length, 4);
+    const observations = all("SELECT metric_id FROM metric_current WHERE metric_id GLOB 'resend.daily_*' OR metric_id GLOB 'resend.monthly_*' ORDER BY metric_id");
+    assert.deepEqual(observations.map(row=>row.metric_id),['daily_emails','daily_limit','daily_received','daily_remaining','daily_sent',
+      'monthly_emails','monthly_limit','monthly_received','monthly_remaining','monthly_sent'].map(key=>'resend.'+key));
     await collect('2026-11-29T11:00:00.000Z', resend(100, reset));
     assert.deepEqual(events(), [
       { threshold: '70', amount: '100', resolvedAt: null },
@@ -864,6 +874,9 @@ test('compacted quota readings still evaluate thresholds and retain reported res
     assert.deepEqual(all('SELECT threshold, created_at AS createdAt FROM threshold_alerts'),
       [{ threshold: '20', createdAt: '2026-11-29T11:00:00.000Z' }]);
     await collect('2026-11-29T12:00:00.000Z', resend(25, reset));
+    assert.deepEqual(all("SELECT last_error FROM connections"),[{last_error:'invalid_response'}]);
+    assert.deepEqual(all("SELECT observed_at, reset_at FROM metric_current WHERE metric_id='resend.daily_emails'"),
+      [{observed_at:'2026-11-29T11:00:00.000Z',reset_at:reset}]);
     await collect('2026-11-29T13:00:00.000Z', resend(25, '2026-11-30T12:00:00.000Z'));
     assert.deepEqual(all(`
       SELECT observed_at AS observedAt, COUNT(*) AS samples
@@ -871,7 +884,6 @@ test('compacted quota readings still evaluate thresholds and retain reported res
       GROUP BY observed_at ORDER BY observed_at
     `), [
       { observedAt: '2026-11-29T10:00:00.000Z', samples: 2 },
-      { observedAt: '2026-11-29T12:00:00.000Z', samples: 2 },
       { observedAt: '2026-11-29T13:00:00.000Z', samples: 2 }
     ]);
   } finally { sqlite.close(); }

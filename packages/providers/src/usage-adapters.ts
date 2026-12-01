@@ -34,24 +34,8 @@ function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   return neonProjectConsumption(single(report.projects),ctx)
 }
 
-function brevo(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const range = typeof report.range === 'string' && /^(\d{4}-\d\d-\d\d)\|\1$/.exec(report.range)
-  if (!range) throw new ProviderError('invalid_response')
-  const day = instant(range[1] + 'T00:00:00Z').slice(0,10)
-  const asOf = Date.parse(ctx.asOf)
-  const earliestLocalDay = new Date(asOf - 12 * 3_600_000).toISOString().slice(0,10)
-  const latestLocalDay = new Date(asOf + 14 * 3_600_000).toISOString().slice(0,10)
-  if (day < earliestLocalDay || day > latestLocalDay) throw new ProviderError('invalid_response')
-  // The endpoint identifies a local report date without a time-zone offset.
-  const result: RawMetric[] = []
-  if (report.requests !== undefined) result.push(['today_requests',report.requests])
-  if (report.delivered !== undefined) result.push(['today_delivered',report.delivered])
-  return result
-}
-
 export const waveAdapters: [string,Adapter][] = [
   ['github',githubAiUsageAdapter],
   ['neon',{auth:'bearer',path:'/api/v2/consumption_history/v2/projects?granularity=daily&org_id={organizationId}&project_ids={projectId}&metrics=' +
-    [...neonMetrics.keys()].join(','),window:'previous_utc_day_from_to',history:'day',decode:neon}],
-  ['brevo',{auth:'brevo',path:'/v3/smtp/statistics/aggregatedReport?days=1',decode:brevo}]
+    [...neonMetrics.keys()].join(','),window:'previous_utc_day_from_to',history:'day',decode:neon}]
 ]

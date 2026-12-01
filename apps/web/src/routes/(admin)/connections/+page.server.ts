@@ -6,6 +6,7 @@ import { sortedProviderCatalog } from '$lib/ui/provider-order';
 import { connectionResourceCounts, connections } from '$lib/server/data';
 import { enqueueConnection } from '$lib/server/collector';
 import { revokeBird } from '$lib/server/bird-oauth';
+import { isEmailOAuthId, revokeEmailOAuth } from '$lib/server/email-provider-oauth';
 import { revokeDigitalOcean } from '$lib/server/digitalocean-oauth';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
 import { outboundProviders } from '$lib/server/outbound-providers';
@@ -22,7 +23,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   `).all<{ id: string; providerId: string }>()]);
   return {
     connections:activeConnections, resourceCounts,
-    oauthActions: Object.fromEntries(outbound.results.map(({ id, providerId }) => [id, outboundProviders.get(providerId)?.setupAction ?? '?/oauth'])),
+    oauthActions: Object.fromEntries(outbound.results.filter(({providerId})=>outboundProviders.get(providerId)?.reconnect!==false)
+      .map(({ id, providerId }) => [id, outboundProviders.get(providerId)?.setupAction ?? '?/oauth'])),
+    oauthNewConnections: Object.fromEntries(outbound.results.filter(({providerId})=>outboundProviders.get(providerId)?.reconnect===false)
+      .map(({id,providerId})=>[id,'/connections/new/'+encodeURIComponent(providerId)])),
     providers: sortedProviderCatalog(locals.locale)
   };
 };
@@ -52,6 +56,11 @@ export const actions: Actions = {
     if (!result.meta.changes) return fail(404, { error: 'error.connectionNotFound' as const });
     if (typeof encrypted === 'string') {
       const values = await decryptCredentials(locals.env.DATA_ENCRYPTION_KEY_V1, id, encrypted).catch(() => null);
+      const provider = grant.results[0]!.provider_id;
+      if (isEmailOAuthId(provider)) {
+        const revoked = values && await revokeEmailOAuth(provider,values);
+        return { success: revoked ? 'connections.disconnected' as const : 'connections.outboundDisconnectLocal' as const };
+      }
       if (grant.results[0]?.provider_id === 'bird') {
         const manageBird = !values || !await revokeBird(values);
         return { success: 'connections.disconnected' as const, manageBird };

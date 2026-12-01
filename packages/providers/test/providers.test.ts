@@ -67,14 +67,15 @@ test('OpenRouter reads exact numeric literals and subtracts at the source scale'
 })
 test('Resend rolling quota, calendar month and uncapped daily quota', async () => {
   const rows = await collectFixture('resend')
-  assert.equal(rows.length,4)
-  assert.equal(rows[0]?.metricId,'resend.daily_emails')
-  assert.equal(rows[0]?.resetAt,'2026-12-01T17:33:03.000Z')
-  assert.equal(rows[0]?.periodStart, undefined)
-  assert.equal(rows[1]?.periodStart,'2026-11-01T00:00:00.000Z')
-  assert.equal(rows[1]?.periodEnd,'2026-12-01T00:00:00.000Z')
-  assert.equal(rows[2]?.value,'5000')
-  assert.equal(rows[3]?.metricId,'resend.monthly_remaining')
+  const find=(id:string)=>rows.find(row=>row.metricId==='resend.'+id)
+  assert.equal(find('daily_emails')?.resetAt,'2026-11-30T10:33:03.000Z')
+  assert.equal(find('daily_emails')?.periodStart,undefined)
+  assert.equal(find('daily_limit')?.quotaLimitKind,'unlimited')
+  assert.equal(find('daily_remaining'),undefined)
+  assert.equal(find('monthly_emails')?.periodStart,'2026-11-01T00:00:00.000Z')
+  assert.equal(find('monthly_emails')?.periodEnd,'2026-12-01T00:00:00.000Z')
+  assert.equal(find('monthly_limit')?.value,'5000')
+  assert.equal(find('monthly_remaining')?.value,'4867')
 })
 test('Upstash scopes data to the selected Redis database and preserves large counts', async () => {
   const rows = await collectFixture('upstash')
@@ -111,6 +112,10 @@ test('only fixed GET URLs receive each credential, redirects disabled', async ()
     const supplements = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
     const credential = id === 'upstash' ? upstashCredentials : credentials
     const expectedRequests = [url]
+    if(id==='resend') for(const dimensions of ['period','period,domain']){
+      const query=new URLSearchParams({start_date:'2026-11-28',end_date:'2026-11-28',timezone:'UTC',granularity:'daily',dimensions})
+      expectedRequests.push('https://api.resend.com/emails/metrics?'+query)
+    }
     for (const report of supplements) {
       const manifest = findProvider(id)!
       const http = createProviderHttp(id === 'upstash' ? upstashResourceManifest(manifest) : manifest,report,credential,async input => {

@@ -34,7 +34,7 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
   if (providerId === 'cloudinary' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
-  return !outbound || Boolean(outbound.collectHistory) ||
+  return !outbound || Boolean(outbound.collectHistory || outbound.collectAuthenticatedHistory) ||
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
 }
 

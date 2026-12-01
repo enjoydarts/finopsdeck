@@ -72,7 +72,7 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectNeonResourcePage}],
   ['postmark',{prefix:'server/',batchSize:postmarkPageSize,supports:values => Object.hasOwn(values,'accountToken'),
-    list:(manifest,credentials,observedAt,cursor) => listPostmarkResources(manifest,credentials,observedAt,undefined,cursor),
+    list:(manifest,credentials,observedAt,cursor,receivedAt) => listPostmarkResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectPostmarkResourcePage}],
   ['qdrant',{prefix:'cluster/',batchSize:qdrantPageSize,historyResources:false,
     list:(manifest,credentials,observedAt,cursor) => listQdrantResources(manifest,credentials,observedAt,undefined,cursor),

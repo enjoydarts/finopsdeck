@@ -29,10 +29,12 @@ import {isRailwayProjectCursor,railwayOperations} from './railway-usage.ts'
 import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
+import {emailRead,emailReadOrigins,isEmailProvider} from './email-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
   readonly telnyxRead?:TelnyxRead
   readonly mailersendRead?:MailersendRead
@@ -295,6 +297,14 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      const email=Object.values(emailReadOrigins).some(origin=>origin===requestUrl.origin)
+      if(email&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-has-more']
+        .some(header=>responseHeaders.has(header))))throw new ProviderError('invalid_response')
+      if(requestUrl.origin===emailReadOrigins.postmark){
+        const providerCode=responseHeaders.get('x-pm-apierrorcode')
+        if(response.ok&&providerCode!==null&&providerCode!=='0')throw new ProviderError('invalid_response')
+        if(response.status===422&&providerCode==='614')throw new ProviderError('unauthorized',undefined,422)
+      }
       const dataForSeo=requestUrl.origin===dataForSeoOrigin
       if(dataForSeo&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-next-cursor']
         .some(header=>responseHeaders.has(header))))throw new ProviderError('invalid_response')
@@ -403,7 +413,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        rejectDuplicateKeys:email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
         ...(dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}
@@ -427,6 +437,15 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(isEmailProvider(manifest.id)||endpoint.resendRead!==undefined||['postmark','postmark-account','brevo'].includes(endpoint.auth)){
+    const {url,headers}=emailRead(manifest,endpoint,credentials,asOf)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined||used)throw new ProviderError('unsupported_cursor')
+      used=true
+      return (await fetchProviderJson(url,()=>({method:'GET',headers}),fetcher,deadline,endpoint.auth)).payload
+    }}
+  }
   if(manifest.id==='hanzo'){
     if(endpoint.auth!=='bearer'||manifest.allowedOrigins.length!==1||manifest.allowedOrigins[0]!==hanzoOrigin||
       Object.keys(endpoint).some(key=>!['path','auth','source','decode','refreshMetrics'].includes(key)))throw new ProviderError('invalid_manifest')

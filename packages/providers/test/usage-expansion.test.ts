@@ -53,7 +53,7 @@ for (const snapshot of snapshots) {
       }
       return new Response(body, {headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(requests, { turso:6, postmark:2, mailersend:4, moonshot:1, cloudinary:1 }[snapshot.id as
+    assert.equal(requests, { turso:6, postmark:4, mailersend:4, moonshot:1, cloudinary:1 }[snapshot.id as
       'turso' | 'postmark' | 'mailersend' | 'moonshot' | 'cloudinary'])
     assert.deepEqual(rows.map(row => [row.metricId, row.value]), snapshot.expected.map(([id, value]) => [snapshot.id + '.' + id, value]))
     for (const row of rows) {

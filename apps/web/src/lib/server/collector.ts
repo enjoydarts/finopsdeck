@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brightdata','circleci','civo','dataforseo','dnsimple','elevenlabs','fal','gandi','hanzo','nanogpt',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brevo','brightdata','circleci','civo','dataforseo','dnsimple','elevenlabs','fal','gandi','hanzo','nanogpt','postmark','resend',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -286,8 +286,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     const outbound = outboundProviders.get(target.providerId);
     const resourceCollection = accountResourceCollection(target.providerId,values);
     if (outbound && values.transport === outbound.transport) {
-      if (!outbound.collectHistory) throw new ProviderError('unsupported_cursor');
-      page = await outbound.collectHistory(values,job.historyDate,job.observedAt);
+      if (outbound.collectAuthenticatedHistory) {
+        page = await outbound.collectAuthenticatedHistory(env,job.connectionId,target.encrypted,values,job.historyDate,job.observedAt,undefined,receiptClock);
+      } else if (outbound.collectHistory) page = await outbound.collectHistory(values,job.historyDate,job.observedAt);
+      else throw new ProviderError('unsupported_cursor');
     } else if (resourceCollection) {
       const manifest = findProvider(target.providerId)!;
       const accountReports: CollectionPage | null = resourceCollection.account && !history.afterResource
@@ -310,7 +312,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
-        receivedAt:['fastly','hanzo','nanogpt'].includes(target.providerId) ? receiptClock : undefined});
+        receivedAt:['brevo','fastly','hanzo','nanogpt','postmark','resend'].includes(target.providerId) ? receiptClock : undefined});
       if (receiptStamped) {
         receivedAt = receiptClock();
         page = observeAtReceipt(page,receivedAt);
@@ -381,6 +383,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
   `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
   if (!target) return;
+  if(target.providerId==='postmark'&&/^inventory:\d+$/.test(target.cursor??'')){
+    target.cursor=null;
+    target.scanStartedAt=null;
+  }
   if (job.historyDate) {
     await runHistoryDay(env, { ...job, historyDate: job.historyDate },target,snapshotClock);
     return;
@@ -453,14 +459,14 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   const { observations, historicalObservations = [], resources } = page;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
-  const points = ['turso','mailersend','nanogpt'].includes(target.providerId)
+  const points = ['turso','mailersend','nanogpt','resend'].includes(target.providerId)
     ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
   const retry = retryDelay(target.retryCount,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
     ? 'rate_limited' : null),page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
-  if (target.providerId === 'dataforseo' && retry.count > 0 && target.retryCount < 3 && !points.length) {
+  if (['dataforseo','brevo','postmark'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3 && !points.length) {
     // Keep the failed family (or account read) as the first item on retry.
     await DB.prepare(`UPDATE connections SET status = 'pending', due_at = ?, lease_token = NULL, lease_until = NULL,
       collection_sources = COALESCE(?,collection_sources), retry_not_before = ?, retry_count = ?
@@ -480,7 +486,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
-  if (target.providerId === 'mailgun') writes.push(...retireScopedQuotaWindows(DB,job,page.refreshResourceMetrics));
+  if (['mailgun','resend'].includes(target.providerId)) writes.push(...retireScopedQuotaWindows(DB,job,page.refreshResourceMetrics));
   if (target.providerId === 'mailersend') {
     const complete = ['mailersend.cycle_usage','mailersend.resource_used']
       .filter(key=>page.refreshMetricIds?.includes(key));
@@ -536,7 +542,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['dataforseo','turso','mailersend','telnyx'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['brevo','dataforseo','turso','mailersend','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))
@@ -564,7 +570,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (refreshed === undefined && !resourceCollection && (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
+  if (refreshed === undefined && !resourceCollection && target.providerId!=='brevo' &&
+      (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(
       DB.prepare(`

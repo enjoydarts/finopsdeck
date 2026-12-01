@@ -87,5 +87,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 22 | DataForSEO | [Audit](dataforseo.md) |
 | 22 | NanoGPT | [Audit](nanogpt.md) |
 | 22 | Hanzo | [Audit](hanzo.md) |
+| 23 | Postmark | [Audit](postmark.md) |
+| 23 | Resend | [Audit](resend.md) |
+| 23 | Brevo | [Audit](brevo.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

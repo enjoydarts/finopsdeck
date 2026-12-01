@@ -3,6 +3,7 @@ import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
 import { civoQuotaFields } from '../civo/definition.ts';
 import { capFields as nanoCaps } from '../nanogpt/definition.ts';
 import { nanoQuotaPeriod } from '../nanogpt/data.ts';
+import { resendQuotas } from '../resend/definition.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
 
@@ -146,6 +147,38 @@ function sampleKey(point: ProviderObservation): string {
 const nanoCapByMetric = new Map(nanoCaps.map(cap => ['nanogpt.'+cap.id,cap]));
 const nanoCadence = {daily:'day',weekly:'week',monthly:'month'} as const;
 
+const resendQuotaRules = [
+  {used:'daily_emails',limit:'daily_limit',unit:'emails',windowType:'rolling',cadence:'day',kind:'hard_limit'},
+  {used:'monthly_emails',limit:'monthly_limit',unit:'emails',windowType:'calendar',cadence:'month',kind:'included'},
+  ...resendQuotas.map(([id,unit])=>({used:id+'_used',limit:id+'_limit',unit,
+    windowType:id==='automation_runs'?'billing' as const:'instant' as const,kind:id==='ai_credits'?'included' as const:'hard_limit' as const,
+    cadence:null}))
+] as const;
+function mapResendWindows(connectionId:string,points:readonly ProviderObservation[]):QuotaWindow[]{
+  const byMetric=Map.groupBy(points.filter(point=>point.source==='api'&&point.quality==='actual'&&point.coverage==='account'&&
+    point.resourceId==='account'&&point.completeness==='complete'&&!point.currency),point=>point.metricId);
+  const windows:QuotaWindow[]=[];
+  for(const rule of resendQuotaRules){
+    for(const limit of byMetric.get('resend.'+rule.limit)??[]){
+      if(limit.kind!=='limit'||limit.unit!==rule.unit)continue;
+      const used=(byMetric.get('resend.'+rule.used)??[]).find(point=>point.kind==='gauge'&&point.unit===rule.unit&&
+        sampleKey(point)===sampleKey(limit));
+      if(!used)continue;
+      const unlimited=limit.quotaLimitKind==='unlimited';
+      if(unlimited&&limit.value!=='0')continue;
+      try{
+        windows.push(normalizeQuotaWindow({connectionId,metricKey:used.metricId,scopeId:'account',scope:'account',used:used.value,
+          limit:unlimited?null:limit.value,limitKind:unlimited?'unlimited':'finite',unit:used.unit,currency:null,
+          kind:rule.kind,windowType:rule.windowType,windowCadence:rule.cadence,windowStart:used.periodStart??null,
+          windowEnd:used.periodEnd??used.resetAt??null,resetAt:used.resetAt??null,
+          timezone:used.periodStart&&used.periodEnd?'UTC':null,observedAt:used.observedAt,
+          sourceRef:'resend.team.usage',quality:'actual',coverage:'complete'}));
+      }catch(cause){if(!(cause instanceof ProviderError))throw cause;}
+    }
+  }
+  return windows;
+}
+
 function mapNanoCaps(connectionId:string, points:readonly ProviderObservation[]): QuotaWindow[] {
   const windows:QuotaWindow[] = [];
   for (const point of points) {
@@ -176,6 +209,7 @@ function mapNanoCaps(connectionId:string, points:readonly ProviderObservation[])
 /** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
 export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
   if (providerId === 'nanogpt') return mapNanoCaps(connectionId,points);
+  if (providerId === 'resend') return mapResendWindows(connectionId,points);
   // OpenRouter purchased and used credits describe balance. Its scoped key budgets come from a separate endpoint.
   // https://openrouter.ai/docs/api/api-reference/credits/get-credits
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key

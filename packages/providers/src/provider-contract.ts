@@ -12,6 +12,9 @@ import {leasewebInvoiceSource} from '../leaseweb/adapter.ts'
 import {mailgunSources} from '../mailgun/adapter.ts'
 import {telnyxSources,telnyxSpec} from '../telnyx/definition.ts'
 import {dataForSeoNames} from '../dataforseo/definition.ts'
+import {brevoSources} from '../brevo/definition.ts'
+import {postmarkMetadata} from '../postmark/definition.ts'
+import {resendDefinition} from '../resend/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -62,6 +65,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
   bird:{balance:['bird-legacy-balance','bird-wallets'],usage:birdDailySources,historicalUsage:birdDailySources,
     quotas:['bird-workspace-quotas','bird-workspace-rates']},
+  brevo:{balance:[brevoSources.plans],quotas:[brevoSources.verticals,brevoSources.master,brevoSources.child],
+    usage:[brevoSources.today,brevoSources.email,brevoSources.sms],historicalUsage:[brevoSources.email,brevoSources.sms],
+    resources:[brevoSources.inventory,brevoSources.child]},
   aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
   betterstack:{billing:['betterstack-usage-overview'],usage:['betterstack-log-volume','betterstack-usage-details'],
     historicalUsage:['betterstack-usage-overview','betterstack-log-volume','betterstack-usage-details'],pricing:['betterstack-pricing'],
@@ -141,9 +147,13 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
   plivo:{billing:['plivo-day-total'],balance:['plivo-account'],usage:plivoUsageSources,
     historicalUsage:['plivo-day-total',...plivoUsageSources]},
+  postmark:{usage:['postmark-sends','postmark-overview','postmark-stream-overview','postmark-delivery'],
+    historicalUsage:['postmark-sends','postmark-overview','postmark-stream-overview'],resources:['postmark-servers','postmark-streams']},
   railway:{billing:['railway-workspace'],usage:['railway-project-usage','railway-service-usage','railway-agent-daily'],
     quotas:['railway-workspace','railway-agent'],resources:['railway-project-usage','railway-service-usage'],
     historicalUsage:['railway-project-usage','railway-service-usage','railway-agent-daily']},
+  resend:{usage:['resend-team-usage','resend-email-metrics','resend-domain-metrics'],quotas:['resend-team-usage'],
+    historicalUsage:['resend-email-metrics','resend-domain-metrics'],resources:['resend-domain-metrics']},
   runpod:{billing:['runpod-daily-billing',...runpodResourceBilling],balance:['runpod-prepaid-balance'],resources:runpodResourceBilling,
     historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
@@ -213,6 +223,19 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       sourceDocsUrl:offer ? 'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetFreeTierUsage.html' : provider.docsUrl}
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
+  if (provider.id === 'postmark') return {...fallback,...postmarkMetadata?.[key]}
+  if (provider.id === 'resend') return {...fallback,...resendDefinition.metadata?.[key]}
+  if (provider.id === 'brevo') {
+    const historical=key==='daily_event_count'||key==='daily_sms_event_count'
+    const sourceDocsUrl=key.startsWith('subaccount_')?'https://developers.brevo.com/reference/get-sub-account-details':
+      key.startsWith('master_')?'https://developers.brevo.com/reference/get-the-details-of-requested-master-account':
+      key==='daily_event_count'?'https://developers.brevo.com/reference/get-smtp-report':
+      key==='daily_sms_event_count'?'https://developers.brevo.com/reference/get-transac-sms-report':
+      key.startsWith('today_')?'https://developers.brevo.com/reference/get-aggregated-smtp-report':provider.docsUrl
+    return {...fallback,grain:historical||key.startsWith('today_')?'daily':'instant',history:historical,
+      scope:key.endsWith('_event_count')||key.startsWith('vertical_')||key.startsWith('subaccount_')||key.startsWith('master_feature_')?
+        'resource':'account',aggregation:historical?'sum':'last',sourceDocsUrl}
+  }
   if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
   if (provider.id==='telnyx') {
     const daily=key.startsWith('daily_'),invoice=key==='invoice_paid'
@@ -497,7 +520,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','bunny','cloudinary','elevenlabs','fal','mailersend','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','brevo','bunny','cloudinary','elevenlabs','fal','mailersend','mistral','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -507,7 +530,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','grafana','heroku','hyperstack','matmul_cloud','mistral','novita','railway','runpod','upcloud',
     'venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
-  if (['cloudflare','oci','mailgun','mailersend','mailjet'].includes(id) || organizationBillingProviders.has(id) ||
+  if (['brevo','cloudflare','oci','mailgun','mailersend','mailjet','resend'].includes(id) || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
@@ -517,6 +540,14 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (['brevo','postmark','resend'].includes(id)) {
+    for(const key of ['billing','pricing','nativeFocus'] as const){
+      capabilities[key]='unsupported'
+      verificationByCapability[key]='planned'
+    }
+    if(id!=='brevo') verificationByCapability.balance='planned'
+    if(id==='postmark') verificationByCapability.quotas='planned'
+  }
   if (['dataforseo','hanzo','nanogpt'].includes(id)) {
     capabilities.nativeFocus='unsupported'
     verificationByCapability.nativeFocus='planned'
@@ -610,8 +641,9 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
+  const browserAuth = ['brevo','resend'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
-    authMethods:provider.connections.map(method => method.kind),docsUrl:provider.docsUrl,capabilities,
+    authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
     verificationByCapability,verificationEvidence,metrics:provider.metrics.map(metric => definition(provider,metric))}
   contracts.set(id,contract)
@@ -642,9 +674,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','dataforseo','hanzo','mailersend','mailgun','mailjet','nanogpt','novita','plivo','railway','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','nanogpt','novita','plivo','postmark','railway','resend','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['dataforseo','gitlab','hetzner','hostinger','mailersend','sentry','telnyx'].includes(id)
+    const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','postmark','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -670,7 +702,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources') ||
       id === 'dataforseo' && ['quotas','pricing'].includes(key) ||
       id === 'hanzo' && ['billing','balance','quotas','resources'].includes(key) ||
-      id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key)
+      id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key) ||
+      id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas'
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'

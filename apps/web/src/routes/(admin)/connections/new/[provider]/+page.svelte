@@ -52,14 +52,24 @@
     {#if data.browserAuthorization}
       <form method="POST" action={data.browserAuthorization.action} class="stack-form">
         <p>{data.browserAuthorization.description}</p>
+        {#if data.browserAuthorization.redirectUri}
+          <div>
+            <p>{t(locale, 'connections.oauthRedirect')}</p>
+            <code class="break-all">{data.browserAuthorization.redirectUri}</code>
+          </div>
+        {/if}
+        {#if data.browserAuthorization.guide}
+          <p><a href={data.browserAuthorization.guide} rel="noreferrer" target="_blank">{t(locale, 'connectionGuide.reference')}</a></p>
+        {/if}
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
           <input name="label" type="text" maxlength="80" value={name} autocomplete="off" required />
         </label>
         {#each data.browserAuthorization.fields as field (field.id)}
           <label class="field">
-            <span>{providerText(locale, provider.id, field.labelKey)}</span>
-            <input name={field.id} type="text" maxlength="80" spellcheck="false" autocomplete="off" required />
+            <span>{field.label}</span>
+            <input name={field.id} type={field.kind === 'secret' ? 'password' : 'text'} maxlength={field.maxLength}
+              spellcheck="false" autocomplete={field.kind === 'secret' ? 'new-password' : 'off'} required={field.required} />
           </label>
         {/each}
         <div>

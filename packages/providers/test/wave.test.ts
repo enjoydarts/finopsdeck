@@ -14,9 +14,7 @@ const example = [
     params:{org_id:neon.organizationId,project_ids:neon.projectId,metrics:'public_network_transfer_bytes,private_network_transfer_bytes,functions_egress_bytes,compute_unit_seconds,root_branch_bytes_month,child_branch_bytes_month,instant_restore_bytes_month,snapshot_storage_bytes_month,extra_branches_month,functions_active_capacity_microseconds,functions_waiting_capacity_microseconds,functions_invocations,ai_gateway_input_tokens,ai_gateway_output_tokens,ai_gateway_total_tokens,ai_gateway_cached_input_tokens,ai_gateway_cache_creation_tokens,ai_gateway_reasoning_tokens,object_storage_bytes_month,object_storage_network_transfer_bytes',granularity:'daily',from:'2026-11-28T00:00:00.000Z',to:'2026-11-29T00:00:00.000Z'},
     ids:['public_network_transfer','private_network_transfer','functions_egress'],values:['9007199254740993','0','1024'],resource:'project/example-day-123'},
   {id:'github',credentials:github,origin:'https://api.github.com',path:'/organizations/example-org/settings/billing/ai_credit/usage',params:{year:'2026',month:'11',day:'28'},
-    ids:['daily_ai_credit_cost','daily_ai_gross_amount','daily_ai_discount_amount','daily_ai_gross_credits','daily_ai_discount_credits','daily_ai_net_credits'],values:['1.00000000000000001','1.00000000000000001','0','100.000000000000001','0','100.000000000000001'],resource:'organization/example-org'},
-  {id:'brevo',credentials:key,origin:'https://api.brevo.com',path:'/v3/smtp/statistics/aggregatedReport',params:{days:'1'},
-    ids:['today_requests','today_delivered'],values:['950','918'],resource:'account'}
+    ids:['daily_ai_credit_cost','daily_ai_gross_amount','daily_ai_discount_amount','daily_ai_gross_credits','daily_ai_discount_credits','daily_ai_net_credits'],values:['1.00000000000000001','1.00000000000000001','0','100.000000000000001','0','100.000000000000001'],resource:'organization/example-org'}
 ]
 for (const value of example) {
   test(value.id + ' uses the scoped read and returns exact measurements', async () => {
@@ -37,10 +35,7 @@ for (const value of example) {
         assert.equal(headers.get('user-agent'),'FinOpsDeck')
         assert.equal(headers.get('x-github-api-version'),'2026-03-10')
       }
-      if (value.id === 'brevo') {
-        assert.equal(headers.get('api-key'),key.apiKey)
-        assert.equal(headers.has('authorization'),false)
-      } else assert.equal(headers.get('authorization'),'Bearer ' + key.apiKey)
+      assert.equal(headers.get('authorization'),'Bearer ' + key.apiKey)
       return json(payload)
     })
     assert.equal(calls,value.id === 'github' ? 3 : 2)
@@ -49,14 +44,37 @@ for (const value of example) {
     for (const observation of observations) {
       assert.equal(observation.resourceId,value.resource)
       assert.equal(observation.coverage,value.id === 'neon' ? 'resource' : 'account')
-      if (value.id !== 'brevo') {
-        assert.equal(observation.periodStart,'2026-11-28T00:00:00.000Z')
-        assert.equal(observation.periodEnd,'2026-11-29T00:00:00.000Z')
-      }
+      assert.equal(observation.periodStart,'2026-11-28T00:00:00.000Z')
+      assert.equal(observation.periodEnd,'2026-11-29T00:00:00.000Z')
     }
     if (value.id === 'github') assert.equal(observations[0]?.currency,'USD')
   })
 }
+test('Brevo retains all present aggregate event counts when the other reads are denied', async () => {
+  const payload = await fixture('brevo')
+  const paths:string[] = []
+  const points = await collectProvider('brevo',key,asOf,async (input,init) => {
+    const url = new URL(String(input))
+    paths.push(url.pathname+url.search)
+    assert.equal(url.origin,'https://api.brevo.com')
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    const headers = new Headers(init?.headers)
+    assert.equal(headers.get('api-key'),key.apiKey)
+    assert.equal(headers.has('authorization'),false)
+    return url.pathname==='/v3/smtp/statistics/aggregatedReport'?json(payload):new Response(null,{status:403})
+  })
+  assert.deepEqual(paths.sort(),[
+    '/v3/account','/v3/smtp/statistics/aggregatedReport?days=1',
+    '/v3/smtp/statistics/reports?limit=2&startDate=2026-11-28&endDate=2026-11-28',
+    '/v3/transactionalSMS/statistics/reports?startDate=2026-11-28&endDate=2026-11-28'
+  ])
+  assert.deepEqual(points.map(p=>[p.metricId,p.resourceId,p.value]),[
+    ['brevo.today_requests','account','950'],['brevo.today_delivered','account','918'],
+    ['brevo.today_event_count','event/hardBounces','6'],['brevo.today_event_count','event/softBounces','7']
+  ])
+  assert.ok(points.every(p=>p.reportedDate==='2026-11-29'&&p.periodStart===undefined&&p.periodEnd===undefined))
+})
 test('rejects mismatched resources, report dates and incomplete costs', async () => {
   const report = JSON.parse(await fixture('github'))
   for (const invalid of [{...report,organization:'another-org'}, {...report,timePeriod:{year:2026}},

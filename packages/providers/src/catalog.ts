@@ -20,6 +20,9 @@ import { sentryOrigins } from '../../plugin-sdk/src/sentry.ts'
 import { hetznerMetrics } from '../hetzner/definition.ts'
 import { mailgunOrigins } from '../../plugin-sdk/src/mailgun.ts'
 import { mailgunMaxRequests } from '../mailgun/adapter.ts'
+import {brevoMetrics} from '../brevo/definition.ts'
+import {postmarkMetrics} from '../postmark/definition.ts'
+import {resendDefinition} from '../resend/definition.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const twilioLegacyFields: readonly CredentialField[] = [
@@ -57,7 +60,7 @@ function manifest(def: ProviderDefinition): Manifest {
   const additionalScopes: Record<string,readonly string[]> = {
     aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'],
     supabase: ['organizations_read','organization_projects_read','analytics_usage_read','infra_add_ons_read','organization_admin_read'],
-    fal: ['auth:keys:read','account:users:read'], brevo: ['Account: Read'], sendgrid: ['stats.global.read'],
+    fal: ['auth:keys:read','account:users:read'], sendgrid: ['stats.global.read'],
     mailersend: ['analytics_read','domains_read']
   }
   const origins = typeof def.origin === 'string' ? [def.origin] : def.origin ?? []
@@ -220,9 +223,9 @@ export const providerCatalog: readonly Manifest[] = [
     metrics:[['daily_ai_credit_cost','money','cost']]
   }),
   manifest({
-    id:'brevo', name:'Brevo', category:'email', docsUrl:'https://developers.brevo.com/reference/get-aggregated-smtp-report',
-    origin:'https://api.brevo.com', capabilities:['usage'], auth:'api_key', risk:'read_only', scopes:['Transactional email: Read'],
-    metrics:[['today_requests','requests','period_total'],['today_delivered','emails','period_total']]
+    id:'brevo', name:'Brevo', category:'email', docsUrl:'https://developers.brevo.com/reference/get-account',
+    origin:'https://api.brevo.com', capabilities:['usage','balance','quota'], auth:'api_key', risk:'broad', maxRequests:5,
+    scopes:['Account and transactional email/SMS statistics'],metrics:brevoMetrics
   }),
   manifest({
     id:'mailgun', name:'Mailgun', category:'email', docsUrl:'https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit',
@@ -269,11 +272,7 @@ export const providerCatalog: readonly Manifest[] = [
     origin:'https://openrouter.ai', capabilities:['usage','balance','cost'], auth:'api_key', risk:'broad', scopes:['Organization scope · Read only'],
     metrics:[['credits_purchased','money','counter'], ['credits_used','money','counter'], ['remaining_credits','money','balance']]
   }),
-  manifest({
-    id:'resend', name:'Resend', category:'email', docsUrl:'https://resend.com/docs/api-reference/usage/retrieve-usage',
-    origin:'https://api.resend.com', capabilities:['usage','quota'], auth:'api_key', risk:'broad',
-    metrics:[['daily_emails','emails','gauge'], ['daily_limit','emails','limit'], ['monthly_emails','emails','period_total'], ['monthly_limit','emails','limit']]
-  }),
+  manifest(resendDefinition),
   manifest({
     id:'upstash', name:'Upstash Redis', category:'database', docsUrl:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
     origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:upstashFields, maxRequests:9, scopes:['Read Only'],
@@ -319,9 +318,9 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'postmark', name:'Postmark', category:'email', docsUrl:'https://postmarkapp.com/developer/api/stats-api#get-sent-counts',
-    origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad', maxRequests:13,
+    origin:'https://api.postmarkapp.com', capabilities:['usage'], auth:'api_token', risk:'broad', maxRequests:16,
     fields:[{id:'accountToken',kind:'secret',labelKey:'accountToken',required:true}],
-    metrics:[['daily_emails_sent','emails','period_total']]
+    metrics:postmarkMetrics
   }),
   manifest({
     id:'fal', name:'fal.ai', category:'ai', docsUrl:'https://fal.ai/docs/platform-apis/v1/account/billing',

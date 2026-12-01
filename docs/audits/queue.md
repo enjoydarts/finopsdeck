@@ -17,7 +17,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Better Stack | Experimental | [Batch 13](better-stack.md) | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/overview/) |
 | Bird (MessageBird) | Experimental | [Batch 21](bird.md) | [Vendor documentation](https://bird.com/openapi.json) |
 | Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
-| Brevo | Experimental | Pending | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
+| Brevo | Experimental | [Batch 23](brevo.md) | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
 | BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
 | BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
@@ -74,10 +74,10 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
 | Plivo | Experimental | [Batch 21](plivo.md) | [Vendor documentation](https://www.plivo.com/docs/account/api/usage-summary) |
 | PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |
-| Postmark | Experimental | Pending | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
+| Postmark | Experimental | [Batch 23](postmark.md) | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
 | Qdrant Cloud | Experimental | [Batch 7](qdrant.md) | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
 | Railway | Experimental | [Batch 13](railway.md) | [Vendor documentation](https://docs.railway.com/integrations/api) |
-| Resend | Experimental | Pending | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
+| Resend | Experimental | [Batch 23](resend.md) | [Vendor documentation](https://resend.com/docs/api-reference/usage/retrieve-usage) |
 | Runpod | Experimental | [Batch 10](runpod.md) | [Vendor documentation](https://docs.runpod.io/api-reference-v2/billing/get-aggregated-billing-history) |
 | Sauce Labs | Experimental | Pending | [Vendor documentation](https://docs.saucelabs.com/dev/api/accounts/#get-user-concurrency) |
 | Scaleway | Experimental | [Batch 7](scaleway.md) | [Vendor documentation](https://www.scaleway.com/en/developers/api/billing/consumption) |

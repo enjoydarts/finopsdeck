@@ -20,7 +20,8 @@ export function nextHistoryDate(date: string, providerId: string) {
 
 export function historyRange(from: unknown, to: unknown, providerId: string, now = Date.now()) {
   const cadence = providerHistoryCadence(providerId);
-  if (!cadence || !historyDate(from) || !historyDate(to) || from > to || Date.parse(to) + dayMilliseconds > now) return null;
+  const closeOffset = providerId==='brevo' ? 12*3_600_000 : providerId==='postmark' ? 5*3_600_000 : 0;
+  if (!cadence || !historyDate(from) || !historyDate(to) || from > to || Date.parse(to) + dayMilliseconds + closeOffset > now) return null;
   const earliest = providerHistoryFloor(providerId,now);
   const start = earliest && from < earliest ? earliest : from;
   const first = cadence === 'month' ? monthEnd(start) : start;

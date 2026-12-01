@@ -1,3 +1,5 @@
+import {resendUsageAdapter} from '../resend/adapter.ts'
+import {brevoToday} from '../brevo/adapter.ts'
 import { supabaseAdapter } from '../supabase/adapter.ts'
 import { elevenlabsSubscriptionAdapter } from '../elevenlabs/adapter.ts'
 import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
@@ -5,7 +7,6 @@ import { awsAdapter } from '../aws/adapter.ts'
 import { ociUsageAdapter } from '../oci/adapter.ts'
 import { waveAdapters } from './usage-adapters.ts'
 import { mailgunPrimaryAdapter } from '../mailgun/adapter.ts'
-import { combineDecimals } from '../../plugin-sdk/src/validation.ts'
 import { additionalAdapters } from './report-adapters.ts'
 import { usageExpansionAdapters } from './usage-expansion-adapters.ts'
 import { cloudCdnAdapters } from './cloud-cdn-adapters.ts'
@@ -15,7 +16,7 @@ import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats } from './platform-supplemental.ts'
 import { openRouterCredits } from '../openrouter/adapter.ts'
 import { digitalOceanBalanceAdapter } from './digitalocean-billing.ts'
-import { decimal, instant, object, readDecimalFields, utcCalendarMonth, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type WithdrawnCost } from '../../plugin-sdk/src/index.ts'
+import { decimal, object, readDecimalFields, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type WithdrawnCost } from '../../plugin-sdk/src/index.ts'
 
 export { observations } from './observations.ts'
 
@@ -80,34 +81,13 @@ function deepseek(payload: Record<string,unknown>): RawMetric[] {
   return metrics
 }
 
-function resend(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (payload.object !== 'usage') throw new ProviderError('invalid_response')
-  const emails = object(payload.emails)
-  const metrics: RawMetric[] = []
-  for (const window of ['daily','monthly'] as const) {
-    const row = object(emails[window])
-    const details: Details = {}
-    if (row.resets_at != null) details.resetAt = instant(row.resets_at)
-    if (window === 'monthly') {
-      const reference = details.resetAt ? new Date(Date.parse(details.resetAt) - 1).toISOString() : ctx.asOf
-      Object.assign(details, utcCalendarMonth(reference))
-    }
-    metrics.push([window + '_emails', row.used, details])
-    if (row.limit !== null) metrics.push([window + '_limit', row.limit, details])
-    if (row.limit != null) {
-      const remaining = combineDecimals(decimal(row.limit,true),decimal(row.used,true),'subtract')
-      metrics.push([window + '_remaining',remaining.startsWith('-') ? '0' : remaining,details])
-    }
-  }
-  return metrics
-}
-
 export const adapters = new Map<string,Adapter>([
   ['supabase', supabaseAdapter],
   ['aws', awsAdapter],
   ['oci', ociUsageAdapter],
   ...additionalAdapters,
   ...waveAdapters,
+  ['brevo',brevoToday],
   ['mailgun',mailgunPrimaryAdapter],
   ...usageExpansionAdapters,
   ...cloudCdnAdapters,
@@ -116,7 +96,7 @@ export const adapters = new Map<string,Adapter>([
   ...organizationUsageAdapters,
   ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
   ['openrouter', openRouterCredits],
-  ['resend', {path:'/usage', auth:'bearer', decode:resend}],
+  ['resend', resendUsageAdapter],
   ['upstash', {path:'/v2/redis/stats/{databaseId}?period=1h', auth:'basic', decode:upstashStats}],
   ['digitalocean', digitalOceanBalanceAdapter],
   ['elevenlabs', elevenlabsSubscriptionAdapter]
