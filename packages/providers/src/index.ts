@@ -10,7 +10,7 @@ import { collectOpenRouterReports } from '../openrouter/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
 export type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
-import { adapters, observations } from './collectors.ts'
+import { adapters, observations, type Adapter } from './collectors.ts'
 import { isCostObservation } from './observations.ts'
 import { organizationBilling } from './organization-billing.ts'
 import { expansionAdapters } from '../expansion/adapters.ts'
@@ -26,6 +26,7 @@ export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from '.
 export {listSentryResources,collectSentryResourcePage,sentryPageSize,listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
 export {listPostmarkResources,collectPostmarkResourcePage,postmarkPageSize} from './postmark-account.ts'
 import {collectCloudinaryAccount} from './cloudinary-account.ts'
+import {cloudinaryAdmin,cloudinaryHistoryFloor} from '../cloudinary/admin.ts'
 import {collectPostmarkAccountPage,postmarkServerManifest} from './postmark-account.ts'
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
@@ -48,6 +49,13 @@ function resourceFor(id: string, credentials: Record<string,string>) {
 
 function providerAdapter(id: string) {
   return organizationBilling.get(id)?.adapter ?? expansionAdapters.get(id) ?? adapters.get(id)
+}
+
+function reportEnabled(report: Adapter, credentials: Readonly<Record<string,string>>) {
+  if (report.source === 'fal-organization-usage') return credentials.falReportScope === 'organization'
+  if (report.source === 'fal-model-analytics') return Boolean(credentials.falModelEndpoints)
+  if (report.source === 'fal-serverless-analytics') return Boolean(credentials.falServerlessEndpoints)
+  return true
 }
 
 export function findPlugin(id: string): ProviderPlugin | undefined {
@@ -130,9 +138,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return billing.collect(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
   }
-  if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) {
+  if (id === 'cloudinary') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return collectCloudinaryAccount(plugin.manifest,credentials,now,fetcher)
+    if (Object.hasOwn(credentials,'provisioningAccountId')) return collectCloudinaryAccount(plugin.manifest,credentials,now,fetcher)
+    return collectReports(plugin.manifest,credentials,[{adapter:cloudinaryAdmin,asOf:now,resourceId:'environment/'+credentials.cloudName}],fetcher)
   }
   if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor)
@@ -146,7 +155,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
     id === 'postmark' ? postmarkServerManifest(plugin.manifest) : id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = providerAdapter(id)
-  const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
+  const supplemental = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false && reportEnabled(report,credentials)) ?? []
   if (adapter && (supplemental.length || id === 'ionos_cloud') && cursor === undefined) {
     validateCredentials(manifest,credentials)
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
@@ -176,6 +185,7 @@ export function providerHistoryCadence(id: string): 'day' | 'month' | undefined 
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'cloudinary') return cloudinaryHistoryFloor(now)
   if (id === 'neon') return neonHistoryFloor(now)
   if (id === 'github') return githubHistoryFloor(now)
   if (id === 'upcloud') return upcloudHistoryFloor
@@ -189,7 +199,7 @@ export function providerHistoryFloor(id: string, now: number) {
     return new Date(earliest).toISOString().slice(0,10)
   }
   const documentedRetention: Record<string,number> = {
-    cloudflare:90, openrouter:30, upstash:upstashHistoryDays, cloudinary:90, mailersend:183
+    cloudflare:90, openrouter:30, upstash:upstashHistoryDays, mailersend:183
   }
   const days = documentedRetention[id]
   return days ? new Date(now - days * 86_400_000).toISOString().slice(0,10) : undefined
@@ -236,14 +246,14 @@ export async function collectProviderHistory(
   const isMonthEnd = end.slice(8,10) === '01'
   const resourceId = adapters.get(id)?.resourceId?.(credentials) ?? resourceFor(id,credentials)
   const reports = id === 'cloudflare' ? [] : historyAdapters(id).flatMap((adapter): CollectionReport[] => {
-      if (adapter.history === 'month' && !isMonthEnd) return []
+      if (adapter.history === 'month' && !isMonthEnd || !reportEnabled(adapter,credentials)) return []
       // These two reports have different documented history floors.
       if ((adapter.source === 'novita-invoice' && date < '2025-10-01') ||
           (adapter.source === 'novita-key' && date < '2026-01-01')) return []
       const asOf = adapter.window === 'current_utc_billing_month' ? start :
         adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : end
       if (asOf > now) return []
-      return [{adapter,asOf,resourceId}]
+      return [{adapter,asOf,resourceId,collectedAt:id === 'wasabi' || id === 'fal' ? now : undefined}]
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   if (id === 'atlas_cloud') reports.push({adapter:atlasBalance,asOf:now,resourceId,identityOnly:true})
@@ -257,6 +267,8 @@ export async function collectProviderHistory(
     observations:result.observations.filter(point => point.reportedDate === date || (
       point.periodStart && point.periodEnd && point.periodStart < point.periodEnd && point.periodEnd <= now &&
       point.periodEnd > start && point.periodStart < end
+    ) || (id === 'fal' && isMonthEnd && point.metricId === 'fal.focus_invoice_billed_cost' &&
+      point.periodStart?.slice(0,7) === date.slice(0,7) && point.periodEnd && point.periodEnd <= now
     ) || (id === 'novita' && isMonthEnd && point.reportedDate === date.slice(0,7) + '-01' &&
       point.periodEnd && point.periodEnd <= now)).map(point => ({...point,observedAt:now}))
   }

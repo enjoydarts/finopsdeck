@@ -22,6 +22,7 @@ type Details = Partial<Pick<ProviderObservation,
 export interface ReadContext {
   readonly manifest: Manifest
   readonly asOf: string
+  readonly collectedAt?: string
   readonly resourceId: string
   readonly tenancyOcid?: string
   readonly billingCurrency?: string
@@ -35,7 +36,7 @@ export interface Adapter extends Endpoint {
   decodeSnapshotArchive?: Decoder
   decodeWithdrawnCosts?: (payload: Record<string,unknown>,ctx: ReadContext) => readonly WithdrawnCost[]
   /** Verified account identifier from the billing profile read with these same credentials. */
-  decodeBillingAccountId?: (payload: Record<string,unknown>) => string
+  decodeBillingAccountId?: (payload: Record<string,unknown>) => string | undefined
   pagination?: {maxRequests: number; read(http: ProviderContext['http'],asOf: string): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   source?: string

@@ -56,6 +56,7 @@ export const nextCloudGuides: readonly (readonly [string, ConnectionGuide])[] = 
     url:'https://docs.wasabi.com/apidocs/generating-a-wasabi-stats-api-key',
     steps:[
       ['assign','WasabiAccountStatsAccess'],
+      ['assign','WasabiBucketStatsAccess'],
       ['open','Wasabi Console → Access Keys'],
       ['choose','Create New Access Key'],
       ['copy','Access Key','accessKeyId'],

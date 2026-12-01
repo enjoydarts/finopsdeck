@@ -257,7 +257,10 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ...declared(cloudinaryCountFields),...declared(cloudinaryMediaFields),
     ['storage_usage_percent','percent','gauge'],['bandwidth_usage_percent','percent','gauge'],
     ['credit_usage_percent','percent','gauge'],['transformation_usage_percent','percent','gauge'],
-    ['transformation_breakdown_usage','units','gauge']
+    ['transformation_breakdown_usage','units','gauge'],
+    ['credit_cycle_breakdown','credits','gauge'],['monthly_cycle_credits_used','credits','gauge'],
+    ['monthly_cycle_credit_breakdown','credits','gauge'],
+    ['admin_hourly_request_limit','requests','limit'],['admin_hourly_requests_remaining','requests','gauge']
   ],
   upstash:[...declared(upstashDailyFields.slice(3)),...declared(upstashMonthlyFields),...declared(upstashLiveFields),...declared(upstashLimitFields),
     ['connections','count','gauge'],['rest_connections','count','gauge'],['keys','count','gauge'],
@@ -287,6 +290,14 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ['daily_billed_usage_cost','money','cost'],['daily_billed_usage_subtotal','money','cost'],
     ['daily_billed_usage_discount','money','cost'],['daily_billing_events','requests','period_total'],
     ['daily_estimated_usage_cost','money','cost'],['daily_estimated_usage_subtotal','money','cost'],
-    ['daily_estimated_usage_discount','money','cost']
+    ['daily_estimated_usage_discount','money','cost'],
+    ['focus_invoice_billed_cost','money','cost'],['focus_invoice_unidentified_cost','money','gauge'],
+    ['focus_estimated_cost','money','gauge'],
+    ['model_usage_quantity','units','gauge'],['model_unit_price','money_per_unit','gauge'],['model_estimated_cost','money','gauge'],
+    ['serverless_machine_seconds','seconds','gauge'],['serverless_unit_price','money_per_unit','gauge'],['serverless_estimated_cost','money','gauge'],
+    ['model_requests','requests','gauge'],['model_successful_requests','requests','gauge'],['model_failed_requests','requests','gauge'],
+    ['serverless_requests','requests','gauge'],['serverless_successful_requests','requests','gauge'],['serverless_failed_requests','requests','gauge'],
+    ['model_billable_seconds','seconds','gauge'],['serverless_billable_seconds','seconds','gauge'],
+    ['organization_usage_quantity','units','gauge'],['organization_estimated_cost','money','gauge']
   ]
 }

@@ -90,11 +90,12 @@ test('Compute Network preserves the reported USD value and cumulative credits se
 
 test('Wasabi preserves account storage, ingress and egress and validates reporting time and count', async () => {
   const path = '/v1/standalone/utilizations?pageNum=0&pageSize=100&from=2026-11-18&to=2026-11-19'
-  const stats = {StartTime:'2026-11-18T00:00:00Z',EndTime:'2026-11-19T00:00:00Z',
+  const stats = {AcctNum:4321,UtilizationNum:778,StartTime:'2026-11-18T00:00:00Z',EndTime:'2026-11-19T00:00:00Z',
     CreateTime:'2026-11-19T02:21:09Z',RawStorageSizeBytes:19932281837,
     DownloadBytes:0,UploadBytes:36784,NumAPICalls:22}
   const fetcher = (count: number) => read('https://stats.wasabisys.com',{
-    [path]:{PageInfo:{RecordCount:count,PageCount:1,PageSize:100,PageNum:0},Records:[stats]}
+    [path]:{PageInfo:{RecordCount:count,PageCount:1,PageSize:100,PageNum:0},Records:[stats]},
+    [path.replace('utilizations?', 'utilizations/bucket?')]:[]
   },'authorization','fixture-access:fixture-secret')
   const values = {accessKeyId:'fixture-access',secretAccessKey:'fixture-secret'}
   const page = await collectProviderPage('wasabi',values,asOf,undefined,fetcher(1))
@@ -103,5 +104,7 @@ test('Wasabi preserves account storage, ingress and egress and validates reporti
     ['wasabi.daily_download_bytes','0','bytes'],['wasabi.daily_api_requests','22','requests']
   ])
   assert.equal(page.observations[0]?.providerUpdatedAt,'2026-11-19T02:21:09.000Z')
-  await assert.rejects(collectProviderPage('wasabi',values,asOf,undefined,fetcher(2)),{code:'invalid_response'})
+  const incomplete = await collectProviderPage('wasabi',values,asOf,undefined,fetcher(2))
+  assert.equal(incomplete.error,'invalid_response')
+  assert.equal(incomplete.observations.length,0)
 })

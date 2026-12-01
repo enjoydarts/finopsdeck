@@ -36,5 +36,11 @@
   "credit_usage_percent": "额度 用量 百分比",
   "transformation_usage_percent": "转换 用量 百分比",
   "transformation_breakdown_usage": "转换 用量 明细",
-  "provisioningAccountId": "Provisioning API 账户 ID"
+  "provisioningAccountId": "Provisioning API 账户 ID",
+  "apiRegion": "Admin API 区域（us、eu、ap；使用 Provisioning 时留空）",
+  "credit_cycle_breakdown": "计费周期积分明细",
+  "monthly_cycle_credits_used": "月度子周期已用积分",
+  "monthly_cycle_credit_breakdown": "月度子周期积分明细",
+  "admin_hourly_request_limit": "Admin API 每小时请求上限",
+  "admin_hourly_requests_remaining": "Admin API 每小时剩余请求数"
 }

@@ -36,5 +36,11 @@
   "credit_usage_percent": "Credit usage percentage",
   "transformation_usage_percent": "Transformation usage percentage",
   "transformation_breakdown_usage": "Transformation usage breakdown",
-  "provisioningAccountId": "Provisioning account ID"
+  "provisioningAccountId": "Provisioning account ID",
+  "apiRegion": "Admin API region (us, eu, ap; leave blank for provisioning)",
+  "credit_cycle_breakdown": "Cycle credit breakdown",
+  "monthly_cycle_credits_used": "Monthly subcycle credits used",
+  "monthly_cycle_credit_breakdown": "Monthly subcycle credit breakdown",
+  "admin_hourly_request_limit": "Hourly Admin API request limit",
+  "admin_hourly_requests_remaining": "Hourly Admin API requests remaining"
 }

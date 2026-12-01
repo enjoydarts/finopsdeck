@@ -86,33 +86,17 @@ test('Neon Free project usage survives a history permission denial', async () =>
   ])
 })
 
-test('fal historical expense uses complete billed events and keeps estimates separate', async () => {
-  const page = await collectProviderHistory('fal',{apiKey},'2026-11-12',asOf,async input => {
-    const url = new URL(String(input))
-    assert.equal(url.searchParams.get('start'),'2026-11-12T00:00:00.000Z')
-    assert.equal(url.searchParams.get('end'),'2026-11-13T00:00:00.000Z')
-    if (url.pathname.endsWith('/usage')) return read({summary:[{currency:'USD',cost_total:3.25,cost_subtotal:3.5,cost_discount:0.25}],
-      has_more:false,next_cursor:null})
-    if (url.pathname.endsWith('/billing-events')) return read({billing_events:[{timestamp:'2026-11-12T15:02:00.000Z',
-      cost_total:2.75,cost_subtotal:3,cost_discount:0.25}],has_more:false,next_cursor:null})
-    return assert.fail('Unexpected endpoint')
-  })
-  assert.deepEqual(page.observations.filter(row=>row.metricId.endsWith('_usage_cost')).map(row=>[row.value,row.quality,row.observedAt]),[
-    ['3.25','estimated',asOf],['2.75','actual',asOf]
-  ])
-})
-
 test('Cloudinary history requests the selected date and attributes the report to the same environment', async () => {
   const credentials = {apiKey,cloudName:'fixture-cloud',keyId:'key-id'}
   const page = await collectProviderHistory('cloudinary',credentials,'2026-11-10',asOf,async input => {
     const url = new URL(String(input))
-    assert.equal(url.pathname,'/v1_1/fixture-cloud/usage')
-    assert.equal(url.searchParams.get('date'),'2026-11-10')
+    assert.equal(url.pathname,'/v1_1/fixture-cloud/usage/2026-11-10')
+    assert.equal(url.search,'')
     return read({date_requested:'2026-11-10T00:00:00Z',credits:{usage:4.25,limit:25}})
   })
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.unit,row.resourceId,row.periodStart]),[
-    ['cloudinary.credits_used','4.25','credits','environment/fixture-cloud','2026-11-10T00:00:00.000Z'],
-    ['cloudinary.credit_limit','25','credits','environment/fixture-cloud','2026-11-10T00:00:00.000Z']
+  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.unit,row.resourceId,row.reportedDate,row.periodStart]),[
+    ['cloudinary.credits_used','4.25','credits','environment/fixture-cloud','2026-11-10',undefined],
+    ['cloudinary.credit_limit','25','credits','environment/fixture-cloud','2026-11-10',undefined]
   ])
 })
 

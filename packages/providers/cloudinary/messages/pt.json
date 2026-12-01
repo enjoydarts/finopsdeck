@@ -36,5 +36,11 @@
   "credit_usage_percent": "Crédito uso percentual",
   "transformation_usage_percent": "Transformação uso percentual",
   "transformation_breakdown_usage": "Transformação uso detalhamento",
-  "provisioningAccountId": "ID da conta de aprovisionamento"
+  "provisioningAccountId": "ID da conta de aprovisionamento",
+  "apiRegion": "Região da API Admin (us, eu, ap; deixar em branco para Provisioning)",
+  "credit_cycle_breakdown": "Detalhe dos créditos do ciclo",
+  "monthly_cycle_credits_used": "Créditos usados no subciclo mensal",
+  "monthly_cycle_credit_breakdown": "Detalhe dos créditos do subciclo mensal",
+  "admin_hourly_request_limit": "Limite horário de pedidos da API Admin",
+  "admin_hourly_requests_remaining": "Pedidos restantes da API Admin nesta hora"
 }

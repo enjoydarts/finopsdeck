@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { utcCalendarMonth, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, fastlyProductRegionCost, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { calendarMonthSnapshotMetrics, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -100,6 +100,11 @@ export const auditedCostObservations = `(
       AND daily.charge_period_start = m.period_start AND daily.charge_period_end = m.period_end
       AND (daily.billing_currency = m.currency OR (m.unit <> 'money' AND m.currency = ''))
   ))
+  AND (m.metric_id <> '${falInvoiceCharge}' OR EXISTS (
+    SELECT 1 FROM cost_records invoice WHERE invoice.connection_id = m.connection_id AND invoice.metric_id = m.metric_id
+      AND invoice.resource_id = m.resource_id AND invoice.observed_at = m.observed_at AND invoice.billing_currency = m.currency
+      AND invoice.mapping_version = 'fal/1'
+  ))
 )`;
 
 export const currentNovitaInvoiceRows = `
@@ -145,12 +150,32 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
   return statements;
 }
 
+export async function retireFalInvoiceCharges(db: D1Database,
+  job: {connectionId:string;generation:number;leaseToken:string;observedAt:string;historyDate?:string}, page: CollectionPage,
+  period: {periodStart:string;periodEnd:string}) {
+  const source = page.sources?.find(source => source.id === 'fal-focus-invoice');
+  if (!source || source.status === 'unavailable') return [];
+  const accounts = await falInvoiceAccountKeys(page.observations);
+  const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills
+    WHERE connection_id = c.id AND status = 'pending' AND next_date = ?)` : '';
+  // A successful export replaces prior coverage over the same charge month. An empty
+  // export only establishes the scope of this connection. Preserve the old evidence.
+  return [db.prepare(`UPDATE cost_records SET mapping_version = 'fal/superseded'
+    WHERE metric_id = '${falInvoiceCharge}' AND mapping_version = 'fal/1'
+      AND charge_period_start >= ? AND charge_period_end <= ? AND observed_at < ?
+      AND (connection_id = ? OR billing_account_key IN (SELECT value FROM json_each(?)))
+      AND EXISTS (SELECT 1 FROM connections c WHERE c.id = ? AND c.provider_id = 'fal'
+        AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard})`)
+    .bind(period.periodStart,period.periodEnd,job.observedAt,job.connectionId,JSON.stringify(accounts),
+      job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : []))];
+}
+
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
     WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
-      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily')
+      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded')
       AND ${activeNovitaInvoice('m')}
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.reported_date,
@@ -203,7 +228,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   const scoped = new Map<string,MonthlyRow[]>();
   let ambiguous = false;
   for (const row of rows) {
-    if (superseded.has(row)) continue;
+    if (superseded.has(row) || row.metricId === falInvoiceCharge) continue;
     const identity = row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
@@ -247,6 +272,15 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
     }
   }
   const billable = selected.filter(row => !overlapping.has(row) && (row.scope === 'account' || !accounts.has(providerCurrency(row))));
+  // Account and organization exports can both contain the same pooled billing customer.
+  const falMonths = Map.groupBy(rows.filter(row => row.metricId === falInvoiceCharge && row.billingAccountKey && row.chargePeriodStart),
+    row => JSON.stringify([row.billingAccountKey,row.chargePeriodStart!.slice(0,7)]));
+  for (const rows of falMonths.values()) {
+    const latest = rows.sort(latestFirst)[0]!;
+    const snapshot = rows.filter(row => row.connectionId === latest.connectionId && row.observedAt === latest.observedAt);
+    selected.push(...snapshot);
+    billable.push(...snapshot);
+  }
   return {selected,billable,ambiguous:ambiguous || billable.length < selected.length};
 }
 
@@ -341,8 +375,9 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   return db.prepare(`${projection}
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
-        'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day') AND m.observed_at <= ? AND
-      ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
+        'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day',
+        'fal/superseded') AND m.observed_at <= ? AND
+      (((m.grain = 'daily' OR m.metric_id = '${falInvoiceCharge}') AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)
     .bind(asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf] : []),...scopeArgs,
@@ -390,7 +425,8 @@ export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) 
     if (latest === null || row.observedAt > latest) latest = row.observedAt;
   }
   const partial = reported.ambiguous || Object.values(reportedByProvider).some(spend => spend.partial);
-  const billedPartial = billedSelection.ambiguous || billedSelection.billable.some(row => row.completeness === 'partial' || row.grain === 'daily');
+  const billedPartial = billedSelection.ambiguous || billedSelection.billable.some(row =>
+    row.completeness === 'partial' || row.grain === 'daily' || row.metricId === falInvoiceCharge);
   const utcPartial = utcReported.ambiguous || utcReported.billable.some(row => row.completeness === 'partial' || row.grain === 'daily');
   return {
     ...billed,

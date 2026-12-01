@@ -9,6 +9,7 @@ export interface CollectionReport {
   adapter: Adapter
   asOf: string
   resourceId: string
+  collectedAt?: string
   receivedAt?: () => string
   identityOnly?: true
 }
@@ -34,8 +35,8 @@ export async function collectReports(
   const withdrawnCosts: WithdrawnCost[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','digitalocean','dnsimple','heroku','hyperstack',
-    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
+  const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','cloudinary','digitalocean','dnsimple','fal','heroku','hyperstack',
+    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr','wasabi'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -44,7 +45,7 @@ export async function collectReports(
   let retryAt = 0
   let completed = false
   let billingAccountId: string | undefined
-  async function read({adapter,asOf,resourceId,receivedAt,identityOnly}: CollectionReport) {
+  async function read({adapter,asOf,resourceId,collectedAt,receivedAt,identityOnly}: CollectionReport) {
     let status: number | undefined
     const observedFetch: typeof fetch = async (input,init) => {
       const response = await fetcher(input,init)
@@ -54,7 +55,7 @@ export async function collectReports(
     try {
       const http = createProviderHttp(manifest,adapter,values,logResponseStatus ? observedFetch : fetcher,undefined,asOf)
       const payload = await (adapter.pagination ? adapter.pagination.read(http,asOf) : http.get())
-      const ctx = {manifest,asOf:receivedAt ? instant(receivedAt(),true) : asOf,
+      const ctx = {manifest,asOf:receivedAt ? instant(receivedAt(),true) : asOf,collectedAt,
         resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
       const raw = adapter.decodeResponse ? adapter.decodeResponse(payload,ctx) : adapter.decode(object(payload),ctx)
@@ -92,6 +93,16 @@ export async function collectReports(
         }
       }
     }))
+    if (manifest.id === 'wasabi') {
+      const account = results[sourceIds.indexOf('wasabi-account-stats')]
+      const bucketIndex = sourceIds.indexOf('wasabi-bucket-stats')
+      const bucket = results[bucketIndex]
+      if (account?.status === 'fulfilled' && bucket?.status === 'fulfilled' &&
+          account.value.billingAccountId && bucket.value.billingAccountId &&
+          account.value.billingAccountId !== bucket.value.billingAccountId) {
+        results[bucketIndex] = {status:'rejected',reason:new ProviderError('invalid_response')}
+      }
+    }
     for (const [index,result] of results.entries()) {
       const id = sourceIds[index]!
       const {adapter} = batch[index]!

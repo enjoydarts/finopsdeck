@@ -266,7 +266,7 @@
     ]
   },
   "provider/cloudinary": {
-    "revision": "573e4a00a24e8981134d7502668fbf908453ce82bbdfe397442bf055ac2efe8f",
+    "revision": "6ad25bd127734bc49231566df40d5d18370cc4f1dcb4d489405b24a93a3abb94",
     "locales": [
       "de",
       "es",
@@ -350,7 +350,7 @@
     ]
   },
   "provider/fal": {
-    "revision": "21b7132820771aed2f9794de5cc26a1e3c34cac8b7c424c6b3f1266359e9b466",
+    "revision": "91edeb5ecf6617156b2f67199441c7ef5b008916eb15b1b6aa67908752442883",
     "locales": [
       "de",
       "es",
@@ -1036,7 +1036,7 @@
     ]
   },
   "provider/wasabi": {
-    "revision": "6336d865946697584fe7284216679aead236dee4bb093ae8d91fb33ca46abc4e",
+    "revision": "e426eb4a387c40678346b5a718eceefa304035096fba97865af72c9576b96779",
     "locales": [
       "de",
       "es",

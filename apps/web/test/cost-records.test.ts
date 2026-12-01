@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { mapCostRecords, mapNovitaWithdrawals } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, retireFalInvoiceCharges, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
@@ -16,6 +16,113 @@ const cloud: ProviderObservation = {
   observedAt,periodStart:start,periodEnd:end,source:'api',quality:'actual',coverage:'account',completeness:'unknown',
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
+
+test('fal native invoice charges retain the FOCUS axes, issuer and separate charge dates',async () => {
+  const fal:ProviderObservation = {
+    ...cloud,metricId:'fal.focus_invoice_billed_cost',resourceId:'billing-account/customer%2Fid/invoice/invoice-1/charge/' +
+      encodeURIComponent(start) + '/' + encodeURIComponent(end),value:'-1.25',coverage:'resource',currency:'EUR',
+    completeness:'complete',costEvidence:{reportSource:'fal-organization-focus',billingAccountId:'customer/id',
+      billedCost:'-1.25',effectiveCost:'0',listCost:'4',contractedCost:'2',
+      billingPeriodStart:'2026-11-01T00:00:00.000Z',billingPeriodEnd:'2026-12-01T00:00:00.000Z'}
+  };
+  const [record] = await mapCostRecords('fal','a',[fal]);
+  assert.ok(record);
+  assert.deepEqual([record.billedCost,record.reportedCost,record.effectiveCost,record.listCost,record.contractedCost,
+    record.chargePeriodStart,record.chargePeriodEnd,record.billingPeriodStart,record.billingPeriodEnd,
+    record.sourceType,record.focusInputVersion,record.scope,record.sourceRef],
+    ['-1.25',null,'0','4','2',start,end,'2026-11-01T00:00:00.000Z','2026-12-01T00:00:00.000Z',
+      'provider_api',null,'resource','https://fal.ai/docs/platform-apis/v1/organization/focus']);
+  assert.ok(record.billingAccountKey);
+  const [same] = await mapCostRecords('fal','b',[{...fal,
+    costEvidence:{...fal.costEvidence,reportSource:'fal-account-focus'}}]);
+  assert.equal(same?.sourceRecordKey,record.sourceRecordKey);
+  assert.deepEqual(await mapCostRecords('fal','a',[
+    {...fal,quality:'estimated'},{...fal,completeness:'unknown'},{...fal,coverage:'account'},
+    {...fal,resourceId:'billing-account/wrong/invoice/invoice-1/charge/start/end'},
+    {...fal,costEvidence:{...fal.costEvidence,billedCost:'4'}},{...fal,metricId:'fal.daily_billed_usage_cost'},
+    {...fal,metricId:'fal.focus_estimated_cost'}, {...fal,periodEnd:undefined}
+  ]),[]);
+});
+
+test('fal calendar totals count a shared FOCUS billing partition once and retain separate customers and currency',async () => {
+  const map = async (connectionId:string,customer:string,invoice:string,value:string,currency:string,at:string) => {
+    const [record] = await mapCostRecords('fal',connectionId,[{
+      ...cloud,metricId:'fal.focus_invoice_billed_cost',resourceId:'billing-account/'+customer+'/invoice/'+invoice+'/charge/' +
+        encodeURIComponent(start)+'/'+encodeURIComponent(end),value,currency,observedAt:at,coverage:'resource',completeness:'complete',
+      costEvidence:{reportSource:connectionId === 'root' ? 'fal-organization-focus' : 'fal-account-focus',
+        billingAccountId:customer,billedCost:value,billingPeriodStart:start,billingPeriodEnd:end}
+    }]);
+    assert.ok(record);
+    return {...record,providerId:'fal'};
+  };
+  const revisedAt = '2026-11-24T12:00:00.000Z';
+  const rows = await Promise.all([
+    map('team','pooled','inv-1','99','EUR',observedAt),
+    map('root','pooled','inv-1','1.25','USD',revisedAt),
+    map('root','pooled','inv-2','0.50','USD',revisedAt),
+    map('root','separate','inv-3','2','EUR',revisedAt)
+  ]);
+  const result = summarizeCostRows(rows,[{id:'team',providerId:'fal'},{id:'root',providerId:'fal'}]);
+  assert.deepEqual(result.totals,[{currency:'EUR',amount:'2'},{currency:'USD',amount:'1.75'}]);
+  assert.equal(result.coveredConnections,1);
+});
+
+test('fal a successful unreconciled or empty export retires only older confirmed charges it covers',async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query:string) {return {bind(...args:string[]) {
+    return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
+  },all:async () => ({results:sql.prepare(query).all()})}}} as unknown as D1Database;
+  for (const id of ['a','b','other']) sql.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'fal',?,'connected',?,0,'fixture-lease')`).run(id,id,start);
+  const group = (accountId:string):ProviderObservation => ({
+    ...cloud,metricId:'fal.focus_invoice_billed_cost',resourceId:'billing-account/'+accountId+'/invoice/INV/charge/' +
+      encodeURIComponent(start)+'/'+encodeURIComponent(end),coverage:'resource',completeness:'complete',
+    costEvidence:{reportSource:'fal-account-focus',billingAccountId:accountId,billedCost:'0',billingPeriodStart:start,billingPeriodEnd:end}
+  });
+  const collect = async (connectionId:string,point:ProviderObservation) => {
+    for (const stmt of costRecordWrites(db,{connectionId,generation:0,leaseToken:'fixture-lease'},await mapCostRecords('fal',connectionId,[point]))) {
+      await stmt.run();
+    }
+  };
+  const at = '2026-11-28T01:00:00.000Z';
+  await collect('a',group('shared'));
+  await collect('b',group('shared'));
+  await collect('other',group('unrelated'));
+  const raw = {...group('shared'),metricId:'fal.focus_invoice_unidentified_cost',kind:'gauge' as const};
+  const job = {connectionId:'a',generation:0,leaseToken:'fixture-lease',observedAt:at};
+  const period = {periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'};
+  assert.deepEqual(await retireFalInvoiceCharges(db,job,{observations:[],sources:[{id:'fal-focus-invoice',status:'unavailable'}]},period),[]);
+  for (const stmt of await retireFalInvoiceCharges(db,job,{observations:[raw],sources:[{id:'fal-focus-invoice',status:'available'}]},period)) await stmt.run();
+  assert.deepEqual(sql.prepare("SELECT connection_id,mapping_version,billed_cost FROM cost_records ORDER BY connection_id").all().map(Object.values),
+    [['a','fal/superseded','0'],['b','fal/superseded','0'],['other','fal/1','0']]);
+  const now = new Date(at);
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).byConnection,{other:[{currency:'USD',amount:'0'}]});
+  assert.deepEqual(await loadConnectionCostRecords(db,'a'),[]);
+  for (const stmt of await retireFalInvoiceCharges(db,{...job,connectionId:'other'},
+    {observations:[],sources:[{id:'fal-focus-invoice',status:'no_data'}]},period)) await stmt.run();
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).totals,[]);
+});
+
+test('Cloudinary migration preserves undated readings and archives only the old Admin history with unsupported dates',() => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES ('cloud','cloudinary','fixture','connected','2026-11-24T00:00:00Z',0)`);
+  const put = sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,
+    completeness,observed_at,period_start,period_end,reported_date)
+    VALUES ('cloud',?,'cloudinary.credits_used','gauge',?,'credits','api','actual','resource','complete',?,?,?,?)`);
+  put.run('environment/demo','35',observedAt,start,end,'2026-11-19');
+  put.run('environment/demo','3',observedAt,null,null,'2026-11-24');
+  put.run('account/credit-cycle/2026-11-01/2026-11-30','4',observedAt,null,null,null);
+  migrate('0039_cloudinary_history_provenance');
+  assert.deepEqual(sql.prepare("SELECT value,period_start,period_end,reported_date FROM cloudinary_unverified_history ORDER BY value").all().map(Object.values),
+    [['3',null,null,'2026-11-24'],['35',start,end,'2026-11-19']]);
+  assert.deepEqual(sql.prepare("SELECT value,reported_date FROM observations ORDER BY value").all().map(Object.values),[['3',null],['4',null]]);
+});
 
 test('Bright Data billing, Aircloud usage, and MatMul ledger postings keep different monetary evidence',async () => {
   const daily = {...cloud,completeness:'complete'} as const;

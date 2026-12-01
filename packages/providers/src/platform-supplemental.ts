@@ -11,6 +11,7 @@ import {
 import { hetznerHistory } from './hetzner-history.ts'
 import { sentryExtraReports } from './report-adapters.ts'
 import { cloudinaryHistory } from './usage-expansion-adapters.ts'
+import {falReports} from '../fal/adapter.ts'
 import { isUpstashCommandUpperBound } from '../upstash/limits.ts'
 import { supabaseUsageReads } from '../supabase/adapter.ts'
 
@@ -396,42 +397,6 @@ function tursoInvoices(row: Record<string,unknown>, ctx: ReadContext, upcoming: 
   return metrics
 }
 
-const falCostFields = [
-  ['cost_total','cost'], ['cost_subtotal','subtotal'], ['cost_discount','discount']
-] as const
-
-function falDailyUsage(row: Record<string,unknown>, ctx: ReadContext, estimated: boolean): RawMetric[] {
-  if (row.has_more !== false || row.next_cursor !== null) throw new ProviderError('invalid_response')
-  const items = estimated ? row.summary : row.billing_events
-  if (!Array.isArray(items)) throw new ProviderError('invalid_response')
-  const period = previousUtcDay(ctx.asOf)
-  const currencies = new Map<string,Map<string,string>>()
-  const prefix = estimated ? 'daily_estimated_usage_' : 'daily_billed_usage_'
-  for (const raw of items) {
-    const entry = object(raw)
-    const code = estimated ? currency(entry.currency) : 'USD'
-    if (!estimated) {
-      const timestamp = instant(entry.timestamp)
-      if (timestamp < period.periodStart || timestamp >= period.periodEnd) throw new ProviderError('invalid_response')
-    }
-    const totals = currencies.get(code) ?? new Map<string,string>()
-    for (const [field,id] of falCostFields) {
-      const amount = decimal(entry[field])
-      if (amount.startsWith('-')) throw new ProviderError('invalid_response')
-      totals.set(id,combineDecimals(totals.get(id) ?? '0',amount,'add'))
-    }
-    currencies.set(code,totals)
-  }
-  const result: RawMetric[] = []
-  for (const [code,values] of currencies) {
-    for (const [id,value] of values) {
-      result.push([prefix + id,value,{...period,currency:code,quality:estimated ? 'estimated' : 'actual'}])
-    }
-  }
-  if (!estimated && items.length) result.push(['daily_billing_events',String(items.length),period])
-  return result
-}
-
 const tursoResource = (credentials: Readonly<Record<string,string>>) => 'organization/' + credentials.organization
 const qdrantAccount = (credentials: Readonly<Record<string,string>>) => 'account/' + credentials.accountUuid!.toLowerCase()
 const qdrantCluster = (credentials: Readonly<Record<string,string>>) => 'cluster/' + credentials.clusterId!.toLowerCase()
@@ -462,12 +427,7 @@ export const platformSupplemental = new Map<string, readonly SupplementalAdapter
     {path:'/v1/organizations/{organization}/invoices?type=issued',auth:'bearer',decode:(row,ctx) => tursoInvoices(row,ctx,false),resourceId:tursoResource},
     {path:'/v1/organizations/{organization}/invoices?type=upcoming',auth:'bearer',decode:(row,ctx) => tursoInvoices(row,ctx,true),resourceId:tursoResource}
   ]],
-  ['fal',[
-    {path:'/v1/models/usage?expand=summary&timeframe=day&bound_to_timeframe=false&limit=500',auth:'key',history:'day',
-      window:'previous_utc_day_start_end',decode:(row,ctx) => falDailyUsage(row,ctx,true)},
-    {path:'/v1/models/billing-events?limit=500',auth:'key',history:'day',
-      window:'previous_utc_day_start_end',decode:(row,ctx) => falDailyUsage(row,ctx,false)}
-  ]],
+  ['fal',falReports],
   ['sentry',sentryExtraReports],
   ['hetzner',[hetznerHistory]],
   ['supabase',supabaseUsageReads],

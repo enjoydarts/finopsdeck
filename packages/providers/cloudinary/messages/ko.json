@@ -36,5 +36,11 @@
   "credit_usage_percent": "크레딧 사용량 백분율",
   "transformation_usage_percent": "변환 사용량 백분율",
   "transformation_breakdown_usage": "변환 사용량 내역",
-  "provisioningAccountId": "프로비저닝 계정 ID"
+  "provisioningAccountId": "프로비저닝 계정 ID",
+  "apiRegion": "Admin API 리전(us, eu, ap, Provisioning일 때 비워 두기)",
+  "credit_cycle_breakdown": "주기별 크레딧 내역",
+  "monthly_cycle_credits_used": "월간 하위 주기 사용 크레딧",
+  "monthly_cycle_credit_breakdown": "월간 하위 주기 크레딧 내역",
+  "admin_hourly_request_limit": "Admin API 시간당 요청 한도",
+  "admin_hourly_requests_remaining": "Admin API 시간당 남은 요청 수"
 }

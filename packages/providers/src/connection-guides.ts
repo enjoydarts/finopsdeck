@@ -258,7 +258,8 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
       ['copy', 'Account ID', 'provisioningAccountId'],
       ['copy', 'Cloud name', 'cloudName'],
       ['copy', 'API Key', 'keyId'],
-      ['copy', 'API Secret', 'apiKey']
+      ['copy', 'API Secret', 'apiKey'],
+      ['copy', 'Admin API: us / eu / ap', 'apiRegion']
     ]
   }],
   ['postmark', {
@@ -269,13 +270,16 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['fal', {
-    url: 'https://fal.ai/docs/platform-apis/v1/account/billing',
+    url: 'https://fal.ai/docs/documentation/model-apis/authentication/key-based#permissions',
     steps: [
       ['open', 'fal Dashboard → Keys'],
-      ['choose', 'Account API key'],
+      ['choose', 'BILLING'],
       ['assign', 'billing:usage:read'],
       ['assign', 'auth:keys:read + account:users:read'],
-      ['copy', 'Account key (key ID and secret)', 'apiKey']
+      ['copy', 'Account key (key ID and secret)', 'apiKey'],
+      ['copy', 'FOCUS API: account / organization', 'falReportScope'],
+      ['copy', 'Model API endpoint IDs', 'falModelEndpoints'],
+      ['copy', 'Serverless endpoint IDs', 'falServerlessEndpoints']
     ]
   }],
   ['hetzner', {

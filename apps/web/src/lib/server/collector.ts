@@ -2,6 +2,7 @@ import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { previousUtcMonth, utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -10,7 +11,7 @@ import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
-import { costRecordWrites } from './cost-records.ts';
+import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireQuotaWindows } from './quota-windows.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, inventoryCursorPrefix } from './account-resources.ts';
@@ -18,7 +19,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','heroku','leaseweb','matmul_cloud','mistral','novita','railway','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','fal','heroku','leaseweb','matmul_cloud','mistral','novita','railway','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -215,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','heroku','hyperstack','ionos_cloud',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','heroku','hyperstack','ionos_cloud',
   'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
@@ -277,6 +278,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   let retryAt: number | undefined;
   let afterResource: string | null = null;
   let planRestricted = false;
+  let receivedAt = job.observedAt;
   let page: CollectionPage = {observations:[]};
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
@@ -308,7 +310,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
-      if (receiptStamped) page = observeAtReceipt(page,receiptClock());
+      if (receiptStamped) {
+        receivedAt = receiptClock();
+        page = observeAtReceipt(page,receivedAt);
+      }
     }
     planRestricted = (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
       (target.providerId !== 'dnsimple' || !page.sources!.some(source => source.status !== 'unavailable'));
@@ -338,6 +343,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
+    ...(target.providerId === 'fal' ? await retireFalInvoiceCharges(DB,{...job,observedAt:receivedAt},page,
+      utcCalendarMonth(job.historyDate+'T00:00:00.000Z')) : []),
     ...withdrawInvoiceCosts(DB,job,page),
     ...(page.observations.length || page.sources?.length
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
@@ -461,6 +468,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)));
+  if (target.providerId === 'fal') {
+    writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
+  }
   const [balanceWrites, thresholdWrites] = await Promise.all([
     balanceAlertWrites(DB, job, points),
     thresholdAlertWrites(DB, job, target.providerId, points)

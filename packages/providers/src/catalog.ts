@@ -15,6 +15,7 @@ import { supplementalAdapters } from './supplemental-adapters.ts'
 import { digitalOceanBillingRequestBudget } from './digitalocean-billing.ts'
 import { scalewayBillingRequestBudget } from '../scaleway/billing.ts'
 import { githubMaxSnapshotRequests } from '../github/billing.ts'
+import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const upstashFields: readonly CredentialField[] = [
@@ -281,9 +282,10 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'cloudinary', name:'Cloudinary', category:'platform', docsUrl:'https://cloudinary.com/documentation/provisioning_api',
-    origin:'https://api.cloudinary.com', capabilities:['usage','quota'], auth:'basic', risk:'broad',
+    origin:Object.values(cloudinaryOrigins), capabilities:['usage','quota'], auth:'basic', risk:'broad', maxRequests:2,
     fields:[{id:'provisioningAccountId',kind:'text',labelKey:'provisioningAccountId',required:false},
       {id:'cloudName',kind:'text',labelKey:'cloudName',required:false},
+      {id:'apiRegion',kind:'text',labelKey:'apiRegion',required:false},
       {id:'keyId',kind:'text',labelKey:'keyId',required:true}, apiKey],
     metrics:[['storage_bytes','bytes','gauge'], ['storage_limit_bytes','bytes','limit'],
       ['bandwidth_bytes','bytes','gauge'], ['bandwidth_limit_bytes','bytes','limit']]
@@ -296,7 +298,9 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'fal', name:'fal.ai', category:'ai', docsUrl:'https://fal.ai/docs/platform-apis/v1/account/billing',
-    origin:'https://api.fal.ai', capabilities:['balance'], auth:'api_key', risk:'read_only', scopes:['billing:usage:read'],
+    origin:'https://api.fal.ai', capabilities:['balance'], auth:'api_key', risk:'read_only', scopes:['billing:usage:read'], maxRequests:16,
+    fields:[apiKey,...['falReportScope','falModelEndpoints','falServerlessEndpoints'].map(id =>
+      ({id,labelKey:id,kind:'text' as const,required:false}))],
     metrics:[['available_credits','money','balance']]
   }),
   manifest({

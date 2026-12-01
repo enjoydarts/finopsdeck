@@ -19,7 +19,9 @@ FinOpsDeck uses account, organization, workspace or project permissions as defin
 ## Provider-defined report scopes
 
 - Algolia's usage credentials apply to one application. A separate connection is required for each application. [Algolia Usage API](https://www.algolia.com/doc/rest-api/usage)
-- Cloudinary reports active-cycle account credits through its Provisioning API for eligible Enterprise accounts. Its Admin API reports usage and available history for one product environment. [Provisioning API](https://cloudinary.com/documentation/provisioning_api) · [Admin usage](https://cloudinary.com/documentation/admin_api#usage)
+- Cloudinary's Provisioning API reports the account's current and closed credit cycles with product-environment breakdowns for eligible Enterprise accounts. Its Admin API reports usage and historical snapshots for one product environment. [Audit](audits/cloudinary.md)
+- fal.ai reads the workspace selected by the API key. An organization-root connection can explicitly request organization usage and FOCUS. Pooled invoice exports can overlap across connections. [Audit](audits/fal.md)
+- Wasabi Standalone Stats reads the account and the independently authorized bucket scope. When both responses identify an account, their account numbers must match. [Audit](audits/wasabi.md)
 - A Twilio parent account connection includes its subaccounts in aggregate daily usage. The balance is shared. [Twilio usage records](https://www.twilio.com/docs/usage/api/usage-record)
 - The Vercel Enterprise FOCUS report is scoped to an organization and includes its team charges and organization charges. [Vercel billing charges](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges)
 - Mailjet statistics use the connected API key. Additional API keys require separate connections. The US Mailgun routes cover the US reporting scope. [Mailjet statistics](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) · [Mailgun API](https://documentation.mailgun.com/docs/mailgun/api-reference/)

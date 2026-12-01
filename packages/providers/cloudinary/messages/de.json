@@ -36,5 +36,11 @@
   "credit_usage_percent": "Guthaben Nutzung Prozentsatz",
   "transformation_usage_percent": "Transformation Nutzung Prozentsatz",
   "transformation_breakdown_usage": "Transformation Nutzung Aufschlüsselung",
-  "provisioningAccountId": "Provisioning-Konto-ID"
+  "provisioningAccountId": "Provisioning-Konto-ID",
+  "apiRegion": "Region der Admin-API (us, eu, ap; leer für Provisioning)",
+  "credit_cycle_breakdown": "Aufschlüsselung der Credits im Zyklus",
+  "monthly_cycle_credits_used": "Verbrauchte Credits im monatlichen Teilzyklus",
+  "monthly_cycle_credit_breakdown": "Aufschlüsselung der Credits im monatlichen Teilzyklus",
+  "admin_hourly_request_limit": "Stündliches Anfragelimit der Admin-API",
+  "admin_hourly_requests_remaining": "Verbleibende Anfragen der Admin-API in dieser Stunde"
 }

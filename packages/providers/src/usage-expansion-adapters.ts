@@ -1,6 +1,7 @@
 import { combineDecimals, decimal, instant, object, previousEstDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
-import { cloudinaryCountFields, cloudinaryMediaFields, cloudinaryUsageFields } from './platform-metrics.ts'
+import {cloudinaryAdmin} from '../cloudinary/admin.ts'
+export {cloudinaryHistory} from '../cloudinary/admin.ts'
 
 function mailersend(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const quota = decimal(row.quota, true)
@@ -29,62 +30,6 @@ function turso(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   ]
 }
 
-const cloudinaryPercentFields = new Map([
-  ['storage','storage_usage_percent'], ['bandwidth','bandwidth_usage_percent'],
-  ['credits','credit_usage_percent'], ['transformations','transformation_usage_percent']
-])
-const transformationDimensions = new Set([
-  'transformation','frame','image_to_video_frame','sd_video_second','hd_video_second','audio_second',
-  'extra_avif_mp_encoding','av1_sd_video_second','av1_hd_video_second','extra_avif_frame','abr_vod_streaming_second',
-  'three_d_transformation','video_content_aware_crop','fourk_video_second','eightk_video_second','av1_fourk_video_second'
-])
-
-function cloudinary(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const metrics: RawMetric[] = []
-  const updated = row.last_updated
-  const date = typeof updated === 'string' && /^\d{4}-\d\d-\d\d$/.test(updated)
-    ? instant(updated + 'T00:00:00Z').slice(0,10) : undefined
-  const details = date ? {reportedDate:date} : undefined
-  for (const [field,usageId,limitId] of cloudinaryUsageFields) {
-    if (row[field] == null) continue
-    const usage = object(row[field])
-    if (usage.usage != null) metrics.push([usageId,usage.usage,details])
-    if (usage.limit != null) metrics.push([limitId,usage.limit,details])
-    const percent = cloudinaryPercentFields.get(field)
-    if (percent && usage.used_percent != null) metrics.push([percent,usage.used_percent,details])
-    if (field === 'transformations' && usage.breakdown != null) {
-      for (const [dimension,value] of Object.entries(object(usage.breakdown))) {
-        if (!transformationDimensions.has(dimension) || value == null) continue
-        metrics.push(['transformation_breakdown_usage',value,{
-          ...details,resourceId:ctx.resourceId + '/transformation/' + dimension,coverage:'resource',
-          unit:dimension.endsWith('_second') ? 'seconds' : 'count'
-        }])
-      }
-    }
-  }
-  for (const [field,id] of cloudinaryCountFields) {
-    if (row[field] != null) metrics.push([id,row[field],details])
-  }
-  if (row.media_limits != null) {
-    const limits = object(row.media_limits)
-    for (const [field,id] of cloudinaryMediaFields) {
-      if (limits[field] != null) metrics.push([id,limits[field],details])
-    }
-  }
-  return metrics
-}
-
-export const cloudinaryHistory: Adapter = {
-  path:'/v1_1/{cloudName}/usage', auth:'cloudinary', history:'day', snapshot:false,
-  resourceId:credentials => 'environment/' + credentials.cloudName,
-  window:'previous_utc_day_date',
-  decode(row, ctx) {
-    const period = previousUtcDay(ctx.asOf)
-    if (instant(row.date_requested).slice(0,10) !== period.periodStart.slice(0,10)) throw new ProviderError('invalid_response')
-    return cloudinary(row,ctx).map(([id,value,details]) => [id,value,{...details,...period}])
-  }
-}
-
 function postmark(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const {date, periodStart, periodEnd} = previousEstDay(ctx.asOf)
   const sent = decimal(row.Sent,true)
@@ -106,10 +51,7 @@ export const usageExpansionAdapters: readonly (readonly [string, Adapter])[] = [
     window:'previous_utc_day_from_to', history:'day', decode:turso,
     resourceId:credentials => 'database/' + credentials.organization + '/' + credentials.databaseId
   }],
-  ['cloudinary', {
-    path:'/v1_1/{cloudName}/usage', auth:'cloudinary', decode:cloudinary,
-    resourceId:credentials => 'environment/' + credentials.cloudName
-  }],
+  ['cloudinary',cloudinaryAdmin],
   ['postmark', {
     path:'/stats/outbound/sends', auth:'postmark', window:'previous_est_day_dates', history:'day', decode:postmark,
     resourceId:() => 'server'

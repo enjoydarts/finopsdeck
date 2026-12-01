@@ -36,5 +36,11 @@
   "credit_usage_percent": "クレジット 使用量 割合",
   "transformation_usage_percent": "変換 使用量 割合",
   "transformation_breakdown_usage": "変換 使用量 内訳",
-  "provisioningAccountId": "Provisioning API のアカウント ID"
+  "provisioningAccountId": "Provisioning API のアカウント ID",
+  "apiRegion": "Admin API の地域（us、eu、ap。Provisioning は空欄）",
+  "credit_cycle_breakdown": "契約期間のクレジット内訳",
+  "monthly_cycle_credits_used": "月別の使用済みクレジット",
+  "monthly_cycle_credit_breakdown": "月別のクレジット内訳",
+  "admin_hourly_request_limit": "Admin API の時間あたりリクエスト上限",
+  "admin_hourly_requests_remaining": "Admin API の時間あたり残りリクエスト数"
 }

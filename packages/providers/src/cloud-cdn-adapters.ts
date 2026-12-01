@@ -1,13 +1,7 @@
-import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import { bunnyDailyChartFields, bunnyDailyFields } from './platform-metrics.ts'
-
-function fal(row: Record<string,unknown>): RawMetric[] {
-  const credits = object(row.credits)
-  const balance = decimal(credits.current_balance)
-  if (balance.startsWith('-')) throw new ProviderError('invalid_response')
-  return [['available_credits',balance,{currency:currency(credits.currency)}]]
-}
+import {falBalance} from '../fal/adapter.ts'
 
 function hetzner(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const server = object(row.server)
@@ -41,7 +35,7 @@ function bunny(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
 }
 
 export const cloudCdnAdapters: readonly (readonly [string, Adapter])[] = [
-  ['fal', {path:'/v1/account/billing?expand=credits', auth:'key', decode:fal}],
+  ['fal',falBalance],
   ['hetzner', {path:'/v1/servers/{serverId}', auth:'bearer', decode:hetzner,
     resourceId:credentials => 'server/' + credentials.serverId}],
   ['bunny', {path:'/statistics?loadBandwidthUsed=true&loadRequestsServed=true&loadOriginTraffic=true&loadOriginResponseTimes=true&loadOriginShieldBandwidth=true&loadErrors=true', auth:'accesskey',

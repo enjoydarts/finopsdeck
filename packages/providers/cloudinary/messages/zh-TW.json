@@ -36,5 +36,11 @@
   "credit_usage_percent": "額度 用量 百分比",
   "transformation_usage_percent": "轉換 用量 百分比",
   "transformation_breakdown_usage": "轉換 用量 細項",
-  "provisioningAccountId": "Provisioning API 帳戶 ID"
+  "provisioningAccountId": "Provisioning API 帳戶 ID",
+  "apiRegion": "Admin API 區域（us、eu、ap；使用 Provisioning 時留空）",
+  "credit_cycle_breakdown": "計費週期點數明細",
+  "monthly_cycle_credits_used": "每月子週期已用點數",
+  "monthly_cycle_credit_breakdown": "每月子週期點數明細",
+  "admin_hourly_request_limit": "Admin API 每小時請求上限",
+  "admin_hourly_requests_remaining": "Admin API 每小時剩餘請求數"
 }

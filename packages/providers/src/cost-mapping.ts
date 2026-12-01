@@ -13,6 +13,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   digitalocean:'https://docs.digitalocean.com/reference/api/reference/billing/#balance_get',
   dnsimple:'https://developer.dnsimple.com/v2/billing-charges/',
   elastic_cloud:'https://www.elastic.co/docs/api/cloud-billing/operation/operation-gethistoryv1',
+  fal:'https://fal.ai/docs/platform-apis/v1/account/focus',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
   grafana:'https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage',
   github:'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
@@ -44,6 +45,12 @@ const anthropicReportRefs = {
   'anthropic-enterprise-cost-report':'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost_report/list'
 } as const
 
+const falReportRefs = {
+  'fal-account-focus':sourceRefs.fal!,
+  'fal-organization-focus':'https://fal.ai/docs/platform-apis/v1/organization/focus'
+} as const
+export const falInvoiceCharge = 'fal.focus_invoice_billed_cost'
+
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
   'digitalocean.invoice_total':'https://docs.digitalocean.com/reference/api/reference/billing/#invoices_list',
@@ -64,7 +71,9 @@ export const nonAdditiveSpendMetrics = [
   'scaleway.invoice_taxed_total',
   'betterstack.previous_day_product_cost','mistral.current_spend_against_limit',
   'railway.current_period_resource_cost','railway.agent_spend','railway.daily_agent_spend',
-  'brightdata.daily_product_cost','matmul_cloud.spent_last_24h'
+  'brightdata.daily_product_cost','matmul_cloud.spent_last_24h',
+  'fal.daily_billed_usage_cost','fal.daily_billed_usage_subtotal','fal.daily_billed_usage_discount',
+  'fal.daily_estimated_usage_cost','fal.daily_estimated_usage_subtotal','fal.daily_estimated_usage_discount'
 ] as const
 
 const invoiceResourcePatterns = new Map<string,RegExp>([
@@ -74,7 +83,7 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
   ['heroku.invoice_total',/^invoice\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/],
   ['novita.invoice_gross',/^invoice\/(?:[A-Za-z0-9.!~*'()_-]|%[0-9A-F]{2}){1,128}$/]
 ])
-export const invoiceDocumentMetrics: ReadonlySet<string> = new Set(invoiceResourcePatterns.keys())
+export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
 const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','digitalocean','dnsimple','github','grafana',
   'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','qdrant','railway','runpod','scaleway','upcloud','venice'])
@@ -124,6 +133,14 @@ async function accountKey(providerId: string, accountId: string) {
   return Array.from(new Uint8Array(hash), part => part.toString(16).padStart(2,'0')).join('')
 }
 
+export async function falInvoiceAccountKeys(points: readonly ProviderObservation[]) {
+  const accounts = new Set(points.flatMap(point => {
+    const id = point.costEvidence?.billingAccountId
+    return (point.metricId === falInvoiceCharge || point.metricId === 'fal.focus_invoice_unidentified_cost') && id ? [id] : []
+  }))
+  return Promise.all([...accounts].map(id => accountKey('fal',id)))
+}
+
 function novitaInvoiceKey(metricId: string, resourceId: string, billingAccountKey: string) {
   if (metricId !== 'novita.invoice_gross' || !invoiceResourcePatterns.get(metricId)!.test(resourceId)) return null
   return JSON.stringify([metricId,resourceId,billingAccountKey])
@@ -155,6 +172,11 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
   for (const point of points) {
     if (point.source !== 'api' || point.kind !== 'cost' || point.unit !== 'money' || !point.currency ||
         !point.metricId.startsWith(providerId + '.')) continue
+    if (providerId === 'fal') {
+      const record = await mapFalInvoiceCharge(connectionId,point,accounts)
+      if (record) out.push(record)
+      continue
+    }
     const key = point.metricId.slice(providerId.length + 1)
     const configuredGrain = grainOf(providerId,key)
     if (!configuredGrain) continue
@@ -256,7 +278,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
-        sourceRef:providerId === 'anthropic' && evidence?.reportSource ? anthropicReportRefs[evidence.reportSource] :
+        sourceRef:providerId === 'anthropic' && (evidence?.reportSource === 'anthropic-console-cost-report' ||
+          evidence?.reportSource === 'anthropic-enterprise-cost-report') ? anthropicReportRefs[evidence.reportSource] :
           costMetricRefs[point.metricId] ?? sourceRef,
         billingAccountKey,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' || upcloudUsage ? start : null,
@@ -275,4 +298,46 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
     }
   }
   return out
+}
+
+async function mapFalInvoiceCharge(connectionId: string, point: ProviderObservation, accounts: Map<string,Promise<string>>):
+Promise<CostRecord | undefined> {
+  const evidence = point.costEvidence
+  const accountId = evidence?.billingAccountId
+  const source = evidence?.reportSource
+  if (point.metricId !== falInvoiceCharge || point.quality !== 'actual' || point.coverage !== 'resource' ||
+      point.completeness !== 'complete' || !accountId?.trim() || evidence?.billedCost === undefined || !point.periodStart || !point.periodEnd ||
+      !evidence.billingPeriodStart || !evidence.billingPeriodEnd ||
+      (source !== 'fal-account-focus' && source !== 'fal-organization-focus')) return
+  try {
+    const observedAt = instant(point.observedAt)
+    const start = instant(point.periodStart)
+    const end = instant(point.periodEnd)
+    const chargeMonth = utcCalendarMonth(start)
+    const parts = point.resourceId.split('/')
+    if (parts.length !== 7 || parts[0] !== 'billing-account' || parts[1] !== encodeURIComponent(accountId) ||
+        parts[2] !== 'invoice' || !parts[3] || parts[4] !== 'charge' ||
+        parts[5] !== encodeURIComponent(start) || parts[6] !== encodeURIComponent(end) ||
+        start >= end || end > chargeMonth.periodEnd || end > observedAt) return
+    const billedCost = decimal(evidence.billedCost)
+    if (billedCost !== decimal(point.value)) return
+    const billingPeriodStart = instant(evidence.billingPeriodStart)
+    const billingPeriodEnd = instant(evidence.billingPeriodEnd)
+    if (billingPeriodStart >= billingPeriodEnd) return
+    const billingCurrency = currency(point.currency)
+    const amount = (value: string | undefined) => value === undefined ? null : decimal(value)
+    if (!accounts.has(accountId)) accounts.set(accountId,accountKey('fal',accountId))
+    const focusInputVersion = evidence.focusInputVersion ?? null
+    return {
+      connectionId,sourceRecordKey:JSON.stringify([falInvoiceCharge,point.resourceId,billingCurrency]),sourceRevision:null,
+      mappingVersion:'fal/1',sourceType:focusInputVersion ? 'native_focus' : 'provider_api',sourceRef:falReportRefs[source],
+      focusInputVersion,billingAccountKey:await accounts.get(accountId)!,billingCurrency,billingPeriodStart,billingPeriodEnd,
+      chargePeriodStart:start,chargePeriodEnd:end,billedCost,effectiveCost:amount(evidence.effectiveCost),listCost:amount(evidence.listCost),
+      contractedCost:amount(evidence.contractedCost),reportedCost:null,estimatedCost:null,manualCost:null,
+      serviceName:evidence.serviceName ?? null,resourceId:point.resourceId,metricId:point.metricId,
+      grain:'billing_cycle',scope:'resource',completeness:'complete',observedAt
+    }
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause
+  }
 }

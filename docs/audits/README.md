@@ -63,5 +63,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 14 | Bright Data | [Audit](bright-data.md) |
 | 14 | Aircloud | [Audit](aircloud.md) |
 | 14 | MatMul Cloud | [Audit](matmul-cloud.md) |
+| 15 | fal.ai | [Audit](fal.md) |
+| 15 | Wasabi | [Audit](wasabi.md) |
+| 15 | Cloudinary | [Audit](cloudinary.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

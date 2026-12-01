@@ -1,4 +1,5 @@
 import {atlasDefinition} from '../../atlas_cloud/definition.ts'
+import {wasabiDefinition} from '../../wasabi/definition.ts'
 import type { ProviderDefinition, ProviderMetric } from '../../src/provider-registration.ts'
 
 const cloudToken = {category:'cloud',auth:'api_token'} as const
@@ -29,15 +30,6 @@ export const runpodResources = [
   {route:'serverless',prefix:'serverless',id:'serverlessId',count:'uniqueServerlessCount',metric:'daily_serverless_resource_cost',docs:runpodBillingDocs + 'get-serverless-billing-history'},
   {route:'network-volumes',prefix:'network-volume',id:'networkVolumeId',count:'uniqueNetworkVolumeCount',metric:'daily_network_volume_resource_cost',docs:runpodBillingDocs + 'get-network-volume-billing-history'},
   {route:'clusters',prefix:'cluster',id:'clusterId',count:'uniqueClusterCount',metric:'daily_cluster_resource_cost',docs:runpodBillingDocs + 'get-cluster-billing-history'}
-] as const
-
-export const wasabiMetrics = [
-  ['RawStorageSizeBytes','daily_stored_bytes','bytes','gauge'],
-  ['PaddedStorageSizeBytes','daily_padded_storage_bytes','bytes','gauge'],
-  ['DeletedStorageSizeBytes','daily_deleted_storage_bytes','bytes','gauge'],
-  ['UploadBytes','daily_upload_bytes','bytes','period_total'],
-  ['DownloadBytes','daily_download_bytes','bytes','period_total'],
-  ['NumAPICalls','daily_api_requests','requests','period_total']
 ] as const
 
 export const nextCloudDefinitions = [
@@ -111,16 +103,6 @@ export const nextCloudDefinitions = [
       ['deposited_credits','credits','counter'],['spent_credits','credits','counter']
     ]
   },
-  {
-    ...cloudToken,id:'wasabi',name:'Wasabi',origin:'https://stats.wasabisys.com',
-    docsUrl:'https://docs.wasabi.com/apidocs/stats-api-get-v1standalone-utilizations',auth:'api_key',risk:'broad',
-    scopes:['WasabiAccountStatsAccess'],capabilities:['usage'],history:'day',
-    fields:[
-      {id:'accessKeyId',labelKey:'accessKeyId',kind:'text',required:true},
-      {id:'secretAccessKey',labelKey:'secretAccessKey',kind:'secret',required:true}
-    ],
-    metrics:wasabiMetrics.map(([,key,unit,kind]): ProviderMetric => [key,unit,kind]),
-    metadata:Object.fromEntries(wasabiMetrics.map(([,key,,kind]) => [key,{...dailyAccount,aggregation:kind === 'gauge' ? 'last' : 'sum'}]))
-  },
+  wasabiDefinition,
   atlasDefinition
 ] satisfies readonly ProviderDefinition[]

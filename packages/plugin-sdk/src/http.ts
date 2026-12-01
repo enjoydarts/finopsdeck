@@ -1,6 +1,8 @@
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
+import {falRoutes,falPageBudget,falReportUrl,falCursor} from './fal.ts'
 import {aircloudRoutes,aircloudPageBudgets,aircloudPageSize} from './aircloud.ts'
+import {cloudinaryAdminPath,cloudinaryBillingPath,cloudinaryPreviousYearPath,cloudinaryOrigins} from './cloudinary.ts'
 import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
 import {isRailwayProjectCursor,railwayOperations} from './railway-usage.ts'
 import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage.ts'
@@ -19,7 +21,7 @@ export interface Endpoint {
   readonly emptyPost?: true
   readonly awsOperation?: 'GetFreeTierUsage'
   readonly awsNextToken?: string
-  readonly pageParameter?: 'page' | 'pageNo' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
+  readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
@@ -89,6 +91,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   }
   if (manifest.id === 'sentry' && credentials.projectId !== undefined && (typeof credentials.projectId !== 'string' || !/^[1-9]\d{0,19}$/.test(credentials.projectId))) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'cloudinary' && (Boolean(credentials.provisioningAccountId) === Boolean(credentials.cloudName) ||
+    (credentials.apiRegion !== undefined && (!Object.hasOwn(cloudinaryOrigins,credentials.apiRegion) || credentials.provisioningAccountId !== undefined)) ||
     (credentials.provisioningAccountId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(credentials.provisioningAccountId)))) {
     throw new ProviderError('invalid_credentials')
   }
@@ -191,7 +194,7 @@ function awsResponseError(response: Response, type: unknown) {
   return error.code === 'rate_limited' ? rateLimitError(response) : error
 }
 
-type ResponseFormat = Endpoint['responseFormat'] | 'aircloud-csv'
+type ResponseFormat = Endpoint['responseFormat'] | 'csv'
 async function readJson(response: Response, signal: AbortSignal, format: ResponseFormat,
   options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean} = {}): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
@@ -202,7 +205,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
     throw new ProviderError('upstream_error',undefined,response.status)
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  const isExpectedMedia = format === 'aircloud-csv' ? media === 'text/csv' : format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
+  const isExpectedMedia = format === 'csv' ? media === 'text/csv' : format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
   if (!response.body) return {rows:[]}
   if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
@@ -222,7 +225,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
       body += decoder.decode(part.value, {stream:true})
     }
     body += decoder.decode()
-    if (format === 'aircloud-csv') return {csv:body}
+    if (format === 'csv') return {csv:body}
     if (format === 'jsonl') {
       // Expose report rows only after the entire bounded stream has arrived and parsed.
       const content = body.trimEnd()
@@ -257,7 +260,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const fal = requestUrl.origin === 'https://api.fal.ai'
+      if (fal && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const brightData = requestUrl.origin === 'https://api.brightdata.com'
+      const wasabi = auth === 'wasabi-stats'
+      if (wasabi && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
+      const cloudinary = auth === 'cloudinary'
+      if (cloudinary && response.ok && (response.status!==200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       if (brightData && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const linode = requestUrl.origin === 'https://api.linode.com'
       const aircloud = requestUrl.origin === 'https://plane.aircloud.dev'
@@ -284,7 +293,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        brightData || aircloud || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        cloudinary || brightData || aircloud || wasabi || fal || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -299,8 +308,11 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw rateLimitError(response,digitalOcean ? 'digitalocean' : auth === 'datadog' || northflank ? 'relative' :
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
-      if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:brightData || aircloud || matmul})
+      if (cloudinary && response.status === 420) {
+        const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
+        throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
+      }
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -317,6 +329,85 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if (manifest.id === 'fal') {
+    const scope = credentials.falReportScope ?? 'account'
+    const endpoints = endpoint.path === falRoutes.modelAnalytics ? credentials.falModelEndpoints : credentials.falServerlessEndpoints
+    const url = falReportUrl(endpoint.path,scope,asOf,endpoints)
+    const pages = falPageBudget(endpoint.path)
+    if (!manifest.allowedOrigins.includes(url.origin) || endpoint.auth !== 'key' || endpoint.origin || endpoint.window ||
+        endpoint.json || endpoint.graphql || endpoint.emptyPost || endpoint.responseFormat || endpoint.awsOperation || endpoint.awsNextToken ||
+        endpoint.ociGrouping || endpoint.mistralUsage || endpoint.pageParameter !== (pages>1?'cursor':undefined)) throw new ProviderError('invalid_manifest')
+    let remaining = pages
+    const csv = endpoint.path === falRoutes.invoice || endpoint.path === falRoutes.estimate
+    return {async get(cursor) {
+      const requestUrl = new URL(url)
+      if (cursor !== undefined) {
+        if (pages===1 || !falCursor(cursor)) throw new ProviderError('unsupported_cursor')
+        requestUrl.searchParams.set('cursor',cursor)
+      }
+      if (remaining--<=0) throw new ProviderError('upstream_error')
+      const response = await fetchProviderJson(requestUrl,()=>({method:'GET',headers:{authorization:'Key '+credentials.apiKey,
+        accept:csv?'text/csv':'application/json'}}),fetcher,deadline,'key',csv?'csv':undefined)
+      if (csv) return {...object(response.payload),scope}
+      const selected = url.searchParams.getAll('endpoint_id')
+      return selected.length ? {...object(response.payload),selectedEndpoints:selected} : response.payload
+    }}
+  }
+  if (manifest.id === 'cloudinary' || endpoint.auth === 'cloudinary') {
+    const environment=credentials.cloudName!==undefined
+    const origin=cloudinaryOrigins[(credentials.apiRegion ?? 'us') as keyof typeof cloudinaryOrigins]
+    const history=endpoint.window==='previous_utc_day_date'
+    if (manifest.id!=='cloudinary' || endpoint.auth!=='cloudinary' || !manifest.allowedOrigins.includes(origin) ||
+        (environment ? endpoint.path!==cloudinaryAdminPath : ![cloudinaryBillingPath,cloudinaryPreviousYearPath].includes(endpoint.path)) ||
+        (endpoint.window!==undefined && !(environment && history)) || endpoint.graphql || endpoint.json || endpoint.origin ||
+        endpoint.emptyPost || endpoint.responseFormat || endpoint.pageParameter || endpoint.awsOperation || endpoint.awsNextToken ||
+        endpoint.ociGrouping || endpoint.mistralUsage) throw new ProviderError('invalid_manifest')
+    let used=false
+    return {async get(cursor) {
+      if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+      if (used) throw new ProviderError('upstream_error')
+      used=true
+      const url=new URL(environment ? '/v1_1/'+credentials.cloudName+'/usage' : '/v1_1/provisioning/accounts/'+credentials.provisioningAccountId+'/billing_usage',origin)
+      if (history) url.pathname+='/'+previousUtcDay(instant(asOf,true)).periodStart.slice(0,10)
+      if (!environment) {
+        url.searchParams.set('include_prodenv_breakdown','true')
+        const year=Number(instant(asOf,true).slice(0,4))
+        url.searchParams.set('year',String(endpoint.path===cloudinaryPreviousYearPath ? year-1 : year))
+      }
+      const {payload,headers}=await fetchProviderJson(url,()=>({method:'GET',headers:{accept:'application/json',
+        authorization:'Basic '+btoa(credentials.keyId+':'+credentials.apiKey)}}),fetcher,deadline,'cloudinary')
+      if (!environment) return payload
+      return {usage:payload,limit:headers.get('x-featureratelimit-limit'),remaining:headers.get('x-featureratelimit-remaining'),reset:headers.get('x-featureratelimit-reset')}
+    }}
+  }
+  if (manifest.id === 'wasabi' || endpoint.auth === 'wasabi-stats') {
+    const origin = 'https://stats.wasabisys.com'
+    const accountPath = '/v1/standalone/utilizations?pageNum=0&pageSize=100'
+    const bucketPath = '/v1/standalone/utilizations/bucket?pageNum=0&pageSize=100'
+    const buckets = endpoint.path === bucketPath
+    if (manifest.id !== 'wasabi' || endpoint.auth !== 'wasabi-stats' || !manifest.allowedOrigins.includes(origin) ||
+        (!buckets && endpoint.path !== accountPath) || endpoint.origin || endpoint.json || endpoint.graphql || endpoint.emptyPost ||
+        endpoint.awsOperation || endpoint.awsNextToken || endpoint.ociGrouping || endpoint.mistralUsage || endpoint.responseFormat ||
+        endpoint.window !== 'previous_utc_day_from_to_boundary_dates' || endpoint.pageParameter !== (buckets ? 'pageNum' : undefined)) {
+      throw new ProviderError('invalid_manifest')
+    }
+    if (!asOf) throw new ProviderError('invalid_timestamp')
+    const {periodStart,periodEnd} = previousUtcDay(asOf)
+    const pageLimit = buckets ? 4 : 1
+    let remaining = Math.min(pageLimit,manifest.jobs[0]!.maxRequests)
+    return {async get(page) {
+      if (page !== undefined && (!buckets || typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page >= pageLimit)) {
+        throw new ProviderError('unsupported_cursor')
+      }
+      if (remaining-- <= 0) throw new ProviderError('upstream_error')
+      const url = new URL(endpoint.path,origin)
+      if (page !== undefined) url.searchParams.set('pageNum',String(page))
+      url.searchParams.set('from',periodStart.slice(0,10))
+      url.searchParams.set('to',periodEnd.slice(0,10))
+      const headers = {accept:'application/json',authorization:credentials.accessKeyId + ':' + credentials.secretAccessKey}
+      return (await fetchProviderJson(url,() => ({method:'GET',headers}),fetcher,deadline,'wasabi-stats')).payload
+    }}
+  }
   if (manifest.id === 'aircloud') {
     const origin = 'https://plane.aircloud.dev'
     const maxPages = aircloudPageBudgets.get(endpoint.path)
@@ -355,7 +446,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         const period = previousUtcDay(asOf)
         url.searchParams.set('since',period.periodStart.slice(0,10))
         url.searchParams.set('until',period.periodEnd.slice(0,10))
-        return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization,accept:'text/csv'}}),fetcher,deadline,'bearer','aircloud-csv')).payload
+        return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization,accept:'text/csv'}}),fetcher,deadline,'bearer','csv')).payload
       }
       return (await fetchProviderJson(url,()=>({method:'GET',headers:{accept:'application/json',authorization:'Bearer '+credentials.apiKey}}),
         fetcher,deadline,'bearer')).payload
@@ -725,7 +816,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       const headers: Record<string,string> = { accept:endpoint.responseFormat === 'jsonl' ? 'application/jsonl' : 'application/json' }
       if (endpoint.auth === 'xi-api-key') headers['xi-api-key'] = credentials.apiKey!
       else if (endpoint.auth === 'mailgun') headers.authorization = 'Basic ' + btoa('api:' + credentials.apiKey)
-      else if (endpoint.auth === 'cloudinary' || endpoint.auth === 'mailjet') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
+      else if (endpoint.auth === 'mailjet') headers.authorization = 'Basic ' + btoa(credentials.keyId + ':' + credentials.apiKey)
       else if (endpoint.auth === 'postmark-account') {
         if (manifest.id !== 'postmark' || requestUrl.origin !== 'https://api.postmarkapp.com' ||
             !/^\/servers(?:\/[1-9]\d{0,18})?$/.test(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')
@@ -764,11 +855,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
           !['/v1/billing/billing/last-day-cost','/v1/billing/billing/usage','/v1/billing/billing/usage?deleted=true',
             '/v1/billing/user-credit/credit'].includes(path) || body !== undefined) throw new ProviderError('invalid_manifest')
         headers.api_key = credentials.apiKey!
-      }
-      else if (endpoint.auth === 'wasabi-stats') {
-        if (manifest.id !== 'wasabi' || requestUrl.origin !== 'https://stats.wasabisys.com' ||
-          requestUrl.pathname !== '/v1/standalone/utilizations' || body !== undefined) throw new ProviderError('invalid_manifest')
-        headers.authorization = credentials.accessKeyId + ':' + credentials.secretAccessKey
       }
       else if (endpoint.auth === 'account-query-key') {
         const [allowed,parameter] = queryKeyRoutes.get(manifest.id) ?? []
