@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "API password",
-  "permissions": "Use the API login and API password from API Access.",
+  "permissions": "Sign in to the DataForSEO dashboard, open API Access, and copy the API login and API password. FinOpsDeck uses them to read account data and task history.",
   "username": "API login",
-  "description": "API account balance, deposits, spending and request limits.",
+  "description": "Account balance, reported spending, configured limits, base prices and task history by DataForSEO API.",
   "balance": "Account balance",
   "total_deposits": "Total deposits",
-  "daily_spend": "Daily · spending",
+  "daily_spend": "Current daily spending",
   "daily_requests": "Daily · requests",
   "daily_spend_limit": "Daily · spending limit",
   "daily_request_limit": "Daily · request limit",
   "minute_spend": "Per minute · spending",
   "minute_requests": "Per minute · requests",
   "minute_spend_limit": "Per minute · spending limit",
-  "minute_request_limit": "Per minute · request limit"
+  "minute_request_limit": "Per minute · request limit",
+  "base_price_per_request": "Base price per request",
+  "base_price_per_result": "Base price per result",
+  "daily_task_count": "Tasks submitted per day",
+  "daily_task_reported_cost": "Daily reported task cost"
 }

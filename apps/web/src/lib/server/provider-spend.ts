@@ -5,7 +5,7 @@ import { activeLeasewebAmounts, auditedCostObservations, currentLeasewebInvoiceR
 import { providerResourceKey } from './provider-resource.ts';
 
 const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify',
-  'atlas_cloud','betterstack','matmul_cloud','northflank','plivo','qdrant','runpod','scaleway','twilio','venice']);
+  'atlas_cloud','betterstack','hanzo','matmul_cloud','nanogpt','northflank','plivo','qdrant','runpod','scaleway','twilio','venice']);
 const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
 const readingOrder = 'readingAt DESC,observedAt DESC';
 
@@ -93,7 +93,8 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   const ids = [...new Set(connectionIds)];
   const {resourceId} = options;
   const redisStats = providerId === 'upstash';
-  const reportedMonth = redisStats || (monthReportedCosts.has(providerId) && resourceId === undefined);
+  const reportsByKey = providerId === 'nanogpt';
+  const reportedMonth = redisStats || reportsByKey || (monthReportedCosts.has(providerId) && resourceId === undefined);
   const [points,billingCycles] = await Promise.all([
     monthlyCostQuery(db,periodStart,asOf,reportedMonth ? 'reportedCost' : 'billedCost',{providerId,connectionIds:ids,resourceId}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
@@ -107,7 +108,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
     if (billable.some(row => row.reportedDate)) spend.providerDates = true;
     spend.latest = billable.reduce<string | null>((latest,row) => !latest || row.observedAt > latest ? row.observedAt : latest,null);
   }
-  if (selected.length && (!reportedMonth || redisStats)) {
+  if (selected.length && (!reportedMonth || redisStats || reportsByKey)) {
     if (!reportedMonth) spend.totals = sumCurrency(billable);
     const ordered = selected.toSorted((a,b) => b.observedAt.localeCompare(a.observedAt) || a.connectionId.localeCompare(b.connectionId));
     spend.latest = ordered[0]!.observedAt;

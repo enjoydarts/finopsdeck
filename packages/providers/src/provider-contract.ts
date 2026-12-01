@@ -11,6 +11,7 @@ import {expansionById} from '../expansion/definitions.ts'
 import {leasewebInvoiceSource} from '../leaseweb/adapter.ts'
 import {mailgunSources} from '../mailgun/adapter.ts'
 import {telnyxSources,telnyxSpec} from '../telnyx/definition.ts'
+import {dataForSeoNames} from '../dataforseo/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -38,7 +39,8 @@ const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount
   'bunny.pull_zone_price_per_byte','bunny.pull_zone_optimizer_monthly_price','bunny.optimizer_monthly_price_per_zone',
   'bunny.drm_monthly_price_per_library','bunny.drm_price_per_license',
   ...['hourly','monthly','gb_month','tb_traffic'].flatMap(item=>['net','gross'].map(tax=>'hetzner.list_'+item+'_'+tax)),
-  'hetzner.backup_price_percent','hetzner.vat_rate','hostinger.catalog_period_price','hostinger.catalog_first_period_price','hostinger.gpu_hourly_rate'])
+  'hetzner.backup_price_percent','hetzner.vat_rate','hostinger.catalog_period_price','hostinger.catalog_first_period_price','hostinger.gpu_hourly_rate',
+  'dataforseo.base_price_per_request','dataforseo.base_price_per_result'])
 const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','runpod-daily-network-volumes','runpod-daily-clusters']
 const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
 const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
@@ -88,6 +90,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
     historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
   datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
+  dataforseo:{balance:[dataForSeoNames.funds],usage:[dataForSeoNames.requests,dataForSeoNames.spend,dataForSeoNames.tasks],
+    resources:[dataForSeoNames.tasks],quotas:[dataForSeoNames.spend,dataForSeoNames.requests],
+    historicalUsage:[dataForSeoNames.tasks],pricing:[dataForSeoNames.prices]},
   fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   fal:{billing:['fal-focus-invoice','fal-model-events'],nativeFocus:['fal-focus-invoice','fal-focus-estimate'],
     usage:['fal-model-usage','fal-model-analytics','fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],
@@ -95,6 +100,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
       'fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],balance:['fal-account-balance']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  hanzo:{billing:['hanzo-charged-usage','hanzo-invoices'],balance:['hanzo-wallet','hanzo-credit-balance'],
+    resources:['hanzo-invoices','hanzo-credit-grants','hanzo-subscriptions','hanzo-spend-caps'],quotas:['hanzo-spend-caps'],
+    usage:['hanzo-llm-day','hanzo-routed-accounts','hanzo-charged-usage'],historicalUsage:['hanzo-charged-usage','hanzo-llm-day']},
   gitlab:{usage:['gitlab-namespace-details','gitlab-namespace-storage',...gitlabUsageSources],resources:['gitlab-namespaces'],
     historicalUsage:gitlabUsageSources,quotas:['gitlab-namespace-details','gitlab-namespace-storage']},
   heroku:{billing:['heroku-invoices'],balance:['heroku-credits'],resources:['heroku-invoices','heroku-credits']},
@@ -120,6 +128,11 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   mistral:{usage:['mistral-usage-total','mistral-usage-detail'],quotas:['mistral-overage','mistral-rates','mistral-spending-limits'],
     historicalUsage:['mistral-usage-total','mistral-usage-detail','mistral-prices'],pricing:['mistral-prices'],
     resources:['mistral-usage-detail','mistral-spending-limits']},
+  nanogpt:{billing:['nanogpt-key-usage'],balance:['nanogpt-balance'],
+    usage:['nanogpt-key-usage','nanogpt-key-model-usage','nanogpt-subscription-usage','nanogpt-management-subscription'],
+    historicalUsage:['nanogpt-key-usage','nanogpt-key-model-usage'],
+    quotas:['nanogpt-management-keys','nanogpt-subscription-usage','nanogpt-management-subscription'],
+    resources:['nanogpt-key-usage','nanogpt-key-model-usage','nanogpt-management-keys']},
   northflank:{billing:['northflank-daily-usage','northflank-invoices'],usage:['northflank-daily-usage'],
     balance:['northflank-credit-balance'],historicalUsage:['northflank-daily-usage']},
   novita:{billing:['novita-invoice','novita-payg','novita-fixed','novita-key'],balance:['novita-balance'],
@@ -504,6 +517,15 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (['dataforseo','hanzo','nanogpt'].includes(id)) {
+    capabilities.nativeFocus='unsupported'
+    verificationByCapability.nativeFocus='planned'
+    if (id==='dataforseo') verificationByCapability.billing='planned'
+    else {
+      capabilities.pricing=id==='nanogpt'?'unknown':'unsupported'
+      verificationByCapability.pricing='planned'
+    }
+  }
   if (['bird','plivo','telnyx'].includes(id)) {
     capabilities.nativeFocus='unsupported'
     capabilities.pricing='unsupported'
@@ -602,7 +624,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
   if (id === 'apify' || id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') states.resources = 'unsupported'
-  else if (page.resources !== undefined) states.resources = 'supported'
+  else if (page.resources !== undefined && id !== 'dataforseo') states.resources = 'supported'
   if (id === 'cloudinary') {
     if (page.sources?.some(source => ['billing_usage','billing_usage_previous_year','admin_usage','admin_usage_history'].includes(source.id) &&
         source.status !== 'unavailable')) states.usage = 'supported'
@@ -620,9 +642,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','mailersend','mailgun','mailjet','novita','plivo','railway','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+      'bird','dataforseo','hanzo','mailersend','mailgun','mailjet','nanogpt','novita','plivo','railway','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['gitlab','hetzner','hostinger','mailersend','sentry','telnyx'].includes(id)
+    const scopedSources = ['dataforseo','gitlab','hetzner','hostinger','mailersend','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -645,7 +667,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'gitlab' && key === 'quotas' ||
       ['bird','mailersend','mailgun','telnyx'].includes(id) && key === 'quotas' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
-      id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
+      id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources') ||
+      id === 'dataforseo' && ['quotas','pricing'].includes(key) ||
+      id === 'hanzo' && ['billing','balance','quotas','resources'].includes(key) ||
+      id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key)
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -670,7 +695,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
-    if (pricing && ['aircloud','apify','betterstack','brightdata','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
+    if (pricing && ['aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     // Provider grant and wallet readings do not establish spend or usage capability.
     if (id === 'heroku' && point.metricId.startsWith('heroku.credit_grant_')) {
@@ -680,6 +705,21 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
     if (id === 'atlas_cloud' && point.metricId.startsWith('atlas_cloud.credit_line_')) continue
     if (id === 'novita' && point.metricId.startsWith('novita.monthly_transaction_')) continue
+    if (id === 'dataforseo' && point.metricId === 'dataforseo.total_deposits') {
+      states.balance = 'supported'
+      continue
+    }
+    if (id === 'hanzo' && /^hanzo\.(?:invoice|grant)_/.test(point.metricId)) {
+      if (point.metricId.startsWith('hanzo.invoice_')) states.billing = 'supported'
+      states.resources = 'supported'
+      continue
+    }
+    if (id === 'hanzo' && point.metricId.startsWith('hanzo.cap_')) {
+      if (['hanzo.cap_threshold','hanzo.cap_rate_limit'].includes(point.metricId)) states.quotas = 'supported'
+      states.resources = 'supported'
+      continue
+    }
+    if (point.metricId === 'nanogpt.subscription_active') continue
     if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
     if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited') states.quotas = 'supported'
     if (['aircloud','brightdata','matmul_cloud'].includes(id) && point.kind === 'gauge' &&

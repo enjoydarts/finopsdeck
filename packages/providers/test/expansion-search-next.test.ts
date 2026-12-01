@@ -98,7 +98,8 @@ test('ScrapingAnt and ScraperAPI use the fixed account route, with their respect
 })
 
 test('DataForSEO requires successful API and task status and retains the local reporting date',async () => {
-  const response = (status:number) => ({status_code:20000,tasks:[{status_code:status,result:[{
+  const response = (status:number) => ({status_code:20000,tasks_count:1,tasks_error:status===20000?0:1,cost:0,tasks:[{status_code:status,
+    cost:0,path:['v3','appendix','user_data'],result_count:1,data:{api:'appendix',function:'user_data'},result:[{
     money:{balance:-3.25,total:59.5,limits:{day:{total:60}},statistics:{day:{total:4.25,value:'2026-11-24'}}},
     rates:{limits:{minute:{total:2000}},statistics:{day:{total:42,value:'2026-11-24'}}}}]}]})
   const collect = (status:number) => collectProviderPage('dataforseo',{...key,username:'fixture-login'},now,undefined,
@@ -108,7 +109,9 @@ test('DataForSEO requires successful API and task status and retains the local r
     ['dataforseo.daily_spend','4.25'],['dataforseo.daily_spend_limit','60'],['dataforseo.daily_requests','42'],['dataforseo.minute_request_limit','2000']])
   assert.equal(p.observations[2]?.reportedDate,'2026-11-24')
   assert.equal(p.observations[2]?.periodStart,undefined)
-  await assert.rejects(collect(40501),{code:'invalid_response'})
+  const failure=await collect(40501)
+  assert.equal(failure.error,'invalid_response')
+  assert.deepEqual(failure.observations,[])
 })
 
 test('Serpex uses organization aggregates without retaining key names or recent request payloads',async () => {

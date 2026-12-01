@@ -31,7 +31,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Compute Network | Experimental | Pending | [Vendor documentation](https://docs.compute.tech/api#balance) |
 | ConvertAPI | Experimental | Pending | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
 | Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
-| DataForSEO | Experimental | Pending | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
+| DataForSEO | Experimental | [Batch 22](dataforseo.md) | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
 | DeepSeek | Experimental | Pending | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
 | DigitalOcean | Experimental | [Batch 6](digitalocean.md) | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
 | DNSimple | Experimental | [Batch 11](dnsimple.md) | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
@@ -46,7 +46,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
 | GitLab.com | Experimental | [Batch 18](gitlab.md) | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
 | Grafana Cloud | Experimental | [Batch 7](grafana.md) | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
-| Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
+| Hanzo | Experimental | [Batch 22](hanzo.md) | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
 | Heroku | Experimental | [Batch 12](heroku.md) | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
 | Hetzner Cloud | Experimental | [Batch 19](hetzner.md) | [Vendor documentation](https://docs.hetzner.cloud/reference/cloud#servers-get-a-server) |
 | Hostinger | Experimental | [Batch 19](hostinger.md) | [Vendor documentation](https://developers.hostinger.com/openapi/openapi.json) |
@@ -62,7 +62,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
 | Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |
 | NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
-| NanoGPT | Experimental | Pending | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
+| NanoGPT | Experimental | [Batch 22](nanogpt.md) | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
 | Neon | Beta | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
 | Northflank | Experimental | [Batch 10](northflank.md) | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |
 | Novita AI | Experimental | [Batch 12](novita.md) | [Vendor documentation](https://docs.novita.ai/api-reference/basic-query-monthly-bill) |

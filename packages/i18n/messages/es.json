@@ -315,6 +315,7 @@
   "metric.branchMonths": "Ramas-mes",
   "metric.byteHours": "Bytes-hora",
   "metric.byteMonths": "Bytes-mes",
+  "metric.xno": "XNO",
   "metric.bytes": "Bytes",
   "metric.bytesPerSecond": "Bytes/s",
   "metric.capacityMicroseconds": "Microsegundos de capacidad",

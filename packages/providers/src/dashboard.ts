@@ -6,6 +6,23 @@ import {findProviderContract} from './provider-contract.ts'
 import {clickHouseCloudMetrics} from '../clickhouse_cloud/metrics.ts'
 
 const layouts = new Map<string, ProviderDashboardLayout>([
+  ['dataforseo',{
+    sections:[{id:'billing',label:'billing',metricIds:[
+      'dataforseo.daily_task_reported_cost','dataforseo.daily_spend','dataforseo.minute_spend'
+    ]}]
+  }],
+  ['nanogpt',{
+    sections:[{id:'billing',label:'billing',metricIds:[
+      'nanogpt.daily_key_net_cost','nanogpt.daily_key_gross_usd','nanogpt.daily_key_refunded_usd',
+      'nanogpt.daily_model_net_cost','nanogpt.daily_model_gross_usd','nanogpt.daily_model_refunded_usd'
+    ]}]
+  }],
+  ['hanzo',{
+    sections:[{id:'billing',label:'billing',metricIds:[
+      'hanzo.daily_reported_spend','hanzo.daily_product_spend','hanzo.daily_llm_reported_cost','hanzo.amount_due','hanzo.routed_recorded_cost',
+      'hanzo.invoice_amount_due','hanzo.invoice_amount_paid','hanzo.invoice_subtotal','hanzo.invoice_tax'
+    ]}]
+  }],
   ['clickhouse_cloud', {
     sections: [{id:'billing',label:'billing',metricIds:clickHouseCloudMetrics
       .filter(([,unit,kind]) => unit === 'credits' && kind === 'period_total').map(([id]) => 'clickhouse_cloud.' + id)}]

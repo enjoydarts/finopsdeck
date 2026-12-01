@@ -84,5 +84,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 21 | Plivo | [Audit](plivo.md) |
 | 21 | Telnyx | [Audit](telnyx.md) |
 | 21 | Bird (MessageBird) | [Audit](bird.md) |
+| 22 | DataForSEO | [Audit](dataforseo.md) |
+| 22 | NanoGPT | [Audit](nanogpt.md) |
+| 22 | Hanzo | [Audit](hanzo.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

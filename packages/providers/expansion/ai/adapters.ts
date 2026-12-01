@@ -2,7 +2,8 @@ import {novitaBalance,novitaReports} from '../../novita/adapter.ts'
 import { decimal, instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
 import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
-import { nanoQuotas, tavilyOperations } from './definitions.ts'
+import {nanoBalance} from '../../nanogpt/adapter.ts'
+import { tavilyOperations } from './definitions.ts'
 
 const usd = {currency:'USD'} as const
 function invalid(): never { throw new ProviderError('invalid_response') }
@@ -57,41 +58,16 @@ const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/cred
   return result
 }}
 
-function unixInstant(value:unknown,scale:number,increment = 0) {
-  const milliseconds = Number(decimal(value,true)) * scale + increment
-  if (!Number.isSafeInteger(milliseconds) || milliseconds > 8.64e15) invalid()
-  return new Date(milliseconds).toISOString()
-}
 const siliconflow: Adapter = {auth:'bearer',path:'/v1/user/info',decode(row) {
   if (row.status !== true || decimal(row.code,true) !== '20000') invalid()
   const data = object(row.data)
   return [['total_balance',data.totalBalance,usd],['charge_balance',data.chargeBalance,usd],['credit_balance',data.balance,usd]]
 }}
 
-const nanogpt: Adapter = {auth:'x-api-key',path:'/api/check-balance',emptyPost:true,decode(row) {
-  return [['usd_balance',row.usd_balance,usd],['nano_balance',row.nano_balance]]
-}}
-const nanoSubscription: SupplementalAdapter = {auth:'bearer',path:'/api/subscription/v1/usage',decode(row) {
-  if (typeof row.active !== 'boolean') invalid()
-  if (!row.active) return []
-  const limits = object(row.limits)
-  const metrics: RawMetric[] = []
-  for (const [field,id] of nanoQuotas) {
-    const limit = field === 'tokens' ? (row.tokenLimits == null ? null : object(row.tokenLimits).total) : limits[field]
-    const quota = row[field] == null ? null : object(row[field])
-    const details = quota?.resetAt == null ? {} : {resetAt:unixInstant(quota.resetAt,1)}
-    if (limit != null) metrics.push([id + '_limit',limit,details])
-    if (!quota || quota.degraded === true) continue
-    if (quota.used != null) metrics.push([id + '_used',quota.used,details])
-    if (quota.remaining != null) metrics.push([id + '_remaining',quota.remaining,details])
-  }
-  return metrics
-}}
-
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
   ['aimlapi',aimlapi],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
-  ['novita',novitaBalance],['siliconflow',siliconflow],['nanogpt',nanogpt]
+  ['novita',novitaBalance],['siliconflow',siliconflow],['nanogpt',nanoBalance]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',novitaReports],['nanogpt',[nanoSubscription]]
+  ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',novitaReports]
 ]

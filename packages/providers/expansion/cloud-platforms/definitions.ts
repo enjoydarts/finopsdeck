@@ -1,3 +1,4 @@
+import {hanzoDefinition} from '../../hanzo/definition.ts'
 import {aircloudDefinition} from '../../aircloud/definition.ts'
 import {matmulDefinition} from '../../matmul_cloud/definition.ts'
 import { northflankCategoryCostKeys, northflankCreditDocs, northflankInvoiceDocs, northflankQuantityFields, northflankRequestBudget, northflankUsageDocs } from '../../northflank/adapter.ts'
@@ -53,12 +54,5 @@ export const platformCloudDefinitions = [
       ['plan_compute_units_remaining','units','gauge'],['extra_compute_units_remaining','units','gauge']
     ]
   },
-  {
-    ...cloudToken,id:'hanzo',name:'Hanzo',origin:'https://api.hanzo.ai',
-    docsUrl:'https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/',auth:'api_key',risk:'broad',capabilities:['balance'],
-    metrics:[
-      ['available_balance','money','balance'],['ledger_balance','money','balance'],['cash_balance','money','balance'],
-      ['promotional_credit','money','balance'],['credit_line_remaining','money','gauge'],['amount_due','money','gauge']
-    ]
-  }
+  hanzoDefinition
 ] satisfies readonly ProviderDefinition[]

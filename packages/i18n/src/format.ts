@@ -52,5 +52,13 @@ export function formatNumber(locale: Locale, value: DecimalValue, options?: Intl
 }
 
 export function formatMoney(locale: Locale, currency: string, value: DecimalValue): string {
-  return formatNumber(locale, value, { style: 'currency', currency });
+  const options = { style: 'currency', currency } as const;
+  const formatter = new Intl.NumberFormat(locale, options);
+  const magnitude = Math.abs(Number(value));
+  const minorUnit = 10 ** -(formatter.resolvedOptions().maximumFractionDigits ?? 0);
+  // Metered usage and unit prices can be smaller than one minor currency unit.
+  if (magnitude > 0 && magnitude < minorUnit) {
+    return formatNumber(locale,value,{...options,maximumFractionDigits:100});
+  }
+  return formatter.format(value as number | bigint | `${number}`);
 }

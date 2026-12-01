@@ -116,6 +116,27 @@ test('cloud provenance migration archives old Hostinger quotes and restores nati
   }
 });
 
+test('provider provenance migration retains DataForSEO amounts and native NanoGPT precision',() => {
+  using db = new DatabaseSync(':memory:');
+  const migrate = (name:string) => db.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('search','dataforseo','fixture','connected','2026-11-24',0),('model','nanogpt','fixture','connected','2026-11-24',0)`);
+  for (const table of ['observations','metric_current']) {
+    const write=db.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+      quality,coverage,completeness,observed_at) VALUES (?,'account',?,?,?,?,?,'api','actual','account','complete',?)`);
+    write.run('search','dataforseo.daily_spend','cost','0.15332','money','USD',observedAt);
+    write.run('model','nanogpt.nano_balance','balance','0.00000000000015','units','',observedAt);
+    write.run('model','nanogpt.usd_balance','balance','4.25','money','USD',observedAt);
+  }
+  migrate('0045_provider_metric_provenance');
+  for (const table of ['observations','metric_current']) {
+    const values=db.prepare(`SELECT metric_id,kind,value,unit,currency FROM ${table} ORDER BY metric_id`).all().map(Object.values);
+    assert.deepEqual(values,[['dataforseo.daily_spend','gauge','0.15332','money','USD'],
+      ['nanogpt.nano_balance','balance','0.00000000000015','xno',''],['nanogpt.usd_balance','balance','4.25','money','USD']]);
+  }
+});
+
 test('ElevenLabs workspace day is counted once across consolidated and child credentials',async () => {
   const parent = 'parent', child = 'child';
   const point:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',resourceId:'workspace/A',value:'20'};

@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "a52db6bf993649c30b003b9d463c4f4c39d9b70235f1ebe1473ddbf5697538c6",
+    "revision": "a436fbf5b8f85eee771094a97c2a733c0a1de2413c33fd3c9c98b366c2b5d979",
     "locales": [
       "de",
       "es",
@@ -854,7 +854,7 @@
     ]
   },
   "provider/nanogpt": {
-    "revision": "a3b3f2f012ebd2b2b6d36eea533a13e9037888f8313ee81f62064e38f64d8ac9",
+    "revision": "1a706bb1d33d9331051d0dea6b3fb5ef57ba204a45135ed4fd8af304bb2d5585",
     "locales": [
       "de",
       "es",
@@ -1148,7 +1148,7 @@
     ]
   },
   "provider/dataforseo": {
-    "revision": "8338c7e4a5137afbb33eea4b159bb1e505de5a67bf9874349bbec8e833f5e35a",
+    "revision": "6ee4e6dfb2542ec7d1790a8b1143b58c8fc418053e1f2b0300cadd3d9dde2e95",
     "locales": [
       "de",
       "es",
@@ -1414,7 +1414,7 @@
     ]
   },
   "provider/hanzo": {
-    "revision": "a3c942cdeca6de8ce52033f008f52bcaff246ccb30bda0d2390575e47aa1d68b",
+    "revision": "b66870199cfe463e49c6efe54efc27823a49f7456d7b8d4d0ace0bb53381fdee",
     "locales": [
       "de",
       "es",

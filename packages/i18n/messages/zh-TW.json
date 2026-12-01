@@ -315,6 +315,7 @@
   "metric.branchMonths": "分支月",
   "metric.byteHours": "位元組小時",
   "metric.byteMonths": "位元組月",
+  "metric.xno": "XNO",
   "metric.bytes": "位元組",
   "metric.bytesPerSecond": "位元組/秒",
   "metric.capacityMicroseconds": "容量微秒",

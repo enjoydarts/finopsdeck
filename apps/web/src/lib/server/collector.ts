@@ -19,7 +19,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','fal','gitlab','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dataforseo','dnsimple','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brightdata','circleci','civo','dnsimple','elevenlabs','fal','gandi',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brightdata','circleci','civo','dataforseo','dnsimple','elevenlabs','fal','gandi','hanzo','nanogpt',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -248,7 +248,7 @@ function persistMetrics(db: D1Database, job: CollectionJob, points: readonly Pro
     point.resourceId,point.metricId,point.kind,point.value,point.unit,point.currency ?? '',
     point.source,point.quality,point.coverage,point.completeness,point.observedAt,point.periodStart ?? null,
     point.periodEnd ?? null,point.providerUpdatedAt ?? null,point.resetAt ?? null,point.reportedDate ?? null
-  ],64);
+  ],points[0]?.metricId.startsWith('dataforseo.') ? 256 : 64);
   for (const encoded of batches) {
     const args = [encoded,job.connectionId,job.generation,job.leaseToken] as const;
     if (job.historyDate) statements.push(db.prepare(insertBackfillHistory).bind(...args,job.historyDate));
@@ -310,13 +310,13 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
-        receivedAt:target.providerId === 'fastly' ? receiptClock : undefined});
+        receivedAt:['fastly','hanzo','nanogpt'].includes(target.providerId) ? receiptClock : undefined});
       if (receiptStamped) {
         receivedAt = receiptClock();
         page = observeAtReceipt(page,receivedAt);
       }
     }
-    planRestricted = (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
+    planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
       (target.providerId !== 'dnsimple' || !page.sources!.some(source => source.status !== 'unavailable'));
     error = planRestricted ? 'plan_required' : page.error ?? null;
     if (planRestricted) status = 'failed';
@@ -401,7 +401,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ['bunny','digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt)
-      : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,job.observedAt,target.cursor,receivedAt)
+      : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
+        target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,receivedAt});
     if (receivedAt) {
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
@@ -450,15 +451,24 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     return;
   }
 
-  const { observations, historicalObservations = [], resources, nextCursor } = page;
+  const { observations, historicalObservations = [], resources } = page;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
-  const points = ['turso','mailersend'].includes(target.providerId)
+  const points = ['turso','mailersend','nanogpt'].includes(target.providerId)
     ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
   const retry = retryDelay(target.retryCount,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
     ? 'rate_limited' : null),page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
+  if (target.providerId === 'dataforseo' && retry.count > 0 && target.retryCount < 3 && !points.length) {
+    // Keep the failed family (or account read) as the first item on retry.
+    await DB.prepare(`UPDATE connections SET status = 'pending', due_at = ?, lease_token = NULL, lease_until = NULL,
+      collection_sources = COALESCE(?,collection_sources), retry_not_before = ?, retry_count = ?
+      WHERE id = ? AND generation = ? AND lease_token = ?`)
+      .bind(retry.notBefore,sources,retry.notBefore,retry.count,...lease).run();
+    return;
+  }
+  const {nextCursor} = page;
   const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
     ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
     ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
@@ -474,6 +484,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'mailersend') {
     const complete = ['mailersend.cycle_usage','mailersend.resource_used']
       .filter(key=>page.refreshMetricIds?.includes(key));
+    writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
+  }
+  if (target.providerId === 'nanogpt') {
+    const complete = page.refreshMetricIds?.filter(key=>key.startsWith('nanogpt.key_')) ?? [];
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
@@ -522,7 +536,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['turso','mailersend','telnyx'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['dataforseo','turso','mailersend','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))

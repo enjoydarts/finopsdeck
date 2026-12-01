@@ -315,6 +315,7 @@
   "metric.branchMonths": "ブランチ月",
   "metric.byteHours": "バイト時",
   "metric.byteMonths": "バイト月",
+  "metric.xno": "XNO",
   "metric.bytes": "バイト",
   "metric.bytesPerSecond": "バイト/秒",
   "metric.capacityMicroseconds": "容量マイクロ秒",

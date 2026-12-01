@@ -19,12 +19,14 @@ const sourceRefs: Readonly<Record<string,string>> = {
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
   grafana:'https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage',
   github:'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
+  hanzo:'https://github.com/hanzoai/cloud/blob/4eb4b8ecb8238943335fa3ffe22179f9c8142f1b/apps/billing/usage_coresident.go',
   heroku:'https://devcenter.heroku.com/articles/platform-api-reference#invoice-list',
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
   leaseweb:'https://developer.leaseweb.com/docs/#tag/invoices',
   linode:'https://techdocs.akamai.com/linode-api/reference/get-invoices',
   matmul_cloud:'https://matmul.cloud/docs/api#billing',
   mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
+  nanogpt:'https://docs.nano-gpt.com/api-reference/endpoint/usage',
   northflank:'https://northflank.com/docs/v1/api/billing-api',
   novita:'https://docs.novita.ai/api-reference/basic-query-monthly-bill',
   oci:'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm',
@@ -57,6 +59,8 @@ const falReportRefs = {
 export const falInvoiceCharge = 'fal.focus_invoice_billed_cost'
 export const twilioAccountCharge = 'twilio.daily_account_usage_cost'
 export const plivoAccountCharge = 'plivo.daily_reported_spend'
+export const hanzoOrganizationCharge = 'hanzo.daily_reported_spend'
+export const nanogptKeyCharge = 'nanogpt.daily_key_net_cost'
 export const elevenlabsWorkspaceCharge = 'elevenlabs.daily_workspace_base_usage_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
@@ -97,8 +101,8 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
-const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana',
-  'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
+const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana','hanzo',
+  'heroku','ionos_cloud','matmul_cloud','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost',plivoAccountCharge])
 export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost'])
@@ -118,7 +122,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['fastly.invoiced_amount','billing_cycle'],['heroku.invoice_total','billing_cycle'],
   ['grafana.previous_month_logs_charge','billing_cycle'], ['grafana.previous_month_metrics_charge','billing_cycle'],
   ['grafana.previous_month_product_charge','billing_cycle'],
-  ['github.daily_metered_cost','daily'],
+  ['github.daily_metered_cost','daily'],[hanzoOrganizationCharge,'daily'],[nanogptKeyCharge,'daily'],
   ['ionos_cloud.invoice_total','billing_cycle'],
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
@@ -239,10 +243,22 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
             !start || !end || !start.endsWith('T00:00:00.000Z') || Date.parse(end) - Date.parse(start) !== 86_400_000 ||
             end > observedAt) continue
       }
-      const nativePlivoDayBoundary = /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.0{1,9})?Z$/
+      const nativeUtcDayBoundary = /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.0{1,9})?Z$/
       if (plivoDay && (!evidence?.billingAccountId || !/^MA[A-Za-z0-9]{8,126}$/.test(evidence.billingAccountId) ||
           point.resourceId !== 'organization/'+evidence.billingAccountId || point.completeness!=='complete' ||
-          !nativePlivoDayBoundary.test(point.periodStart??'') || !nativePlivoDayBoundary.test(point.periodEnd??''))) continue
+          !nativeUtcDayBoundary.test(point.periodStart??'') || !nativeUtcDayBoundary.test(point.periodEnd??''))) continue
+      const hanzoDay = point.metricId === hanzoOrganizationCharge
+      const nanogptDay = point.metricId === nanogptKeyCharge
+      const scopedReportedDay = hanzoDay || nanogptDay
+      if (scopedReportedDay && (point.quality !== 'actual' || point.completeness !== 'complete' || billingCurrency !== 'USD' ||
+          !start || !end || !nativeUtcDayBoundary.test(point.periodStart??'') || !nativeUtcDayBoundary.test(point.periodEnd??'') ||
+          Date.parse(end) - Date.parse(start) !== 86_400_000 || end > observedAt || reported.startsWith('-') ||
+          (point.reportedDate !== undefined && point.reportedDate !== start.slice(0,10)))) continue
+      if (hanzoDay && (point.coverage !== 'account' || !evidence?.billingAccountId ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$/.test(evidence.billingAccountId) ||
+          point.resourceId !== 'organization/' + evidence.billingAccountId)) continue
+      if (nanogptDay && (point.coverage !== 'resource' || !/^key\/[a-f0-9]{64}$/.test(evidence?.billingAccountId ?? '') ||
+          !/^key\/[1-9]\d{0,31}$/.test(point.resourceId))) continue
       if (point.metricId === 'turso.issued_invoice_amount' && (point.quality !== 'actual' || point.coverage !== 'resource' ||
           point.completeness !== 'complete' || billingCurrency !== 'USD' || start || end || point.reportedDate)) continue
       if ((herokuInvoice || novitaInvoice) &&
@@ -271,7 +287,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const hasBillingPeriod = !datedAccount && !twilioDay && !bunnyMonth && !elevenlabsDay && !upcloudUsage && !isAccountUsageDay &&
+      const hasBillingPeriod = !datedAccount && !twilioDay && !bunnyMonth && !elevenlabsDay && !upcloudUsage && !isAccountUsageDay && !scopedReportedDay &&
         (!invoiceDocument || ['fastly','heroku','novita'].includes(providerId))
       const billingPeriodStart = !hasBillingPeriod ? null : (herokuInvoice || novitaInvoice || railwayCycle) ? start : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
@@ -303,7 +319,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
       const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita','turso'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
-      const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay || twilioDay || plivoDay
+      const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay || twilioDay || plivoDay || scopedReportedDay
       const sourceKey = datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
         stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]

@@ -98,7 +98,8 @@ const unitKeys = {
   messages: 'metric.messages',
   emails: 'metric.emails',
   commands: 'metric.commands',
-  characters: 'metric.characters'
+  characters: 'metric.characters',
+  xno: 'metric.xno'
 } as const;
 
 const moneyRateKeys = {
@@ -199,7 +200,8 @@ export function metricValue(locale: Locale, row: Measurement): string {
   if (row.quality === 'unavailable' || (!row.currency && (row.unit === 'money' || lookup(moneyRateKeys,row.unit)))) {
     return t(locale, 'common.emptyValue');
   }
-  return row.currency ? formatMoney(locale, row.currency, row.value) : formatNumber(locale, row.value);
+  if (row.currency) return formatMoney(locale, row.currency, row.value);
+  return formatNumber(locale, row.value, row.unit === 'xno' ? { maximumFractionDigits: 100 } : undefined);
 }
 
 export function measurementReading(locale: Locale, row: Measurement): string {

@@ -1,3 +1,4 @@
+import {dataForSeoDefinition} from '../../dataforseo/definition.ts'
 import {brightdataDefinition} from '../../brightdata/definition.ts'
 import { apifyDetailFields, apifyLimitsDocs, apifyMeters, apifyPlanDocs, apifyPlanFields, apifyTierFields, apifyUsageDocs, apifyUsedKey } from '../../apify/adapter.ts'
 import type {ProviderDefinition, ProviderMetric, ProviderMetricMetadata} from '../../src/provider-registration.ts'
@@ -10,7 +11,6 @@ export const searchDocs = {
   scrapingbee:'https://www.scrapingbee.com/documentation/#usage',
   scrapingant:'https://docs.scrapingant.com/api-credits-usage',
   scraperapi:'https://docs.scraperapi.com/account-management/credit-usage',
-  dataforseo:'https://docs.dataforseo.com/v3/appendix/user_data/',
   serpex:'https://serpex.dev/docs/api/usage',
   brightdata:'https://docs.brightdata.com/api-reference/account-management-api/Get_total_balance_through_API'
 } as const
@@ -59,14 +59,7 @@ export const nextSearchDefinitions: readonly ProviderDefinition[] = [
     metrics:[['remaining_credits','credits','balance'],['credit_limit','credits','limit']],metadata:{remaining_credits:gauge}},
   {...base,id:'scraperapi',name:'ScraperAPI',origin:'https://api.scraperapi.com',docsUrl:searchDocs.scraperapi,capabilities:['usage'],
     metrics:[['request_count','requests','gauge'],['failed_requests','requests','gauge'],['concurrent_requests','requests','gauge']]},
-  {...base,id:'dataforseo',name:'DataForSEO',origin:'https://api.dataforseo.com',docsUrl:searchDocs.dataforseo,
-    capabilities:['cost','usage','balance','quota'],auth:'basic',
-    fields:[{id:'username',labelKey:'username',kind:'text',required:true},{id:'apiKey',labelKey:'apiKey',kind:'secret',required:true}],
-    metrics:[['balance','money','balance'],['total_deposits','money','counter'],['daily_spend','money','cost'],
-      ['minute_spend','money','gauge'],['daily_spend_limit','money','limit'],['minute_spend_limit','money','limit'],
-      ['daily_requests','requests','gauge'],['minute_requests','requests','gauge'],
-      ['daily_request_limit','requests','limit'],['minute_request_limit','requests','limit']],
-    metadata:{daily_spend:{grain:'daily',aggregation:'last'}}},
+  dataForSeoDefinition,
   {...base,id:'serpex',name:'Serpex',origin:'https://api.serpex.dev',docsUrl:searchDocs.serpex,capabilities:['usage','balance'],
     metrics:[['remaining_credits','credits','balance'],['credits_used','credits','gauge'],['requests_7d','requests','gauge'],
       ['successful_7d','requests','gauge'],['failed_7d','requests','gauge'],['no_results_7d','requests','gauge']],

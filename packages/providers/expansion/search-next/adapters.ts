@@ -1,3 +1,4 @@
+import {dataForSeoPrimary} from '../../dataforseo/adapter.ts'
 import {brightdataBalance,brightdataReports} from '../../brightdata/adapter.ts'
 import { decimal, instant, object, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
@@ -44,38 +45,6 @@ const scraperapi:Adapter = {auth:'account-query-key',path:'/account',decode(row)
   return fields(row,[['requestCount','request_count'],['failedRequestCount','failed_requests'],['concurrentRequests','concurrent_requests']])
 }}
 
-function one(value:unknown):Row {
-  if (!Array.isArray(value) || value.length !== 1) bad()
-  return object(value[0])
-}
-const dataforseo:Adapter = {auth:'basic',path:'/v3/appendix/user_data',decode(row) {
-  if (decimal(row.status_code,true) !== '20000') bad()
-  const task = one(row.tasks)
-  if (decimal(task.status_code,true) !== '20000') bad()
-  const data = one(task.result)
-  const money = object(data.money)
-  const result:RawMetric[] = [['balance',money.balance,usd],['total_deposits',money.total,usd]]
-  for (const period of ['day','minute'] as const) {
-    const prefix = period === 'day' ? 'daily' : 'minute'
-    for (const [section,id,details] of [[money,'spend',usd],[data.rates,'requests',{}]] as const) {
-      if (section == null) continue
-      const meter = object(section)
-      for (const group of ['statistics','limits'] as const) {
-        if (meter[group] == null) continue
-        const values = object(meter[group])
-        if (values[period] == null) continue
-        const bucket = object(values[period])
-        if (bucket.total == null) continue
-        const key = group === 'limits' ? prefix + (id === 'spend' ? '_spend_limit' : '_request_limit') : prefix + '_' + id
-        // The date is in the user's profile timezone. The API supplies no UTC boundaries for this bucket.
-        const day = group === 'statistics' && period === 'day' ? bucket.value : null
-        if (day != null && (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || instant(day + 'T00:00:00Z').slice(0,10) !== day)) bad()
-        result.push([key,bucket.total,{...details,...(typeof day === 'string' ? {reportedDate:day} : {})}])
-      }
-    }
-  }
-  return result
-}}
 const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
   if (decimal(row.effective_days,true) !== '7') bad()
   return [...fields(object(row.credits),[['balance','remaining_credits'],['totalUsed','credits_used']]),
@@ -84,7 +53,7 @@ const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
 }}
 export const nextSearchAdapters:readonly (readonly [string,Adapter])[] = [
   ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingbee],['scrapingant',scrapingant],
-  ['scraperapi',scraperapi],['dataforseo',dataforseo],['serpex',serpex],['brightdata',brightdataBalance]
+  ['scraperapi',scraperapi],['dataforseo',dataForSeoPrimary],['serpex',serpex],['brightdata',brightdataBalance]
 ]
 export const nextSearchSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
   ['apify',[apifyUsage,apifyPlan,apifyHistory]],['brightdata',brightdataReports]

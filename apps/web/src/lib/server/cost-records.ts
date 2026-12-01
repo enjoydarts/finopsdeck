@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -229,7 +229,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   let ambiguous = false;
   for (const row of rows) {
     if (superseded.has(row) || [elevenlabsWorkspaceCharge,falInvoiceCharge,twilioAccountCharge].includes(row.metricId)) continue;
-    const identity = row.scope === 'resource' && row.resourceId
+    const identity = row.metricId === nanogptKeyCharge ? row.billingAccountKey : row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
     if (!identity && (providers.get(row.providerId)?.length ?? 0) > 1) {

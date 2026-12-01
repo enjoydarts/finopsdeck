@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "API 密码",
-  "permissions": "使用 API Access 中的 API 登录名和 API 密码。",
+  "permissions": "登录 DataForSEO 控制台，打开 API Access，复制 API 登录名和 API 密码。FinOpsDeck 使用它们读取账户数据和任务历史。",
   "username": "API 登录名",
-  "description": "API 账户余额、充值额、开销及请求限制。",
+  "description": "DataForSEO 账户余额、报告支出、已配置限额、基础价格及各 API 的任务历史。",
   "balance": "账户余额",
   "total_deposits": "累计充值",
-  "daily_spend": "每日 · 支出",
+  "daily_spend": "当前日支出",
   "daily_requests": "每日 · 请求数",
   "daily_spend_limit": "每日 · 支出上限",
   "daily_request_limit": "每日 · 请求上限",
   "minute_spend": "每分钟 · 支出",
   "minute_requests": "每分钟 · 请求数",
   "minute_spend_limit": "每分钟 · 支出上限",
-  "minute_request_limit": "每分钟 · 请求上限"
+  "minute_request_limit": "每分钟 · 请求上限",
+  "base_price_per_request": "每次请求的基础价格",
+  "base_price_per_result": "每条结果的基础价格",
+  "daily_task_count": "每日提交的任务数",
+  "daily_task_reported_cost": "每日任务报告费用"
 }

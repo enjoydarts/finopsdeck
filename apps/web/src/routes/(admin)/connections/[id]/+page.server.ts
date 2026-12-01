@@ -15,21 +15,23 @@ import { enqueueConnection } from '$lib/server/collector';
 import { readForm } from '$lib/server/forms';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
+import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
 
-async function cloudinaryEnvironment(env: Env, id: string) {
+async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudinary' | 'nanogpt') {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
   if (!envelope) return false;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, envelope);
-    return Boolean(values.cloudName && !values.provisioningAccountId);
+    return providerId === 'cloudinary' ? Boolean(values.cloudName && !values.provisioningAccountId) :
+      nanoCredential(values.apiKey ?? '') === 'inference';
   } catch {
     return false;
   }
 }
 
 async function authorizationAllowsHistory(env: Env, id: string, providerId: string) {
-  if (providerId === 'cloudinary') return cloudinaryEnvironment(env, id);
+  if (providerId === 'cloudinary' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
   return !outbound || Boolean(outbound.collectHistory) ||

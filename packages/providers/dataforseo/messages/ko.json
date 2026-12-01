@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "API 비밀번호",
-  "permissions": "API Access의 API 로그인과 API 비밀번호를 사용하세요.",
+  "permissions": "DataForSEO 대시보드에 로그인하고 API Access를 열어 API 로그인 이름과 API 비밀번호를 복사하세요. FinOpsDeck은 계정 데이터와 작업 내역을 읽는 데 사용합니다.",
   "username": "API 로그인",
-  "description": "API 계정 잔액, 입금액, 지출 및 요청 한도입니다.",
+  "description": "DataForSEO 계정 잔액, 보고된 지출, 설정된 한도, 기본 단가 및 API별 작업 내역입니다.",
   "balance": "계정 잔액",
   "total_deposits": "총 입금액",
-  "daily_spend": "일별 · 지출",
+  "daily_spend": "현재 일일 지출",
   "daily_requests": "일별 · 요청 수",
   "daily_spend_limit": "일별 · 지출 한도",
   "daily_request_limit": "일별 · 요청 한도",
   "minute_spend": "분당 · 지출",
   "minute_requests": "분당 · 요청 수",
   "minute_spend_limit": "분당 · 지출 한도",
-  "minute_request_limit": "분당 · 요청 한도"
+  "minute_request_limit": "분당 · 요청 한도",
+  "base_price_per_request": "요청당 기본 단가",
+  "base_price_per_result": "결과당 기본 단가",
+  "daily_task_count": "일일 제출 작업 수",
+  "daily_task_reported_cost": "일일 보고 작업 비용"
 }

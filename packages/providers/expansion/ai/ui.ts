@@ -40,7 +40,8 @@ export const aiGuides: readonly (readonly [string,ConnectionGuide])[] = [
       ['copy','SiliconFlow international API key','apiKey']]
   }],
   ['nanogpt',{
-    url:'https://nano-gpt.com/api',
-    steps:[['open','NanoGPT → API'],['choose','Create API key'],['copy','Inference API key','apiKey']]
+    url:'https://docs.nano-gpt.com/authentication',
+    steps:[['open','NanoGPT → Settings → Security → Management API tokens'],['assign','usage:read · api_keys:read'],
+      ['copy','Management API token / API key','apiKey']]
   }]
 ]

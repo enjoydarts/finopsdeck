@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "APIパスワード",
-  "permissions": "「API Access」に表示されるAPIログインとAPIパスワードを使用してください。",
+  "permissions": "DataForSEOのダッシュボードにログインし、「API Access」でAPIログイン名とAPIパスワードをコピーしてください。FinOpsDeckはアカウント情報とタスク履歴の読み取りに使用します。",
   "username": "APIログイン",
-  "description": "APIアカウントの残高、入金額、利用額、リクエスト上限。",
+  "description": "DataForSEOの残高、報告済み利用額、設定済み上限、基本単価、API別のタスク履歴。",
   "balance": "アカウント残高",
   "total_deposits": "入金総額",
-  "daily_spend": "日別 · 利用額",
+  "daily_spend": "日次利用額（取得時点）",
   "daily_requests": "日別 · リクエスト数",
   "daily_spend_limit": "日別 · 利用額上限",
   "daily_request_limit": "日別 · リクエスト上限",
   "minute_spend": "分別 · 利用額",
   "minute_requests": "分別 · リクエスト数",
   "minute_spend_limit": "分別 · 利用額上限",
-  "minute_request_limit": "分別 · リクエスト上限"
+  "minute_request_limit": "分別 · リクエスト上限",
+  "base_price_per_request": "リクエストあたりの基本単価",
+  "base_price_per_result": "結果あたりの基本単価",
+  "daily_task_count": "日次タスク送信数",
+  "daily_task_reported_cost": "日次タスク報告費用"
 }

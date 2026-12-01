@@ -38,6 +38,10 @@ import {collectGitlabPage} from '../gitlab/adapter.ts'
 export {gitlabNamespaceBatchSize,listGitlabResources,collectGitlabResourcePage} from '../gitlab/adapter.ts'
 import {collectCircleCIPage} from '../circleci/adapter.ts'
 import {collectCivoSnapshot} from '../civo/adapter.ts'
+import {collectDataForSeoPage,dataForSeoHistoryFloor} from '../dataforseo/adapter.ts'
+import {collectNanogptPage} from '../nanogpt/adapter.ts'
+import {collectHanzoPage} from '../hanzo/adapter.ts'
+export {collectDataForSeoAccount,collectDataForSeoResource,dataForSeoPrefix,listDataForSeoResources} from '../dataforseo/adapter.ts'
 import {collectTelnyxPage} from '../telnyx/adapter.ts'
 import {collectPlivoPage} from '../plivo/adapter.ts'
 import {collectBirdPage} from '../bird/adapter.ts'
@@ -151,6 +155,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
     return collectMailgun(plugin.manifest,credentials,now,fetcher)
   }
   if (id==='telnyx') return collectTelnyxPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='dataforseo') return collectDataForSeoPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='nanogpt') return collectNanogptPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='hanzo') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectHanzoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='bird') return collectBirdPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='plivo') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -240,13 +250,14 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['bird','cloudflare','hostinger','mailgun','plivo','telnyx'].includes(id)) return 'day'
+  if (['bird','cloudflare','dataforseo','hanzo','hostinger','mailgun','nanogpt','plivo','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'dataforseo') return dataForSeoHistoryFloor(now)
   if (id === 'mailgun') return mailgunHistoryFloor(now)
   if (id === 'mailjet') {
     const current = new Date(now)
@@ -304,6 +315,12 @@ export async function collectProviderHistory(
     return collectMailgun(declared,credentials,now,fetcher,date)
   }
   if (id==='telnyx') return collectTelnyxPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='dataforseo') return collectDataForSeoPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='nanogpt') return collectNanogptPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='hanzo') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectHanzoPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='bird') return collectBirdPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id==='plivo') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -391,7 +408,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['bunny','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
@@ -417,7 +434,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if (['aws','circleci','civo','mailgun'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','circleci','civo','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

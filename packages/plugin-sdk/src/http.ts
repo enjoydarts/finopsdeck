@@ -1,12 +1,15 @@
 import {telnyxOrigin,telnyxUrl,type TelnyxRead} from './telnyx.ts'
+import {dataForSeoOrigin,dataForSeoRequest,type DataForSeoRead} from './dataforseo.ts'
 import {bunnyDailyPath,bunnyInventoryPath,bunnyUrl} from './bunny.ts'
 import {mailjetUrl} from './mailjet.ts'
 import {plivoCursor,plivoDayPages,plivoOrigin,plivoUrl,type PlivoRead} from './plivo.ts'
+import {hanzoOrigin,hanzoInvoicePages,hanzoInvoiceSize,hanzoRoutes,hanzoUrl} from './hanzo.ts'
 import {circleciInsightsPath,circleciOrganizationPath} from './circleci.ts'
 import {civoOrigin,civoUrl} from './civo.ts'
 import {mailgunOrigins,mailgunPaths,mailgunReportGroups,mailgunReportRequest} from './mailgun.ts'
 import {mailersendOrigin,mailersendUrl,type MailersendRead} from './mailersend.ts'
 import {birdOrigins,birdRequest,birdManual,type BirdAuth} from './bird.ts'
+import {nanoOrigins,nanoRequest,nanoCredential} from './nanogpt.ts'
 import {hetznerId,hetznerLinks,hetznerUrl} from './hetzner.ts'
 import {sentryInventoryPath,sentryNext,sentryOrigins,sentryUrl} from './sentry.ts'
 import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
@@ -30,6 +33,7 @@ import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly dataForSeoRead?:DataForSeoRead
   readonly telnyxRead?:TelnyxRead
   readonly mailersendRead?:MailersendRead
   readonly gitlabRead?:GitlabRead
@@ -93,6 +97,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
   if (manifest.id === 'bird') birdManual(credentials.apiKey!)
+  if (manifest.id === 'nanogpt') nanoCredential(credentials.apiKey!)
   if (manifest.id === 'mailjet' && !['eu','us'].includes(credentials.apiRegion ?? 'eu')) throw new ProviderError('invalid_credentials')
   if(manifest.id==='hetzner'&&credentials.serverId!==undefined&&!hetznerId(credentials.serverId))throw new ProviderError('invalid_credentials')
   if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
@@ -225,7 +230,7 @@ function awsResponseError(response: Response, type: unknown) {
 
 type ResponseFormat = Endpoint['responseFormat'] | 'csv'
 async function readJson(response: Response, signal: AbortSignal, format: ResponseFormat,
-  options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean} = {}): Promise<unknown> {
+  options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean;maxBytes?:number} = {}): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
     if (type) throw awsResponseError(response,type)
@@ -237,7 +242,8 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
   const isExpectedMedia = format === 'csv' ? media === 'text/csv' : format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
   if (!response.body) return {rows:[]}
-  if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
+  const maxBytes=options.maxBytes??maxResponseBytes
+  if (Number(response.headers.get('content-length')) > maxBytes) throw new ProviderError('response_too_large')
   const reader = response.body.getReader()
   const cancelRead = () => { void reader.cancel().catch(() => {}) }
   signal.addEventListener('abort', cancelRead, {once:true})
@@ -250,7 +256,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
       const part = await reader.read()
       if (part.done) break
       length += part.value.byteLength
-      if (length > maxResponseBytes) throw new ProviderError('response_too_large')
+      if (length > maxBytes) throw new ProviderError('response_too_large')
       body += decoder.decode(part.value, {stream:true})
     }
     body += decoder.decode()
@@ -289,6 +295,12 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      const dataForSeo=requestUrl.origin===dataForSeoOrigin
+      if(dataForSeo&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-next-cursor']
+        .some(header=>responseHeaders.has(header))))throw new ProviderError('invalid_response')
+      const nano=nanoOrigins.some(origin=>origin===requestUrl.origin)
+      if(nano&&response.status===503)throw new ProviderError('upstream_error',retryTimestamp(response),503)
+      if(nano&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-total-count','x-total-pages','x-pagination','x-has-more'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       const telnyx=requestUrl.origin===telnyxOrigin
       if (telnyx && response.ok && (response.status!==200 || ['content-range','link','x-next-page','x-next-cursor'].some(header=>
         responseHeaders.has(header)))) throw new ProviderError('invalid_response')
@@ -320,6 +332,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const elevenlabs = requestUrl.origin === 'https://api.elevenlabs.io'
       const mailjet=auth==='mailjet'
       const plivo=requestUrl.origin===plivoOrigin
+      const hanzo=requestUrl.origin===hanzoOrigin
+      if(hanzo&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-next-cursor','x-pagination','x-total-count'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       if(plivo&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-pagination'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       if(mailjet&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-pagination'].some(h=>responseHeaders.has(h)))) throw new ProviderError('invalid_response')
       if (elevenlabs && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
@@ -388,7 +402,10 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{
+        rejectDuplicateKeys:dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        ...(dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage?{maxBytes:1024*1024}:{})
+      })
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -410,6 +427,52 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(manifest.id==='hanzo'){
+    if(endpoint.auth!=='bearer'||manifest.allowedOrigins.length!==1||manifest.allowedOrigins[0]!==hanzoOrigin||
+      Object.keys(endpoint).some(key=>!['path','auth','source','decode','refreshMetrics'].includes(key)))throw new ProviderError('invalid_manifest')
+    const url=hanzoUrl(endpoint.path,asOf)
+    const invoices=endpoint.path===hanzoRoutes.invoices
+    let pages=0,next:unknown
+    return {async get(cursor){
+      if(pages>=(invoices?hanzoInvoicePages:1)||(!pages?cursor!==undefined:
+        !invoices||typeof cursor!=='string'||cursor!==next||cursor!==btoa(String(pages*hanzoInvoiceSize)).replace(/=+$/,'')))throw new ProviderError('unsupported_cursor')
+      const request=new URL(url)
+      if(typeof cursor==='string')request.searchParams.set('cursor',cursor)
+      pages++
+      next=undefined
+      const {payload}=await fetchProviderJson(request,()=>({method:'GET',headers:{
+        authorization:'Bearer '+credentials.apiKey,accept:'application/json'
+      }}),fetcher,deadline,'bearer')
+      if(invoices)next=object(payload).cursor
+      return payload
+    }}
+  }
+  if(manifest.id==='dataforseo'||endpoint.dataForSeoRead!==undefined){
+    if(manifest.id!=='dataforseo'||endpoint.auth!=='basic'||!manifest.allowedOrigins.includes(dataForSeoOrigin)||
+      endpoint.origin||endpoint.json||endpoint.emptyPost||endpoint.graphql||endpoint.window||endpoint.pageParameter||endpoint.responseFormat) {
+      throw new ProviderError('invalid_manifest')
+    }
+    const {url,body}=dataForSeoRequest(endpoint.path,endpoint.dataForSeoRead,asOf)
+    const username=credentials.username
+    if(!username||username.includes(':'))throw new ProviderError('invalid_credentials')
+    const headers:Record<string,string>={accept:'application/json',authorization:'Basic '+btoa(username+':'+credentials.apiKey)}
+    if(body)headers['content-type']='application/json'
+    return {get:async page=>{
+      if(page!==undefined)throw new ProviderError('unsupported_cursor')
+      return (await fetchProviderJson(url,()=>({method:body?'POST':'GET',headers,...(body?{body:JSON.stringify([body])}:{})}),
+        fetcher,deadline,'basic')).payload
+    }}
+  }
+  if(manifest.id==='nanogpt'){
+    const {url,init}=nanoRequest(manifest,endpoint,credentials.apiKey!)
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return (await fetchProviderJson(url,()=>init,fetcher,deadline,endpoint.auth)).payload
+    }}
+  }
   if(manifest.id==='bird'||endpoint.auth==='bird'){
     if(manifest.id!=='bird'||endpoint.auth!=='bird'||endpoint.path!=='/balance'||Object.keys(endpoint).some(k=>!['path','auth','source','decode','refreshMetrics','allowEmpty'].includes(k)))throw new ProviderError('invalid_manifest')
     let used=false

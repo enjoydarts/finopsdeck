@@ -53,7 +53,7 @@ export const platformCloudGuides: readonly (readonly [string, ConnectionGuide])[
     url:'https://docs.hanzo.ai/docs/api-keys/',
     steps:[
       ['open','Hanzo Platform → API Keys'],
-      ['choose','Create a secret key in the billing account'],
+      ['assign','read:billing · read:usage'],
       ['copy','Secret API key','apiKey']
     ]
   }]

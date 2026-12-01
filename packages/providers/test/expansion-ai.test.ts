@@ -4,7 +4,7 @@ import { collectProviderPage, collectProviderHistory } from '../src/index.ts'
 
 const now = '2026-11-24T12:00:00.000Z'
 const credentials = {apiKey:'sample-test-key'}
-function reads(origin:string, routes:Record<string,unknown>):typeof fetch {
+function reads(origin:string, routes:Record<string,unknown>,key=credentials.apiKey):typeof fetch {
   return async (input,init) => {
     const url = new URL(String(input))
     assert.equal(url.origin,origin)
@@ -12,7 +12,7 @@ function reads(origin:string, routes:Record<string,unknown>):typeof fetch {
     assert.equal(init?.method,balancePost ? 'POST' : 'GET')
     assert.equal(init?.body,undefined)
     const headers = new Headers(init?.headers)
-    assert.equal(headers.get(balancePost ? 'x-api-key' : 'authorization'),balancePost ? credentials.apiKey : 'Bearer ' + credentials.apiKey)
+    assert.equal(headers.get(balancePost ? 'x-api-key' : 'authorization'),balancePost ? key : 'Bearer ' + key)
     assert.equal(init?.redirect,'manual')
     const path = url.pathname + url.search
     assert.ok(Object.hasOwn(routes,path),path)
@@ -66,16 +66,21 @@ test('SiliconFlow binds the international USD account and fails closed on error 
 })
 
 test('NanoGPT uses an empty read-only POST and separates money from native Nano and degraded quotas',async () => {
-  const p = await collectProviderPage('nanogpt',credentials,now,undefined,reads('https://api.nano-gpt.com',{
+  const key='12345678-1234-4321-abc0-123456789012',day='2026-11-23'
+  const zero={requests:0,costUsd:0,refundedUsd:0,netCostUsd:0,inputTokens:0,outputTokens:0,reasoningTokens:0,totalTokens:0}
+  const p = await collectProviderPage('nanogpt',{apiKey:key},now,undefined,reads('https://api.nano-gpt.com',{
+    ['/api/v1/usage?from='+day+'&to='+day+'&group_by=day,model']:{object:'usage',scope:'current_key',apiKey:{id:1},from:day,to:day,timezone:'UTC',asOf:now,
+      groupBy:'day,model',source:{rollupDays:[day],liveDays:[],missingRollupDays:[]},totals:zero,byDay:[],byModel:[],byDayModel:[]},
     '/api/check-balance':{usd_balance:'129.46956147',nano_balance:'26.71801147'},
-    '/api/subscription/v1/usage':{active:true,limits:{dailyInputTokens:123,weeklyInputTokens:250,dailyImages:null},
-      dailyInputTokens:{used:11,remaining:112,resetAt:1795564800000},weeklyInputTokens:{used:null,remaining:null,degraded:true}}
-  }))
+    '/api/subscription/v1/usage':{active:true,state:'active',period:{currentPeriodEnd:null},limits:{dailyInputTokens:123,weeklyInputTokens:250,dailyImages:null},
+      dailyImages:null,dailyInputTokens:{used:11,remaining:112,resetAt:1795564800000},weeklyInputTokens:{used:null,remaining:null,degraded:true}}
+  },key))
   assert.equal(p.error,undefined)
-  assert.deepEqual(p.observations.map(v => [v.metricId,v.value]),[
-    ['nanogpt.usd_balance','129.46956147'],['nanogpt.nano_balance','26.71801147'],['nanogpt.daily_input_tokens_limit','123'],
+  assert.deepEqual(p.observations.filter(v=>v.resourceId==='account').map(v => [v.metricId,v.value]),[
+    ['nanogpt.usd_balance','129.46956147'],['nanogpt.nano_balance','26.71801147'],['nanogpt.subscription_active','1'],['nanogpt.daily_input_tokens_limit','123'],
     ['nanogpt.daily_input_tokens_used','11'],['nanogpt.daily_input_tokens_remaining','112'],['nanogpt.weekly_input_tokens_limit','250']
   ])
+  assert.equal(p.observations[1]?.unit,'xno')
   assert.equal(p.observations[1]?.currency,undefined)
-  assert.equal(p.observations[3]?.resetAt,'2026-11-25T00:00:00.000Z')
+  assert.equal(p.observations[4]?.resetAt,'2026-11-25T00:00:00.000Z')
 })

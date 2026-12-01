@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "Senha da API",
-  "permissions": "Use o login e a senha da API na seção API Access.",
+  "permissions": "Inicie sessão no painel da DataForSEO, abra API Access e copie o utilizador e a palavra-passe da API. O FinOpsDeck usa-os para consultar os dados da conta e o histórico de tarefas.",
   "username": "Login da API",
-  "description": "Saldo, depósitos, gastos e limites de solicitações da conta API.",
+  "description": "Saldo, despesas reportadas, limites configurados, preços base e histórico de tarefas por API da DataForSEO.",
   "balance": "Saldo da conta",
   "total_deposits": "Total depositado",
-  "daily_spend": "Por dia · gasto",
+  "daily_spend": "Despesa diária atual",
   "daily_requests": "Por dia · solicitações",
   "daily_spend_limit": "Por dia · limite de gastos",
   "daily_request_limit": "Por dia · limite de solicitações",
   "minute_spend": "Por minuto · gasto",
   "minute_requests": "Por minuto · solicitações",
   "minute_spend_limit": "Por minuto · limite de gastos",
-  "minute_request_limit": "Por minuto · limite de solicitações"
+  "minute_request_limit": "Por minuto · limite de solicitações",
+  "base_price_per_request": "Preço base por pedido",
+  "base_price_per_result": "Preço base por resultado",
+  "daily_task_count": "Tarefas enviadas por dia",
+  "daily_task_reported_cost": "Custo diário reportado das tarefas"
 }

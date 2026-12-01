@@ -17,8 +17,8 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
-const chartPagedResourceProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','heroku','hyperstack',
-  'ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','upcloud','venice']);
+const chartPagedResourceProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dataforseo','dnsimple','hanzo','heroku',
+  'hyperstack','ionos_cloud','leaseweb','matmul_cloud','mistral','nanogpt','northflank','novita','railway','runpod','upcloud','venice']);
 
 export function usesChartPagedResources(providerId: string) {
   return chartPagedResourceProviders.has(providerId);

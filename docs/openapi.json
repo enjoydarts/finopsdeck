@@ -1210,7 +1210,8 @@
           "tflops",
           "connections_per_second",
           "packets_per_second",
-          "requests_per_minute"
+          "requests_per_minute",
+          "xno"
         ]
       },
       "CredentialField": {

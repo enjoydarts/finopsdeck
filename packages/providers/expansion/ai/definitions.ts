@@ -1,3 +1,4 @@
+import {nanogptDefinition} from '../../nanogpt/definition.ts'
 import {novitaDefinition} from '../../novita/definition.ts'
 import type { ProviderDefinition, ProviderMetric, ProviderMetricMetadata } from '../../src/provider-registration.ts'
 
@@ -13,15 +14,7 @@ const veniceDetails = veniceModelKeys.flatMap((key):ProviderMetric[] => [
 ])
 const veniceSettlement:ProviderMetric[] = [['daily_ledger_usd_debits','money','gauge'],['daily_ledger_diem_debits','diem','period_total'],
   ['daily_ledger_bundled_debits','money','gauge'],['daily_ledger_earned_debits','money','gauge']]
-const nanoQuotaDocs = 'https://docs.nano-gpt.com/api-reference/endpoint/subscription-usage'
 export const tavilyOperations = ['search','extract','crawl','map','research'] as const
-export const nanoQuotas = [
-  ['dailyInputTokens','daily_input_tokens','tokens'],['weeklyInputTokens','weekly_input_tokens','tokens'],
-  ['dailyImages','daily_images','count'],['tokens','trial_tokens','tokens']
-] as const
-const nanoQuotaMetrics = nanoQuotas.flatMap(([,id,unit]): ProviderMetric[] => [
-  [id + '_used',unit,'gauge'],[id + '_remaining',unit,'gauge'],[id + '_limit',unit,'limit']
-])
 const tavilyMetrics: ProviderMetric[] = [
   ['plan_used','credits','gauge'],['plan_limit','credits','limit'],['paygo_used','credits','gauge'],
   ['paygo_limit','credits','limit'],...tavilyOperations.map((op): ProviderMetric => [op + '_credits','credits','gauge'])
@@ -62,8 +55,5 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
   {...key,id:'siliconflow',name:'SiliconFlow',origin:'https://api.siliconflow.com',
     docsUrl:'https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info',capabilities:['balance'],
     metrics:[['total_balance','money','balance'],['charge_balance','money','balance'],['credit_balance','money','balance']]},
-  {...key,id:'nanogpt',name:'NanoGPT',origin:'https://api.nano-gpt.com',
-    docsUrl:'https://docs.nano-gpt.com/api-reference/endpoint/check-balance',capabilities:['balance','quota','usage'],
-    metrics:[['usd_balance','money','balance'],['nano_balance','units','balance'],...nanoQuotaMetrics],
-    metadata:{nano_balance:gauge,...describe(nanoQuotaMetrics,{...gauge,sourceDocsUrl:nanoQuotaDocs})}}
+  nanogptDefinition
 ]

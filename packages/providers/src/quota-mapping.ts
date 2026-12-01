@@ -1,6 +1,8 @@
-import { combineDecimals, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
+import { combineDecimals, instant, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
 import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
 import { civoQuotaFields } from '../civo/definition.ts';
+import { capFields as nanoCaps } from '../nanogpt/definition.ts';
+import { nanoQuotaPeriod } from '../nanogpt/data.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
 
@@ -141,8 +143,39 @@ function sampleKey(point: ProviderObservation): string {
   return JSON.stringify([point.resourceId, point.observedAt, point.periodStart ?? null, point.periodEnd ?? null, point.resetAt ?? null]);
 }
 
+const nanoCapByMetric = new Map(nanoCaps.map(cap => ['nanogpt.'+cap.id,cap]));
+const nanoCadence = {daily:'day',weekly:'week',monthly:'month'} as const;
+
+function mapNanoCaps(connectionId:string, points:readonly ProviderObservation[]): QuotaWindow[] {
+  const windows:QuotaWindow[] = [];
+  for (const point of points) {
+    const cap = nanoCapByMetric.get(point.metricId);
+    if (!cap || point.source !== 'api' || point.kind !== 'limit' || point.unit !== cap.unit || point.quality !== 'actual' ||
+        point.coverage !== 'resource' || point.completeness !== 'complete' || !/^key\/[1-9]\d{0,31}$/.test(point.resourceId) ||
+        point.currency !== (cap.unit === 'money' ? 'USD' : undefined)) continue;
+    try {
+      const {periodStart,periodEnd} = nanoQuotaPeriod(instant(point.observedAt,true),cap.period);
+      if (point.periodStart !== periodStart || point.periodEnd !== periodEnd || point.resetAt !== periodEnd) continue;
+      const unlimited = point.quotaLimitKind === 'unlimited';
+      if (unlimited && (cap.meter === 'subscription_input_tokens' || point.value !== '0')) continue;
+      windows.push(normalizeQuotaWindow({
+        connectionId, metricKey:point.metricId, scopeId:point.resourceId, scope:'resource', used:null,
+        limit:unlimited ? null : point.value, limitKind:unlimited ? 'unlimited' : 'finite',
+        unit:point.unit, currency:point.currency ?? null,
+        kind:cap.meter === 'subscription_input_tokens' ? 'included' : 'hard_limit', windowType:'calendar',
+        windowCadence:nanoCadence[cap.period], windowStart:periodStart, windowEnd:periodEnd, resetAt:periodEnd,
+        timezone:'UTC', observedAt:point.observedAt, sourceRef:'nanogpt.management-api.key-limits', quality:'actual', coverage:'complete'
+      }));
+    } catch (cause) {
+      if (!(cause instanceof ProviderError)) throw cause;
+    }
+  }
+  return windows;
+}
+
 /** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
 export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
+  if (providerId === 'nanogpt') return mapNanoCaps(connectionId,points);
   // OpenRouter purchased and used credits describe balance. Its scoped key budgets come from a separate endpoint.
   // https://openrouter.ai/docs/api/api-reference/credits/get-credits
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key

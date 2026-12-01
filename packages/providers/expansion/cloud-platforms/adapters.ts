@@ -1,3 +1,4 @@
+import {hanzoBalance} from '../../hanzo/adapter.ts'
 import {aircloudBalance,aircloudReports} from '../../aircloud/adapter.ts'
 import {matmulBilling,matmulReports} from '../../matmul_cloud/adapter.ts'
 import { northflankCredits, northflankInvoices, northflankUsage } from '../../northflank/adapter.ts'
@@ -24,25 +25,13 @@ function getblockBalance(payload: Record<string,unknown>): RawMetric[] {
   ]
 }
 
-const hanzoFields = [
-  ['balance','ledger_balance'],['cash','cash_balance'],['credit','promotional_credit'],
-  ['line','credit_line_remaining'],['due','amount_due']
-] as const
-function hanzoBalance(payload: Record<string,unknown>): RawMetric[] {
-  if (typeof payload.account !== 'string' || !payload.account) throw new ProviderError('invalid_response')
-  return [
-    ['available_balance',cents(payload.available),usd],
-    ...hanzoFields.flatMap(([field,key]): RawMetric[] => payload[field] == null ? [] : [[key,cents(payload[field]),usd]])
-  ]
-}
-
 export const platformCloudAdapters: readonly (readonly [string, Adapter])[] = [
   ['heroku',herokuInvoices],
   ['northflank',northflankUsage],
   ['matmul_cloud',matmulBilling],
   ['aircloud',aircloudBalance],
   ['getblock',{path:'/api/v1/balance',auth:'bearer',decode:getblockBalance}],
-  ['hanzo',{path:'/v1/billing/balance',auth:'bearer',decode:hanzoBalance}]
+  ['hanzo',hanzoBalance]
 ]
 
 export const platformCloudSupplementalAdapters: readonly (readonly [string, readonly SupplementalAdapter[]])[] = [

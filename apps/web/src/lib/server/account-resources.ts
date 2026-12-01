@@ -7,6 +7,7 @@ import {
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
   listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResourcePage, listTursoResources, listUpstashResources,
   collectMailersendAccountReports, collectMailersendResourcePage, listMailersendResources, mailersendBatchSize,
+  collectDataForSeoAccount, collectDataForSeoResource, dataForSeoPrefix, listDataForSeoResources,
   collectTelnyxAccountReports, collectTelnyxResourcePage, listTelnyxResources, telnyxBatchSize, telnyxCollectionPrefixes,
   telnyxInventoryPrefixes, telnyxHistoryPrefixes,
   neonPageSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
@@ -31,6 +32,10 @@ interface AccountResourceCollection {
 }
 
 export const accountResourceCollections: ReadonlyMap<string,AccountResourceCollection> = new Map([
+  ['dataforseo',{prefix:dataForSeoPrefix,batchSize:1,
+    inventoryPrefixes:[dataForSeoPrefix],collectionPrefixes:[dataForSeoPrefix],
+    list:(manifest,credentials,_observedAt,cursor)=>listDataForSeoResources(manifest,credentials,cursor),
+    collect:collectDataForSeoResource,account:collectDataForSeoAccount}],
   ['bunny',{prefix:'pull-zone/',batchSize:bunnyPageSize,
     list:(manifest,credentials,observedAt,cursor,receivedAt) => listBunnyResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectBunnyResourcePage,account:collectBunnyAccountReports}],

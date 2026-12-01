@@ -315,6 +315,7 @@
   "metric.branchMonths": "브랜치 월",
   "metric.byteHours": "바이트 시간",
   "metric.byteMonths": "바이트 월",
+  "metric.xno": "XNO",
   "metric.bytes": "바이트",
   "metric.bytesPerSecond": "바이트/초",
   "metric.capacityMicroseconds": "용량 마이크로초",

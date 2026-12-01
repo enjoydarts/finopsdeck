@@ -1,17 +1,21 @@
 {
   "name": "DataForSEO",
   "apiKey": "API 密碼",
-  "permissions": "使用 API Access 中的 API 登入名稱與 API 密碼。",
+  "permissions": "登入 DataForSEO 控制台，開啟 API Access，複製 API 登入名稱和 API 密碼。FinOpsDeck 會用它們讀取帳戶資料和工作紀錄。",
   "username": "API 登入名稱",
-  "description": "API 帳戶餘額、儲值額、支出與請求上限。",
+  "description": "DataForSEO 帳戶餘額、回報支出、已設定上限、基本價格及各 API 的工作紀錄。",
   "balance": "帳戶餘額",
   "total_deposits": "累計儲值",
-  "daily_spend": "每日 · 支出",
+  "daily_spend": "目前每日支出",
   "daily_requests": "每日 · 請求數",
   "daily_spend_limit": "每日 · 支出上限",
   "daily_request_limit": "每日 · 請求上限",
   "minute_spend": "每分鐘 · 支出",
   "minute_requests": "每分鐘 · 請求數",
   "minute_spend_limit": "每分鐘 · 支出上限",
-  "minute_request_limit": "每分鐘 · 請求上限"
+  "minute_request_limit": "每分鐘 · 請求上限",
+  "base_price_per_request": "每次請求的基本價格",
+  "base_price_per_result": "每筆結果的基本價格",
+  "daily_task_count": "每日送出的工作數",
+  "daily_task_reported_cost": "每日工作回報費用"
 }

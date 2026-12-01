@@ -101,6 +101,12 @@ test('rounds large decimals with the independent currency precision', () => {
   assert.match(formatMoney('ja', 'EUR', '153.555'), /€153\.56$/);
 });
 
+test('preserves nonzero prices below the currency minor unit', () => {
+  assert.equal(formatMoney('en', 'USD', '0.000000000000000009'), '$0.000000000000000009');
+  assert.equal(formatMoney('de', 'USD', '-0.0003'), '-0,0003 $');
+  assert.equal(formatMoney('en', 'USD', '0'), '$0.00');
+});
+
 test('shows localized unknown dates for missing or invalid observations', () => {
   for (const value of [null, undefined, NaN, '', 'invalid', '2026-02-30', new Date(NaN)]) {
     assert.equal(formatDateTime('ja', 'Asia/Tokyo', value), t('ja', 'common.unknown'));
