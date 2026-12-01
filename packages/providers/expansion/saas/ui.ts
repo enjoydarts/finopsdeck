@@ -33,6 +33,5 @@ export const saasGuides:readonly (readonly [string,ConnectionGuide])[]=[
     ['assign','Workspace usage access'],['copy','Public API token','apiKey'],['copy','US api.segmentapis.com or EU eu1.api.segmentapis.com','site']]}],
   ['bitly',{url:'https://support.bitly.com/hc/en-us/articles/230647907-How-do-I-generate-an-OAuth-access-token-for-the-Bitly-API',steps:[
     ['open','Bitly → Settings → API → Access token'],['choose','Enter account password → Generate token'],
-    ['copy','Access token','apiKey'],['run','GET https://api-ssl.bitly.com/v4/organizations with the bearer token'],
-    ['copy','organizations[].guid for your billing organization','organizationId']]}]
+    ['copy','Access token','apiKey'],['copy','groups[].organization_guid (GET /v4/groups)','organizationId']]}]
 ]

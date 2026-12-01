@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "Cotas mensais do plano e links criados por dia.",
-  "permissions": "Use um token que possa consultar a organização e o plano.",
+  "description": "Planos de organizações, uso por grupo, atividade diária de links e limites da API.",
+  "permissions": "Entre pelo Bitly ou use um token de acesso do Bitly. Os dados disponíveis dependem da função e do plano de quem autoriza a conexão.",
   "apiKey": "Token de acesso",
-  "organizationId": "GUID da organização",
+  "organizationId": "GUID da organização (opcional se a lista de organizações for restrita)",
   "plan_count": "Uso mensal por recurso",
   "plan_limit": "Cota mensal por recurso",
-  "daily_links": "Links encurtados por dia"
+  "daily_links": "Links encurtados por dia",
+  "visible_organizations": "Organizações visíveis",
+  "organization_active": "Estado ativo da organização",
+  "organization_tier": "Nível do plano da organização",
+  "visible_groups": "Grupos visíveis na organização",
+  "group_active": "Estado ativo do grupo",
+  "platform_count": "Uso da API por endpoint e método",
+  "platform_limit": "Limite da API por endpoint e método",
+  "group_feature_count": "Uso atual de recursos por grupo",
+  "daily_group_feature_usage": "Uso diário de recursos por grupo",
+  "daily_group_links": "Links encurtados por dia e grupo",
+  "daily_group_engagements": "Interações diárias por grupo",
+  "daily_group_link_clicks": "Cliques diários em links por grupo",
+  "daily_group_qr_scans": "Leituras diárias de códigos QR por grupo"
 }

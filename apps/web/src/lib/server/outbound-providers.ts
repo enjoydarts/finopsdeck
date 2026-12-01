@@ -1,3 +1,4 @@
+import { collectBitlyOAuth } from './bitly-oauth.ts';
 import { collectBirdOAuth } from './bird-oauth.ts';
 import { beginDigitalOcean, collectDigitalOceanOAuth } from './digitalocean-oauth.ts';
 import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
@@ -18,13 +19,13 @@ interface OutboundProvider {
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions';
-  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions' | 'connections.pagerdutyPermissions' | 'connections.bitlyPermissions';
+  failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed' | 'connections.bitlyAuthorizationFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
-  collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
+  collect(...args: [...Parameters<typeof collectDigitalOceanOAuth>,cursor?:string]): Promise<CollectionPage>;
   collectHistory?: typeof collectGitHubAppHistory;
   collectAuthenticatedHistory?(env:Env,id:string,encrypted:string,values:Record<string,string>,date:string,at:string,
-    fetcher?:typeof fetch,receivedAt?:()=>string): Promise<CollectionPage>;
+    fetcher?:typeof fetch,receivedAt?:()=>string,cursor?:string): Promise<CollectionPage>;
 }
 
 function emailOAuth(id:EmailOAuthId):OutboundProvider {
@@ -35,13 +36,23 @@ function emailOAuth(id:EmailOAuthId):OutboundProvider {
     ...(id==='resend'?{reconnect:false}:{}),
     setupDescriptionKey:id==='brevo'?'connections.brevoPermissions':'connections.resendPermissions',
     failureKey:'connections.emailOAuthFailed',canceledKey:'connections.emailOAuthCanceled',
-    collect:(...args)=>collectEmailOAuth(id,...args),
+    collect:(env,connectionId,encrypted,values,at,fetcher,receivedAt)=>
+      collectEmailOAuth(id,env,connectionId,encrypted,values,at,fetcher,receivedAt),
     collectAuthenticatedHistory:(env,connectionId,encrypted,values,date,at,fetcher,receivedAt)=>
       collectEmailOAuth(id,env,connectionId,encrypted,values,at,fetcher,receivedAt,date)
   };
 }
 
 export const outboundProviders = new Map<string, OutboundProvider>([
+  ['bitly',{
+    transport:'bitly-oauth',setupAction:'/oauth/connect/bitly',configuredClient:'confidential',
+    setupGuide:'https://dev.bitly.com/docs/getting-started/authentication/#oauth-web-flow',
+    setupDescriptionKey:'connections.bitlyPermissions',failureKey:'connections.bitlyAuthorizationFailed',
+    canceledKey:'connections.emailOAuthCanceled',
+    collect:(_env,_id,_encrypted,values,at,fetcher,receivedAt,cursor)=>collectBitlyOAuth(values,at,fetcher,receivedAt,undefined,cursor),
+    collectAuthenticatedHistory:(_env,_id,_encrypted,values,date,at,fetcher,receivedAt,cursor)=>
+      collectBitlyOAuth(values,at,fetcher,receivedAt,date,cursor)
+  }],
   ['brevo',emailOAuth('brevo')],
   ['resend',emailOAuth('resend')],
   ['cloudconvert',{
@@ -65,7 +76,8 @@ export const outboundProviders = new Map<string, OutboundProvider>([
   ['digitalocean', {
     transport: 'digitalocean-mcp',
     authorize: { origin: digitalOceanIssuer, start: beginDigitalOcean },
-    collect: async (...args) => ({observations:await collectDigitalOceanOAuth(...args)}),
+    collect: async (env,connectionId,encrypted,values,at,fetcher,receivedAt) =>
+      ({observations:await collectDigitalOceanOAuth(env,connectionId,encrypted,values,at,fetcher,receivedAt)}),
     setupDescriptionKey: 'connections.oauthPermissions',
     failureKey: 'connections.oauthFailed', canceledKey: 'connections.oauthCanceled'
   }],

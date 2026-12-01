@@ -23,6 +23,10 @@ const adapterProperties=new Set(['path','auth','history','decode','decodeRespons
   'notFoundResourceRefresh','refreshMetrics','decodeResourceRefresh','embeddedReport','snapshot','allowEmpty'])
 const invalid=()=>new ProviderError('invalid_manifest')
 
+export function hasOnlyReportInputs(endpoint:Endpoint,inputsForPath:readonly string[]){
+  return Object.entries(endpoint).every(([name,value])=>value===undefined||adapterProperties.has(name)||inputsForPath.includes(name))
+}
+
 export function isOperationsReportAuth(auth:Endpoint['auth']){
   return auths.has(auth)
 }
@@ -48,7 +52,7 @@ export function operationsReportRead(manifest:Manifest,endpoint:Endpoint,credent
     path==='/usage-analytics/v1/concurrency/org'?['sauceDate','sauceOrganization','sauceSource']:
     path==='/rest/v1/activity/organization'?['sauceDate']:
     pagerdutyAnalytics.includes(path)?['pagerdutyDate']:[]
-  if(Object.entries(endpoint).some(([name,value])=>value!==undefined&&!adapterProperties.has(name)&&!inputsForPath.includes(name)))throw invalid()
+  if(!hasOnlyReportInputs(endpoint,inputsForPath))throw invalid()
   let origin:string
   let url:URL
   let method='GET'

@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "要註冊的回呼網址",
   "connections.cloudconvertPermissions": "在 CloudConvert 控制台開啟「API → OAuth 用戶端」，建立使用用戶端密鑰的 OAuth 用戶端。註冊此回呼網址，再輸入用戶端 ID 和密鑰。FinOpsDeck 會要求讀取額度、工作和任務的權限。",
   "connections.pagerdutyPermissions": "在 PagerDuty 中開啟 Integrations → App Registration。建立使用用戶端密鑰的 Scoped OAuth 應用程式，啟用 licenses.read，並註冊下方顯示的回呼 URL。輸入用戶端 ID、用戶端密鑰與區域 REST 主機，然後登入以授權讀取授權資訊。若要讀取 Analytics 報表，請在手動連線表單中使用唯讀的 General Access REST API 金鑰。",
+  "connections.bitlyPermissions": "在 Bitly 的 Developer settings 中選取 Register new app 並完成註冊。設定下方的回呼 URL，再輸入用戶端 ID 和密鑰。登入後可授權存取您有權查看的組織。Bitly 授權會沿用您的帳戶權限，FinOpsDeck 使用它讀取資料。",
+  "connections.bitlyAuthorizationFailed": "Bitly 授權失敗。請檢查已註冊的回呼 URL 和用戶端憑證，再以此連線對應的 Bitly 帳戶登入。",
   "connections.oauthClientId": "用戶端 ID",
   "connections.oauthClientSecret": "用戶端密鑰",
   "connections.oauthOptionalClientSecret": "用戶端密鑰（僅限私人應用程式）",

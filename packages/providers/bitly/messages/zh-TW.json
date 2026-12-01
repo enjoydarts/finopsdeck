@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "組織方案每月配額與每日建立的短連結數。",
-  "permissions": "使用可讀取組織與方案的權杖。",
+  "description": "組織方案、群組用量、每日連結活動及 API 限額。",
+  "permissions": "透過 Bitly 登入或使用 Bitly 存取權杖。可讀取的資料取決於授權使用者的角色與方案。",
   "apiKey": "存取權杖",
-  "organizationId": "組織 GUID",
+  "organizationId": "組織 GUID（組織清單存取受限時可選填）",
   "plan_count": "功能每月用量",
   "plan_limit": "功能每月配額",
-  "daily_links": "每日短連結數"
+  "daily_links": "每日短連結數",
+  "visible_organizations": "可見組織數",
+  "organization_active": "組織啟用狀態",
+  "organization_tier": "組織方案等級",
+  "visible_groups": "組織內可見群組數",
+  "group_active": "群組啟用狀態",
+  "platform_count": "依端點與方法統計的 API 用量",
+  "platform_limit": "依端點與方法統計的 API 限額",
+  "group_feature_count": "群組目前功能用量",
+  "daily_group_feature_usage": "群組每日功能用量",
+  "daily_group_links": "群組每日縮短連結數",
+  "daily_group_engagements": "群組每日互動次數",
+  "daily_group_link_clicks": "群組每日連結點擊次數",
+  "daily_group_qr_scans": "群組每日 QR Code 掃描次數"
 }

@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "b5722aef767a8fa7c59f48dc1804a265f8bd91ad873b642cdb983ae29fc9a95d",
+    "revision": "b33d8c4d5507be82392f6be2d15305703e8f3a518929676c6b8773c349550d03",
     "locales": [
       "de",
       "es",
@@ -952,7 +952,7 @@
     ]
   },
   "provider/bitly": {
-    "revision": "1b6b60ea6eedff1c8f9f2381891c22bcc4106362fcc5451d02c7dbc8d1dc7370",
+    "revision": "5afabb17dcc5e9ee5c4ee4afbec8aac4abe1e29efa9e194d6a7e51c7ee6d09d2",
     "locales": [
       "de",
       "es",
@@ -1218,7 +1218,7 @@
     ]
   },
   "provider/pdfshift": {
-    "revision": "1e8a7d594ad31442b00ef45bdb166132ff9115949fbb3882d97e7fa36059fa75",
+    "revision": "da3c173f41304b382cc375deaa53370d33de042309fb8e24adfaba137c3c5ded",
     "locales": [
       "de",
       "es",
@@ -1246,7 +1246,7 @@
     ]
   },
   "provider/bannerbear": {
-    "revision": "8061d9a03f451e7c9a07dba6c12f15729c6e7fd974aac6ccf6e40134b817a25a",
+    "revision": "75785819137742caacf9bd378c221c267b218e9153dff6d9cf51306a0d2dd462",
     "locales": [
       "de",
       "es",

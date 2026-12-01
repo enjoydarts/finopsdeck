@@ -87,7 +87,10 @@ export function retireScopedQuotaWindows(db:D1Database,job:CollectionLease & {ob
     WHERE q.connection_id = ? AND q.origin = 'provider' AND q.observed_at < ?
       AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)
       AND EXISTS (SELECT 1 FROM json_each(?) scopes JOIN json_each(scopes.value,'$.metricIds') metrics
-        WHERE q.scope_id = json_extract(scopes.value,'$.resourceId') AND q.metric_key = metrics.value)
+        WHERE q.metric_key = metrics.value AND (
+          q.scope_id = json_extract(scopes.value,'$.resourceId') OR
+          (json_extract(scopes.value,'$.descendants') = 1 AND
+            substr(q.scope_id,1,length(json_extract(scopes.value,'$.resourceId'))+1) = json_extract(scopes.value,'$.resourceId') || '/')))
       AND EXISTS (SELECT 1 FROM connections c
         WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
     .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(refreshes),job.generation,job.leaseToken)];

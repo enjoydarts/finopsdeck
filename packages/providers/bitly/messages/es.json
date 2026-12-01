@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "Cupos mensuales de la organización y enlaces creados al día.",
-  "permissions": "Usa un token con acceso a la organización y su plan.",
+  "description": "Planes de organización, uso por grupo, actividad diaria de enlaces y límites de la API.",
+  "permissions": "Inicia sesión con Bitly o utiliza un token de acceso de Bitly. El acceso depende del rol y del plan del usuario que autoriza la conexión.",
   "apiKey": "Token de acceso",
-  "organizationId": "GUID de la organización",
+  "organizationId": "GUID de la organización (opcional si la lista de organizaciones está restringida)",
   "plan_count": "Uso mensual por función",
   "plan_limit": "Cupo mensual por función",
-  "daily_links": "Enlaces acortados por día"
+  "daily_links": "Enlaces acortados por día",
+  "visible_organizations": "Organizaciones visibles",
+  "organization_active": "Estado activo de la organización",
+  "organization_tier": "Nivel del plan de la organización",
+  "visible_groups": "Grupos visibles en la organización",
+  "group_active": "Estado activo del grupo",
+  "platform_count": "Uso de la API por endpoint y método",
+  "platform_limit": "Límite de la API por endpoint y método",
+  "group_feature_count": "Uso actual de funciones por grupo",
+  "daily_group_feature_usage": "Uso diario de funciones por grupo",
+  "daily_group_links": "Enlaces acortados al día por grupo",
+  "daily_group_engagements": "Interacciones diarias por grupo",
+  "daily_group_link_clicks": "Clics diarios en enlaces por grupo",
+  "daily_group_qr_scans": "Escaneos diarios de códigos QR por grupo"
 }

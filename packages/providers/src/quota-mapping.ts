@@ -38,6 +38,25 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['bannerbear',[
+    {used:'used_credits',limit:'credit_limit',kind:'included',usageKind:'gauge',unit:'credits',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'bannerbear.native-credits'},
+    {used:'ai_used_credits',limit:'ai_credit_limit',kind:'included',usageKind:'gauge',unit:'credits',
+      scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'bannerbear.ai-quota'},
+    {used:'instant_url_renders',limit:'instant_url_render_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',
+      scope:'resource',resourcePattern:/^workspace\/[^/]+\/instant-url\/[^/]+$/,
+      windowType:'lifetime',sourceRef:'bannerbear.instant-url'}
+  ]],
+  ['pdfshift',[{
+    used:'used_credits',limit:'effective_limit',kind:'hard_limit',usageKind:'gauge',unit:'credits',
+    scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'pdfshift.credits.usage'
+  }]],
+  ['bitly',[
+    {used:'plan_count',limit:'plan_limit',kind:'included',usageKind:'gauge',unit:'count',scope:'resource',
+      resourcePattern:/^organization\/[^/]+\/plan\/[^/]+$/,windowType:'calendar',cadence:'month',timezone:'UTC',sourceRef:'bitly.organization.plan-limits'},
+    {used:'platform_count',limit:'platform_limit',kind:'rate_limit',usageKind:'gauge',unit:'count',scope:'resource',
+      resourcePattern:/^platform\/[a-f0-9]{64}\/[A-Z]+$/,windowType:'instant',sourceRef:'bitly.platform-limits'}
+  ]],
   ['browserstack',([
     ['running_sessions','session_limit','automate-plan'],
     ['queued_sessions','queue_limit','automate-plan'],
@@ -176,7 +195,8 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
-    return matches && (rule.windowType === 'instant' || point.periodStart || ['convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
+    return matches && (rule.windowType === 'instant' || point.periodStart || ['bannerbear.used_credits','bannerbear.credit_limit','bannerbear.ai_used_credits','bannerbear.ai_credit_limit',
+      'pdfshift.used_credits','pdfshift.effective_limit','convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -368,7 +388,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || !['apify','browserstack','civo','convertapi','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
+  if (!refreshed || !['apify','bannerbear','browserstack','civo','convertapi','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;

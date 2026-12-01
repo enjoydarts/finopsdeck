@@ -20,6 +20,8 @@ import {algoliaDefinition} from '../algolia/definition.ts'
 import {sources as aimlapiSources} from '../aimlapi/definition.ts'
 import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {cloudConvertSources} from '../cloudconvert/definition.ts'
+import {bitlySources} from '../bitly/definition.ts'
+import {inventories as bannerbearInventories,inventorySource as bannerbearInventorySource} from '../bannerbear/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
@@ -40,7 +42,7 @@ const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricD
   bunny:['daily','account'], scaleway:['monthly','account'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
-const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
+const priceMetrics = new Set(['pdfshift.catalog_period_price','apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
   'apify.daily_tier_unit_price','apify.cycle_tier_unit_price','betterstack.plan_price','betterstack.price_quantity',
   'hyperstack.active_resource_rate','mistral.monthly_metric_unit_price','brightdata.plan_unit_price','brightdata.plan_monthly_commitment',
   'aircloud.realtime_input_price','aircloud.realtime_output_price','aircloud.realtime_cached_input_price',
@@ -68,6 +70,10 @@ const browserStackUsage=['browserstack-automate-plan','browserstack-app-plan','b
 const sauceHistory=['saucelabs-vdc-usage','saucelabs-rdc-usage','saucelabs-org-activity']
 const pagerDutyHistory=['pagerduty-advance-usage','pagerduty-incident-usage']
 const operationsProviders=['browserstack','saucelabs','pagerduty']
+const workspaceProviders=['bannerbear','bitly','pdfshift']
+const bitlyHistory=[bitlySources.orgDay,bitlySources.history,bitlySources.links,bitlySources.engagements,bitlySources.clicks,bitlySources.scans]
+const bannerbearCredits=['bannerbear-v5-account','bannerbear-v5-ai-quota','bannerbear-v2-account']
+const bannerbearResources=[...bannerbearInventories.map(bannerbearInventorySource),'bannerbear-v2-projects','bannerbear-v2-current-project']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
     usage:[aimlapiSources.cost,aimlapiSources.usage,aimlapiSources.managed,aimlapiSources.models,aimlapiSources.managedModels],
@@ -85,6 +91,13 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
   bird:{balance:['bird-legacy-balance','bird-wallets'],usage:birdDailySources,historicalUsage:birdDailySources,
     quotas:['bird-workspace-quotas','bird-workspace-rates']},
+  bannerbear:{usage:[...bannerbearCredits,...bannerbearResources],quotas:[...bannerbearCredits,'bannerbear-v5-instant-urls'],
+    balance:bannerbearCredits,resources:bannerbearResources},
+  bitly:{usage:[bitlySources.plan,bitlySources.platform,bitlySources.current,...bitlyHistory],quotas:[bitlySources.plan,bitlySources.platform],
+    resources:[bitlySources.orgs,bitlySources.groups],historicalUsage:bitlyHistory},
+  pdfshift:{usage:['pdfshift-credits','pdfshift-logs','pdfshift-templates'],quotas:['pdfshift-account','pdfshift-credits'],
+    balance:['pdfshift-credits'],resources:['pdfshift-invoices','pdfshift-pricing'],
+    historicalUsage:['pdfshift-logs'],pricing:['pdfshift-pricing']},
   browserstack:{usage:browserStackUsage,quotas:[...browserStackUsage,'browserstack-team-allocation'],
     resources:['browserstack-app-pool','browserstack-team-allocation']},
   saucelabs:{usage:['saucelabs-live-concurrency',...sauceHistory],quotas:['saucelabs-live-concurrency',...sauceHistory.slice(0,2)],
@@ -605,7 +618,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if ([...operationsProviders,'aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
+  if ([...operationsProviders,...workspaceProviders,'aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -718,7 +731,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['brevo','cloudconvert','pagerduty','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['bitly','brevo','cloudconvert','pagerduty','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -753,7 +766,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
       'bird','brevo','bulksms','convertapi','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['aimlapi','brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
+    const scopedSources = ['aimlapi','bitly','brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -787,7 +800,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas' ||
       ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key) ||
       ['segment','sumologic'].includes(id) && (key==='usage'||key==='quotas'||key==='resources') || id==='algolia'&&key==='resources' ||
-      operationsProviders.includes(id)&&['usage','resources','quotas','historicalUsage'].includes(key)
+      operationsProviders.includes(id)&&['usage','resources','quotas','historicalUsage'].includes(key) ||
+      workspaceProviders.includes(id)&&['usage','resources','quotas','historicalUsage','balance','pricing'].includes(key)
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -825,7 +839,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
-    if (pricing && ['aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
+    if (pricing && ['pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue
     if (id === 'linode' && point.unit === 'money' && point.kind === 'gauge') continue
     // Provider grant and wallet readings do not establish spend or usage capability.
     if (id === 'heroku' && point.metricId.startsWith('heroku.credit_grant_')) {
@@ -882,7 +896,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       isCostObservation(point) || billingDetail ? 'billing' : 'usage'
     states[key] = 'supported'
     if (point.coverage === 'resource' && states.resources !== 'unsupported' && id !== 'github' && id !== 'scaleway') states.resources = 'supported'
-    if (kind === 'history' || (id==='pagerduty'||id==='saucelabs')&&point.reportedDate!==undefined&&
+    if (kind === 'history' || (['pagerduty','saucelabs','bitly','pdfshift'].includes(id))&&point.reportedDate!==undefined&&
       point.metricId.startsWith(id+'.daily_')) states.historicalUsage = 'supported'
     if (id === 'vercel') states.nativeFocus = 'supported'
   }

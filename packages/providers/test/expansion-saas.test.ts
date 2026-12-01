@@ -90,16 +90,22 @@ test('Segment selects the requested UTC date from cumulative workspace records a
     ['82','2026-10-31'],['33','2026-10-31'],['5','2026-10-31'],['9','2026-10-31'],['4','2026-10-31'],['38','2026-10-31']])
 })
 test('Bitly monthly limit counters stay separated by feature and daily shorten count history is date-scoped',async()=>{
-  const credentials={...key,organizationId:'O123'}
+  const credentials={...key}
   const dayPath='/v4/organizations/O123/shorten_counts?unit=day&units=1&unit_reference=2026-10-31T23%3A59%3A59Z'
   const routes={
+    '/v4/organizations':{organizations:[{guid:'O123'}]},
+    '/v4/groups?organization_guid=O123':{groups:[]},
+    '/v4/user/platform_limits':{platform_limits:[]},
     '/v4/organizations/O123/plan_limits':{organization_guid:'O123',plan_limits:[{name:'api_calls',count:18,limit:1000},{name:'links',count:0,limit:10}]},
     [dayPath]:{unit:'day',units:1,metrics:[{key:'2026-10-31',value:4}]}
   }
   const page=await collectProviderPage('bitly',credentials,now,undefined,mock('https://api-ssl.bitly.com',routes,bearer))
-  assert.deepEqual(page.observations.map(x=>x.value),['18','1000','0','10','4'])
+  assert.equal(page.error,undefined)
+  assert.deepEqual(page.observations.filter(x=>x.metricId.startsWith('bitly.plan_')).map(x=>[x.resourceId,x.value]),
+    [['organization/O123/plan/api_calls','18'],['organization/O123/plan/api_calls','1000'],
+      ['organization/O123/plan/links','0'],['organization/O123/plan/links','10']])
   const history=await collectProviderHistory('bitly',credentials,'2026-10-31',now,mock('https://api-ssl.bitly.com',routes,bearer))
-  assert.deepEqual(history.observations.map(x=>x.value),['4'])
+  assert.deepEqual(history.observations.map(x=>[x.resourceId,x.value,x.reportedDate]),[['organization/O123','4','2026-10-31']])
 })
 
 test('Regional credentials are never sent to an unlisted origin',async()=>{

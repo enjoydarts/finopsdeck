@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "登録するコールバックURL",
   "connections.cloudconvertPermissions": "CloudConvertのダッシュボードで「API → OAuth Clients」を開き、クライアントシークレットを使うOAuthクライアントを作成します。このコールバックURLを登録し、クライアントIDとシークレットを入力してください。FinOpsDeckはクレジット、ジョブ、タスクの読み取り権限を要求します。",
   "connections.pagerdutyPermissions": "PagerDuty の Integrations → App Registration で、クライアントシークレットを使う Scoped OAuth アプリを作成します。licenses.read を有効にし、下記のコールバック URL を登録します。クライアント ID、クライアントシークレット、リージョンの REST ホストを入力してサインインすると、ライセンスの読み取りを許可できます。Analytics のレポートには、手動接続フォームで読み取り専用の General Access REST API キーを使用します。",
+  "connections.bitlyPermissions": "Bitly の Developer settings で Register new app を選び、登録を完了します。下記のコールバック URL を設定したうえで、クライアント ID とシークレットを入力してください。サインインすると、閲覧権限のある組織へのアクセスを許可できます。認可されたトークンは Bitly アカウントの権限を引き継ぎ、FinOpsDeck は読み取り収集に使用します。",
+  "connections.bitlyAuthorizationFailed": "Bitly の認証に失敗しました。登録したコールバック URL とクライアント情報を確認し、この接続で使う Bitly アカウントでサインインしてください。",
   "connections.oauthClientId": "クライアントID",
   "connections.oauthClientSecret": "クライアントシークレット",
   "connections.oauthOptionalClientSecret": "クライアントシークレット（非公開アプリのみ）",

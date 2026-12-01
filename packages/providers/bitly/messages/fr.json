@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "Quotas mensuels du forfait et liens créés chaque jour.",
-  "permissions": "Utilisez un jeton autorisé à consulter l’organisation et son forfait.",
+  "description": "Abonnements des organisations, usage par groupe, activité quotidienne des liens et limites de l’API.",
+  "permissions": "Connectez-vous via Bitly ou utilisez un jeton d’accès Bitly. Les données accessibles dépendent du rôle et de l’abonnement de la personne qui autorise la connexion.",
   "apiKey": "Jeton d’accès",
-  "organizationId": "GUID de l’organisation",
+  "organizationId": "GUID de l’organisation (facultatif si la liste des organisations est restreinte)",
   "plan_count": "Utilisation mensuelle par fonctionnalité",
   "plan_limit": "Quota mensuel par fonctionnalité",
-  "daily_links": "Liens raccourcis par jour"
+  "daily_links": "Liens raccourcis par jour",
+  "visible_organizations": "Organisations visibles",
+  "organization_active": "État actif de l’organisation",
+  "organization_tier": "Niveau d’abonnement de l’organisation",
+  "visible_groups": "Groupes visibles dans l’organisation",
+  "group_active": "État actif du groupe",
+  "platform_count": "Utilisation de l’API par point de terminaison et méthode",
+  "platform_limit": "Limite de l’API par point de terminaison et méthode",
+  "group_feature_count": "Utilisation actuelle des fonctionnalités par groupe",
+  "daily_group_feature_usage": "Utilisation quotidienne des fonctionnalités par groupe",
+  "daily_group_links": "Liens raccourcis par jour et par groupe",
+  "daily_group_engagements": "Interactions quotidiennes par groupe",
+  "daily_group_link_clicks": "Clics quotidiens sur les liens par groupe",
+  "daily_group_qr_scans": "Scans quotidiens de codes QR par groupe"
 }

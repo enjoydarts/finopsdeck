@@ -168,7 +168,7 @@ export function completedInventoryWrites(db: D1Database,
   return [
     db.prepare(`DELETE FROM metric_current AS m WHERE m.connection_id = ? AND ${stillLeased} AND ${absent('m.resource_id')}`)
       .bind(job.connectionId,...lease,families,startedAt),
-    db.prepare(`DELETE FROM quota_windows AS m WHERE m.connection_id = ? AND (m.window_end IS NULL OR m.window_end > ?)
+    db.prepare(`DELETE FROM quota_windows AS m WHERE m.connection_id = ? AND m.origin = 'provider' AND (m.window_end IS NULL OR m.window_end > ?)
       AND ${stillLeased} AND ${absent('m.scope_id')}`)
       .bind(job.connectionId,startedAt,...lease,families,startedAt),
     db.prepare(`DELETE FROM collection_resources AS r WHERE r.connection_id = ? AND r.seen_at < ? AND ${stillLeased}

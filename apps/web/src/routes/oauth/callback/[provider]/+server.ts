@@ -3,6 +3,7 @@ import { t } from '$lib/i18n';
 import { sessionCookie } from '$lib/server/auth';
 import { finishEmailOAuth, isEmailOAuthId } from '$lib/server/email-provider-oauth';
 import { finishCloudConvertOAuth } from '$lib/server/cloudconvert-oauth';
+import { finishBitlyOAuth } from '$lib/server/bitly-oauth';
 import { finishPagerDutyOAuth } from '$lib/server/pagerduty-oauth';
 import { finishSumologicOAuth } from '$lib/server/sumologic-oauth';
 import { enqueueConnection } from '$lib/server/collector';
@@ -10,10 +11,11 @@ import type { RequestHandler } from './$types';
 
 export const GET: RequestHandler = async ({ locals, cookies, params, url }) => {
   const {provider}=params;
-  if(provider!=='pagerduty'&&provider!=='sumologic'&&provider!=='cloudconvert'&&!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
+  if(provider!=='bitly'&&provider!=='pagerduty'&&provider!=='sumologic'&&provider!=='cloudconvert'&&!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
   let id;
   try {
     id=provider==='sumologic'?await finishSumologicOAuth(locals.env,cookies.get(sessionCookie),url):
+      provider==='bitly'?await finishBitlyOAuth(locals.env,cookies.get(sessionCookie),url):
       provider==='pagerduty'?await finishPagerDutyOAuth(locals.env,cookies.get(sessionCookie),url):
       provider==='cloudconvert'?await finishCloudConvertOAuth(locals.env,cookies.get(sessionCookie),url):
         await finishEmailOAuth(provider,locals.env,cookies.get(sessionCookie),url);

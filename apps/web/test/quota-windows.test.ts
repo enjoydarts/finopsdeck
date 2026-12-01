@@ -6,7 +6,7 @@ import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from 
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/types.ts';
 import { collectProviderPage } from '../../../packages/providers/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../packages/providers/src/quota-mapping.ts';
-import { listQuotaWindows, quotaWindowWrites } from '../src/lib/server/quota-windows.ts';
+import { listQuotaWindows, quotaWindowWrites, retireScopedQuotaWindows } from '../src/lib/server/quota-windows.ts';
 
 const start = '2026-11-03T00:00:00.000Z';
 const observedAt = '2026-11-30T00:00:00.000Z';
@@ -283,6 +283,36 @@ test('quota reads are authenticated and connection scoped, with idempotent corre
   await write('first', [{ ...next, quality: 'manual', used: '9' }]);
   const withManual = await listQuotaWindows(db, { ...auth, connectionId: 'first', scopeId: 'account' });
   assert.deepEqual(withManual.map((row) => [row.quality, row.used]), [['manual', '9'], ['actual', '1']]);
+});
+
+test('a confirmed Bitly plan family retires only older provider quotas within that organization',async()=>{
+  using sqlite=new DatabaseSync(':memory:');
+  for(const name of ['0001_initial.sql','0013_collection_inventory.sql','0016_quota_windows.sql']){
+    sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}`,import.meta.url),'utf8'));
+  }
+  sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,generation,lease_token)
+    VALUES ('bitly','bitly','Test','connected','',0,1,'lease')`);
+  function prepare(query:string,args:SQLInputValue[]=[]){
+    const stmt=sqlite.prepare(query);
+    return {bind:(...values:SQLInputValue[])=>prepare(query,values),run:()=>stmt.run(...args)};
+  }
+  const db={prepare} as unknown as D1Database;
+  const lease={connectionId:'bitly',generation:1,leaseToken:'lease'};
+  const started='2026-11-30T01:00:00.000Z';
+  const offer:QuotaWindow={...quota,connectionId:'bitly',scope:'resource',scopeId:'organization/One/plan/links',
+    metricKey:'bitly.plan_count',kind:'included',unit:'count',sourceRef:'bitly.organization.plan-limits'};
+  const rows:QuotaWindow[]=[offer,{...offer,scopeId:'organization/Two/plan/links'},
+    {...offer,scopeId:'organization/One/plan/qr',observedAt:started},
+    {...offer,scopeId:'organization/One/plan-special/links'},
+    {...offer,quality:'manual'}];
+  for(const sql of quotaWindowWrites(db,lease,rows))await sql.run();
+  for(const sql of retireScopedQuotaWindows(db,{...lease,observedAt:started},[{
+    resourceId:'organization/One/plan',descendants:true,metricIds:['bitly.plan_count']
+  }]))await sql.run();
+  assert.deepEqual(sqlite.prepare('SELECT scope_id,origin FROM quota_windows ORDER BY scope_id').all().map(Object.values),[
+    ['organization/One/plan-special/links','provider'],['organization/One/plan/links','manual'],
+    ['organization/One/plan/qr','provider'],['organization/Two/plan/links','provider']
+  ]);
 });
 
 test('a completed AWS inventory retires a quota when no newer offer pair is available', async () => {

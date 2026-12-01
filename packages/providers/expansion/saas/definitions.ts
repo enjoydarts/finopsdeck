@@ -3,6 +3,7 @@ import type {ProviderDefinition} from '../../src/provider-registration.ts'
 import {sumologicMetrics,sumologicContract} from '../../sumologic/definition.ts'
 import {browserStackDefinition} from '../../browserstack/definition.ts'
 import {sauceLabsDefinition} from '../../saucelabs/definition.ts'
+import {bitlyDefinition} from '../../bitly/definition.ts'
 import {pagerdutyDefinition} from '../../pagerduty/definition.ts'
 import {segmentDefinition} from '../../segment/definition.ts'
 import {sumologicOrigins} from '../../../plugin-sdk/src/saas-report-reads.ts'
@@ -16,7 +17,6 @@ const keyId=textField('keyId')
 const token={category:'developer_tools',auth:'api_token',risk:'broad'} as const
 const basic={category:'developer_tools',auth:'basic',risk:'broad'} as const
 const resource={grain:'instant',scope:'resource',aggregation:'last'} as const
-const bitlyDocs='https://dev.bitly.com/api-reference/#getPlanLimits'
 export const saasDefinitions:readonly ProviderDefinition[]=[
   browserStackDefinition,
   sauceLabsDefinition,
@@ -35,8 +35,5 @@ export const saasDefinitions:readonly ProviderDefinition[]=[
     capabilities:['usage','quota'],maxRequests:15,resources:true,metrics:sumologicMetrics,metadata:sumologicContract},
   pagerdutyDefinition,
   segmentDefinition,
-  {...token,id:'bitly',name:'Bitly',origin:'https://api-ssl.bitly.com',docsUrl:bitlyDocs,fields:[apiKey,textField('organizationId')],
-    capabilities:['quota','usage'],history:'day',maxRequests:2,metrics:[['plan_count','count','gauge'],['plan_limit','count','limit'],['daily_links','count','period_total']],
-    metadata:{plan_count:{...resource,grain:'monthly'},plan_limit:{...resource,grain:'monthly'},
-      daily_links:{grain:'daily',scope:'account',aggregation:'sum',history:true,sourceDocsUrl:'https://dev.bitly.com/api-reference/#getOrganizationShortenCounts'}}}
+  bitlyDefinition
 ]

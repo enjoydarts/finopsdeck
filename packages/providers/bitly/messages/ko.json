@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "조직 월간 요금제 한도와 일별 링크 생성량입니다.",
-  "permissions": "조직과 요금제를 읽을 수 있는 토큰을 사용하세요.",
+  "description": "조직 요금제, 그룹별 사용량, 일별 링크 활동, API 한도를 확인합니다.",
+  "permissions": "Bitly로 로그인하거나 Bitly 액세스 토큰을 사용하세요. 조회 범위는 연결을 승인한 사용자의 역할과 요금제에 따라 달라집니다.",
   "apiKey": "액세스 토큰",
-  "organizationId": "조직 GUID",
+  "organizationId": "조직 GUID (조직 목록 조회가 제한된 경우 선택 입력)",
   "plan_count": "기능별 월간 사용량",
   "plan_limit": "기능별 월간 한도",
-  "daily_links": "일별 단축 링크 수"
+  "daily_links": "일별 단축 링크 수",
+  "visible_organizations": "조회 가능한 조직 수",
+  "organization_active": "조직 활성 상태",
+  "organization_tier": "조직 요금제 등급",
+  "visible_groups": "조직 내 조회 가능한 그룹 수",
+  "group_active": "그룹 활성 상태",
+  "platform_count": "엔드포인트 및 메서드별 API 사용량",
+  "platform_limit": "엔드포인트 및 메서드별 API 한도",
+  "group_feature_count": "그룹별 현재 기능 사용량",
+  "daily_group_feature_usage": "그룹별 일일 기능 사용량",
+  "daily_group_links": "그룹별 일일 단축 링크 수",
+  "daily_group_engagements": "그룹별 일일 참여 횟수",
+  "daily_group_link_clicks": "그룹별 일일 링크 클릭 수",
+  "daily_group_qr_scans": "그룹별 일일 QR 코드 스캔 수"
 }

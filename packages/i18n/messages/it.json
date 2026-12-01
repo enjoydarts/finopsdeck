@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "URL di callback da registrare",
   "connections.cloudconvertPermissions": "Crea un client OAuth riservato in CloudConvert da Dashboard → API → Client OAuth. Registra questo URL di callback, quindi inserisci ID e segreto del client. FinOpsDeck richiede l’accesso in lettura a crediti, job e attività.",
   "connections.pagerdutyPermissions": "In PagerDuty, apri Integrations → App Registration. Crea un’app Scoped OAuth riservata, abilita licenses.read e registra l’URL di callback riportato sotto. Inserisci ID e segreto del client e l’host REST regionale, quindi accedi per autorizzare la lettura delle licenze. Per i report Analytics, usa una chiave General Access REST API di sola lettura nel modulo di connessione manuale.",
+  "connections.bitlyPermissions": "In Bitly, apri Developer settings e seleziona Register new app. Completa la registrazione, imposta l’URL di callback indicato sotto e inserisci l’ID e il segreto del client. Accedi per autorizzare l’accesso alle organizzazioni che puoi consultare. L’autorizzazione Bitly eredita i permessi del tuo account. FinOpsDeck la usa per leggere i dati.",
+  "connections.bitlyAuthorizationFailed": "Autorizzazione Bitly non riuscita. Controlla l’URL di callback registrato e le credenziali del client, poi accedi con l’account Bitly di questa connessione.",
   "connections.oauthClientId": "ID client",
   "connections.oauthClientSecret": "Segreto client",
   "connections.oauthOptionalClientSecret": "Segreto client (solo app private)",

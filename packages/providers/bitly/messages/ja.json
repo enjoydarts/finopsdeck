@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "組織の月間プラン上限と日別リンク作成数。",
-  "permissions": "組織とプランを読み取れるトークンを使用します。",
+  "description": "組織のプラン、グループ別の使用状況、日別のリンク利用状況、API の上限を確認できます。",
+  "permissions": "Bitly にサインインするか、Bitly のアクセストークンを使用します。取得範囲は利用者のロールとプランによって異なります。",
   "apiKey": "アクセストークン",
-  "organizationId": "組織GUID",
+  "organizationId": "組織 GUID（組織一覧を取得できない場合に任意で指定）",
   "plan_count": "機能ごとの月間使用量",
   "plan_limit": "機能ごとの月間上限",
-  "daily_links": "1日あたりの短縮リンク数"
+  "daily_links": "1日あたりの短縮リンク数",
+  "visible_organizations": "参照可能な組織数",
+  "organization_active": "組織の有効状態",
+  "organization_tier": "組織のプラン区分",
+  "visible_groups": "組織内で参照可能なグループ数",
+  "group_active": "グループの有効状態",
+  "platform_count": "エンドポイント・メソッド別の API 使用量",
+  "platform_limit": "エンドポイント・メソッド別の API 上限",
+  "group_feature_count": "グループ別の現在の機能使用量",
+  "daily_group_feature_usage": "グループ別の日次機能使用量",
+  "daily_group_links": "グループ別の日次短縮リンク数",
+  "daily_group_engagements": "グループ別の日次エンゲージメント数",
+  "daily_group_link_clicks": "グループ別の日次リンククリック数",
+  "daily_group_qr_scans": "グループ別の日次 QR コード読み取り数"
 }

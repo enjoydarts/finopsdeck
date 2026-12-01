@@ -40,6 +40,9 @@ import {collectMailtrapPage,mailtrapReportingDate} from '../mailtrap/adapter.ts'
 import {collectCloudConvertPage} from '../cloudconvert/adapter.ts'
 import {collectConvertapiPage,convertapiHistoryFloor,convertapiReportingDate} from '../convertapi/adapter.ts'
 import {collectPdfcoPage} from '../pdfco/adapter.ts'
+import {collectBannerbearPage} from '../bannerbear/adapter.ts'
+import {collectBitlyPage} from '../bitly/adapter.ts'
+import {collectPdfshiftPage} from '../pdfshift/adapter.ts'
 import {collectBrowserStackPage} from '../browserstack/adapter.ts'
 import {collectSauceLabsPage} from '../saucelabs/adapter.ts'
 import {collectPagerdutyPage,pagerdutyLatestDate} from '../pagerduty/adapter.ts'
@@ -157,6 +160,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='bitly') return collectBitlyPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
+  if (id==='bannerbear'||id==='pdfshift') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return id==='bannerbear'?collectBannerbearPage(plugin.manifest,credentials,now,fetcher,receivedAt):
+      collectPdfshiftPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='browserstack'||id==='saucelabs'||id==='pagerduty') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     if (id==='browserstack') return collectBrowserStackPage(plugin.manifest,credentials,now,fetcher,receivedAt)
@@ -310,7 +319,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','plivo','postmark','resend','saucelabs','segment','sendgrid','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','bitly','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','pagerduty','pdfshift','plivo','postmark','resend','saucelabs','segment','sendgrid','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -377,6 +386,11 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='bitly') return collectBitlyPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
+  if (id==='pdfshift') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectPdfshiftPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='saucelabs'||id==='pagerduty') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return id==='saucelabs'?collectSauceLabsPage(declared,credentials,now,fetcher,date,receivedAt):
@@ -505,7 +519,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['aimlapi','brevo','bunny','dataforseo','dynadot','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

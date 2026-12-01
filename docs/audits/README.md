@@ -108,5 +108,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 29 | BrowserStack | [Audit](browserstack.md) |
 | 29 | Sauce Labs | [Audit](saucelabs.md) |
 | 29 | PagerDuty | [Audit](pagerduty.md) |
+| 30 | Bannerbear | [Audit](bannerbear.md) |
+| 30 | PDFShift | [Audit](pdfshift.md) |
+| 30 | Bitly | [Audit](bitly.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "URL de rappel à enregistrer",
   "connections.cloudconvertPermissions": "Créez un client OAuth confidentiel dans CloudConvert, sous Tableau de bord → API → Clients OAuth. Enregistrez cette URL de rappel, puis saisissez l’identifiant et le secret du client. FinOpsDeck demande un accès en lecture aux crédits, aux traitements et aux tâches.",
   "connections.pagerdutyPermissions": "Dans PagerDuty, ouvrez Integrations → App Registration. Créez une application Scoped OAuth confidentielle, activez licenses.read et enregistrez l’URL de rappel affichée ci-dessous. Saisissez l’ID et le secret du client ainsi que l’hôte REST régional, puis connectez-vous pour autoriser la lecture des licences. Pour les rapports Analytics, utilisez une clé General Access REST API en lecture seule dans le formulaire manuel.",
+  "connections.bitlyPermissions": "Dans Bitly, ouvrez Developer settings, puis sélectionnez Register new app. Terminez l’enregistrement, configurez l’URL de rappel affichée ci-dessous et saisissez l’identifiant et le secret du client. Connectez-vous pour autoriser l’accès aux organisations que vous pouvez consulter. L’autorisation Bitly hérite des permissions de votre compte. FinOpsDeck l’utilise pour lire les données.",
+  "connections.bitlyAuthorizationFailed": "L’autorisation Bitly a échoué. Vérifiez l’URL de rappel enregistrée et les identifiants du client, puis connectez-vous avec le compte Bitly associé à cette connexion.",
   "connections.oauthClientId": "Identifiant client",
   "connections.oauthClientSecret": "Secret client",
   "connections.oauthOptionalClientSecret": "Secret client (applications privées uniquement)",

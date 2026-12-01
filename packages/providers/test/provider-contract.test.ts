@@ -6,6 +6,29 @@ import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metri
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
 
+test('workspace provider contracts distinguish catalog price and credit counters from official cost',()=>{
+  for(const id of ['bannerbear','bitly','pdfshift']){
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(contract.verificationByCapability.billing,'planned')
+    assert.equal(contract.verificationByCapability.nativeFocus,'planned')
+    assert.equal(contract.verificationByCapability.historicalUsage,id==='bannerbear'?'planned':'experimental')
+    assert.equal(contract.authMethods.includes('oauth_authorization_code'),id==='bitly')
+  }
+  const price:ProviderObservation={metricId:'pdfshift.catalog_period_price',resourceId:'plan/monthly/boost',kind:'gauge',
+    unit:'money',currency:'USD',value:'24',observedAt:'2026-12-01T00:00:00Z',source:'api',quality:'actual',coverage:'resource',completeness:'complete'}
+  const capabilities=discoverConnectionCapabilities('pdfshift',{observations:[price]})
+  assert.deepEqual([capabilities.pricing,capabilities.billing,capabilities.balance],['supported','unknown','unknown'])
+  const used:ProviderObservation={...price,metricId:'bannerbear.ai_used_credits',resourceId:'account',unit:'credits',
+    currency:undefined,value:'0.25',coverage:'account'}
+  const limit:ProviderObservation={...used,metricId:'bannerbear.ai_credit_limit',kind:'limit',value:'25'}
+  const [quota]=mapProviderQuotaWindows('bannerbear','connection',[used,limit])
+  assert.deepEqual([quota?.used,quota?.limit,quota?.resetAt,quota?.timezone],['0.25','25',null,null])
+  const unrelated={...limit,metricId:'bannerbear.credit_limit'}
+  assert.deepEqual(mapProviderQuotaWindows('bannerbear','connection',[used,unrelated]),[])
+})
+
 test('operational provider contracts protect financial capabilities and handle native unlimited seats',()=>{
   for(const id of ['browserstack','saucelabs','pagerduty']){
     const contract=findProviderContract(id)!

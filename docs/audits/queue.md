@@ -13,10 +13,10 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Apify | Experimental | [Batch 11](apify.md) | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
 | Atlas Cloud | Experimental | [Batch 12](atlas_cloud.md) | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
 | AWS | Experimental | [Batch 3](aws.md) | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
-| Bannerbear | Experimental | Pending | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
+| Bannerbear | Experimental | [Batch 30](bannerbear.md) | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
 | Better Stack | Experimental | [Batch 13](better-stack.md) | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/overview/) |
 | Bird (MessageBird) | Experimental | [Batch 21](bird.md) | [Vendor documentation](https://bird.com/openapi.json) |
-| Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
+| Bitly | Experimental | [Batch 30](bitly.md) | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
 | Brevo | Experimental | [Batch 23](brevo.md) | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
 | BrowserStack | Experimental | [Batch 29](browserstack.md) | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
@@ -71,7 +71,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
 | PagerDuty | Experimental | [Batch 29](pagerduty.md) | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
 | PDF.co | Experimental | [Batch 28](pdfco.md) | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
-| PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
+| PDFShift | Experimental | [Batch 30](pdfshift.md) | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
 | Plivo | Experimental | [Batch 21](plivo.md) | [Vendor documentation](https://www.plivo.com/docs/account/api/usage-summary) |
 | PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |
 | Postmark | Experimental | [Batch 23](postmark.md) | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |

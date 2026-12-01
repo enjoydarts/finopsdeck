@@ -26,7 +26,7 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert' | 'pagerduty';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert' | 'pagerduty' | 'bitly';
   issuer: string;
   responseIssuers?: ReadonlySet<string>;
   name: string;

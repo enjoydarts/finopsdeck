@@ -24,6 +24,8 @@ export const nextSaasGuides:readonly (readonly [string,ConnectionGuide])[]=[
     ['copy','API key','apiKey']]}],
   ['convertapi',{url:'https://www.convertapi.com/a/master-token',steps:[['open','ConvertAPI → Account → Master Token (Administrator or Owner)'],
     ['copy','Master Token','apiKey']]}],
-  ['bannerbear',{url:'https://developers.bannerbear.com/v2/#authentication',steps:[['open','Bannerbear → Projects → select a project → Settings'],
-    ['copy','Project API Key','apiKey']]}]
+  ['bannerbear',{url:'https://developers.bannerbear.com/v5/#authentication',steps:[
+    ['open','Bannerbear → Workspace → API Keys'],['choose','Create API Key'],
+    ['assign','image_templates:read, animation_templates:read, workflows:read, instant_urls:read, assets:read'],
+    ['copy','Workspace API Key','apiKey']]}]
 ]

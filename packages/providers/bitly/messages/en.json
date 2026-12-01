@@ -1,10 +1,23 @@
 {
   "name": "Bitly",
-  "description": "Monthly organization plan allowances and daily link creation.",
-  "permissions": "Use a token that can read the organization and its plan.",
+  "description": "Organization plans, group usage, daily link activity, and API limits.",
+  "permissions": "Connect through Bitly or use a Bitly access token. Access depends on the authorizing user’s role and plan.",
   "apiKey": "Access token",
-  "organizationId": "Organization GUID",
+  "organizationId": "Organization GUID (optional if discovery is restricted)",
   "plan_count": "Monthly feature usage",
   "plan_limit": "Monthly feature allowance",
-  "daily_links": "Links shortened per day"
+  "daily_links": "Links shortened per day",
+  "visible_organizations": "Visible organizations",
+  "organization_active": "Organization active",
+  "organization_tier": "Organization plan tier",
+  "visible_groups": "Visible groups in the organization",
+  "group_active": "Group active",
+  "platform_count": "API usage by endpoint and method",
+  "platform_limit": "API limit by endpoint and method",
+  "group_feature_count": "Current group feature usage",
+  "daily_group_feature_usage": "Daily group feature usage",
+  "daily_group_links": "Links shortened by group per day",
+  "daily_group_engagements": "Daily group engagements",
+  "daily_group_link_clicks": "Daily group link clicks",
+  "daily_group_qr_scans": "Daily group QR code scans"
 }

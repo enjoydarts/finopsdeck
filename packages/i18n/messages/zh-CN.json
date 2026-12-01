@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "注册地址中的回调网址",
   "connections.cloudconvertPermissions": "在 CloudConvert 控制面板中打开“API → OAuth 客户端”，创建使用客户端密钥的 OAuth 客户端。注册此回调网址，然后输入客户端 ID 和密钥。FinOpsDeck 请求读取额度、作业和任务的权限。",
   "connections.pagerdutyPermissions": "在 PagerDuty 中打开 Integrations → App Registration。创建使用客户端密钥的 Scoped OAuth 应用，启用 licenses.read，并注册下方显示的回调 URL。输入客户端 ID、客户端密钥和所在区域的 REST 主机，然后登录以授权读取许可证。若要读取 Analytics 报表，请在手动连接表单中使用只读的 General Access REST API 密钥。",
+  "connections.bitlyPermissions": "在 Bitly 的 Developer settings 中选择 Register new app 并完成注册。配置下方的回调 URL，再输入客户端 ID 和密钥。登录后可授权访问您有权查看的组织。Bitly 授权沿用您的账户权限，FinOpsDeck 使用它读取数据。",
+  "connections.bitlyAuthorizationFailed": "Bitly 授权失败。请检查已注册的回调 URL 和客户端凭据，然后使用此连接对应的 Bitly 账户登录。",
   "connections.oauthClientId": "客户端 ID",
   "connections.oauthClientSecret": "客户端密钥",
   "connections.oauthOptionalClientSecret": "客户端密钥（仅限私有应用）",

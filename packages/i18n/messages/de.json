@@ -100,6 +100,8 @@
   "connections.oauthRedirect": "Zu registrierende Rückruf-URL",
   "connections.cloudconvertPermissions": "Erstellen Sie in CloudConvert unter Dashboard → API → OAuth-Clients einen vertraulichen OAuth-Client. Registrieren Sie diese Rückruf-URL und geben Sie anschließend Client-ID und Client-Geheimnis ein. FinOpsDeck fordert Lesezugriff auf Credits, Jobs und Aufgaben an.",
   "connections.pagerdutyPermissions": "Öffnen Sie in PagerDuty Integrations → App Registration. Erstellen Sie eine vertrauliche Scoped-OAuth-App, aktivieren Sie licenses.read und registrieren Sie die unten angezeigte Rückruf-URL. Geben Sie Client-ID, Client-Geheimnis und regionalen REST-Host ein und melden Sie sich an, um den Lesezugriff auf Lizenzen zu erlauben. Für Analytics-Berichte verwenden Sie im manuellen Formular einen schreibgeschützten General Access REST API-Schlüssel.",
+  "connections.bitlyPermissions": "Öffnen Sie in Bitly Developer settings und wählen Sie Register new app. Schließen Sie die Registrierung ab, hinterlegen Sie die unten angezeigte Rückruf-URL und geben Sie Client-ID und Client-Geheimnis ein. Melden Sie sich an, um den Zugriff auf die für Sie sichtbaren Organisationen zu erlauben. Die Bitly-Autorisierung übernimmt Ihre Kontoberechtigungen. FinOpsDeck verwendet sie zum Lesen von Daten.",
+  "connections.bitlyAuthorizationFailed": "Die Bitly-Autorisierung ist fehlgeschlagen. Prüfen Sie die registrierte Rückruf-URL und die Client-Anmeldedaten. Melden Sie sich dann mit dem Bitly-Konto für diese Verbindung an.",
   "connections.oauthClientId": "Client-ID",
   "connections.oauthClientSecret": "Client-Geheimnis",
   "connections.oauthOptionalClientSecret": "Client-Geheimnis (nur private Apps)",
