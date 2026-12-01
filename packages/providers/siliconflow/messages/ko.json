@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "API 키",
-  "permissions": "청구 계정의 API 키를 사용하세요.",
-  "description": "SiliconFlow 국제 계정의 미국 달러 잔액입니다.",
+  "permissions": "국제 계정의 cloud.siliconflow.com에서 발급한 키를 사용하세요. 이 키로 유료 추론도 실행할 수 있습니다.",
+  "description": "SiliconFlow 국제 계정의 지갑 잔액과 조회 가능한 모델 수입니다.",
   "total_balance": "총 잔액",
   "charge_balance": "충전 잔액",
-  "credit_balance": "크레딧 잔액"
+  "credit_balance": "크레딧 잔액",
+  "visible_model_count": "이 키로 조회할 수 있는 모델 수",
+  "model_listed": "목록에 표시된 모델"
 }

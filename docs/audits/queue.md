@@ -32,7 +32,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | ConvertAPI | Experimental | Pending | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
 | Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
 | DataForSEO | Experimental | [Batch 22](dataforseo.md) | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
-| DeepSeek | Experimental | Pending | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
+| DeepSeek | Experimental | [Batch 24](deepseek.md) | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
 | DigitalOcean | Experimental | [Batch 6](digitalocean.md) | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
 | DNSimple | Experimental | [Batch 11](dnsimple.md) | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
 | Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
@@ -60,7 +60,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | MatMul Cloud | Experimental | [Batch 14](matmul-cloud.md) | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
 | Mistral AI | Experimental | [Batch 13](mistral.md) | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
 | MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
-| Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |
+| Moonshot AI / Kimi | Experimental | [Batch 24](moonshot.md) | [Vendor documentation](https://platform.kimi.ai/docs/admin-api/overview) |
 | NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
 | NanoGPT | Experimental | [Batch 22](nanogpt.md) | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
 | Neon | Beta | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
@@ -88,7 +88,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Sentry | Experimental | [Batch 18](sentry.md) | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
 | SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |
 | Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
-| SiliconFlow | Experimental | Pending | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
+| SiliconFlow | Experimental | [Batch 24](siliconflow.md) | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
 | Sumo Logic | Experimental | Pending | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
 | Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |
 | Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |

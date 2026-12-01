@@ -4,6 +4,28 @@ import {discoverConnectionCapabilities,findProviderContract,providerCatalog,prov
 import {providerHistoryCadence,providerHistoryFloor,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 
+test('audited AI provider capabilities distinguish inventory from measured usage and funds from charges',()=>{
+  for (const id of ['deepseek','moonshot','siliconflow']) {
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.deepEqual(contract.verificationEvidence,[])
+    assert.equal(contract.verificationByCapability.resources,'experimental')
+    assert.equal(contract.verificationByCapability.nativeFocus,'planned')
+    assert.equal(contract.verificationByCapability.pricing,'planned')
+    assert.equal(providerHistoryCadence(id),id==='moonshot'?'day':undefined)
+  }
+  const models=(id:string)=>discoverConnectionCapabilities(id,{observations:[],sources:[{
+    id:id==='deepseek'?'deepseek-models':'siliconflow-international-models',status:'available'
+  }]})
+  assert.deepEqual([models('deepseek').resources,models('deepseek').usage,models('siliconflow').resources,models('siliconflow').usage],
+    ['supported','unknown','supported','unknown'])
+  const empty=discoverConnectionCapabilities('moonshot',{observations:[],sources:[
+    {id:'moonshot-admin-daily-bills',status:'no_data'},{id:'moonshot-admin-usage',status:'no_data'},
+    {id:'moonshot-admin-account',status:'unavailable',error:'unauthorized'}
+  ]},'history')
+  assert.deepEqual([empty.billing,empty.usage,empty.historicalUsage,empty.balance],['unknown','unknown','supported','permission_required'])
+})
+
 test('email provider capabilities expose evidence by source without upgrading billable quantities to costs',()=>{
   for(const id of ['mailgun','mailersend','mailjet']) {
     const contract=findProviderContract(id)!

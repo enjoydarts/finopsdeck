@@ -1,9 +1,16 @@
 {
-  "description": "Soldes disponibles, offerts et rechargés par devise.",
-  "permissions": "La clé permet aussi des inférences payantes. FinOpsDeck lit uniquement le solde.",
+  "description": "Soldes par devise, disponibilité des appels API selon le solde, limites de tokens des modèles et totaux des fichiers importés.",
+  "permissions": "La clé permet aussi des inférences payantes. FinOpsDeck consulte le solde et les métadonnées des modèles et des fichiers.",
   "apiKey": "Clé API",
   "total_balance": "Solde disponible",
   "granted_balance": "Crédit offert",
   "topped_up_balance": "Solde rechargé",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "Solde suffisant pour les appels API (1 = oui, 0 = non)",
+  "visible_models": "Nombre de modèles répertoriés",
+  "model_listed": "Modèle répertorié",
+  "model_context_window_tokens": "Fenêtre de contexte par appel au modèle",
+  "model_max_output_tokens": "Nombre maximal de tokens de sortie par réponse",
+  "listed_files": "Nombre de fichiers répertoriés",
+  "listed_file_bytes": "Taille des fichiers répertoriés"
 }

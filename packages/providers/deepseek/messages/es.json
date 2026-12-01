@@ -1,9 +1,16 @@
 {
-  "description": "Saldo disponible, promocional y recargado por moneda.",
-  "permissions": "La clave también permite inferencia de pago. FinOpsDeck solo consulta el saldo.",
+  "description": "Saldos por moneda, saldo suficiente para usar la API, límites de tokens de los modelos y totales de archivos cargados.",
+  "permissions": "La clave también permite ejecutar inferencias de pago. FinOpsDeck consulta el saldo y los metadatos de modelos y archivos.",
   "apiKey": "Clave de API",
   "total_balance": "Saldo disponible",
   "granted_balance": "Saldo promocional",
   "topped_up_balance": "Saldo recargado",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "Saldo suficiente para llamadas a la API (1 = sí, 0 = no)",
+  "visible_models": "Modelos en la lista",
+  "model_listed": "Modelo en la lista",
+  "model_context_window_tokens": "Ventana de contexto por llamada al modelo",
+  "model_max_output_tokens": "Máximo de tokens de salida por respuesta",
+  "listed_files": "Archivos en la lista",
+  "listed_file_bytes": "Tamaño de los archivos de la lista"
 }

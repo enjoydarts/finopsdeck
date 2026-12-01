@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "API 密钥",
-  "permissions": "使用计费账户的 API 密钥。",
-  "description": "SiliconFlow 国际版账户的美元余额。",
+  "permissions": "请使用国际版 cloud.siliconflow.com 签发的账户密钥。此密钥也可用于运行付费推理。",
+  "description": "SiliconFlow 国际版账户的钱包余额和可查询的模型数量。",
   "total_balance": "总余额",
   "charge_balance": "充值余额",
-  "credit_balance": "赠金余额"
+  "credit_balance": "赠金余额",
+  "visible_model_count": "此密钥可查询的模型数量",
+  "model_listed": "已列出的模型"
 }

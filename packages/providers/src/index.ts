@@ -31,6 +31,10 @@ import {cloudinaryAdmin,cloudinaryHistoryFloor} from '../cloudinary/admin.ts'
 import {collectPostmarkAccountPage,collectPostmarkServerPage} from './postmark-account.ts'
 import {collectBrevoPage} from '../brevo/adapter.ts'
 import {collectResendPage} from '../resend/adapter.ts'
+import {collectDeepseekPage} from '../deepseek/adapter.ts'
+import {collectMoonshotPage} from '../moonshot/adapter.ts'
+import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
+import {aiAccountOrigins,moonshotHistoryFloor,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
@@ -97,7 +101,9 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   const adapter = providerAdapter(id)
   if (!manifest.synthetic && !adapter) throw new ProviderError('invalid_manifest')
   async function snapshot(ctx: ProviderContext) {
-    const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId, billingCurrency:ctx.billingCurrency}
+    const billingCurrency=id!=='moonshot'?ctx.billingCurrency:ctx.http.origin===aiAccountOrigins.moonshot[0]?'USD':
+      ctx.http.origin===aiAccountOrigins.moonshot[1]?'CNY':undefined
+    const read = {manifest:manifest!,asOf:instant(ctx.now,true),resourceId:ctx.resourceId,billingCurrency}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
     const payload = await (adapter!.pagination ? adapter!.pagination.read(ctx.http,ctx.now) : ctx.http.get())
     const metrics = adapter!.decodeResponse ? adapter!.decodeResponse(payload,read) : adapter!.decode(object(payload),read)
@@ -135,6 +141,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='deepseek') return collectDeepseekPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
+  if (id==='moonshot') return collectMoonshotPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='siliconflow') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectSiliconflowPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id === 'mailersend') return collectMailersendPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'bunny') return collectBunnyPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'gitlab') return collectGitlabPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
@@ -258,13 +270,14 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','nanogpt','plivo','postmark','resend','telnyx'].includes(id)) return 'day'
+  if (['bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','moonshot','nanogpt','plivo','postmark','resend','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'moonshot') return moonshotHistoryFloor(now)
   if (id === 'dataforseo') return dataForSeoHistoryFloor(now)
   if (id === 'mailgun') return mailgunHistoryFloor(now)
   if (id === 'mailjet') {
@@ -314,10 +327,11 @@ export async function collectProviderHistory(
   const start = instant(date + 'T00:00:00Z',true)
   const end = new Date(Date.parse(start) + 86_400_000).toISOString()
   const now = instant(observedAt,true)
-  if (end > now) throw new ProviderError('invalid_timestamp')
+  if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='moonshot') return collectMoonshotPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'mailgun') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectMailgun(declared,credentials,now,fetcher,date)

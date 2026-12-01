@@ -23,6 +23,9 @@ import { mailgunMaxRequests } from '../mailgun/adapter.ts'
 import {brevoMetrics} from '../brevo/definition.ts'
 import {postmarkMetrics} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
+import {deepseekMetrics} from '../deepseek/definition.ts'
+import {moonshotDefinition} from '../moonshot/definition.ts'
+import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const twilioLegacyFields: readonly CredentialField[] = [
@@ -264,8 +267,8 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'deepseek', name:'DeepSeek', category:'ai', docsUrl:'https://api-docs.deepseek.com/api/get-user-balance/',
-    origin:'https://api.deepseek.com', capabilities:['balance'], auth:'api_key', risk:'broad',
-    metrics:[['total_balance','money','balance'], ['granted_balance','money','balance'], ['topped_up_balance','money','balance']]
+    origin:'https://api.deepseek.com', capabilities:['balance','usage'], auth:'api_key', risk:'broad',
+    maxRequests:2+deepseekFilesMaxPages,metrics:deepseekMetrics
   }),
   manifest({
     id:'openrouter', name:'OpenRouter', category:'ai', docsUrl:'https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits',
@@ -295,11 +298,7 @@ export const providerCatalog: readonly Manifest[] = [
     origin:'https://api.mailersend.com', capabilities:['usage','quota'], auth:'api_token', risk:'broad',maxRequests:6,
     metrics:[['daily_requests_used','requests','gauge'], ['daily_request_limit','requests','limit']]
   }),
-  manifest({
-    id:'moonshot', name:'Moonshot AI / Kimi', category:'ai', docsUrl:'https://platform.kimi.ai/docs/api/balance',
-    origin:'https://api.moonshot.ai', capabilities:['balance'], auth:'api_key', risk:'broad',
-    metrics:[['available_balance','money','balance']]
-  }),
+  manifest(moonshotDefinition),
   manifest({
     id:'turso', name:'Turso', category:'database', docsUrl:'https://docs.turso.tech/api-reference/databases/usage',
     origin:'https://api.turso.tech', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['read','org:read'], maxRequests:10,

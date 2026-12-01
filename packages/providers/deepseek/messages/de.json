@@ -1,9 +1,16 @@
 {
-  "description": "Verfügbares, gewährtes und aufgeladenes Guthaben je Währung.",
-  "permissions": "Der Schlüssel erlaubt auch kostenpflichtige Inferenz. FinOpsDeck liest nur den Saldo.",
+  "description": "Guthaben je Währung, Deckung für API-Aufrufe, Tokenlimits der Modelle und hochgeladene Dateien.",
+  "permissions": "Der Schlüssel erlaubt auch kostenpflichtige Inferenz. FinOpsDeck liest Guthaben sowie Modell- und Dateimetadaten.",
   "apiKey": "API-Schlüssel",
   "total_balance": "Verfügbares Guthaben",
   "granted_balance": "Gewährtes Guthaben",
   "topped_up_balance": "Aufgeladenes Guthaben",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "Ausreichendes Guthaben für API-Aufrufe (1 = ja, 0 = nein)",
+  "visible_models": "Anzahl gelisteter Modelle",
+  "model_listed": "Modell im Verzeichnis",
+  "model_context_window_tokens": "Kontextfenster je Modellaufruf",
+  "model_max_output_tokens": "Maximale Ausgabetokens je Antwort",
+  "listed_files": "Anzahl gelisteter Dateien",
+  "listed_file_bytes": "Größe der gelisteten Dateien"
 }

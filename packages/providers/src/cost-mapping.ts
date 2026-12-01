@@ -1,4 +1,5 @@
 import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
+import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
   aiven:'https://api.aiven.io/doc/#operation/OrganizationBillingInvoiceList',
@@ -26,6 +27,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   linode:'https://techdocs.akamai.com/linode-api/reference/get-invoices',
   matmul_cloud:'https://matmul.cloud/docs/api#billing',
   mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
+  moonshot:'https://platform.kimi.ai/docs/admin-api/billing-daily-bills',
   nanogpt:'https://docs.nano-gpt.com/api-reference/endpoint/usage',
   northflank:'https://northflank.com/docs/v1/api/billing-api',
   novita:'https://docs.novita.ai/api-reference/basic-query-monthly-bill',
@@ -62,6 +64,7 @@ export const plivoAccountCharge = 'plivo.daily_reported_spend'
 export const hanzoOrganizationCharge = 'hanzo.daily_reported_spend'
 export const nanogptKeyCharge = 'nanogpt.daily_key_net_cost'
 export const elevenlabsWorkspaceCharge = 'elevenlabs.daily_workspace_base_usage_cost'
+export const moonshotDailyCharge = 'moonshot.daily_billed_fee'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
@@ -88,7 +91,8 @@ export const nonAdditiveSpendMetrics = [
   'fal.daily_estimated_usage_cost','fal.daily_estimated_usage_subtotal','fal.daily_estimated_usage_discount',
   'twilio.daily_reported_usage_cost','turso.outstanding_invoice_amount',
   'plivo.closed_month_reported_spend','plivo.month_to_date_reported_spend','plivo.daily_subaccount_spend',
-  'plivo.daily_product_spend','plivo.daily_product_surcharge','plivo.reported_other_charge_amount','telnyx.daily_product_cost'
+  'plivo.daily_product_spend','plivo.daily_product_surcharge','plivo.reported_other_charge_amount','telnyx.daily_product_cost',
+  'moonshot.daily_product_fee','moonshot.daily_product_recharge_deduction','moonshot.daily_product_voucher_deduction'
 ] as const
 
 const invoiceResourcePatterns = new Map<string,RegExp>([
@@ -102,7 +106,7 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
 const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana','hanzo',
-  'heroku','ionos_cloud','matmul_cloud','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
+  'heroku','ionos_cloud','matmul_cloud','moonshot','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost',plivoAccountCharge])
 export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost'])
@@ -126,6 +130,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['ionos_cloud.invoice_total','billing_cycle'],
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
+  [moonshotDailyCharge,'daily'],
   ['northflank.daily_cost','daily'],['railway.current_period_resource_cost','billing_cycle'],['runpod.daily_cost','daily'],
   ['novita.invoice_gross','billing_cycle'],['turso.issued_invoice_amount','billing_cycle'],[twilioAccountCharge,'daily'],[plivoAccountCharge,'daily'],
   ['upcloud.monthly_usage_cost','billing_cycle'],
@@ -211,8 +216,17 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const observedAt = instant(point.observedAt)
       const reported = decimal(point.value)
       const datedAccount = datedCostMetrics.has(point.metricId)
+      const moonshotDay = point.metricId === moonshotDailyCharge
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
-      const reportedDate = datedAccount ? point.reportedDate : undefined
+      const reportedDate = datedAccount || moonshotDay ? point.reportedDate : undefined
+      if (moonshotDay) {
+        const [region,id,...extra] = (evidence?.billingAccountId ?? '').split('/')
+        if (!id || !moonshotOrgId.test(id) || extra.length || (region==='global'?billingCurrency!=='USD':region!=='china'||billingCurrency!=='CNY') ||
+          !reportedDate || point.resourceId!=='account' || point.coverage!=='account' || point.completeness!=='complete' ||
+          point.quality!=='actual' || reported.startsWith('-')) continue
+        const native = moonshotReportingDay(reportedDate)
+        if (point.periodStart !== native.periodStart || point.periodEnd !== native.periodEnd || observedAt < native.readyAt) continue
+      }
       if (datedAccount && (start || end || billingCurrency !== 'USD' || point.resourceId !== 'account' || point.coverage !== 'account' ||
           point.completeness !== 'complete' || point.quality !== 'actual' || !reportedDate || reportedDate >= observedAt.slice(0,10) ||
           instant(reportedDate + 'T00:00:00Z',true).slice(0,10) !== reportedDate)) continue
@@ -287,7 +301,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           end > observedAt || point.quality !== 'actual')) continue
       }
       const grain = isCalendarMonthSnapshot && end && end <= observedAt ? 'billing_cycle' : configuredGrain
-      const hasBillingPeriod = !datedAccount && !twilioDay && !bunnyMonth && !elevenlabsDay && !upcloudUsage && !isAccountUsageDay && !scopedReportedDay &&
+      const hasBillingPeriod = !datedAccount && !moonshotDay && !twilioDay && !bunnyMonth && !elevenlabsDay && !upcloudUsage && !isAccountUsageDay && !scopedReportedDay &&
         (!invoiceDocument || ['fastly','heroku','novita'].includes(providerId))
       const billingPeriodStart = !hasBillingPeriod ? null : (herokuInvoice || novitaInvoice || railwayCycle) ? start : evidence?.billingPeriodStart ? instant(evidence.billingPeriodStart) :
         grain !== 'daily' ? start : null
@@ -320,7 +334,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita','turso'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
       const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay || twilioDay || plivoDay || scopedReportedDay
-      const sourceKey = datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
+      const sourceKey = moonshotDay ? [point.metricId,billingAccountKey,reportedDate] :
+        datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
         stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]
         : [point.metricId,point.resourceId,billingCurrency,atlasIssued ? start?.slice(0,7) : start,atlasIssued || atlasPending ? null : end]
@@ -334,7 +349,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && (evidence?.reportSource === 'anthropic-console-cost-report' ||
           evidence?.reportSource === 'anthropic-enterprise-cost-report') ? anthropicReportRefs[evidence.reportSource] :
-          costMetricRefs[point.metricId] ?? sourceRef,
+          moonshotDay && billingCurrency === 'CNY' ? 'https://platform.kimi.com/docs/admin-api/billing-daily-bills' :
+            costMetricRefs[point.metricId] ?? sourceRef,
         billingAccountKey,billingCurrency,
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' || upcloudUsage ? start : null,
         chargePeriodEnd:grain === 'daily' || (upcloudUsage && !upcloudEstimate) ? end : null,

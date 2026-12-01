@@ -1,5 +1,6 @@
 import {nanogptDefinition} from '../../nanogpt/definition.ts'
 import {novitaDefinition} from '../../novita/definition.ts'
+import {siliconflowDefinition} from '../../siliconflow/definition.ts'
 import type { ProviderDefinition, ProviderMetric, ProviderMetricMetadata } from '../../src/provider-registration.ts'
 
 const key = {auth:'api_key',category:'ai',risk:'broad'} as const
@@ -52,8 +53,6 @@ export const aiDefinitions: readonly ProviderDefinition[] = [
     metadata:{remaining_credits:gauge,period_usage:{...historicalMonth,aggregation:'sum',
       sourceDocsUrl:'https://docs.firecrawl.dev/api-reference/endpoint/credit-usage-historical'}}},
   novitaDefinition,
-  {...key,id:'siliconflow',name:'SiliconFlow',origin:'https://api.siliconflow.com',
-    docsUrl:'https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info',capabilities:['balance'],
-    metrics:[['total_balance','money','balance'],['charge_balance','money','balance'],['credit_balance','money','balance']]},
+  siliconflowDefinition,
   nanogptDefinition
 ]

@@ -10,19 +10,21 @@ import { listQuotaWindows } from '$lib/server/quota-windows';
 import { resourceList } from './resource-list.server';
 import { discoverConnectionCapabilities, findProviderContract } from '$lib/providers';
 import type { CapabilityKey } from '../../../../../../../packages/plugin-sdk/src/metric-definitions.ts';
-import { getBackfill, historyRange, queueBackfill } from '$lib/server/history';
+import { getBackfill, historyRange, latestHistoryDate, queueBackfill } from '$lib/server/history';
 import { enqueueConnection } from '$lib/server/collector';
 import { readForm } from '$lib/server/forms';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
 import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
+import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
 
-async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudinary' | 'nanogpt') {
+async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
   if (!envelope) return false;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, envelope);
+    if (providerId === 'moonshot') return moonshotAdminKey(values.apiKey);
     return providerId === 'cloudinary' ? Boolean(values.cloudName && !values.provisioningAccountId) :
       nanoCredential(values.apiKey ?? '') === 'inference';
   } catch {
@@ -30,8 +32,8 @@ async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudi
   }
 }
 
-async function authorizationAllowsHistory(env: Env, id: string, providerId: string) {
-  if (providerId === 'cloudinary' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
+async function authorizationAllowsHistory(env: Env, id: string, providerId: string): Promise<boolean> {
+  if (providerId === 'cloudinary' || providerId === 'moonshot' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
   return !outbound || Boolean(outbound.collectHistory || outbound.collectAuthenticatedHistory) ||
@@ -56,7 +58,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   if (!found) error(404, t(locals.locale, 'error.connectionNotFound'));
   const requestedPage = url.searchParams.get('databases') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(requestedPage) ? Number(requestedPage) : 1;
-  const cadence = providerHistoryCadence(found.providerId);
+  const cadence: 'day' | 'month' | undefined = providerHistoryCadence(found.providerId);
   const requestedView = url.searchParams.get('view');
   const resourcePage = url.searchParams.get('resources') ?? '';
   const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows, legacyPostmark] = await Promise.all([
@@ -66,7 +68,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     cadence ? authorizationAllowsHistory(locals.env,found.id,found.providerId) : false,
     loadConnectionCapabilities(db, found.id),
     db.prepare(`SELECT DISTINCT ${financialMetricKind} AS kind FROM metric_current m
-      WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)`)
+      WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)
+        AND m.metric_id NOT IN ('deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
+          'deepseek.model_context_window_tokens','deepseek.model_max_output_tokens','siliconflow.model_listed','siliconflow.visible_model_count')`)
       .bind(found.id).all<{kind: string}>(),
     db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
       OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
@@ -109,7 +113,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
-    latestDate: new Date(Date.now() - 86_400_000).toISOString().slice(0,10)
+    latestDate: latestHistoryDate(found.providerId)
   };
 };
 

@@ -46,7 +46,7 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   if (provider.id === 'cloudinary' && Boolean(values.provisioningAccountId) === Boolean(values.cloudName)) {
     return fail(400, { error: 'providerDashboard.cloudinaryScopeChoice' as const });
   }
-  if (expansionById.has(provider.id) || ['oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog','cloudinary','fal','twilio'].includes(provider.id)) {
+  if (expansionById.has(provider.id) || ['oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog','cloudinary','fal','moonshot','twilio'].includes(provider.id)) {
     try { validateCredentials(provider,values); }
     catch { return fail(400, {error:'connections.failedCredential' as const}); }
   }

@@ -1,9 +1,16 @@
 {
-  "description": "통화별 사용 가능 잔액, 지급 잔액 및 충전 잔액입니다.",
-  "permissions": "유료 추론에도 쓸 수 있는 키입니다. FinOpsDeck은 잔액만 조회합니다.",
+  "description": "통화별 잔액, 잔액에 따른 API 호출 가능 여부, 모델별 토큰 한도 및 업로드된 파일 집계입니다.",
+  "permissions": "이 API 키는 유료 추론에도 사용할 수 있습니다. FinOpsDeck은 잔액과 모델 및 파일 메타데이터를 조회합니다.",
   "apiKey": "API 키",
   "total_balance": "사용 가능 잔액",
   "granted_balance": "지급 잔액",
   "topped_up_balance": "충전 잔액",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "API 호출에 필요한 잔액 충족 여부(1 = 충분, 0 = 부족)",
+  "visible_models": "목록에 있는 모델 수",
+  "model_listed": "모델 목록 포함 여부",
+  "model_context_window_tokens": "모델 호출당 컨텍스트 창 크기",
+  "model_max_output_tokens": "응답당 최대 출력 토큰 수",
+  "listed_files": "목록에 있는 파일 수",
+  "listed_file_bytes": "목록에 있는 파일의 총크기"
 }

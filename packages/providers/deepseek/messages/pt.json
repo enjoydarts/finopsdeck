@@ -1,9 +1,16 @@
 {
-  "description": "Saldos disponíveis, concedidos e recarregados por moeda.",
-  "permissions": "A chave também permite inferência paga. O FinOpsDeck apenas lê o saldo.",
+  "description": "Saldos por moeda, disponibilidade de chamadas à API conforme o saldo, limites de tokens dos modelos e totais de arquivos enviados.",
+  "permissions": "A chave também permite inferência paga. O FinOpsDeck consulta o saldo e os metadados dos modelos e arquivos.",
   "apiKey": "Chave de API",
   "total_balance": "Saldo disponível",
   "granted_balance": "Saldo concedido",
   "topped_up_balance": "Saldo recarregado",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "Saldo suficiente para chamadas à API (1 = sim, 0 = não)",
+  "visible_models": "Número de modelos listados",
+  "model_listed": "Modelo listado",
+  "model_context_window_tokens": "Janela de contexto por chamada ao modelo",
+  "model_max_output_tokens": "Máximo de tokens de saída por resposta",
+  "listed_files": "Número de arquivos listados",
+  "listed_file_bytes": "Tamanho dos arquivos listados"
 }

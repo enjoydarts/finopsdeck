@@ -1,4 +1,5 @@
 import { providerHistoryCadence, providerHistoryFloor } from '../../../../../packages/providers/src/index.ts';
+import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 
 const dayMilliseconds = 86_400_000;
 
@@ -18,10 +19,15 @@ export function nextHistoryDate(date: string, providerId: string) {
   return providerHistoryCadence(providerId) === 'month' ? monthEnd(next) : next;
 }
 
+export function latestHistoryDate(providerId: string, now = Date.now()) {
+  if (providerId === 'moonshot') return moonshotDailyPeriod(new Date(now).toISOString()).reportedDate;
+  const hours = providerId==='brevo' ? 12 : providerId==='postmark' ? 5 : 0;
+  return new Date(now - dayMilliseconds - hours*3_600_000).toISOString().slice(0,10);
+}
+
 export function historyRange(from: unknown, to: unknown, providerId: string, now = Date.now()) {
   const cadence = providerHistoryCadence(providerId);
-  const closeOffset = providerId==='brevo' ? 12*3_600_000 : providerId==='postmark' ? 5*3_600_000 : 0;
-  if (!cadence || !historyDate(from) || !historyDate(to) || from > to || Date.parse(to) + dayMilliseconds + closeOffset > now) return null;
+  if (!cadence || !historyDate(from) || !historyDate(to) || from > to || to > latestHistoryDate(providerId,now)) return null;
   const earliest = providerHistoryFloor(providerId,now);
   const start = earliest && from < earliest ? earliest : from;
   const first = cadence === 'month' ? monthEnd(start) : start;
@@ -36,7 +42,7 @@ export interface BackfillState {
   afterResource: string | null;
 }
 
-export function getBackfill(db: D1Database, connectionId: string) {
+export function getBackfill(db: D1Database, connectionId: string): Promise<BackfillState | null> {
   return db.prepare(`SELECT next_date AS nextDate, end_date AS endDate, status, last_error AS error, after_resource AS afterResource
     FROM connection_backfills WHERE connection_id = ?`).bind(connectionId).first<BackfillState>();
 }

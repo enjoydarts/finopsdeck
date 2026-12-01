@@ -1,11 +1,11 @@
 import {novitaBalance,novitaReports} from '../../novita/adapter.ts'
-import { decimal, instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import { instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
 import {veniceBalance,veniceAnalytics,veniceLedger} from '../../venice/adapter.ts'
 import {nanoBalance} from '../../nanogpt/adapter.ts'
+import {siliconflowBalance} from '../../siliconflow/adapter.ts'
 import { tavilyOperations } from './definitions.ts'
 
-const usd = {currency:'USD'} as const
 function invalid(): never { throw new ProviderError('invalid_response') }
 
 const aimlapi: Adapter = {auth:'bearer',path:'/v1/billing/balance',decode(row) {
@@ -58,15 +58,9 @@ const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/cred
   return result
 }}
 
-const siliconflow: Adapter = {auth:'bearer',path:'/v1/user/info',decode(row) {
-  if (row.status !== true || decimal(row.code,true) !== '20000') invalid()
-  const data = object(row.data)
-  return [['total_balance',data.totalBalance,usd],['charge_balance',data.chargeBalance,usd],['credit_balance',data.balance,usd]]
-}}
-
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
   ['aimlapi',aimlapi],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
-  ['novita',novitaBalance],['siliconflow',siliconflow],['nanogpt',nanoBalance]
+  ['novita',novitaBalance],['siliconflow',siliconflowBalance],['nanogpt',nanoBalance]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
   ['venice',[veniceAnalytics,veniceLedger]],['firecrawl',[firecrawlHistory]],['novita',novitaReports]

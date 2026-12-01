@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "Clé API",
-  "permissions": "Utilisez une clé API du compte de facturation.",
-  "description": "Soldes en USD du compte international SiliconFlow.",
+  "permissions": "Utilisez une clé du compte international sur cloud.siliconflow.com. Cette clé permet aussi de lancer des inférences payantes.",
+  "description": "Soldes du portefeuille et nombre de modèles répertoriés pour le compte international SiliconFlow.",
   "total_balance": "Solde total",
   "charge_balance": "Solde des recharges",
-  "credit_balance": "Solde de crédits"
+  "credit_balance": "Solde de crédits",
+  "visible_model_count": "Modèles visibles avec cette clé",
+  "model_listed": "Modèle répertorié"
 }

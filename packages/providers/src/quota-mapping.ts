@@ -4,6 +4,8 @@ import { civoQuotaFields } from '../civo/definition.ts';
 import { capFields as nanoCaps } from '../nanogpt/definition.ts';
 import { nanoQuotaPeriod } from '../nanogpt/data.ts';
 import { resendQuotas } from '../resend/definition.ts';
+import { projectCaps } from '../moonshot/definition.ts';
+import { moonshotReportingDay } from '../../plugin-sdk/src/ai-account-reads.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
 
@@ -206,9 +208,35 @@ function mapNanoCaps(connectionId:string, points:readonly ProviderObservation[])
   return windows;
 }
 
+function mapMoonshotProjectCaps(connectionId:string,points:readonly ProviderObservation[]):QuotaWindow[] {
+  const windows:QuotaWindow[]=[];
+  for (const point of points) {
+    const cap=projectCaps.find(period=>point.metricId===`moonshot.project_${period}_spend_limit`);
+    if (!cap || point.source!=='api' || point.quality!=='actual' || point.kind!=='limit' || point.unit!=='money' ||
+      point.coverage!=='resource' || point.completeness!=='complete' || !/^project\/[a-f0-9]{64}$/.test(point.resourceId) ||
+      (point.currency!=='USD' && point.currency!=='CNY')) continue;
+    const unlimited=point.quotaLimitKind==='unlimited';
+    if (unlimited !== (point.value==='0')) continue;
+    try {
+      const observed=instant(point.observedAt,true);
+      const local=new Date(Date.parse(observed)+8*3_600_000).toISOString();
+      const month=utcCalendarMonth(local);
+      const day=moonshotReportingDay(cap==='daily'?local.slice(0,10):month.periodStart.slice(0,10));
+      const end=cap==='total'?null:cap==='daily'?day.periodEnd:moonshotReportingDay(month.periodEnd.slice(0,10)).periodStart;
+      windows.push(normalizeQuotaWindow({connectionId,metricKey:point.metricId,scopeId:point.resourceId,scope:'resource',used:null,
+        limit:unlimited?null:point.value,limitKind:unlimited?'unlimited':'finite',unit:'money',currency:point.currency,kind:'hard_limit',
+        windowType:cap==='total'?'lifetime':'calendar',windowCadence:cap==='total'?null:cap==='daily'?'day':'month',
+        windowStart:cap==='total'?null:day.periodStart,windowEnd:end,resetAt:end,timezone:cap==='total'?null:'Asia/Shanghai',
+        observedAt:observed,sourceRef:'moonshot.admin.project-spend-limits',quality:'actual',coverage:'complete'}));
+    } catch (error) { if (!(error instanceof ProviderError)) throw error; }
+  }
+  return windows;
+}
+
 /** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
 export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
   if (providerId === 'nanogpt') return mapNanoCaps(connectionId,points);
+  if (providerId === 'moonshot') return mapMoonshotProjectCaps(connectionId,points);
   if (providerId === 'resend') return mapResendWindows(connectionId,points);
   // OpenRouter purchased and used credits describe balance. Its scoped key budgets come from a separate endpoint.
   // https://openrouter.ai/docs/api/api-reference/credits/get-credits

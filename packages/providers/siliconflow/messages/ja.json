@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "APIキー",
-  "permissions": "請求対象アカウントのAPIキーを使用してください。",
-  "description": "SiliconFlow国際版アカウントの米ドル残高。",
+  "permissions": "国際版の cloud.siliconflow.com で発行したキーを使用してください。このキーでは有料の推論も実行できます。",
+  "description": "SiliconFlow 国際版アカウントのウォレット残高と、取得できるモデルの件数。",
   "total_balance": "合計残高",
   "charge_balance": "チャージ残高",
-  "credit_balance": "クレジット残高"
+  "credit_balance": "クレジット残高",
+  "visible_model_count": "このキーで参照できるモデル数",
+  "model_listed": "モデル掲載"
 }

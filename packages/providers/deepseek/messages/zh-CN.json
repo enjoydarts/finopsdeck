@@ -1,9 +1,16 @@
 {
-  "description": "按币种查看可用余额、赠金和充值余额。",
-  "permissions": "该密钥也可用于付费推理。FinOpsDeck 仅读取余额。",
+  "description": "按币种查看余额、余额是否足以调用 API、模型的词元上限以及已上传文件的统计数据。",
+  "permissions": "此 API 密钥也可用于付费推理。FinOpsDeck 读取余额以及模型和文件的元数据。",
   "apiKey": "API 密钥",
   "total_balance": "可用余额",
   "granted_balance": "赠金余额",
   "topped_up_balance": "充值余额",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "余额是否足以调用 API（1＝是，0＝否）",
+  "visible_models": "列表中的模型数",
+  "model_listed": "模型是否在列表中",
+  "model_context_window_tokens": "每次模型调用的上下文窗口",
+  "model_max_output_tokens": "每次响应的最大输出词元数",
+  "listed_files": "列表中的文件数",
+  "listed_file_bytes": "列表中文件的总大小"
 }

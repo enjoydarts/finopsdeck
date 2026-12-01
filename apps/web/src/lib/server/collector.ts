@@ -19,7 +19,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dataforseo','dnsimple','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brevo','brightdata','circleci','civo','dataforseo','dnsimple','elevenlabs','fal','gandi','hanzo','nanogpt','postmark','resend',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brevo','brightdata','circleci','civo','dataforseo','deepseek','dnsimple','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','siliconflow',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -312,7 +312,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
-        receivedAt:['brevo','fastly','hanzo','nanogpt','postmark','resend'].includes(target.providerId) ? receiptClock : undefined});
+        receivedAt:['brevo','fastly','hanzo','moonshot','nanogpt','postmark','resend'].includes(target.providerId) ? receiptClock : undefined});
       if (receiptStamped) {
         receivedAt = receiptClock();
         page = observeAtReceipt(page,receivedAt);
@@ -414,8 +414,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
       const observedAt = receivedAt();
       job = {...job,observedAt};
-      // Apify limits and Venice funding allocation are timestamped when that source responds.
-      if (!['apify','mailersend','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      // These reads preserve receipt times for independent sources.
+      if (!['apify','deepseek','mailersend','siliconflow','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -459,7 +459,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   const { observations, historicalObservations = [], resources } = page;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
-  const points = ['turso','mailersend','nanogpt','resend'].includes(target.providerId)
+  const points = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId)
     ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const error = page.error ?? (target.cursor ? target.lastError : null);
@@ -487,6 +487,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   if (['mailgun','resend'].includes(target.providerId)) writes.push(...retireScopedQuotaWindows(DB,job,page.refreshResourceMetrics));
+  if (target.providerId === 'moonshot') {
+    const complete=page.refreshResourceMetrics?.flatMap(scope=>scope.resourceId==='project'&&scope.descendants
+      ? scope.metricIds.filter(id=>/^moonshot\.project_(?:daily|monthly|total)_spend_limit$/.test(id)) : []) ?? [];
+    writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
+  }
   if (target.providerId === 'mailersend') {
     const complete = ['mailersend.cycle_usage','mailersend.resource_used']
       .filter(key=>page.refreshMetricIds?.includes(key));
@@ -497,8 +502,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
+  const refreshJob = target.providerId==='deepseek' ? {...job,observedAt:scanStartedAt} : job;
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
-    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,job,page.refreshResourceMetrics));
+    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }

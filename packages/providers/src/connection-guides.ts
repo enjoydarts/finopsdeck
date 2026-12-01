@@ -248,11 +248,14 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['moonshot', {
-    url: 'https://platform.kimi.ai/docs/api/balance',
+    url: 'https://platform.kimi.ai/docs/admin-api/overview',
     steps: [
-      ['open', 'Kimi API Platform → API Keys'],
-      ['choose', 'Create API Key'],
-      ['copy', 'Kimi API key', 'apiKey']
+      ['open', 'Kimi API Platform → Organization → Organization Verification'],
+      ['choose', 'Admin API Keys → Create Admin API Key'],
+      ['assign', 'billing:read + org:read'],
+      ['copy', 'Admin API Key', 'apiKey'],
+      ['copy', 'global / china', 'region'],
+      ['policy', 'API Keys → Create API Key']
     ]
   }],
   ['turso', {

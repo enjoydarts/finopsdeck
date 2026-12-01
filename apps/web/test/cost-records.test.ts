@@ -17,6 +17,48 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+test('Kimi assigns closed charge days to the published UTC+8 calendar and deduplicates verified organizations', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)};
+    }};
+  }} as unknown as D1Database;
+  const connect=sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at,lease_token) VALUES (?,'moonshot',?,'connected',?,0,'fixture-lease')");
+  const firstDay:ProviderObservation={...cloud,metricId:'moonshot.daily_billed_fee',completeness:'complete',
+    periodStart:'2026-11-30T16:00:00.000Z',periodEnd:'2026-12-01T16:00:00.000Z',reportedDate:'2026-12-01',
+    observedAt:'2026-12-01T23:00:00.000Z',value:'8.00005',costEvidence:{billingAccountId:'global/example'}};
+  const priorDay:ProviderObservation={...firstDay,periodStart:'2026-11-29T16:00:00.000Z',periodEnd:firstDay.periodStart,
+    reportedDate:'2026-11-30',observedAt:'2026-11-30T23:00:00.000Z',value:'91'};
+  const china:ProviderObservation={...firstDay,currency:'CNY',value:'0',costEvidence:{billingAccountId:'china/example'}};
+  const corrected:ProviderObservation={...firstDay,value:'7.00001',observedAt:'2026-12-01T23:01:00.000Z'};
+  const [reported]=await mapCostRecords('moonshot','duplicate',[{...corrected,costEvidence:{...corrected.costEvidence,billedCost:'150',
+    effectiveCost:'151',focusInputVersion:'1.3'}}]);
+  assert.ok(reported?.billingAccountKey);
+  assert.deepEqual([reported.reportedCost,reported.billedCost,reported.effectiveCost,reported.focusInputVersion,reported.reportedDate,
+    reported.chargePeriodStart,reported.chargePeriodEnd,reported.billingPeriodStart],
+  ['7.00001',null,null,null,'2026-12-01',firstDay.periodStart,firstDay.periodEnd,null]);
+  assert.deepEqual(await mapCostRecords('moonshot','unverified',[
+    {...firstDay,costEvidence:undefined},{...firstDay,currency:'CNY'},{...firstDay,value:'-1'},{...firstDay,periodStart:start},
+    {...firstDay,reportedDate:'2026-12-02'},{...firstDay,observedAt:'2026-12-01T22:59:59.999Z'},
+    {...firstDay,periodStart:'2026-11-30T16:00:00.000001Z',periodEnd:'2026-12-01T16:00:00.000001Z'},
+    {...firstDay,metricId:'moonshot.daily_voucher_deduction'}
+  ]),[]);
+  for (const [id,points] of [['primary',[priorDay,firstDay]],['duplicate',[corrected]],['china',[china]]] as const) {
+    connect.run(id,id,start);
+    const records=await mapCostRecords('moonshot',id,points);
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'fixture-lease'},records)) await statement.run();
+  }
+  const atRelease=await loadMonthlyCosts(db,{now:new Date(firstDay.observedAt)});
+  assert.deepEqual(atRelease.reported.byProvider.moonshot?.totals,[{currency:'CNY',amount:'0'},{currency:'USD',amount:'8.00005'}]);
+  const summary=await loadMonthlyCosts(db,{now:new Date(corrected.observedAt)});
+  assert.deepEqual(summary.reported.byProvider.moonshot?.totals,[{currency:'CNY',amount:'0'},{currency:'USD',amount:'7.00001'}]);
+  assert.deepEqual(summary.totals,[]);
+});
+
 test('Bunny current charges and ElevenLabs daily base usage retain reported evidence only',async () => {
   const bunny:ProviderObservation = {...cloud,metricId:'bunny.monthly_reported_charges',value:'14.25',periodStart:undefined,periodEnd:undefined};
   const elevenlabs:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',

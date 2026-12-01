@@ -90,5 +90,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 23 | Postmark | [Audit](postmark.md) |
 | 23 | Resend | [Audit](resend.md) |
 | 23 | Brevo | [Audit](brevo.md) |
+| 24 | DeepSeek | [Audit](deepseek.md) |
+| 24 | Moonshot AI / Kimi | [Audit](moonshot.md) |
+| 24 | SiliconFlow | [Audit](siliconflow.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

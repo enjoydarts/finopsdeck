@@ -30,10 +30,12 @@ import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
 import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
 import {emailRead,emailReadOrigins,isEmailProvider} from './email-reads.ts'
+import {aiAccountOrigins,aiAccountRead,isAiAccountProvider,validateMoonshotCredentials,type MoonshotRead} from './ai-account-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
   readonly telnyxRead?:TelnyxRead
@@ -100,6 +102,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (manifest.id === 'oci') validateOciCredentials(credentials)
   if (manifest.id === 'bird') birdManual(credentials.apiKey!)
   if (manifest.id === 'nanogpt') nanoCredential(credentials.apiKey!)
+  if (manifest.id === 'moonshot') validateMoonshotCredentials(credentials)
   if (manifest.id === 'mailjet' && !['eu','us'].includes(credentials.apiRegion ?? 'eu')) throw new ProviderError('invalid_credentials')
   if(manifest.id==='hetzner'&&credentials.serverId!==undefined&&!hetznerId(credentials.serverId))throw new ProviderError('invalid_credentials')
   if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
@@ -297,6 +300,9 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      const aiAccount=Object.values(aiAccountOrigins).some(origins=>(origins as readonly string[]).includes(requestUrl.origin))
+      if(aiAccount&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-has-more']
+        .some(header=>responseHeaders.has(header))))throw new ProviderError('invalid_response')
       const email=Object.values(emailReadOrigins).some(origin=>origin===requestUrl.origin)
       if(email&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-has-more']
         .some(header=>responseHeaders.has(header))))throw new ProviderError('invalid_response')
@@ -413,8 +419,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
-        ...(dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage?{maxBytes:1024*1024}:{})
+        rejectDuplicateKeys:aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        ...(dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}
     })()])
@@ -437,6 +443,26 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if (isAiAccountProvider(manifest.id)||endpoint.moonshotRead!==undefined) {
+    const read=aiAccountRead(manifest,endpoint,credentials,asOf)
+    let pages=0,next:string|undefined
+    const seen=new Set<string>()
+    return {origin:read.url.origin,async get(cursor){
+      if (pages>=read.maxPages||(!pages?cursor!==undefined:typeof cursor!=='string'||cursor!==next||seen.has(cursor))) {
+        throw new ProviderError('unsupported_cursor')
+      }
+      const url=new URL(read.url)
+      if (typeof cursor==='string') {
+        url.searchParams.set(read.cursorParam,cursor)
+        seen.add(cursor)
+      }
+      pages++
+      next=undefined
+      const {payload}=await fetchProviderJson(url,()=>({method:'GET',headers:read.headers}),fetcher,deadline,'bearer')
+      next=read.next(payload)
+      return payload
+    }}
+  }
   if(isEmailProvider(manifest.id)||endpoint.resendRead!==undefined||['postmark','postmark-account','brevo'].includes(endpoint.auth)){
     const {url,headers}=emailRead(manifest,endpoint,credentials,asOf)
     let used=false

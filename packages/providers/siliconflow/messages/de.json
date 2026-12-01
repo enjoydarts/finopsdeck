@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "API-Schlüssel",
-  "permissions": "Verwenden Sie einen API-Schlüssel des Abrechnungskontos.",
-  "description": "USD-Guthaben des internationalen SiliconFlow-Kontos.",
+  "permissions": "Verwenden Sie einen Schlüssel des internationalen Kontos von cloud.siliconflow.com. Er kann auch kostenpflichtige Inferenz ausführen.",
+  "description": "Wallet-Guthaben und Anzahl der im internationalen SiliconFlow-Konto aufgeführten Modelle.",
   "total_balance": "Gesamtguthaben",
   "charge_balance": "Aufgeladenes Guthaben",
-  "credit_balance": "Credit-Guthaben"
+  "credit_balance": "Credit-Guthaben",
+  "visible_model_count": "Für diesen Schlüssel sichtbare Modelle",
+  "model_listed": "Modell gelistet"
 }

@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "API key",
-  "permissions": "Use an API key for the billing account.",
-  "description": "USD balances for the international SiliconFlow account.",
+  "permissions": "Use a key from cloud.siliconflow.com for the international account. This key can also run billable inference.",
+  "description": "Wallet balances and the number of models listed for the international SiliconFlow account.",
   "total_balance": "Total balance",
   "charge_balance": "Top-up balance",
-  "credit_balance": "Credit balance"
+  "credit_balance": "Credit balance",
+  "visible_model_count": "Models visible to this key",
+  "model_listed": "Model listed"
 }

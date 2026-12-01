@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -386,12 +386,16 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   const projection = `SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id`;
   // The date expression matches the reported-cost window index and skips past months and billing cycles.
-  const reportedWindow = reported ? `AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
+  const reportedWindow = reported ? `AND m.metric_id <> '${moonshotDailyCharge}' AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
     WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ?` : '';
   const dated = reported ? `UNION ALL ${projection}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.charge_period_start IS NULL AND m.reported_date >= ? AND m.reported_date < ? AND m.observed_at <= ?
-      AND c.provider_id <> 'fixture' ${commonScope}` : '';
+      AND c.provider_id <> 'fixture' ${commonScope}
+    UNION ALL ${projection}
+    WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
+      AND m.metric_id = '${moonshotDailyCharge}' AND c.provider_id = 'moonshot'
+      AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ? ${commonScope}` : '';
   return db.prepare(`${projection}
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
@@ -401,7 +405,8 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)
     .bind(asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf] : []),...scopeArgs,
-      ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs] : [])).all<MonthlyRow>();
+      ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
+        periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : [])).all<MonthlyRow>();
 }
 
 export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) {

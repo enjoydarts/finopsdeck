@@ -52,12 +52,21 @@ test('synthetic fixture never performs network I/O and has distinct provenance',
   await assert.rejects(collectProvider('fixture',{},'2026-02-30T00:00:00Z'),failure('invalid_timestamp'))
 })
 test('DeepSeek preserves exact balances by currency', async () => {
-  const rows = await collectFixture('deepseek')
+  const body=await readFile(new URL('./fixtures/deepseek.json',import.meta.url),'utf8')
+  const points=await collectProvider('deepseek',credentials,asOf,async input=>{
+    const path=new URL(String(input)).pathname
+    if(path==='/user/balance')return reply(body)
+    if(path==='/models')return Response.json({object:'list',data:[]})
+    assert.equal(path,'/files')
+    return Response.json({object:'list',data:[],has_more:false})
+  })
+  const rows=points.filter(p=>p.kind==='balance')
   assert.equal(rows.length,6)
   assert.equal(rows[0]?.currency,'USD')
   assert.equal(rows[0]?.value,'9007199254740993.000001')
   assert.equal(rows[3]?.currency,'CNY')
   assert.equal(rows[3]?.value,'3.25')
+  assert.equal(points.find(p=>p.metricId==='deepseek.balance_available')?.value,'1')
 })
 test('OpenRouter reads exact numeric literals and subtracts at the source scale', async () => {
   const rows = await collectFixture('openrouter')
@@ -112,6 +121,7 @@ test('only fixed GET URLs receive each credential, redirects disabled', async ()
     const supplements = supplementalAdapters.get(id)?.filter(report => report.snapshot !== false) ?? []
     const credential = id === 'upstash' ? upstashCredentials : credentials
     const expectedRequests = [url]
+    if(id==='deepseek')expectedRequests.push('https://api.deepseek.com/models','https://api.deepseek.com/files?limit=1000&order=asc')
     if(id==='resend') for(const dimensions of ['period','period,domain']){
       const query=new URLSearchParams({start_date:'2026-11-28',end_date:'2026-11-28',timezone:'UTC',granularity:'daily',dimensions})
       expectedRequests.push('https://api.resend.com/emails/metrics?'+query)
@@ -228,7 +238,7 @@ test('timeout applies to fetch and to a stalled body', async () => {
   for (const fetcher of [never,stalled]) {
     const http = createProviderHttp(findProvider('deepseek')!,endpoint,credentials,fetcher,20)
     await assert.rejects(http.get(),failure('timeout'))
-    await assert.rejects(http.get(),failure('upstream_error'))
+    await assert.rejects(http.get(),failure('unsupported_cursor'))
   }
 })
 test('non-success bodies, schema drift, unsafe exponents and malformed output are redacted',async () => {

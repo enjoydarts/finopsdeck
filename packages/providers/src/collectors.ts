@@ -1,5 +1,6 @@
 import {resendUsageAdapter} from '../resend/adapter.ts'
 import {brevoToday} from '../brevo/adapter.ts'
+import {deepseekBalanceAdapter} from '../deepseek/adapter.ts'
 import { supabaseAdapter } from '../supabase/adapter.ts'
 import { elevenlabsSubscriptionAdapter } from '../elevenlabs/adapter.ts'
 import type {ResourceMetricRefresh} from '../../plugin-sdk/src/types.ts'
@@ -16,7 +17,7 @@ import { organizationUsageAdapters } from './organization-usage-adapters.ts'
 import { upstashStats } from './platform-supplemental.ts'
 import { openRouterCredits } from '../openrouter/adapter.ts'
 import { digitalOceanBalanceAdapter } from './digitalocean-billing.ts'
-import { decimal, object, readDecimalFields, ProviderError, type Endpoint, type Manifest, type ProviderContext, type ProviderObservation, type WithdrawnCost } from '../../plugin-sdk/src/index.ts'
+import type { Endpoint, Manifest, ProviderContext, ProviderObservation, WithdrawnCost } from '../../plugin-sdk/src/index.ts'
 
 export { observations } from './observations.ts'
 
@@ -63,24 +64,6 @@ export interface Adapter extends Endpoint {
 }
 export type SupplementalAdapter = Adapter
 
-const balanceFields = ['total_balance','granted_balance','topped_up_balance'].map(id => ({id, path: [id]}))
-
-function deepseek(payload: Record<string,unknown>): RawMetric[] {
-  if (!Array.isArray(payload.balance_infos) || payload.balance_infos.length > 2 || typeof payload.is_available !== 'boolean') throw new ProviderError('invalid_response')
-  const seen = new Set<string>()
-  const metrics: RawMetric[] = []
-  for (const info of payload.balance_infos) {
-    const row = object(info)
-    const currency = row.currency
-    if ((currency !== 'USD' && currency !== 'CNY') || seen.has(currency)) throw new ProviderError('invalid_response')
-    seen.add(currency)
-    for (const [key, value] of readDecimalFields(row, balanceFields)) {
-      metrics.push([key, value, {currency}])
-    }
-  }
-  return metrics
-}
-
 export const adapters = new Map<string,Adapter>([
   ['supabase', supabaseAdapter],
   ['aws', awsAdapter],
@@ -94,7 +77,7 @@ export const adapters = new Map<string,Adapter>([
   ['scaleway', scalewayConsumption],
   ...billingUsageAdapters,
   ...organizationUsageAdapters,
-  ['deepseek', {path:'/user/balance', auth:'bearer', decode:deepseek}],
+  ['deepseek', deepseekBalanceAdapter],
   ['openrouter', openRouterCredits],
   ['resend', resendUsageAdapter],
   ['upstash', {path:'/v2/redis/stats/{databaseId}?period=1h', auth:'basic', decode:upstashStats}],

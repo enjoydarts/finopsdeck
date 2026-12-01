@@ -59,10 +59,12 @@ test('Firecrawl supports both documented historical fields and excludes key or o
 
 test('SiliconFlow binds the international USD account and fails closed on error envelopes',async () => {
   const request = (data:unknown) => collectProviderPage('siliconflow',credentials,now,undefined,
-    reads('https://api.siliconflow.com',{'/v1/user/info':data}))
+    reads('https://api.siliconflow.com',{'/v1/user/info':data,'/v1/models':{object:'list',data:[]}}))
   const p = await request({code:20000,status:true,data:{balance:'0.88',chargeBalance:'88.00',totalBalance:'88.88'}})
-  assert.deepEqual(p.observations.map(v => [v.value,v.currency]),[['88.88','USD'],['88','USD'],['0.88','USD']])
-  await assert.rejects(request({code:40010,status:false,data:{balance:'0'}}),{code:'invalid_response'})
+  assert.deepEqual(p.observations.filter(v=>v.unit==='money').map(v=>[v.value,v.currency]),[['88.88','USD'],['88','USD'],['0.88','USD']])
+  const partial=await request({code:40010,status:false,data:{balance:'0'}})
+  assert.equal(partial.error,'invalid_response')
+  assert.deepEqual(partial.observations.map(v=>[v.metricId,v.value]),[['siliconflow.visible_model_count','0']])
 })
 
 test('NanoGPT uses an empty read-only POST and separates money from native Nano and degraded quotas',async () => {

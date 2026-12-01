@@ -1,9 +1,11 @@
 {
   "name": "SiliconFlow",
   "apiKey": "Chiave API",
-  "permissions": "Usa una chiave API dell’account di fatturazione.",
-  "description": "Saldi in USD dell’account internazionale SiliconFlow.",
+  "permissions": "Usa una chiave dell’account internazionale su cloud.siliconflow.com. Questa chiave consente anche di eseguire inferenze a pagamento.",
+  "description": "Saldi del portafoglio e numero di modelli elencati per l’account internazionale SiliconFlow.",
   "total_balance": "Saldo totale",
   "charge_balance": "Saldo ricaricato",
-  "credit_balance": "Saldo crediti"
+  "credit_balance": "Saldo crediti",
+  "visible_model_count": "Modelli visibili con questa chiave",
+  "model_listed": "Modello in elenco"
 }

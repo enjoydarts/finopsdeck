@@ -19,7 +19,7 @@ const snapshots = [
     expected:[['daily_requests_used','1000'],['daily_request_limit','1000'],['daily_requests_remaining','0']],
     period:{periodStart:'2026-11-29T00:00:00.000Z',periodEnd:'2026-11-30T00:00:00.000Z'}},
   {id:'moonshot',credentials:key,url:'https://api.moonshot.ai/v1/users/me/balance',resource:'account',
-    expected:[['available_balance','49.00000000000000001']]},
+    expected:[['available_balance','49.00000000000000001'],['cash_balance','-2.18'],['voucher_balance','49.00000000000000001']]},
   {id:'turso',credentials:turso,resource:'database/2bf12f67-992d-441d-b5fb-dcb5cc7012ea',
     url:'https://api.turso.tech/v1/organizations/sample-org/databases/sample-db/usage?from=2026-11-28T00%3A00%3A00.000Z&to=2026-11-29T00%3A00%3A00.000Z',
     expected:[['daily_rows_read','9007199254740993'],['daily_rows_written','0'],['daily_bytes_synced','1250'],['daily_storage_bytes','8192'],

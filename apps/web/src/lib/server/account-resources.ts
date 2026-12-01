@@ -162,8 +162,9 @@ export function completedInventoryWrites(db: D1Database,
   const absent = (resource: 'm.resource_id' | 'm.scope_id') => `EXISTS (SELECT 1 FROM json_each(?) family
     WHERE substr(${resource},1,length(family.value)) = family.value AND NOT EXISTS (
       SELECT 1 FROM collection_resources r WHERE r.connection_id = m.connection_id AND r.seen_at >= ?
-        AND r.resource_id = CASE WHEN instr(substr(${resource},length(family.value)+1),'/') = 0 THEN ${resource}
-          ELSE substr(${resource},1,length(family.value)+instr(substr(${resource},length(family.value)+1),'/')-1) END))`;
+        AND (r.resource_id = ${resource} OR r.resource_id = CASE
+          WHEN instr(substr(${resource},length(family.value)+1),'/') > 0
+          THEN substr(${resource},1,length(family.value)+instr(substr(${resource},length(family.value)+1),'/')-1) END)))`;
   return [
     db.prepare(`DELETE FROM metric_current AS m WHERE m.connection_id = ? AND ${stillLeased} AND ${absent('m.resource_id')}`)
       .bind(job.connectionId,...lease,families,startedAt),

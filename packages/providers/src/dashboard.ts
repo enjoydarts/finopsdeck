@@ -17,6 +17,13 @@ const layouts = new Map<string, ProviderDashboardLayout>([
       'nanogpt.daily_model_net_cost','nanogpt.daily_model_gross_usd','nanogpt.daily_model_refunded_usd'
     ]}]
   }],
+  ['moonshot',{
+    sections:[{id:'billing',label:'billing',metricIds:[
+      'moonshot.daily_billed_fee','moonshot.daily_recharge_deduction','moonshot.daily_voucher_deduction',
+      'moonshot.daily_product_fee','moonshot.daily_product_recharge_deduction','moonshot.daily_product_voucher_deduction',
+      'moonshot.cumulative_consumption','moonshot.cumulative_recharges','moonshot.cumulative_vouchers'
+    ]}]
+  }],
   ['hanzo',{
     sections:[{id:'billing',label:'billing',metricIds:[
       'hanzo.daily_reported_spend','hanzo.daily_product_spend','hanzo.daily_llm_reported_cost','hanzo.amount_due','hanzo.routed_recorded_cost',

@@ -51,6 +51,9 @@ export const financialMetricKind = `CASE WHEN m.metric_id IN ('datadog.projected
   'hyperstack.active_resource_total_cost', 'hyperstack.inactive_resource_total_cost',
   'runpod.daily_pod_resource_cost', 'runpod.daily_serverless_resource_cost', 'runpod.daily_network_volume_resource_cost', 'runpod.daily_cluster_resource_cost',
   'turso.upcoming_invoice_amount', 'twilio.daily_category_price', 'twilio.daily_group_product_price',
+  'moonshot.daily_recharge_deduction', 'moonshot.daily_voucher_deduction', 'moonshot.cumulative_consumption',
+  'moonshot.daily_product_fee', 'moonshot.daily_product_recharge_deduction', 'moonshot.daily_product_voucher_deduction',
+  'moonshot.cumulative_recharges', 'moonshot.cumulative_vouchers',
   'vultr.pending_charges', 'upcloud.current_month_usage_cost')
   THEN 'cost' ELSE m.kind END`;
 

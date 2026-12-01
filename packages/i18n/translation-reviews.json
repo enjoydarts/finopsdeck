@@ -42,7 +42,7 @@
     ]
   },
   "provider/deepseek": {
-    "revision": "1183cf45d0a66b22ceda96c3c9b1c8228044a1924b56560271be5ce0ac550ed7",
+    "revision": "6ecca40538986d5d97e66a7b45d8fedbf6ab5cb9498053d3b37439d9fee7d276",
     "locales": [
       "ja",
       "zh-CN",
@@ -294,7 +294,7 @@
     ]
   },
   "provider/moonshot": {
-    "revision": "27a697d54ad57b805d5ce9e0105a27565d5aa4175543b385d062fb0fe1b176e4",
+    "revision": "390d2597a2992727c2fc6c1dc23a79e9fe3f01b411d48c898eb8f60edee1ff6b",
     "locales": [
       "de",
       "es",
@@ -840,7 +840,7 @@
     ]
   },
   "provider/siliconflow": {
-    "revision": "1c2a339fcb4c2a101f0bb83dc08a15bf87763744229118ca2bfa153d29fdcf91",
+    "revision": "f603cf17a1b9f7fdffce0e0d3433e69a70dc91791ab396bd8a4ff979cc9c18bc",
     "locales": [
       "de",
       "es",

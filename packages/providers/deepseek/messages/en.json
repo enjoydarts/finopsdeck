@@ -1,9 +1,16 @@
 {
-  "description": "Available, granted and topped-up balances by currency.",
-  "permissions": "The API key can also run paid inference. FinOpsDeck reads the balance only.",
+  "description": "Wallet balances by currency, API eligibility, model token limits and uploaded file totals.",
+  "permissions": "The API key also permits paid inference. FinOpsDeck reads wallet, model and file metadata.",
   "apiKey": "API key",
   "total_balance": "Available balance",
   "granted_balance": "Granted balance",
   "topped_up_balance": "Topped-up balance",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "Balance sufficient for API calls (1 = yes, 0 = no)",
+  "visible_models": "Models listed",
+  "model_listed": "Model listed",
+  "model_context_window_tokens": "Context window per model call",
+  "model_max_output_tokens": "Maximum output tokens per response",
+  "listed_files": "Files listed",
+  "listed_file_bytes": "Size of listed files"
 }

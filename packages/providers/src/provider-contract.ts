@@ -15,6 +15,7 @@ import {dataForSeoNames} from '../dataforseo/definition.ts'
 import {brevoSources} from '../brevo/definition.ts'
 import {postmarkMetadata} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
+import {moonshotDefinition} from '../moonshot/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -99,6 +100,7 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   dataforseo:{balance:[dataForSeoNames.funds],usage:[dataForSeoNames.requests,dataForSeoNames.spend,dataForSeoNames.tasks],
     resources:[dataForSeoNames.tasks],quotas:[dataForSeoNames.spend,dataForSeoNames.requests],
     historicalUsage:[dataForSeoNames.tasks],pricing:[dataForSeoNames.prices]},
+  deepseek:{balance:['deepseek-user-balance'],usage:['deepseek-files'],resources:['deepseek-models','deepseek-files']},
   fastly:{billing:['/billing/v3/invoices'],historicalUsage:['/billing/v3/invoices']},
   fal:{billing:['fal-focus-invoice','fal-model-events'],nativeFocus:['fal-focus-invoice','fal-focus-estimate'],
     usage:['fal-model-usage','fal-model-analytics','fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],
@@ -144,6 +146,10 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   novita:{billing:['novita-invoice','novita-payg','novita-fixed','novita-key'],balance:['novita-balance'],
     usage:['novita-llm','novita-key'],quotas:['novita-quotas'],resources:['novita-invoice','novita-llm','novita-fixed','novita-key','novita-quotas'],
     historicalUsage:['novita-invoice','novita-payg','novita-llm','novita-fixed','novita-key','novita-transactions']},
+  moonshot:{billing:['moonshot-admin-daily-bills','moonshot-admin-product-bills'],balance:['moonshot-inference-balance','moonshot-admin-account'],
+    usage:['moonshot-admin-usage'],quotas:['moonshot-admin-rate-limits','moonshot-admin-projects'],
+    historicalUsage:['moonshot-admin-daily-bills','moonshot-admin-product-bills','moonshot-admin-usage'],
+    resources:['moonshot-admin-usage','moonshot-admin-projects','moonshot-admin-product-bills']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
   plivo:{billing:['plivo-day-total'],balance:['plivo-account'],usage:plivoUsageSources,
     historicalUsage:['plivo-day-total',...plivoUsageSources]},
@@ -159,6 +165,7 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
   sentry:{usage:sentryStatsSources,resources:['sentry-inventory'],historicalUsage:sentryStatsSources},
+  siliconflow:{balance:['siliconflow-international-wallet'],resources:['siliconflow-international-models']},
   telnyx:{balance:[telnyxSources.balance,telnyxSources.managedBalance],usage:[telnyxSources.product],
     quotas:[telnyxSources.channels],resources:[telnyxSources.invoices,telnyxSources.managed,telnyxSources.options],
     historicalUsage:[telnyxSources.product]},
@@ -225,6 +232,13 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
   if (provider.id === 'postmark') return {...fallback,...postmarkMetadata?.[key]}
   if (provider.id === 'resend') return {...fallback,...resendDefinition.metadata?.[key]}
+  if (provider.id === 'moonshot') return {...fallback,...moonshotDefinition.metadata?.[key]}
+  if (provider.id === 'deepseek') {
+    const models=key.startsWith('model_')||key==='visible_models'
+    const files=key.startsWith('listed_file')
+    return {...fallback,grain:'instant',scope:key.startsWith('model_')?'resource':files?'unknown':'account',
+      sourceDocsUrl:models?'https://api-docs.deepseek.com/api/list-models/':files?'https://api-docs.deepseek.com/api/list-files/':provider.docsUrl}
+  }
   if (provider.id === 'brevo') {
     const historical=key==='daily_event_count'||key==='daily_sms_event_count'
     const sourceDocsUrl=key.startsWith('subaccount_')?'https://developers.brevo.com/reference/get-sub-account-details':
@@ -520,7 +534,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','brevo','bunny','cloudinary','elevenlabs','fal','mailersend','mistral','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','brevo','bunny','cloudinary','deepseek','elevenlabs','fal','mailersend','mistral','moonshot','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -530,7 +544,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','grafana','heroku','hyperstack','matmul_cloud','mistral','novita','railway','runpod','upcloud',
     'venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
-  if (['brevo','cloudflare','oci','mailgun','mailersend','mailjet','resend'].includes(id) || organizationBillingProviders.has(id) ||
+  if (['brevo','cloudflare','oci','mailgun','mailersend','mailjet','moonshot','resend'].includes(id) || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
@@ -540,6 +554,18 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (['deepseek','moonshot','siliconflow'].includes(id)) {
+    for (const key of capabilityKeys) {
+      if (verificationByCapability[key] === undefined) {
+        capabilities[key]='unsupported'
+        verificationByCapability[key]='planned'
+      }
+    }
+    if (id==='siliconflow') {
+      capabilities.usage='unsupported'
+      verificationByCapability.usage='planned'
+    }
+  }
   if (['brevo','postmark','resend'].includes(id)) {
     for(const key of ['billing','pricing','nativeFocus'] as const){
       capabilities[key]='unsupported'
@@ -674,7 +700,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','nanogpt','novita','plivo','postmark','railway','resend','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
     const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','postmark','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
@@ -703,7 +729,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'dataforseo' && ['quotas','pricing'].includes(key) ||
       id === 'hanzo' && ['billing','balance','quotas','resources'].includes(key) ||
       id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key) ||
-      id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas'
+      id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas' ||
+      ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key)
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'
@@ -722,6 +749,19 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (['money','money_per_hour','money_per_minute','money_per_unit'].includes(point.unit) && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     if (point.metricId === 'vultr.pending_charges') continue
+    if (id==='deepseek' && !point.metricId.startsWith('deepseek.listed_file') && point.kind!=='balance' ||
+        id==='siliconflow' && point.kind!=='balance') {
+      if (point.coverage==='resource') states.resources='supported'
+      continue
+    }
+    if (id==='moonshot' && point.kind==='gauge' && point.unit==='money') {
+      if (point.metricId==='moonshot.daily_product_fee') {
+        states.billing='supported'
+        states.resources='supported'
+        if (kind==='history') states.historicalUsage='supported'
+      }
+      continue
+    }
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||
       id === 'northflank' && !point.periodStart && point.unit === 'money' || point.metricId === 'hyperstack.credit_threshold'
     const pricing = priceMetrics.has(point.metricId)

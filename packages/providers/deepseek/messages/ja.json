@@ -1,9 +1,16 @@
 {
-  "description": "通貨別の利用可能残高、付与残高、チャージ残高。",
-  "permissions": "この API キーでは有料の推論も実行できます。FinOpsDeck は残高のみを読み取ります。",
+  "description": "通貨別の残高、残高に基づく API 利用可否、モデルのトークン上限、アップロード済みファイルの集計。",
+  "permissions": "この API キーは有料の推論にも使えます。FinOpsDeck は残高と、モデルおよびファイルのメタデータを読み取ります。",
   "apiKey": "API キー",
   "total_balance": "利用可能残高",
   "granted_balance": "付与残高",
   "topped_up_balance": "チャージ残高",
-  "name": "DeepSeek"
+  "name": "DeepSeek",
+  "balance_available": "API 呼び出しに必要な残高の有無（1＝十分、0＝不足）",
+  "visible_models": "一覧にあるモデル数",
+  "model_listed": "モデルの掲載有無",
+  "model_context_window_tokens": "モデルの呼び出しごとのコンテキスト長上限",
+  "model_max_output_tokens": "応答ごとの最大出力トークン数",
+  "listed_files": "一覧にあるファイル数",
+  "listed_file_bytes": "一覧にあるファイルの合計サイズ"
 }
