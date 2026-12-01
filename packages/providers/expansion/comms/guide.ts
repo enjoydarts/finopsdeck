@@ -7,14 +7,15 @@ export const commsGuides: readonly (readonly [string,ConnectionGuide])[] = [
       ['copy','API key','apiKey']]
   }],
   ['bird',{
-    url:'https://developers.messagebird.com/tutorials/getting-started-101/',
-    steps:[['open','MessageBird Connectivity Dashboard → Developers → API access (REST)'],
-      ['choose','Add access key → Live'],['copy','Live access key','apiKey']]
+    url:'https://bird.com/docs/guides/authentication',
+    steps:[['choose','Bird workspace key for usage, or MessageBird Connectivity live REST access key for legacy reporting'],
+      ['assign','Bird workspace read and read access to the required product statistics'],
+      ['copy','Regional workspace key or legacy live REST access key','apiKey']]
   }],
   ['plivo',{
-    url:'https://docs.plivo.com/docs/account/api/account',
+    url:'https://www.plivo.com/docs/account/api/usage-summary',
     steps:[['open','Plivo Console → Dashboard → Account credentials'],
-      ['copy','Main account Auth ID','authId'],['copy','Auth Token','apiKey']]
+      ['copy','Main account Auth ID (MA)','authId'],['copy','Auth Token','apiKey']]
   }],
   ['bulksms',{
     url:'https://www.bulksms.com/developer/json/v1/',

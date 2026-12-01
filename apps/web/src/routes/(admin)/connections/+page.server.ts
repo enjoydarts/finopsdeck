@@ -5,6 +5,7 @@ import { findProvider } from '$lib/providers';
 import { sortedProviderCatalog } from '$lib/ui/provider-order';
 import { connectionResourceCounts, connections } from '$lib/server/data';
 import { enqueueConnection } from '$lib/server/collector';
+import { revokeBird } from '$lib/server/bird-oauth';
 import { revokeDigitalOcean } from '$lib/server/digitalocean-oauth';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
 import { outboundProviders } from '$lib/server/outbound-providers';
@@ -42,15 +43,19 @@ export const actions: Actions = {
     if (typeof id !== 'string') return fail(400, { error: 'error.invalidForm' as const });
     const db = locals.env.DB;
     // Capture the locally revoked grant inside the same transaction as connection removal.
-    const [grant, result] = await db.batch<{encrypted:string}>([
-      db.prepare(`SELECT encrypted FROM credentials WHERE connection_id=? AND EXISTS
-        (SELECT 1 FROM outbound_oauth_grants WHERE connection_id=?)`).bind(id,id),
+    const [grant, result] = await db.batch<{encrypted:string; provider_id:string}>([
+      db.prepare(`SELECT k.encrypted,c.provider_id FROM credentials k JOIN connections c ON c.id=k.connection_id
+        JOIN outbound_oauth_grants g ON g.connection_id=c.id WHERE c.id=?`).bind(id),
       db.prepare('DELETE FROM connections WHERE id = ?').bind(id)
     ]);
     const encrypted = grant?.results?.[0]?.encrypted;
     if (!result.meta.changes) return fail(404, { error: 'error.connectionNotFound' as const });
     if (typeof encrypted === 'string') {
       const values = await decryptCredentials(locals.env.DATA_ENCRYPTION_KEY_V1, id, encrypted).catch(() => null);
+      if (grant.results[0]?.provider_id === 'bird') {
+        const manageBird = !values || !await revokeBird(values);
+        return { success: 'connections.disconnected' as const, manageBird };
+      }
       if (values?.transport === 'github-app' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(values.organization ?? '')) {
         const manageGitHub = 'https://github.com/organizations/' + encodeURIComponent(values.organization!) + '/settings/installations';
         return { success: 'connections.disconnected' as const, manageGitHub };

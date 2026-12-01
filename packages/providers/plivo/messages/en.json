@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "The main account’s cash credits in US dollars.",
-  "permissions": "Use credentials for the whole account.",
-  "account_balance": "Account balance",
+  "description": "Account cash credits, reported spending and product usage for the main account and its subaccounts.",
+  "permissions": "Use the main account Auth ID (MA) and Auth Token from the Plivo Console. These credentials also allow changes. Usage Summary includes all subaccounts.",
+  "account_balance": "Cash credits (Account API, USD)",
   "authId": "Auth ID",
-  "apiKey": "API key or token"
+  "apiKey": "API key or token",
+  "automatic_recharge_enabled": "Automatic recharge enabled",
+  "trial_account": "Trial account",
+  "prepaid_billing": "Prepaid billing",
+  "daily_reported_spend": "Daily reported account spend",
+  "closed_month_reported_spend": "Reported spend for the last closed month",
+  "month_to_date_reported_spend": "Month-to-date reported spend through the last closed UTC day",
+  "daily_subaccount_spend": "Daily reported subaccount usage spend",
+  "reported_other_charge_amount": "Other charges over the provider’s charge interval",
+  "reported_other_charge_units": "Other charge units over the provider’s charge interval",
+  "daily_product_spend": "Daily product usage spend",
+  "daily_product_surcharge": "Daily reported product surcharges",
+  "daily_message_segments": "Daily message segments",
+  "daily_calls": "Daily calls by product",
+  "daily_transcriptions": "Daily transcriptions",
+  "daily_duration_seconds": "Daily billed call or recording duration"
 }

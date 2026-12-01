@@ -81,5 +81,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 20 | Mailgun | [Audit](mailgun.md) |
 | 20 | Mailjet | [Audit](mailjet.md) |
 | 20 | MailerSend | [Audit](mailersend.md) |
+| 21 | Plivo | [Audit](plivo.md) |
+| 21 | Telnyx | [Audit](telnyx.md) |
+| 21 | Bird (MessageBird) | [Audit](bird.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

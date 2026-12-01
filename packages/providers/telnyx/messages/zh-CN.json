@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "账户余额、可用信用额度及信用上限。",
-  "permissions": "请使用可访问整个账户的凭据。",
+  "description": "读取账户余额、发票付款状态、托管账户、呼出频道上限和每日产品报告。",
+  "permissions": "使用有权读取 Account Management 和 Reporting 的账户 API v2 密钥。托管账户访问须获 Telnyx 批准。",
   "account_balance": "账户余额",
   "available_credit": "可用信用额度",
   "credit_limit": "信用上限",
-  "apiKey": "API 密钥或令牌"
+  "apiKey": "API 密钥或令牌",
+  "pending_amount": "待处理金额",
+  "invoice_paid": "发票付款状态",
+  "managed_account_balance": "托管账户余额",
+  "managed_available_credit": "托管账户可用金额",
+  "managed_credit_limit": "托管账户信用额度",
+  "managed_pending_amount": "托管账户待处理金额",
+  "managed_rollup_billing": "托管账户费用汇总至主账户",
+  "managed_custom_pricing": "托管账户允许自定义定价",
+  "global_channels_limit": "全局呼出频道上限",
+  "global_channels_allocated": "已分配全局呼出频道",
+  "global_channels_available": "可分配全局呼出频道",
+  "daily_product_cost": "每日产品报告费用",
+  "daily_product_usage": "每日产品用量"
 }

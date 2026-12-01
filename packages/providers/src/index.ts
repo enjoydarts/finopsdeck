@@ -38,6 +38,11 @@ import {collectGitlabPage} from '../gitlab/adapter.ts'
 export {gitlabNamespaceBatchSize,listGitlabResources,collectGitlabResourcePage} from '../gitlab/adapter.ts'
 import {collectCircleCIPage} from '../circleci/adapter.ts'
 import {collectCivoSnapshot} from '../civo/adapter.ts'
+import {collectTelnyxPage} from '../telnyx/adapter.ts'
+import {collectPlivoPage} from '../plivo/adapter.ts'
+import {collectBirdPage} from '../bird/adapter.ts'
+export {collectTelnyxAccountReports,collectTelnyxResourcePage,listTelnyxResources,telnyxBatchSize,telnyxInventoryPrefixes,telnyxHistoryPrefixes,
+  telnyxCollectionPrefixes} from '../telnyx/adapter.ts'
 import {collectMailgun,mailgunHistoryFloor} from '../mailgun/adapter.ts'
 import {collectMailersendPage} from '../mailersend/adapter.ts'
 export {mailersendBatchSize,listMailersendResources,collectMailersendResourcePage,collectMailersendAccountReports} from '../mailersend/adapter.ts'
@@ -145,6 +150,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectMailgun(plugin.manifest,credentials,now,fetcher)
   }
+  if (id==='telnyx') return collectTelnyxPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='bird') return collectBirdPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='plivo') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectPlivoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id === 'openai') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectOpenAISnapshot(plugin.manifest,credentials,now,fetcher)
@@ -229,7 +240,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (id === 'cloudflare' || id === 'hostinger' || id === 'mailgun') return 'day'
+  if (['bird','cloudflare','hostinger','mailgun','plivo','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -291,6 +302,12 @@ export async function collectProviderHistory(
   if (id === 'mailgun') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectMailgun(declared,credentials,now,fetcher,date)
+  }
+  if (id==='telnyx') return collectTelnyxPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='bird') return collectBirdPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='plivo') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectPlivoPage(declared,credentials,now,fetcher,date,receivedAt)
   }
   if (id === 'mailersend') return collectMailersendPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'bunny') return collectBunnyPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
@@ -374,7 +391,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || id === 'hetzner' || id === 'hostinger' || id === 'mailersend' ||
+  if (neonAccount || qdrantAccount || ['bunny','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

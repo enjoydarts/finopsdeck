@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "メインアカウントの米ドル建てクレジット。",
-  "permissions": "アカウント全体を参照できる認証情報を使います。",
-  "account_balance": "アカウント残高",
+  "description": "親アカウントの現金クレジット残高と、サブアカウントを含む利用額・製品別使用量です。",
+  "permissions": "Plivo Console の親アカウントの Auth ID（MA）と Auth Token を使用します。この認証情報は設定変更にも使用できます。利用額には全サブアカウントが含まれます。",
+  "account_balance": "現金クレジット残高（Account API、USD）",
   "authId": "認証ID",
-  "apiKey": "APIキーまたはトークン"
+  "apiKey": "APIキーまたはトークン",
+  "automatic_recharge_enabled": "自動チャージの有効状態",
+  "trial_account": "トライアルアカウント",
+  "prepaid_billing": "前払い課金",
+  "daily_reported_spend": "アカウントの日次報告利用額",
+  "closed_month_reported_spend": "前暦月の報告利用額",
+  "month_to_date_reported_spend": "今月の報告利用額（UTC 前日まで）",
+  "daily_subaccount_spend": "サブアカウントの日次通信利用額",
+  "reported_other_charge_amount": "その他の料金（提供元の対象期間）",
+  "reported_other_charge_units": "その他の料金の請求単位数（提供元の対象期間）",
+  "daily_product_spend": "製品別の日次通信利用額",
+  "daily_product_surcharge": "製品別の日次追加料金",
+  "daily_message_segments": "日次メッセージセグメント数",
+  "daily_calls": "製品別の日次通話数",
+  "daily_transcriptions": "日次文字起こし件数",
+  "daily_duration_seconds": "日次の課金通話時間・録音時間"
 }

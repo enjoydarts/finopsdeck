@@ -216,9 +216,9 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','civo','dnsimple','elevenlabs','fal','gandi',
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','bird','brightdata','circleci','civo','dnsimple','elevenlabs','fal','gandi',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
-  'supabase','turso','twilio','upcloud','venice']);
+  'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -522,7 +522,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['turso','mailersend'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['turso','mailersend','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))

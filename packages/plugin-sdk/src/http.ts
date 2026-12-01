@@ -1,9 +1,12 @@
+import {telnyxOrigin,telnyxUrl,type TelnyxRead} from './telnyx.ts'
 import {bunnyDailyPath,bunnyInventoryPath,bunnyUrl} from './bunny.ts'
 import {mailjetUrl} from './mailjet.ts'
+import {plivoCursor,plivoDayPages,plivoOrigin,plivoUrl,type PlivoRead} from './plivo.ts'
 import {circleciInsightsPath,circleciOrganizationPath} from './circleci.ts'
 import {civoOrigin,civoUrl} from './civo.ts'
 import {mailgunOrigins,mailgunPaths,mailgunReportGroups,mailgunReportRequest} from './mailgun.ts'
 import {mailersendOrigin,mailersendUrl,type MailersendRead} from './mailersend.ts'
+import {birdOrigins,birdRequest,birdManual,type BirdAuth} from './bird.ts'
 import {hetznerId,hetznerLinks,hetznerUrl} from './hetzner.ts'
 import {sentryInventoryPath,sentryNext,sentryOrigins,sentryUrl} from './sentry.ts'
 import {supabaseProjectRef,supabaseReadPath} from './supabase.ts'
@@ -27,9 +30,11 @@ import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
+  readonly telnyxRead?:TelnyxRead
   readonly mailersendRead?:MailersendRead
   readonly gitlabRead?:GitlabRead
   readonly hostingerRead?:HostingerRead
+  readonly plivoRead?:PlivoRead
   readonly mistralUsage?: 'total' | 'detail'
   readonly ociGrouping?: 'currency'
   readonly path: string
@@ -87,6 +92,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
     if (typeof v !== 'string' || !v.trim() || v.length > 4096 || /[^\x20-\x7e]/.test(v) || v !== v.trim()) throw new ProviderError('invalid_credentials')
   }
   if (manifest.id === 'oci') validateOciCredentials(credentials)
+  if (manifest.id === 'bird') birdManual(credentials.apiKey!)
   if (manifest.id === 'mailjet' && !['eu','us'].includes(credentials.apiRegion ?? 'eu')) throw new ProviderError('invalid_credentials')
   if(manifest.id==='hetzner'&&credentials.serverId!==undefined&&!hetznerId(credentials.serverId))throw new ProviderError('invalid_credentials')
   if (manifest.id === 'twilio') validateTwilioCredentials(credentials)
@@ -283,7 +289,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      const telnyx=requestUrl.origin===telnyxOrigin
+      if (telnyx && response.ok && (response.status!==200 || ['content-range','link','x-next-page','x-next-cursor'].some(header=>
+        responseHeaders.has(header)))) throw new ProviderError('invalid_response')
       const bunny = requestUrl.origin === 'https://api.bunny.net'
+      const bird=birdOrigins.some(origin=>origin===requestUrl.origin)
+      if(bird&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-pagination','x-next-cursor','x-total-pages','x-total-count','x-has-more'].some(h=>responseHeaders.has(h))||
+        responseHeaders.has('x-bird-region')&&requestUrl.hostname.split('.')[0]!==responseHeaders.get('x-bird-region')))throw new ProviderError('invalid_response')
       const mailersend=requestUrl.origin===mailersendOrigin
       if(mailersend&&response.ok&&(response.status!==200||['link','content-range','x-next-page','x-next-cursor','x-total-count','x-total-pages','x-pagination','x-has-more'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       const civo = requestUrl.origin === civoOrigin
@@ -307,6 +319,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
       const elevenlabs = requestUrl.origin === 'https://api.elevenlabs.io'
       const mailjet=auth==='mailjet'
+      const plivo=requestUrl.origin===plivoOrigin
+      if(plivo&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-pagination'].some(h=>responseHeaders.has(h))))throw new ProviderError('invalid_response')
       if(mailjet&&response.ok&&(response.status!==200||['content-range','link','x-next-page','x-pagination'].some(h=>responseHeaders.has(h)))) throw new ProviderError('invalid_response')
       if (elevenlabs && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const twilio = auth === 'twilio'
@@ -374,7 +388,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
-      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal})
       return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
@@ -388,9 +402,46 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
   }
 }
 
+export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:string,date:string|undefined,fetcher:typeof fetch,deadline=timeoutMs){
+  const {url,authorization}=birdRequest(manifest,auth,path,date)
+  return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization,accept:'application/json'}}),fetcher,deadline,'bird')).payload
+}
+
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if(manifest.id==='bird'||endpoint.auth==='bird'){
+    if(manifest.id!=='bird'||endpoint.auth!=='bird'||endpoint.path!=='/balance'||Object.keys(endpoint).some(k=>!['path','auth','source','decode','refreshMetrics','allowEmpty'].includes(k)))throw new ProviderError('invalid_manifest')
+    let used=false
+    return {async get(cursor){
+      if(cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      if(used)throw new ProviderError('upstream_error')
+      used=true
+      return fetchBirdReport(manifest,birdManual(credentials.apiKey!),'/balance',undefined,fetcher,deadline)
+    }}
+  }
+  if(manifest.id==='plivo'||endpoint.plivoRead!==undefined){
+    if(manifest.id!=='plivo'||endpoint.auth!=='basic'||manifest.allowedOrigins.length!==1||manifest.allowedOrigins[0]!==plivoOrigin||
+      Object.keys(endpoint).some(k=>!['path','auth','plivoRead','source','decode','resourceId','refreshMetrics'].includes(k)))throw new ProviderError('invalid_manifest')
+    const url=plivoUrl(endpoint.plivoRead,endpoint.path,credentials.authId!,asOf)
+    const max=endpoint.plivoRead==='day'?plivoDayPages:1
+    let pages=0,next:unknown
+    const seen=new Set<string>()
+    return {async get(cursor){
+      if(pages>=max||(!pages?cursor!==undefined:typeof cursor!=='string'||cursor!==next||seen.has(cursor)))throw new ProviderError('unsupported_cursor')
+      const request=new URL(url)
+      if(typeof cursor==='string'){
+        request.searchParams.set('page_token',plivoCursor(cursor))
+        seen.add(cursor)
+      }
+      pages++
+      next=undefined
+      const {payload}=await fetchProviderJson(request,()=>({method:'GET',headers:{accept:'application/json',
+        authorization:'Basic '+btoa(credentials.authId+':'+credentials.apiKey)}}),fetcher,deadline,'basic')
+      if(endpoint.plivoRead==='day')next=object(object(payload).meta).next_page_token
+      return payload
+    }}
+  }
   if(manifest.id==='mailjet'||endpoint.auth==='mailjet'){
     if(manifest.id!=='mailjet'||endpoint.auth!=='mailjet'||Object.keys(endpoint).some(k=>
       !['path','auth','history','window','source','decode','allowEmpty','optionalPermission','refreshMetrics'].includes(k)))throw new ProviderError('invalid_manifest')
@@ -825,6 +876,18 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return reader.pending()
     }}
   }
+  if (manifest.id==='telnyx'||endpoint.telnyxRead) {
+    if(manifest.id!=='telnyx'||!manifest.allowedOrigins.includes(telnyxOrigin)||endpoint.auth!=='bearer'||endpoint.origin||
+      endpoint.window||endpoint.pageParameter||endpoint.responseFormat||endpoint.graphql||endpoint.json||endpoint.emptyPost) {
+      throw new ProviderError('invalid_manifest')
+    }
+    const url=telnyxUrl(endpoint.path,endpoint.telnyxRead,asOf)
+    return {get:async page=>{
+      if(page!==undefined)throw new ProviderError('unsupported_cursor')
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{accept:'application/json',authorization:'Bearer '+credentials.apiKey}}),
+        fetcher,deadline,'bearer')).payload
+    }}
+  }
   if ((manifest.id === 'clickhouse_cloud' && endpoint.auth !== 'clickhouse-cloud') ||
       (manifest.id === 'datadog' && endpoint.auth !== 'datadog') ||
       (manifest.id === 'elastic_cloud' && endpoint.auth !== 'elastic-api-key')) throw new ProviderError('invalid_manifest')
@@ -1110,11 +1173,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         if (manifest.id !== 'mailtrap' || requestUrl.origin !== 'https://mailtrap.io' ||
           ![stats,stats + '/domains'].includes(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')
         headers['api-token'] = credentials.apiKey!
-      }
-      else if (endpoint.auth === 'bird') {
-        if (manifest.id !== 'bird' || requestUrl.origin !== 'https://rest.messagebird.com' ||
-          requestUrl.pathname !== '/balance' || body !== undefined) throw new ProviderError('invalid_manifest')
-        headers.authorization = 'AccessKey ' + credentials.apiKey
       }
       else if (endpoint.auth === 'hyperstack') {
         const path = requestUrl.pathname + requestUrl.search

@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "주 계정의 미국 달러 표시 크레딧.",
-  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
-  "account_balance": "계정 잔액",
+  "description": "기본 계정의 현금 크레딧과 하위 계정을 포함한 보고 지출 및 제품별 사용량입니다.",
+  "permissions": "Plivo Console에서 기본 계정의 Auth ID(MA)와 Auth Token을 사용하세요. 이 자격 증명은 설정 변경도 허용합니다. 사용량 요약에는 모든 하위 계정이 포함됩니다.",
+  "account_balance": "현금 크레딧 잔액(Account API, USD)",
   "authId": "인증 ID",
-  "apiKey": "API 키 또는 토큰"
+  "apiKey": "API 키 또는 토큰",
+  "automatic_recharge_enabled": "자동 충전 활성화 상태",
+  "trial_account": "평가판 계정",
+  "prepaid_billing": "선불 결제",
+  "daily_reported_spend": "일별 계정 보고 지출",
+  "closed_month_reported_spend": "지난달 보고 지출",
+  "month_to_date_reported_spend": "UTC 기준 전날까지의 이번 달 보고 지출",
+  "daily_subaccount_spend": "하위 계정별 일일 통신 사용 금액",
+  "reported_other_charge_amount": "제공자 청구 기간의 기타 요금",
+  "reported_other_charge_units": "제공자 청구 기간의 기타 요금 단위 수",
+  "daily_product_spend": "제품별 일일 통신 사용 금액",
+  "daily_product_surcharge": "제품별 일일 보고 할증료",
+  "daily_message_segments": "일일 메시지 세그먼트 수",
+  "daily_calls": "제품별 일일 통화 수",
+  "daily_transcriptions": "일일 녹취 변환 건수",
+  "daily_duration_seconds": "일일 과금 통화 시간 또는 녹음 시간"
 }

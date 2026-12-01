@@ -11,7 +11,7 @@ test('communications balances preserve currency, native credits, zero and curren
       {data:{currency:'EUR',balance:'-1.03',available_credit:'10',credit_limit:'20'}},
       [['account_balance','-1.03','EUR'],['available_credit','10','EUR'],['credit_limit','20','EUR']]],
     ['bird','https://rest.messagebird.com/balance',{apiKey:'test'},'AccessKey test',
-      {payment:'prepaid',type:'credits',amount:'0'},[['account_credits','0',undefined]]],
+      {payment:'prepaid',type:'credits',amount:0},[['account_credits','0',undefined]]],
     ['plivo','https://api.plivo.com/v1/Account/' + authId + '/', {apiKey:'test',authId},
       'Basic ' + btoa(authId + ':test'),{auth_id:authId,cash_credits:'5.070000000000001',email:'ignored@example.test'},
       [['account_balance','5.070000000000001','USD']]],
@@ -20,6 +20,8 @@ test('communications balances preserve currency, native credits, zero and curren
       [['account_credits','6.45',undefined],['daily_message_limit','100',undefined],['daily_messages_remaining','0',undefined]]]
   ] as const) {
     const page = await collectProviderPage(id,credentials,now,undefined,async (input,init) => {
+      if(id==='bird'&&new URL(String(input)).pathname.startsWith('/reporting/'))return new Response(null,{status:403})
+      if(id==='plivo'&&String(input).includes('/UsageSummary/'))return new Response(null,{status:403})
       assert.equal(String(input),url)
       assert.equal(init?.method,'GET')
       assert.equal(init?.redirect,'manual')

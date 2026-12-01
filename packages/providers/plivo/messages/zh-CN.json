@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "主账户的美元现金点数。",
-  "permissions": "请使用可访问整个账户的凭据。",
-  "account_balance": "账户余额",
+  "description": "主账户的现金余额，以及包含所有子账户的报告支出和产品用量。",
+  "permissions": "请使用 Plivo 控制台中主账户的 Auth ID（MA）和 Auth Token。这些凭据也可用于修改设置。用量汇总包括所有子账户。",
+  "account_balance": "现金余额（账户 API，美元）",
   "authId": "认证 ID",
-  "apiKey": "API 密钥或令牌"
+  "apiKey": "API 密钥或令牌",
+  "automatic_recharge_enabled": "自动充值已启用",
+  "trial_account": "试用账户",
+  "prepaid_billing": "预付费",
+  "daily_reported_spend": "账户每日报告支出",
+  "closed_month_reported_spend": "上个完整月份的报告支出",
+  "month_to_date_reported_spend": "本月截至上个完整 UTC 日的报告支出",
+  "daily_subaccount_spend": "子账户每日报告通信用量支出",
+  "reported_other_charge_amount": "提供方计费期间的其他费用",
+  "reported_other_charge_units": "提供方计费期间的其他计费单位数",
+  "daily_product_spend": "各产品每日通信用量支出",
+  "daily_product_surcharge": "各产品每日报告附加费",
+  "daily_message_segments": "每日消息分段数",
+  "daily_calls": "按产品统计的每日通话次数",
+  "daily_transcriptions": "每日转录次数",
+  "daily_duration_seconds": "每日计费通话时长或录音时长"
 }

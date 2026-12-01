@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -215,7 +215,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
   const providers = Map.groupBy(connections,connection => connection.providerId);
   // A complete account report replaces its earlier currency partition.
   const snapshots = Map.groupBy(rows.filter(row => row.billingAccountKey &&
-      (calendarMonthSnapshotMetrics.has(row.metricId) || row.metricId === 'aircloud.daily_cost')),
+      (calendarMonthSnapshotMetrics.has(row.metricId) || row.metricId === 'aircloud.daily_cost' || row.metricId === plivoAccountCharge)),
     row => JSON.stringify([row.metricId,row.billingAccountKey,row.billingPeriodStart ?? row.chargePeriodStart]));
   const superseded = new Set<MonthlyRow>();
   for (const group of snapshots.values()) {

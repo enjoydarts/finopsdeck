@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "Crédits en dollars américains du compte principal.",
-  "permissions": "Utilisez les identifiants de tout le compte.",
-  "account_balance": "Solde du compte",
+  "description": "Solde du compte principal, dépenses déclarées et consommation par produit, sous-comptes compris.",
+  "permissions": "Utilisez l’Auth ID (MA) et l’Auth Token du compte principal dans la console Plivo. Ces identifiants permettent aussi des modifications. Le récapitulatif inclut tous les sous-comptes.",
+  "account_balance": "Solde des crédits (API Account, USD)",
   "authId": "Identifiant d’authentification",
-  "apiKey": "Clé ou jeton API"
+  "apiKey": "Clé ou jeton API",
+  "automatic_recharge_enabled": "Recharge automatique activée",
+  "trial_account": "Compte d’essai",
+  "prepaid_billing": "Facturation prépayée",
+  "daily_reported_spend": "Dépenses quotidiennes déclarées du compte",
+  "closed_month_reported_spend": "Dépenses déclarées du dernier mois clos",
+  "month_to_date_reported_spend": "Dépenses déclarées du mois jusqu’au dernier jour UTC clos",
+  "daily_subaccount_spend": "Dépenses quotidiennes d’utilisation déclarées par sous-compte",
+  "reported_other_charge_amount": "Autres frais sur la période du fournisseur",
+  "reported_other_charge_units": "Unités des autres frais sur la période du fournisseur",
+  "daily_product_spend": "Dépenses quotidiennes d’utilisation par produit",
+  "daily_product_surcharge": "Suppléments quotidiens déclarés par produit",
+  "daily_message_segments": "Segments de message par jour",
+  "daily_calls": "Appels quotidiens par produit",
+  "daily_transcriptions": "Transcriptions par jour",
+  "daily_duration_seconds": "Durée quotidienne des appels facturés ou des enregistrements"
 }

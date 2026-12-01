@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "Créditos en dólares estadounidenses de la cuenta principal.",
-  "permissions": "Utiliza credenciales para toda la cuenta.",
-  "account_balance": "Saldo de la cuenta",
+  "description": "Saldo de la cuenta principal, gasto declarado y uso por producto, incluidas las subcuentas.",
+  "permissions": "Usa el Auth ID (MA) y el Auth Token de la cuenta principal en la consola de Plivo. También permiten realizar cambios. El resumen de uso incluye todas las subcuentas.",
+  "account_balance": "Saldo monetario (API de cuenta, USD)",
   "authId": "ID de autenticación",
-  "apiKey": "Clave o token de API"
+  "apiKey": "Clave o token de API",
+  "automatic_recharge_enabled": "Recarga automática activada",
+  "trial_account": "Cuenta de prueba",
+  "prepaid_billing": "Facturación prepaga",
+  "daily_reported_spend": "Gasto diario declarado de la cuenta",
+  "closed_month_reported_spend": "Gasto declarado del último mes cerrado",
+  "month_to_date_reported_spend": "Gasto declarado del mes hasta el último día UTC cerrado",
+  "daily_subaccount_spend": "Gasto diario de uso declarado por subcuenta",
+  "reported_other_charge_amount": "Otros cargos del período indicado por el proveedor",
+  "reported_other_charge_units": "Unidades de otros cargos del período del proveedor",
+  "daily_product_spend": "Gasto diario de uso por producto",
+  "daily_product_surcharge": "Recargos diarios declarados por producto",
+  "daily_message_segments": "Segmentos de mensajes diarios",
+  "daily_calls": "Llamadas diarias por producto",
+  "daily_transcriptions": "Transcripciones diarias",
+  "daily_duration_seconds": "Duración diaria de llamadas facturadas o grabaciones"
 }

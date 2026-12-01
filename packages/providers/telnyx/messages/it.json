@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "Saldo, credito disponibile e limite di credito del conto.",
-  "permissions": "Usa credenziali valide per l’intero conto.",
+  "description": "Legge saldi, stati di pagamento delle fatture, account gestiti, limiti dei canali in uscita e report giornalieri per prodotto.",
+  "permissions": "Usa una chiave API v2 con accesso ad Account Management e Reporting. Telnyx deve approvare l’accesso agli account gestiti.",
   "account_balance": "Saldo del conto",
   "available_credit": "Credito disponibile",
   "credit_limit": "Limite di credito",
-  "apiKey": "Chiave o token API"
+  "apiKey": "Chiave o token API",
+  "pending_amount": "Importo in sospeso",
+  "invoice_paid": "Stato di pagamento della fattura",
+  "managed_account_balance": "Saldo dell’account gestito",
+  "managed_available_credit": "Credito disponibile dell’account gestito",
+  "managed_credit_limit": "Limite di credito dell’account gestito",
+  "managed_pending_amount": "Importo in sospeso dell’account gestito",
+  "managed_rollup_billing": "Fatturazione consolidata dell’account gestito",
+  "managed_custom_pricing": "Prezzi personalizzati consentiti per l’account gestito",
+  "global_channels_limit": "Limite globale dei canali in uscita",
+  "global_channels_allocated": "Canali globali in uscita assegnati",
+  "global_channels_available": "Canali globali in uscita disponibili",
+  "daily_product_cost": "Costo giornaliero riportato per prodotto",
+  "daily_product_usage": "Utilizzo giornaliero del prodotto"
 }

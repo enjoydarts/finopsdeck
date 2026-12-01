@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "Account balance, available credit, and credit limit.",
-  "permissions": "Use credentials for the whole account.",
+  "description": "Account balances, invoice status, managed accounts, outbound channel limits, and daily product reports.",
+  "permissions": "Use an account API v2 key with access to Account Management and Reporting. Telnyx must approve managed-account access.",
   "account_balance": "Account balance",
   "available_credit": "Available credit",
   "credit_limit": "Credit limit",
-  "apiKey": "API key or token"
+  "apiKey": "API key or token",
+  "pending_amount": "Pending amount",
+  "invoice_paid": "Invoice paid status",
+  "managed_account_balance": "Managed account balance",
+  "managed_available_credit": "Managed account available credit",
+  "managed_credit_limit": "Managed account credit limit",
+  "managed_pending_amount": "Managed account pending amount",
+  "managed_rollup_billing": "Managed account billing rolls up",
+  "managed_custom_pricing": "Managed account custom pricing allowed",
+  "global_channels_limit": "Global outbound channel limit",
+  "global_channels_allocated": "Allocated global outbound channels",
+  "global_channels_available": "Available global outbound channels",
+  "daily_product_cost": "Daily reported product cost",
+  "daily_product_usage": "Daily product usage"
 }

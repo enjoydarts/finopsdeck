@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "Crediti in dollari statunitensi del conto principale.",
-  "permissions": "Usa credenziali valide per l’intero conto.",
-  "account_balance": "Saldo del conto",
+  "description": "Credito del conto principale, spesa dichiarata e utilizzo per prodotto, inclusi i sottoconti.",
+  "permissions": "Usa l’Auth ID (MA) e l’Auth Token del conto principale dalla console Plivo. Queste credenziali consentono anche modifiche. Il riepilogo include tutti i sottoconti.",
+  "account_balance": "Credito monetario (API del conto, USD)",
   "authId": "ID di autenticazione",
-  "apiKey": "Chiave o token API"
+  "apiKey": "Chiave o token API",
+  "automatic_recharge_enabled": "Ricarica automatica attiva",
+  "trial_account": "Conto di prova",
+  "prepaid_billing": "Fatturazione prepagata",
+  "daily_reported_spend": "Spesa giornaliera dichiarata del conto",
+  "closed_month_reported_spend": "Spesa dichiarata dell’ultimo mese chiuso",
+  "month_to_date_reported_spend": "Spesa dichiarata del mese fino all’ultimo giorno UTC concluso",
+  "daily_subaccount_spend": "Spesa giornaliera di utilizzo dichiarata per sottoconto",
+  "reported_other_charge_amount": "Altri addebiti nel periodo del fornitore",
+  "reported_other_charge_units": "Unità degli altri addebiti nel periodo del fornitore",
+  "daily_product_spend": "Spesa giornaliera di utilizzo per prodotto",
+  "daily_product_surcharge": "Supplementi giornalieri dichiarati per prodotto",
+  "daily_message_segments": "Segmenti di messaggio giornalieri",
+  "daily_calls": "Chiamate giornaliere per prodotto",
+  "daily_transcriptions": "Trascrizioni giornaliere",
+  "daily_duration_seconds": "Durata giornaliera di chiamate fatturate o registrazioni"
 }

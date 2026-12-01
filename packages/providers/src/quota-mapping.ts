@@ -32,6 +32,10 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['telnyx',[{
+    used:'global_channels_allocated',limit:'global_channels_limit',kind:'hard_limit',usageKind:'gauge',
+    unit:'count',scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'telnyx.managed-accounts.global-outbound-channels'
+  }]],
   ['mailgun',[{
     used:'monthly_messages_sent',limit:'monthly_custom_limit',kind:'hard_limit',usageKind:'period_total',
     unit:'emails',scope:'resource',resourcePattern:/^region\/(?:us|eu|au)$/,windowType:'calendar',cadence:'month',

@@ -10,6 +10,7 @@ import {isCostObservation} from './observations.ts'
 import {expansionById} from '../expansion/definitions.ts'
 import {leasewebInvoiceSource} from '../leaseweb/adapter.ts'
 import {mailgunSources} from '../mailgun/adapter.ts'
+import {telnyxSources,telnyxSpec} from '../telnyx/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -43,6 +44,11 @@ const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inact
 const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
 const gitlabUsageSources = ['gitlab-monthly-compute','gitlab-project-compute','gitlab-subscription-credits','gitlab-subscription-credit-days']
 const mailjetStatsSources = ['mailjet-key-lifetime','mailjet-key-event-day','mailjet-key-message-day']
+const birdDailySources=[
+  ...['sms','call','leg','conversation','email','flow','invocation','step'].map(item=>'bird-legacy-'+item),
+  ...['sms-out','sms-in','whatsapp-out','whatsapp-in','amb-out','amb-in','amb-conversations','email-out'].map(item=>'bird-workspace-'+item)
+]
+const plivoUsageSources=['plivo-day-traffic','plivo-day-other-charges','plivo-day-subaccounts']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aircloud:{billing:['aircloud-usage','aircloud-invoices'],balance:['aircloud-balance'],
     usage:['aircloud-usage','aircloud-inference-detail','aircloud-chargeback'],historicalUsage:['aircloud-usage','aircloud-chargeback'],
@@ -52,6 +58,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   atlas_cloud:{billing:['atlas-account-costs','atlas-model-key-costs'],usage:['atlas-account-usage','atlas-model-key-usage'],
     historicalUsage:['atlas-account-costs','atlas-account-usage','atlas-model-key-costs','atlas-model-key-usage'],
     balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
+  bird:{balance:['bird-legacy-balance','bird-wallets'],usage:birdDailySources,historicalUsage:birdDailySources,
+    quotas:['bird-workspace-quotas','bird-workspace-rates']},
   aiven:{billing:['invoices','marketplace'],historicalUsage:['invoices','marketplace'],resources:['invoice_lines','marketplace']},
   betterstack:{billing:['betterstack-usage-overview'],usage:['betterstack-log-volume','betterstack-usage-details'],
     historicalUsage:['betterstack-usage-overview','betterstack-log-volume','betterstack-usage-details'],pricing:['betterstack-pricing'],
@@ -118,6 +126,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     usage:['novita-llm','novita-key'],quotas:['novita-quotas'],resources:['novita-invoice','novita-llm','novita-fixed','novita-key','novita-quotas'],
     historicalUsage:['novita-invoice','novita-payg','novita-llm','novita-fixed','novita-key','novita-transactions']},
   openrouter:{billing:['activity'],usage:['activity'],historicalUsage:['activity'],balance:['credits']},
+  plivo:{billing:['plivo-day-total'],balance:['plivo-account'],usage:plivoUsageSources,
+    historicalUsage:['plivo-day-total',...plivoUsageSources]},
   railway:{billing:['railway-workspace'],usage:['railway-project-usage','railway-service-usage','railway-agent-daily'],
     quotas:['railway-workspace','railway-agent'],resources:['railway-project-usage','railway-service-usage'],
     historicalUsage:['railway-project-usage','railway-service-usage','railway-agent-daily']},
@@ -126,6 +136,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
   sentry:{usage:sentryStatsSources,resources:['sentry-inventory'],historicalUsage:sentryStatsSources},
+  telnyx:{balance:[telnyxSources.balance,telnyxSources.managedBalance],usage:[telnyxSources.product],
+    quotas:[telnyxSources.channels],resources:[telnyxSources.invoices,telnyxSources.managed,telnyxSources.options],
+    historicalUsage:[telnyxSources.product]},
   turso:{billing:['turso-issued-invoices','turso-upcoming-invoice'],usage:['turso-org-usage','turso-database-usage'],
     quotas:['turso-plan-catalog','turso-subscription'],resources:['turso-database-inventory','turso-org-database-usage']},
   twilio:{billing:['twilio-account-usage','twilio-inclusive-usage','twilio-billing-group-usage'],
@@ -188,6 +201,13 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
   if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
+  if (provider.id==='telnyx') {
+    const daily=key.startsWith('daily_'),invoice=key==='invoice_paid'
+    return {...fallback,scope:daily||invoice||key.startsWith('managed_')?'resource':'account',
+      grain:daily?'daily':invoice?'monthly':'instant',history:daily||invoice,
+      aggregation:daily?'none':'last',...(metric.unit==='money'?{semantic:'money' as const}:{}),
+      sourceDocsUrl:telnyxSpec}
+  }
   if (provider.id === 'mailgun') {
     const daily=key.startsWith('daily_')
     return {...fallback,scope:key==='subaccount_count'?'account':'resource',
@@ -484,6 +504,14 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
+  if (['bird','plivo','telnyx'].includes(id)) {
+    capabilities.nativeFocus='unsupported'
+    capabilities.pricing='unsupported'
+    verificationByCapability.nativeFocus='planned'
+    verificationByCapability.pricing='planned'
+    if (id==='plivo') verificationByCapability.quotas='planned'
+    else verificationByCapability.billing='planned'
+  }
   if (['mailersend','mailgun','mailjet'].includes(id)) {
     capabilities.nativeFocus='unsupported'
     capabilities.pricing='unsupported'
@@ -592,9 +620,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'mailersend','mailgun','mailjet','novita','railway','runpod','sentry','twilio','venice','wasabi'].includes(id) &&
+      'bird','mailersend','mailgun','mailjet','novita','plivo','railway','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['gitlab','hetzner','hostinger','mailersend','sentry'].includes(id)
+    const scopedSources = ['gitlab','hetzner','hostinger','mailersend','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -612,10 +640,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'brightdata' && (key === 'pricing' || key === 'resources') ||
       id === 'bunny' && (key === 'balance' || key === 'billing' || key === 'usage') ||
       id === 'elevenlabs' && (key === 'billing' || key === 'quotas') ||
-      id === 'gandi' && key === 'balance' ||
+      ['gandi','bird'].includes(id) && key === 'balance' ||
       id === 'civo' && key === 'quotas' ||
       id === 'gitlab' && key === 'quotas' ||
-      ['mailersend','mailgun'].includes(id) && key === 'quotas' ||
+      ['bird','mailersend','mailgun','telnyx'].includes(id) && key === 'quotas' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'

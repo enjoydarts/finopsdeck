@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "アカウント残高、利用可能なクレジット、クレジット上限。",
-  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "description": "アカウント残高、請求書の支払状況、管理対象アカウント、発信チャネル上限、日次の製品レポートを取得します。",
+  "permissions": "Account ManagementとReportingを参照できるアカウントのv2 APIキーを使用します。管理対象アカウントへのアクセスにはTelnyxの承認が必要です。",
   "account_balance": "アカウント残高",
   "available_credit": "利用可能なクレジット",
   "credit_limit": "クレジット上限",
-  "apiKey": "APIキーまたはトークン"
+  "apiKey": "APIキーまたはトークン",
+  "pending_amount": "処理待ち金額",
+  "invoice_paid": "請求書の支払状況",
+  "managed_account_balance": "管理対象アカウントの残高",
+  "managed_available_credit": "管理対象アカウントの利用可能額",
+  "managed_credit_limit": "管理対象アカウントの与信上限",
+  "managed_pending_amount": "管理対象アカウントの処理待ち金額",
+  "managed_rollup_billing": "管理対象アカウントの親請求への集約",
+  "managed_custom_pricing": "管理対象アカウントの個別価格設定可否",
+  "global_channels_limit": "グローバル発信チャネル上限",
+  "global_channels_allocated": "割当済みグローバル発信チャネル",
+  "global_channels_available": "割当可能なグローバル発信チャネル",
+  "daily_product_cost": "日次の報告済み製品費用",
+  "daily_product_usage": "日次の製品使用量"
 }

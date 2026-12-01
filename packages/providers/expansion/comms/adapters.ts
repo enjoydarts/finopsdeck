@@ -1,29 +1,9 @@
+import {plivoAccount} from '../../plivo/adapter.ts'
+import {telnyxPrimaryAdapter} from '../../telnyx/adapter.ts'
 import {currency,decimal,object,previousUtcDay,ProviderError} from '../../../plugin-sdk/src/index.ts'
 import type {Adapter,RawMetric,ReadContext} from '../../src/collectors.ts'
 import {mailtrapStats} from './definitions.ts'
-
-function telnyx(payload:Record<string,unknown>):RawMetric[] {
-  const row = object(payload.data)
-  const details = {currency:currency(row.currency)}
-  return [['account_balance',row.balance,details],['available_credit',row.available_credit,details],
-    ['credit_limit',row.credit_limit,details]]
-}
-
-const birdCurrencies = new Map([['euros','EUR'],['pounds','GBP'],['dollars','USD']])
-function bird(payload:Record<string,unknown>):RawMetric[] {
-  if (payload.payment === 'postpaid') return []
-  if (payload.payment !== 'prepaid' || typeof payload.type !== 'string') throw new ProviderError('invalid_response')
-  if (payload.type === 'credits') return [['account_credits',payload.amount]]
-  return [['account_balance',payload.amount,{currency:currency(birdCurrencies.get(payload.type) ?? payload.type)}]]
-}
-
-function plivo(payload:Record<string,unknown>,ctx:ReadContext):RawMetric[] {
-  if (typeof payload.auth_id !== 'string' || !/^MA[A-Za-z0-9]+$/.test(payload.auth_id) ||
-    ctx.resourceId.startsWith('organization/') && ctx.resourceId !== 'organization/' + payload.auth_id) {
-    throw new ProviderError('invalid_response')
-  }
-  return [['account_balance',payload.cash_credits,{currency:'USD'}]]
-}
+import {balance as birdBalance} from '../../bird/data.ts'
 
 function bulkSms(payload:Record<string,unknown>):RawMetric[] {
   const credits = object(payload.credits)
@@ -52,9 +32,9 @@ function mailtrap(payload:Record<string,unknown>,ctx:ReadContext):RawMetric[] {
 }
 
 export const commsAdapters: readonly (readonly [string,Adapter])[] = [
-  ['telnyx',{path:'/v2/balance',auth:'bearer',decode:telnyx}],
-  ['bird',{path:'/balance',auth:'bird',allowEmpty:true,decode:bird}],
-  ['plivo',{path:'/v1/Account/{authId}/',auth:'basic',resourceId:credentials=>'organization/' + credentials.authId,decode:plivo}],
+  ['telnyx',telnyxPrimaryAdapter],
+  ['bird',{path:'/balance',auth:'bird',source:'bird-legacy-balance',allowEmpty:true,decode:birdBalance}],
+  ['plivo',plivoAccount],
   ['bulksms',{path:'/v1/profile',auth:'basic',decode:bulkSms}],
   ['mailtrap',{path:'/api/accounts/{accountId}/stats',auth:'mailtrap',window:'previous_utc_day_sendgrid',history:'day',decode:mailtrap}]
 ]

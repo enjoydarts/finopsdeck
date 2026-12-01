@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "帳戶餘額、可用信用額度及信用上限。",
-  "permissions": "請使用可存取整個帳戶的憑證。",
+  "description": "讀取帳戶餘額、發票付款狀態、受管理帳戶、撥出頻道上限和每日產品報告。",
+  "permissions": "使用可讀取 Account Management 和 Reporting 的帳戶 API v2 金鑰。受管理帳戶的存取須經 Telnyx 核准。",
   "account_balance": "帳戶餘額",
   "available_credit": "可用信用額度",
   "credit_limit": "信用上限",
-  "apiKey": "API 金鑰或權杖"
+  "apiKey": "API 金鑰或權杖",
+  "pending_amount": "待處理金額",
+  "invoice_paid": "發票付款狀態",
+  "managed_account_balance": "受管理帳戶餘額",
+  "managed_available_credit": "受管理帳戶可用金額",
+  "managed_credit_limit": "受管理帳戶信用額度",
+  "managed_pending_amount": "受管理帳戶待處理金額",
+  "managed_rollup_billing": "受管理帳戶費用併入主帳戶",
+  "managed_custom_pricing": "受管理帳戶可自訂定價",
+  "global_channels_limit": "全域撥出頻道上限",
+  "global_channels_allocated": "已分配的全域撥出頻道",
+  "global_channels_available": "可分配的全域撥出頻道",
+  "daily_product_cost": "每日產品回報費用",
+  "daily_product_usage": "每日產品用量"
 }

@@ -15,7 +15,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | AWS | Experimental | [Batch 3](aws.md) | [Vendor documentation](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetAccountPlanState.html) |
 | Bannerbear | Experimental | Pending | [Vendor documentation](https://developers.bannerbear.com/v2/#account) |
 | Better Stack | Experimental | [Batch 13](better-stack.md) | [Vendor documentation](https://betterstack.com/docs/uptime/api/usage/overview/) |
-| Bird (MessageBird) | Experimental | Pending | [Vendor documentation](https://developers.messagebird.com/api/balance/) |
+| Bird (MessageBird) | Experimental | [Batch 21](bird.md) | [Vendor documentation](https://bird.com/openapi.json) |
 | Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
 | Brevo | Experimental | Pending | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
@@ -72,7 +72,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
 | PDF.co | Experimental | Pending | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
 | PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
-| Plivo | Experimental | Pending | [Vendor documentation](https://docs.plivo.com/docs/account/api/account) |
+| Plivo | Experimental | [Batch 21](plivo.md) | [Vendor documentation](https://www.plivo.com/docs/account/api/usage-summary) |
 | PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |
 | Postmark | Experimental | Pending | [Vendor documentation](https://postmarkapp.com/developer/api/stats-api#get-sent-counts) |
 | Qdrant Cloud | Experimental | [Batch 7](qdrant.md) | [Vendor documentation](https://qdrant.tech/documentation/cloud-automation/cloud-api/) |
@@ -92,7 +92,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Sumo Logic | Experimental | Pending | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
 | Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |
 | Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
-| Telnyx | Experimental | Pending | [Vendor documentation](https://github.com/team-telnyx/telnyx-toolkit#-balance--payments) |
+| Telnyx | Experimental | [Batch 21](telnyx.md) | [Vendor documentation](https://raw.githubusercontent.com/team-telnyx/openapi/master/openapi/spec3.json) |
 | Turso | Experimental | [Batch 16](turso.md) | [Vendor documentation](https://docs.turso.tech/api-reference/organizations/invoices) |
 | Twilio | Experimental | [Batch 16](twilio.md) | [Vendor documentation](https://www.twilio.com/docs/usage/billing) |
 | Twilio Segment | Experimental | Pending | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |

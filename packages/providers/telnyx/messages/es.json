@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "Saldo, crédito disponible y límite de crédito de la cuenta.",
-  "permissions": "Utiliza credenciales para toda la cuenta.",
+  "description": "Consulta saldos, estados de pago de facturas, cuentas gestionadas, límites de canales salientes e informes diarios de productos.",
+  "permissions": "Usa una clave de API v2 con acceso a Account Management y Reporting. Telnyx debe aprobar el acceso a cuentas gestionadas.",
   "account_balance": "Saldo de la cuenta",
   "available_credit": "Crédito disponible",
   "credit_limit": "Límite de crédito",
-  "apiKey": "Clave o token de API"
+  "apiKey": "Clave o token de API",
+  "pending_amount": "Importe pendiente",
+  "invoice_paid": "Estado de pago de la factura",
+  "managed_account_balance": "Saldo de la cuenta gestionada",
+  "managed_available_credit": "Crédito disponible de la cuenta gestionada",
+  "managed_credit_limit": "Límite de crédito de la cuenta gestionada",
+  "managed_pending_amount": "Importe pendiente de la cuenta gestionada",
+  "managed_rollup_billing": "Facturación de la cuenta gestionada consolidada",
+  "managed_custom_pricing": "Precios personalizados permitidos para la cuenta gestionada",
+  "global_channels_limit": "Límite global de canales salientes",
+  "global_channels_allocated": "Canales salientes globales asignados",
+  "global_channels_available": "Canales salientes globales disponibles",
+  "daily_product_cost": "Costo diario declarado por producto",
+  "daily_product_usage": "Uso diario del producto"
 }

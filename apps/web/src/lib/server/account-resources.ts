@@ -7,6 +7,8 @@ import {
   collectTursoResourcePage, collectUpstashResourcePage, hetznerPageSize, listHetznerResources, listNeonResources,
   listPostmarkResources, listQdrantResources, listSentryResources, listSupabaseResourcePage, listTursoResources, listUpstashResources,
   collectMailersendAccountReports, collectMailersendResourcePage, listMailersendResources, mailersendBatchSize,
+  collectTelnyxAccountReports, collectTelnyxResourcePage, listTelnyxResources, telnyxBatchSize, telnyxCollectionPrefixes,
+  telnyxInventoryPrefixes, telnyxHistoryPrefixes,
   neonPageSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
 } from '../../../../../packages/providers/src/index.ts';
 import type { CollectionPage, CollectionResource, Manifest, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
@@ -57,6 +59,10 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     inventoryPrefixes:['domain/'],collectionPrefixes:['domain/'],historyPrefixes:['domain/'],
     list:(manifest,credentials,observedAt,cursor,receivedAt)=>listMailersendResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectMailersendResourcePage,account:collectMailersendAccountReports}],
+  ['telnyx',{prefix:'product/',batchSize:telnyxBatchSize,
+    inventoryPrefixes:telnyxInventoryPrefixes,collectionPrefixes:telnyxCollectionPrefixes,historyPrefixes:telnyxHistoryPrefixes,
+    list:(manifest,credentials,observedAt,cursor,receivedAt)=>listTelnyxResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
+    collect:collectTelnyxResourcePage,account:collectTelnyxAccountReports}],
   ['neon',{prefix:'project/',batchSize:neonPageSize,
     list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectNeonResourcePage}],

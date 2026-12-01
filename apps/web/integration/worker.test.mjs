@@ -282,9 +282,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(await invalidDatadog.text(), /synthetic-datadog-token/);
     const digitalOceanForm = await (await request('/connections/new/digitalocean')).text();
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
+    const birdForm = await (await request('/connections/new/bird')).text();
+    assert.match(birdForm, /action="\/oauth\/connect\/bird"[\s\S]*org:billing:read[\s\S]*action="\?\/connect"/);
+    assert.doesNotMatch(birdForm, /name="(?:accessToken|refreshToken)"/);
+    const invalidBird = await request('/oauth/connect/bird', {data: {label: 'x'.repeat(81)}});
+    assert.equal(invalidBird.headers.get('location'), '/connections/new/bird?oauth=failed');
+    const badBirdCallback = await request('/oauth/callback/bird?error=access_denied');
+    assert.equal(badBirdCallback.headers.get('location'), '/connections/new/bird?oauth=failed');
     const gitHubForm = await (await request('/connections/new/github')).text();
     assert.match(gitHubForm, /action="\/oauth\/connect\/github"[\s\S]*name="organization"[\s\S]*action="\?\/connect"/);
     const browserProviders = await (await request('/providers?auth=browser')).text();
+    assert.match(browserProviders, /href="\/connections\/new\/bird"/);
     assert.match(browserProviders, /href="\/connections\/new\/github"/);
     assert.match(browserProviders, /href="\/connections\/new\/digitalocean"/);
     assert.doesNotMatch(browserProviders, /href="\/connections\/new\/cloudflare"/);

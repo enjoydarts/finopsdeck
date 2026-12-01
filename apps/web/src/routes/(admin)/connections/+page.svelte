@@ -34,6 +34,9 @@
 {#if form?.manageGrant}
   <a href="https://cloud.digitalocean.com/account/api" rel="noreferrer">{t(locale, 'connections.oauthManage')}</a>
 {/if}
+{#if form?.manageBird}
+  <a href="https://bird.com/dashboard/profile/connected-apps" rel="noreferrer">{t(locale, 'connections.birdManageGrant')}</a>
+{/if}
 {#if form?.manageGitHub}
   <a href={form.manageGitHub} rel="noreferrer">{t(locale, 'connections.githubManageGrant')}</a>
 {/if}

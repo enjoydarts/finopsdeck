@@ -1,8 +1,23 @@
 {
   "name": "Plivo",
-  "description": "Guthaben des Hauptkontos in US-Dollar.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
-  "account_balance": "Kontostand",
+  "description": "Guthaben des Hauptkontos sowie gemeldete Ausgaben und Produktnutzung einschließlich aller Unterkonten.",
+  "permissions": "Verwenden Sie die Auth ID (MA) und das Auth Token des Hauptkontos aus der Plivo Console. Diese Zugangsdaten erlauben auch Änderungen. Der Nutzungsbericht umfasst alle Unterkonten.",
+  "account_balance": "Guthaben (Account API, USD)",
   "authId": "Authentifizierungs-ID",
-  "apiKey": "API-Schlüssel oder Token"
+  "apiKey": "API-Schlüssel oder Token",
+  "automatic_recharge_enabled": "Automatisches Aufladen aktiviert",
+  "trial_account": "Testkonto",
+  "prepaid_billing": "Abrechnung im Voraus",
+  "daily_reported_spend": "Gemeldete Kontoausgaben pro Tag",
+  "closed_month_reported_spend": "Gemeldete Ausgaben des letzten abgeschlossenen Monats",
+  "month_to_date_reported_spend": "Gemeldete Monatsausgaben bis zum letzten abgeschlossenen UTC-Tag",
+  "daily_subaccount_spend": "Tägliche gemeldete Nutzungsausgaben des Unterkontos",
+  "reported_other_charge_amount": "Sonstige Gebühren im Zeitraum des Anbieters",
+  "reported_other_charge_units": "Einheiten sonstiger Gebühren im Zeitraum des Anbieters",
+  "daily_product_spend": "Tägliche Nutzungsausgaben nach Produkt",
+  "daily_product_surcharge": "Tägliche gemeldete Zuschläge nach Produkt",
+  "daily_message_segments": "Nachrichtensegmente pro Tag",
+  "daily_calls": "Anrufe pro Tag und Produkt",
+  "daily_transcriptions": "Transkriptionen pro Tag",
+  "daily_duration_seconds": "Tägliche abgerechnete Gesprächs- oder Aufzeichnungsdauer"
 }

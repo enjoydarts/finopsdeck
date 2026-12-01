@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "Solde, crédit disponible et plafond de crédit du compte.",
-  "permissions": "Utilisez les identifiants de tout le compte.",
+  "description": "Consulte les soldes, les états de paiement des factures, les comptes gérés, les limites de canaux sortants et les rapports journaliers par produit.",
+  "permissions": "Utilisez une clé API v2 avec accès à Account Management et Reporting. Telnyx doit approuver l’accès aux comptes gérés.",
   "account_balance": "Solde du compte",
   "available_credit": "Crédit disponible",
   "credit_limit": "Plafond de crédit",
-  "apiKey": "Clé ou jeton API"
+  "apiKey": "Clé ou jeton API",
+  "pending_amount": "Montant en attente",
+  "invoice_paid": "État du paiement de la facture",
+  "managed_account_balance": "Solde du compte géré",
+  "managed_available_credit": "Crédit disponible du compte géré",
+  "managed_credit_limit": "Limite de crédit du compte géré",
+  "managed_pending_amount": "Montant en attente du compte géré",
+  "managed_rollup_billing": "Facturation consolidée du compte géré",
+  "managed_custom_pricing": "Tarifs personnalisés autorisés pour le compte géré",
+  "global_channels_limit": "Limite globale de canaux sortants",
+  "global_channels_allocated": "Canaux sortants globaux alloués",
+  "global_channels_available": "Canaux sortants globaux disponibles",
+  "daily_product_cost": "Coût journalier déclaré par produit",
+  "daily_product_usage": "Utilisation journalière du produit"
 }

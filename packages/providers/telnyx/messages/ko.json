@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "계정 잔액, 사용 가능 크레딧 및 크레딧 한도.",
-  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "description": "계정 잔액, 청구서 결제 상태, 관리 계정, 발신 채널 한도 및 일별 제품 보고서를 조회합니다.",
+  "permissions": "Account Management와 Reporting을 읽을 수 있는 계정 API v2 키를 사용하세요. 관리 계정 액세스는 Telnyx의 승인이 필요합니다.",
   "account_balance": "계정 잔액",
   "available_credit": "사용 가능 크레딧",
   "credit_limit": "크레딧 한도",
-  "apiKey": "API 키 또는 토큰"
+  "apiKey": "API 키 또는 토큰",
+  "pending_amount": "처리 대기 금액",
+  "invoice_paid": "청구서 결제 상태",
+  "managed_account_balance": "관리 계정 잔액",
+  "managed_available_credit": "관리 계정 사용 가능 금액",
+  "managed_credit_limit": "관리 계정 신용 한도",
+  "managed_pending_amount": "관리 계정 처리 대기 금액",
+  "managed_rollup_billing": "관리 계정 청구 합산 여부",
+  "managed_custom_pricing": "관리 계정 맞춤 가격 허용 여부",
+  "global_channels_limit": "전역 발신 채널 한도",
+  "global_channels_allocated": "할당된 전역 발신 채널",
+  "global_channels_available": "할당 가능한 전역 발신 채널",
+  "daily_product_cost": "보고된 일별 제품 비용",
+  "daily_product_usage": "일별 제품 사용량"
 }

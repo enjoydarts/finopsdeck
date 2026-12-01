@@ -1,9 +1,22 @@
 {
   "name": "Telnyx",
-  "description": "Kontostand, verfügbares Guthaben und Kreditlimit des Kontos.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "description": "Liest Kontosalden, Rechnungsstatus, verwaltete Konten, Limits ausgehender Kanäle und tägliche Produktberichte.",
+  "permissions": "Verwende einen API-v2-Schlüssel mit Zugriff auf Account Management und Reporting. Telnyx muss den Zugriff auf verwaltete Konten genehmigen.",
   "account_balance": "Kontostand",
   "available_credit": "Verfügbares Guthaben",
   "credit_limit": "Kreditlimit",
-  "apiKey": "API-Schlüssel oder Token"
+  "apiKey": "API-Schlüssel oder Token",
+  "pending_amount": "Ausstehender Betrag",
+  "invoice_paid": "Zahlungsstatus der Rechnung",
+  "managed_account_balance": "Saldo des verwalteten Kontos",
+  "managed_available_credit": "Verfügbarer Kredit des verwalteten Kontos",
+  "managed_credit_limit": "Kreditlimit des verwalteten Kontos",
+  "managed_pending_amount": "Ausstehender Betrag des verwalteten Kontos",
+  "managed_rollup_billing": "Sammelabrechnung für das verwaltete Konto",
+  "managed_custom_pricing": "Individuelle Preise für das verwaltete Konto erlaubt",
+  "global_channels_limit": "Globales Limit ausgehender Kanäle",
+  "global_channels_allocated": "Zugewiesene globale ausgehende Kanäle",
+  "global_channels_available": "Verfügbare globale ausgehende Kanäle",
+  "daily_product_cost": "Gemeldete tägliche Produktkosten",
+  "daily_product_usage": "Tägliche Produktnutzung"
 }

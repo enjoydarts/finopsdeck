@@ -1,4 +1,7 @@
+import {plivoDocs,plivoMetadata,plivoMetrics} from '../../plivo/definition.ts'
+import {telnyxMetrics,telnyxSpec} from '../../telnyx/definition.ts'
 import type {ProviderDefinition,ProviderMetric} from '../../src/provider-registration.ts'
+import {birdDefinition} from '../../bird/definition.ts'
 
 export const mailtrapStats = ['delivery','bounce','open','click','spam'] as const
 const mailtrapMetrics: ProviderMetric[] = mailtrapStats.flatMap(name => [
@@ -14,18 +17,14 @@ const fields = (id:string) => [{id,labelKey:id,kind:'text' as const,required:tru
 export const commsDefinitions: readonly ProviderDefinition[] = [
   {
     id:'telnyx',name:'Telnyx',category:'communication',auth:'api_token',risk:'broad',origin:'https://api.telnyx.com',
-    docsUrl:'https://github.com/team-telnyx/telnyx-toolkit#-balance--payments',capabilities:['balance','quota'],
-    metrics:[['account_balance','money','balance'],['available_credit','money','gauge'],['credit_limit','money','limit']]
+    docsUrl:telnyxSpec,capabilities:['balance','quota','usage'],scopes:['Account Management: Read','Reporting: Read'],
+    history:'day',resources:true,maxRequests:8,metrics:telnyxMetrics
   },
-  {
-    id:'bird',name:'Bird (MessageBird)',category:'communication',auth:'api_token',risk:'broad',origin:'https://rest.messagebird.com',
-    docsUrl:'https://developers.messagebird.com/api/balance/',capabilities:['balance'],
-    metrics:[['account_balance','money','balance'],['account_credits','credits','balance']]
-  },
+  birdDefinition,
   {
     id:'plivo',name:'Plivo',category:'communication',auth:'basic',risk:'broad',origin:'https://api.plivo.com',
-    docsUrl:'https://docs.plivo.com/docs/account/api/account',capabilities:['balance'],fields:fields('authId'),
-    metrics:[['account_balance','money','balance']]
+    docsUrl:plivoDocs,capabilities:['balance','cost','usage'],fields:fields('authId'),history:'day',maxRequests:8,
+    metrics:plivoMetrics,metadata:plivoMetadata
   },
   {
     id:'bulksms',name:'BulkSMS',category:'communication',auth:'basic',risk:'broad',origin:'https://api.bulksms.com',

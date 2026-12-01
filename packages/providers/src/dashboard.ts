@@ -33,6 +33,16 @@ const layouts = new Map<string, ProviderDashboardLayout>([
     sections: [{id:'billing',label:'billing',metricIds:['twilio.daily_account_usage_cost','twilio.daily_group_product_price',
       'twilio.daily_category_price','twilio.daily_reported_usage_cost']}]
   }],
+  ['plivo',{
+    sections:[{id:'billing',label:'billing',metricIds:[
+      'plivo.daily_reported_spend','plivo.closed_month_reported_spend','plivo.month_to_date_reported_spend',
+      'plivo.daily_subaccount_spend','plivo.daily_product_spend','plivo.daily_product_surcharge','plivo.reported_other_charge_amount'
+    ]}]
+  }],
+  ['telnyx',{
+    sections:[{id:'billing',label:'billing',metricIds:['telnyx.daily_product_cost','telnyx.invoice_paid']}],
+    charts:{'telnyx.invoice_paid':'point','telnyx.managed_rollup_billing':'point','telnyx.managed_custom_pricing':'point'}
+  }],
   ['turso', {
     sections: [{id:'billing',label:'billing',metricIds:['turso.issued_invoice_amount','turso.upcoming_invoice_amount']}]
   }],
