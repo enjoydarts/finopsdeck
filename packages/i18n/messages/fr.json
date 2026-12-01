@@ -98,6 +98,7 @@
   "connections.resendPermissions": "Enregistrez cette URL de rappel dans votre client OAuth confidentiel Resend. Resend exige full_access pour consulter l’utilisation et les statistiques. Choisissez l’équipe à surveiller sur l’écran d’autorisation.",
   "connections.sumologicPermissions": "Créez un client à code d’autorisation dans Sumo Logic sous Administration → Account Security Settings → OAuth Clients. Enregistrez cette URL de rappel et activez la lecture de Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations et Usage Management. Saisissez le nom d’hôte de l’API, l’identifiant client et le secret de cet environnement.",
   "connections.oauthRedirect": "URL de rappel à enregistrer",
+  "connections.cloudconvertPermissions": "Créez un client OAuth confidentiel dans CloudConvert, sous Tableau de bord → API → Clients OAuth. Enregistrez cette URL de rappel, puis saisissez l’identifiant et le secret du client. FinOpsDeck demande un accès en lecture aux crédits, aux traitements et aux tâches.",
   "connections.oauthClientId": "Identifiant client",
   "connections.oauthClientSecret": "Secret client",
   "connections.oauthOptionalClientSecret": "Secret client (applications privées uniquement)",

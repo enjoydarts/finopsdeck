@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "Remaining account credits for file conversions.",
-  "permissions": "Create a key with the user.read scope.",
+  "description": "Remaining conversion credits and activity for jobs and tasks still visible to the connected account.",
+  "permissions": "Use a key or authorize an OAuth client with user.read for the balance and task.read for retained jobs and tasks.",
   "apiKey": "API key",
-  "remaining_credits": "Remaining credits"
+  "remaining_credits": "Remaining credits",
+  "visible_jobs": "Visible jobs",
+  "waiting_jobs": "Waiting jobs",
+  "processing_jobs": "Processing jobs",
+  "finished_jobs": "Finished jobs",
+  "failed_jobs": "Failed jobs",
+  "visible_tasks": "Visible tasks",
+  "waiting_tasks": "Waiting tasks",
+  "processing_tasks": "Processing tasks",
+  "finished_tasks": "Finished tasks",
+  "failed_tasks": "Failed tasks",
+  "finished_task_credits": "Credits consumed by visible finished tasks",
+  "finished_task_duration_seconds": "Elapsed processing seconds for visible finished tasks",
+  "operation_tasks": "Visible tasks by operation",
+  "operation_finished_task_credits": "Credits consumed by visible finished tasks by operation",
+  "operation_finished_task_duration_seconds": "Elapsed processing seconds for visible finished tasks by operation"
 }

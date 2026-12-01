@@ -385,3 +385,15 @@ test('AI/ML API key limits preserve documented cadence and withhold unrelated us
     {...day,resourceId:'account'},{...day,coverage:'account'},{...day,completeness:'partial'}
   ]),[]);
 });
+
+test('ConvertAPI plan limits retain the current allowance with the native cycle boundaries unknown',()=>{
+  const used:ProviderObservation={metricId:'convertapi.used_conversions',kind:'gauge',resourceId:'account',value:'12',
+    unit:'count',observedAt,source:'api',quality:'actual',coverage:'account',completeness:'complete'};
+  const limit:ProviderObservation={...used,metricId:'convertapi.included_conversions',kind:'limit',value:'10'};
+  const [window]=mapProviderQuotaWindows('convertapi','connection',[used,limit]);
+  assert.deepEqual([window?.used,window?.limit,window?.windowType,window?.windowStart,window?.resetAt,window?.timezone],
+    ['12','10','billing',null,null,null]);
+  for(const malformed of [{...limit,observedAt:later},{...limit,resourceId:'organization/2'},{...limit,unit:'credits' as const}]){
+    assert.deepEqual(mapProviderQuotaWindows('convertapi','connection',[used,malformed]),[]);
+  }
+});

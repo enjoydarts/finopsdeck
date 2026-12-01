@@ -43,6 +43,10 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     unit:'emails',scope:'account',resourcePattern:/^billing\/subscription$/,
     windowType:'billing',sourceRef:'mailtrap.billing.usage'
   }))],
+  ['convertapi',[{
+    used:'used_conversions',limit:'included_conversions',kind:'included',usageKind:'gauge',unit:'count',
+    scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'convertapi.user.plan'
+  }]],
   ['sendgrid',[{
     used:'emails_used',limit:'email_limit',kind:'included',usageKind:'gauge',unit:'emails',
     scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'sendgrid.user.credits'
@@ -155,7 +159,7 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
-    return matches && (rule.windowType === 'instant' || point.periodStart || point.metricId.startsWith('sendgrid.')) ? 'account' : null;
+    return matches && (rule.windowType === 'instant' || point.periodStart || ['convertapi.used_conversions','convertapi.included_conversions','sendgrid.emails_used','sendgrid.email_limit'].includes(point.metricId)) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -345,7 +349,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || !['apify','civo','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
+  if (!refreshed || !['apify','civo','convertapi','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;

@@ -25,11 +25,11 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | CircleCI | Experimental | [Batch 18](circleci.md) | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
 | Civo | Experimental | [Batch 19](civo.md) | [Vendor documentation](https://www.civo.com/api/quota) |
 | ClickHouse Cloud | Experimental | [Batch 5](clickhouse-cloud.md) | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
-| CloudConvert | Experimental | Pending | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
+| CloudConvert | Experimental | [Batch 28](cloudconvert.md) | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
 | Cloudflare | Beta | [Batch 1](cloudflare.md) | [Vendor documentation](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/) |
 | Cloudinary | Experimental | [Batch 15](cloudinary.md) | [Vendor documentation](https://cloudinary.com/documentation/provisioning_api) |
 | Compute Network | Experimental | Pending | [Vendor documentation](https://docs.compute.tech/api#balance) |
-| ConvertAPI | Experimental | Pending | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
+| ConvertAPI | Experimental | [Batch 28](convertapi.md) | [Vendor documentation](https://www.convertapi.com/docs/user-information) |
 | Datadog | Experimental | [Batch 3](datadog.md) | [Vendor documentation](https://docs.datadoghq.com/api/latest/usage-metering/get-historical-cost-across-your-account/) |
 | DataForSEO | Experimental | [Batch 22](dataforseo.md) | [Vendor documentation](https://docs.dataforseo.com/v3/appendix/user_data/) |
 | DeepSeek | Experimental | [Batch 24](deepseek.md) | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
@@ -70,7 +70,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | OpenRouter | Experimental | [Batch 6](openrouter.md) | [Vendor documentation](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) |
 | Oracle Cloud Infrastructure | Experimental | [Batch 4](oci.md) | [Vendor documentation](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) |
 | PagerDuty | Experimental | Pending | [Vendor documentation](https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json) |
-| PDF.co | Experimental | Pending | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
+| PDF.co | Experimental | [Batch 28](pdfco.md) | [Vendor documentation](https://developer.pdf.co/api/account-balance-info) |
 | PDFShift | Experimental | Pending | [Vendor documentation](https://docs.pdfshift.io/api-reference/credits/credits-usage) |
 | Plivo | Experimental | [Batch 21](plivo.md) | [Vendor documentation](https://www.plivo.com/docs/account/api/usage-summary) |
 | PostHog | Experimental | [Batch 4](posthog.md) | [Vendor documentation](https://posthog.com/docs/api/organizations) |

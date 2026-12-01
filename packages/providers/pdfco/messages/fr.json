@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "Crédits du compte disponibles pour le traitement de documents.",
-  "permissions": "Utilisez la clé API du tableau de bord PDF.co.",
+  "description": "Solde actuel des crédits de traitement de documents sur un compte PDF.co.",
+  "permissions": "Utilisez la clé API du tableau de bord du compte à suivre. Cette clé permet aussi de traiter des documents. FinOpsDeck l’utilise uniquement pour consulter le solde de crédits.",
   "apiKey": "Clé API",
-  "remaining_credits": "Crédits restants"
+  "remaining_credits": "Crédits restants du compte"
 }

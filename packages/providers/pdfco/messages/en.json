@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "Remaining account credits for document processing.",
-  "permissions": "Use the API key from your PDF.co dashboard.",
+  "description": "Current document-processing credit balance for one PDF.co account.",
+  "permissions": "Use the API key from the dashboard of the account to monitor. The key can also process documents. FinOpsDeck uses it only to read the credit balance.",
   "apiKey": "API key",
-  "remaining_credits": "Remaining credits"
+  "remaining_credits": "Remaining account credits"
 }

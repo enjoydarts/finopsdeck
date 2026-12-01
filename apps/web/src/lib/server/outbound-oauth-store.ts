@@ -20,7 +20,7 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic' | 'cloudconvert';
   issuer: string;
   name: string;
 }

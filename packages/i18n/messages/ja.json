@@ -98,6 +98,7 @@
   "connections.resendPermissions": "Resendの機密クライアントにこのコールバックURLを登録してください。利用量と統計の取得にはfull_accessが必要です。認可画面で監視するチームを選択してください。",
   "connections.sumologicPermissions": "Sumo Logicの Administration → Account Security Settings → OAuth Clients で Authorization Code クライアントを作成してください。このコールバックURLを登録し、Account Overview、Scheduled Views、Partitions、Fields、Field Extraction Rules、Monitors、SLOs、Organizations、Usage Management の読み取り権限を選びます。その環境のAPIホスト名、クライアントID、クライアントシークレットを入力してください。",
   "connections.oauthRedirect": "登録するコールバックURL",
+  "connections.cloudconvertPermissions": "CloudConvertのダッシュボードで「API → OAuth Clients」を開き、クライアントシークレットを使うOAuthクライアントを作成します。このコールバックURLを登録し、クライアントIDとシークレットを入力してください。FinOpsDeckはクレジット、ジョブ、タスクの読み取り権限を要求します。",
   "connections.oauthClientId": "クライアントID",
   "connections.oauthClientSecret": "クライアントシークレット",
   "connections.oauthOptionalClientSecret": "クライアントシークレット（非公開アプリのみ）",

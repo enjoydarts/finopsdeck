@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "現プラン期間の変換使用回数と利用枠。",
-  "permissions": "アカウントの所有者または管理者がMaster Tokenを指定します。",
+  "description": "現在のプランの使用回数と利用枠、アカウントの有効状態、日別・形式別の変換記録を表示します。",
+  "permissions": "所有者または管理者が管理用のマスタートークンを指定します。変換用の API トークンや JWT とは権限が異なります。",
   "apiKey": "マスタートークン",
   "used_conversions": "使用済み変換回数",
-  "included_conversions": "プランに含まれる変換回数"
+  "included_conversions": "プランに含まれる変換回数",
+  "account_active": "アカウント有効",
+  "daily_conversion_attempts": "日別の変換試行記録数",
+  "daily_successful_conversions": "日別の変換成功記録数",
+  "daily_failed_conversions": "日別の変換失敗記録数",
+  "daily_format_conversion_attempts": "入出力形式別の日別変換試行記録数",
+  "daily_format_successful_conversions": "入出力形式別の日別変換成功記録数",
+  "daily_format_failed_conversions": "入出力形式別の日別変換失敗記録数"
 }

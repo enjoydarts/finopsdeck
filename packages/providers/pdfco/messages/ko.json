@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "계정에 남은 크레딧 · 문서 처리.",
-  "permissions": "PDF.co 대시보드의 API 키를 사용하세요.",
+  "description": "PDF.co 계정 하나에서 문서 처리에 사용할 수 있는 현재 크레딧 잔액입니다.",
+  "permissions": "모니터링할 계정의 대시보드에서 API 키를 가져오세요. 이 키는 문서 처리에도 사용할 수 있습니다. FinOpsDeck은 크레딧 잔액을 조회할 때만 이 키를 사용합니다.",
   "apiKey": "API 키",
-  "remaining_credits": "남은 크레딧"
+  "remaining_credits": "계정 크레딧 잔액"
 }

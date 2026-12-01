@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "Crediti disponibili per elaborare documenti.",
-  "permissions": "Usa la chiave API della dashboard PDF.co.",
+  "description": "Saldo attuale dei crediti di un account PDF.co per elaborare documenti.",
+  "permissions": "Usa la chiave API della dashboard dell’account da monitorare. La chiave consente anche di elaborare documenti. FinOpsDeck la usa solo per leggere il saldo dei crediti.",
   "apiKey": "Chiave API",
-  "remaining_credits": "Crediti rimanenti"
+  "remaining_credits": "Crediti residui dell’account"
 }

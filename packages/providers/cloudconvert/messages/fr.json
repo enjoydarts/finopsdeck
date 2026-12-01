@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "Crédits du compte disponibles pour la conversion de fichiers.",
-  "permissions": "Créez une clé avec la portée user.read.",
-  "apiKey": "Clé API",
-  "remaining_credits": "Crédits restants"
+  "description": "Crédits de conversion restants et activité des traitements et tâches encore visibles pour le compte connecté.",
+  "permissions": "Utilisez une clé d’API ou OAuth avec user.read pour le solde et task.read pour les traitements et tâches conservés.",
+  "apiKey": "Clé d’API",
+  "remaining_credits": "Crédits restants",
+  "visible_jobs": "Traitements visibles",
+  "waiting_jobs": "Traitements en attente",
+  "processing_jobs": "Traitements en cours",
+  "finished_jobs": "Traitements terminés",
+  "failed_jobs": "Traitements en échec",
+  "visible_tasks": "Tâches visibles",
+  "waiting_tasks": "Tâches en attente",
+  "processing_tasks": "Tâches en cours",
+  "finished_tasks": "Tâches terminées",
+  "failed_tasks": "Tâches en échec",
+  "finished_task_credits": "Crédits consommés par les tâches terminées visibles",
+  "finished_task_duration_seconds": "Durée de traitement des tâches terminées visibles en secondes",
+  "operation_tasks": "Tâches visibles par opération",
+  "operation_finished_task_credits": "Crédits consommés par les tâches terminées visibles par opération",
+  "operation_finished_task_duration_seconds": "Durée de traitement des tâches terminées visibles par opération en secondes"
 }

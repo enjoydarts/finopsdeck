@@ -37,7 +37,7 @@ export async function collectReports(
   const resourceRefresh: ResourceMetricRefresh[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['aircloud','algolia','nanogpt','resend','apify','atlas_cloud','betterstack','brightdata','circleci','civo','cloudinary','deepseek','digitalocean','dnsimple','elevenlabs',
+  const trackBillingSources = ['pdfco','aircloud','algolia','nanogpt','resend','apify','atlas_cloud','betterstack','brightdata','circleci','civo','cloudinary','deepseek','digitalocean','dnsimple','elevenlabs',
     'fal','gandi','gitlab','heroku','hyperstack','ionos_cloud','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway',
     'sentry','siliconflow','sumologic','supabase','turso','twilio','upcloud','venice','vultr','wasabi'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'

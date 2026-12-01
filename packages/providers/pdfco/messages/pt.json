@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "Créditos disponíveis na conta para processamento de documentos.",
-  "permissions": "Use a chave de API do painel PDF.co.",
+  "description": "Saldo atual de créditos de uma conta PDF.co para processamento de documentos.",
+  "permissions": "Use a chave de API do painel da conta que deseja monitorar. A chave também permite processar documentos. O FinOpsDeck a utiliza apenas para consultar o saldo de créditos.",
   "apiKey": "Chave de API",
-  "remaining_credits": "Créditos restantes"
+  "remaining_credits": "Créditos restantes da conta"
 }

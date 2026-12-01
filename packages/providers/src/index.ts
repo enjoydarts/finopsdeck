@@ -37,6 +37,9 @@ import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
 import {collectAlgoliaPage} from '../algolia/adapter.ts'
 import {collectSendGridPage,sendGridLatestDate} from '../sendgrid/adapter.ts'
 import {collectMailtrapPage,mailtrapReportingDate} from '../mailtrap/adapter.ts'
+import {collectCloudConvertPage} from '../cloudconvert/adapter.ts'
+import {collectConvertapiPage,convertapiHistoryFloor,convertapiReportingDate} from '../convertapi/adapter.ts'
+import {collectPdfcoPage} from '../pdfco/adapter.ts'
 import {collectDynadotPage,dynadotReportingDate} from '../dynadot/adapter.ts'
 import {collectNameSiloPage,nameSiloReportingDate} from '../namesilo/adapter.ts'
 import {collectAimlapiPage} from '../aimlapi/adapter.ts'
@@ -151,6 +154,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='cloudconvert'||id==='convertapi'||id==='pdfco') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    if (id==='cloudconvert') return collectCloudConvertPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+    if (id==='convertapi') return collectConvertapiPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+    return collectPdfcoPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if (id==='dynadot') return collectDynadotPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='namesilo') return collectNameSiloPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='aimlapi') return collectAimlapiPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
@@ -292,13 +301,14 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','convertapi','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'convertapi') return convertapiHistoryFloor(now)
   if (id === 'algolia') return algoliaHistoryFloor(now)
   if (id === 'moonshot') return moonshotHistoryFloor(now)
   if (id === 'dataforseo') return dataForSeoHistoryFloor(now)
@@ -353,10 +363,14 @@ export async function collectProviderHistory(
   if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now ||
       (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
       (id==='mailtrap'&&date>mailtrapReportingDate(now)) || (id==='namesilo'&&date>nameSiloReportingDate(now)) ||
-      (id==='dynadot'&&date>dynadotReportingDate(now))) throw new ProviderError('invalid_timestamp')
+      (id==='dynadot'&&date>dynadotReportingDate(now)) || (id==='convertapi'&&date>convertapiReportingDate(now))) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='convertapi') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectConvertapiPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='dynadot') return collectDynadotPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='namesilo') return collectNameSiloPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='aimlapi') return collectAimlapiPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
@@ -502,7 +516,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if (['aws','bulksms','circleci','civo','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','bulksms','circleci','civo','cloudconvert','convertapi','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

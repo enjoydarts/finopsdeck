@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "帳戶剩餘點數，用於檔案轉換。",
-  "permissions": "建立具備 user.read 範圍的金鑰。",
+  "description": "已連線帳戶的轉換額度餘額，以及目前可檢視的作業與任務執行情況。",
+  "permissions": "使用 API 金鑰或 OAuth 授權。讀取餘額需要 user.read，讀取保留的作業與任務需要 task.read。",
   "apiKey": "API 金鑰",
-  "remaining_credits": "剩餘點數"
+  "remaining_credits": "剩餘點數",
+  "visible_jobs": "可檢視的作業數",
+  "waiting_jobs": "等待中的作業數",
+  "processing_jobs": "處理中的作業數",
+  "finished_jobs": "已完成的作業數",
+  "failed_jobs": "失敗的作業數",
+  "visible_tasks": "可檢視的任務數",
+  "waiting_tasks": "等待中的任務數",
+  "processing_tasks": "處理中的任務數",
+  "finished_tasks": "已完成的任務數",
+  "failed_tasks": "失敗的任務數",
+  "finished_task_credits": "可檢視的已完成任務耗用額度",
+  "finished_task_duration_seconds": "可檢視的已完成任務處理時間（秒）",
+  "operation_tasks": "依操作分類的可檢視任務數",
+  "operation_finished_task_credits": "依操作分類的可檢視已完成任務耗用額度",
+  "operation_finished_task_duration_seconds": "依操作分類的可檢視已完成任務處理時間（秒）"
 }

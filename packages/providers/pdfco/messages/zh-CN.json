@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "账户剩余点数，用于文档处理。",
-  "permissions": "使用 PDF.co 控制台的 API 密钥。",
+  "description": "单个 PDF.co 账户当前可用于处理文档的点数余额。",
+  "permissions": "请使用所需账户控制台中的 API 密钥。此密钥也可用于处理文档。FinOpsDeck 仅用它读取点数余额。",
   "apiKey": "API 密钥",
-  "remaining_credits": "剩余点数"
+  "remaining_credits": "账户剩余点数"
 }

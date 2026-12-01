@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "Créditos de la cuenta disponibles para convertir archivos.",
-  "permissions": "Crea una clave con el permiso user.read.",
+  "description": "Créditos de conversión restantes y actividad de los trabajos y tareas que aún son visibles para la cuenta conectada.",
+  "permissions": "Usa una clave de API u OAuth con user.read para el saldo y task.read para los trabajos y tareas conservados.",
   "apiKey": "Clave de API",
-  "remaining_credits": "Créditos restantes"
+  "remaining_credits": "Créditos restantes",
+  "visible_jobs": "Trabajos visibles",
+  "waiting_jobs": "Trabajos en espera",
+  "processing_jobs": "Trabajos en proceso",
+  "finished_jobs": "Trabajos finalizados",
+  "failed_jobs": "Trabajos fallidos",
+  "visible_tasks": "Tareas visibles",
+  "waiting_tasks": "Tareas en espera",
+  "processing_tasks": "Tareas en proceso",
+  "finished_tasks": "Tareas finalizadas",
+  "failed_tasks": "Tareas fallidas",
+  "finished_task_credits": "Créditos consumidos por las tareas finalizadas visibles",
+  "finished_task_duration_seconds": "Segundos de procesamiento de las tareas finalizadas visibles",
+  "operation_tasks": "Tareas visibles por operación",
+  "operation_finished_task_credits": "Créditos consumidos por las tareas finalizadas visibles por operación",
+  "operation_finished_task_duration_seconds": "Segundos de procesamiento de las tareas finalizadas visibles por operación"
 }

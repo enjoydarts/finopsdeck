@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "Conversioni utilizzate e incluse nel periodo corrente.",
-  "permissions": "Il proprietario o un amministratore deve fornire il token principale.",
+  "description": "Utilizzo e quota del piano corrente, stato dell’account e tentativi di conversione registrati per giorno e formato.",
+  "permissions": "Il proprietario o un amministratore dell’account fornisce il Master Token per le letture amministrative. I token di conversione e i JWT hanno autorizzazioni diverse.",
   "apiKey": "Token principale",
   "used_conversions": "Conversioni utilizzate",
-  "included_conversions": "Conversioni incluse"
+  "included_conversions": "Conversioni incluse",
+  "account_active": "Account attivo",
+  "daily_conversion_attempts": "Tentativi di conversione registrati al giorno",
+  "daily_successful_conversions": "Conversioni riuscite registrate al giorno",
+  "daily_failed_conversions": "Conversioni fallite registrate al giorno",
+  "daily_format_conversion_attempts": "Tentativi giornalieri registrati per coppia di formati",
+  "daily_format_successful_conversions": "Successi giornalieri registrati per coppia di formati",
+  "daily_format_failed_conversions": "Errori giornalieri registrati per coppia di formati"
 }

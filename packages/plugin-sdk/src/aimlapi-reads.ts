@@ -29,7 +29,7 @@ export function aimlapiRead(manifest:Manifest,endpoint:Endpoint,credentials:Read
       endpoint.awsOperation,endpoint.awsNextToken,endpoint.resendRead,endpoint.dataForSeoRead,endpoint.telnyxRead,endpoint.mailersendRead,
       endpoint.gitlabRead,endpoint.hostingerRead,endpoint.plivoRead,endpoint.mistralUsage,endpoint.ociGrouping,endpoint.moonshotRead,
       endpoint.algoliaIndex,endpoint.segmentRead,endpoint.sendGridDate,endpoint.sendGridOffset,endpoint.sendGridSubusers,
-      endpoint.sendGridSubuser,endpoint.mailtrapDate,endpoint.bulkSmsDate,endpoint.bulkSmsBeforeId].some(value=>value!==undefined))throw invalid()
+      endpoint.sendGridSubuser,endpoint.mailtrapDate,endpoint.bulkSmsDate,endpoint.bulkSmsBeforeId,endpoint.cloudConvertPage,endpoint.convertapiDate].some(value=>value!==undefined))throw invalid()
   const management=aimlapiScope==='management'
   if(aimlapiScope!==undefined&&aimlapiScope!=='primary'&&!management)throw invalid()
   const usage=path==='/v2/usage/detail',ledger=path==='/v2/billing/transactions'

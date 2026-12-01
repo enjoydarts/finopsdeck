@@ -71,7 +71,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     db.prepare(`SELECT DISTINCT ${financialMetricKind} AS kind FROM metric_current m
       WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)
         AND m.metric_id NOT IN ('aimlapi.visible_keys','aimlapi.key_disabled','aimlapi.auto_topup_enabled','aimlapi.auto_topup_threshold',
-          'aimlapi.auto_topup_amount','aimlapi.low_balance','aimlapi.low_balance_threshold','bulksms.daily_messages_remaining','mailtrap.accessible_accounts',
+          'aimlapi.auto_topup_amount','aimlapi.low_balance','aimlapi.low_balance_threshold','bulksms.daily_messages_remaining','convertapi.account_active','mailtrap.accessible_accounts',
           'sendgrid.visible_subusers','sendgrid.subuser_disabled','sendgrid.account_paid','sendgrid.sender_reputation',
           'sendgrid.emails_remaining','sendgrid.subuser_credits_remaining','sendgrid.subuser_credits_unlimited',
           'deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',

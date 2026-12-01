@@ -102,5 +102,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 27 | Dynadot | [Audit](dynadot.md) |
 | 27 | NameSilo | [Audit](namesilo.md) |
 | 27 | AI/ML API | [Audit](aimlapi.md) |
+| 28 | CloudConvert | [Audit](cloudconvert.md) |
+| 28 | ConvertAPI | [Audit](convertapi.md) |
+| 28 | PDF.co | [Audit](pdfco.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

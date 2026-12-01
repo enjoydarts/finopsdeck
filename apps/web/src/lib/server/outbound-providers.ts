@@ -4,6 +4,7 @@ import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
 import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectGitHubApp, collectGitHubAppHistory } from './github-app.ts';
 import { collectEmailOAuth, type EmailOAuthId } from './email-provider-oauth.ts';
+import { collectCloudConvertOAuth } from './cloudconvert-oauth.ts';
 import { collectSumologicOAuth } from './sumologic-oauth.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
@@ -16,7 +17,7 @@ interface OutboundProvider {
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions' | 'connections.cloudconvertPermissions';
   failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
@@ -42,6 +43,12 @@ function emailOAuth(id:EmailOAuthId):OutboundProvider {
 export const outboundProviders = new Map<string, OutboundProvider>([
   ['brevo',emailOAuth('brevo')],
   ['resend',emailOAuth('resend')],
+  ['cloudconvert',{
+    transport:'cloudconvert-oauth',setupAction:'/oauth/connect/cloudconvert',configuredClient:'confidential',
+    setupGuide:'https://cloudconvert.com/dashboard/api/v2/clients',
+    setupDescriptionKey:'connections.cloudconvertPermissions',failureKey:'connections.emailOAuthFailed',
+    canceledKey:'connections.emailOAuthCanceled',collect:collectCloudConvertOAuth
+  }],
   ['sumologic',{
     transport:'sumologic-oauth',setupAction:'/oauth/connect/sumologic',setupFields:['site'],configuredClient:'confidential',reconnect:false,
     setupGuide:'https://www.sumologic.com/help/docs/manage/security/oauth/#authorization-code-flow',

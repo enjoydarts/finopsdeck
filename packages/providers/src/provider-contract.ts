@@ -19,6 +19,7 @@ import {moonshotDefinition} from '../moonshot/definition.ts'
 import {algoliaDefinition} from '../algolia/definition.ts'
 import {sources as aimlapiSources} from '../aimlapi/definition.ts'
 import {sendGridDefinition} from '../sendgrid/definition.ts'
+import {cloudConvertSources} from '../cloudconvert/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
@@ -96,6 +97,13 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   bunny:{billing:['bunny-billing','bunny-billing-records','bunny-zone-summary','bunny-payment-requests'],balance:['bunny-billing'],
     usage:['bunny-daily-statistics','bunny-billing-components'],resources:['bunny-pull-zones'],historicalUsage:['bunny-daily-statistics']},
   circleci:{usage:['circleci-org-insights','circleci-project-insights'],resources:['circleci-project-insights']},
+  cloudconvert:{balance:[cloudConvertSources.user],
+    usage:[cloudConvertSources.jobs,cloudConvertSources.tasks,cloudConvertSources.credits,cloudConvertSources.duration],
+    resources:[cloudConvertSources.tasks]},
+  convertapi:{usage:['convertapi-account','convertapi-statistics','convertapi-statistics-formats'],
+    quotas:['convertapi-account'],resources:['convertapi-statistics-formats'],
+    historicalUsage:['convertapi-statistics','convertapi-statistics-formats']},
+  pdfco:{balance:['account-balance']},
   civo:{usage:['civo-account-quota','civo-daily-charges','civo-month-to-date-charges'],quotas:['civo-account-quota'],
     resources:['civo-regions','civo-sizes','civo-daily-charges'],historicalUsage:['civo-daily-charges']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
@@ -587,7 +595,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (['aimlapi','algolia','bulksms','deepseek','dynadot','mailtrap','moonshot','namesilo','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
+  if (['aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','moonshot','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -700,7 +708,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['brevo','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['brevo','cloudconvert','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -733,7 +741,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','brevo','bulksms','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+      'bird','brevo','bulksms','convertapi','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
     const scopedSources = ['aimlapi','brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
@@ -759,7 +767,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       ['bird','bulksms','mailersend','mailgun','mailtrap','sendgrid','telnyx'].includes(id) && key === 'quotas' ||
       id==='aimlapi'&&['billing','balance','quotas'].includes(key) ||
       id==='dynadot'&&['balance','quotas'].includes(key) ||
-      id==='bulksms'&&key==='balance' ||
+      ['bulksms','cloudconvert','pdfco'].includes(id)&&key==='balance' ||
+      ['cloudconvert','convertapi'].includes(id)&&key==='resources' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources') ||
       id === 'dataforseo' && ['quotas','pricing'].includes(key) ||
@@ -839,6 +848,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       continue
     }
     if (['sendgrid.account_paid','sendgrid.sender_reputation'].includes(point.metricId)) continue
+    if (point.metricId==='convertapi.account_active') continue
     if (id==='aimlapi'&&['visible_keys','key_disabled','auto_topup_enabled','auto_topup_threshold','auto_topup_amount','low_balance','low_balance_threshold']
       .includes(point.metricId.slice(id.length+1))) {
       if (point.metricId==='aimlapi.visible_keys'||point.metricId==='aimlapi.key_disabled') states.resources='supported'

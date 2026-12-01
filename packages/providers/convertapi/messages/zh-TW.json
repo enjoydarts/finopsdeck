@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "目前方案週期已用與內含的轉換次數。",
-  "permissions": "需要帳戶擁有者或管理員提供主權杖。",
+  "description": "查看目前方案用量與配額、帳戶啟用狀態，以及依日期和格式統計的轉換紀錄。",
+  "permissions": "帳戶擁有者或管理員須提供主權杖以讀取管理資料。轉換 API 權杖和 JWT 的權限不同。",
   "apiKey": "主權杖",
   "used_conversions": "已用轉換次數",
-  "included_conversions": "方案內含的轉換次數"
+  "included_conversions": "方案內含的轉換次數",
+  "account_active": "帳戶已啟用",
+  "daily_conversion_attempts": "每日記錄的轉換嘗試次數",
+  "daily_successful_conversions": "每日記錄的轉換成功次數",
+  "daily_failed_conversions": "每日記錄的轉換失敗次數",
+  "daily_format_conversion_attempts": "依輸入和輸出格式統計的每日嘗試紀錄數",
+  "daily_format_successful_conversions": "依輸入和輸出格式統計的每日成功紀錄數",
+  "daily_format_failed_conversions": "依輸入和輸出格式統計的每日失敗紀錄數"
 }

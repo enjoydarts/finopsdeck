@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "Genutzte und enthaltene Konvertierungen im Tarifzeitraum.",
-  "permissions": "Inhaber oder Administrator müssen das Master-Token angeben.",
+  "description": "Aktueller Tarifverbrauch und enthaltenes Kontingent, Kontostatus sowie erfasste Konvertierungen nach Tag und Dateiformat.",
+  "permissions": "Kontoinhaber oder Administratoren stellen das Master-Token für Verwaltungsabfragen bereit. API-Tokens für Konvertierungen und JWTs haben andere Berechtigungen.",
   "apiKey": "Master-Token",
   "used_conversions": "Genutzte Konvertierungen",
-  "included_conversions": "Enthaltene Konvertierungen"
+  "included_conversions": "Enthaltene Konvertierungen",
+  "account_active": "Konto aktiv",
+  "daily_conversion_attempts": "Erfasste Konvertierungsversuche pro Tag",
+  "daily_successful_conversions": "Erfasste erfolgreiche Konvertierungen pro Tag",
+  "daily_failed_conversions": "Erfasste fehlgeschlagene Konvertierungen pro Tag",
+  "daily_format_conversion_attempts": "Tägliche Versuche nach Quell- und Zielformat",
+  "daily_format_successful_conversions": "Tägliche Erfolge nach Quell- und Zielformat",
+  "daily_format_failed_conversions": "Tägliche Fehlschläge nach Quell- und Zielformat"
 }

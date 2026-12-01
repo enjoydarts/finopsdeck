@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "アカウントの残りクレジット（ファイル変換）。",
-  "permissions": "user.read権限を持つキーを作成します。",
-  "apiKey": "APIキー",
-  "remaining_credits": "残りクレジット"
+  "description": "接続したアカウントの変換クレジット残高と、現在参照できるジョブやタスクの処理状況。",
+  "permissions": "API キーまたは OAuth 認証を使用します。残高には user.read、保持中のジョブとタスクには task.read が必要です。",
+  "apiKey": "API キー",
+  "remaining_credits": "残りクレジット",
+  "visible_jobs": "参照可能なジョブ数",
+  "waiting_jobs": "待機中のジョブ数",
+  "processing_jobs": "処理中のジョブ数",
+  "finished_jobs": "完了したジョブ数",
+  "failed_jobs": "失敗したジョブ数",
+  "visible_tasks": "参照可能なタスク数",
+  "waiting_tasks": "待機中のタスク数",
+  "processing_tasks": "処理中のタスク数",
+  "finished_tasks": "完了したタスク数",
+  "failed_tasks": "失敗したタスク数",
+  "finished_task_credits": "参照可能な完了タスクの消費クレジット",
+  "finished_task_duration_seconds": "参照可能な完了タスクの開始から終了までの時間（秒）",
+  "operation_tasks": "操作別の参照可能なタスク数",
+  "operation_finished_task_credits": "操作別の参照可能な完了タスクの消費クレジット",
+  "operation_finished_task_duration_seconds": "操作別の参照可能な完了タスクの開始から終了までの時間（秒）"
 }

@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "账户剩余点数，用于文件转换。",
-  "permissions": "创建具有 user.read 范围的密钥。",
+  "description": "已连接账户的转换额度余额，以及目前可见的作业和任务的处理情况。",
+  "permissions": "使用 API 密钥或 OAuth 授权。读取余额需要 user.read，读取保留的作业和任务需要 task.read。",
   "apiKey": "API 密钥",
-  "remaining_credits": "剩余点数"
+  "remaining_credits": "剩余点数",
+  "visible_jobs": "可见作业数",
+  "waiting_jobs": "等待中的作业数",
+  "processing_jobs": "处理中的作业数",
+  "finished_jobs": "已完成作业数",
+  "failed_jobs": "失败作业数",
+  "visible_tasks": "可见任务数",
+  "waiting_tasks": "等待中的任务数",
+  "processing_tasks": "处理中的任务数",
+  "finished_tasks": "已完成任务数",
+  "failed_tasks": "失败任务数",
+  "finished_task_credits": "可见已完成任务消耗的额度",
+  "finished_task_duration_seconds": "可见已完成任务的处理时长（秒）",
+  "operation_tasks": "按操作统计的可见任务数",
+  "operation_finished_task_credits": "按操作统计的可见已完成任务消耗额度",
+  "operation_finished_task_duration_seconds": "按操作统计的可见已完成任务处理时长（秒）"
 }

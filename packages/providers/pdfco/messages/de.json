@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "Verbleibende Kontocredits für Dokumentverarbeitung.",
-  "permissions": "Den API-Schlüssel aus dem PDF.co-Dashboard verwenden.",
+  "description": "Aktuelles Guthaben eines PDF.co-Kontos in Credits für die Dokumentverarbeitung.",
+  "permissions": "Verwenden Sie den API-Schlüssel aus dem Dashboard des gewünschten Kontos. Der Schlüssel erlaubt auch die Verarbeitung von Dokumenten. FinOpsDeck ruft damit nur das Guthaben ab.",
   "apiKey": "API-Schlüssel",
-  "remaining_credits": "Verbleibende Credits"
+  "remaining_credits": "Verbleibende Credits des Kontos"
 }

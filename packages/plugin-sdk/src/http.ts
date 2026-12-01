@@ -35,6 +35,7 @@ import {auditedSaasOrigin,auditedSaasRead,sumoOAuthCredential,type SegmentRead} 
 import {communicationReportRead,isCommunicationReport,isCommunicationReportAuth} from './communication-report-reads.ts'
 import {aimlapiLedgerMaxPages,aimlapiNextLedgerCursor,aimlapiRead,isAimlapiRead} from './aimlapi-reads.ts'
 import {isRegistrarReport,registrarReportRead} from './registrar-report-reads.ts'
+import {documentReportRead,isDocumentReport,isDocumentReportAuth} from './document-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -58,6 +59,8 @@ export interface Endpoint {
   readonly nameSiloPage?:number
   readonly dynadotDate?:string
   readonly dynadotPage?:number
+  readonly cloudConvertPage?:number
+  readonly convertapiDate?:string
   readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
@@ -77,7 +80,7 @@ export interface Endpoint {
   readonly awsNextToken?: string
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -323,7 +326,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      const auditedAccountReport=isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
+      const auditedAccountReport=isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
       if (auditedAccountReport&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
@@ -420,7 +423,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         northflank || runpod || dnsimple || aircloud || auth === 'hyperstack' ||
         requestUrl.origin === 'https://api.apify.com' || requestUrl.origin === 'https://api.venice.ai'
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
-      if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
+      if ((auth === 'atlas-billing' || auth==='convertapi-report-read') && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
         circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || mailgun || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
@@ -497,9 +500,9 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       return payload
     }}
   }
-  if(isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
-    const {url,init}=isRegistrarReport(manifest,endpoint)?registrarReportRead(manifest,endpoint,credentials):
-      communicationReportRead(manifest,endpoint,credentials)
+  if(isDocumentReport(manifest,endpoint)||isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
+    const {url,init}=isDocumentReport(manifest,endpoint)?documentReportRead(manifest,endpoint,credentials):
+      isRegistrarReport(manifest,endpoint)?registrarReportRead(manifest,endpoint,credentials):communicationReportRead(manifest,endpoint,credentials)
     let used=false
     return {origin:url.origin,async get(cursor){
       if(used||cursor!==undefined)throw new ProviderError('unsupported_cursor')

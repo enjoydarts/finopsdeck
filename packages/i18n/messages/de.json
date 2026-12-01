@@ -98,6 +98,7 @@
   "connections.resendPermissions": "Registriere diese Rückruf-URL in deinem vertraulichen Resend-OAuth-Client. Resend benötigt full_access für Nutzung und Statistiken. Wähle auf der Zustimmungsseite das Team aus, das du überwachen möchtest.",
   "connections.sumologicPermissions": "Erstellen Sie in Sumo Logic unter Administration → Account Security Settings → OAuth Clients einen Authorization-Code-Client. Registrieren Sie diese Rückruf-URL und aktivieren Sie die Leserechte für Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations und Usage Management. Geben Sie API-Hostnamen, Client-ID und Client-Secret dieser Umgebung ein.",
   "connections.oauthRedirect": "Zu registrierende Rückruf-URL",
+  "connections.cloudconvertPermissions": "Erstellen Sie in CloudConvert unter Dashboard → API → OAuth-Clients einen vertraulichen OAuth-Client. Registrieren Sie diese Rückruf-URL und geben Sie anschließend Client-ID und Client-Geheimnis ein. FinOpsDeck fordert Lesezugriff auf Credits, Jobs und Aufgaben an.",
   "connections.oauthClientId": "Client-ID",
   "connections.oauthClientSecret": "Client-Geheimnis",
   "connections.oauthOptionalClientSecret": "Client-Geheimnis (nur private Apps)",

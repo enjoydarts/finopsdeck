@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "Conversions utilisées et incluses sur la période du forfait.",
-  "permissions": "Le propriétaire ou un administrateur doit fournir le jeton principal.",
+  "description": "Utilisation et quota du forfait en cours, état du compte et tentatives de conversion enregistrées par jour et par format.",
+  "permissions": "Le propriétaire ou un administrateur du compte fournit le jeton maître pour les lectures administratives. Les jetons de conversion et les JWT ont des autorisations différentes.",
   "apiKey": "Jeton principal",
   "used_conversions": "Conversions utilisées",
-  "included_conversions": "Conversions incluses"
+  "included_conversions": "Conversions incluses",
+  "account_active": "Compte actif",
+  "daily_conversion_attempts": "Tentatives de conversion enregistrées par jour",
+  "daily_successful_conversions": "Conversions réussies enregistrées par jour",
+  "daily_failed_conversions": "Conversions échouées enregistrées par jour",
+  "daily_format_conversion_attempts": "Tentatives quotidiennes enregistrées par couple de formats",
+  "daily_format_successful_conversions": "Réussites quotidiennes enregistrées par couple de formats",
+  "daily_format_failed_conversions": "Échecs quotidiens enregistrés par couple de formats"
 }

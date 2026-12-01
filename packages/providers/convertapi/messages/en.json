@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "Used and included conversions in the current plan period.",
-  "permissions": "An account owner or administrator must supply the Master Token.",
+  "description": "Current plan usage and allowance, account activity status and recorded conversion attempts by day and format.",
+  "permissions": "An account Owner or Administrator supplies the Master Token for administrative reads. Conversion API tokens and JWTs have different permissions.",
   "apiKey": "Master Token",
   "used_conversions": "Conversions used",
-  "included_conversions": "Included conversions"
+  "included_conversions": "Included conversions",
+  "account_active": "Account active",
+  "daily_conversion_attempts": "Recorded conversion attempts per day",
+  "daily_successful_conversions": "Recorded successful conversions per day",
+  "daily_failed_conversions": "Recorded failed conversions per day",
+  "daily_format_conversion_attempts": "Recorded daily attempts by format pair",
+  "daily_format_successful_conversions": "Recorded daily successes by format pair",
+  "daily_format_failed_conversions": "Recorded daily failures by format pair"
 }

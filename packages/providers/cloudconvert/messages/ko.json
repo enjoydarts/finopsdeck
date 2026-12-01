@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "계정에 남은 크레딧 · 파일 변환.",
-  "permissions": "user.read 범위로 키를 만드세요.",
+  "description": "연결된 계정의 남은 변환 크레딧과 현재 조회할 수 있는 작업 및 태스크의 처리 현황입니다.",
+  "permissions": "API 키 또는 OAuth 인증을 사용하세요. 잔액에는 user.read, 보관 중인 작업 및 태스크에는 task.read 권한이 필요합니다.",
   "apiKey": "API 키",
-  "remaining_credits": "남은 크레딧"
+  "remaining_credits": "남은 크레딧",
+  "visible_jobs": "조회 가능한 작업 수",
+  "waiting_jobs": "대기 중인 작업 수",
+  "processing_jobs": "처리 중인 작업 수",
+  "finished_jobs": "완료된 작업 수",
+  "failed_jobs": "실패한 작업 수",
+  "visible_tasks": "조회 가능한 태스크 수",
+  "waiting_tasks": "대기 중인 태스크 수",
+  "processing_tasks": "처리 중인 태스크 수",
+  "finished_tasks": "완료된 태스크 수",
+  "failed_tasks": "실패한 태스크 수",
+  "finished_task_credits": "조회 가능한 완료 태스크가 사용한 크레딧",
+  "finished_task_duration_seconds": "조회 가능한 완료 태스크의 경과 처리 시간(초)",
+  "operation_tasks": "연산별 조회 가능한 태스크 수",
+  "operation_finished_task_credits": "연산별 조회 가능한 완료 태스크의 사용 크레딧",
+  "operation_finished_task_duration_seconds": "연산별 조회 가능한 완료 태스크의 경과 처리 시간(초)"
 }

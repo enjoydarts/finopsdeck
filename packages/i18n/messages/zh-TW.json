@@ -98,6 +98,7 @@
   "connections.resendPermissions": "在 Resend 機密 OAuth 用戶端中註冊此回呼網址。Resend 要求以 full_access 讀取用量和統計資料。請在授權畫面選擇要監控的團隊。",
   "connections.sumologicPermissions": "在 Sumo Logic 的 Administration → Account Security Settings → OAuth Clients 中建立 Authorization Code 用戶端。註冊此回呼網址並啟用 Account Overview、Scheduled Views、Partitions、Fields、Field Extraction Rules、Monitors、SLOs、Organizations 和 Usage Management 的讀取權限。輸入該部署的 API 主機名稱、用戶端 ID 和用戶端密碼。",
   "connections.oauthRedirect": "要註冊的回呼網址",
+  "connections.cloudconvertPermissions": "在 CloudConvert 控制台開啟「API → OAuth 用戶端」，建立使用用戶端密鑰的 OAuth 用戶端。註冊此回呼網址，再輸入用戶端 ID 和密鑰。FinOpsDeck 會要求讀取額度、工作和任務的權限。",
   "connections.oauthClientId": "用戶端 ID",
   "connections.oauthClientSecret": "用戶端密鑰",
   "connections.oauthOptionalClientSecret": "用戶端密鑰（僅限私人應用程式）",

@@ -18,7 +18,7 @@ export const nextSaasGuides:readonly (readonly [string,ConnectionGuide])[]=[
     ['assign','Billing role for the user → Read-only access (global:read) for the token'],
     ['choose','Set expiration → Create user token'],['copy','Token','apiKey']]}],
   ['cloudconvert',{url:'https://cloudconvert.com/dashboard/api/v2/keys',steps:[['open','CloudConvert Dashboard → API Keys'],['choose','Create New API Key'],
-    ['assign','user.read'],['copy','Generated API key','apiKey']]}],
+    ['assign','user.read, task.read'],['copy','Generated API key','apiKey']]}],
   ['pdfco',{url:'https://app.pdf.co',steps:[['open','PDF.co Dashboard → API Key'],['copy','Your API Key','apiKey']]}],
   ['pdfshift',{url:'https://docs.pdfshift.io/docs/authentication',steps:[['open','PDFShift Dashboard → API Keys'],['choose','Create API key'],
     ['copy','API key','apiKey']]}],

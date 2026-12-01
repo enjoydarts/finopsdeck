@@ -1,7 +1,7 @@
 {
   "name": "PDF.co",
-  "description": "アカウントの残りクレジット（文書処理）。",
-  "permissions": "PDF.coのダッシュボードにあるAPIキーを使用します。",
+  "description": "PDF.co アカウントの文書処理に使える現在のクレジット残高。",
+  "permissions": "監視するアカウントのダッシュボードから API キーを取得してください。このキーは文書処理にも使えます。FinOpsDeck はクレジット残高の取得にのみ使用します。",
   "apiKey": "APIキー",
-  "remaining_credits": "残りクレジット"
+  "remaining_credits": "アカウントのクレジット残高"
 }

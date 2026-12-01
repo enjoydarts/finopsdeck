@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "Verbleibende Kontocredits für Dateikonvertierungen.",
-  "permissions": "Einen Schlüssel mit dem Geltungsbereich user.read erstellen.",
+  "description": "Verbleibende Konvertierungscredits sowie Status der für das verbundene Konto noch sichtbaren Aufträge und Aufgaben.",
+  "permissions": "Verwenden Sie einen API-Schlüssel oder OAuth mit user.read für das Guthaben und task.read für gespeicherte Aufträge und Aufgaben.",
   "apiKey": "API-Schlüssel",
-  "remaining_credits": "Verbleibende Credits"
+  "remaining_credits": "Verbleibende Credits",
+  "visible_jobs": "Sichtbare Aufträge",
+  "waiting_jobs": "Wartende Aufträge",
+  "processing_jobs": "Aufträge in Bearbeitung",
+  "finished_jobs": "Abgeschlossene Aufträge",
+  "failed_jobs": "Fehlgeschlagene Aufträge",
+  "visible_tasks": "Sichtbare Aufgaben",
+  "waiting_tasks": "Wartende Aufgaben",
+  "processing_tasks": "Aufgaben in Bearbeitung",
+  "finished_tasks": "Abgeschlossene Aufgaben",
+  "failed_tasks": "Fehlgeschlagene Aufgaben",
+  "finished_task_credits": "Verbrauchte Credits der sichtbaren abgeschlossenen Aufgaben",
+  "finished_task_duration_seconds": "Verarbeitungsdauer sichtbarer abgeschlossener Aufgaben in Sekunden",
+  "operation_tasks": "Sichtbare Aufgaben nach Vorgang",
+  "operation_finished_task_credits": "Verbrauchte Credits der sichtbaren abgeschlossenen Aufgaben nach Vorgang",
+  "operation_finished_task_duration_seconds": "Verarbeitungsdauer sichtbarer abgeschlossener Aufgaben nach Vorgang in Sekunden"
 }

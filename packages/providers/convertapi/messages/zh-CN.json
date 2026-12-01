@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "当前套餐周期内的已用及包含转换次数。",
-  "permissions": "需要账户所有者或管理员提供主令牌。",
+  "description": "查看当前套餐用量和配额、账户启用状态，以及按日期和格式统计的转换记录。",
+  "permissions": "账户所有者或管理员须提供主令牌以读取管理数据。转换 API 令牌和 JWT 的权限不同。",
   "apiKey": "主令牌",
   "used_conversions": "已用转换次数",
-  "included_conversions": "套餐包含的转换次数"
+  "included_conversions": "套餐包含的转换次数",
+  "account_active": "账户已启用",
+  "daily_conversion_attempts": "每日记录的转换尝试数",
+  "daily_successful_conversions": "每日记录的转换成功数",
+  "daily_failed_conversions": "每日记录的转换失败数",
+  "daily_format_conversion_attempts": "按输入和输出格式统计的每日尝试记录数",
+  "daily_format_successful_conversions": "按输入和输出格式统计的每日成功记录数",
+  "daily_format_failed_conversions": "按输入和输出格式统计的每日失败记录数"
 }

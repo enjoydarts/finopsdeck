@@ -1,3 +1,6 @@
+import {cloudConvertDefinition} from '../../cloudconvert/definition.ts'
+import {convertapiDefinition} from '../../convertapi/definition.ts'
+import {pdfcoDefinition} from '../../pdfco/definition.ts'
 import {gitlabDefinition} from '../../gitlab/definition.ts'
 import type {ProviderDefinition} from '../../src/provider-registration.ts'
 
@@ -5,16 +8,12 @@ const token={category:'developer_tools',auth:'api_key',risk:'broad'} as const
 const balance={semantic:'gauge',grain:'instant',scope:'account',aggregation:'last'} as const
 
 export const nextSaasDefinitions:readonly ProviderDefinition[]=[
-  {...token,id:'cloudconvert',name:'CloudConvert',risk:'read_only',scopes:['user.read'],origin:'https://api.cloudconvert.com',
-    docsUrl:'https://cloudconvert.com/docs/api-reference/users',capabilities:['balance'],
-    metrics:[['remaining_credits','credits','balance']],metadata:{remaining_credits:balance}},
-  {...token,id:'pdfco',name:'PDF.co',origin:'https://api.pdf.co',docsUrl:'https://developer.pdf.co/api/account-balance-info',
-    capabilities:['balance'],metrics:[['remaining_credits','credits','balance']],metadata:{remaining_credits:balance}},
+  cloudConvertDefinition,
+  pdfcoDefinition,
   {...token,id:'pdfshift',name:'PDFShift',origin:'https://api.pdfshift.io',docsUrl:'https://docs.pdfshift.io/api-reference/credits/credits-usage',
     capabilities:['balance','quota','usage'],metrics:[['used_credits','credits','gauge'],['base_allowance','credits','limit'],
       ['effective_limit','credits','limit'],['remaining_credits','credits','balance']],metadata:{remaining_credits:balance}},
-  {...token,id:'convertapi',name:'ConvertAPI',auth:'api_token',origin:'https://v2.convertapi.com',docsUrl:'https://www.convertapi.com/docs/user-information',
-    capabilities:['quota','usage'],scopes:['Master Token'],metrics:[['used_conversions','count','gauge'],['included_conversions','count','limit']]},
+  convertapiDefinition,
   {...token,id:'bannerbear',name:'Bannerbear',origin:'https://api.bannerbear.com',docsUrl:'https://developers.bannerbear.com/v2/#account',
     capabilities:['quota','usage'],metrics:[['used_credits','credits','gauge'],['credit_limit','credits','limit']]},
   gitlabDefinition,

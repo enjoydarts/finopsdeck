@@ -1,7 +1,22 @@
 {
   "name": "CloudConvert",
-  "description": "Crediti disponibili per la conversione dei file.",
-  "permissions": "Crea una chiave con ambito user.read.",
+  "description": "Crediti di conversione residui e attività dei processi e delle attività ancora visibili all’account collegato.",
+  "permissions": "Usa una chiave API o OAuth con user.read per il saldo e task.read per i processi e le attività conservati.",
   "apiKey": "Chiave API",
-  "remaining_credits": "Crediti rimanenti"
+  "remaining_credits": "Crediti rimanenti",
+  "visible_jobs": "Processi visibili",
+  "waiting_jobs": "Processi in attesa",
+  "processing_jobs": "Processi in esecuzione",
+  "finished_jobs": "Processi completati",
+  "failed_jobs": "Processi non riusciti",
+  "visible_tasks": "Attività visibili",
+  "waiting_tasks": "Attività in attesa",
+  "processing_tasks": "Attività in esecuzione",
+  "finished_tasks": "Attività completate",
+  "failed_tasks": "Attività non riuscite",
+  "finished_task_credits": "Crediti consumati dalle attività completate visibili",
+  "finished_task_duration_seconds": "Secondi di elaborazione delle attività completate visibili",
+  "operation_tasks": "Attività visibili per operazione",
+  "operation_finished_task_credits": "Crediti consumati dalle attività completate visibili per operazione",
+  "operation_finished_task_duration_seconds": "Secondi di elaborazione delle attività completate visibili per operazione"
 }

@@ -1,8 +1,15 @@
 {
   "name": "ConvertAPI",
-  "description": "Conversões usadas e incluídas no período atual.",
-  "permissions": "O proprietário ou um administrador deve fornecer o token mestre.",
+  "description": "Uso e franquia do plano atual, estado da conta e tentativas de conversão registradas por dia e formato.",
+  "permissions": "O proprietário ou um administrador da conta fornece o token mestre para consultas administrativas. Os tokens de conversão e JWTs têm permissões diferentes.",
   "apiKey": "Token mestre",
   "used_conversions": "Conversões usadas",
-  "included_conversions": "Conversões incluídas"
+  "included_conversions": "Conversões incluídas",
+  "account_active": "Conta ativa",
+  "daily_conversion_attempts": "Tentativas de conversão registradas por dia",
+  "daily_successful_conversions": "Conversões bem-sucedidas registradas por dia",
+  "daily_failed_conversions": "Conversões com falha registradas por dia",
+  "daily_format_conversion_attempts": "Tentativas diárias registradas por par de formatos",
+  "daily_format_successful_conversions": "Sucessos diários registrados por par de formatos",
+  "daily_format_failed_conversions": "Falhas diárias registradas por par de formatos"
 }

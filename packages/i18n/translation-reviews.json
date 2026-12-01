@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "288b012b9fe977dde811c9ec2a03c21c4e1bf9401cf8071aca74cb6c70559165",
+    "revision": "4f467d4cac9522b3dc160ed5a8bda012b48abddd774c21457f042dabde54d870",
     "locales": [
       "de",
       "es",
@@ -1190,7 +1190,7 @@
     ]
   },
   "provider/cloudconvert": {
-    "revision": "31b05f43dd49f0b298bafcdecabb6edae62e06bc4d856967c0414fdc2f0f102c",
+    "revision": "63f6d7ef5ce54923d79ac6ad84f6468ef4d9d2addb59de5784ee5b8200f897ce",
     "locales": [
       "de",
       "es",
@@ -1204,7 +1204,7 @@
     ]
   },
   "provider/pdfco": {
-    "revision": "9de3b6c420552779f58144733c144b7013e95475498523f3260b9ecac0203642",
+    "revision": "87ac563553dbcd7dde309a10e8256d4ce36798b4d5e110c85dfe80ee97a8ca94",
     "locales": [
       "de",
       "es",
@@ -1232,7 +1232,7 @@
     ]
   },
   "provider/convertapi": {
-    "revision": "7a027acce0547c032877770ec6d596910d69ad0ee21a3d148e8a0f4f54dc86e9",
+    "revision": "53612b4f7d945118539aa157fdc8ca8e794cc69581b58e2933da7ea6d9d8ce02",
     "locales": [
       "de",
       "es",
