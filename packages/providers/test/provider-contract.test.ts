@@ -37,6 +37,24 @@ test('GetBlock, Compute Network and Tavily distinguish payable amounts, balances
   assert.deepEqual(mapProviderQuotaWindows('tavily','fixture',[key]).map(row=>[row.used,row.limit,row.resetAt]),[['0',null,null]])
 })
 
+test('Serpex rolling observations and throttle evidence cannot establish dated history or billing',()=>{
+  const contract=findProviderContract('serpex')!
+  assert.equal(contract.verification,'experimental')
+  assert.deepEqual(contract.verificationEvidence,[])
+  assert.equal(contract.verificationByCapability.usage,'experimental')
+  assert.equal(contract.verificationByCapability.quotas,'experimental')
+  for(const capability of ['billing','nativeFocus','historicalUsage','pricing'] as const){
+    assert.equal(contract.verificationByCapability[capability],'planned')
+    assert.equal(contract.capabilities[capability],'unsupported')
+  }
+  assert.equal(providerHistoryCadence('serpex'),undefined)
+  const remaining:ProviderObservation={metricId:'serpex.requests_per_second_remaining',resourceId:'account',kind:'gauge',unit:'requests',
+    value:'0',observedAt:'2026-12-01T00:00:00Z',source:'api',quality:'actual',coverage:'account',completeness:'complete'}
+  const report=discoverConnectionCapabilities('serpex',{observations:[remaining]})
+  assert.deepEqual([report.quotas,report.usage,report.billing],['supported','unknown','unknown'])
+  assert.deepEqual(mapProviderQuotaWindows('serpex','fixture',[remaining]),[])
+})
+
 test('Firecrawl, SearchApi and SerpApi separate history, reported limits and prices from charges',()=>{
   for (const id of ['firecrawl','searchapi','serpapi']) {
     const contract=findProviderContract(id)!

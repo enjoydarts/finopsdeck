@@ -27,7 +27,7 @@ export const nextSearchGuides: readonly (readonly [string,ConnectionGuide])[] = 
   ['dataforseo',{url:'https://dataforseo.com/help-center/account-and-api-key-security',steps:[
     ['open','DataForSEO Dashboard → API Access'],['copy','API login','username'],['copy','API password','apiKey']]}],
   ['serpex',{url:'https://serpex.dev/docs/getting-started/quickstart',steps:[
-    ['open','app.serpex.dev → API Keys'],['choose','Create API key'],['copy','Organization API key','apiKey']]}],
+    ['open','app.serpex.dev → API Keys'],['choose','Create API Key → FinOpsDeck'],['copy','Organization API key (shown once)','apiKey']]}],
   ['brightdata',{url:'https://docs.brightdata.com/api-reference/authentication',steps:[
     ['open','Bright Data Control Panel → Account settings → API keys'],['choose','Add API key'],
     ['assign','Permission level → Finance'],['copy','Generated API key','apiKey']]}]

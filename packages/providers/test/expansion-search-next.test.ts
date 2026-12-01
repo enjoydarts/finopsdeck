@@ -152,11 +152,30 @@ test('DataForSEO requires successful API and task status and retains the local r
   assert.deepEqual(failure.observations,[])
 })
 
-test('Serpex uses organization aggregates without retaining key names or recent request payloads',async () => {
+test('Serpex keeps rolling organization totals and independent product data without storing private input',async()=>{
+  const body = (days:number, total:number, credits?:{balance:number;totalUsed:number}) => ({
+    organization_id:'fixture-private-organization', api_key:'fixture-private-key-label', period_days:days, effective_days:days,
+    ...(credits?{credits}:{}),
+    statistics:{totalRequests:total,successfulRequests:total-1,failedRequests:1,noResultsRequests:2,
+      engineStats:{search:total-2,crawl:2}},
+    recent_requests:[{id:12,organizationId:'fixture-private-organization',searchEngine:'search',
+      responseTime:50,fromCache:false,contentRequested:true,createdAt:'2026-11-24T10:00:00.000Z',
+      url:'https://target.example.invalid/private',query:'fixture-private-query'}]
+  })
   const page = await collectProviderPage('serpex',key,now,undefined,mock('api.serpex.dev',{
-    '/api/usage?days=7':{api_key:'private-name',recent_requests:[{private:'private-request'}],effective_days:7,credits:{balance:100,totalUsed:30},
-      statistics:{totalRequests:20,successfulRequests:15,failedRequests:5,noResultsRequests:1}}
+    '/api/usage?days=1':body(1,10),
+    '/api/usage?days=7':body(7,20),
+    '/api/usage?days=30':body(30,40,{balance:175,totalUsed:825})
   }))
-  assert.deepEqual(page.observations.map(p=>p.value),['100','30','20','15','5','1'])
-  assert.equal(JSON.stringify(page).includes('private'),false)
+  assert.equal(page.error,undefined)
+  const values = new Map(page.observations.filter(point=>point.resourceId==='account').map(point=>[point.metricId,point.value]))
+  assert.equal(values.get('serpex.requests_1d'),'10')
+  assert.equal(values.get('serpex.requests_7d'),'20')
+  assert.equal(values.get('serpex.requests_30d'),'40')
+  assert.equal(values.get('serpex.remaining_credits'),'175')
+  assert.equal(values.get('serpex.credits_used'),'825')
+  assert.ok(page.observations.some(point=>point.metricId==='serpex.product_requests_30d'&&point.resourceId==='product/search'&&point.value==='38'))
+  assert.ok(page.observations.every(point=>point.periodStart===undefined&&point.periodEnd===undefined))
+  assert.doesNotMatch(JSON.stringify(page),/fixture-private|target\.example\.invalid/)
+  assert.deepEqual(await mapCostRecords('serpex','fixture',page.observations),[])
 })

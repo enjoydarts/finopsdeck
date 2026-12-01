@@ -120,5 +120,6 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 33 | Firecrawl | [Audit](firecrawl.md) |
 | 33 | SearchApi | [Audit](searchapi.md) |
 | 33 | SerpApi | [Audit](serpapi.md) |
+| 34 | Serpex | [Audit](serpex.md) |
 
-The [audit queue](queue.md) records all registered external adapters, including those awaiting review.
+The [audit queue](queue.md) records all 100 registered external adapters. Each audit records the evidence and verification level for each capability.

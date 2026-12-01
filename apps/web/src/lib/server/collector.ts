@@ -216,7 +216,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
+const receiptStampedReports = new Set(['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','mailtrap','matmul_cloud','mistral','namesilo','northflank','novita','pdfco','railway','runpod','sendgrid','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
@@ -429,7 +429,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // These reads preserve receipt times for independent sources.
-      if (!['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      if (!['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -504,7 +504,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   // Preserve observations stamped by the provider reader before the completed queue receipt.
-  const refreshJob = ['firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
+  const refreshJob = ['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   if (['bitly','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));
@@ -623,7 +623,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     );
   }
   // These collectors return inventory only after a complete scan. Independent reports can fail.
-  if (resources !== undefined && !resourceCollection && !['aimlapi','bitly','firecrawl','getblock','mailtrap','namesilo','scraperapi','scrapingbee','sendgrid','serpapi'].includes(target.providerId) &&
+  if (resources !== undefined && !resourceCollection && !['aimlapi','bitly','firecrawl','getblock','mailtrap','namesilo','scraperapi','scrapingbee','sendgrid','serpapi','serpex'].includes(target.providerId) &&
       (refreshed === undefined || !error || ['aws','gandi'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?

@@ -40,7 +40,7 @@ import {isOperationsReport,isOperationsReportAuth,operationsReportRead,type Oper
 import {isWorkspaceReport,isWorkspaceReportAuth,workspaceReportRead,type WorkspaceReportAuth} from './workspace-report-reads.ts'
 import {accountReportRead,isAccountReport,isAccountReportAuth,tavilyOrganizationName,type AccountReportAuth} from './account-report-reads.ts'
 import {isScrapingUsage,isScrapingUsageAuth,scrapingUsageRead,type ScrapingUsageAuth} from './scraping-usage-reads.ts'
-import {isSearchReport,isSearchReportAuth,searchReportRead,type SearchReportAuth} from './search-report-reads.ts'
+import {isSearchReport,isSearchReportAuth,searchReportRead,SerpexRateLimitError,type SearchReportAuth} from './search-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -83,6 +83,7 @@ export interface Endpoint {
   readonly tavilyDate?:string
   readonly scraperApiProject?:string
   readonly searchApiDate?:string
+  readonly serpexDays?:1|7|30
   readonly firecrawlRead?:'daily'|'daily_endpoint'
   readonly firecrawlCursor?:string
   readonly moonshotRead?:MoonshotRead
@@ -472,6 +473,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
             (Number.isSafeInteger(milliseconds)?milliseconds:undefined),429)
         }
         if (sentry) throw new ProviderError('rate_limited',retryTimestamp(response,'sentry'),429)
+        if (auth==='serpex-report-read') throw new SerpexRateLimitError(response.headers,retryTimestamp(response))
         if (isAccountReportAuth(auth)||isScrapingUsageAuth(auth)||isSearchReportAuth(auth)) throw new ProviderError('rate_limited',retryTimestamp(response),429)
         if (auth==='pdfshift-report-read') throw new ProviderError('rate_limited',retryTimestamp(response,'unix'),429)
         if (auth==='sendgrid-report-read') throw rateLimitError(response,'unix')
@@ -479,6 +481,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw rateLimitError(response,digitalOcean || hetzner ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
+      if (auth==='serpex-report-read'&&response.status===503)
+        throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (cloudinary && response.status === 420) {
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)

@@ -1,3 +1,4 @@
+import {serpexDefinition} from '../../serpex/definition.ts'
 import {searchApiDefinition} from '../../searchapi/definition.ts'
 import {serpapiDefinition} from '../../serpapi/definition.ts'
 import {scraperapiDefinition} from '../../scraperapi/definition.ts'
@@ -21,7 +22,6 @@ export const searchDocs = {
 } as const
 
 const daily: ProviderMetricMetadata = {grain:'daily',history:true,aggregation:'sum',scope:'account',semantic:'money'}
-const gauge = {semantic:'gauge',aggregation:'last'} as const
 
 export const nextSearchDefinitions: readonly ProviderDefinition[] = [
   {...base,id:'apify',name:'Apify',origin:'https://api.apify.com',docsUrl:searchDocs.apify,
@@ -55,9 +55,6 @@ export const nextSearchDefinitions: readonly ProviderDefinition[] = [
   scrapingAntDefinition,
   scraperapiDefinition,
   dataForSeoDefinition,
-  {...base,id:'serpex',name:'Serpex',origin:'https://api.serpex.dev',docsUrl:searchDocs.serpex,capabilities:['usage','balance'],
-    metrics:[['remaining_credits','credits','balance'],['credits_used','credits','gauge'],['requests_7d','requests','gauge'],
-      ['successful_7d','requests','gauge'],['failed_7d','requests','gauge'],['no_results_7d','requests','gauge']],
-    metadata:{remaining_credits:gauge}},
+  serpexDefinition,
   brightdataDefinition
 ]

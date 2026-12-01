@@ -79,3 +79,59 @@ test('search accounting routes reject caller-controlled requests and redirect re
   await assert.rejects(redirect.get(),{code:'upstream_error'})
   assert.equal(attempts,1)
 })
+
+test('Serpex restricts reporting to three rolling windows and preserves only reviewed throttle headers',async()=>{
+  const serpex=manifest('serpex','https://api.serpex.dev')
+  const calls:string[]=[]
+  const fetcher:typeof fetch=async(input,init)=>{
+    const url=new URL(String(input))
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    assert.equal(init?.body,undefined)
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer '+key.apiKey)
+    assert.equal(url.searchParams.size,1)
+    calls.push(url.href)
+    return url.searchParams.get('days')==='30'
+      ? new Response('private vendor body',{status:429,headers:{
+          'retry-after':'15','x-ratelimit-limit':'25','x-ratelimit-remaining':'0'}})
+      : Response.json({effective_days:Number(url.searchParams.get('days'))})
+  }
+  for(const days of [1,7,30] as const){
+    const reader=createProviderHttp(serpex,{auth:'serpex-report-read',path:'/api/usage',serpexDays:days},key,fetcher)
+    if(days===30){
+      const before=Date.now()
+      await assert.rejects(reader.get(),(error:unknown)=>{
+        assert.ok(error&&typeof error==='object'&&'retryAt' in error)
+        assert.ok(typeof error.retryAt==='number'&&error.retryAt>=before+15000)
+        assert.equal((error as {limit?:string}).limit,'25')
+        assert.equal((error as {remaining?:string}).remaining,'0')
+        assert.doesNotMatch(String(error),/private vendor body/)
+        return true
+      })
+    }else await reader.get()
+  }
+  assert.deepEqual(calls,[1,7,30].map(days=>'https://api.serpex.dev/api/usage?days='+days))
+  for(const endpoint of [
+    {auth:'serpex-report-read',path:'/api/usage'},
+    {auth:'serpex-report-read',path:'/api/usage',serpexDays:31},
+    {auth:'serpex-report-read',path:'/api/usage?days=1',serpexDays:1},
+    {auth:'serpex-report-read',path:'/api/search',serpexDays:1},
+    {auth:'bearer',path:'/api/usage?days=7'}
+  ] as Endpoint[])assert.throws(()=>createProviderHttp(serpex,endpoint,key,fetcher),{code:'invalid_manifest'})
+})
+
+
+test('Serpex preserves a service-unavailable retry deadline without exposing its response',async()=>{
+  const serpex=manifest('serpex','https://api.serpex.dev')
+  const before=Date.now()
+  const read=createProviderHttp(serpex,{auth:'serpex-report-read',path:'/api/usage',serpexDays:7},key,
+    async()=>new Response('vendor detail must stay private',{status:503,headers:{'retry-after':'60'}}))
+  await assert.rejects(read.get(),(error:unknown)=>{
+    assert.ok(error&&typeof error==='object'&&'retryAt' in error)
+    assert.equal((error as {code?:string}).code,'upstream_error')
+    assert.equal((error as {httpStatus?:number}).httpStatus,503)
+    assert.ok(typeof error.retryAt==='number'&&error.retryAt>=before+60_000)
+    assert.doesNotMatch(String(error),/detail must stay private/)
+    return true
+  })
+})

@@ -75,7 +75,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
           'sendgrid.visible_subusers','sendgrid.subuser_disabled','sendgrid.account_paid','sendgrid.sender_reputation',
           'sendgrid.emails_remaining','sendgrid.subuser_credits_remaining','sendgrid.subuser_credits_unlimited',
           'searchapi.subscription_period_active','searchapi.automatic_early_renewal_enabled',
-          'serpapi.plan_price','serpapi.plan_tier','serpapi.renewal_scheduled','serpapi.account_active',
+          'serpapi.plan_price','serpapi.plan_tier','serpapi.renewal_scheduled','serpapi.account_active','serpex.requests_per_second_remaining',
           'deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
           'deepseek.model_context_window_tokens','deepseek.model_max_output_tokens','siliconflow.model_listed','siliconflow.visible_model_count')`)
       .bind(found.id).all<{kind: string}>(),

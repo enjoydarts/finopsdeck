@@ -87,7 +87,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | SearchApi | Experimental | [Batch 33](searchapi.md) | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
 | Sentry | Experimental | [Batch 18](sentry.md) | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
 | SerpApi | Experimental | [Batch 33](serpapi.md) | [Vendor documentation](https://serpapi.com/account-api) |
-| Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
+| Serpex | Experimental | [Batch 34](serpex.md) | [Vendor documentation](https://serpex.dev/docs/api/usage) |
 | SiliconFlow | Experimental | [Batch 24](siliconflow.md) | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
 | Sumo Logic | Experimental | [Batch 25](sumologic.md) | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
 | Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |

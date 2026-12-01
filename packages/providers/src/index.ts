@@ -50,6 +50,7 @@ import {collectScrapingAntPage} from '../scrapingant/adapter.ts'
 import {collectScrapingBeePage} from '../scrapingbee/adapter.ts'
 import {collectSearchApiPage,searchApiHistoryFloor,searchApiLatestDate} from '../searchapi/adapter.ts'
 import {collectSerpapiPage} from '../serpapi/adapter.ts'
+import {collectSerpexPage} from '../serpex/adapter.ts'
 import {collectFirecrawlPage,firecrawlHistoryFloor,firecrawlLatestDate} from '../firecrawl/adapter.ts'
 import {collectTavilyPage,tavilyLatestDate} from '../tavily/adapter.ts'
 import {collectBrowserStackPage} from '../browserstack/adapter.ts'
@@ -173,6 +174,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id==='firecrawl') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectFirecrawlPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
+  if (id==='serpex') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectSerpexPage(plugin.manifest,credentials,now,fetcher,receivedAt)
   }
   if (id==='searchapi'||id==='serpapi') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -562,7 +567,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','firecrawl','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','scraperapi','scrapingant','scrapingbee','searchapi','sendgrid','serpapi','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','bitly','brevo','bunny','dataforseo','dynadot','firecrawl','getblock','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','scraperapi','scrapingant','scrapingbee','searchapi','sendgrid','serpapi','serpex','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

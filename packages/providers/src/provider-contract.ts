@@ -79,7 +79,7 @@ const bitlyHistory=[bitlySources.orgDay,bitlySources.history,bitlySources.links,
 const bannerbearCredits=['bannerbear-v5-account','bannerbear-v5-ai-quota','bannerbear-v2-account']
 const bannerbearResources=[...bannerbearInventories.map(bannerbearInventorySource),'bannerbear-v2-projects','bannerbear-v2-current-project']
 const scrapingProviders=['scraperapi','scrapingant','scrapingbee']
-const searchProviders=['firecrawl','searchapi','serpapi']
+const searchProviders=['firecrawl','searchapi','serpapi','serpex']
 const accountProviders=['compute_network','getblock','tavily',...scrapingProviders,...searchProviders]
 const getblockResources=['tokens','dedicated','limitless','subscriptions','webhooks','address_lists'].map(getblockSource)
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
@@ -142,6 +142,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   searchapi:{balance:['searchapi-account'],usage:['searchapi-account','searchapi-hourly','searchapi-analytics'],
     quotas:['searchapi-account','searchapi-hourly'],resources:['searchapi-analytics-engines'],
     historicalUsage:['searchapi-analytics','searchapi-analytics-engines']},
+  serpex:{balance:['serpex-credits'],quotas:['serpex-rate-limit'],
+    usage:['serpex-usage-1d','serpex-usage-7d','serpex-usage-30d','serpex-products-1d','serpex-products-7d','serpex-products-30d','serpex-recent-sample'],
+    resources:['serpex-products-1d','serpex-products-7d','serpex-products-30d','serpex-recent-sample']},
   serpapi:{balance:['serpapi-extra-credits'],usage:['serpapi-monthly-searches','serpapi-hourly-throughput'],
     quotas:['serpapi-monthly-searches','serpapi-hourly-throughput'],pricing:['serpapi-plan'],resources:['serpapi-plan','serpapi-renewal']},
   scraperapi:{balance:['scraperapi-account'],usage:['scraperapi-account','scraperapi-jobs'],
@@ -856,6 +859,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     }
     if (id==='getblock'&&point.metricId.endsWith('compute_units_remaining')){
       states.balance='supported'
+      continue
+    }
+    if (point.metricId==='serpex.requests_per_second_remaining') {
+      states.quotas='supported'
       continue
     }
     if (['scraperapi.plan_selected','searchapi.subscription_period_active','searchapi.automatic_early_renewal_enabled',
