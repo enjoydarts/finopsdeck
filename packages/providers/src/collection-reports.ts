@@ -176,7 +176,7 @@ export async function collectReports(
   if (!completed || (!points.length && !historical.length && !withdrawnCosts.length && !refreshed?.size && !resourceRefresh.length && error)) {
     const planRestricted = !error && sources.some(source => source.restriction === 'plan_required')
     throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
-      errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources ? sources : undefined)
+      errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources || manifest.id === 'anthropic' ? sources : undefined)
   }
   const identifiedMetric = manifest.id === 'atlas_cloud' ? 'atlas_cloud.daily_model_cost' :
     manifest.id === 'brightdata' ? 'brightdata.daily_cost' : undefined

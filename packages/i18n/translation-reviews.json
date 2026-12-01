@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "b9d19c8814c39beae1600a9c4b98bed2c80d55526ed175a738d5ed62ecdea41b",
+    "revision": "37bd3f9dccfd2517868221be72cb77bef9aa2970238caa402f5fcdd1fdb1bf94",
     "locales": [
       "de",
       "es",
@@ -14,7 +14,7 @@
     ]
   },
   "provider/anthropic": {
-    "revision": "899f6f3ba67596f1cc5b2cd4817139a2ba66f2c41712f68cea624980718e2097",
+    "revision": "8a73cc4e3536abaf536edf635cf02564d93f8d3fb57fd2b3c4cad092ffb5c8a1",
     "locales": [
       "de",
       "es",

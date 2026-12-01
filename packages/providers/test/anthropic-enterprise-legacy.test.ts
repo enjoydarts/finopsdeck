@@ -117,3 +117,11 @@ test('a retryable Anthropic report error keeps independent source failures eligi
     assert.deepEqual(calls.sort(),[...primary,...enterprise,admin[0]].sort())
   }
 })
+
+test('Anthropic returns distinct source evidence when both organization reports reject the credential',async () => {
+  const {result} = collectKey({[enterprise[0]]:401,[enterprise[1]]:401,[admin[0]]:403,[admin[1]]:403})
+  await assert.rejects(result,{
+    code:'unauthorized',httpStatus:403,
+    sources:admin.map(id=>({id,status:'unavailable',error:'unauthorized'}))
+  })
+})

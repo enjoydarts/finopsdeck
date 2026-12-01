@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Daily organization usage and reported cost for up to 31 completed UTC days.",
-  "permissions": "In Claude Console, use an Admin API key or a personal or service account key with permission to read organization reports and no workspace restriction. Workspace-scoped inference keys cannot read these reports. For Claude Enterprise, use a key with read:analytics.",
+  "permissions": "In Claude Console, select the organization you want to monitor. Open API keys, set Scope to Organization, and use a personal or service account key whose owner can read the organization’s usage and cost reports. A key scoped to one workspace cannot read organization reports. If Admin keys is available in Settings, you can also use a Console Admin API key. In Claude Enterprise, use Organization settings → API and select read:analytics.",
   "apiKey": "API key",
   "daily_cost": "Daily reported cost (UTC)",
   "daily_requests": "Daily requests (UTC)",

@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "直近の完了済み UTC 日について、最大31日分の組織の利用量と報告費用を取得します。",
-  "permissions": "Claude Console では、管理者 API キー、または組織のレポートを閲覧できる個人キーかサービスアカウントキーを使います。特定のワークスペースに限定された推論用キーでは取得できません。Claude Enterprise では read:analytics 権限のあるキーを使います。",
+  "permissions": "Claude Console で監視する組織を選び、「API keys」で「Scope」を「Organization」に設定します。個人キーまたはサービスアカウントキーを使えます。キーの所有者には、その組織の利用量と費用のレポートを読む権限が必要です。特定のワークスペースに限定されたキーでは、組織のレポートを取得できません。「Settings」に「Admin keys」が表示される場合は、そこで発行した管理者 API キーも使えます。Claude Enterprise では「Organization settings → API」で read:analytics を選びます。",
   "apiKey": "API キー",
   "daily_cost": "日別の報告費用（UTC）",
   "daily_requests": "日別リクエスト数（UTC）",

@@ -133,7 +133,7 @@
   "connections.failedInternal": "收集失敗",
   "connections.failedPermission": "服務供應商拒絕驗證",
   "connections.anthropicReplaceKey": "更換 Anthropic API 金鑰",
-  "connections.anthropicReportingAccess": "請使用可讀取組織用量和費用的 Claude Console 金鑰，或具有 read:analytics 權限的 Claude Enterprise 金鑰。請選擇要監控的組織。",
+  "connections.anthropicReportingAccess": "在 Claude Console 選取要監控的組織。開啟「API keys」，將「Scope」設為「Organization」，然後使用個人金鑰或服務帳戶金鑰。金鑰所屬的使用者或服務帳戶必須有權讀取該組織的用量與費用報告。如果「Settings」中有「Admin keys」，也可以使用在該頁面建立的管理員 API 金鑰。在 Claude Enterprise 中，開啟「Organization settings → API」並選取 read:analytics。",
   "connections.anthropicOrganizationUnconfirmed": "無法確認這兩把金鑰屬於同一個 Anthropic 組織。請為另一個組織新增連線以保留此處的歷史記錄。",
   "connections.anthropicKeyUpdated": "Anthropic API 金鑰已更新。",
   "connections.openaiBillingLimit": "OpenAI 回報了支出或額度上限。請在 OpenAI API Platform 查看組織的帳單和使用限額。",

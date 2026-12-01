@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Uso y coste notificado de la organización para un máximo de 31 días UTC completos.",
-  "permissions": "En Claude Console, usa una clave API de administrador o una clave personal o de cuenta de servicio con acceso a los informes de la organización y sin restricciones de espacio de trabajo. Las claves de inferencia limitadas a un espacio de trabajo no permiten leer estos informes. En Claude Enterprise, usa una clave con read:analytics.",
+  "permissions": "En Claude Console, selecciona la organización que quieres supervisar. Abre «API keys», elige «Organization» en «Scope» y utiliza una clave personal o de una cuenta de servicio. Su titular debe tener permiso para leer los informes de uso y costes de la organización. Una clave limitada a un espacio de trabajo no puede leer los informes de la organización. Si ves «Admin keys» en «Settings», también puedes usar una clave de administrador creada allí. En Claude Enterprise, abre «Organization settings → API» y selecciona read:analytics.",
   "apiKey": "Clave de API",
   "daily_cost": "Coste diario notificado (UTC)",
   "daily_requests": "Solicitudes diarias (UTC)",

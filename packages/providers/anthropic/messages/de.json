@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Tägliche Nutzung und gemeldete Kosten der Organisation für bis zu 31 abgeschlossene UTC-Tage.",
-  "permissions": "Verwenden Sie in der Claude Console einen Admin-API-Schlüssel oder einen persönlichen bzw. Dienstkontoschlüssel mit Zugriff auf Organisationsberichte und ohne Workspace-Beschränkung. Auf einen Workspace beschränkte Inferenzschlüssel können diese Berichte nicht lesen. Für Claude Enterprise ist ein Schlüssel mit read:analytics erforderlich.",
+  "permissions": "Wählen Sie in der Claude Console die gewünschte Organisation. Öffnen Sie „API keys“, setzen Sie „Scope“ auf „Organization“ und verwenden Sie einen persönlichen Schlüssel oder einen Dienstkontoschlüssel. Der Inhaber des Schlüssels muss die Nutzungs- und Kostenberichte der Organisation lesen dürfen. Ein auf einen Workspace beschränkter Schlüssel kann keine Organisationsberichte lesen. Wenn unter „Settings“ der Eintrag „Admin keys“ angezeigt wird, können Sie auch einen dort erstellten Admin-API-Schlüssel verwenden. Wählen Sie in Claude Enterprise unter „Organization settings → API“ den Bereich read:analytics.",
   "apiKey": "API-Schlüssel",
   "daily_cost": "Täglich gemeldete Kosten (UTC)",
   "daily_requests": "Tägliche Anfragen (UTC)",

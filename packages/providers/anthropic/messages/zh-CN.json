@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "组织最多31个已结束 UTC 日的每日用量和报告费用。",
-  "permissions": "在 Claude Console 中，请使用管理员 API 密钥，或使用有权读取组织报告且不限于某个工作区的个人密钥或服务账号密钥。仅限特定工作区的推理密钥无法读取这些报告。在 Claude Enterprise 中，请使用具有 read:analytics 权限的密钥。",
+  "permissions": "在 Claude Console 中选择要监控的组织。打开“API keys”，将“Scope”设为“Organization”，然后使用个人密钥或服务账号密钥。密钥所属的用户或服务账号必须有权读取该组织的用量和费用报告。限定在单个工作区的密钥无法读取组织报告。如果“Settings”中显示“Admin keys”，也可以使用在该页面创建的管理员 API 密钥。在 Claude Enterprise 中，打开“Organization settings → API”并选择 read:analytics。",
   "apiKey": "API 密钥",
   "daily_cost": "每日报告费用（UTC）",
   "daily_requests": "每日请求数（UTC）",

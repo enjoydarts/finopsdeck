@@ -133,7 +133,7 @@
   "connections.failedInternal": "収集に失敗しました",
   "connections.failedPermission": "プロバイダーが認証を拒否しました",
   "connections.anthropicReplaceKey": "Anthropic API キーを交換",
-  "connections.anthropicReportingAccess": "組織の利用量と費用の読み取り権限がある Claude Console キー、または read:analytics 権限がある Claude Enterprise キーを使ってください。監視する組織を選んでください。",
+  "connections.anthropicReportingAccess": "Claude Console で監視する組織を選び、「API keys」で「Scope」を「Organization」に設定します。個人キーまたはサービスアカウントキーを使えます。キーの所有者には、その組織の利用量と費用のレポートを読む権限が必要です。「Settings」に「Admin keys」が表示される場合は、そこで発行した管理者 API キーも使えます。Claude Enterprise では「Organization settings → API」で read:analytics を選びます。",
   "connections.anthropicOrganizationUnconfirmed": "2つのキーが同じ Anthropic 組織に属することを確認できませんでした。この履歴を保持したまま別の組織を監視するには、接続を追加してください。",
   "connections.anthropicKeyUpdated": "Anthropic API キーを更新しました。",
   "connections.openaiBillingLimit": "OpenAI が支出上限またはクレジット上限を報告しました。OpenAI API Platform で組織の請求と使用上限を確認してください。",

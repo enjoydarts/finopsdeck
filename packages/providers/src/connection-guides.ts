@@ -153,11 +153,11 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
     ]
   }],
   ['anthropic', {
-    url: 'https://platform.claude.com/docs/en/manage-claude/admin-api-keys',
+    url: 'https://platform.claude.com/docs/en/manage-claude/usage-cost-api#authentication',
     steps: [
-      ['open', 'Claude Console → Settings → Admin Keys'],
-      ['choose', 'Create Key'],
-      ['copy', 'Admin API key', 'apiKey']
+      ['open', 'Claude Console → API keys'],
+      ['choose', 'Create key → Scope → Organization'],
+      ['copy', 'API key', 'apiKey']
     ]
   }],
   ['twilio', {

@@ -133,7 +133,7 @@
   "connections.failedInternal": "采集失败",
   "connections.failedPermission": "服务提供商拒绝认证",
   "connections.anthropicReplaceKey": "更换 Anthropic API 密钥",
-  "connections.anthropicReportingAccess": "请使用可读取组织用量和费用的 Claude Console 密钥，或具有 read:analytics 权限的 Claude Enterprise 密钥。请选择要监控的组织。",
+  "connections.anthropicReportingAccess": "在 Claude Console 中选择要监控的组织。打开“API keys”，将“Scope”设为“Organization”，然后使用个人密钥或服务账号密钥。密钥所属的用户或服务账号必须有权读取该组织的用量和费用报告。如果“Settings”中显示“Admin keys”，也可以使用在该页面创建的管理员 API 密钥。在 Claude Enterprise 中，打开“Organization settings → API”并选择 read:analytics。",
   "connections.anthropicOrganizationUnconfirmed": "无法确认这两个密钥属于同一个 Anthropic 组织。请为另一个组织添加连接以保留此处的历史记录。",
   "connections.anthropicKeyUpdated": "Anthropic API 密钥已更新。",
   "connections.openaiBillingLimit": "OpenAI 报告了支出或额度上限。请在 OpenAI API Platform 查看组织的账单和使用限额。",

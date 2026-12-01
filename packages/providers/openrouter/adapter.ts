@@ -27,11 +27,12 @@ export const openRouterActivity: Adapter = {
     if (!Array.isArray(report.data)) throw new ProviderError('invalid_response')
     const period = previousUtcDay(ctx.asOf)
     const date = period.periodStart.slice(0,10)
+    const midnight = date + ' 00:00:00'
     const seen = new Set<string>()
     const totals = new Map<typeof activityFields[number][1],string>()
     for (const item of report.data) {
       const row = object(item)
-      if (row.date !== date || typeof row.model !== 'string' || typeof row.endpoint_id !== 'string' ||
+      if ((row.date !== date && row.date !== midnight) || typeof row.model !== 'string' || typeof row.endpoint_id !== 'string' ||
         typeof row.model_permaslug !== 'string' || typeof row.provider_name !== 'string' || Object.hasOwn(row,'workspace_id')) {
         throw new ProviderError('invalid_response')
       }

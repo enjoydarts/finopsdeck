@@ -133,7 +133,7 @@
   "connections.failedInternal": "Erfassung fehlgeschlagen",
   "connections.failedPermission": "Anbieter hat die Authentifizierung abgelehnt",
   "connections.anthropicReplaceKey": "Anthropic-API-Schlüssel ersetzen",
-  "connections.anthropicReportingAccess": "Verwenden Sie einen Claude-Console-Schlüssel mit Leserechten für Nutzung und Kosten der Organisation oder einen Claude-Enterprise-Schlüssel mit read:analytics. Wählen Sie die Organisation aus.",
+  "connections.anthropicReportingAccess": "Wählen Sie in der Claude Console die gewünschte Organisation. Öffnen Sie „API keys“, setzen Sie „Scope“ auf „Organization“ und verwenden Sie einen persönlichen Schlüssel oder einen Dienstkontoschlüssel. Der Inhaber des Schlüssels muss die Nutzungs- und Kostenberichte der Organisation lesen dürfen. Wenn unter „Settings“ der Eintrag „Admin keys“ angezeigt wird, können Sie auch einen dort erstellten Admin-API-Schlüssel verwenden. Wählen Sie in Claude Enterprise unter „Organization settings → API“ den Bereich read:analytics.",
   "connections.anthropicOrganizationUnconfirmed": "Die Schlüssel konnten keiner gemeinsamen Anthropic-Organisation zugeordnet werden. Fügen Sie für eine andere Organisation eine Verbindung hinzu, um diesen Verlauf zu erhalten.",
   "connections.anthropicKeyUpdated": "Anthropic-API-Schlüssel aktualisiert.",
   "connections.openaiBillingLimit": "OpenAI meldet ein Ausgaben- oder Guthabenlimit. Prüfen Sie Abrechnung und Nutzungslimits der Organisation in der OpenAI API Platform.",

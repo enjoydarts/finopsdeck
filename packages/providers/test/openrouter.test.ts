@@ -145,3 +145,22 @@ test('OpenRouter keeps known balances on Activity errors and preserves rate-limi
     activityResponse({error:{code:500,message:'Fixture service error'}},500)),
   {code:'upstream_error',httpStatus:500})
 })
+
+test('OpenRouter accepts SQL-style midnight only for the exact requested UTC day', async () => {
+  const read = (reportedDate: string) => activityResponse({
+    data:[{...activityRow,date:reportedDate,usage:0.0123}]
+  })
+  const page = await collectProviderPage('openrouter',credentials,observedAt,undefined,read(date+' 00:00:00'))
+  assert.equal(page.error,undefined)
+  const history = await collectProviderHistory('openrouter',credentials,date,observedAt,read(date+' 00:00:00'))
+  for (const collection of [page,history]) {
+    const cost = collection.observations.find(row=>row.metricId === 'openrouter.daily_inference_cost')
+    assert.deepEqual([cost?.periodStart,cost?.periodEnd,cost?.value,cost?.currency],
+      ['2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z','0.0123','USD'])
+  }
+  for (const reportedDate of ['2026-11-28 00:00:00',date+' 00:00:01',date+' 00:00:00+09:00']) {
+    const rejected = await collectProviderPage('openrouter',credentials,observedAt,undefined,read(reportedDate))
+    assert.equal(rejected.error,'invalid_response')
+    assert.equal(rejected.observations.length,3)
+  }
+})

@@ -26,7 +26,6 @@
     return '/connections/' + encodeURIComponent(connectionId) + '/resource?' +
       new URLSearchParams({ resource: resourceId });
   }
-  const sourceKeys = { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' } as const;
   const sourceStatusKeys = { available: 'history.available', no_data: 'history.noData', unavailable: 'history.unavailable' } as const;
   const statuses = { pending: 'history.pending', completed: 'history.completed', failed: 'history.failed', canceled: 'history.canceled' } as const;
 </script>
@@ -102,7 +101,7 @@
       <summary>{t(locale, 'connections.anthropicReplaceKey')}</summary>
       <div class="disclosure-body">
         <p>{t(locale, 'connections.anthropicReportingAccess')}</p>
-        <p><a href="https://platform.claude.com/docs/en/manage-claude/admin-api-keys" target="_blank" rel="noreferrer">
+        <p><a href="https://platform.claude.com/docs/en/manage-claude/usage-cost-api#authentication" target="_blank" rel="noreferrer">
           {t(locale, 'connectionGuide.reference')}
         </a></p>
         <form method="POST" action="?/replaceAnthropic" class="stack-form">
@@ -118,11 +117,10 @@
   {#if data.sources.length}
     <dl class="data-facts">
       {#each data.sources as source (source.id)}
-        {@const key = lookup(sourceKeys, source.id)}
         {@const statusKey = lookup(sourceStatusKeys, source.status)}
-        {#if key && statusKey}
+        {#if statusKey}
           <div>
-            <dt>{t(locale, key)}</dt>
+            <dt>{source.label}</dt>
             <dd>{t(locale, statusKey)}
               {#if source.error} · {collectionError(locale, source.error)}{/if}
             </dd>

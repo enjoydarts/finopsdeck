@@ -1,7 +1,7 @@
 {
   "name": "Anthropic",
   "description": "Usage et coût déclaré de l’organisation sur 31 jours UTC complets au maximum.",
-  "permissions": "Dans Claude Console, utilisez une clé API d’administration ou une clé personnelle ou de compte de service autorisée à lire les rapports de l’organisation et sans restriction d’espace de travail. Les clés d’inférence limitées à un espace de travail ne permettent pas de lire ces rapports. Pour Claude Enterprise, utilisez une clé avec le droit read:analytics.",
+  "permissions": "Dans la Claude Console, sélectionnez l’organisation à suivre. Ouvrez « API keys », réglez « Scope » sur « Organization » et utilisez une clé personnelle ou de compte de service. Son titulaire doit pouvoir lire les rapports d’utilisation et de coûts de l’organisation. Une clé limitée à un espace de travail ne permet pas de lire les rapports de l’organisation. Si « Admin keys » apparaît dans « Settings », vous pouvez aussi y créer une clé API d’administration. Dans Claude Enterprise, ouvrez « Organization settings → API » et sélectionnez read:analytics.",
   "apiKey": "Clé API",
   "daily_cost": "Coût quotidien déclaré (UTC)",
   "daily_requests": "Requêtes quotidiennes (UTC)",

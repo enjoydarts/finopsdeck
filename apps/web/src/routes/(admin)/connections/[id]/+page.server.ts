@@ -15,6 +15,7 @@ import { enqueueConnection } from '$lib/server/collector';
 import { replaceAnthropicKey } from '$lib/server/anthropic-key-recovery';
 import { readForm } from '$lib/server/forms';
 import { outboundProviders } from '$lib/server/outbound-providers';
+import { lookup } from '$lib/ui/measurements';
 import { providerHistoryCadence } from '../../../../../../../packages/providers/src/index.ts';
 import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
@@ -42,13 +43,29 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
 }
 
-async function sourcesFor(db: D1Database,id: string): Promise<CollectionSource[]> {
+type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance';
+const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
+  cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
+  openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
+  anthropic: {
+    '/v1/organizations/analytics/cost': 'history.billing',
+    '/v1/organizations/analytics/cost_report': 'history.billing',
+    '/v1/organizations/cost_report': 'history.billing',
+    '/v1/organizations/analytics/usage': 'history.analytics',
+    '/v1/organizations/analytics/usage_report': 'history.analytics',
+    '/v1/organizations/usage_report/messages': 'history.analytics'
+  }
+};
+
+async function sourcesFor(db: D1Database,id: string, labels: Readonly<Record<string, SourceLabel>>) {
   const raw = await db.prepare('SELECT collection_sources FROM connections WHERE id = ?')
     .bind(id).first<string>('collection_sources');
   if (!raw) return [];
   try {
-    return (JSON.parse(raw) as CollectionSource[]).filter(({id,status}) =>
-      ['billing','inventory','analytics'].includes(id) && ['available','no_data','unavailable'].includes(status));
+    return (JSON.parse(raw) as CollectionSource[]).flatMap(source => {
+      const label = lookup(labels,source.id);
+      return label && ['available','no_data','unavailable'].includes(source.status) ? [{ ...source,label }] : [];
+    });
   } catch {
     return [];
   }
@@ -63,9 +80,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const cadence: 'day' | 'month' | undefined = providerHistoryCadence(found.providerId);
   const requestedView = url.searchParams.get('view');
   const resourcePage = url.searchParams.get('resources') ?? '';
+  const labels = lookup(sourceLabels,found.providerId);
   const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows, legacyPostmark] = await Promise.all([
     found.providerId === 'cloudflare' ? collectionInventory(db, found.id, 'cloudflare.d1_storage', page) : null,
-    found.providerId === 'cloudflare' ? sourcesFor(db,found.id) : [],
+    labels ? sourcesFor(db,found.id,labels) : [],
     cadence ? getBackfill(db,found.id) : null,
     cadence ? authorizationAllowsHistory(locals.env,found.id,found.providerId) : false,
     loadConnectionCapabilities(db, found.id),
@@ -120,8 +138,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const wait = found.lastError === 'rate_limited' ? await db.prepare('SELECT retry_not_before FROM connections WHERE id=?')
     .bind(found.id).first<number>('retry_not_before') : null;
   const retryAt = wait && wait > Date.now() && wait < 8_640_000_000_000_000 ? new Date(wait).toISOString() : null;
+  const reportSources = sources.map(source => ({ ...source, label: t(locals.locale, source.label) }));
   return {
-    retryAt, connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    retryAt, connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: latestHistoryDate(found.providerId)
