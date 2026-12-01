@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "Crediti del conto e disponibilità giornaliera di invio.",
-  "permissions": "Usa credenziali valide per l’intero conto.",
+  "description": "Saldo crediti, quota di invio giornaliera e attività SMS giornaliera in crediti.",
+  "permissions": "Crea un token API dedicato all’account in Impostazioni → Sviluppatori → Token API. Il token consente anche di inviare messaggi. FinOpsDeck legge il profilo e l’elenco dei messaggi del giorno scelto e salva solo i totali dell’account.",
   "account_credits": "Crediti del conto",
   "credit_limit": "Limite di credito",
-  "daily_message_limit": "Limite giornaliero di messaggi",
-  "daily_messages_remaining": "Messaggi rimanenti oggi",
+  "daily_message_limit": "Limite giornaliero di invio in segmenti SMS",
+  "daily_messages_remaining": "Segmenti SMS disponibili oggi",
   "keyId": "ID del token",
-  "apiKey": "Chiave o token API"
+  "apiKey": "Segreto del token",
+  "daily_sent_messages": "Messaggi inviati al giorno",
+  "daily_received_messages": "Messaggi ricevuti al giorno",
+  "daily_sent_parts": "Segmenti SMS inviati al giorno",
+  "daily_received_parts": "Segmenti SMS ricevuti al giorno",
+  "daily_sent_credits": "Crediti per messaggi inviati al giorno",
+  "daily_received_credits": "Crediti per messaggi ricevuti al giorno"
 }

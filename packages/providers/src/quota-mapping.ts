@@ -37,6 +37,15 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['mailtrap',['sandbox_sent','sandbox_forwarded','sending_sent','marketing_sent'].map((meter): Rule => ({
+    used:'cycle_'+meter+'_used',limit:'cycle_'+meter+'_limit',kind:'included',usageKind:'gauge',
+    unit:'emails',scope:'account',resourcePattern:/^billing\/subscription$/,
+    windowType:'billing',sourceRef:'mailtrap.billing.usage'
+  }))],
+  ['sendgrid',[{
+    used:'emails_used',limit:'email_limit',kind:'included',usageKind:'gauge',unit:'emails',
+    scope:'account',resourcePattern:/^account$/,windowType:'billing',sourceRef:'sendgrid.user.credits'
+  }]],
   ['sumologic',[
     {used:'resource_quota_remaining',limit:'resource_quota',kind:'hard_limit',usageKind:'gauge',remaining:true,
       unit:'count',scope:'resource',resourcePattern:/^quota\/(?:scheduled-views|partitions|fields|field-extraction-rules)$/,
@@ -145,7 +154,7 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
   if (rule.scope === 'account') {
     const matches = rule.resourcePattern?.test(point.resourceId) ?? point.resourceId === 'account/billing-period/' + point.periodStart;
-    return matches && (rule.windowType === 'instant' || point.periodStart) ? 'account' : null;
+    return matches && (rule.windowType === 'instant' || point.periodStart || point.metricId.startsWith('sendgrid.')) ? 'account' : null;
   }
   const pattern = rule.resourcePattern ?? /^redis\/[a-zA-Z0-9_-]+$/;
   return pattern.test(point.resourceId) ? point.resourceId : null;
@@ -252,7 +261,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   // https://openrouter.ai/docs/api/api-reference/api-keys/get-current-key
   const providerRules = rules.get(providerId);
   if (!providerRules) return [];
-  const requiresWindow = ['apify','aws','hostinger','posthog','turso','upcloud','venice'].includes(providerId);
+  const requiresWindow = ['apify','aws','hostinger','mailtrap','posthog','turso','upcloud','venice'].includes(providerId);
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
@@ -269,7 +278,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       const used = usage[0]!;
       const limit = allowance[0]!;
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
-      if (providerId === 'apify' && rule.windowType === 'billing' &&
+      if (['apify','mailtrap'].includes(providerId) && rule.windowType === 'billing' &&
           (used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;
       if (rule.remaining && rule.windowType!=='instant' && (!used.periodStart?.endsWith('T00:00:00.000Z') ||
           Date.parse(used.periodEnd!) - Date.parse(used.periodStart) !== 86_400_000 || used.resetAt !== used.periodEnd ||
@@ -313,7 +322,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
 
 /** A complete source can confirm that its previously measured pair is now absent. */
 export function retiredProviderQuotaMetrics(providerId:string, refreshed:readonly string[] | undefined, windows:readonly QuotaWindow[]) {
-  if (!refreshed || !['apify','civo','turso','venice'].includes(providerId)) return [];
+  if (!refreshed || !['apify','civo','mailtrap','sendgrid','turso','venice'].includes(providerId)) return [];
   const seen = new Set(refreshed);
   const current = new Set(windows.map(window => window.metricKey));
   const fullKey = (metric:string) => providerId + '.' + metric;

@@ -96,5 +96,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 25 | Sumo Logic | [Audit](sumologic.md) |
 | 25 | Twilio Segment | [Audit](segment.md) |
 | 25 | Algolia | [Audit](algolia.md) |
+| 26 | Twilio SendGrid | [Audit](sendgrid.md) |
+| 26 | Mailtrap | [Audit](mailtrap.md) |
+| 26 | BulkSMS | [Audit](bulksms.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "계정 크레딧과 현재 일일 발송 할당량.",
-  "permissions": "계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "description": "계정 크레딧 잔액, 일일 발송 한도, 일별 SMS 활동과 사용 크레딧을 표시합니다.",
+  "permissions": "설정 → 개발자 → API 토큰에서 계정 전용 토큰을 만드세요. 이 토큰은 메시지를 보낼 수도 있습니다. FinOpsDeck은 프로필과 지정 날짜의 메시지 목록을 읽고 계정 합계만 저장합니다.",
   "account_credits": "계정 크레딧",
   "credit_limit": "크레딧 한도",
-  "daily_message_limit": "일일 메시지 한도",
-  "daily_messages_remaining": "오늘 남은 메시지 수",
+  "daily_message_limit": "일일 발송 한도(SMS 세그먼트)",
+  "daily_messages_remaining": "오늘 남은 SMS 세그먼트",
   "keyId": "토큰 ID",
-  "apiKey": "API 키 또는 토큰"
+  "apiKey": "토큰 비밀값",
+  "daily_sent_messages": "일별 보낸 메시지 수",
+  "daily_received_messages": "일별 받은 메시지 수",
+  "daily_sent_parts": "일별 보낸 SMS 세그먼트 수",
+  "daily_received_parts": "일별 받은 SMS 세그먼트 수",
+  "daily_sent_credits": "일별 보낸 메시지 사용 크레딧",
+  "daily_received_credits": "일별 받은 메시지 사용 크레딧"
 }

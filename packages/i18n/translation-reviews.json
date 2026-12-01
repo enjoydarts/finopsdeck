@@ -140,7 +140,7 @@
     ]
   },
   "provider/sendgrid": {
-    "revision": "162325fc6eaebaa79acff3b4e488a13858d876e2d0fc3e5462113971eca19165",
+    "revision": "9b53cb2f60d126712a5cf3bb04d95e2ceab3ff20f50e83600054d4242329a31f",
     "locales": [
       "de",
       "es",
@@ -742,7 +742,7 @@
     ]
   },
   "provider/bulksms": {
-    "revision": "ea6123b2f4d6e7396733086811075fa3e923b65e763e136bb3d33e624263f2a8",
+    "revision": "434dcedc5d64d507e6ac99119ada85fd4bf0f8a3fd74a1019965ebcfa75c824a",
     "locales": [
       "de",
       "es",
@@ -756,7 +756,7 @@
     ]
   },
   "provider/mailtrap": {
-    "revision": "4f00a4c7920815a95a755d564be7e683e81d7368fee250d780f61a4fe5936812",
+    "revision": "584775976ebe835f70c305030dd1eb5773a229cf7580469de2a3ec9a4690c3c2",
     "locales": [
       "de",
       "es",

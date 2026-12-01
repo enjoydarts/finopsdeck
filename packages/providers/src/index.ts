@@ -35,6 +35,9 @@ import {collectDeepseekPage} from '../deepseek/adapter.ts'
 import {collectMoonshotPage} from '../moonshot/adapter.ts'
 import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
 import {collectAlgoliaPage} from '../algolia/adapter.ts'
+import {collectSendGridPage,sendGridLatestDate} from '../sendgrid/adapter.ts'
+import {collectMailtrapPage,mailtrapReportingDate} from '../mailtrap/adapter.ts'
+import {collectBulkSmsPage} from '../bulksms/adapter.ts'
 import {algoliaHistoryFloor} from '../algolia/definition.ts'
 import {collectSegmentPage} from '../segment/adapter.ts'
 import {collectSumologicPage} from '../sumologic/adapter.ts'
@@ -145,6 +148,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='mailtrap') return collectMailtrapPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
+  if (id==='sendgrid') return collectSendGridPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
+  if (id==='bulksms') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectBulkSmsPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='algolia') return collectAlgoliaPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='segment') return collectSegmentPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='sumologic') return collectSumologicPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
@@ -277,7 +286,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['algolia','bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','moonshot','nanogpt','plivo','postmark','resend','segment','telnyx'].includes(id)) return 'day'
+  if (['algolia','bird','brevo','bulksms','cloudflare','dataforseo','hanzo','hostinger','mailgun','mailtrap','moonshot','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -335,10 +344,18 @@ export async function collectProviderHistory(
   const start = instant(date + 'T00:00:00Z',true)
   const end = new Date(Date.parse(start) + 86_400_000).toISOString()
   const now = instant(observedAt,true)
-  if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now) throw new ProviderError('invalid_timestamp')
+  if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now ||
+      (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
+      (id==='mailtrap'&&date>mailtrapReportingDate(now))) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='mailtrap') return collectMailtrapPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
+  if (id==='sendgrid') return collectSendGridPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
+  if (id==='bulksms') {
+    if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
+    return collectBulkSmsPage(declared,credentials,now,fetcher,date,receivedAt)
+  }
   if (id==='algolia') return collectAlgoliaPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id==='segment') return collectSegmentPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id==='moonshot') return collectMoonshotPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
@@ -449,7 +466,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['brevo','bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['brevo','bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','sendgrid','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
@@ -475,7 +492,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if (['aws','circleci','civo','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','bulksms','circleci','civo','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 
@@ -495,7 +512,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   throw new ProviderError('upstream_error')
 }
 
-/** One cancellable collection partition. Historical partitions use a closed UTC date. */
+/** One cancellable collection partition. Historical partitions use a closed source reporting date. */
 export async function syncProviderPage(id: string, credentials: Record<string,string>, request: ProviderSyncRequest,
   fetcher: typeof fetch = fetch): Promise<CollectionPage> {
   const signal = request.signal

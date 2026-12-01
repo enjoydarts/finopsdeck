@@ -23,9 +23,11 @@ export const commsGuides: readonly (readonly [string,ConnectionGuide])[] = [
       ['copy','Token ID','keyId'],['copy','Token secret','apiKey']]
   }],
   ['mailtrap',{
-    url:'https://docs.mailtrap.io/developers/email-sending/stats',
+    url:'https://docs.mailtrap.io/api-docs',
     steps:[['open','Mailtrap → Settings → API Tokens'],
-      ['choose','Add token → Email Sending → select the whole account'],
+      ['choose','Add token → select the account'],
+      ['assign','Email Sending Domains → Viewer'],
+      ['assign','Account → Viewer'],
       ['copy','API token','apiKey'],['copy','Account URL → accounts/{account_id}','accountId']]
   }]
 ]

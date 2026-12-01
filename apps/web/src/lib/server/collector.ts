@@ -19,7 +19,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','sumologic','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','mailtrap','railway','sendgrid','sentry','sumologic','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -216,8 +216,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','circleci','civo','dataforseo','deepseek','dnsimple','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
-  'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
+const receiptStampedReports = new Set(['aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','dataforseo','deepseek','dnsimple','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
+  'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','mailtrap','matmul_cloud','mistral','northflank','novita','railway','runpod','sendgrid','sentry',
   'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
@@ -312,10 +312,16 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       const receiptStamped = receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
-        receivedAt:['algolia','brevo','fastly','hanzo','moonshot','nanogpt','postmark','resend','segment'].includes(target.providerId) ? receiptClock : undefined});
+        cursor:['mailtrap','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
+        receivedAt:['algolia','brevo','bulksms','fastly','hanzo','mailtrap','moonshot','nanogpt','postmark','resend','segment','sendgrid'].includes(target.providerId)
+          ? receiptClock : undefined});
+      if (['mailtrap','sendgrid'].includes(target.providerId)) {
+        afterResource = page.nextCursor ?? null;
+        if (afterResource) status = 'pending';
+      }
       if (receiptStamped) {
         receivedAt = receiptClock();
-        page = observeAtReceipt(page,receivedAt);
+        if (!['bulksms','mailtrap','sendgrid'].includes(target.providerId)) page = observeAtReceipt(page,receivedAt);
       }
     }
     planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
@@ -415,7 +421,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // These reads preserve receipt times for independent sources.
-      if (!['algolia','apify','deepseek','mailersend','segment','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      if (!['algolia','apify','bulksms','deepseek','mailersend','mailtrap','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
@@ -474,7 +480,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       .bind(retry.notBefore,sources,retry.notBefore,retry.count,...lease).run();
     return;
   }
-  const {nextCursor} = page;
+  const retryCurrentPage = ['mailtrap','sendgrid'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3;
+  const nextCursor = retryCurrentPage ? target.cursor : page.nextCursor;
   const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
     ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
     ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
@@ -506,7 +513,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
-  const refreshJob = ['algolia','deepseek','segment','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
+  const refreshJob = ['algolia','bulksms','deepseek','mailtrap','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'fal') {
@@ -552,7 +559,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['brevo','dataforseo','turso','mailersend','telnyx'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['brevo','dataforseo','turso','mailersend','mailtrap','sendgrid','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))
@@ -566,7 +573,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
         resource_inventory_at = COALESCE(?,resource_inventory_at), lease_token = NULL, lease_until = NULL,
         retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?
-    `).bind(error,retry.notBefore || Date.now(),nextCursor,scanStartedAt,sources,
+    `).bind(retryCurrentPage ? target.lastError : error,retry.notBefore || Date.now(),nextCursor ?? null,scanStartedAt,sources,
       historyInventory ? job.observedAt : null,retry.notBefore,retry.count,...lease));
     const results = await DB.batch(writes);
     if (results.at(-1)?.meta.changes && !retry.notBefore) await enqueueConnection(env,job.connectionId);
@@ -580,7 +587,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       SELECT 1 FROM collection_resources r WHERE r.connection_id = metric_current.connection_id
       AND r.resource_id = metric_current.resource_id AND r.seen_at >= ?
     )`;
-  if (refreshed === undefined && !resourceCollection && target.providerId!=='brevo' &&
+  if (refreshed === undefined && !resourceCollection && !['brevo','mailtrap','sendgrid'].includes(target.providerId) &&
       (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
     writes.push(
@@ -593,7 +600,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     );
   }
   // These collectors return inventory only after a complete scan. Independent reports can fail.
-  if (resources !== undefined && !resourceCollection && (refreshed === undefined || !error || ['aws','gandi'].includes(target.providerId))) {
+  if (resources !== undefined && !resourceCollection && !['mailtrap','sendgrid'].includes(target.providerId) &&
+      (refreshed === undefined || !error || ['aws','gandi'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM collection_resources WHERE connection_id = ? AND seen_at < ?
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

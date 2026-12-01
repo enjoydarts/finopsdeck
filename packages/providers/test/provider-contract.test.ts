@@ -245,3 +245,25 @@ test('sync dispatch preserves offline fixture results and cancellation', async (
   assert.equal((await syncProviderPage('fixture',{},request)).observations[0]?.value,'42.5')
   await assert.rejects(syncProviderPage('fixture',{}, {...request,signal:AbortSignal.abort()}),{name:'AbortError'})
 })
+
+test('communication inventory and allowances do not prove inaccessible usage or currency billing',()=>{
+  for(const [id,metricId,source,signal] of [
+    ['bulksms','daily_messages_remaining','bulksms-message-counts','quotas'],
+    ['mailtrap','accessible_accounts','account/42/mailtrap-sending-stats','resources'],
+    ['sendgrid','visible_subusers','sendgrid-stats','resources']
+  ] as const){
+    const contract=findProviderContract(id)!
+    assert.equal(contract.verification,'experimental')
+    assert.equal(contract.verificationByCapability.billing,'planned')
+    assert.equal(contract.verificationByCapability.nativeFocus,'planned')
+    assert.equal(providerHistoryCadence(id),'day')
+    const report=discoverConnectionCapabilities(id,{
+      observations:[{metricId:id+'.'+metricId,resourceId:'account',kind:'gauge',unit:'count',
+        value:'0',observedAt:'2026-11-01T00:00:00.000Z',source:'api',quality:'actual',coverage:'account',completeness:'complete'}],
+      sources:[{id:source,status:'unavailable',error:'unauthorized'}]
+    })
+    assert.equal(report.usage,'permission_required')
+    assert.equal(report[signal],'supported')
+    assert.equal(report.billing,'unknown')
+  }
+})

@@ -181,9 +181,11 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
       ['open', 'SendGrid → Settings → API Keys'],
       ['choose', 'Create API Key → Custom Access'],
       ['assign', 'user.credits.read'],
-      ['assign', 'stats.global.read'],
+      ['assign', 'user.account.read, stats.global.read'],
+      ['assign', 'subusers.read, subusers.stats.read, subusers.credits.read'],
       ['choose', 'Create & View'],
-      ['copy', 'API key', 'apiKey']
+      ['copy', 'API key', 'apiKey'],
+      ['copy', 'global | eu', 'region']
     ]
   }],
   ['deepseek', {

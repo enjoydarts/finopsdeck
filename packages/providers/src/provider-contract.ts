@@ -17,6 +17,7 @@ import {postmarkMetadata} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
 import {moonshotDefinition} from '../moonshot/definition.ts'
 import {algoliaDefinition} from '../algolia/definition.ts'
+import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
@@ -74,6 +75,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     balance:['atlas-balance'],resources:['atlas-model-key-costs','atlas-model-key-usage']},
   bird:{balance:['bird-legacy-balance','bird-wallets'],usage:birdDailySources,historicalUsage:birdDailySources,
     quotas:['bird-workspace-quotas','bird-workspace-rates']},
+  bulksms:{balance:['bulksms-profile'],quotas:['bulksms-profile'],
+    usage:['bulksms-message-counts','bulksms-message-parts','bulksms-message-credits'],
+    historicalUsage:['bulksms-message-counts','bulksms-message-parts','bulksms-message-credits']},
   brevo:{balance:[brevoSources.plans],quotas:[brevoSources.verticals,brevoSources.master,brevoSources.child],
     usage:[brevoSources.today,brevoSources.email,brevoSources.sms],historicalUsage:[brevoSources.email,brevoSources.sms],
     resources:[brevoSources.inventory,brevoSources.child]},
@@ -139,6 +143,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   mailersend:{usage:['mailersend-account','mailersend-api-quota','mailersend-daily-analytics','mailersend-domain-analytics'],
     quotas:['mailersend-account','mailersend-api-quota'],resources:['mailersend-domains'],
     historicalUsage:['mailersend-daily-analytics','mailersend-domain-analytics']},
+  mailtrap:{usage:['mailtrap-sending-stats','mailtrap-marketing-stats'],
+    quotas:['mailtrap-billing-usage'],resources:['mailtrap-accounts'],
+    historicalUsage:['mailtrap-sending-stats','mailtrap-marketing-stats']},
   matmul_cloud:{billing:['matmul-ledger'],balance:['matmul-billing'],usage:['matmul-instances'],quotas:['matmul-billing'],
     resources:['matmul-ledger','matmul-instances'],historicalUsage:['matmul-ledger'],pricing:['matmul-offers','matmul-instances']},
   mistral:{usage:['mistral-usage-total','mistral-usage-detail'],quotas:['mistral-overage','mistral-rates','mistral-spending-limits'],
@@ -172,6 +179,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
+  sendgrid:{usage:['sendgrid-stats','sendgrid-contacts','sendgrid-subuser-stats'],
+    quotas:['sendgrid-credits','sendgrid-subuser-credits'],resources:['sendgrid-subusers'],
+    historicalUsage:['sendgrid-stats','sendgrid-subuser-stats']},
   sentry:{usage:sentryStatsSources,resources:['sentry-inventory'],historicalUsage:sentryStatsSources},
   segment:{usage:[...segmentWorkspace,...segmentResources],historicalUsage:[...segmentWorkspace,...segmentResources],resources:segmentResources},
   siliconflow:{balance:['siliconflow-international-wallet'],resources:['siliconflow-international-models']},
@@ -245,6 +255,7 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   if (provider.id === 'resend') return {...fallback,...resendDefinition.metadata?.[key]}
   if (provider.id === 'moonshot') return {...fallback,...moonshotDefinition.metadata?.[key]}
   if (provider.id === 'algolia') return {...fallback,...algoliaDefinition.metadata?.[key]}
+  if (provider.id === 'sendgrid') return {...fallback,...sendGridDefinition.metadata?.[key]}
   if (provider.id === 'deepseek') {
     const models=key.startsWith('model_')||key==='visible_models'
     const files=key.startsWith('listed_file')
@@ -544,7 +555,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources || id==='algolia' ||
+  if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources || id==='algolia' || id==='sendgrid' ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
       'betterstack','brevo','bunny','cloudinary','deepseek','elevenlabs','fal','mailersend','mistral','moonshot','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
@@ -556,7 +567,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','grafana','heroku','hyperstack','matmul_cloud','mistral','novita','railway','runpod','upcloud',
     'venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
-  if (['algolia','brevo','cloudflare','oci','mailgun','mailersend','mailjet','moonshot','resend'].includes(id) || organizationBillingProviders.has(id) ||
+  if (['algolia','brevo','cloudflare','oci','mailgun','mailersend','mailjet','moonshot','resend','sendgrid'].includes(id) || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
@@ -566,7 +577,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (['algolia','deepseek','moonshot','segment','siliconflow','sumologic'].includes(id)) {
+  if (['algolia','bulksms','deepseek','mailtrap','moonshot','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -712,9 +723,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+      'bird','brevo','bulksms','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','postmark','sentry','telnyx'].includes(id)
+    const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','postmark','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -735,7 +746,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       ['gandi','bird'].includes(id) && key === 'balance' ||
       id === 'civo' && key === 'quotas' ||
       id === 'gitlab' && key === 'quotas' ||
-      ['bird','mailersend','mailgun','telnyx'].includes(id) && key === 'quotas' ||
+      ['bird','bulksms','mailersend','mailgun','mailtrap','sendgrid','telnyx'].includes(id) && key === 'quotas' ||
+      id==='bulksms'&&key==='balance' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources') ||
       id === 'dataforseo' && ['quotas','pricing'].includes(key) ||
@@ -805,6 +817,16 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       states.resources = 'supported'
       continue
     }
+    if (['mailtrap.accessible_accounts','sendgrid.visible_subusers','sendgrid.subuser_disabled'].includes(point.metricId)) {
+      states.resources = 'supported'
+      continue
+    }
+    if (['bulksms.daily_messages_remaining','sendgrid.emails_remaining','sendgrid.subuser_credits_remaining',
+      'sendgrid.subuser_credits_unlimited'].includes(point.metricId)) {
+      states.quotas = 'supported'
+      continue
+    }
+    if (['sendgrid.account_paid','sendgrid.sender_reputation'].includes(point.metricId)) continue
     if (point.metricId === 'nanogpt.subscription_active') continue
     if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
     if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited') states.quotas = 'supported'

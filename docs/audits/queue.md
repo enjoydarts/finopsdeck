@@ -20,7 +20,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Brevo | Experimental | [Batch 23](brevo.md) | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
 | Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
 | BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
-| BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
+| BulkSMS | Experimental | [Batch 26](bulksms.md) | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
 | bunny.net | Experimental | [Batch 17](bunny.md) | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
 | CircleCI | Experimental | [Batch 18](circleci.md) | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
 | Civo | Experimental | [Batch 19](civo.md) | [Vendor documentation](https://www.civo.com/api/quota) |
@@ -56,7 +56,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | MailerSend | Experimental | [Batch 20](mailersend.md) | [Vendor documentation](https://developers.mailersend.com/api/v1/account/account) |
 | Mailgun | Experimental | [Batch 20](mailgun.md) | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
 | Mailjet | Experimental | [Batch 20](mailjet.md) | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
-| Mailtrap | Experimental | Pending | [Vendor documentation](https://mailtrap.io/blog/email-sending-stats-api-launch/) |
+| Mailtrap | Experimental | [Batch 26](mailtrap.md) | [Vendor documentation](https://docs.mailtrap.io/api-docs) |
 | MatMul Cloud | Experimental | [Batch 14](matmul-cloud.md) | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
 | Mistral AI | Experimental | [Batch 13](mistral.md) | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
 | MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
@@ -96,7 +96,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Turso | Experimental | [Batch 16](turso.md) | [Vendor documentation](https://docs.turso.tech/api-reference/organizations/invoices) |
 | Twilio | Experimental | [Batch 16](twilio.md) | [Vendor documentation](https://www.twilio.com/docs/usage/billing) |
 | Twilio Segment | Experimental | [Batch 25](segment.md) | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
-| Twilio SendGrid | Experimental | Pending | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
+| Twilio SendGrid | Experimental | [Batch 26](sendgrid.md) | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
 | UpCloud | Experimental | [Batch 9](upcloud.md) | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
 | Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
 | Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |

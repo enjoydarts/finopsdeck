@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "Kontoguthaben und aktuelles tägliches Versandkontingent.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Konto.",
+  "description": "Kontoguthaben, tägliches Sendelimit und tägliche SMS-Nutzung in Credits.",
+  "permissions": "Unter Einstellungen → Entwickler → API-Tokens ein eigenes Konto-Token erstellen. Es kann auch Nachrichten senden. FinOpsDeck liest das Profil und die Nachrichtenliste für den gewählten Tag und speichert nur Kontosummen.",
   "account_credits": "Kontoguthaben",
   "credit_limit": "Kreditlimit",
-  "daily_message_limit": "Tägliches Nachrichtenlimit",
-  "daily_messages_remaining": "Heute verbleibende Nachrichten",
+  "daily_message_limit": "Tägliches Sendelimit in SMS-Teilen",
+  "daily_messages_remaining": "Heute verbleibende SMS-Teile",
   "keyId": "Token-ID",
-  "apiKey": "API-Schlüssel oder Token"
+  "apiKey": "Token-Geheimnis",
+  "daily_sent_messages": "Gesendete Nachrichten pro Tag",
+  "daily_received_messages": "Empfangene Nachrichten pro Tag",
+  "daily_sent_parts": "Gesendete SMS-Teile pro Tag",
+  "daily_received_parts": "Empfangene SMS-Teile pro Tag",
+  "daily_sent_credits": "Credits für gesendete Nachrichten pro Tag",
+  "daily_received_credits": "Credits für empfangene Nachrichten pro Tag"
 }

@@ -32,6 +32,7 @@ import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
 import {emailRead,emailReadOrigins,isEmailProvider} from './email-reads.ts'
 import {aiAccountOrigins,aiAccountRead,isAiAccountProvider,validateMoonshotCredentials,type MoonshotRead} from './ai-account-reads.ts'
 import {auditedSaasOrigin,auditedSaasRead,sumoOAuthCredential,type SegmentRead} from './saas-report-reads.ts'
+import {communicationReportRead,isCommunicationReport,isCommunicationReportAuth} from './communication-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -39,6 +40,13 @@ import { currency, instant, object, parseLosslessJson } from './validation.ts'
 export interface Endpoint {
   readonly segmentRead?:SegmentRead
   readonly algoliaIndex?:true
+  readonly sendGridDate?:string
+  readonly sendGridOffset?:number
+  readonly sendGridSubusers?:readonly string[]
+  readonly sendGridSubuser?:string
+  readonly mailtrapDate?:string
+  readonly bulkSmsDate?:string
+  readonly bulkSmsBeforeId?:string
   readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
@@ -58,7 +66,7 @@ export interface Endpoint {
   readonly awsNextToken?: string
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -305,6 +313,10 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      const communicationReport=isCommunicationReportAuth(auth)
+      if (communicationReport&&response.ok&&(response.status!==200||
+        ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
+          .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
       const saasReport=auditedSaasOrigin(requestUrl)
       if (saasReport&&response.ok&&(response.status!==200||['content-range','x-next-page','x-next-cursor','x-has-more'].some(name=>responseHeaders.has(name))||
         /(?:^|;)\s*rel\s*=\s*["']?next\b/i.test(responseHeaders.get('link')??''))) throw new ProviderError('invalid_response')
@@ -418,6 +430,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
             (Number.isSafeInteger(milliseconds)?milliseconds:undefined),429)
         }
         if (sentry) throw new ProviderError('rate_limited',retryTimestamp(response,'sentry'),429)
+        if (auth==='sendgrid-report-read') throw rateLimitError(response,'unix')
         if (auth === 'fastly') throw new ProviderError('rate_limited',retryTimestamp(response,'fastly'),429)
         throw rateLimitError(response,digitalOcean || hetzner ? 'digitalocean' : auth === 'datadog' || northflank || supabase ? 'relative' :
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
@@ -427,8 +440,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
-        ...(saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
+        rejectDuplicateKeys:communicationReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        ...(communicationReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}
     })()])
@@ -452,6 +465,15 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   if (endpoint.auth==='sumo-oauth') sumoOAuthCredential(manifest,credentials)
   else validateCredentials(manifest, credentials)
+  if(isCommunicationReport(manifest.id,endpoint)){
+    const {url,init}=communicationReportRead(manifest,endpoint,credentials)
+    let used=false
+    return {origin:url.origin,async get(cursor){
+      if(used||cursor!==undefined)throw new ProviderError('unsupported_cursor')
+      used=true
+      return (await fetchProviderJson(url,()=>init,fetcher,deadline,endpoint.auth)).payload
+    }}
+  }
   if (['algolia','segment','sumologic'].includes(manifest.id)||endpoint.segmentRead!==undefined||endpoint.algoliaIndex!==undefined||endpoint.auth==='sumo-oauth') {
     const read=auditedSaasRead(manifest,endpoint,credentials,asOf)
     let pages=0,next:string|number|undefined
@@ -1304,12 +1326,6 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
         if (manifest.id !== 'pagerduty' || requestUrl.pathname !== '/licenses' || body !== undefined) throw new ProviderError('invalid_manifest')
         headers.authorization = 'Token token=' + credentials.apiKey
         headers.accept = 'application/vnd.pagerduty+json;version=2'
-      }
-      else if (endpoint.auth === 'mailtrap') {
-        const stats = '/api/accounts/' + credentials.accountId + '/stats'
-        if (manifest.id !== 'mailtrap' || requestUrl.origin !== 'https://mailtrap.io' ||
-          ![stats,stats + '/domains'].includes(requestUrl.pathname) || body !== undefined) throw new ProviderError('invalid_manifest')
-        headers['api-token'] = credentials.apiKey!
       }
       else if (endpoint.auth === 'hyperstack') {
         const path = requestUrl.pathname + requestUrl.search

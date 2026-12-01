@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "账户点数及当前每日发送额度。",
-  "permissions": "请使用可访问整个账户的凭据。",
+  "description": "账户积分余额、每日发送额度及每日短信收发量和积分消耗。",
+  "permissions": "在设置 → 开发者 → API 令牌中为账户创建专用令牌。此令牌也可发送短信。FinOpsDeck 读取账户资料和指定日期的短信列表，仅保存账户汇总数据。",
   "account_credits": "账户点数",
   "credit_limit": "信用上限",
-  "daily_message_limit": "每日消息上限",
-  "daily_messages_remaining": "今日剩余消息数",
+  "daily_message_limit": "每日发送上限（短信分段数）",
+  "daily_messages_remaining": "今日剩余短信分段数",
   "keyId": "令牌 ID",
-  "apiKey": "API 密钥或令牌"
+  "apiKey": "令牌密钥",
+  "daily_sent_messages": "每日发送短信数",
+  "daily_received_messages": "每日接收短信数",
+  "daily_sent_parts": "每日发送短信分段数",
+  "daily_received_parts": "每日接收短信分段数",
+  "daily_sent_credits": "每日发送短信消耗积分",
+  "daily_received_credits": "每日接收短信消耗积分"
 }

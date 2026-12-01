@@ -33,6 +33,27 @@ test('Hostinger Reach quotas require an exact active UTC month and the same orde
   assert.deepEqual(mapProviderQuotaWindows('hostinger','first',[{...used,observedAt:periodEnd},{...limit,observedAt:periodEnd}]),[]);
 });
 
+test('communication allowances preserve report scope, known boundaries and explicit zero', () => {
+  const used:ProviderObservation = {metricId:'mailtrap.cycle_sending_sent_used',resourceId:'billing/subscription',kind:'gauge',
+    value:'0',unit:'emails',observedAt,periodStart:start,periodEnd:end,resetAt:end,
+    source:'api',quality:'actual',coverage:'account',completeness:'complete'};
+  const limit:ProviderObservation = {...used,metricId:'mailtrap.cycle_sending_sent_limit',kind:'limit',value:'0'};
+  const [cycle] = mapProviderQuotaWindows('mailtrap','connection',[used,limit]);
+  assert.deepEqual([cycle?.scopeId,cycle?.used,cycle?.limit,cycle?.windowStart,cycle?.resetAt,cycle?.timezone],
+    ['account','0','0',start,end,null]);
+  for (const invalid of [{...limit,resourceId:'account/42/sending'}, {...limit,periodStart:undefined}, {...limit,observedAt:later}]) {
+    assert.deepEqual(mapProviderQuotaWindows('mailtrap','connection',[used,invalid]),[]);
+  }
+  const credits:ProviderObservation = {...used,metricId:'sendgrid.emails_used',resourceId:'account',value:'100',
+    periodStart:undefined,periodEnd:undefined,resetAt:undefined};
+  const allowance:ProviderObservation = {...credits,metricId:'sendgrid.email_limit',kind:'limit',value:'80'};
+  const [sendGrid] = mapProviderQuotaWindows('sendgrid','connection',[credits,allowance]);
+  assert.deepEqual([sendGrid?.scopeId,sendGrid?.used,sendGrid?.limit,sendGrid?.windowStart,sendGrid?.resetAt,sendGrid?.timezone],
+    ['account','100','80',null,null,null]);
+  assert.deepEqual(retiredProviderQuotaMetrics('sendgrid',[credits.metricId],[]),[]);
+  assert.deepEqual(retiredProviderQuotaMetrics('sendgrid',[credits.metricId,allowance.metricId],[]),[credits.metricId]);
+});
+
 test('Turso quotas require the same active resource and UTC window and retain an explicit unlimited allowance',() => {
   const usage:ProviderObservation = {metricId:'turso.organization_rows_read',resourceId:'organization/demo',kind:'period_total',
     value:'100',unit:'rows',observedAt,periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z',

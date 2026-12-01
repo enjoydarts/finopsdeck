@@ -70,7 +70,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     loadConnectionCapabilities(db, found.id),
     db.prepare(`SELECT DISTINCT ${financialMetricKind} AS kind FROM metric_current m
       WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)
-        AND m.metric_id NOT IN ('deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
+        AND m.metric_id NOT IN ('bulksms.daily_messages_remaining','mailtrap.accessible_accounts',
+          'sendgrid.visible_subusers','sendgrid.subuser_disabled','sendgrid.account_paid','sendgrid.sender_reputation',
+          'sendgrid.emails_remaining','sendgrid.subuser_credits_remaining','sendgrid.subuser_credits_unlimited',
+          'deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
           'deepseek.model_context_window_tokens','deepseek.model_max_output_tokens','siliconflow.model_listed','siliconflow.visible_model_count')`)
       .bind(found.id).all<{kind: string}>(),
     db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)

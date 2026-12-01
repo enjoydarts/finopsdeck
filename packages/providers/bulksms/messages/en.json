@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "Account credits and the current daily sending allowance.",
-  "permissions": "Use credentials for the whole account.",
+  "description": "Account credit balance, daily sending allowance and daily SMS activity in native credits.",
+  "permissions": "Create a dedicated account API token in Settings → Developers → API Tokens. The token can also send messages. FinOpsDeck reads the profile and dated message list and stores only account totals.",
   "account_credits": "Account credits",
   "credit_limit": "Credit limit",
-  "daily_message_limit": "Daily message limit",
-  "daily_messages_remaining": "Messages remaining today",
+  "daily_message_limit": "Daily sending limit in SMS parts",
+  "daily_messages_remaining": "SMS parts remaining today",
   "keyId": "Token ID",
-  "apiKey": "API key or token"
+  "apiKey": "Token secret",
+  "daily_sent_messages": "Sent messages per day",
+  "daily_received_messages": "Received messages per day",
+  "daily_sent_parts": "Sent SMS parts per day",
+  "daily_received_parts": "Received SMS parts per day",
+  "daily_sent_credits": "Credits for sent messages per day",
+  "daily_received_credits": "Credits for received messages per day"
 }

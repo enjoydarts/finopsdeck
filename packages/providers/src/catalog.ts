@@ -26,6 +26,7 @@ import {resendDefinition} from '../resend/definition.ts'
 import {deepseekMetrics} from '../deepseek/definition.ts'
 import {moonshotDefinition} from '../moonshot/definition.ts'
 import {algoliaDefinition} from '../algolia/definition.ts'
+import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
@@ -64,7 +65,7 @@ function manifest(def: ProviderDefinition): Manifest {
   const additionalScopes: Record<string,readonly string[]> = {
     aws: ['freetier:GetFreeTierUsage'], qdrant: ['read:payment_information'],
     supabase: ['organizations_read','organization_projects_read','analytics_usage_read','infra_add_ons_read','organization_admin_read'],
-    fal: ['auth:keys:read','account:users:read'], sendgrid: ['stats.global.read'],
+    fal: ['auth:keys:read','account:users:read'],
     mailersend: ['analytics_read','domains_read']
   }
   const origins = typeof def.origin === 'string' ? [def.origin] : def.origin ?? []
@@ -261,11 +262,7 @@ export const providerCatalog: readonly Manifest[] = [
     ],
     metrics:[['account_balance','money','balance']]
   }),
-  manifest({
-    id:'sendgrid', name:'Twilio SendGrid', category:'email', docsUrl:'https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance',
-    origin:'https://api.sendgrid.com', capabilities:['usage','quota'], auth:'api_key', risk:'read_only', scopes:['user.credits.read'],
-    metrics:[['emails_used','emails','period_total'],['email_limit','emails','limit'],['emails_remaining','emails','gauge']]
-  }),
+  manifest(sendGridDefinition),
   manifest({
     id:'deepseek', name:'DeepSeek', category:'ai', docsUrl:'https://api-docs.deepseek.com/api/get-user-balance/',
     origin:'https://api.deepseek.com', capabilities:['balance','usage'], auth:'api_key', risk:'broad',

@@ -1,3 +1,4 @@
+import {sendGridAdapter} from '../sendgrid/adapter.ts'
 import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
 import { addValue, dimensionId } from './usage-quantities.ts'
@@ -142,16 +143,11 @@ function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   return metrics
 }
 
-const sendgridFields = [['emails_used','used'],['email_limit','total'],['emails_remaining','remain']] as const
-function sendgrid(row: Record<string,unknown>): RawMetric[] {
-  return sendgridFields.flatMap(([key,field]): RawMetric[] => row[field] === undefined ? [] : [[key,row[field]]])
-}
-
 export const additionalAdapters: [string,Adapter][] = [
   ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
   ['sentry',sentryPrimary],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],
   ['twilio',twilioBalance],
-  ['sendgrid',{auth:'bearer',path:'/v3/user/credits',decode:sendgrid}]
+  ['sendgrid',sendGridAdapter]
 ]

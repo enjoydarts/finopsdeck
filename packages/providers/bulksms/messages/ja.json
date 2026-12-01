@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "アカウントのクレジットと現在の日次送信枠。",
-  "permissions": "アカウント全体を参照できる認証情報を使います。",
+  "description": "アカウントのクレジット残高、1日の送信枠、SMSの送受信件数と消費クレジットを表示します。",
+  "permissions": "設定 → 開発者 → APIトークンでアカウント専用のトークンを作成します。このトークンは送信にも使えます。FinOpsDeckはプロフィールと指定日のメッセージ一覧を読み取り、アカウントの集計値だけを保存します。",
   "account_credits": "アカウントのクレジット",
   "credit_limit": "クレジット上限",
-  "daily_message_limit": "1日のメッセージ上限",
-  "daily_messages_remaining": "本日送信可能な残り件数",
+  "daily_message_limit": "1日の送信上限（SMSセグメント数）",
+  "daily_messages_remaining": "本日送信できる残りのSMSセグメント数",
   "keyId": "トークンID",
-  "apiKey": "APIキーまたはトークン"
+  "apiKey": "トークンシークレット",
+  "daily_sent_messages": "1日の送信メッセージ数",
+  "daily_received_messages": "1日の受信メッセージ数",
+  "daily_sent_parts": "1日の送信SMSセグメント数",
+  "daily_received_parts": "1日の受信SMSセグメント数",
+  "daily_sent_credits": "1日の送信メッセージ消費クレジット",
+  "daily_received_credits": "1日の受信メッセージ消費クレジット"
 }

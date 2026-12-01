@@ -1,11 +1,17 @@
 {
   "name": "BulkSMS",
-  "description": "Crédits du compte et quota quotidien d’envoi actuel.",
-  "permissions": "Utilisez les identifiants de tout le compte.",
+  "description": "Solde de crédits, quota d’envoi quotidien et activité SMS quotidienne en crédits.",
+  "permissions": "Créez un jeton API dédié au compte dans Paramètres → Développeurs → Jetons API. Il permet aussi d’envoyer des messages. FinOpsDeck lit le profil et les messages du jour demandé et conserve uniquement les totaux du compte.",
   "account_credits": "Crédits du compte",
   "credit_limit": "Plafond de crédit",
-  "daily_message_limit": "Limite quotidienne de messages",
-  "daily_messages_remaining": "Messages restants aujourd’hui",
+  "daily_message_limit": "Limite d’envoi quotidienne en segments SMS",
+  "daily_messages_remaining": "Segments SMS disponibles aujourd’hui",
   "keyId": "Identifiant du jeton",
-  "apiKey": "Clé ou jeton API"
+  "apiKey": "Secret du jeton",
+  "daily_sent_messages": "Messages envoyés par jour",
+  "daily_received_messages": "Messages reçus par jour",
+  "daily_sent_parts": "Segments SMS envoyés par jour",
+  "daily_received_parts": "Segments SMS reçus par jour",
+  "daily_sent_credits": "Crédits des messages envoyés par jour",
+  "daily_received_credits": "Crédits des messages reçus par jour"
 }
