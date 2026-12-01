@@ -66,6 +66,33 @@ test('amount provenance migration archives unsupported API readings and keeps at
   }
 });
 
+test('namespace migration preserves generic legacy values and retains scoped and unrelated observations',() => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0020_observation_period_identity']) migrate(name);
+  for (const [provider,metric,scoped] of [
+    ['circleci','circleci.recent_runs','organization/reference'],
+    ['gitlab','gitlab.used_seats','namespace/1'],
+    ['sentry','sentry.accepted_attachment_bytes','project/1']
+  ]) {
+    sql.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected',?,0)`)
+      .run(provider,provider,'fixture',observedAt);
+    for (const table of ['observations','metric_current']) {
+      const write = sql.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+        quality,coverage,completeness,observed_at) VALUES (?,?,?,'gauge',?,'count','','api','actual','resource','unknown',?)`);
+      write.run(provider,'account',metric,'7',observedAt);
+      write.run(provider,scoped,metric,'2',observedAt);
+    }
+  }
+  migrate('0042_namespace_observation_provenance');
+  assert.deepEqual(sql.prepare(`SELECT metric_id,value FROM unscoped_provider_observations_0042 ORDER BY metric_id`).all().map(Object.values),
+    [['circleci.recent_runs','7'],['gitlab.used_seats','7']]);
+  for (const table of ['observations','metric_current']) {
+    assert.deepEqual(sql.prepare(`SELECT resource_id FROM ${table} ORDER BY resource_id`).all().map(row => row.resource_id),
+      ['account','namespace/1','organization/reference','project/1']);
+  }
+});
+
 test('ElevenLabs workspace day is counted once across consolidated and child credentials',async () => {
   const parent = 'parent', child = 'child';
   const point:ProviderObservation = {...cloud,metricId:'elevenlabs.daily_workspace_base_usage_cost',resourceId:'workspace/A',value:'20'};

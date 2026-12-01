@@ -368,6 +368,7 @@
   "metric.quality": "Quality",
   "metric.requests": "Requests",
   "metric.requestsPerSecond": "Requests/s",
+  "metric.runsPerDay": "Runs/day",
   "metric.resetAt": "Resets at",
   "metric.resource": "Resource",
   "metric.rows": "Rows",

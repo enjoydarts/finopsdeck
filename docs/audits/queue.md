@@ -22,7 +22,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
 | BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
 | bunny.net | Experimental | [Batch 17](bunny.md) | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
-| CircleCI | Experimental | Pending | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
+| CircleCI | Experimental | [Batch 18](circleci.md) | [Vendor documentation](https://circleci.com/docs/api/v2/#operation/getOrgSummaryData) |
 | Civo | Experimental | Pending | [Vendor documentation](https://www.civo.com/api/quota) |
 | ClickHouse Cloud | Experimental | [Batch 5](clickhouse-cloud.md) | [Vendor documentation](https://clickhouse.com/docs/products/cloud/api-reference/billing/get-organization-usage-costs) |
 | CloudConvert | Experimental | Pending | [Vendor documentation](https://cloudconvert.com/docs/api-reference/users) |
@@ -44,7 +44,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Gandi | Experimental | [Batch 17](gandi.md) | [Vendor documentation](https://api.gandi.net/docs/billing/) |
 | GetBlock | Experimental | Pending | [Vendor documentation](https://docs.getblock.dev/platform-api/api-reference/get-balance/) |
 | GitHub | Experimental | [Batch 6](github.md) | [Vendor documentation](https://docs.github.com/en/rest/billing/usage) |
-| GitLab.com | Experimental | Pending | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
+| GitLab.com | Experimental | [Batch 18](gitlab.md) | [Vendor documentation](https://docs.gitlab.com/api/namespaces/#get-a-namespace) |
 | Grafana Cloud | Experimental | [Batch 7](grafana.md) | [Vendor documentation](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage) |
 | Hanzo | Experimental | Pending | [Vendor documentation](https://docs.hanzo.ai/docs/openapi/billing/get-billing-balance/) |
 | Heroku | Experimental | [Batch 12](heroku.md) | [Vendor documentation](https://devcenter.heroku.com/articles/platform-api-reference#invoice-list) |
@@ -85,7 +85,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | ScrapingAnt | Experimental | Pending | [Vendor documentation](https://docs.scrapingant.com/api-credits-usage) |
 | ScrapingBee | Experimental | Pending | [Vendor documentation](https://www.scrapingbee.com/documentation/#usage) |
 | SearchApi | Experimental | Pending | [Vendor documentation](https://www.searchapi.io/docs/account-api) |
-| Sentry | Experimental | Pending | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
+| Sentry | Experimental | [Batch 18](sentry.md) | [Vendor documentation](https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/) |
 | SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |
 | Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
 | SiliconFlow | Experimental | Pending | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |

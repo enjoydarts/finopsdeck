@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Eventi, utilizzo degli allegati e durata della profilazione giornalieri per ogni progetto accessibile dell’organizzazione Sentry.",
-  "permissions": "Usa un token di integrazione dell’organizzazione con org:read e accesso ai progetti da monitorare.",
+  "description": "Conteggi giornalieri degli eventi, byte degli allegati e durata della profilazione per i progetti visibili, singolarmente e nel complesso.",
+  "permissions": "Usa un token con org:read nell’organizzazione selezionata. Inserisci us o de per usare l’API regionale oppure lascia vuoto il campo per usare sentry.io.",
   "apiKey": "Token di accesso",
   "organization": "ID o slug dell’organizzazione",
   "accepted_attachment_bytes": "Dati degli allegati accettati",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "Durata dei profili UI (non validi)",
   "abuse_profile_duration_ui_ms": "Durata dei profili UI (per abuso)",
   "client_discard_profile_duration_ui_ms": "Durata dei profili UI (scartati dal client)",
-  "cardinality_limited_profile_duration_ui_ms": "Durata dei profili UI (limitati per cardinalità)"
+  "cardinality_limited_profile_duration_ui_ms": "Durata dei profili UI (limitati per cardinalità)",
+  "apiRegion": "Regione API (us o de, facoltativa)"
 }

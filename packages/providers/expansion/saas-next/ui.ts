@@ -11,8 +11,8 @@ export const nextSaasMessages={gitlab,fastly,cloudconvert,pdfco,pdfshift,convert
 export const nextSaasGuides:readonly (readonly [string,ConnectionGuide])[]=[
   ['gitlab',{url:'https://docs.gitlab.com/user/profile/personal_access_tokens/',steps:[
     ['open','GitLab.com → Avatar → Edit profile → Access → Personal access tokens'],['choose','Add new token → Personal access token'],
-    ['assign','read_api (account with Owner access to the top-level group)'],['copy','Personal access token','apiKey'],
-    ['copy','Top-level group → Actions → Copy group ID','organizationId']]}],
+    ['assign','read_api (the group Owner can read group usage quotas)'],['copy','Personal access token','apiKey'],
+    ['copy','Optional top-level namespace ID, or leave empty to discover visible namespaces','organizationId']]}],
   ['fastly',{url:'https://www.fastly.com/documentation/guides/organizations-and-accounts/personal-user-profiles/managing-your-personal-api-tokens/',steps:[
     ['open','Fastly control panel → Switch to the target account → Account → API tokens'],['choose','Create token'],
     ['assign','Billing role for the user → Read-only access (global:read) for the token'],

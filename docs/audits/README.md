@@ -72,5 +72,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 17 | ElevenLabs | [Audit](elevenlabs.md) |
 | 17 | bunny.net | [Audit](bunny.md) |
 | 17 | Gandi | [Audit](gandi.md) |
+| 18 | CircleCI | [Audit](circleci.md) |
+| 18 | GitLab.com | [Audit](gitlab.md) |
+| 18 | Sentry | [Audit](sentry.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

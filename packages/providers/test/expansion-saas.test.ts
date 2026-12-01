@@ -35,11 +35,16 @@ test('Sauce Labs reads organization allocations for the selected region and omit
   },basic))
   assert.deepEqual(page.observations.map(x=>x.value),['2','3','5','8','7'])
 })
-test('CircleCI decodes only the organization totals and labels Insights credits as estimated',async()=>{
+test('CircleCI keeps organization Insights credit estimates separate from workflow counts',async()=>{
+  const metrics={total_runs:24,total_duration_secs:2345,total_credits_used:713,success_rate:1,throughput:0.8}
   const page=await collectProviderPage('circleci',{...key,vcs:'gh',organization:'example'},now,undefined,mock('https://circleci.com',{
-    '/api/v2/insights/gh/example/summary?reporting-window=last-30-days':{org_data:{metrics:{total_runs:24,total_duration_secs:2345,total_credits_used:713}},org_project_data:[{metrics:{total_runs:1}}]}
+    '/api/v2/organization/gh/example':{id:'96f36c1c-bb6f-463d-8bb7-2a9d6dd1a287',name:'Example',slug:'gh/example',vcs_type:'github'},
+    '/api/v2/insights/gh/example/summary?reporting-window=last-30-days':{org_data:{metrics,trends:metrics},org_project_data:[],all_projects:[]}
   },bearer))
-  assert.deepEqual(page.observations.map(x=>[x.value,x.quality]),[['713','estimated'],['24','actual'],['2345','actual']])
+  for(const [key,value,quality] of [['recent_credits','713','estimated'],['recent_runs','24','actual'],['recent_duration','2345','actual']]){
+    const point=page.observations.find(x=>x.metricId==='circleci.'+key)
+    assert.deepEqual([point?.value,point?.quality],[value,quality])
+  }
 })
 test('Sumo Logic keeps a fractional forecast separate from actual contract credit usage',async()=>{
   const site='api.jp.sumologic.com'

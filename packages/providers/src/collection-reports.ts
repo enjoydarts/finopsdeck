@@ -37,8 +37,9 @@ export async function collectReports(
   const resourceRefresh: ResourceMetricRefresh[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','cloudinary','digitalocean','dnsimple','elevenlabs','fal','gandi','heroku','hyperstack',
-    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','supabase','turso','twilio','upcloud','venice','vultr','wasabi'].includes(manifest.id)
+  const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','cloudinary','digitalocean','dnsimple','elevenlabs',
+    'fal','gandi','gitlab','heroku','hyperstack','ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway',
+    'sentry','supabase','turso','twilio','upcloud','venice','vultr','wasabi'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources

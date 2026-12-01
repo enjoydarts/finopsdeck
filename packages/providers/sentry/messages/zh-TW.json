@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "依日顯示 Sentry 組織中各個可存取專案的事件數、附件用量與效能剖析時間。",
-  "permissions": "請使用具有 org:read 權限且可存取目標專案的組織整合權杖。",
+  "description": "按日查看可存取專案的事件數、附件位元組數及效能分析時長，可查看各專案或彙總資料。",
+  "permissions": "請使用具有所選組織 org:read 權限的權杖。使用區域 API 時請輸入 us 或 de，留白則使用 sentry.io。",
   "apiKey": "存取權杖",
   "organization": "組織 ID 或代稱",
   "accepted_attachment_bytes": "已接受的附件資料量",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "UI 效能分析期間 (無效)",
   "abuse_profile_duration_ui_ms": "UI 效能分析期間 (濫用)",
   "client_discard_profile_duration_ui_ms": "UI 效能分析期間 (用戶端捨棄)",
-  "cardinality_limited_profile_duration_ui_ms": "UI 效能分析期間 (基數限制)"
+  "cardinality_limited_profile_duration_ui_ms": "UI 效能分析期間 (基數限制)",
+  "apiRegion": "API 區域（us 或 de，選填）"
 }

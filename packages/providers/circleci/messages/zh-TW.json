@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "組織過去 30 天的工作流程用量，點數為 Insights 估算值。",
-  "permissions": "使用可存取組織所有專案的個人 API 權杖。",
+  "description": "CircleCI Insights 顯示組織與專案過去 30 天的工作流程使用情形。點數用量為估算值。",
+  "permissions": "使用具備組織與待監控專案讀取權限的個人 API 權杖。",
   "apiKey": "存取權杖",
   "organization": "組織 ID 或代稱",
   "vcs": "VCS 代稱前綴",
   "recent_credits": "估算點數（30 天）",
   "recent_runs": "工作流程執行次數（30 天）",
-  "recent_duration": "工作流程執行時間（30 天）"
+  "recent_duration": "工作流程執行時間（30 天）",
+  "recent_success_rate": "組織工作流程成功率（30 天）",
+  "recent_throughput": "每日平均工作流程執行次數（30 天）",
+  "insights_project_count": "Insights 列出的專案數",
+  "recent_project_credits": "專案估算點數用量（30 天）",
+  "recent_project_runs": "專案工作流程執行次數（30 天）",
+  "recent_project_duration": "專案工作流程執行時間（30 天）",
+  "recent_project_success_rate": "專案工作流程成功率（30 天）",
+  "recent_trend_percent_of_previous": "組織指標占前 30 天數值的百分比",
+  "recent_project_trend_percent_of_previous": "專案指標占前 30 天數值的百分比"
 }

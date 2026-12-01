@@ -76,6 +76,7 @@ const unitKeys = {
   gpu_hours: 'metric.gpuHours',
   cores: 'metric.cores',
   requests_per_second: 'metric.requestsPerSecond',
+  runs_per_day: 'metric.runsPerDay',
   commands_per_second: 'metric.commandsPerSecond',
   bytes_per_second: 'metric.bytesPerSecond',
   operations_per_second: 'metric.operationsPerSecond',

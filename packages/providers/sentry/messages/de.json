@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Tägliche Ereigniszahlen, Anhangsnutzung und Profiling-Dauer für jedes zugängliche Projekt der Sentry-Organisation.",
-  "permissions": "Verwenden Sie ein Integrationstoken der Organisation mit org:read und Zugriff auf die zu überwachenden Projekte.",
+  "description": "Tägliche Ereigniszahlen, Anhangsgröße in Bytes und Profiling-Dauer für sichtbare Projekte, einzeln und insgesamt.",
+  "permissions": "Verwenden Sie ein Token mit org:read für die ausgewählte Organisation. Geben Sie us oder de für die regionale API an oder lassen Sie das Feld für sentry.io leer.",
   "apiKey": "Zugriffstoken",
   "organization": "Organisations-ID oder Kurzname",
   "accepted_attachment_bytes": "Angenommene Anhangsdaten",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "UI-Profildauer (ungültig)",
   "abuse_profile_duration_ui_ms": "UI-Profildauer (Missbrauch)",
   "client_discard_profile_duration_ui_ms": "UI-Profildauer (vom Client verworfen)",
-  "cardinality_limited_profile_duration_ui_ms": "UI-Profildauer (kardinalitätsbegrenzt)"
+  "cardinality_limited_profile_duration_ui_ms": "UI-Profildauer (kardinalitätsbegrenzt)",
+  "apiRegion": "API-Region (us oder de, optional)"
 }

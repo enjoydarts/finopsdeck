@@ -1,5 +1,7 @@
 import { createProviderHttp, decimal, instant, object, ProviderError, validateCredentials,
   type CollectionPage, type CollectionResource, type CollectionSource, type Manifest, type ProviderObservation } from '../../plugin-sdk/src/index.ts'
+import {collectSentryPage} from '../sentry/stats.ts'
+export {listSentryResources,collectSentryResourcePage,collectSentryAccountReports} from '../sentry/stats.ts'
 import { adapters } from './collectors.ts'
 import { collectReports } from './collection-reports.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
@@ -14,7 +16,6 @@ type Options = {date?:string;fetcher?:typeof fetch}
 type Inventory = {resources:CollectionResource[];nextCursor?:string}
 export const sentryPageSize = definitions.sentry.size
 export const hetznerPageSize = definitions.hetzner.size
-const safeCursor = /^[A-Za-z0-9._:=-]{1,256}$/
 
 function credentialsFor(id: ProviderId, manifest: Manifest, credentials: Credentials) {
   if (manifest.id !== id || manifest.allowedOrigins[0] !== definitions[id].origin) throw new ProviderError('invalid_manifest')
@@ -35,42 +36,6 @@ function inventoryRows(id: ProviderId, value: unknown): CollectionResource[] {
     seen.add(rawId)
     return {id:spec.prefix + rawId,name:row.name}
   })
-}
-
-// Retain only the cursor from the next link. Every subsequent request rebuilds the reviewed path.
-function sentryNext(link: string | null, path: string, previous?: string): string | undefined {
-  if (link === null) return undefined
-  const next = link.split(',').filter(item => /;\s*rel="next"(?:\s*;|\s*$)/i.test(item))
-  if (next.length !== 1) throw new ProviderError('invalid_response')
-  const part = next[0]!
-  if (/;\s*results="false"(?:\s*;|\s*$)/i.test(part)) return undefined
-  const target = /^\s*<([^>]+)>/.exec(part)?.[1]
-  if (!target || !URL.canParse(target) || !/;\s*results="true"(?:\s*;|\s*$)/i.test(part)) throw new ProviderError('invalid_response')
-  const url = new URL(target)
-  const cursors = url.searchParams.getAll('cursor')
-  if (url.origin !== definitions.sentry.origin || url.pathname !== path || url.username || url.password || url.hash ||
-      cursors.length !== 1 || !safeCursor.test(cursors[0]!) || cursors[0] === previous) throw new ProviderError('invalid_response')
-  return cursors[0]
-}
-
-export async function listSentryResources(manifest: Manifest, credentials: Credentials, observedAt: string,
-  fetcher: typeof fetch = fetch, cursor?: string): Promise<Inventory> {
-  const account = credentialsFor('sentry',manifest,credentials)
-  if (cursor !== undefined && !safeCursor.test(cursor)) throw new ProviderError('unsupported_cursor')
-  const path = '/api/0/organizations/' + account.organization + '/projects/'
-  const params = new URLSearchParams({per_page:String(sentryPageSize)})
-  if (cursor !== undefined) params.set('cursor',cursor)
-  let link: string | null = null
-  const read: typeof fetch = async (input,init) => {
-    const response = await fetcher(input,init)
-    link = response.headers.get('link')
-    return response
-  }
-  const body = await createProviderHttp(manifest,{path:path + '?' + params,auth:'bearer'},account,read,undefined,instant(observedAt,true)).get()
-  const resources = inventoryRows('sentry',body)
-  if (link === null && resources.length === sentryPageSize) throw new ProviderError('invalid_response')
-  const nextCursor = sentryNext(link,path,cursor)
-  return {resources,...(nextCursor ? {nextCursor} : {})}
 }
 
 export async function listHetznerResources(manifest: Manifest, credentials: Credentials, observedAt: string,
@@ -117,10 +82,6 @@ async function collectResourcePage(id: ProviderId, manifest: Manifest, credentia
   return {observations,sources,...(error ? {error} : {})}
 }
 
-export function collectSentryResourcePage(manifest: Manifest, credentials: Credentials, ids: readonly string[], now: string, options: Options = {}) {
-  return collectResourcePage('sentry',manifest,credentials,ids,now,options)
-}
-
 export function collectHetznerResourcePage(manifest: Manifest, credentials: Credentials, ids: readonly string[], now: string, options: Options = {}) {
   return collectResourcePage('hetzner',manifest,credentials,ids,now,options)
 }
@@ -130,9 +91,9 @@ export function usesProjectInventory(id: string, credentials: Credentials): id i
 }
 
 export async function collectProjectInventoryPage(id: ProviderId, manifest: Manifest, credentials: Credentials,
-  now: string, fetcher: typeof fetch, cursor?: string, date?: string): Promise<CollectionPage> {
-  const list = id === 'sentry' ? listSentryResources : listHetznerResources
-  const inventory = await list(manifest,credentials,now,fetcher,cursor)
+  now: string, fetcher: typeof fetch, cursor?: string, date?: string, receivedAt?:()=>string): Promise<CollectionPage> {
+  if(id==='sentry') return collectSentryPage(manifest,credentials,now,fetcher,cursor,date,receivedAt)
+  const inventory = await listHetznerResources(manifest,credentials,now,fetcher,cursor)
   const result = await collectResourcePage(id,manifest,credentials,inventory.resources.map(row => row.id),now,{date,fetcher})
   return {...result,...inventory}
 }

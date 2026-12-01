@@ -23,7 +23,8 @@ import {collectSupabaseAccountPage,supabaseResourceManifest} from './supabase-ac
 export {collectSupabaseResourcePage,listSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
 import {collectUpstashAccountPage,collectUpstashResourcePage,listUpstashResources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
 export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from './upstash-account.ts'
-export {listSentryResources,collectSentryResourcePage,sentryPageSize,listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
+export {listSentryResources,collectSentryResourcePage,collectSentryAccountReports,sentryPageSize,
+  listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
 export {listPostmarkResources,collectPostmarkResourcePage,postmarkPageSize} from './postmark-account.ts'
 import {collectCloudinaryAccount} from './cloudinary-account.ts'
 import {cloudinaryAdmin,cloudinaryHistoryFloor} from '../cloudinary/admin.ts'
@@ -33,6 +34,9 @@ import { supplementalAdapters } from './supplemental-adapters.ts'
 import {collectTursoInventoryPage,tursoResourceManifest} from './turso-account.ts'
 import {applyTursoSubscription} from '../turso/adapter.ts'
 import {collectGandi} from '../gandi/adapter.ts'
+import {collectGitlabPage} from '../gitlab/adapter.ts'
+export {gitlabNamespaceBatchSize,listGitlabResources,collectGitlabResourcePage} from '../gitlab/adapter.ts'
+import {collectCircleCIPage} from '../circleci/adapter.ts'
 import {collectBunnyPage} from '../bunny/account.ts'
 export {bunnyPageSize,collectBunnyAccountReports,collectBunnyResourcePage,listBunnyResources} from '../bunny/account.ts'
 import {collectGitHubBilling,githubHistoryFloor} from '../github/collection.ts'
@@ -113,6 +117,11 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
   if (id === 'bunny') return collectBunnyPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id === 'gitlab') return collectGitlabPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id === 'circleci') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectCircleCIPage(plugin.manifest,credentials,now,fetcher,receivedAt)
+  }
   if(id==='gandi'){
     if(cursor!==undefined) throw new ProviderError('unsupported_cursor')
     return collectGandi(plugin.manifest,credentials,now,fetcher,receivedAt)
@@ -162,7 +171,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
     return collectReports(plugin.manifest,credentials,[{adapter:cloudinaryAdmin,asOf:now,resourceId:'environment/'+credentials.cloudName}],fetcher)
   }
   if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
-  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor)
+  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
@@ -202,6 +211,7 @@ function historyAdapters(id: string) {
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
   if (id === 'cloudflare') return 'day'
+  if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
@@ -246,8 +256,12 @@ export async function collectProviderHistory(
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
   if (id === 'bunny') return collectBunnyPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id === 'gitlab') {
+    if (end.slice(8,10) !== '01') return {observations:[]}
+    return collectGitlabPage(declared,credentials,now,fetcher,cursor,date.slice(0,7)+'-01',receivedAt)
+  }
   if (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) return collectPostmarkAccountPage(declared,credentials,now,fetcher,cursor,date)
-  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date)
+  if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
@@ -320,7 +334,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || id === 'bunny' || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
+  if (neonAccount || qdrantAccount || id === 'bunny' || id === 'gitlab' || (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {
     const points: ProviderObservation[] = []
@@ -345,7 +359,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
-    if (id === 'aws' && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if ((id === 'aws' || id === 'circleci') && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

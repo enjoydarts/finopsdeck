@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Sentry 組織でアクセスできる各プロジェクトのイベント件数、添付ファイル使用量、プロファイリング時間を日別に表示します。",
-  "permissions": "org:read 権限があり、監視対象のプロジェクトにアクセスできる組織の連携トークンを使用します。",
+  "description": "閲覧できるプロジェクトのイベント件数、添付ファイルのバイト数、プロファイリング時間を日別に表示します。プロジェクト別と閲覧範囲全体を確認できます。",
+  "permissions": "対象組織で org:read 権限を持つトークンを使用します。地域別 API を使う場合は us または de を入力してください。空欄の場合は sentry.io に接続します。",
   "apiKey": "アクセストークン",
   "organization": "組織 ID またはスラッグ",
   "accepted_attachment_bytes": "受け付けた添付ファイルのデータ量",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "UIプロファイル時間 (無効)",
   "abuse_profile_duration_ui_ms": "UIプロファイル時間 (不正利用)",
   "client_discard_profile_duration_ui_ms": "UIプロファイル時間 (クライアントによる破棄)",
-  "cardinality_limited_profile_duration_ui_ms": "UIプロファイル時間 (カーディナリティ制限)"
+  "cardinality_limited_profile_duration_ui_ms": "UIプロファイル時間 (カーディナリティ制限)",
+  "apiRegion": "API リージョン（us または de、省略可）"
 }

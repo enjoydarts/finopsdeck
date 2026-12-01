@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "Organization workflow usage over the last 30 days. Insights estimates credit usage.",
-  "permissions": "Use a personal API token with access to all organization projects.",
+  "description": "CircleCI Insights reports organization and project workflows over the last 30 days. Credit usage is an estimate.",
+  "permissions": "Use a personal API token that can read the organization and the projects you want to monitor.",
   "apiKey": "Access token",
   "organization": "Organization ID or slug",
   "vcs": "VCS slug prefix",
   "recent_credits": "Estimated credits (30 days)",
   "recent_runs": "Workflow runs (30 days)",
-  "recent_duration": "Workflow duration (30 days)"
+  "recent_duration": "Workflow duration (30 days)",
+  "recent_success_rate": "Organization workflow success rate (30 days)",
+  "recent_throughput": "Average workflow runs per day (30 days)",
+  "insights_project_count": "Projects listed by Insights",
+  "recent_project_credits": "Estimated project credits (30 days)",
+  "recent_project_runs": "Project workflow runs (30 days)",
+  "recent_project_duration": "Project workflow duration (30 days)",
+  "recent_project_success_rate": "Project workflow success rate (30 days)",
+  "recent_trend_percent_of_previous": "Organization metric as a percentage of the previous 30 days",
+  "recent_project_trend_percent_of_previous": "Project metric as a percentage of the previous 30 days"
 }

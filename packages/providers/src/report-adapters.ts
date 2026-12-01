@@ -2,7 +2,8 @@ import { currency, decimal, instant, object, previousUtcDay, ProviderError } fro
 import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
 import { addValue, dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
-import { sentryEventCategories, sentryOutcomes } from './platform-metrics.ts'
+import {sentryPrimary} from '../sentry/stats.ts'
+export {sentryExtraReports} from '../sentry/stats.ts'
 import {twilioBalance} from '../twilio/adapter.ts'
 
 function singleRow(rows: unknown): Record<string,unknown> {
@@ -141,52 +142,6 @@ function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   return metrics
 }
 
-function sentry(
-  payload: Record<string,unknown>, ctx: ReadContext, categories: readonly string[] = ['attachment'],
-  field = 'sum(quantity)', suffix = 'events'
-): RawMetric[] {
-  const window = previousUtcDay(ctx.asOf)
-  const intervals = payload.intervals
-  if (instant(payload.start) !== window.periodStart || instant(payload.end) !== window.periodEnd ||
-      !Array.isArray(intervals) || (intervals.length !== 1 && intervals.length !== 2) ||
-      instant(intervals[0]) !== window.periodStart || (intervals.length === 2 && instant(intervals[1]) !== window.periodEnd) ||
-      !Array.isArray(payload.groups)) throw new ProviderError('invalid_response')
-  const values = new Map<string,unknown>()
-  for (const entry of payload.groups) {
-    const group = object(entry)
-    const by = object(group.by)
-    if (typeof by.category !== 'string' || !categories.includes(by.category) || typeof by.outcome !== 'string') {
-      throw new ProviderError('invalid_response')
-    }
-    if (!sentryOutcomes.some(outcome => outcome === by.outcome)) continue
-    const key = by.outcome + '_' + (by.category === 'attachment'
-      ? field === 'sum(quantity)' ? 'attachment_bytes' : 'attachments'
-      : by.category + '_' + suffix)
-    const series = object(group.series)[field]
-    if (values.has(key) || !Array.isArray(series) || series.length !== intervals.length) throw new ProviderError('invalid_response')
-    // An inclusive end can return a midnight bucket for the next day.
-    values.set(key,series[0])
-  }
-  return [...values].map(([id,value]) => [id,value,window])
-}
-
-function sentryReport(categories: readonly string[], field = 'sum(quantity)', suffix = 'events'): Adapter {
-  return {
-    auth:'bearer',
-    path:'/api/0/organizations/{organization}/stats_v2/?project={projectId}&category=' + categories.join('&category=') +
-      '&field=' + field + '&groupBy=category&groupBy=outcome&interval=1d',
-    window:'previous_utc_day_start_end', history:'day',
-    decode:(payload, ctx) => sentry(payload,ctx,categories,field,suffix)
-  }
-}
-
-export const sentryExtraReports = [
-  sentryReport(['attachment'],'sum(times_seen)'),
-  sentryReport(sentryEventCategories),
-  sentryReport(['profile_duration'],'sum(quantity)','ms'),
-  sentryReport(['profile_duration_ui'],'sum(quantity)','ms')
-]
-
 const sendgridFields = [['emails_used','used'],['email_limit','total'],['emails_remaining','remain']] as const
 function sendgrid(row: Record<string,unknown>): RawMetric[] {
   return sendgridFields.flatMap(([key,field]): RawMetric[] => row[field] === undefined ? [] : [[key,row[field]]])
@@ -194,7 +149,7 @@ function sendgrid(row: Record<string,unknown>): RawMetric[] {
 
 export const additionalAdapters: [string,Adapter][] = [
   ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
-  ['sentry',sentryReport(['attachment'])],
+  ['sentry',sentryPrimary],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],
   ['twilio',twilioBalance],

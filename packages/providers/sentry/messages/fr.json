@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Nombre d’événements, utilisation des pièces jointes et durée de profilage par jour et par projet accessible dans l’organisation Sentry.",
-  "permissions": "Utilisez un jeton d’intégration de l’organisation avec org:read et un accès aux projets à surveiller.",
+  "description": "Nombre quotidien d’événements, volume des pièces jointes en octets et durée du profilage pour chaque projet visible et pour leur ensemble.",
+  "permissions": "Utilisez un jeton doté de la permission org:read dans l’organisation sélectionnée. Saisissez us ou de pour utiliser l’API régionale ou laissez le champ vide pour utiliser sentry.io.",
   "apiKey": "Jeton d’accès",
   "organization": "Identifiant ou nom court de l’organisation",
   "accepted_attachment_bytes": "Volume des pièces jointes acceptées",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "Durée des profils d’interface (invalides)",
   "abuse_profile_duration_ui_ms": "Durée des profils d’interface (pour abus)",
   "client_discard_profile_duration_ui_ms": "Durée des profils d’interface (rejetés par le client)",
-  "cardinality_limited_profile_duration_ui_ms": "Durée des profils d’interface (limités par cardinalité)"
+  "cardinality_limited_profile_duration_ui_ms": "Durée des profils d’interface (limités par cardinalité)",
+  "apiRegion": "Région de l’API (us ou de, facultatif)"
 }

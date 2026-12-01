@@ -84,7 +84,8 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
       ['assign', 'Permissions → Organization → Read (org:read)'],
       ['choose', 'Save Changes'],
       ['copy', 'Tokens', 'apiKey'],
-      ['copy', 'Organization Settings → Organization Slug', 'organization']
+      ['copy', 'Organization Settings → Organization Slug', 'organization'],
+      ['copy', 'Organization Settings → Data Location (us / de)', 'apiRegion']
     ]
   }],
   ['supabase', {

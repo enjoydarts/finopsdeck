@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "组织过去 30 天的工作流用量。点数为 Insights 估算值。",
-  "permissions": "使用可访问组织所有项目的个人 API 令牌。",
+  "description": "CircleCI Insights 显示组织和项目过去 30 天的工作流使用情况。用量积分为估算值。",
+  "permissions": "使用有权读取组织及待监控项目的个人 API 令牌。",
   "apiKey": "访问令牌",
   "organization": "组织 ID 或标识符",
   "vcs": "VCS 标识符前缀",
   "recent_credits": "估算点数（30 天）",
   "recent_runs": "工作流运行次数（30 天）",
-  "recent_duration": "工作流时长（30 天）"
+  "recent_duration": "工作流时长（30 天）",
+  "recent_success_rate": "组织工作流成功率（30 天）",
+  "recent_throughput": "日均工作流运行次数（30 天）",
+  "insights_project_count": "Insights 列出的项目数",
+  "recent_project_credits": "项目估算积分用量（30 天）",
+  "recent_project_runs": "项目工作流运行次数（30 天）",
+  "recent_project_duration": "项目工作流运行时长（30 天）",
+  "recent_project_success_rate": "项目工作流成功率（30 天）",
+  "recent_trend_percent_of_previous": "组织指标占前 30 天数值的百分比",
+  "recent_project_trend_percent_of_previous": "项目指标占前 30 天数值的百分比"
 }

@@ -26,14 +26,17 @@ for (const [id,url,header,key,payload,values] of examples) {
     assert.ok(page.observations.every(x=>x.coverage==='account' && !x.currency))
   })
 }
-test('GitLab.com reads billing and CI totals from a top-level group and excludes personal/subgroup namespaces',async()=>{
+test('GitLab.com keeps authorized seat and compute minute evidence on the requested root when GraphQL is denied',async()=>{
   const url='https://gitlab.com/api/v4/namespaces/34'
   const auth={...credentials,organizationId:'34'}
-  const response={kind:'group',parent_id:null,seats_in_use:5,max_seats_used:6,billable_members_count:5,
+  const response={id:34,full_path:'fixture-group',kind:'group',parent_id:null,seats_in_use:5,max_seats_used:6,billable_members_count:5,
     ci_minutes_usage:{total_minutes_used:450,monthly_minutes_used:400,purchased_minutes_used:50}}
-  const page=await collectProviderPage('gitlab',auth,now,undefined,upstream(url,'authorization','Bearer example',response))
+  const mock=(row:unknown):typeof fetch=>async(input,init)=>String(input)==='https://gitlab.com/api/graphql'?
+    new Response(null,{status:403}):upstream(url,'authorization','Bearer example',row)(input,init)
+  const page=await collectProviderPage('gitlab',auth,now,undefined,mock(response))
   assert.deepEqual(page.observations.map(x=>x.value),['5','6','5','450','400','50'])
-  for (const row of [{...response,parent_id:42},{...response,kind:'user'}]) {
-    await assert.rejects(collectProviderPage('gitlab',auth,now,undefined,upstream(url,'authorization','Bearer example',row)),{code:'invalid_response'})
+  assert.ok(page.observations.every(p=>p.resourceId==='namespace/34'&&p.coverage==='resource'))
+  for(const row of [{...response,parent_id:42},{...response,id:35}]){
+    await assert.rejects(collectProviderPage('gitlab',auth,now,undefined,mock(row)),{code:'invalid_response'})
   }
 })

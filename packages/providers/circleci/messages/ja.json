@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "組織の過去30日間のワークフロー使用量。クレジットはInsightsの推計値です。",
-  "permissions": "組織の全プロジェクトにアクセスできる個人APIトークンを使用します。",
+  "description": "CircleCI Insights で組織とプロジェクトの過去30日間のワークフロー実績を取得します。クレジット使用量は推計値です。",
+  "permissions": "組織と監視対象のプロジェクトを閲覧できる個人用 API トークンを使用します。",
   "apiKey": "アクセストークン",
   "organization": "組織IDまたはスラッグ",
   "vcs": "VCSスラッグの接頭辞",
   "recent_credits": "推定クレジット（30日）",
   "recent_runs": "ワークフロー実行数（30日）",
-  "recent_duration": "ワークフロー実行時間（30日）"
+  "recent_duration": "ワークフロー実行時間（30日）",
+  "recent_success_rate": "組織のワークフロー成功率（30日）",
+  "recent_throughput": "1日あたりの平均ワークフロー実行数（30日）",
+  "insights_project_count": "Insights に表示されるプロジェクト数",
+  "recent_project_credits": "プロジェクトの推定クレジット使用量（30日）",
+  "recent_project_runs": "プロジェクトのワークフロー実行数（30日）",
+  "recent_project_duration": "プロジェクトのワークフロー実行時間（30日）",
+  "recent_project_success_rate": "プロジェクトのワークフロー成功率（30日）",
+  "recent_trend_percent_of_previous": "組織の指標（前の30日間に対する割合）",
+  "recent_project_trend_percent_of_previous": "プロジェクトの指標（前の30日間に対する割合）"
 }

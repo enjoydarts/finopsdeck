@@ -19,7 +19,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','fal','heroku','leaseweb','matmul_cloud','mistral','novita','railway','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','fal','gitlab','heroku','leaseweb','matmul_cloud','mistral','novita','railway','sentry','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -216,8 +216,9 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','elevenlabs','fal','gandi','heroku','hyperstack','ionos_cloud',
-  'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','supabase','turso','twilio','upcloud','venice']);
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','circleci','dnsimple','elevenlabs','fal','gandi',
+  'gitlab','heroku','hyperstack','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','sentry',
+  'supabase','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -496,7 +497,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const inventoryId = target.providerId === 'turso'
       ? "CASE WHEN instr(resource_id, '/instance/') > 0 THEN substr(resource_id,1,instr(resource_id, '/instance/') - 1) ELSE resource_id END"
       : target.providerId === 'supabase' ? "CASE WHEN resource_id GLOB 'organization/*/*' THEN substr(resource_id,1, " +
-        "length('organization/') + instr(substr(resource_id,length('organization/')+1),'/') - 1) ELSE resource_id END" : 'resource_id';
+        "length('organization/') + instr(substr(resource_id,length('organization/')+1),'/') - 1) ELSE resource_id END"
+      : target.providerId === 'gitlab' ? "CASE WHEN resource_id GLOB 'namespace/*/*' THEN substr(resource_id,1, " +
+        "length('namespace/') + instr(substr(resource_id,length('namespace/')+1),'/') - 1) ELSE resource_id END" : 'resource_id';
     writes.push(DB.prepare(`DELETE FROM metric_current WHERE connection_id = ? AND (substr(resource_id,1,?) = ?${organizationResources})
       AND ${inventoryId} NOT IN (SELECT resource_id FROM collection_resources WHERE connection_id = ? AND seen_at >= ?)
       AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)

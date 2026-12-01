@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Contagens diárias de eventos, utilização de anexos e duração da análise de desempenho por projeto acessível na organização Sentry.",
-  "permissions": "Use um token de integração da organização com org:read e acesso aos projetos a monitorizar.",
+  "description": "Contagens diárias de eventos, bytes de anexos e tempo de criação de perfis dos projetos visíveis, individualmente e em conjunto.",
+  "permissions": "Use um token com org:read na organização selecionada. Informe us ou de para usar a API regional ou deixe o campo em branco para usar sentry.io.",
   "apiKey": "Token de acesso",
   "organization": "ID ou nome curto da organização",
   "accepted_attachment_bytes": "Dados de anexos aceitos",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "Duração dos perfis da interface (inválidos)",
   "abuse_profile_duration_ui_ms": "Duração dos perfis da interface (por abuso)",
   "client_discard_profile_duration_ui_ms": "Duração dos perfis da interface (descartados pelo cliente)",
-  "cardinality_limited_profile_duration_ui_ms": "Duração dos perfis da interface (limitados por cardinalidade)"
+  "cardinality_limited_profile_duration_ui_ms": "Duração dos perfis da interface (limitados por cardinalidade)",
+  "apiRegion": "Região da API (us ou de, opcional)"
 }

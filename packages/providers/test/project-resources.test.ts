@@ -12,18 +12,19 @@ const next = (url: string) => '<' + url + '>; rel="next"; results="true"'
 const projects = [{id:'21',name:'Primary',teams:['ignored']},{id:'48',name:'Secondary'}]
 
 test('organization project discovery follows the documented opaque Sentry Link cursor and emits safe metadata', async () => {
-  assert.deepEqual(sentry.fields.map(field => field.id),['organization','apiKey'])
+  assert.deepEqual(sentry.fields.map(field => field.id),['organization','apiKey','apiRegion'])
   const list = await listSentryResources(sentry,{...org,projectId:'17'},at,async (input,init) => {
     assert.equal(String(input),path + '?per_page=2')
     assert.equal(init?.redirect,'manual')
     return Response.json(projects,{headers:{link:next(path + '?cursor=218%3A0%3A0')}})
   })
-  assert.deepEqual(list,{resources:[{id:'project/21',name:'Primary'},{id:'project/48',name:'Secondary'}],nextCursor:'218:0:0'})
+  assert.deepEqual(list,{resources:[{id:'project/21',name:'Primary'},{id:'project/48',name:'Secondary'}],nextCursor:'218:0:0',
+    sources:[{id:'sentry-inventory',status:'available'}]})
   const end = await listSentryResources(sentry,org,at,async input => {
     assert.equal(new URL(String(input)).searchParams.get('cursor'),'218:0:0')
-    return Response.json([{id:'55',name:'Last'}],{headers:{link:'<' + path + '?cursor=100:1:1>; rel="next"; results="false"'}})
+    return Response.json([{id:'55',name:'Last'}],{headers:{link:'<' + path + '?cursor=100:1:0>; rel="next"; results="false"'}})
   },list.nextCursor)
-  assert.deepEqual(end,{resources:[{id:'project/55',name:'Last'}]})
+  assert.deepEqual(end,{resources:[{id:'project/55',name:'Last'}],sources:[{id:'sentry-inventory',status:'available'}]})
   for (const target of ['https://untrusted.test/?cursor=3:0:0',path.replace('my-org','other') + '?cursor=3:0:0',path + '?cursor=2&cursor=4']) {
     await assert.rejects(listSentryResources(sentry,org,at,async () => Response.json(projects,{headers:{link:next(target)}})),{code:'invalid_response'})
   }
@@ -37,13 +38,15 @@ test('Sentry history retains project scopes, empty results, partial errors and r
     assert.equal(q.get('project'),'21')
     assert.equal(q.get('start'),'2026-11-25T00:00:00.000Z')
     const groups = q.get('category') === 'attachment' && q.get('field') === 'sum(quantity)' ?
-      [{by:{category:'attachment',outcome:'accepted'},series:{'sum(quantity)':[0]}}] : []
+      [{by:{category:'attachment',outcome:'accepted'},totals:{'sum(quantity)':0},series:{'sum(quantity)':[0]}}] : []
     return Response.json({start:q.get('start'),end:q.get('end'),intervals:[q.get('start')],groups})
   }
   const day = await collectSentryResourcePage(sentry,org,['project/21','project/48'],at,{date:'2026-11-25',fetcher})
   assert.deepEqual(day.observations.map(row => [row.resourceId,row.value,row.observedAt]),[['project/21','0','2026-11-30T12:00:00.000Z']])
   assert.equal(day.error,'unauthorized')
-  assert.deepEqual(day.sources,[{id:'project/21',status:'available'},{id:'project/48',status:'unavailable',error:'unauthorized'}])
+  assert.equal(day.sources?.length,10)
+  assert.deepEqual(day.sources?.find(s=>s.status==='available'),{id:'project/21/sentry-attachment-bytes',status:'available'})
+  assert.ok(day.sources?.filter(s=>s.id.startsWith('project/48/')).every(s=>s.error==='unauthorized'))
   await assert.rejects(collectSentryResourcePage(sentry,org,['project/-1'],at,{fetcher:async () => assert.fail()}))
 })
 

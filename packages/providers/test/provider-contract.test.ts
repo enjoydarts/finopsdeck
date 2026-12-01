@@ -4,6 +4,34 @@ import {discoverConnectionCapabilities,findProviderContract,providerCatalog,prov
 import {providerHistoryCadence,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 
+test('CircleCI, GitLab and Sentry retain separate source outcomes and planned financial axes', () => {
+  for (const provider of ['circleci','gitlab','sentry']) {
+    const contract = findProviderContract(provider)!
+    assert.equal(contract.verification,'experimental')
+    assert.equal(contract.capabilities.resources,'supported')
+    assert.equal(contract.verificationByCapability.usage,'experimental')
+    for (const feature of ['billing','balance','pricing','nativeFocus'] as const) {
+      assert.equal(contract.capabilities[feature],'unsupported')
+      assert.equal(contract.verificationByCapability[feature],'planned')
+    }
+  }
+  assert.equal(providerHistoryCadence('circleci'),undefined)
+  assert.equal(providerHistoryCadence('gitlab'),'month')
+  assert.equal(providerHistoryCadence('sentry'),'day')
+  const sentry = discoverConnectionCapabilities('sentry',{observations:[],sources:[
+    {id:'sentry-inventory',status:'unavailable',error:'unauthorized'},
+    {id:'organization/example/accessible-projects/sentry-event-count',status:'no_data'}
+  ]},'history')
+  assert.deepEqual([sentry.usage,sentry.resources,sentry.historicalUsage],['supported','permission_required','supported'])
+  const gitlab = discoverConnectionCapabilities('gitlab',{observations:[],sources:[
+    {id:'gitlab-namespaces',status:'available'},
+    {id:'namespace/42/gitlab-namespace-storage',status:'unavailable',error:'unauthorized'},
+    {id:'namespace/42/gitlab-monthly-compute',status:'no_data'}
+  ]},'history')
+  assert.deepEqual([gitlab.usage,gitlab.quotas,gitlab.resources,gitlab.historicalUsage],
+    ['supported','permission_required','supported','supported'])
+})
+
 test('AI metering and provider billing report contracts preserve source meanings', () => {
   const definition = (id:string) => findProviderContract(id.split('.')[0]!)?.metrics.find(metric=>metric.key===id)
   const github = definition('github.daily_metered_cost')

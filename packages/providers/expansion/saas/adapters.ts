@@ -1,4 +1,5 @@
 import {decimal,instant,object,previousUtcDay,ProviderError} from '../../../plugin-sdk/src/index.ts'
+import {circleciInsights} from '../../circleci/adapter.ts'
 import type {Adapter,RawMetric,ReadContext,SupplementalAdapter} from '../../src/collectors.ts'
 
 function array(value:unknown,max:number):unknown[] {
@@ -65,10 +66,7 @@ export const saasAdapters:readonly (readonly [string,Adapter])[]=[
     return [['mac_vms_in_use',current.mac_vms],['vms_in_use',current.vms],['mac_vm_limit',allowed.mac_vms],
       ['vm_limit',allowed.vms],['real_device_limit',allowed.rds]]
   }}],
-  ['circleci',{path:'/api/v2/insights/{vcs}/{organization}/summary?reporting-window=last-30-days',auth:'bearer',decode(data){
-    const metrics=object(object(data.org_data).metrics)
-    return [['recent_credits',metrics.total_credits_used,{quality:'estimated'}],['recent_runs',metrics.total_runs],['recent_duration',metrics.total_duration_secs]]
-  }}],
+  ['circleci',circleciInsights],
   ['sumologic',{path:'/api/v1/account/status',auth:'basic',decode:row=>row.totalCredits==null?[]:[['allocated_credits',row.totalCredits]]}],
   ['pagerduty',{path:'/licenses',auth:'pagerduty',decode:licenses}],
   ['segment',{path:'/usage/api-calls/daily?pagination.count=31',window:'previous_day_usage_month',history:'day',auth:'bearer',decode:(data,ctx)=>segment(data,ctx,'calls')}],

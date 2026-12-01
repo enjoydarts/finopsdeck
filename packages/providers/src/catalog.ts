@@ -16,6 +16,7 @@ import { digitalOceanBillingRequestBudget } from './digitalocean-billing.ts'
 import { scalewayBillingRequestBudget } from '../scaleway/billing.ts'
 import { githubMaxSnapshotRequests } from '../github/billing.ts'
 import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
+import { sentryOrigins } from '../../plugin-sdk/src/sentry.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const twilioLegacyFields: readonly CredentialField[] = [
@@ -190,8 +191,10 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'sentry', name:'Sentry', category:'developer_tools', docsUrl:'https://docs.sentry.io/api/organizations/retrieve-event-counts-for-an-organization-v2/',
-    origin:'https://sentry.io', capabilities:['usage'], auth:'api_token', risk:'read_only', scopes:['org:read'], maxRequests:11,
-    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
+    origin:Object.values(sentryOrigins), capabilities:['usage'],
+    auth:'api_token', risk:'read_only', scopes:['org:read'], maxRequests:16,
+    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey,
+      {id:'apiRegion',kind:'text',labelKey:'apiRegion',required:false}],
     metrics:[['accepted_attachment_bytes','bytes','period_total'],['rate_limited_attachment_bytes','bytes','period_total']]
   }),
   manifest({

@@ -368,6 +368,7 @@
   "metric.quality": "품질",
   "metric.requests": "요청 수",
   "metric.requestsPerSecond": "요청/초",
+  "metric.runsPerDay": "실행 횟수/일",
   "metric.resetAt": "재설정 시각",
   "metric.resource": "리소스",
   "metric.rows": "행",

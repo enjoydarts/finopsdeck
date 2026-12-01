@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "按天查看 Sentry 组织中每个可访问项目的事件数、附件用量和性能剖析时长。",
-  "permissions": "使用具有 org:read 权限且可访问目标项目的组织集成令牌。",
+  "description": "按日查看有权访问的项目的事件数、附件字节数和性能剖析时长，可查看单个项目或汇总数据。",
+  "permissions": "请使用对所选组织具有 org:read 权限的令牌。使用区域 API 时请填写 us 或 de；留空则使用 sentry.io。",
   "apiKey": "访问令牌",
   "organization": "组织 ID 或短名称",
   "accepted_attachment_bytes": "已接受的附件数据量",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "UI 性能分析时长 (无效)",
   "abuse_profile_duration_ui_ms": "UI 性能分析时长 (滥用)",
   "client_discard_profile_duration_ui_ms": "UI 性能分析时长 (客户端丢弃)",
-  "cardinality_limited_profile_duration_ui_ms": "UI 性能分析时长 (基数限制)"
+  "cardinality_limited_profile_duration_ui_ms": "UI 性能分析时长 (基数限制)",
+  "apiRegion": "API 区域（us 或 de，可选）"
 }

@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "Utilizzo dei flussi negli ultimi 30 giorni. Insights stima i crediti.",
-  "permissions": "Usa un token personale con accesso a tutti i progetti.",
+  "description": "CircleCI Insights mostra i flussi di lavoro dell’organizzazione e dei progetti negli ultimi 30 giorni. Il consumo di crediti è una stima.",
+  "permissions": "Usa un token API personale con accesso in lettura all’organizzazione e ai progetti da monitorare.",
   "apiKey": "Token di accesso",
   "organization": "ID o slug organizzazione",
   "vcs": "Prefisso slug VCS",
   "recent_credits": "Crediti stimati (30 giorni)",
   "recent_runs": "Esecuzioni (30 giorni)",
-  "recent_duration": "Durata dei flussi (30 giorni)"
+  "recent_duration": "Durata dei flussi (30 giorni)",
+  "recent_success_rate": "Tasso di successo dei flussi dell’organizzazione (30 giorni)",
+  "recent_throughput": "Esecuzioni medie dei flussi al giorno (30 giorni)",
+  "insights_project_count": "Progetti elencati da Insights",
+  "recent_project_credits": "Crediti stimati del progetto (30 giorni)",
+  "recent_project_runs": "Esecuzioni dei flussi del progetto (30 giorni)",
+  "recent_project_duration": "Durata dei flussi del progetto (30 giorni)",
+  "recent_project_success_rate": "Tasso di successo dei flussi del progetto (30 giorni)",
+  "recent_trend_percent_of_previous": "Metrica dell’organizzazione in percentuale rispetto ai 30 giorni precedenti",
+  "recent_project_trend_percent_of_previous": "Metrica del progetto in percentuale rispetto ai 30 giorni precedenti"
 }

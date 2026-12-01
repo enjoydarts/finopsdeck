@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "Utilisation des workflows sur 30 jours et estimation des crédits par Insights.",
-  "permissions": "Utilisez un jeton personnel ayant accès à tous les projets.",
+  "description": "CircleCI Insights présente les workflows de l’organisation et de ses projets sur les 30 derniers jours. La consommation de crédits est estimée.",
+  "permissions": "Utilisez un jeton API personnel donnant accès en lecture à l’organisation et aux projets à suivre.",
   "apiKey": "Jeton d’accès",
   "organization": "ID ou slug de l’organisation",
   "vcs": "Préfixe du slug VCS",
   "recent_credits": "Crédits estimés (30 jours)",
   "recent_runs": "Exécutions (30 jours)",
-  "recent_duration": "Durée des workflows (30 jours)"
+  "recent_duration": "Durée des workflows (30 jours)",
+  "recent_success_rate": "Taux de réussite des workflows de l’organisation (30 jours)",
+  "recent_throughput": "Nombre moyen d’exécutions de workflows par jour (30 jours)",
+  "insights_project_count": "Projets répertoriés par Insights",
+  "recent_project_credits": "Crédits estimés du projet (30 jours)",
+  "recent_project_runs": "Exécutions de workflows du projet (30 jours)",
+  "recent_project_duration": "Durée des workflows du projet (30 jours)",
+  "recent_project_success_rate": "Taux de réussite des workflows du projet (30 jours)",
+  "recent_trend_percent_of_previous": "Indicateur de l’organisation en pourcentage des 30 jours précédents",
+  "recent_project_trend_percent_of_previous": "Indicateur du projet en pourcentage des 30 jours précédents"
 }

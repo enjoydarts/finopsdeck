@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "5628e756c5e4bda856226ad6d4a112d8334f21e6b69cc0dca610e3e3b6030810",
+    "revision": "91903cb383e8952a37deda974476b2da4bf59721a225e93889d2665e2e69848f",
     "locales": [
       "de",
       "es",
@@ -238,7 +238,7 @@
     ]
   },
   "provider/sentry": {
-    "revision": "24b09776cc7960f09d3ace182fedc5466bd11e5a0a941bed515dc88dba6da5e9",
+    "revision": "a0dd71a917741597d26306f867f670186701d3330e29e93d0ea81def082e4d1d",
     "locales": [
       "de",
       "es",
@@ -896,7 +896,7 @@
     ]
   },
   "provider/circleci": {
-    "revision": "2907cc084853abf2d9fe1964646d12489fbea1e981e0bd6466ccda68b791fa8a",
+    "revision": "5b3c1902e5aec316aaaea9eb96d2f61648884f1141d7c8c19d03158d6c35a5b7",
     "locales": [
       "de",
       "es",
@@ -1260,7 +1260,7 @@
     ]
   },
   "provider/gitlab": {
-    "revision": "62ccf9da38d0fad1e68b838735e5c00f6bf61fe22f9626138ca3def90dcfa6c0",
+    "revision": "1d79380f831235fab85338ecfc2ff2822c1c581a343bccb747092a371a8f7419",
     "locales": [
       "de",
       "es",

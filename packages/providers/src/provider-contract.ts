@@ -23,7 +23,7 @@ const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog',
 // Grain and scope of each primary adapter that reads a historical partition.
 // The registry test checks these declarations against executable history routes.
 const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricDefinition['scope']]>> = {
-  vercel:['daily','account'], sentry:['daily','project'], openai:['daily','account'], anthropic:['daily','account'],
+  vercel:['daily','account'], sentry:['daily','unknown'], openai:['daily','account'], anthropic:['daily','account'],
   github:['daily','account'], neon:['daily','project'], turso:['daily','resource'], postmark:['daily','unknown'],
   bunny:['daily','account'], scaleway:['monthly','account'], algolia:['daily','resource'], grafana:['monthly','account'],
   betterstack:['daily','account']
@@ -37,6 +37,8 @@ const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount
   'bunny.drm_monthly_price_per_library','bunny.drm_price_per_license'])
 const runpodResourceBilling = ['runpod-daily-pods','runpod-daily-serverless','runpod-daily-network-volumes','runpod-daily-clusters']
 const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inactive-billing-usage']
+const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
+const gitlabUsageSources = ['gitlab-monthly-compute','gitlab-project-compute','gitlab-subscription-credits','gitlab-subscription-credit-days']
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aircloud:{billing:['aircloud-usage','aircloud-invoices'],balance:['aircloud-balance'],
     usage:['aircloud-usage','aircloud-inference-detail','aircloud-chargeback'],historicalUsage:['aircloud-usage','aircloud-chargeback'],
@@ -55,6 +57,7 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     historicalUsage:['brightdata-cost-products'],resources:['brightdata-cost-products','brightdata-cost-zones','brightdata-cost-datasets']},
   bunny:{billing:['bunny-billing','bunny-billing-records','bunny-zone-summary','bunny-payment-requests'],balance:['bunny-billing'],
     usage:['bunny-daily-statistics','bunny-billing-components'],resources:['bunny-pull-zones'],historicalUsage:['bunny-daily-statistics']},
+  circleci:{usage:['circleci-org-insights','circleci-project-insights'],resources:['circleci-project-insights']},
   clickhouse_cloud:{billing:['usage_cost','inference_usage_cost'],usage:['usage_cost','inference_usage_cost'],
     historicalUsage:['usage_cost','inference_usage_cost'],balance:['credit_balances'],resources:['usage_cost','inference_usage_cost','credit_balances']},
   digitalocean:{billing:['/v2/customers/my/balance','/v2/customers/my/invoices'],
@@ -78,6 +81,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
       'fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],balance:['fal-account-balance']},
   github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
     historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  gitlab:{usage:['gitlab-namespace-details','gitlab-namespace-storage',...gitlabUsageSources],resources:['gitlab-namespaces'],
+    historicalUsage:gitlabUsageSources,quotas:['gitlab-namespace-details','gitlab-namespace-storage']},
   heroku:{billing:['heroku-invoices'],balance:['heroku-credits'],resources:['heroku-invoices','heroku-credits']},
   hyperstack:{billing:['hyperstack-previous-day-cost'],usage:hyperstackResources,resources:hyperstackResources,balance:['hyperstack-credit']},
   ionos_cloud:{billing:['/billing/invoices/{yearMonth}'],historicalUsage:['/billing/invoices/{yearMonth}']},
@@ -102,6 +107,7 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     historicalUsage:['runpod-daily-billing',...runpodResourceBilling],quotas:['runpod-account-limits']},
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
+  sentry:{usage:sentryStatsSources,resources:['sentry-inventory'],historicalUsage:sentryStatsSources},
   turso:{billing:['turso-issued-invoices','turso-upcoming-invoice'],usage:['turso-org-usage','turso-database-usage'],
     quotas:['turso-plan-catalog','turso-subscription'],resources:['turso-database-inventory','turso-org-database-usage']},
   twilio:{billing:['twilio-account-usage','twilio-inclusive-usage','twilio-billing-group-usage'],
@@ -163,6 +169,7 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       sourceDocsUrl:offer ? 'https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_freetier_GetFreeTierUsage.html' : provider.docsUrl}
   }
   if (provider.id === 'betterstack') return {...fallback,...betterstackDefinition.metadata?.[key]}
+  if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
   if (provider.id === 'bunny') {
     const daily = key.startsWith('daily_')
     const resource = /(?:pull_zone|monthly_component|_record_amount|payment_request|invoice_available)/.test(key)
@@ -411,7 +418,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
-    ['aws','oci','qdrant','cloudflare','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
+    ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
       'betterstack','bunny','cloudinary','elevenlabs','fal','mistral','railway','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
@@ -458,6 +465,14 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     capabilities.nativeFocus = 'unsupported'
     verificationByCapability.nativeFocus = 'planned'
   }
+  if (['circleci','gitlab','sentry'].includes(id)) {
+    for (const key of ['billing','balance','pricing','nativeFocus'] as const) {
+      capabilities[key] = 'unsupported'
+      verificationByCapability[key] = 'planned'
+    }
+  }
+  if (id === 'circleci' || id === 'sentry') verificationByCapability.quotas = 'planned'
+  if (id === 'circleci') verificationByCapability.historicalUsage = 'planned'
   if (id === 'gandi') {
     for (const key of ['billing','historicalUsage','pricing','quotas'] as const) verificationByCapability[key] = 'planned'
   }
@@ -518,10 +533,11 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'novita','railway','runpod','twilio','venice','wasabi'].includes(id) &&
+    if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
+      'novita','railway','runpod','sentry','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const reports = page.sources?.filter(source => keys.includes(source.id)) ?? []
+    const scopedSources = id === 'gitlab' || id === 'sentry'
+    const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources && source.id.endsWith('/'+key))) ?? []
     // Report success alone cannot establish which measurements were returned.
     const requiresMetric = id === 'digitalocean' && key === 'quotas' || (id === 'linode' || id === 'vultr') && key !== 'billing' ||
       id === 'upcloud' && (key === 'usage' || key === 'quotas') || id === 'northflank' && key === 'usage' ||
@@ -538,6 +554,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'bunny' && (key === 'balance' || key === 'billing' || key === 'usage') ||
       id === 'elevenlabs' && (key === 'billing' || key === 'quotas') ||
       id === 'gandi' && key === 'balance' ||
+      id === 'gitlab' && key === 'quotas' ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources')
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'

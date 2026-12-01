@@ -1,7 +1,7 @@
 {
   "name": "Sentry",
-  "description": "Daily event counts, attachment usage and profiling duration for each accessible project in the Sentry organization.",
-  "permissions": "Use an organization integration token with org:read and access to the projects you want to monitor.",
+  "description": "Daily event counts, attachment bytes and profiling time for visible projects, individually and together.",
+  "permissions": "Use a token with org:read in the selected organization. Choose us or de to use its regional API, or leave the region blank for sentry.io.",
   "apiKey": "Access token",
   "organization": "Organization ID or slug",
   "accepted_attachment_bytes": "Accepted attachment data",
@@ -80,5 +80,6 @@
   "invalid_profile_duration_ui_ms": "Profile duration UI (invalid)",
   "abuse_profile_duration_ui_ms": "Profile duration UI (abuse)",
   "client_discard_profile_duration_ui_ms": "Profile duration UI (client discard)",
-  "cardinality_limited_profile_duration_ui_ms": "Profile duration UI (cardinality limited)"
+  "cardinality_limited_profile_duration_ui_ms": "Profile duration UI (cardinality limited)",
+  "apiRegion": "API region (us or de, optional)"
 }

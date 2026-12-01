@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "Workflow-Nutzung der letzten 30 Tage. Insights schätzt den Kreditverbrauch.",
-  "permissions": "Persönliches API-Token mit Zugriff auf alle Projekte verwenden.",
+  "description": "CircleCI Insights zeigt die Workflow-Nutzung der Organisation und ihrer Projekte in den letzten 30 Tagen. Der Credit-Verbrauch ist geschätzt.",
+  "permissions": "Verwenden Sie ein persönliches API-Token mit Lesezugriff auf die Organisation und die gewünschten Projekte.",
   "apiKey": "Zugriffstoken",
   "organization": "Organisations-ID oder Slug",
   "vcs": "VCS-Slug-Präfix",
   "recent_credits": "Geschätzte Credits (30 Tage)",
   "recent_runs": "Workflow-Läufe (30 Tage)",
-  "recent_duration": "Workflow-Dauer (30 Tage)"
+  "recent_duration": "Workflow-Dauer (30 Tage)",
+  "recent_success_rate": "Workflow-Erfolgsquote der Organisation (30 Tage)",
+  "recent_throughput": "Durchschnittliche Workflow-Ausführungen pro Tag (30 Tage)",
+  "insights_project_count": "In Insights aufgeführte Projekte",
+  "recent_project_credits": "Geschätzter Credit-Verbrauch des Projekts (30 Tage)",
+  "recent_project_runs": "Workflow-Ausführungen des Projekts (30 Tage)",
+  "recent_project_duration": "Workflow-Laufzeit des Projekts (30 Tage)",
+  "recent_project_success_rate": "Workflow-Erfolgsquote des Projekts (30 Tage)",
+  "recent_trend_percent_of_previous": "Organisationskennzahl in Prozent der vorherigen 30 Tage",
+  "recent_project_trend_percent_of_previous": "Projektkennzahl in Prozent der vorherigen 30 Tage"
 }

@@ -1182,6 +1182,7 @@
           "cores",
           "requests_per_second",
           "commands_per_second",
+          "runs_per_day",
           "compute_unit_seconds",
           "byte_hours",
           "byte_months",

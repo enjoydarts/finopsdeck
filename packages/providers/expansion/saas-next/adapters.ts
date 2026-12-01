@@ -1,20 +1,6 @@
+import {gitlabNamespaceAdapter} from '../../gitlab/adapter.ts'
 import {decimal,object,ProviderError,utcCalendarMonth} from '../../../plugin-sdk/src/index.ts'
-import type {Adapter,RawMetric} from '../../src/collectors.ts'
-
-function gitlab(row:Record<string,unknown>):RawMetric[] {
-  if (row.kind!=='group' || row.parent_id!==null) throw new ProviderError('invalid_response')
-  const metrics:RawMetric[]=[]
-  for (const [field,metric] of [['seats_in_use','used_seats'],['max_seats_used','peak_seats'],['billable_members_count','billable_members']] as const) {
-    if (row[field]!=null) metrics.push([metric,row[field]])
-  }
-  if (row.ci_minutes_usage!=null) {
-    const usage=object(row.ci_minutes_usage)
-    metrics.push(['compute_minutes',usage.total_minutes_used],['monthly_compute_minutes',usage.monthly_minutes_used],
-      ['purchased_compute_minutes',usage.purchased_minutes_used])
-  }
-  if (!metrics.length) throw new ProviderError('unauthorized')
-  return metrics
-}
+import type {Adapter} from '../../src/collectors.ts'
 
 export const nextSaasAdapters:readonly (readonly [string,Adapter])[]=[
   ['cloudconvert',{path:'/v2/users/me',auth:'bearer',decode:row=>[['remaining_credits',decimal(object(row.data).credits,true)]]}],
@@ -30,5 +16,5 @@ export const nextSaasAdapters:readonly (readonly [string,Adapter])[]=[
     const window=utcCalendarMonth(ctx.asOf)
     return [['used_credits',decimal(row.api_usage,true),window],['credit_limit',decimal(row.api_quota,true),window]]
   }}],
-  ['gitlab',{path:'/api/v4/namespaces/{organizationId}',auth:'bearer',decode:gitlab}]
+  ['gitlab',gitlabNamespaceAdapter]
 ]

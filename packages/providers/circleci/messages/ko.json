@@ -1,11 +1,20 @@
 {
   "name": "CircleCI",
-  "description": "최근 30일간 조직 워크플로 사용량과 Insights 추정 크레딧입니다.",
-  "permissions": "모든 조직 프로젝트에 접근할 수 있는 개인 API 토큰을 사용하세요.",
+  "description": "CircleCI Insights에서 최근 30일 동안의 조직 및 프로젝트 워크플로 사용량을 확인합니다. 크레딧 사용량은 추정치입니다.",
+  "permissions": "조직과 모니터링할 프로젝트를 조회할 수 있는 개인 API 토큰을 사용합니다.",
   "apiKey": "액세스 토큰",
   "organization": "조직 ID 또는 슬러그",
   "vcs": "VCS 슬러그 접두사",
   "recent_credits": "추정 크레딧(30일)",
   "recent_runs": "워크플로 실행 횟수(30일)",
-  "recent_duration": "워크플로 실행 시간(30일)"
+  "recent_duration": "워크플로 실행 시간(30일)",
+  "recent_success_rate": "조직 워크플로 성공률(30일)",
+  "recent_throughput": "일평균 워크플로 실행 횟수(30일)",
+  "insights_project_count": "Insights에 표시되는 프로젝트 수",
+  "recent_project_credits": "프로젝트 예상 크레딧 사용량(30일)",
+  "recent_project_runs": "프로젝트 워크플로 실행 횟수(30일)",
+  "recent_project_duration": "프로젝트 워크플로 실행 시간(30일)",
+  "recent_project_success_rate": "프로젝트 워크플로 성공률(30일)",
+  "recent_trend_percent_of_previous": "이전 30일 대비 조직 지표 비율",
+  "recent_project_trend_percent_of_previous": "이전 30일 대비 프로젝트 지표 비율"
 }
