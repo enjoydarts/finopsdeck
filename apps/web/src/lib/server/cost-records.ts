@@ -90,10 +90,15 @@ export const auditedCostObservations = `(
       AND legacy.metric_id = 'heroku.invoice_total' AND legacy.mapping_version = 'heroku/legacy_invoice'
       AND legacy.observed_at = m.observed_at
   ))
-  AND (m.metric_id <> 'atlas_cloud.daily_model_cost' OR EXISTS (
-    SELECT 1 FROM cost_records daily WHERE daily.connection_id = m.connection_id AND daily.metric_id = m.metric_id
-      AND daily.mapping_version = 'atlas_cloud/2' AND daily.observed_at = m.observed_at
-      AND daily.charge_period_start = m.period_start AND daily.charge_period_end = m.period_end AND daily.billing_currency = m.currency
+  AND (m.metric_id NOT IN ('aircloud.daily_cost','aircloud.daily_billable_seconds','aircloud.daily_usage_records',
+    'atlas_cloud.daily_model_cost','brightdata.daily_cost','brightdata.daily_product_cost') OR EXISTS (
+    SELECT 1 FROM cost_records daily WHERE daily.connection_id = m.connection_id AND daily.resource_id IS NULL
+      AND daily.metric_id = CASE m.metric_id WHEN 'aircloud.daily_billable_seconds' THEN 'aircloud.daily_cost'
+        WHEN 'aircloud.daily_usage_records' THEN 'aircloud.daily_cost' WHEN 'brightdata.daily_product_cost' THEN 'brightdata.daily_cost'
+        ELSE m.metric_id END
+      AND daily.mapping_version IN ('aircloud/2','atlas_cloud/2','brightdata/2') AND daily.observed_at = m.observed_at
+      AND daily.charge_period_start = m.period_start AND daily.charge_period_end = m.period_end
+      AND (daily.billing_currency = m.currency OR (m.unit <> 'money' AND m.currency = ''))
   ))
 )`;
 
@@ -144,7 +149,8 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
     WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
-      'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable','atlas_cloud/legacy_daily')
+      'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
+      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily')
       AND ${activeNovitaInvoice('m')}
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.reported_date,
@@ -183,8 +189,9 @@ export function sumCurrency(rows: readonly MonthlyRow[], axis: CostAxis = 'bille
 export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
   const providers = Map.groupBy(connections,connection => connection.providerId);
   // A complete account report replaces its earlier currency partition.
-  const snapshots = Map.groupBy(rows.filter(row => row.billingAccountKey && calendarMonthSnapshotMetrics.has(row.metricId)),
-    row => JSON.stringify([row.metricId,row.billingAccountKey,row.billingPeriodStart]));
+  const snapshots = Map.groupBy(rows.filter(row => row.billingAccountKey &&
+      (calendarMonthSnapshotMetrics.has(row.metricId) || row.metricId === 'aircloud.daily_cost')),
+    row => JSON.stringify([row.metricId,row.billingAccountKey,row.billingPeriodStart ?? row.chargePeriodStart]));
   const superseded = new Set<MonthlyRow>();
   for (const group of snapshots.values()) {
     const latest = group.sort(latestFirst)[0]!;
@@ -334,7 +341,7 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
   return db.prepare(`${projection}
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
-        'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','atlas_cloud/legacy_daily') AND m.observed_at <= ? AND
+        'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day') AND m.observed_at <= ? AND
       ((m.grain = 'daily' AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)

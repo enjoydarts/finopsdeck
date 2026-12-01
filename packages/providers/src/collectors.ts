@@ -36,7 +36,7 @@ export interface Adapter extends Endpoint {
   decodeWithdrawnCosts?: (payload: Record<string,unknown>,ctx: ReadContext) => readonly WithdrawnCost[]
   /** Verified account identifier from the billing profile read with these same credentials. */
   decodeBillingAccountId?: (payload: Record<string,unknown>) => string
-  pagination?: {maxRequests: number; read(http: ProviderContext['http']): Promise<unknown>}
+  pagination?: {maxRequests: number; read(http: ProviderContext['http'],asOf: string): Promise<unknown>}
   resourceId?: (credentials: Readonly<Record<string,string>>) => string
   source?: string
   /** A forbidden optional read does not invalidate successful independent reports. */

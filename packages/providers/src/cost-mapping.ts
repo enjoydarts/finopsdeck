@@ -20,6 +20,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
   leaseweb:'https://developer.leaseweb.com/docs/#tag/invoices',
   linode:'https://techdocs.akamai.com/linode-api/reference/get-invoices',
+  matmul_cloud:'https://matmul.cloud/docs/api#billing',
   mongodb_atlas:'https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices',
   northflank:'https://northflank.com/docs/v1/api/billing-api',
   novita:'https://docs.novita.ai/api-reference/basic-query-monthly-bill',
@@ -62,7 +63,8 @@ export const nonAdditiveSpendMetrics = [
   'qdrant.monthly_gross_usage_cost','qdrant.monthly_net_usage_cost','qdrant.monthly_usage_discount','qdrant.monthly_prepaid_credits_used',
   'scaleway.invoice_taxed_total',
   'betterstack.previous_day_product_cost','mistral.current_spend_against_limit',
-  'railway.current_period_resource_cost','railway.agent_spend','railway.daily_agent_spend'
+  'railway.current_period_resource_cost','railway.agent_spend','railway.daily_agent_spend',
+  'brightdata.daily_product_cost','matmul_cloud.spent_last_24h'
 ] as const
 
 const invoiceResourcePatterns = new Map<string,RegExp>([
@@ -74,9 +76,11 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set(invoiceResourcePatterns.keys())
 
-const reportedOnlyProviders = new Set(['apify','atlas_cloud','betterstack','digitalocean','dnsimple','github','grafana','heroku','ionos_cloud',
-  'northflank','openrouter','qdrant','railway','runpod','scaleway','upcloud','venice'])
-export const accountUsageDays: ReadonlySet<string> = new Set(['apify.daily_usage_cost','atlas_cloud.daily_model_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost'])
+const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','digitalocean','dnsimple','github','grafana',
+  'heroku','ionos_cloud','matmul_cloud','northflank','openrouter','qdrant','railway','runpod','scaleway','upcloud','venice'])
+export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
+  'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost'])
+export const datedCostMetrics: ReadonlySet<string> = new Set(['betterstack.previous_day_account_cost','matmul_cloud.daily_posted_usage_cost'])
 export const calendarMonthSnapshotMetrics: ReadonlySet<string> = new Set([
   'qdrant.monthly_metered_cost','scaleway.current_month_consumption'
 ])
@@ -95,7 +99,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['github.daily_metered_cost','daily'],
   ['ionos_cloud.invoice_total','billing_cycle'],
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
-  ['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
+  ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
   ['northflank.daily_cost','daily'],['railway.current_period_resource_cost','billing_cycle'],['runpod.daily_cost','daily'],
   ['novita.invoice_gross','billing_cycle'],['upcloud.monthly_usage_cost','billing_cycle'],
   ['upcloud.current_month_usage_cost','month_to_date'],
@@ -166,12 +170,13 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const end = point.periodEnd ? instant(point.periodEnd) : null
       const observedAt = instant(point.observedAt)
       const reported = decimal(point.value)
-      const datedAccount = point.metricId === 'betterstack.previous_day_account_cost'
+      const datedAccount = datedCostMetrics.has(point.metricId)
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
       const reportedDate = datedAccount ? point.reportedDate : undefined
       if (datedAccount && (start || end || billingCurrency !== 'USD' || point.resourceId !== 'account' || point.coverage !== 'account' ||
           point.completeness !== 'complete' || point.quality !== 'actual' || !reportedDate || reportedDate >= observedAt.slice(0,10) ||
           instant(reportedDate + 'T00:00:00Z',true).slice(0,10) !== reportedDate)) continue
+      if (datedAccount && providerId === 'matmul_cloud' && reported.startsWith('-')) continue
       if (railwayCycle && (billingCurrency !== 'USD' || point.coverage !== 'account' || point.completeness !== 'complete' ||
           point.quality !== 'actual' || !evidence?.billingAccountId || point.resourceId !== 'workspace/' + evidence.billingAccountId ||
           !/^workspace\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(point.resourceId) || !start || !end ||
@@ -179,18 +184,23 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const novitaInvoice = point.metricId === 'novita.invoice_gross'
       const herokuInvoice = point.metricId === 'heroku.invoice_total'
       const atlasDay = point.metricId === 'atlas_cloud.daily_model_cost'
+      const brightDay = point.metricId === 'brightdata.daily_cost'
+      const aircloudDay = point.metricId === 'aircloud.daily_cost'
       if ((herokuInvoice || novitaInvoice) &&
           (billingCurrency !== 'USD' || point.quality !== 'actual' || point.coverage !== 'resource' ||
            point.completeness !== 'complete' || !start || !end || end > observedAt)) continue
       if (novitaInvoice && (!evidence?.billingAccountId ||
           (evidence.billedCost !== undefined && decimal(evidence.billedCost) !== reported) ||
           !/^\d{4}-(0[1-9]|1[0-2])-01$/.test(point.reportedDate ?? ''))) continue
-      if (atlasDay && point.completeness !== 'complete') continue
+      if ((atlasDay || brightDay || aircloudDay) && point.completeness !== 'complete') continue
+      if (brightDay && (evidence?.billedCost === undefined || decimal(evidence.billedCost) !== reported)) continue
+      if (aircloudDay && (!evidence?.billingAccountId || point.resourceId !== 'account/' + evidence.billingAccountId ||
+          !/^account\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(point.resourceId))) continue
       const isCalendarMonthSnapshot = calendarMonthSnapshotMetrics.has(point.metricId)
       const isAccountUsageDay = accountUsageDays.has(point.metricId)
-      if (isAccountUsageDay && (point.coverage !== 'account' || point.resourceId !== 'account' || point.quality !== 'actual' ||
+      if (isAccountUsageDay && (point.coverage !== 'account' || (!aircloudDay && point.resourceId !== 'account') || point.quality !== 'actual' ||
           !start || !end || !start.endsWith('T00:00:00.000Z') || Date.parse(end) - Date.parse(start) !== 86_400_000 ||
-          end > observedAt || (providerId !== 'northflank' && billingCurrency !== 'USD'))) continue
+          end > observedAt || (!aircloudDay && providerId !== 'northflank' && billingCurrency !== 'USD'))) continue
       const upcloudUsage = providerId === 'upcloud'
       const upcloudEstimate = point.metricId === 'upcloud.current_month_usage_cost'
       if (isCalendarMonthSnapshot || upcloudUsage) {
@@ -222,8 +232,10 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reportedOnly = reportedOnlyProviders.has(providerId) || elasticPayment
       const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
       const billedCost = amount(evidence?.billedCost)
-      const focusInputVersion = reportedOnly || invoiceDocument ? null : evidence?.focusInputVersion ?? null
-      const account = datedAccount || isAccountUsageDay && !atlasDay ? undefined : evidence?.billingAccountId
+      const billedAxisOnly = invoiceDocument || brightDay
+      const focusInputVersion = reportedOnly || billedAxisOnly ? null : evidence?.focusInputVersion ?? null
+      const accountIdentityMissing = datedAccount || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay
+      const account = accountIdentityMissing ? undefined : evidence?.billingAccountId
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const billingAccountKey = account ? await accounts.get(account)! : null
       const resourceId = point.coverage === 'resource' || invoiceDocument ? point.resourceId : null
@@ -231,7 +243,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const atlasPending = point.metricId === 'mongodb_atlas.pending_charges'
       const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
-      const stableAccountDayKey = point.metricId === 'northflank.daily_cost'
+      const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay
       const sourceKey = datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
         stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]
@@ -240,7 +252,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         connectionId,sourceRecordKey:novitaInvoice ? novitaInvoiceKey(point.metricId,point.resourceId,billingAccountKey!)! : JSON.stringify(sourceKey),
         sourceRevision,
         mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending ||
-          elasticPayment || stableInvoiceKey || upcloudUsage || stableAccountDayKey || atlasDay ? '/2' : '/1'),
+          elasticPayment || stableInvoiceKey || upcloudUsage || stableAccountDayKey || atlasDay || brightDay ? '/2' : '/1'),
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',
@@ -250,8 +262,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         billingPeriodStart,billingPeriodEnd,chargePeriodStart:grain === 'daily' || upcloudUsage ? start : null,
         chargePeriodEnd:grain === 'daily' || (upcloudUsage && !upcloudEstimate) ? end : null,
         ...(reportedDate ? {reportedDate} : {}),
-        billedCost,effectiveCost:invoiceDocument ? null : amount(evidence?.effectiveCost),
-        listCost:invoiceDocument ? null : amount(evidence?.listCost),contractedCost:invoiceDocument ? null : amount(evidence?.contractedCost),
+        billedCost,effectiveCost:billedAxisOnly ? null : amount(evidence?.effectiveCost),
+        listCost:billedAxisOnly ? null : amount(evidence?.listCost),contractedCost:billedAxisOnly ? null : amount(evidence?.contractedCost),
         reportedCost:actual && billedCost === null ? reported : null,
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,

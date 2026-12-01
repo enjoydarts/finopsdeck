@@ -18,7 +18,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'atlas_cloud','betterstack','dnsimple','heroku','leaseweb','mistral','novita','railway','venice'";
+const extendedProcessingProviders = "'aircloud','atlas_cloud','betterstack','brightdata','dnsimple','heroku','leaseweb','matmul_cloud','mistral','novita','railway','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
@@ -120,7 +120,8 @@ const sameMetric = metricKey.map((column) => `p.${column} = s.${column}`).join('
 const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
 // These charts verify the matching ledger receipt, including when an unchanged source is read again.
-const ledgerRevision = `(s.metric_id IN ('fastly.invoiced_amount','${fastlyProductRegionCost}','atlas_cloud.daily_model_cost')
+const ledgerRevision = `(s.metric_id IN ('aircloud.daily_cost','aircloud.daily_billable_seconds','aircloud.daily_usage_records',
+  'atlas_cloud.daily_model_cost','brightdata.daily_cost','brightdata.daily_product_cost','fastly.invoiced_amount','${fastlyProductRegionCost}')
   OR s.metric_id GLOB 'novita.invoice_*')`;
 const repeatableInvoice = `p.metric_id IN ('ionos_cloud.invoice_total','leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax',
   'linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
@@ -214,8 +215,8 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
   if (entries.length) yield '[' + entries.join(',') + ']';
 }
 
-const receiptStampedReports = new Set(['apify','atlas_cloud','betterstack','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb',
-  'mistral','northflank','novita','railway','runpod','upcloud','venice']);
+const receiptStampedReports = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','heroku','hyperstack','ionos_cloud',
+  'leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),

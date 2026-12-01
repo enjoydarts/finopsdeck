@@ -28,7 +28,7 @@ export const platformCloudGuides: readonly (readonly [string, ConnectionGuide])[
     url:'https://matmul.cloud/docs/api#authentication',
     steps:[
       ['open','MatMul Console → CLI & API'],
-      ['choose','Create an account owner API key'],
+      ['choose','Organization owner → Create API key'],
       ['copy','API key','apiKey']
     ]
   }],
@@ -36,7 +36,7 @@ export const platformCloudGuides: readonly (readonly [string, ConnectionGuide])[
     url:'https://docs.aircloud.dev/account/api-keys',
     steps:[
       ['open','Aircloud Dashboard → API Keys'],
-      ['assign','Finance role for the billing organization'],
+      ['assign','Organization-scoped key with billing and usage read access'],
       ['copy','API key','apiKey'],
       ['copy','Aircloud Billing → account UUID','billingAccountUuid']
     ]

@@ -1,3 +1,5 @@
+import {aircloudDefinition} from '../../aircloud/definition.ts'
+import {matmulDefinition} from '../../matmul_cloud/definition.ts'
 import { northflankCategoryCostKeys, northflankCreditDocs, northflankInvoiceDocs, northflankQuantityFields, northflankRequestBudget, northflankUsageDocs } from '../../northflank/adapter.ts'
 import { herokuCreditDocs, herokuInvoiceDocs, herokuPagesPerReport } from '../../heroku/adapter.ts'
 import type { ProviderDefinition } from '../../src/provider-registration.ts'
@@ -40,26 +42,8 @@ export const platformCloudDefinitions = [
       invoice_total:{grain:'unknown',scope:'resource',aggregation:'none',semantic:'money',sourceDocsUrl:northflankInvoiceDocs}
     }
   },
-  {
-    ...cloudToken,id:'matmul_cloud',name:'MatMul Cloud',origin:'https://api.matmul.cloud',
-    docsUrl:'https://matmul.cloud/docs/api#billing',auth:'api_key',risk:'broad',scopes:['Owner'],
-    capabilities:['balance','usage','quota'],
-    metrics:[
-      ['credit_balance','money','balance'],['spent_last_24h','money','gauge'],['purchased_last_24h','money','gauge'],
-      ['daily_spend_limit','money','limit'],['instance_limit','count','limit']
-    ]
-  },
-  {
-    ...cloudToken,id:'aircloud',name:'Aircloud',origin:'https://plane.aircloud.dev',
-    docsUrl:'https://docs.aircloud.dev/account/billing',auth:'api_key',risk:'broad',scopes:['Finance'],
-    capabilities:['balance','cost','usage'],history:'day',maxRequests:2,
-    fields:[apiKey,{id:'billingAccountUuid',labelKey:'billingAccountUuid',kind:'text',required:true}],
-    metrics:[
-      ['available_balance','money','balance'],['ledger_balance','money','balance'],['unposted_usage_cost','money','gauge'],
-      ['daily_cost','money','cost'],['daily_billable_seconds','seconds','period_total']
-    ],
-    metadata:{daily_cost:daily,daily_billable_seconds:daily}
-  },
+  matmulDefinition,
+  aircloudDefinition,
   {
     ...cloudToken,id:'getblock',name:'GetBlock',origin:'https://public-api.getblock.io',
     docsUrl:'https://docs.getblock.dev/platform-api/api-reference/get-balance/',auth:'api_key',risk:'broad',

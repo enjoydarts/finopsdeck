@@ -1,6 +1,6 @@
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { accountUsageDays, calendarMonthSnapshotMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { accountUsageDays, calendarMonthSnapshotMetrics, datedCostMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { measurementWindow } from './measurement-window.ts';
 import { auditedCostObservations } from './cost-records.ts';
 import type { Metric } from './data.ts';
@@ -20,7 +20,7 @@ type Page = { offset: number; limit: number; connectionId?: string };
 const pageSize = 50;
 const day = 86_400_000;
 const liveProviders = JSON.stringify(providerCatalog.filter(provider => !provider.synthetic).map(provider => provider.id));
-const nonAllocatableCosts = JSON.stringify([...nonAdditiveSpendMetrics,...invoiceDocumentMetrics]);
+const nonAllocatableCosts = JSON.stringify([...nonAdditiveSpendMetrics,...invoiceDocumentMetrics,...datedCostMetrics]);
 const monthlyAccountReports = JSON.stringify([...calendarMonthSnapshotMetrics,'upcloud.monthly_usage_cost']);
 const dailyAccountReports = JSON.stringify([...accountUsageDays]);
 
@@ -87,7 +87,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
-        AND m.metric_id NOT IN ('novita.invoice_payable','betterstack.previous_day_account_cost') AND ${auditedCostObservations}
+        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection} OR NOT EXISTS (
           SELECT 1 FROM connections q JOIN observations other ON other.connection_id = q.id

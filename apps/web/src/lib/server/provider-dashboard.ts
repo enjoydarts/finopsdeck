@@ -17,8 +17,8 @@ export interface DashboardResource {
   scope: 'account' | 'resource';
 }
 
-const chartPagedResourceProviders = new Set(['apify','atlas_cloud','betterstack','dnsimple','heroku','hyperstack','ionos_cloud','leaseweb',
-  'mistral','northflank','novita','railway','runpod','upcloud','venice']);
+const chartPagedResourceProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','heroku','hyperstack',
+  'ionos_cloud','leaseweb','matmul_cloud','mistral','northflank','novita','railway','runpod','upcloud','venice']);
 
 export function usesChartPagedResources(providerId: string) {
   return chartPagedResourceProviders.has(providerId);
@@ -47,7 +47,7 @@ const novitaResourceFilters: Readonly<Record<string,string>> = {
 const auditedResourceFilters: Readonly<Record<string,string>> = {
   metric_current:`AND ${auditedCostObservations}`,
   observations:`AND ${auditedCostObservations}`,
-  cost_records:"AND m.mapping_version NOT IN ('heroku/legacy_invoice','atlas_cloud/legacy_daily')"
+  cost_records:"AND m.mapping_version NOT IN ('aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','heroku/legacy_invoice')"
 };
 
 export async function loadProviderDashboardResources(db: D1Database, providerId: string,
@@ -63,7 +63,8 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
     ['quota_windows','scope','scope_id','observed_at']
   ] as const;
   const filters = providerId === 'fastly' ? fastlyResourceFilters : providerId === 'leaseweb' ? leasewebResourceFilters :
-    providerId === 'novita' ? novitaResourceFilters : providerId === 'heroku' || providerId === 'atlas_cloud' ? auditedResourceFilters : undefined;
+    providerId === 'novita' ? novitaResourceFilters : ['aircloud','atlas_cloud','brightdata','heroku'].includes(providerId)
+      ? auditedResourceFilters : undefined;
   const explicitResource = resourceId !== undefined;
   const candidates = sources.map(([table,scope,id,time]) => `
     SELECT m.connection_id, ${scope} AS scope,

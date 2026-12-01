@@ -16,16 +16,11 @@ The daily report records native usage quantities and reported spend for one comp
 
 ## MatMul Cloud
 
-In the MatMul Cloud console, open **CLI & API** and create an account owner key. The billing API requires the owner role, which also grants control of deployments and billing. `GET https://api.matmul.cloud/v1/billing/` converts the reported USD cents into monetary values for prepaid balance, spending and purchased credits over the preceding 24 hours, and the daily spending limit. The instance limit is a count. The rolling figures use the provider's reported window without assigning a calendar date. [Billing and authentication schema](https://matmul.cloud/docs/api#billing)
+In the MatMul Cloud console, open **CLI & API** and create an organization owner key. The role also grants deployment and billing access. The connector reads the prepaid balance, rolling figures, limits, ledger entries, instance estimates and live offers. Daily posted usage requires a complete ledger scan for the UTC posting date. Rolling figures, funding movements and estimates have independent metrics. [MatMul Cloud audit](../audits/matmul-cloud.md) · [Billing and authentication schema](https://matmul.cloud/docs/api#billing)
 
 ## Aircloud
 
-Create an API key with billing access in the Aircloud organization and provide the billing account UUID. Aircloud documents a narrower Finance role for billing reporting. Finance permissions can also manage billing methods and spend limits. [API key roles](https://docs.aircloud.dev/account/api-keys) · [Billing permissions](https://docs.aircloud.dev/account/billing)
-
-- `GET https://plane.aircloud.dev/v1/billing/balance?account_id=…` verifies the returned account and records the spendable balance, posted ledger balance, and unsettled metered usage in the reported currency. Aircloud has already deducted unsettled usage from the spendable balance.
-- `GET /v1/billing/accounts/{accountId}/usage?from_=…&to=…` reports the complete requested UTC day. Cost and billable seconds use the vendor's returned totals. The collector checks both summary boundaries and preserves fractional seconds.
-
-[Aircloud response schemas](https://docs.aircloud.dev/account/billing)
+Connect an organization-scoped API key and its billing account UUID. The connector reads account balances, complete UTC-day metered costs and quantities, invoice components, ledger transactions, monthly forecasts, project/model inference usage and current realtime token prices. Historical project/model chargeback is verified against the same account. The reported-cost ledger uses the daily account total. [Aircloud audit](../audits/aircloud.md) · [Billing guide](https://docs.aircloud.dev/account/billing)
 
 ## GetBlock
 

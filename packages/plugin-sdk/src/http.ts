@@ -1,5 +1,7 @@
 import { createOciUsageReader, ociUsagePath, validateOciCredentials } from './oci-usage.ts'
 import { datadogSites } from './datadog-sites.ts'
+import {aircloudRoutes,aircloudPageBudgets,aircloudPageSize} from './aircloud.ts'
+import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
 import {isRailwayProjectCursor,railwayOperations} from './railway-usage.ts'
 import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage.ts'
 import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
@@ -177,7 +179,7 @@ export async function githubRateLimitError(response: Response, signal: AbortSign
   if (status !== 403 && status !== 429) return
   const exhausted = headers.get('x-ratelimit-remaining') === '0'
   if (status !== 429 && !exhausted && !headers.has('retry-after')) {
-    const body = await readJson(response,signal,undefined,true).then(object).catch(() => undefined)
+    const body = await readJson(response,signal,undefined,{readErrorBody:true}).then(object).catch(() => undefined)
     if (typeof body?.message !== 'string' || !/secondary rate limit/i.test(body.message)) return
   }
   const retryAt = retryTimestamp(response,exhausted ? 'unix' : undefined) ?? Date.now() + 60_000
@@ -189,16 +191,18 @@ function awsResponseError(response: Response, type: unknown) {
   return error.code === 'rate_limited' ? rateLimitError(response) : error
 }
 
-async function readJson(response: Response, signal: AbortSignal, format: Endpoint['responseFormat'], readErrorBody = false): Promise<unknown> {
+type ResponseFormat = Endpoint['responseFormat'] | 'aircloud-csv'
+async function readJson(response: Response, signal: AbortSignal, format: ResponseFormat,
+  options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean} = {}): Promise<unknown> {
   if (format === 'aws-json' && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
     if (type) throw awsResponseError(response,type)
-  } else if (!response.ok && !readErrorBody) {
+  } else if (!response.ok && !options.readErrorBody) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized',undefined,response.status)
     throw new ProviderError('upstream_error',undefined,response.status)
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  const isExpectedMedia = format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
+  const isExpectedMedia = format === 'aircloud-csv' ? media === 'text/csv' : format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
   if (!response.body) return {rows:[]}
   if (Number(response.headers.get('content-length')) > maxResponseBytes) throw new ProviderError('response_too_large')
@@ -218,13 +222,14 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
       body += decoder.decode(part.value, {stream:true})
     }
     body += decoder.decode()
+    if (format === 'aircloud-csv') return {csv:body}
     if (format === 'jsonl') {
       // Expose report rows only after the entire bounded stream has arrived and parsed.
       const content = body.trimEnd()
       const lines = content ? content.split(/\r?\n/) : []
       return {rows:lines.map(line => object(parseLosslessJson(line)))}
     }
-    const parsed = parseLosslessJson(body)
+    const parsed = parseLosslessJson(body,options)
     if (format === 'aws-json' && !response.ok) throw awsResponseError(response,object(parsed).__type)
     return parsed
   } catch (error) {
@@ -237,7 +242,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Endpoin
 }
 
 async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
-  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'], format?: Endpoint['responseFormat']) {
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'], format?: ResponseFormat) {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let response: Response | undefined
@@ -252,7 +257,11 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const digitalOcean = requestUrl.origin === 'https://api.digitalocean.com'
+      const brightData = requestUrl.origin === 'https://api.brightdata.com'
+      if (brightData && response.ok && (response.status !== 200 || response.headers.has('content-range'))) throw new ProviderError('invalid_response')
       const linode = requestUrl.origin === 'https://api.linode.com'
+      const aircloud = requestUrl.origin === 'https://plane.aircloud.dev'
+      if (aircloud && response.ok && response.headers.has('content-range')) throw new ProviderError('invalid_response')
       const railway = requestUrl.href === 'https://backboard.railway.com/graphql/v2'
       const vultr = requestUrl.origin === 'https://api.vultr.com'
       const northflank = requestUrl.origin === 'https://api.northflank.com'
@@ -261,6 +270,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const atlasCloud = requestUrl.origin === 'https://api.atlascloud.ai'
       const novita = requestUrl.origin === 'https://api.novita.ai'
       const mistral = requestUrl.origin === 'https://api.mistral.ai'
+      const matmul = requestUrl.origin === 'https://api.matmul.cloud'
+      if (matmul && response.ok && response.headers.has('content-range')) throw new ProviderError('invalid_response')
       const betterstack = requestUrl.origin === 'https://betterstack.com'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
@@ -268,12 +279,12 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
         auth === 'x-auth-token' || auth === 'fastly' || auth === 'x-lsw-auth' || format === 'jsonl' || digitalOcean || linode || vultr ||
         requestUrl.origin === 'https://api.upcloud.com' || requestUrl.origin === 'https://api.ionos.com' || grafanaBilledUsage ||
-        northflank || runpod || dnsimple || auth === 'hyperstack' ||
+        northflank || runpod || dnsimple || aircloud || auth === 'hyperstack' ||
         requestUrl.origin === 'https://api.apify.com' || requestUrl.origin === 'https://api.venice.ai'
-      if ((completeOnly || atlasCloud || novita || betterstack || railway) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
+      if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if (auth === 'atlas-billing' && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral ||
-        (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+      if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
+        brightData || aircloud || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -289,7 +300,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
           linode || dnsimple || railway || requestUrl.origin === 'https://api.vercel.com' ? 'unix' : undefined)
       }
       if (auth === 'cloudinary' && response.status === 420) throw rateLimitError(response)
-      return {payload:await readJson(response,controller.signal,format),headers:response.headers,status:response.status}
+      const payload = await readJson(response,controller.signal,format,{rejectDuplicateKeys:brightData || aircloud || matmul})
+      return {payload,headers:response.headers,status:response.status}
     })()])
   } catch (error) {
     if (controller.signal.aborted) throw new ProviderError('timeout')
@@ -305,6 +317,75 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
 /** This closure owns the credential and binds one reviewed read to one fixed HTTPS origin. */
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   validateCredentials(manifest, credentials)
+  if (manifest.id === 'aircloud') {
+    const origin = 'https://plane.aircloud.dev'
+    const maxPages = aircloudPageBudgets.get(endpoint.path)
+    const usage = endpoint.path === aircloudRoutes.usage
+    const chargeback = endpoint.path === aircloudRoutes.chargeback
+    if (!manifest.allowedOrigins.includes(origin) || !Object.values(aircloudRoutes).some(path=>path===endpoint.path) ||
+        endpoint.auth !== 'bearer' || endpoint.origin || endpoint.graphql || endpoint.json || endpoint.emptyPost ||
+        endpoint.awsOperation || endpoint.awsNextToken || endpoint.ociGrouping || endpoint.mistralUsage || endpoint.responseFormat ||
+        endpoint.window !== (usage ? 'previous_utc_day_from_underscore_to' : undefined) ||
+        endpoint.pageParameter !== (maxPages ? 'offset' : undefined)) throw new ProviderError('invalid_manifest')
+    let remaining = maxPages ?? 1
+    return {async get(offset) {
+      const url = new URL(endpoint.path.replace('{billingAccountUuid}',credentials.billingAccountUuid!.toLowerCase()),origin)
+      if (maxPages) {
+        const n = offset ?? 0
+        if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n % aircloudPageSize ||
+            n >= maxPages * aircloudPageSize) throw new ProviderError('unsupported_cursor')
+        url.searchParams.set('offset',String(n))
+      } else if (offset !== undefined) throw new ProviderError('unsupported_cursor')
+      if (usage) {
+        if (!asOf) throw new ProviderError('invalid_timestamp')
+        const period = previousUtcDay(asOf)
+        url.searchParams.set('from_',period.periodStart)
+        url.searchParams.set('to',period.periodEnd)
+      }
+      if (remaining-- <= 0) throw new ProviderError('upstream_error')
+      if (chargeback) {
+        if (!asOf) throw new ProviderError('invalid_timestamp')
+        // The export is scoped to the key's organization. Its billing account must match this connection.
+        const accountId = credentials.billingAccountUuid!.toLowerCase()
+        const balanceUrl = new URL(aircloudRoutes.balance.replace('{billingAccountUuid}',accountId),origin)
+        const authorization = 'Bearer '+credentials.apiKey
+        const balance = await fetchProviderJson(balanceUrl,()=>({method:'GET',headers:{authorization,accept:'application/json'}}),fetcher,deadline,'bearer')
+        const returned = object(object(balance.payload).balance).account_id
+        if (typeof returned !== 'string' || returned.toLowerCase() !== accountId) throw new ProviderError('invalid_response')
+        const period = previousUtcDay(asOf)
+        url.searchParams.set('since',period.periodStart.slice(0,10))
+        url.searchParams.set('until',period.periodEnd.slice(0,10))
+        return (await fetchProviderJson(url,()=>({method:'GET',headers:{authorization,accept:'text/csv'}}),fetcher,deadline,'bearer','aircloud-csv')).payload
+      }
+      return (await fetchProviderJson(url,()=>({method:'GET',headers:{accept:'application/json',authorization:'Bearer '+credentials.apiKey}}),
+        fetcher,deadline,'bearer')).payload
+    }}
+  }
+  if (manifest.id === 'matmul_cloud') {
+    const origin='https://api.matmul.cloud'
+    const ledger=endpoint.path==='/v1/billing/ledger'
+    if (!manifest.allowedOrigins.includes(origin) || endpoint.auth!=='bearer' ||
+        (!ledger && !['/v1/billing/','/v1/instances/','/v1/offers/'].includes(endpoint.path)) ||
+        endpoint.origin || endpoint.json || endpoint.graphql || endpoint.emptyPost || endpoint.pageParameter || endpoint.responseFormat ||
+        endpoint.awsOperation || endpoint.awsNextToken || endpoint.ociGrouping || endpoint.window || endpoint.mistralUsage) {
+      throw new ProviderError('invalid_manifest')
+    }
+    let remaining=ledger ? 8 : 1
+    return {async get(before) {
+      const url=new URL(endpoint.path,origin)
+      if(ledger) url.searchParams.set('limit','200')
+      if(before!==undefined) {
+        if(!ledger || typeof before!=='string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(before)) {
+          throw new ProviderError('unsupported_cursor')
+        }
+        url.searchParams.set('before',before)
+      }
+      if(remaining--<=0) throw new ProviderError('upstream_error')
+      const response=await fetchProviderJson(url,()=>({method:'GET',headers:{accept:'application/json',
+        authorization:'Bearer '+credentials.apiKey!}}),fetcher,deadline,'bearer')
+      return response.payload
+    }}
+  }
   if (manifest.id === 'mistral' || endpoint.mistralUsage !== undefined) {
     const origin = 'https://api.mistral.ai'
     const query = endpoint.path === '/v1/admin/usage/query'
@@ -581,6 +662,14 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     body = JSON.stringify(endpoint.json(asOf))
   }
   const cursorOnly = endpoint.pageParameter === 'cursor_only'
+  if (manifest.id === 'brightdata') {
+    const exported = endpoint.path === '/costs/export/json'
+    const get = ['/status','/customer/balance','/trials/free_tier','/pricing_plans','/billing/autorecharge'].includes(endpoint.path)
+    if (origin !== 'https://api.brightdata.com' || endpoint.auth !== 'bearer' || endpoint.origin || endpoint.window ||
+        endpoint.graphql || endpoint.emptyPost || endpoint.responseFormat || endpoint.pageParameter || url.pathname !== endpoint.path ||
+        url.search || (!exported && !get) || (get && body !== undefined) || (exported && (!asOf ||
+        !brightDataCostViews.some(([view])=>body === JSON.stringify(brightDataExport(view,asOf)))))) throw new ProviderError('invalid_manifest')
+  }
   const betterstackDimension = endpoint.pageParameter === 'betterstack_dimension'
   if (betterstackDimension || manifest.id === 'betterstack') {
     const overview = endpoint.path === '/api/v2/usage'

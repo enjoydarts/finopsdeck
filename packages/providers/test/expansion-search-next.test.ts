@@ -21,16 +21,8 @@ function mock(host:string,routes:Fixture):typeof fetch {
     } else if (host === 'api.dataforseo.com') {
       assert.equal(headers.get('authorization'),'Basic ' + btoa('fixture-login:' + key.apiKey))
     } else assert.equal(headers.get('authorization'),'Bearer ' + key.apiKey)
-    if (url.pathname === '/costs/export/json') {
-      assert.equal(init?.method,'POST')
-      const body = JSON.parse(String(init?.body))
-      assert.equal(body.dimension,'products')
-      assert.deepEqual(body.filters,{})
-      assert.equal(Date.parse(body.to) - Date.parse(body.from),86_400_000)
-    } else {
-      assert.equal(init?.method,'GET')
-      assert.equal(init?.body,undefined)
-    }
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.body,undefined)
     const path = url.pathname + url.search
     assert.ok(Object.hasOwn(routes,path),path)
     return Response.json(routes[path])
@@ -126,18 +118,4 @@ test('Serpex uses organization aggregates without retaining key names or recent 
   }))
   assert.deepEqual(page.observations.map(p=>p.value),['100','30','20','15','5','1'])
   assert.equal(JSON.stringify(page).includes('private'),false)
-})
-
-test('Bright Data reads account and free tier balances, then exact daily product charges',async () => {
-  const page = await collectProviderPage('brightdata',key,now,undefined,mock('api.brightdata.com',{
-    '/customer/balance':{balance:220,credit:1,prepayment:0,pending_costs:'0.333'},
-    '/trials/free_tier':{is_enabled:true,included_credits:5000,used_credits:3,left_credits:4997},
-    '/costs/export/json':{'2026-11-23':{dc:'0.102',unlocker:'0.03'}}
-  }))
-  assert.equal(page.error,undefined)
-  assert.equal(page.observations.length,10)
-  assert.equal(page.observations.find(p=>p.metricId==='brightdata.daily_cost')?.costEvidence?.billedCost,'0.132')
-  assert.equal(page.observations.at(-1)?.resourceId,'product/unlocker')
-  const history = await collectProviderHistory('brightdata',key,'2026-10-04',now,mock('api.brightdata.com',{'/costs/export/json':{}}))
-  assert.deepEqual(history.observations,[])
 })

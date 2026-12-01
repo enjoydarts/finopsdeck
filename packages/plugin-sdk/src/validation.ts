@@ -51,13 +51,30 @@ export class JsonNumber {
   readonly source: string
   constructor(source: string) { this.source = source }
 }
-export function parseLosslessJson(body: string): unknown {
+export function parseLosslessJson(body: string, options: {rejectDuplicateKeys?:boolean} = {}): unknown {
   type Context = { source?: string }
-  return JSON.parse(body, ((_key: string, value: unknown, context: Context) => {
+  const result = JSON.parse(body, ((_key: string, value: unknown, context: Context) => {
     if (typeof value !== 'number') return value
     if (!context?.source) throw new ProviderError('invalid_response')
     return new JsonNumber(context.source)
   }) as Parameters<typeof JSON.parse>[1])
+  if (options.rejectDuplicateKeys) {
+    // Native parsing validated the grammar but retains only the final value for a repeated key.
+    // In valid JSON only a member name is followed by a colon. Consume whole string tokens
+    // so escaped quotation marks and braces inside a value cannot change the object scope.
+    const objects: Set<string>[] = []
+    for (const [token,quoted,colon] of body.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/g)) {
+      if (token === '{') objects.push(new Set())
+      else if (token === '}') objects.pop()
+      else if (colon) {
+        const name: string = JSON.parse(quoted!)
+        const keys = objects.at(-1)!
+        if (keys.has(name)) throw new ProviderError('invalid_response')
+        keys.add(name)
+      }
+    }
+  }
+  return result
 }
 
 export function decimal(value: unknown, count = false): string {

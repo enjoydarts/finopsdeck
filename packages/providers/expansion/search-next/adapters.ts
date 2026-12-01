@@ -1,6 +1,6 @@
-import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../../plugin-sdk/src/index.ts'
+import {brightdataBalance,brightdataReports} from '../../brightdata/adapter.ts'
+import { decimal, instant, object, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
-import { dimensionId } from '../../src/usage-quantities.ts'
 import { apifyHistory, apifyLimits, apifyPlan, apifyUsage } from '../../apify/adapter.ts'
 
 type Row = Record<string,unknown>
@@ -82,38 +82,10 @@ const serpex:Adapter = {auth:'bearer',path:'/api/usage?days=7',decode(row) {
     ...fields(object(row.statistics),[['totalRequests','requests_7d'],['successfulRequests','successful_7d'],
       ['failedRequests','failed_7d'],['noResultsRequests','no_results_7d']])]
 }}
-const brightdata:Adapter = {auth:'bearer',path:'/customer/balance',decode(row) {
-  const result:RawMetric[] = [['balance',row.balance,usd]]
-  return [...result,...fields(row,[['credit','credit'],['prepayment','prepayment'],['pending_costs','pending_costs']],usd)]
-}}
-const brightFree:SupplementalAdapter = {auth:'bearer',path:'/trials/free_tier',decode(row) {
-  if (typeof row.is_enabled !== 'boolean') bad()
-  if (!row.is_enabled) return []
-  return [['free_credit_limit',row.included_credits],['free_credits_used',row.used_credits],['free_credits_left',row.left_credits]]
-}}
-const brightHistory:SupplementalAdapter = {auth:'bearer',path:'/costs/export/json',history:'day',json(asOf) {
-  const window = previousUtcDay(asOf)
-  return {dimension:'products',filters:{},from:window.periodStart.slice(0,10),to:window.periodEnd.slice(0,10)}
-},decode(row,ctx) {
-  const window = previousUtcDay(ctx.asOf)
-  const date = window.periodStart.slice(0,10)
-  if (Object.keys(row).some(key => key !== date)) bad()
-  if (!Object.hasOwn(row,date)) return []
-  const result:RawMetric[] = []
-  let sum = '0'
-  for (const [name,amount] of Object.entries(object(row[date]))) {
-    const value = decimal(amount)
-    sum = combineDecimals(sum,value,'add')
-    result.push(['daily_product_cost',value,{...usd,...window,resourceId:dimensionId('product',name),coverage:'resource',costEvidence:{billedCost:value}}])
-  }
-  if (result.length) result.unshift(['daily_cost',sum,{...usd,...window,costEvidence:{billedCost:sum}}])
-  return result
-}}
-
 export const nextSearchAdapters:readonly (readonly [string,Adapter])[] = [
   ['apify',apifyLimits],['serpapi',serpapi],['searchapi',searchapi],['scrapingbee',scrapingbee],['scrapingant',scrapingant],
-  ['scraperapi',scraperapi],['dataforseo',dataforseo],['serpex',serpex],['brightdata',brightdata]
+  ['scraperapi',scraperapi],['dataforseo',dataforseo],['serpex',serpex],['brightdata',brightdataBalance]
 ]
 export const nextSearchSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[] = [
-  ['apify',[apifyUsage,apifyPlan,apifyHistory]],['brightdata',[brightFree,brightHistory]]
+  ['apify',[apifyUsage,apifyPlan,apifyHistory]],['brightdata',brightdataReports]
 ]

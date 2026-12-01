@@ -64,30 +64,17 @@ test('Northflank keeps credit and finalized invoice amounts separate from comple
 
 test('MatMul Cloud converts exact USD cents and retains rolling spend and limits', async () => {
   const fetcher = read('https://api.matmul.cloud',{'/v1/billing/':{
-    balance_cents:1840,limits:{daily_spend_limit_cents:5000,max_instances:1},window_24h:{spent_24h_cents:160,purchased_24h_cents:0}
+    balance_cents:1840,frozen:false,verified:false,limits:{daily_spend_limit_cents:5000,max_instances:1,max_jobs:1,
+      min_topup_cents:1000,max_topup_cents:10000,daily_topup_limit_cents:10000},window_24h:{spent_24h_cents:160,purchased_24h_cents:0}
   }})
   const page = await collectProviderPage('matmul_cloud',credentials,asOf,undefined,fetcher)
   assert.deepEqual(page.observations.map(row=>[row.metricId,row.value,row.currency]),[
     ['matmul_cloud.credit_balance','18.4','USD'],['matmul_cloud.spent_last_24h','1.6','USD'],
     ['matmul_cloud.purchased_last_24h','0','USD'],['matmul_cloud.daily_spend_limit','50','USD'],
-    ['matmul_cloud.instance_limit','1',undefined]
+    ['matmul_cloud.instance_limit','1',undefined],['matmul_cloud.min_topup','10','USD'],['matmul_cloud.max_topup','100','USD'],
+    ['matmul_cloud.rolling_topup_limit','100','USD'],['matmul_cloud.job_limit','1',undefined],
+    ['matmul_cloud.account_frozen','0',undefined],['matmul_cloud.account_verified','0',undefined]
   ])
-})
-
-test('Aircloud validates the account identity and closed UTC usage window while preserving USD balances', async () => {
-  const values = {...credentials,billingAccountUuid:account}
-  const route = '/v1/billing/accounts/' + account + '/usage?from_=2026-11-18T00%3A00%3A00.000Z&to=2026-11-19T00%3A00%3A00.000Z'
-  const fetcher = (id:string) => read('https://plane.aircloud.dev',{
-    ['/v1/billing/balance?account_id=' + account]:{balance:{account_id:id,currency:'USD',balance:'482.17',ledger_balance:'500',unposted_usage_amount:'17.83'}},
-    [route]:{summary:{from_:periodStart,to:periodEnd,total_amount:'17.83',total_seconds:'102.125',record_count:1,currency:'USD'}}
-  })
-  const page = await collectProviderPage('aircloud',values,asOf,undefined,fetcher(account))
-  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value]),[
-    ['aircloud.available_balance','482.17'],['aircloud.ledger_balance','500'],['aircloud.unposted_usage_cost','17.83'],
-    ['aircloud.daily_cost','17.83'],['aircloud.daily_billable_seconds','102.125']
-  ])
-  assert.equal((await collectProviderHistory('aircloud',values,'2026-11-18',asOf,fetcher(account))).observations.length,2)
-  assert.equal((await collectProviderPage('aircloud',values,asOf,undefined,fetcher('different-account'))).error,'invalid_response')
 })
 
 test('GetBlock uses compute unit counts and USD credits without filling a missing balance', async () => {

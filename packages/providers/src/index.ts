@@ -35,6 +35,7 @@ import {collectLinodeSnapshot} from '../linode/adapter.ts'
 import {upcloudHistoryFloor,upcloudNetworkUsage} from '../upcloud/adapter.ts'
 import {collectLeasewebInvoices} from '../leaseweb/adapter.ts'
 import {atlasBalance} from '../atlas_cloud/adapter.ts'
+import {brightdataStatus} from '../brightdata/adapter.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
@@ -58,7 +59,7 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
   async function snapshot(ctx: ProviderContext) {
     const read = {manifest:manifest!, asOf:instant(ctx.now,true), resourceId:ctx.resourceId, billingCurrency:ctx.billingCurrency}
     if (manifest!.synthetic) return observations(read, [['sample_balance','42.50',{currency:'USD'}]])
-    const payload = await (adapter!.pagination ? adapter!.pagination.read(ctx.http) : ctx.http.get())
+    const payload = await (adapter!.pagination ? adapter!.pagination.read(ctx.http,ctx.now) : ctx.http.get())
     const metrics = adapter!.decodeResponse ? adapter!.decodeResponse(payload,read) : adapter!.decode(object(payload),read)
     return metrics.length === 0 && (adapter!.allowEmpty || id === 'oci' || organizationBilling.has(id)) ? [] : observations(read,metrics)
   }
@@ -151,7 +152,8 @@ export async function collectProviderPage(id: string, credentials: Record<string
     const resourceId = adapter.resourceId?.(credentials) ?? resourceFor(id,credentials)
     return collectReports(manifest,credentials,[adapter,...supplemental].map(adapter => ({
       adapter,asOf:now,resourceId,receivedAt:id === 'digitalocean' || id === 'vultr' || adapter === upcloudNetworkUsage ||
-        ['apify-account-limits','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
+        ['aircloud-balance','aircloud-forecast','aircloud-inference-detail','aircloud-invoices','aircloud-transactions','aircloud-prices',
+          'apify-account-limits','matmul-billing','northflank-credit-balance','venice-balance'].includes(adapter.source ?? '') ? receivedAt : undefined
     })),fetcher)
   }
   const http = adapter
@@ -245,6 +247,7 @@ export async function collectProviderHistory(
     })
   if (id !== 'cloudflare' && !reports.length) return {observations:[]}
   if (id === 'atlas_cloud') reports.push({adapter:atlasBalance,asOf:now,resourceId,identityOnly:true})
+  if (id === 'brightdata') reports.push({adapter:brightdataStatus,asOf:now,resourceId,identityOnly:true})
   const result = id === 'cloudflare' ? await collectCloudflareHistorical(manifest,credentials,end,fetcher)
     : id === 'openrouter' ? await collectOpenRouterReports(manifest,credentials,now,fetcher,end)
       : await collectReports(manifest,credentials,reports,fetcher,'history')

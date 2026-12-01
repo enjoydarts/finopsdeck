@@ -1176,7 +1176,7 @@
     ]
   },
   "provider/brightdata": {
-    "revision": "1aec9bb82bb7916dd88b8e42e5d895d5a23c849ed8e1ced29f6e7d2d96b8cd1d",
+    "revision": "eefb77f3c7cf00c21645c400d415299492ef2fd4aa4d1d129a65240ccf3a5494",
     "locales": [
       "de",
       "es",
@@ -1372,7 +1372,7 @@
     ]
   },
   "provider/matmul_cloud": {
-    "revision": "4230a04189dfc907183f618a5c1928ab661b2dee40f12590b759032098549f09",
+    "revision": "2c152eb923562c8d2e04b8c51d864121accd8fb0ae888658680e2f9101daf3f4",
     "locales": [
       "de",
       "es",
@@ -1386,7 +1386,7 @@
     ]
   },
   "provider/aircloud": {
-    "revision": "600355ca2a9973e85ced8d313db1893700a00d9ba4b512abf92dda1b7bf213b4",
+    "revision": "423c12df1b3645ab1cb1aec3f1c9361ee29475ff4283e09c53c4a02971a27039",
     "locales": [
       "de",
       "es",

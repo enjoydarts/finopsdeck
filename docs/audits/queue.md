@@ -5,7 +5,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Provider | Runtime status | Audit | Official starting point |
 | --- | --- | --- | --- |
 | AI/ML API | Experimental | Pending | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
-| Aircloud | Experimental | Pending | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
+| Aircloud | Experimental | [Batch 14](aircloud.md) | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
 | Aiven | Experimental | [Batch 5](aiven.md) | [Vendor documentation](https://api.aiven.io/doc/) |
 | Akamai Linode | Experimental | [Batch 8](linode.md) | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
 | Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
@@ -18,7 +18,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Bird (MessageBird) | Experimental | Pending | [Vendor documentation](https://developers.messagebird.com/api/balance/) |
 | Bitly | Experimental | Pending | [Vendor documentation](https://dev.bitly.com/api-reference/#getPlanLimits) |
 | Brevo | Experimental | Pending | [Vendor documentation](https://developers.brevo.com/reference/get-aggregated-smtp-report) |
-| Bright Data | Experimental | Pending | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Get_total_balance_through_API) |
+| Bright Data | Experimental | [Batch 14](bright-data.md) | [Vendor documentation](https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown) |
 | BrowserStack | Experimental | Pending | [Vendor documentation](https://www.browserstack.com/docs/automate/api-reference/selenium/plan) |
 | BulkSMS | Experimental | Pending | [Vendor documentation](https://www.bulksms.com/developer/json/v1/#tag/Profile) |
 | bunny.net | Experimental | Pending | [Vendor documentation](https://bunny.net/docs/api-reference/core/statistics/get-statistics) |
@@ -57,7 +57,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Mailgun | Experimental | Pending | [Vendor documentation](https://documentation.mailgun.com/docs/mailgun/api-reference/send/mailgun/custom-message-limit) |
 | Mailjet | Experimental | Pending | [Vendor documentation](https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats) |
 | Mailtrap | Experimental | Pending | [Vendor documentation](https://mailtrap.io/blog/email-sending-stats-api-launch/) |
-| MatMul Cloud | Experimental | Pending | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
+| MatMul Cloud | Experimental | [Batch 14](matmul-cloud.md) | [Vendor documentation](https://matmul.cloud/docs/api#billing) |
 | Mistral AI | Experimental | [Batch 13](mistral.md) | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
 | MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
 | Moonshot AI / Kimi | Experimental | Pending | [Vendor documentation](https://platform.kimi.ai/docs/api/balance) |

@@ -34,8 +34,8 @@ export async function collectReports(
   const withdrawnCosts: WithdrawnCost[] = []
   const sources: CollectionSource[] = []
   const refreshed = mode === 'snapshot' && reports.some(({adapter}) => adapter.refreshMetrics) ? new Set<string>() : undefined
-  const trackBillingSources = ['apify','atlas_cloud','betterstack','digitalocean','dnsimple','heroku','hyperstack','ionos_cloud','mistral',
-    'northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
+  const trackBillingSources = ['aircloud','apify','atlas_cloud','betterstack','brightdata','digitalocean','dnsimple','heroku','hyperstack',
+    'ionos_cloud','matmul_cloud','mistral','northflank','novita','railway','runpod','scaleway','upcloud','venice','vultr'].includes(manifest.id)
   const logResponseStatus = manifest.id === 'openai' || manifest.id === 'anthropic'
   const trackSources = logResponseStatus || trackBillingSources
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
@@ -53,7 +53,7 @@ export async function collectReports(
     }
     try {
       const http = createProviderHttp(manifest,adapter,values,logResponseStatus ? observedFetch : fetcher,undefined,asOf)
-      const payload = await (adapter.pagination ? adapter.pagination.read(http) : http.get())
+      const payload = await (adapter.pagination ? adapter.pagination.read(http,asOf) : http.get())
       const ctx = {manifest,asOf:receivedAt ? instant(receivedAt(),true) : asOf,
         resourceId:adapter.resourceId?.(values) ?? resourceId,billingCurrency:values.billingCurrency,
         ...(manifest.id === 'oci' ? {tenancyOcid:values.tenancyOcid} : {})}
@@ -133,8 +133,10 @@ export async function collectReports(
     throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
       errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources ? sources : undefined)
   }
-  const identifiedPoints = manifest.id === 'atlas_cloud' && billingAccountId ?
-    points.map(point => point.metricId === 'atlas_cloud.daily_model_cost'
+  const identifiedMetric = manifest.id === 'atlas_cloud' ? 'atlas_cloud.daily_model_cost' :
+    manifest.id === 'brightdata' ? 'brightdata.daily_cost' : undefined
+  const identifiedPoints = identifiedMetric && billingAccountId ?
+    points.map(point => point.metricId === identifiedMetric
       ? {...point,costEvidence:{...point.costEvidence,billingAccountId}} : point) : points
   return {observations:identifiedPoints, ...(historical.length ? {historicalObservations:historical} : {}),
     ...(withdrawnCosts.length ? {withdrawnCosts} : {}),

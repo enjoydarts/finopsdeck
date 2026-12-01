@@ -60,5 +60,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 13 | Railway | [Audit](railway.md) |
 | 13 | Mistral AI | [Audit](mistral.md) |
 | 13 | Better Stack | [Audit](better-stack.md) |
+| 14 | Bright Data | [Audit](bright-data.md) |
+| 14 | Aircloud | [Audit](aircloud.md) |
+| 14 | MatMul Cloud | [Audit](matmul-cloud.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

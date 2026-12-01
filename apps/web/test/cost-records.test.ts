@@ -17,6 +17,94 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+test('Bright Data billing, Aircloud usage, and MatMul ledger postings keep different monetary evidence',async () => {
+  const daily = {...cloud,completeness:'complete'} as const;
+  const bright = {...daily,metricId:'brightdata.daily_cost',value:'-1.25',
+    costEvidence:{billingAccountId:'12345',billedCost:'-1.25',effectiveCost:'80'}};
+  const [bill] = await mapCostRecords('brightdata','test',[bright]);
+  assert.ok(bill);
+  assert.deepEqual([bill.billedCost,bill.reportedCost,bill.effectiveCost,bill.chargePeriodStart,bill.billingPeriodStart,bill.mappingVersion],
+    ['-1.25',null,null,start,null,'brightdata/2']);
+  assert.ok(bill.billingAccountKey);
+  assert.deepEqual(await mapCostRecords('brightdata','test',[
+    {...bright,completeness:'partial'}, {...bright,currency:'EUR'}, {...bright,periodEnd:observedAt},
+    {...bright,costEvidence:{billedCost:'40'}}, {...bright,metricId:'brightdata.daily_product_cost',coverage:'resource'}
+  ]),[]);
+
+  const accountId = '307222bb-2d10-4dc7-afde-f2a6413d08cf';
+  const usage = {...daily,metricId:'aircloud.daily_cost',resourceId:'account/'+accountId,currency:'EUR',
+    costEvidence:{billingAccountId:accountId,billedCost:'0'}};
+  const [cost] = await mapCostRecords('aircloud','test',[usage]);
+  assert.ok(cost);
+  assert.deepEqual([cost.billingCurrency,cost.billedCost,cost.reportedCost,cost.chargePeriodEnd,cost.billingPeriodEnd],
+    ['EUR',null,'0',end,null]);
+  assert.ok(cost.billingAccountKey);
+  assert.deepEqual(await mapCostRecords('aircloud','test',[
+    {...usage,costEvidence:undefined},{...usage,resourceId:'different-account'},{...usage,completeness:'partial'},
+    {...usage,metricId:'aircloud.invoice_total_due'}
+  ]),[]);
+
+  const ledger = {...daily,metricId:'matmul_cloud.daily_posted_usage_cost',value:'12.91',
+    periodStart:undefined,periodEnd:undefined,reportedDate:'2026-11-23'};
+  const [posting] = await mapCostRecords('matmul_cloud','test',[ledger]);
+  assert.ok(posting);
+  assert.deepEqual([posting.reportedDate,posting.reportedCost,posting.billedCost,posting.chargePeriodStart,posting.billingAccountKey],
+    ['2026-11-23','12.91',null,null,null]);
+  assert.deepEqual(await mapCostRecords('matmul_cloud','test',[
+    {...ledger,value:'-20'},{...ledger,periodStart:start},{...ledger,metricId:'matmul_cloud.spent_last_24h'},
+    {...ledger,metricId:'matmul_cloud.daily_credit_purchase'}
+  ]),[]);
+});
+
+test('audited billed totals replace legacy readings and deduplicate account revisions without adding posting dates',async () => {
+  using sql = new DatabaseSync(':memory:');
+  const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) migrate(name);
+  const db = {prepare(query:string) {
+    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
+      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
+    }};
+  }} as unknown as D1Database;
+  const add = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
+  for (const [id,provider] of [['b-old','brightdata'],['a-old','aircloud']]) add.run(id,provider,id,start);
+  const old = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,charge_period_start,charge_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,'old',?,'provider_api','old','USD',?,?,'999',?,'daily','account','complete',?)`);
+  old.run('b-old','brightdata/1',start,end,'brightdata.daily_cost',observedAt);
+  old.run('a-old','aircloud/1',start,end,'aircloud.daily_cost',observedAt);
+  migrate('0038_billed_cost_provenance');
+  const now = new Date('2026-11-26T00:00:00.000Z');
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,[]);
+  assert.deepEqual(await loadConnectionCostRecords(db,'b-old'),[]);
+  assert.deepEqual(sql.prepare("SELECT reported_cost,billed_cost FROM cost_records ORDER BY connection_id").all().map(Object.values),
+    [['999',null],['999',null]]);
+
+  const write = async (id:string,provider:string,...points:ProviderObservation[]) => {
+    add.run(id,provider,id,start);
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'fixture-lease'},
+      await mapCostRecords(provider,id,points))) await statement.run();
+  };
+  const revisedAt = '2026-11-25T12:00:00.000Z';
+  const bright = {...cloud,metricId:'brightdata.daily_cost',value:'3',completeness:'complete',
+    costEvidence:{billingAccountId:'12345',billedCost:'3'}} as const;
+  await write('b-old','brightdata',bright);
+  await write('b-copy','brightdata',{...bright,value:'-1.25',observedAt:revisedAt,
+    costEvidence:{billingAccountId:'12345',billedCost:'-1.25'}});
+  const accountId = '307222bb-2d10-4dc7-afde-f2a6413d08cf';
+  const usage = {...cloud,metricId:'aircloud.daily_cost',resourceId:'account/'+accountId,currency:'EUR',value:'7',
+    completeness:'complete',costEvidence:{billingAccountId:accountId}} as const;
+  await write('a-old','aircloud',usage);
+  await write('a-copy','aircloud',{...usage,currency:'USD',value:'7.80',observedAt:revisedAt});
+  await write('matmul','matmul_cloud',{...cloud,metricId:'matmul_cloud.daily_posted_usage_cost',value:'900',
+    reportedDate:'2026-11-23',periodStart:undefined,periodEnd:undefined,completeness:'complete',costEvidence:undefined});
+  const costs = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(costs.totals,[{currency:'USD',amount:'-1.25'}]);
+  assert.deepEqual(costs.reported.byProvider.aircloud?.totals,[{currency:'USD',amount:'7.8'}]);
+  assert.deepEqual(costs.collected.totals,[{currency:'USD',amount:'6.55'}]);
+  assert.deepEqual(costs.reported.byProvider.matmul_cloud,{totals:[{currency:'USD',amount:'900'}],partial:true,providerDates:true});
+});
+
 test('Railway active resource fees and Better Stack source dates preserve only confirmed cost evidence', async () => {
   const workspaceId = '98f70058-9f07-4ace-b50b-c10f720f8d6e';
   const railway = {...cloud,metricId:'railway.current_period_resource_cost',resourceId:'workspace/'+workspaceId,

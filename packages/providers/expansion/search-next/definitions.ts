@@ -1,9 +1,8 @@
+import {brightdataDefinition} from '../../brightdata/definition.ts'
 import { apifyDetailFields, apifyLimitsDocs, apifyMeters, apifyPlanDocs, apifyPlanFields, apifyTierFields, apifyUsageDocs, apifyUsedKey } from '../../apify/adapter.ts'
 import type {ProviderDefinition, ProviderMetric, ProviderMetricMetadata} from '../../src/provider-registration.ts'
 
 const base = {auth:'api_key',category:'developer_tools',risk:'broad'} as const
-export const brightCostsDocs = 'https://docs.brightdata.com/api-reference/account-management-api/Export_cost_breakdown'
-export const brightFreeDocs = 'https://docs.brightdata.com/api-reference/account-management-api/Get_free_tier_credits'
 export const searchDocs = {
   apify:'https://docs.apify.com/api/v2/users-me-limits-get',
   serpapi:'https://serpapi.com/account-api',
@@ -72,12 +71,5 @@ export const nextSearchDefinitions: readonly ProviderDefinition[] = [
     metrics:[['remaining_credits','credits','balance'],['credits_used','credits','gauge'],['requests_7d','requests','gauge'],
       ['successful_7d','requests','gauge'],['failed_7d','requests','gauge'],['no_results_7d','requests','gauge']],
     metadata:{remaining_credits:gauge}},
-  {...base,id:'brightdata',name:'Bright Data',origin:'https://api.brightdata.com',docsUrl:searchDocs.brightdata,scopes:['Finance'],
-    capabilities:['usage','balance','quota','cost'],history:'day',resources:true,
-    metrics:[['balance','money','balance'],['credit','money','balance'],['prepayment','money','gauge'],['pending_costs','money','gauge'],
-      ['free_credit_limit','credits','limit'],['free_credits_used','credits','gauge'],['free_credits_left','credits','balance'],
-      ['daily_cost','money','cost'],['daily_product_cost','money','cost']],
-    metadata:{daily_cost:{...daily,sourceDocsUrl:brightCostsDocs},daily_product_cost:{...daily,scope:'resource',sourceDocsUrl:brightCostsDocs},
-      free_credit_limit:{grain:'monthly',sourceDocsUrl:brightFreeDocs},free_credits_used:{grain:'monthly',sourceDocsUrl:brightFreeDocs},
-      free_credits_left:{...gauge,sourceDocsUrl:brightFreeDocs}}}
+  brightdataDefinition
 ]
