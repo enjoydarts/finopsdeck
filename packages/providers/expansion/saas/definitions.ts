@@ -1,5 +1,8 @@
 import type {CredentialField} from '../../../plugin-sdk/src/types.ts'
 import type {ProviderDefinition} from '../../src/provider-registration.ts'
+import {sumologicMetrics,sumologicContract} from '../../sumologic/definition.ts'
+import {segmentDefinition} from '../../segment/definition.ts'
+import {sumologicOrigins} from '../../../plugin-sdk/src/saas-report-reads.ts'
 
 const apiKey:CredentialField = {id:'apiKey',labelKey:'apiKey',kind:'secret',required:true}
 function textField(id:string): CredentialField {
@@ -9,7 +12,6 @@ const site=textField('site')
 const keyId=textField('keyId')
 const token={category:'developer_tools',auth:'api_token',risk:'broad'} as const
 const basic={category:'developer_tools',auth:'basic',risk:'broad'} as const
-const segmentMetric={grain:'daily',scope:'account',semantic:'cumulative',aggregation:'last',history:true} as const
 const resource={grain:'instant',scope:'resource',aggregation:'last'} as const
 const bitlyDocs='https://dev.bitly.com/api-reference/#getPlanLimits'
 export const saasDefinitions:readonly ProviderDefinition[]=[
@@ -31,19 +33,14 @@ export const saasDefinitions:readonly ProviderDefinition[]=[
       ['recent_project_trend_percent_of_previous','percent','gauge']],
     metadata:{recent_project_credits:resource,recent_project_runs:resource,recent_project_duration:resource,
       recent_project_success_rate:resource,recent_project_trend_percent_of_previous:resource}},
-  {...basic,risk:'read_only',id:'sumologic',name:'Sumo Logic',docsUrl:'https://api.sumologic.com/docs/#tag/accountManagement',
-    origin:['https://api.sumologic.com',...['au','ca','ch','de','esc','eu','fed','jp','kr','us2'].map(region=>'https://api.'+region+'.sumologic.com')],
-    fields:[site,keyId,apiKey],scopes:['View Account Overview'],capabilities:['usage','quota'],maxRequests:2,
-    metrics:[['allocated_credits','credits','limit'],['used_percent','percent','gauge'],['average_daily_credits','credits','gauge'],['forecast_credits','credits','gauge']]},
+  {...basic,id:'sumologic',name:'Sumo Logic',docsUrl:'https://api.sumologic.com/docs/#tag/accountManagement',
+    origin:sumologicOrigins,fields:[site,keyId,apiKey],scopes:['View Account Overview and read access to selected resources'],
+    capabilities:['usage','quota'],maxRequests:15,resources:true,metrics:sumologicMetrics,metadata:sumologicContract},
   {...token,id:'pagerduty',name:'PagerDuty',risk:'read_only',auth:'api_key',origin:['https://api.pagerduty.com','https://api.eu.pagerduty.com'],
     docsUrl:'https://github.com/PagerDuty/api-schema/blob/main/reference/REST/openapiv3.json',fields:[site,apiKey],scopes:['Read-only REST API key'],
     capabilities:['usage'],metrics:[['allocated_seats','count','gauge'],['available_seats','count','gauge']],
     metadata:{allocated_seats:resource,available_seats:resource}},
-  {...token,id:'segment',name:'Twilio Segment',origin:['https://api.segmentapis.com','https://eu1.api.segmentapis.com'],
-    docsUrl:'https://docs.segmentapis.com/tag/API-Calls/',fields:[site,apiKey],capabilities:['usage'],history:'day',maxRequests:2,
-    metrics:[['month_api_calls','requests','gauge'],['identified_users','count','gauge'],['never_identified_users','count','gauge']],
-    metadata:{month_api_calls:segmentMetric,identified_users:{...segmentMetric,sourceDocsUrl:'https://docs.segmentapis.com/tag/Monthly-Tracked-Users/'},
-      never_identified_users:{...segmentMetric,sourceDocsUrl:'https://docs.segmentapis.com/tag/Monthly-Tracked-Users/'}}},
+  segmentDefinition,
   {...token,id:'bitly',name:'Bitly',origin:'https://api-ssl.bitly.com',docsUrl:bitlyDocs,fields:[apiKey,textField('organizationId')],
     capabilities:['quota','usage'],history:'day',maxRequests:2,metrics:[['plan_count','count','gauge'],['plan_limit','count','limit'],['daily_links','count','period_total']],
     metadata:{plan_count:{...resource,grain:'monthly'},plan_limit:{...resource,grain:'monthly'},

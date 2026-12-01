@@ -20,7 +20,7 @@ export function oauthToken(value: unknown): value is string {
 }
 
 interface ProviderIdentity {
-  id: 'digitalocean' | 'bird' | 'brevo' | 'resend';
+  id: 'digitalocean' | 'bird' | 'brevo' | 'resend' | 'sumologic';
   issuer: string;
   name: string;
 }
@@ -56,7 +56,8 @@ export async function registeredClient(env: Env, redirectUri: string, register: 
 export async function beginOAuthAttempt(
   provider: ProviderIdentity, env: Env, session: unknown, origin: string, label: string,
   reconnectId: string | undefined,
-  clientForRedirect: (uri: string, previous?:Values) => Promise<string | {clientId:string;clientSecret?:string}>
+  clientForRedirect: (uri: string, previous?:Values) => Promise<string | {clientId:string;clientSecret?:string}>,
+  clientState?:string
 ) {
   if (!isToken(session) || label.length > 80) throw invalid();
   const canonical = await env.DB.prepare('SELECT canonical_origin FROM admin WHERE id=1').first<string>(
@@ -92,6 +93,7 @@ export async function beginOAuthAttempt(
     verifier,
     clientId,
     ...(clientSecret ? { clientSecret } : {}),
+    ...(clientState===undefined?{}:{clientState}),
     ...(expectedAccount ? { expectedAccount } : {})
   });
   const now = Date.now();
@@ -152,13 +154,13 @@ export async function consumeOAuthAttempt(
   if (params.has('error')) return null;
   const code = params.get('code');
   if (!oauthToken(code)) throw invalid();
-  const { verifier, clientId, clientSecret, expectedAccount } = await decryptCredentials(
+  const { verifier, clientId, clientSecret, expectedAccount, clientState } = await decryptCredentials(
     env.DATA_ENCRYPTION_KEY_V1,
     'oauth-state:' + stateHash,
     attempt.encrypted
   );
   if (!isToken(verifier) || !clientId) throw invalid();
-  return { attempt, clientId, clientSecret, expectedAccount, params: {
+  return { attempt, clientId, clientSecret, expectedAccount, clientState, params: {
     grant_type: 'authorization_code', code, redirect_uri: callback.origin + callback.pathname, code_verifier: verifier
   }};
 }

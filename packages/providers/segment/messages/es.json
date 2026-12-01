@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "Llamadas API y usuarios rastreados acumulados en el mes.",
-  "permissions": "Usa un token Public API del espacio con acceso al consumo.",
+  "description": "Uso del espacio de trabajo y de cada fuente, con usuarios rastreados al mes, llamadas API acumuladas y eventos válidos por día.",
+  "permissions": "Un propietario del espacio crea el token de la API pública con un plan Team o Business. Usa el rol con menos permisos que permita leer los informes.",
   "site": "Host regional de la API",
   "apiKey": "Token de acceso",
   "month_api_calls": "Llamadas API acumuladas del mes",
   "identified_users": "Usuarios identificados del mes",
-  "never_identified_users": "Usuarios nunca identificados este mes"
+  "never_identified_users": "Usuarios nunca identificados este mes",
+  "anonymous_users": "Usuarios anónimos del mes",
+  "anonymous_identified_users": "Usuarios anónimos identificados posteriormente este mes",
+  "monthly_tracked_users": "Usuarios rastreados al mes",
+  "daily_valid_events": "Eventos válidos del día",
+  "source_month_api_calls": "Por fuente · Llamadas API acumuladas del mes",
+  "source_identified_users": "Por fuente · Usuarios identificados del mes",
+  "source_never_identified_users": "Por fuente · Usuarios nunca identificados este mes",
+  "source_anonymous_users": "Por fuente · Usuarios anónimos del mes",
+  "source_anonymous_identified_users": "Por fuente · Usuarios anónimos identificados posteriormente este mes",
+  "source_monthly_tracked_users": "Por fuente · Usuarios rastreados al mes",
+  "source_daily_valid_events": "Por fuente · Eventos válidos del día"
 }

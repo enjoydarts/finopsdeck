@@ -8,7 +8,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Aircloud | Experimental | [Batch 14](aircloud.md) | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
 | Aiven | Experimental | [Batch 5](aiven.md) | [Vendor documentation](https://api.aiven.io/doc/) |
 | Akamai Linode | Experimental | [Batch 8](linode.md) | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
-| Algolia | Experimental | Pending | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
+| Algolia | Experimental | [Batch 25](algolia.md) | [Vendor documentation](https://www.algolia.com/doc/rest-api/usage) |
 | Anthropic | Experimental | [Batch 2](anthropic.md) | [Vendor documentation](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api) |
 | Apify | Experimental | [Batch 11](apify.md) | [Vendor documentation](https://docs.apify.com/api/v2/users-me-limits-get) |
 | Atlas Cloud | Experimental | [Batch 12](atlas_cloud.md) | [Vendor documentation](https://www.atlascloud.ai/docs/public-api) |
@@ -89,13 +89,13 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | SerpApi | Experimental | Pending | [Vendor documentation](https://serpapi.com/account-api) |
 | Serpex | Experimental | Pending | [Vendor documentation](https://serpex.dev/docs/api/usage) |
 | SiliconFlow | Experimental | [Batch 24](siliconflow.md) | [Vendor documentation](https://docs.siliconflow.com/en/api-reference/userinfo/get-user-info) |
-| Sumo Logic | Experimental | Pending | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
+| Sumo Logic | Experimental | [Batch 25](sumologic.md) | [Vendor documentation](https://api.sumologic.com/docs/#tag/accountManagement) |
 | Supabase | Experimental | [Batch 16](supabase.md) | [Vendor documentation](https://supabase.com/docs/reference/api/introduction) |
 | Tavily | Experimental | Pending | [Vendor documentation](https://docs.tavily.com/documentation/api-reference/endpoint/usage) |
 | Telnyx | Experimental | [Batch 21](telnyx.md) | [Vendor documentation](https://raw.githubusercontent.com/team-telnyx/openapi/master/openapi/spec3.json) |
 | Turso | Experimental | [Batch 16](turso.md) | [Vendor documentation](https://docs.turso.tech/api-reference/organizations/invoices) |
 | Twilio | Experimental | [Batch 16](twilio.md) | [Vendor documentation](https://www.twilio.com/docs/usage/billing) |
-| Twilio Segment | Experimental | Pending | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
+| Twilio Segment | Experimental | [Batch 25](segment.md) | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
 | Twilio SendGrid | Experimental | Pending | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
 | UpCloud | Experimental | [Batch 9](upcloud.md) | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
 | Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |

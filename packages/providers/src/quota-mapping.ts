@@ -37,6 +37,15 @@ function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit)
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
+  ['sumologic',[
+    {used:'resource_quota_remaining',limit:'resource_quota',kind:'hard_limit',usageKind:'gauge',remaining:true,
+      unit:'count',scope:'resource',resourcePattern:/^quota\/(?:scheduled-views|partitions|fields|field-extraction-rules)$/,
+      windowType:'instant',sourceRef:'sumologic.resource-quota'},
+    {used:'active_monitors',limit:'monitor_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',scope:'resource',
+      resourcePattern:/^monitor\/(?:logs|metrics)$/,windowType:'instant',sourceRef:'sumologic.monitors.usage'},
+    {used:'active_slos',limit:'slo_limit',kind:'hard_limit',usageKind:'gauge',unit:'count',scope:'resource',
+      resourcePattern:/^slo\/(?:logs|metrics|monitors)$/,windowType:'instant',sourceRef:'sumologic.slos.usage'}
+  ]],
   ['telnyx',[{
     used:'global_channels_allocated',limit:'global_channels_limit',kind:'hard_limit',usageKind:'gauge',
     unit:'count',scope:'account',resourcePattern:/^account$/,windowType:'instant',sourceRef:'telnyx.managed-accounts.global-outbound-channels'
@@ -262,7 +271,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
       if (providerId === 'apify' && rule.windowType === 'billing' &&
           (used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;
-      if (rule.remaining && (!used.periodStart?.endsWith('T00:00:00.000Z') ||
+      if (rule.remaining && rule.windowType!=='instant' && (!used.periodStart?.endsWith('T00:00:00.000Z') ||
           Date.parse(used.periodEnd!) - Date.parse(used.periodStart) !== 86_400_000 || used.resetAt !== used.periodEnd ||
           used.observedAt < used.periodStart || used.observedAt >= used.periodEnd!)) continue;
       try {

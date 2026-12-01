@@ -1,5 +1,7 @@
 import {decimal,instant,object,previousUtcDay,ProviderError} from '../../../plugin-sdk/src/index.ts'
 import {circleciInsights} from '../../circleci/adapter.ts'
+import {sumologicStatusAdapter} from '../../sumologic/adapter.ts'
+import {segmentWorkspaceCalls} from '../../segment/adapter.ts'
 import type {Adapter,RawMetric,ReadContext,SupplementalAdapter} from '../../src/collectors.ts'
 
 function array(value:unknown,max:number):unknown[] {
@@ -10,21 +12,6 @@ function seriesId(name:unknown,seen:Set<string>,prefix:string) {
   if (typeof name!=='string' || !name.trim() || name.length>100 || /[\u0000-\u001f\u007f]/.test(name) || seen.has(name)) throw new ProviderError('invalid_response')
   seen.add(name)
   return prefix+'/'+encodeURIComponent(name)
-}
-function segment(data:Record<string,unknown>,ctx:ReadContext,kind:'calls'|'mtu'):RawMetric[] {
-  const {periodStart}=previousUtcDay(ctx.asOf)
-  const date=periodStart.slice(0,10)
-  const payload=object(data.data)
-  const pagination=object(payload.pagination)
-  if (pagination.next!=null && pagination.next!=='') throw new ProviderError('invalid_response')
-  const rows=array(payload[kind==='calls'?'dailyWorkspaceAPICallsUsage':'dailyWorkspaceMTUUsage'],31)
-  const matches=rows.map(object).filter(row=>instant(row.timestamp).slice(0,10)===date)
-  if (matches.length>1) throw new ProviderError('invalid_response')
-  const row=matches[0]
-  if (!row) return []
-  const details={reportedDate:date,providerUpdatedAt:instant(row.timestamp)}
-  return kind==='calls' ? [['month_api_calls',row.apiCalls,details]] :
-    [['identified_users',row.identified,details],['never_identified_users',row.neverIdentified,details]]
 }
 function licenses(data:Record<string,unknown>):RawMetric[] {
   const seen=new Set<string>()
@@ -67,19 +54,11 @@ export const saasAdapters:readonly (readonly [string,Adapter])[]=[
       ['vm_limit',allowed.vms],['real_device_limit',allowed.rds]]
   }}],
   ['circleci',circleciInsights],
-  ['sumologic',{path:'/api/v1/account/status',auth:'basic',decode:row=>row.totalCredits==null?[]:[['allocated_credits',row.totalCredits]]}],
+  ['sumologic',sumologicStatusAdapter],
   ['pagerduty',{path:'/licenses',auth:'pagerduty',decode:licenses}],
-  ['segment',{path:'/usage/api-calls/daily?pagination.count=31',window:'previous_day_usage_month',history:'day',auth:'bearer',decode:(data,ctx)=>segment(data,ctx,'calls')}],
+  ['segment',segmentWorkspaceCalls],
   ['bitly',{path:'/v4/organizations/{organizationId}/plan_limits',auth:'bearer',resourceId:c=>'organization/'+c.organizationId,decode:bitly}]
 ]
 export const saasSupplementalAdapters:readonly (readonly [string,readonly SupplementalAdapter[]])[]=[
-  ['sumologic',[{path:'/api/v1/account/usageForecast',auth:'basic',decode(row){
-    const observations:RawMetric[]=[]
-    if (row.usagePercentage!=null) observations.push(['used_percent',row.usagePercentage])
-    if (row.averageUsage!=null) observations.push(['average_daily_credits',row.averageUsage])
-    if (row.forecastedUsage!=null) observations.push(['forecast_credits',row.forecastedUsage,{quality:'estimated'}])
-    return observations
-  }}]],
-  ['segment',[{path:'/usage/mtu/daily?pagination.count=31',window:'previous_day_usage_month',history:'day',auth:'bearer',decode:(data,ctx)=>segment(data,ctx,'mtu')}]],
   ['bitly',[{path:'/v4/organizations/{organizationId}/shorten_counts?unit=day&units=1',window:'previous_day_unit_reference',history:'day',auth:'bearer',decode:links}]]
 ]

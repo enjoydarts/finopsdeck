@@ -3,6 +3,40 @@ import test from 'node:test'
 import {discoverConnectionCapabilities,findProviderContract,providerCatalog,providerLocales,providerText} from '../src/public.ts'
 import {providerHistoryCadence,providerHistoryFloor,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
+import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
+import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
+
+test('SaaS provider contracts keep credits and metered usage independent from actual charges',()=>{
+  for(const id of ['algolia','segment','sumologic']){
+    const c=findProviderContract(id)!
+    assert.equal(c.verification,'experimental')
+    assert.deepEqual(c.verificationEvidence,[])
+    assert.equal(c.verificationByCapability.resources,'experimental')
+    assert.equal(c.verificationByCapability.billing,'planned')
+    assert.equal(c.verificationByCapability.nativeFocus,'planned')
+    assert.equal(c.authMethods.includes('oauth_authorization_code'),id==='sumologic')
+  }
+  const segment=findProviderContract('segment')!
+  assert.equal(segment.metrics.find(metric=>metric.key==='segment.monthly_tracked_users')?.aggregation,'last')
+  assert.equal(segment.metrics.find(metric=>metric.key==='segment.daily_valid_events')?.aggregation,'sum')
+  const empty=discoverConnectionCapabilities('algolia',{observations:[],sources:[
+    {id:'algolia-application-usage',status:'no_data'},{id:'algolia-index-inventory',status:'unavailable',error:'unauthorized'}
+  ]},'history')
+  assert.deepEqual([empty.usage,empty.historicalUsage,empty.resources,empty.billing],['supported','supported','permission_required','unknown'])
+})
+
+test('Sumo quota windows pair only matching snapshots and use native remaining slot measurements',()=>{
+  const at='2026-12-01T00:12:00.000Z'
+  const limit:ProviderObservation={metricId:'sumologic.resource_quota',resourceId:'quota/fields',kind:'limit',unit:'count',value:'10',
+    observedAt:at,source:'api',quality:'actual',coverage:'resource',completeness:'complete'}
+  const remaining={...limit,kind:'gauge' as const,metricId:'sumologic.resource_quota_remaining',value:'0'}
+  const rows=mapProviderQuotaWindows('sumologic','local',[remaining,limit])
+  assert.deepEqual(rows.map(({used,limit,windowType,windowStart,resetAt,scopeId})=>[used,limit,windowType,windowStart,resetAt,scopeId]),
+    [['10','10','instant',null,null,'quota/fields']])
+  assert.deepEqual(mapProviderQuotaWindows('sumologic','local',[{...remaining,resourceId:'quota/partitions'},limit]),[])
+  assert.deepEqual(mapProviderQuotaWindows('sumologic','local',[{...remaining,observedAt:'2026-12-01T01:00:00.000Z'},limit]),[])
+  assert.deepEqual(mapProviderQuotaWindows('sumologic','local',[{...remaining,value:'11'},limit]),[])
+})
 
 test('audited AI provider capabilities distinguish inventory from measured usage and funds from charges',()=>{
   for (const id of ['deepseek','moonshot','siliconflow']) {

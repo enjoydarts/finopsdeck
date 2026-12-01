@@ -96,6 +96,7 @@
   "connections.birdManageGrant": "Gérer les applications connectées dans Bird",
   "connections.brevoPermissions": "Enregistrez cette URL de rappel dans votre application OAuth Brevo et accordez l’accès en lecture au compte, aux e-mails transactionnels et aux SMS. Saisissez le secret client pour une application privée ou laissez le champ vide pour une application publique.",
   "connections.resendPermissions": "Enregistrez cette URL de rappel dans votre client OAuth confidentiel Resend. Resend exige full_access pour consulter l’utilisation et les statistiques. Choisissez l’équipe à surveiller sur l’écran d’autorisation.",
+  "connections.sumologicPermissions": "Créez un client à code d’autorisation dans Sumo Logic sous Administration → Account Security Settings → OAuth Clients. Enregistrez cette URL de rappel et activez la lecture de Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations et Usage Management. Saisissez le nom d’hôte de l’API, l’identifiant client et le secret de cet environnement.",
   "connections.oauthRedirect": "URL de rappel à enregistrer",
   "connections.oauthClientId": "Identifiant client",
   "connections.oauthClientSecret": "Secret client",

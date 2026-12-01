@@ -34,6 +34,10 @@ import {collectResendPage} from '../resend/adapter.ts'
 import {collectDeepseekPage} from '../deepseek/adapter.ts'
 import {collectMoonshotPage} from '../moonshot/adapter.ts'
 import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
+import {collectAlgoliaPage} from '../algolia/adapter.ts'
+import {algoliaHistoryFloor} from '../algolia/definition.ts'
+import {collectSegmentPage} from '../segment/adapter.ts'
+import {collectSumologicPage} from '../sumologic/adapter.ts'
 import {aiAccountOrigins,moonshotHistoryFloor,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 import {collectProjectInventoryPage,usesProjectInventory} from './project-resources.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
@@ -141,6 +145,9 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='algolia') return collectAlgoliaPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='segment') return collectSegmentPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
+  if (id==='sumologic') return collectSumologicPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
   if (id==='deepseek') return collectDeepseekPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
   if (id==='moonshot') return collectMoonshotPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='siliconflow') {
@@ -270,13 +277,14 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','moonshot','nanogpt','plivo','postmark','resend','telnyx'].includes(id)) return 'day'
+  if (['algolia','bird','brevo','cloudflare','dataforseo','hanzo','hostinger','mailgun','moonshot','nanogpt','plivo','postmark','resend','segment','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
 }
 
 export function providerHistoryFloor(id: string, now: number) {
+  if (id === 'algolia') return algoliaHistoryFloor(now)
   if (id === 'moonshot') return moonshotHistoryFloor(now)
   if (id === 'dataforseo') return dataForSeoHistoryFloor(now)
   if (id === 'mailgun') return mailgunHistoryFloor(now)
@@ -331,6 +339,8 @@ export async function collectProviderHistory(
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='algolia') return collectAlgoliaPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
+  if (id==='segment') return collectSegmentPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id==='moonshot') return collectMoonshotPage(declared,credentials,now,fetcher,cursor,date,receivedAt)
   if (id === 'mailgun') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')

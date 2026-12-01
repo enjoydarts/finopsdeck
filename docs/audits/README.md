@@ -93,5 +93,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 24 | DeepSeek | [Audit](deepseek.md) |
 | 24 | Moonshot AI / Kimi | [Audit](moonshot.md) |
 | 24 | SiliconFlow | [Audit](siliconflow.md) |
+| 25 | Sumo Logic | [Audit](sumologic.md) |
+| 25 | Twilio Segment | [Audit](segment.md) |
+| 25 | Algolia | [Audit](algolia.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

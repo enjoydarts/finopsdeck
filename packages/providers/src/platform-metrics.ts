@@ -49,25 +49,6 @@ export const neonProjectQuotaFields = [
   ['logical_size_bytes','configured_branch_storage_limit_bytes','bytes','limit']
 ] as const satisfies readonly Field[]
 
-export const algoliaUsageFields = [
-  ['total_search_requests','daily_search_requests','requests','period_total'],
-  ['data_size','daily_index_data_size','bytes','gauge'],
-  ['records','daily_records','count','gauge'],
-  ['file_size','daily_index_file_size','bytes','gauge'],
-  ['total_search_operations','daily_search_operations','requests','period_total'],
-  ['total_recommend_requests','daily_recommend_requests','requests','period_total'],
-  ['querysuggestions_total_search_requests','daily_query_suggestions_search_requests','requests','period_total'],
-  ['querysuggestions_total_search_operations','daily_query_suggestions_search_operations','requests','period_total'],
-  ['total_acl_operations','daily_acl_operations','requests','period_total'],
-  ['total_indexing_operations','daily_indexing_operations','requests','period_total'],
-  ['total_records_operations','daily_record_operations','requests','period_total'],
-  ['total_synonym_operations','daily_synonym_operations','requests','period_total'],
-  ['total_rules_operations','daily_rule_operations','requests','period_total'],
-  ['total_write_operations','daily_write_operations','requests','period_total'],
-  ['total_read_operations','daily_read_operations','requests','period_total'],
-  ['total_operations','daily_operations','requests','period_total']
-] as const satisfies readonly Field[]
-
 export const qdrantUsageFields = [
   ['disk','cluster_disk_bytes','bytes','gauge'],
   ['ram','cluster_ram_bytes','bytes','gauge'],
@@ -242,7 +223,6 @@ export const supabaseServiceFields = [
 export const platformMetrics: Record<string, readonly Metric[]> = {
   neon:[...declared(neonConsumptionFields.slice(3)),...declared(neonProjectUsageFields),
     ...declared(neonProjectGaugeFields),...declared(neonProjectQuotaFields)],
-  algolia:[...declared(algoliaUsageFields.slice(2)),['daily_billed_search_requests','requests','period_total']],
   qdrant:[
     ...declared(qdrantUsageFields.slice(2)),['monthly_metered_cost','money','cost'],
     ['monthly_gross_usage_cost','money','cost'],['monthly_usage_discount','money','cost'],

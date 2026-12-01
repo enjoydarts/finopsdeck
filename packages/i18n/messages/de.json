@@ -96,6 +96,7 @@
   "connections.birdManageGrant": "Verbundene Apps in Bird verwalten",
   "connections.brevoPermissions": "Registriere diese Rückruf-URL in deiner Brevo-OAuth-App und erteile Lesezugriff auf das Konto, transaktionale E-Mails und SMS. Gib für eine private App das Client-Geheimnis ein oder lasse das Feld für eine öffentliche App leer.",
   "connections.resendPermissions": "Registriere diese Rückruf-URL in deinem vertraulichen Resend-OAuth-Client. Resend benötigt full_access für Nutzung und Statistiken. Wähle auf der Zustimmungsseite das Team aus, das du überwachen möchtest.",
+  "connections.sumologicPermissions": "Erstellen Sie in Sumo Logic unter Administration → Account Security Settings → OAuth Clients einen Authorization-Code-Client. Registrieren Sie diese Rückruf-URL und aktivieren Sie die Leserechte für Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations und Usage Management. Geben Sie API-Hostnamen, Client-ID und Client-Secret dieser Umgebung ein.",
   "connections.oauthRedirect": "Zu registrierende Rückruf-URL",
   "connections.oauthClientId": "Client-ID",
   "connections.oauthClientSecret": "Client-Geheimnis",

@@ -16,6 +16,8 @@ import {brevoSources} from '../brevo/definition.ts'
 import {postmarkMetadata} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
 import {moonshotDefinition} from '../moonshot/definition.ts'
+import {algoliaDefinition} from '../algolia/definition.ts'
+import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -32,7 +34,7 @@ const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog',
 const primaryHistory: Readonly<Record<string,readonly ['daily'|'monthly',MetricDefinition['scope']]>> = {
   vercel:['daily','account'], sentry:['daily','unknown'], openai:['daily','account'], anthropic:['daily','account'],
   github:['daily','account'], neon:['daily','project'], turso:['daily','resource'], postmark:['daily','unknown'],
-  bunny:['daily','account'], scaleway:['monthly','account'], algolia:['daily','resource'], grafana:['monthly','account'],
+  bunny:['daily','account'], scaleway:['monthly','account'], grafana:['monthly','account'],
   betterstack:['daily','account']
 }
 const priceMetrics = new Set(['apify.plan_base_price','apify.plan_usage_discount','apify.daily_service_unit_price','apify.cycle_service_unit_price',
@@ -55,10 +57,16 @@ const birdDailySources=[
   ...['sms-out','sms-in','whatsapp-out','whatsapp-in','amb-out','amb-in','amb-conversations','email-out'].map(item=>'bird-workspace-'+item)
 ]
 const plivoUsageSources=['plivo-day-traffic','plivo-day-other-charges','plivo-day-subaccounts']
+const segmentWorkspace=['segment-workspace-api-calls','segment-workspace-mtu','segment-workspace-event-volume']
+const segmentResources=['segment-source-api-calls','segment-source-mtu','segment-source-event-volume']
+const algoliaUsageSources=['algolia-application-usage','algolia-operation-and-capacity']
+const sumoQuotas=[sumoSources.status,sumoSources.children,sumoSources.monitors,sumoSources.slos,sumoSources.ingest,...quotaSources.map(([, ,source])=>source)]
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
   aircloud:{billing:['aircloud-usage','aircloud-invoices'],balance:['aircloud-balance'],
     usage:['aircloud-usage','aircloud-inference-detail','aircloud-chargeback'],historicalUsage:['aircloud-usage','aircloud-chargeback'],
     resources:['aircloud-invoices','aircloud-transactions','aircloud-inference-detail','aircloud-chargeback'],pricing:['aircloud-prices']},
+  algolia:{usage:[...algoliaUsageSources,'algolia-index-inventory'],historicalUsage:algoliaUsageSources,
+    resources:[...algoliaUsageSources,'algolia-index-inventory']},
   apify:{billing:['apify-monthly-usage'],usage:['apify-account-limits','apify-monthly-usage'],quotas:['apify-account-limits'],
     historicalUsage:['apify-monthly-usage'],pricing:['apify-account-plan','apify-monthly-usage']},
   atlas_cloud:{billing:['atlas-account-costs','atlas-model-key-costs'],usage:['atlas-account-usage','atlas-model-key-usage'],
@@ -165,7 +173,10 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   scaleway:{billing:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices'],
     historicalUsage:['/billing/v2beta1/consumptions','/billing/v2beta1/taxes','/billing/v2beta1/invoices']},
   sentry:{usage:sentryStatsSources,resources:['sentry-inventory'],historicalUsage:sentryStatsSources},
+  segment:{usage:[...segmentWorkspace,...segmentResources],historicalUsage:[...segmentWorkspace,...segmentResources],resources:segmentResources},
   siliconflow:{balance:['siliconflow-international-wallet'],resources:['siliconflow-international-models']},
+  sumologic:{usage:[...sumoQuotas,sumoSources.forecast,sumoSources.scan],quotas:sumoQuotas,
+    resources:[...sumoQuotas.filter(id=>id!==sumoSources.status),sumoSources.scan]},
   telnyx:{balance:[telnyxSources.balance,telnyxSources.managedBalance],usage:[telnyxSources.product],
     quotas:[telnyxSources.channels],resources:[telnyxSources.invoices,telnyxSources.managed,telnyxSources.options],
     historicalUsage:[telnyxSources.product]},
@@ -233,6 +244,7 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   if (provider.id === 'postmark') return {...fallback,...postmarkMetadata?.[key]}
   if (provider.id === 'resend') return {...fallback,...resendDefinition.metadata?.[key]}
   if (provider.id === 'moonshot') return {...fallback,...moonshotDefinition.metadata?.[key]}
+  if (provider.id === 'algolia') return {...fallback,...algoliaDefinition.metadata?.[key]}
   if (provider.id === 'deepseek') {
     const models=key.startsWith('model_')||key==='visible_models'
     const files=key.startsWith('listed_file')
@@ -532,7 +544,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   for (const cap of provider.capabilities) {
     if (cap !== 'subscription') capabilities[legacy[cap]] = 'supported'
   }
-  if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources ||
+  if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources || id==='algolia' ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
       'betterstack','brevo','bunny','cloudinary','deepseek','elevenlabs','fal','mailersend','mistral','moonshot','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
@@ -544,7 +556,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','grafana','heroku','hyperstack','matmul_cloud','mistral','novita','railway','runpod','upcloud',
     'venice'].includes(id)) capabilities.nativeFocus = 'unsupported'
   if (id === 'apify') capabilities.resources = 'unsupported'
-  if (['brevo','cloudflare','oci','mailgun','mailersend','mailjet','moonshot','resend'].includes(id) || organizationBillingProviders.has(id) ||
+  if (['algolia','brevo','cloudflare','oci','mailgun','mailersend','mailjet','moonshot','resend'].includes(id) || organizationBillingProviders.has(id) ||
     expansionById.get(id)?.history || Object.hasOwn(primaryHistory,id) || supplementalAdapters.get(id)?.some(a => a.history)) {
     capabilities.historicalUsage = 'supported'
   }
@@ -554,7 +566,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (['deepseek','moonshot','siliconflow'].includes(id)) {
+  if (['algolia','deepseek','moonshot','segment','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -667,7 +679,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   if (id === 'northflank') {
     for (const key of ['resources','quotas','pricing'] as const) verificationByCapability[key] = 'planned'
   }
-  const browserAuth = ['brevo','resend'].includes(id) ? ['oauth_authorization_code'] : []
+  const browserAuth = ['brevo','resend','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
@@ -699,8 +711,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (['aircloud','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+    if (!keys || (['aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
+      'bird','brevo','dataforseo','hanzo','mailersend','mailgun','mailjet','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
     const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','postmark','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
@@ -730,7 +742,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'hanzo' && ['billing','balance','quotas','resources'].includes(key) ||
       id === 'nanogpt' && ['billing','balance','quotas','resources','usage'].includes(key) ||
       id === 'brevo' && ['balance','quotas'].includes(key) || id === 'resend' && key==='quotas' ||
-      ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key)
+      ['deepseek','siliconflow'].includes(id) && key==='balance' || id==='moonshot' && ['billing','balance','quotas','usage','resources'].includes(key) ||
+      ['segment','sumologic'].includes(id) && (key==='usage'||key==='quotas'||key==='resources') || id==='algolia'&&key==='resources'
     const acceptEmpty = id !== 'elastic_cloud' || key !== 'balance'
     if (!requiresMetric && reports.some(source => source.status === 'available' || (acceptEmpty && source.status === 'no_data'))) states[key] = 'supported'
     else if (reports.some(source => source.restriction === 'plan_required')) states[key] = 'plan_required'

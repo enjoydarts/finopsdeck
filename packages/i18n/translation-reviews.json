@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "ab5a2e0500ed6ea4c93a081806d0013f4736534a57735a12a5617e646c4706b2",
+    "revision": "288b012b9fe977dde811c9ec2a03c21c4e1bf9401cf8071aca74cb6c70559165",
     "locales": [
       "de",
       "es",
@@ -392,7 +392,7 @@
     ]
   },
   "provider/algolia": {
-    "revision": "65cd5cf330fb0fa736e127b905d4c57f5e7337246f85551cb0cae65dbf1bcefa",
+    "revision": "5bde18609497155690a42b981db60a784ddec36b2dd56c4d3713c4599445c8c3",
     "locales": [
       "de",
       "es",
@@ -910,7 +910,7 @@
     ]
   },
   "provider/sumologic": {
-    "revision": "00c7d41b5322847c7f15f8669967e90c6986237f07e8bd43abe57d346e7e976d",
+    "revision": "47bf30d04b9ab2046c6764087b8ccd9e91f713660fab1c304f240b2b43de5fe1",
     "locales": [
       "de",
       "es",
@@ -938,7 +938,7 @@
     ]
   },
   "provider/segment": {
-    "revision": "a82c3d750bab5a9e53f82b6eb04618fc1d2203bf82d9b529328712efc4e468bc",
+    "revision": "89e05a60fbc5793db31004b6fa3b905e84c8c7e4132fdcdf2c71580804291966",
     "locales": [
       "de",
       "es",

@@ -96,6 +96,7 @@
   "connections.birdManageGrant": "Gestionar aplicaciones conectadas en Bird",
   "connections.brevoPermissions": "Registra esta URL de retorno en tu aplicación OAuth de Brevo y concede acceso de lectura a la cuenta, el correo transaccional y los SMS. Introduce el secreto de cliente para una aplicación privada o déjalo vacío para una pública.",
   "connections.resendPermissions": "Registra esta URL de retorno en tu cliente OAuth confidencial de Resend. Resend requiere full_access para consultar el uso y las métricas. Selecciona el equipo que quieres supervisar en la pantalla de autorización.",
+  "connections.sumologicPermissions": "Crea un cliente de código de autorización en Sumo Logic, en Administration → Account Security Settings → OAuth Clients. Registra esta URL de retorno y activa los permisos de lectura para Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations y Usage Management. Introduce el host de API, el ID de cliente y el secreto de ese entorno.",
   "connections.oauthRedirect": "URL de retorno que debes registrar",
   "connections.oauthClientId": "ID de cliente",
   "connections.oauthClientSecret": "Secreto de cliente",

@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "用量月份内工作区 API 调用和跟踪用户的累计数。",
-  "permissions": "使用可查看用量的工作区公共 API 令牌。",
+  "description": "按工作区和数据源显示每月跟踪用户数、月内累计 API 调用次数和每日有效事件数。",
+  "permissions": "Team 或 Business 套餐的工作区所有者可以创建公共 API 令牌。请选择能够读取报告的最低权限角色。",
   "site": "区域 API 主机名",
   "apiKey": "访问令牌",
   "month_api_calls": "本月累计 API 调用次数",
   "identified_users": "本月已识别用户数",
-  "never_identified_users": "本月从未识别的用户数"
+  "never_identified_users": "本月从未识别的用户数",
+  "anonymous_users": "本月匿名用户数",
+  "anonymous_identified_users": "本月随后被识别的匿名用户数",
+  "monthly_tracked_users": "每月跟踪用户数",
+  "daily_valid_events": "每日有效事件数",
+  "source_month_api_calls": "按数据源 · 本月累计 API 调用次数",
+  "source_identified_users": "按数据源 · 本月已识别用户数",
+  "source_never_identified_users": "按数据源 · 本月从未识别的用户数",
+  "source_anonymous_users": "按数据源 · 本月匿名用户数",
+  "source_anonymous_identified_users": "按数据源 · 本月随后被识别的匿名用户数",
+  "source_monthly_tracked_users": "按数据源 · 每月跟踪用户数",
+  "source_daily_valid_events": "按数据源 · 每日有效事件数"
 }

@@ -1,32 +1,10 @@
 import {railwayWorkspace} from '../railway/adapter.ts'
-import { combineDecimals, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { previousUtcMonth } from '../../plugin-sdk/src/time.ts'
 import { dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
-import { algoliaUsageFields } from './platform-metrics.ts'
+import {algoliaUsage} from '../algolia/adapter.ts'
 import {mailjetLifetime} from '../mailjet/adapter.ts'
-
-function algolia(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const period = previousUtcDay(ctx.asOf)
-  const metrics: RawMetric[] = []
-  for (const [field,metric] of algoliaUsageFields) {
-    const points = row[field]
-    // The API omits metrics for which it has no data.
-    if (points === undefined) continue
-    if (!Array.isArray(points) || points.length !== 1) throw new ProviderError('invalid_response')
-    const point = object(points[0])
-    const time = Number(decimal(point.t,true))
-    if (time < Date.parse(period.periodStart) || time >= Date.parse(period.periodEnd)) throw new ProviderError('invalid_response')
-    metrics.push([metric,point.v,period])
-  }
-  const search = metrics.find(([id]) => id === 'daily_search_requests')
-  const suggestions = metrics.find(([id]) => id === 'daily_query_suggestions_search_requests')
-  if (search && suggestions) {
-    const billable = decimal(combineDecimals(decimal(search[1],true),decimal(suggestions[1],true),'subtract'),true)
-    metrics.push(['daily_billed_search_requests',billable,period])
-  }
-  return metrics
-}
 
 const grafanaMetrics = new Map<string, {id:string;name:string}>([
   ['hl',{id:'previous_month_logs_charge',name:'Logs'}],
@@ -69,8 +47,7 @@ function grafana(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
 
 export const billingUsageAdapters: readonly (readonly [string,Adapter])[] = [
   ['railway',railwayWorkspace],
-  ['algolia',{path:'/1/usage/' + algoliaUsageFields.map(([field]) => field).join(',') + '?granularity=daily',auth:'algolia',
-    window:'previous_utc_day_start_end_date',history:'day',decode:algolia,resourceId:credentials => 'application/' + credentials.applicationId}],
+  ['algolia',algoliaUsage],
   ['mailjet',mailjetLifetime],
   ['grafana',{path:'/api/orgs/{organization}/billed-usage',auth:'bearer',window:'previous_utc_month_parts',history:'month',
     allowEmpty:true,decode:grafana,resourceId:credentials => 'organization/' + credentials.organization!.toLowerCase()}]

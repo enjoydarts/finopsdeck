@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "用量月份內工作區 API 呼叫與追蹤使用者的累計數。",
-  "permissions": "使用可查看用量的工作區公開 API 權杖。",
+  "description": "依工作區和資料來源顯示每月追蹤使用者數、當月累計 API 呼叫次數與每日有效事件數。",
+  "permissions": "Team 或 Business 方案的工作區擁有者可建立公開 API 權杖。請選擇足以讀取報告的最低權限角色。",
   "site": "區域 API 主機名稱",
   "apiKey": "存取權杖",
   "month_api_calls": "本月累計 API 呼叫次數",
   "identified_users": "本月已識別使用者數",
-  "never_identified_users": "本月從未識別的使用者數"
+  "never_identified_users": "本月從未識別的使用者數",
+  "anonymous_users": "本月匿名使用者數",
+  "anonymous_identified_users": "本月後續識別的匿名使用者數",
+  "monthly_tracked_users": "每月追蹤使用者數",
+  "daily_valid_events": "每日有效事件數",
+  "source_month_api_calls": "依資料來源 · 本月累計 API 呼叫次數",
+  "source_identified_users": "依資料來源 · 本月已識別使用者數",
+  "source_never_identified_users": "依資料來源 · 本月從未識別的使用者數",
+  "source_anonymous_users": "依資料來源 · 本月匿名使用者數",
+  "source_anonymous_identified_users": "依資料來源 · 本月後續識別的匿名使用者數",
+  "source_monthly_tracked_users": "依資料來源 · 每月追蹤使用者數",
+  "source_daily_valid_events": "依資料來源 · 每日有效事件數"
 }

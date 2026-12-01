@@ -2,13 +2,14 @@ import { error, redirect } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
 import { sessionCookie } from '$lib/server/auth';
 import { beginEmailOAuth, isEmailOAuthId } from '$lib/server/email-provider-oauth';
+import { beginSumologicOAuth } from '$lib/server/sumologic-oauth';
 import { readForm } from '$lib/server/forms';
 import { providerText } from '$lib/providers';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ request, params, locals, cookies, url }) => {
   const { provider } = params;
-  if (!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
+  if (provider!=='sumologic'&&!isEmailOAuthId(provider)) error(404,t(locals.locale,'error.providerUnavailable'));
   const form = await readForm(request,locals.locale);
   const label = form.get('label');
   const id = form.get('connectionId');
@@ -16,7 +17,11 @@ export const POST: RequestHandler = async ({ request, params, locals, cookies, u
   if (typeof label !== 'string' || id !== null && (typeof id!=='string'||!id||id.length>80)) redirect(303,failed);
   let authorization: string;
   try {
-    authorization = await beginEmailOAuth(provider,locals.env,cookies.get(sessionCookie),url.origin,label,
+    if(provider==='sumologic'){
+      if(id!==null)redirect(303,failed);
+      authorization=await beginSumologicOAuth(locals.env,cookies.get(sessionCookie),url.origin,label,form.get('site'),
+        form.get('oauthClientId'),form.get('oauthClientSecret'));
+    }else authorization=await beginEmailOAuth(provider,locals.env,cookies.get(sessionCookie),url.origin,label,
       form.get('oauthClientId'),form.get('oauthClientSecret'),id??undefined);
   } catch {
     redirect(303,failed);

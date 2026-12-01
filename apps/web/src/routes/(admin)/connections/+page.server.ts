@@ -57,6 +57,7 @@ export const actions: Actions = {
     if (typeof encrypted === 'string') {
       const values = await decryptCredentials(locals.env.DATA_ENCRYPTION_KEY_V1, id, encrypted).catch(() => null);
       const provider = grant.results[0]!.provider_id;
+      if (provider==='sumologic') return {success:'connections.outboundDisconnectLocal' as const};
       if (isEmailOAuthId(provider)) {
         const revoked = values && await revokeEmailOAuth(provider,values);
         return { success: revoked ? 'connections.disconnected' as const : 'connections.outboundDisconnectLocal' as const };

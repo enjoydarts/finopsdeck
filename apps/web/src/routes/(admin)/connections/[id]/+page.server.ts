@@ -19,11 +19,12 @@ import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nan
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
 
-async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
+async function credentialAllowsHistory(env: Env, id: string, providerId: 'algolia' | 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
   if (!envelope) return false;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, envelope);
+    if (providerId === 'algolia') return Boolean(values.apiKey);
     if (providerId === 'moonshot') return moonshotAdminKey(values.apiKey);
     return providerId === 'cloudinary' ? Boolean(values.cloudName && !values.provisioningAccountId) :
       nanoCredential(values.apiKey ?? '') === 'inference';
@@ -33,7 +34,7 @@ async function credentialAllowsHistory(env: Env, id: string, providerId: 'cloudi
 }
 
 async function authorizationAllowsHistory(env: Env, id: string, providerId: string): Promise<boolean> {
-  if (providerId === 'cloudinary' || providerId === 'moonshot' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
+  if (providerId === 'algolia' || providerId === 'cloudinary' || providerId === 'moonshot' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
   return !outbound || Boolean(outbound.collectHistory || outbound.collectAuthenticatedHistory) ||

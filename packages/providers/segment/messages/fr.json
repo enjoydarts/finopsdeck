@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "Appels API et utilisateurs suivis cumulés dans le mois.",
-  "permissions": "Utilisez un jeton Public API de l’espace ayant accès aux données d’utilisation.",
+  "description": "Utilisation par espace de travail et par source, avec les utilisateurs suivis par mois, les appels API cumulés et les événements valides par jour.",
+  "permissions": "Un propriétaire de l’espace crée le jeton de l’API publique avec un forfait Team ou Business. Choisissez le rôle le moins privilégié permettant de lire les rapports.",
   "site": "Hôte régional de l’API",
   "apiKey": "Jeton d’accès",
   "month_api_calls": "Appels API depuis le début du mois",
   "identified_users": "Utilisateurs identifiés ce mois-ci",
-  "never_identified_users": "Utilisateurs jamais identifiés ce mois-ci"
+  "never_identified_users": "Utilisateurs jamais identifiés ce mois-ci",
+  "anonymous_users": "Utilisateurs anonymes ce mois-ci",
+  "anonymous_identified_users": "Utilisateurs anonymes identifiés par la suite ce mois-ci",
+  "monthly_tracked_users": "Utilisateurs suivis par mois",
+  "daily_valid_events": "Événements valides par jour",
+  "source_month_api_calls": "Par source · Appels API depuis le début du mois",
+  "source_identified_users": "Par source · Utilisateurs identifiés ce mois-ci",
+  "source_never_identified_users": "Par source · Utilisateurs jamais identifiés ce mois-ci",
+  "source_anonymous_users": "Par source · Utilisateurs anonymes ce mois-ci",
+  "source_anonymous_identified_users": "Par source · Utilisateurs anonymes identifiés par la suite ce mois-ci",
+  "source_monthly_tracked_users": "Par source · Utilisateurs suivis par mois",
+  "source_daily_valid_events": "Par source · Événements valides par jour"
 }

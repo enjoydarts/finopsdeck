@@ -96,6 +96,7 @@
   "connections.birdManageGrant": "在 Bird 中管理已连接的应用",
   "connections.brevoPermissions": "在 Brevo OAuth 应用中注册此回调网址，并授予账户、事务邮件和短信的读取权限。私有应用需填写客户端密钥，公开应用请留空。",
   "connections.resendPermissions": "在 Resend 机密 OAuth 客户端中注册此回调网址。Resend 要求使用 full_access 读取用量和统计数据。请在授权页面选择要监控的团队。",
+  "connections.sumologicPermissions": "在 Sumo Logic 的 Administration → Account Security Settings → OAuth Clients 中创建 Authorization Code 客户端。注册此回调网址并启用 Account Overview、Scheduled Views、Partitions、Fields、Field Extraction Rules、Monitors、SLOs、Organizations 和 Usage Management 的读取权限。输入该部署的 API 主机名、客户端 ID 和客户端密钥。",
   "connections.oauthRedirect": "注册地址中的回调网址",
   "connections.oauthClientId": "客户端 ID",
   "connections.oauthClientSecret": "客户端密钥",

@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "Workspace API calls and tracked users, cumulative within the usage month.",
-  "permissions": "Use a workspace Public API token with usage access.",
+  "description": "Workspace and source usage, including monthly tracked users, cumulative API calls and daily valid events.",
+  "permissions": "A Workspace Owner creates the Public API token on a Team or Business plan. Use the least privileged role that can read the reports.",
   "site": "Regional API hostname",
   "apiKey": "Access token",
   "month_api_calls": "Month-to-date API calls",
   "identified_users": "Identified users this month",
-  "never_identified_users": "Never-identified users this month"
+  "never_identified_users": "Never-identified users this month",
+  "anonymous_users": "Anonymous users this month",
+  "anonymous_identified_users": "Anonymous users subsequently identified this month",
+  "monthly_tracked_users": "Monthly tracked users",
+  "daily_valid_events": "Daily valid events",
+  "source_month_api_calls": "By source · Month-to-date API calls",
+  "source_identified_users": "By source · Identified users this month",
+  "source_never_identified_users": "By source · Never-identified users this month",
+  "source_anonymous_users": "By source · Anonymous users this month",
+  "source_anonymous_identified_users": "By source · Anonymous users subsequently identified this month",
+  "source_monthly_tracked_users": "By source · Monthly tracked users",
+  "source_daily_valid_events": "By source · Daily valid events"
 }

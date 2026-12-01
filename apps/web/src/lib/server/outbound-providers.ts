@@ -4,17 +4,19 @@ import { issuer as digitalOceanIssuer } from './digitalocean-http.ts';
 import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectGitHubApp, collectGitHubAppHistory } from './github-app.ts';
 import { collectEmailOAuth, type EmailOAuthId } from './email-provider-oauth.ts';
+import { collectSumologicOAuth } from './sumologic-oauth.ts';
 export { ReauthorizationRequired } from './digitalocean-oauth.ts';
 
 interface OutboundProvider {
   transport: string;
   authorize?: { readonly origin: string; readonly start: typeof beginDigitalOcean };
   setupAction?: string;
+  setupGuide?: string;
   setupFields?: readonly string[];
   configuredClient?: 'private-or-public' | 'confidential';
   reconnect?: false;
   setupDescriptionKey: 'connections.birdPermissions' | 'connections.oauthPermissions' | 'connections.githubRegisterExplanation' |
-    'connections.brevoPermissions' | 'connections.resendPermissions';
+    'connections.brevoPermissions' | 'connections.resendPermissions' | 'connections.sumologicPermissions';
   failureKey: 'connections.birdFailed' | 'connections.oauthFailed' | 'connections.githubRegisterFailed' | 'connections.emailOAuthFailed';
   canceledKey: 'connections.birdCanceled' | 'connections.oauthCanceled' | 'connections.githubRegisterCanceled' | 'connections.emailOAuthCanceled';
   collect(...args: Parameters<typeof collectDigitalOceanOAuth>): Promise<CollectionPage>;
@@ -26,6 +28,7 @@ interface OutboundProvider {
 function emailOAuth(id:EmailOAuthId):OutboundProvider {
   return {
     transport:id+'-oauth',setupAction:'/oauth/connect/'+id,
+    setupGuide:id==='brevo'?'https://developers.brevo.com/docs/oauth-integration-guide':'https://resend.com/docs/guides/building-a-resend-oauth-client',
     configuredClient:id==='brevo'?'private-or-public':'confidential',
     ...(id==='resend'?{reconnect:false}:{}),
     setupDescriptionKey:id==='brevo'?'connections.brevoPermissions':'connections.resendPermissions',
@@ -39,6 +42,12 @@ function emailOAuth(id:EmailOAuthId):OutboundProvider {
 export const outboundProviders = new Map<string, OutboundProvider>([
   ['brevo',emailOAuth('brevo')],
   ['resend',emailOAuth('resend')],
+  ['sumologic',{
+    transport:'sumologic-oauth',setupAction:'/oauth/connect/sumologic',setupFields:['site'],configuredClient:'confidential',reconnect:false,
+    setupGuide:'https://www.sumologic.com/help/docs/manage/security/oauth/#authorization-code-flow',
+    setupDescriptionKey:'connections.sumologicPermissions',failureKey:'connections.emailOAuthFailed',canceledKey:'connections.emailOAuthCanceled',
+    collect:collectSumologicOAuth
+  }],
   ['digitalocean', {
     transport: 'digitalocean-mcp',
     authorize: { origin: digitalOceanIssuer, start: beginDigitalOcean },

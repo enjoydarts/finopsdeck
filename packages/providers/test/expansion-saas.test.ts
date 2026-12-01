@@ -48,10 +48,17 @@ test('CircleCI keeps organization Insights credit estimates separate from workfl
 })
 test('Sumo Logic keeps a fractional forecast separate from actual contract credit usage',async()=>{
   const site='api.jp.sumologic.com'
-  const page=await collectProviderPage('sumologic',{...key,keyId:'user',site},now,undefined,mock('https://'+site,{
-    '/api/v1/account/status':{pricingModel:'credits',totalCredits:899},'/api/v1/account/usageForecast':{usagePercentage:1.2,averageUsage:2.75,forecastedUsage:45.57}
-  },basic))
-  assert.deepEqual(page.observations.map(x=>[x.value,x.quality]),[['899','actual'],['1.2','actual'],['2.75','actual'],['45.57','estimated']])
+  const page=await collectProviderPage('sumologic',{...key,keyId:'user',site},now,undefined,async(input,init)=>{
+    const url=new URL(String(input))
+    assert.equal(url.origin,'https://'+site)
+    assert.equal(new Headers(init?.headers).get('authorization'),basic)
+    if(url.pathname==='/api/v1/account/status')return Response.json({planType:'Paid',applicationUse:'ALLOWED',canUpdatePlan:false,
+      pricingModel:'credits',totalCredits:899})
+    if(url.pathname==='/api/v1/account/usageForecast')return Response.json({usagePercentage:1.2,averageUsage:2.75,forecastedUsage:45.57})
+    return new Response(null,{status:403})
+  })
+  assert.deepEqual(page.observations.filter(x=>['credits','percent'].includes(x.unit)).map(x=>[x.value,x.quality]),
+    [['899','actual'],['1.2','actual'],['2.75','actual'],['45.57','estimated']])
 })
 test('PagerDuty reports each license separately and preserves unlimited availability as absent',async()=>{
   const site='api.eu.pagerduty.com'
@@ -62,12 +69,20 @@ test('PagerDuty reports each license separately and preserves unlimited availabi
 })
 test('Segment selects the requested UTC date from cumulative workspace records across the month boundary',async()=>{
   const site='eu1.api.segmentapis.com'
-  const paths={
-    '/usage/api-calls/daily?pagination.count=31&period=2026-10-01':{data:{dailyWorkspaceAPICallsUsage:[{timestamp:'2026-10-30T12:00:00Z',apiCalls:'50'},{timestamp:'2026-10-31T12:00:00Z',apiCalls:'82'}],pagination:{next:null}}},
-    '/usage/mtu/daily?pagination.count=31&period=2026-10-01':{data:{dailyWorkspaceMTUUsage:[{timestamp:'2026-10-31T12:00:00Z',identified:'33',neverIdentified:'5'}],pagination:{next:null}}}
+  const snapshots=[{timestamp:'2026-10-30T12:00:00Z',apiCalls:'50'},{timestamp:'2026-10-31T12:00:00Z',apiCalls:'82'}]
+  const mtu={timestamp:'2026-10-31T12:00:00Z',identified:'33',neverIdentified:'5',anonymous:'9',anonymousIdentified:'4',
+    periodStart:Date.parse('2026-10-01T00:00:00Z')/1000,periodEnd:Date.parse('2026-11-01T00:00:00Z')/1000}
+  const read:typeof fetch=async(input,init)=>{
+    const u=new URL(String(input))
+    assert.equal(u.origin,'https://'+site);assert.equal(new Headers(init?.headers).get('authorization'),bearer)
+    if(u.pathname==='/events/volume'||u.pathname.includes('/sources/'))return new Response(null,{status:403})
+    assert.equal(u.searchParams.get('period'),'2026-10-01')
+    const list=u.pathname==='/usage/api-calls/daily'?{dailyWorkspaceAPICallsUsage:snapshots}:{dailyWorkspaceMTUUsage:[mtu]}
+    return Response.json({data:{...list,pagination:{current:'MA==',next:null}}})
   }
-  const page=await collectProviderHistory('segment',{...key,site},'2026-10-31',now,mock('https://'+site,paths,bearer))
-  assert.deepEqual(page.observations.map(x=>[x.value,x.reportedDate]),[['82','2026-10-31'],['33','2026-10-31'],['5','2026-10-31']])
+  const page=await collectProviderHistory('segment',{...key,site},'2026-10-31',now,read)
+  assert.deepEqual(page.observations.map(x=>[x.value,x.reportedDate]),[
+    ['82','2026-10-31'],['33','2026-10-31'],['5','2026-10-31'],['9','2026-10-31'],['4','2026-10-31'],['38','2026-10-31']])
 })
 test('Bitly monthly limit counters stay separated by feature and daily shorten count history is date-scoped',async()=>{
   const credentials={...key,organizationId:'O123'}

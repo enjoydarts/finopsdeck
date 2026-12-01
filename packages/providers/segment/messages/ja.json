@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "利用月内のワークスペースAPI呼び出し数と追跡ユーザー数の累計。",
-  "permissions": "使用量を閲覧できるワークスペースPublic APIトークンを使用します。",
+  "description": "ワークスペース全体とソース別に、月間追跡ユーザー数、月内累計 API 呼び出し数、日別の有効イベント数を表示します。",
+  "permissions": "Team または Business プランのワークスペース所有者が Public API トークンを作成します。レポートの閲覧に必要な最小権限のロールを選んでください。",
   "site": "リージョンのAPIホスト名",
   "apiKey": "アクセストークン",
   "month_api_calls": "当月累計API呼び出し数",
   "identified_users": "当月の識別済みユーザー数",
-  "never_identified_users": "当月の一度も識別されていないユーザー数"
+  "never_identified_users": "当月の一度も識別されていないユーザー数",
+  "anonymous_users": "当月の匿名ユーザー数",
+  "anonymous_identified_users": "当月中に識別された匿名ユーザー数",
+  "monthly_tracked_users": "月間追跡ユーザー数",
+  "daily_valid_events": "日別の有効イベント数",
+  "source_month_api_calls": "ソース別 · 当月累計API呼び出し数",
+  "source_identified_users": "ソース別 · 当月の識別済みユーザー数",
+  "source_never_identified_users": "ソース別 · 当月の一度も識別されていないユーザー数",
+  "source_anonymous_users": "ソース別 · 当月の匿名ユーザー数",
+  "source_anonymous_identified_users": "ソース別 · 当月中に識別された匿名ユーザー数",
+  "source_monthly_tracked_users": "ソース別 · 月間追跡ユーザー数",
+  "source_daily_valid_events": "ソース別 · 日別の有効イベント数"
 }

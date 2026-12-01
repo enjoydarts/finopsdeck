@@ -1,3 +1,4 @@
+import {algoliaSupplementalSelector} from '../../plugin-sdk/src/algolia-reads.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -42,11 +43,17 @@ for (const example of fixtures) {
   test(example.id + ' reads the documented billing or usage data from one fixed origin', async () => {
     const body = await fixture(example.id)
     let reads = 0
+    const algoliaUrls = new Set<string>()
     const result = await collectProvider(example.id,example.credentials,asOf,async (url,init) => {
       reads++
       if (example.id === 'railway' && JSON.parse(String(init?.body)).operationName !== 'WorkspaceUsageContext') return new Response(null,{status:403})
       if (example.id === 'mailjet' && String(url)!==example.url) return new Response(null,{status:403})
-      assert.equal(String(url),example.url)
+      if(example.id==='algolia'){
+        const supplemental='https://usage.algolia.com/1/usage/'+algoliaSupplementalSelector+new URL(example.url).search
+        assert.ok(String(url)===example.url||String(url)===supplemental)
+        assert.ok(!algoliaUrls.has(String(url)))
+        algoliaUrls.add(String(url))
+      }else assert.equal(String(url),example.url)
       assert.equal(init?.method,example.method)
       assert.equal(init?.redirect,'manual')
       assert.equal(init?.credentials,'omit')
@@ -60,9 +67,10 @@ for (const example of fixtures) {
         assert.deepEqual(operation.variables,{workspaceId})
         assert.doesNotMatch(operation.query,/\bmutation\b|fixture-api-key/)
       } else assert.equal(init?.body,undefined)
+      if(example.id==='algolia'&&String(url)!==example.url)return Response.json({})
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,example.id === 'railway' || example.id === 'mailjet' ? 6 : 1)
+    assert.equal(reads,example.id === 'railway' || example.id === 'mailjet' ? 6 : example.id==='algolia' ? 2 : 1)
     assert.deepEqual(result.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency,row.periodStart,row.periodEnd]),
       example.metrics.map(([id,...values]) => [example.id + '.' + id,...values]))
     for (const row of result) {

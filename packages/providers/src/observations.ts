@@ -17,7 +17,8 @@ export function observations(ctx: ReadContext, metrics: RawMetric[]): ProviderOb
     const value = decimal(rawValue,count)
     const signedFocusQuantity = unit === 'units' && ['vercel.daily_consumed_quantity','vercel.daily_pricing_quantity'].includes(metric.id)
     const signedDiemBalance = metric.id === 'venice.diem_balance' && unit === 'diem'
-    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity && !signedDiemBalance) throw new ProviderError('invalid_response')
+    const signedVariance = unit==='percent'&&['sumologic.child_usage_change_percent','sumologic.child_usage_wow_change_percent'].includes(metric.id)
+    if (value.startsWith('-') && unit !== 'money' && !signedFocusQuantity && !signedDiemBalance && !signedVariance) throw new ProviderError('invalid_response')
     return {
       metricId:metric.id, kind:metric.kind, unit, value, resourceId:id,
       observedAt:asOf, source:manifest.synthetic ? 'fixture' : 'api', quality:manifest.synthetic ? 'manual' : 'actual',

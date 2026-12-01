@@ -96,6 +96,7 @@
   "connections.birdManageGrant": "Manage connected apps in Bird",
   "connections.brevoPermissions": "Register this callback URL in your Brevo OAuth app and grant account, transactional email and SMS read access. Enter the client secret for a private app, or leave it blank for a public app.",
   "connections.resendPermissions": "Register this callback URL in your confidential Resend OAuth client. Resend requires full_access for usage and metrics. Choose the team you want to monitor on the consent screen.",
+  "connections.sumologicPermissions": "Create an Authorization Code client in Sumo Logic under Administration → Account Security Settings → OAuth Clients. Register this callback and enable the read permissions for Account Overview, Scheduled Views, Partitions, Fields, Field Extraction Rules, Monitors, SLOs, Organizations and Usage Management. Enter the API hostname, client ID and client secret for that deployment.",
   "connections.oauthRedirect": "Register this callback URL",
   "connections.oauthClientId": "Client ID",
   "connections.oauthClientSecret": "Client secret",

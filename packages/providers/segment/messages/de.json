@@ -1,10 +1,21 @@
 {
   "name": "Twilio Segment",
-  "description": "Kumulierte API-Aufrufe und erfasste Nutzer des Workspace im Nutzungsmonat.",
-  "permissions": "Public-API-Token des Workspace mit Zugriff auf Nutzungsdaten verwenden.",
+  "description": "Nutzung nach Workspace und Quelle mit monatlich erfassten Nutzern, kumulierten API-Aufrufen und gültigen Ereignissen pro Tag.",
+  "permissions": "Ein Workspace-Inhaber erstellt das Public-API-Token im Team- oder Business-Tarif. Verwenden Sie die Rolle mit den geringsten für die Berichte erforderlichen Rechten.",
   "site": "Regionaler API-Hostname",
   "apiKey": "Zugriffstoken",
   "month_api_calls": "API-Aufrufe seit Monatsbeginn",
   "identified_users": "Identifizierte Nutzer im Monat",
-  "never_identified_users": "Nie identifizierte Nutzer im Monat"
+  "never_identified_users": "Nie identifizierte Nutzer im Monat",
+  "anonymous_users": "Anonyme Nutzer im Monat",
+  "anonymous_identified_users": "Im Monat nachträglich identifizierte anonyme Nutzer",
+  "monthly_tracked_users": "Monatlich erfasste Nutzer",
+  "daily_valid_events": "Gültige Ereignisse pro Tag",
+  "source_month_api_calls": "Je Quelle · API-Aufrufe seit Monatsbeginn",
+  "source_identified_users": "Je Quelle · Identifizierte Nutzer im Monat",
+  "source_never_identified_users": "Je Quelle · Nie identifizierte Nutzer im Monat",
+  "source_anonymous_users": "Je Quelle · Anonyme Nutzer im Monat",
+  "source_anonymous_identified_users": "Je Quelle · Im Monat nachträglich identifizierte anonyme Nutzer",
+  "source_monthly_tracked_users": "Je Quelle · Monatlich erfasste Nutzer",
+  "source_daily_valid_events": "Je Quelle · Gültige Ereignisse pro Tag"
 }

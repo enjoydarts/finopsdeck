@@ -25,6 +25,7 @@ import {postmarkMetrics} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
 import {deepseekMetrics} from '../deepseek/definition.ts'
 import {moonshotDefinition} from '../moonshot/definition.ts'
+import {algoliaDefinition} from '../algolia/definition.ts'
 import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
@@ -351,12 +352,7 @@ export const providerCatalog: readonly Manifest[] = [
     fields:[{id:'workspaceId',kind:'text',labelKey:'workspaceId',required:true}, apiKey],
     metrics:[['current_period_resource_cost','money','cost'], ['compute_hard_limit','money','limit']]
   }),
-  manifest({
-    id:'algolia', name:'Algolia', category:'developer_tools', docsUrl:'https://www.algolia.com/doc/rest-api/usage',
-    origin:'https://usage.algolia.com', capabilities:['usage'], auth:'api_key', risk:'read_only',
-    fields:[{id:'applicationId',kind:'text',labelKey:'applicationId',required:true}, apiKey],
-    metrics:[['daily_search_requests','requests','period_total'], ['daily_index_data_size','bytes','gauge']]
-  }),
+  manifest(algoliaDefinition),
   manifest({
     id:'mailjet', name:'Mailjet', category:'email', docsUrl:'https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats',
     origin:['https://api.mailjet.com','https://api.us.mailjet.com'], capabilities:['usage'], auth:'basic', risk:'broad',maxRequests:6,

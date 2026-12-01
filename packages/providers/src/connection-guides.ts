@@ -336,10 +336,11 @@ export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<st
   ['algolia', {
     url: 'https://www.algolia.com/doc/rest-api/usage',
     steps: [
-      ['open', 'Algolia Dashboard → Application → Settings → API Keys'],
-      ['choose', 'New API Key'],
-      ['assign', 'Usage (usage)'],
-      ['copy', 'API key', 'apiKey'],
+      ['open', 'Algolia Dashboard → Application → API Keys → Usage API Key'],
+      ['copy', 'Usage API Key (Premium / Enterprise add-on)', 'apiKey'],
+      ['choose', 'API Keys → All API Keys → New API Key'],
+      ['assign', 'listIndexes'],
+      ['copy', 'Search API key with listIndexes', 'indexApiKey'],
       ['copy', 'Application ID', 'applicationId']
     ]
   }],
