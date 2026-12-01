@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "The account’s funds by currency.",
-  "permissions": "Use credentials for the complete billing account.",
+  "description": "Account balances, pricing tier, domain inventory and amounts on submitted orders.",
+  "permissions": "Use a production API key authorized for account balances, TLD prices, domain lists and order lists. Dynadot requires an allowed source IP or network.",
   "account_balance": "Account balance",
-  "apiKey": "API key or token"
+  "apiKey": "Production API key",
+  "price_level": "Account pricing tier",
+  "tier_api_requests_per_minute": "Published tier limit for API requests per minute",
+  "tier_api_threads": "Published tier limit for concurrent API requests",
+  "listed_domains": "Domains in the account listing",
+  "active_domains": "Domains listed as active",
+  "moved_domains": "Domains listed as moved",
+  "domain_active": "Domain listed as active",
+  "domain_locked": "Domain locked",
+  "domain_on_hold": "Domain on hold",
+  "domain_disabled": "Domain disabled",
+  "domain_days_to_expiry": "Full days remaining until domain expiry",
+  "order_status": "Reported order status",
+  "order_item_count": "Items listed on the order",
+  "order_reported_total": "Reported order total",
+  "order_reported_paid": "Reported amount paid on the order"
 }

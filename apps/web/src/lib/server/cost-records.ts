@@ -1,6 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
 const fields = {
@@ -99,6 +99,13 @@ export const auditedCostObservations = `(
       AND daily.mapping_version IN ('aircloud/2','atlas_cloud/2','brightdata/2') AND daily.observed_at = m.observed_at
       AND daily.charge_period_start = m.period_start AND daily.charge_period_end = m.period_end
       AND (daily.billing_currency = m.currency OR (m.unit <> 'money' AND m.currency = ''))
+  ))
+  AND (m.metric_id <> '${aimlapiWalletCharge}' OR EXISTS (
+    SELECT 1 FROM cost_records posted WHERE posted.connection_id = m.connection_id
+      AND posted.metric_id = m.metric_id AND posted.observed_at = m.observed_at
+      AND posted.charge_period_start = m.period_start AND posted.charge_period_end = m.period_end
+      AND posted.billing_currency = m.currency
+      AND posted.billing_account_key IS NOT NULL AND posted.mapping_version = 'aimlapi/2'
   ))
   AND (m.metric_id <> '${falInvoiceCharge}' OR EXISTS (
     SELECT 1 FROM cost_records invoice WHERE invoice.connection_id = m.connection_id AND invoice.metric_id = m.metric_id

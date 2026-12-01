@@ -8,13 +8,13 @@ export const domainMessages = {dynadot,namesilo,gandi,dnsimple}
 export const domainGuides: readonly (readonly [string,ConnectionGuide])[] = [
   ['dynadot',{
     url:'https://www.dynadot.com/domain/api-commands',
-    steps:[['open','Dynadot → My Domains → API'],['choose','Enable API access → Generate API key'],
+    steps:[['open','Dynadot → My Info → API'],['choose','Enable API access → Generate API key'],
       ['copy','Production API key','apiKey']]
   }],
   ['namesilo',{
     url:'https://www.namesilo.com/api-reference',
     steps:[['open','NameSilo → Account → API Manager'],['choose','Generate API key'],
-      ['copy','API key','apiKey'],['copy','Account funds currency (three-letter code)','billingCurrency']]
+      ['copy','API key','apiKey'],['copy','Currency from order receipts (three-letter code)','orderCurrency']]
   }],
   ['gandi',{
     url:'https://api.gandi.net/docs/billing/',

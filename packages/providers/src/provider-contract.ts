@@ -17,6 +17,7 @@ import {postmarkMetadata} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
 import {moonshotDefinition} from '../moonshot/definition.ts'
 import {algoliaDefinition} from '../algolia/definition.ts'
+import {sources as aimlapiSources} from '../aimlapi/definition.ts'
 import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 
@@ -63,6 +64,10 @@ const segmentResources=['segment-source-api-calls','segment-source-mtu','segment
 const algoliaUsageSources=['algolia-application-usage','algolia-operation-and-capacity']
 const sumoQuotas=[sumoSources.status,sumoSources.children,sumoSources.monitors,sumoSources.slos,sumoSources.ingest,...quotaSources.map(([, ,source])=>source)]
 const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readonly string[]>>>> = {
+  aimlapi:{billing:[aimlapiSources.cost],balance:[aimlapiSources.wallet,aimlapiSources.legacy],
+    usage:[aimlapiSources.cost,aimlapiSources.usage,aimlapiSources.managed,aimlapiSources.models,aimlapiSources.managedModels],
+    historicalUsage:[aimlapiSources.cost,aimlapiSources.movements,aimlapiSources.usage,aimlapiSources.managed,aimlapiSources.models,aimlapiSources.managedModels],
+    quotas:[aimlapiSources.keys],resources:[aimlapiSources.keys,aimlapiSources.usage,aimlapiSources.managed]},
   aircloud:{billing:['aircloud-usage','aircloud-invoices'],balance:['aircloud-balance'],
     usage:['aircloud-usage','aircloud-inference-detail','aircloud-chargeback'],historicalUsage:['aircloud-usage','aircloud-chargeback'],
     resources:['aircloud-invoices','aircloud-transactions','aircloud-inference-detail','aircloud-chargeback'],pricing:['aircloud-prices']},
@@ -106,6 +111,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     quotas:['elevenlabs-subscription'],resources:['elevenlabs-workspace-cost','elevenlabs-product-cost','elevenlabs-workspace-credits'],
     historicalUsage:['elevenlabs-workspace-cost','elevenlabs-product-cost','elevenlabs-workspace-credits']},
   gandi:{balance:['gandi-billing-info'],usage:['gandi-domain-inventory'],resources:['gandi-domain-inventory']},
+  dynadot:{balance:['dynadot-balance'],usage:['dynadot-domains','dynadot-orders','dynadot-order-amounts'],
+    resources:['dynadot-domains','dynadot-orders'],historicalUsage:['dynadot-orders','dynadot-order-amounts'],
+    quotas:['dynadot-tier']},
   elastic_cloud:{billing:['invoices','consumption','billing_access'],usage:['consumption','instances','billing_access'],
     historicalUsage:['consumption','billing_access'],balance:['prepaid_credits','billing_access'],resources:['invoices','instances','billing_access']},
   datadog:{billing:['historical_cost','historical_org_cost','historical_product_cost','estimated_cost','projected_cost']},
@@ -151,6 +159,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
   mistral:{usage:['mistral-usage-total','mistral-usage-detail'],quotas:['mistral-overage','mistral-rates','mistral-spending-limits'],
     historicalUsage:['mistral-usage-total','mistral-usage-detail','mistral-prices'],pricing:['mistral-prices'],
     resources:['mistral-usage-detail','mistral-spending-limits']},
+  namesilo:{balance:['namesilo-balance'],usage:['namesilo-domains','namesilo-portfolios','namesilo-expirations','namesilo-orders','namesilo-order-details'],
+    historicalUsage:['namesilo-orders','namesilo-order-details']},
   nanogpt:{billing:['nanogpt-key-usage'],balance:['nanogpt-balance'],
     usage:['nanogpt-key-usage','nanogpt-key-model-usage','nanogpt-subscription-usage','nanogpt-management-subscription'],
     historicalUsage:['nanogpt-key-usage','nanogpt-key-model-usage'],
@@ -577,7 +587,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
     if (capabilities[key] === 'supported') verificationByCapability[key] = 'experimental'
   }
   for (const evidence of verificationEvidence) verificationByCapability[evidence.feature] = 'beta'
-  if (['algolia','bulksms','deepseek','mailtrap','moonshot','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
+  if (['aimlapi','algolia','bulksms','deepseek','dynadot','mailtrap','moonshot','namesilo','segment','sendgrid','siliconflow','sumologic'].includes(id)) {
     for (const key of capabilityKeys) {
       if (verificationByCapability[key] === undefined) {
         capabilities[key]='unsupported'
@@ -722,10 +732,10 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
-    if (!keys || (['aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
-      'bird','brevo','bulksms','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
+    if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
+      'bird','brevo','bulksms','dataforseo','hanzo','mailersend','mailgun','mailjet','mailtrap','moonshot','namesilo','nanogpt','novita','plivo','postmark','railway','resend','runpod','segment','sendgrid','sentry','telnyx','twilio','venice','wasabi'].includes(id) &&
         key === 'historicalUsage' && kind !== 'history')) continue
-    const scopedSources = ['brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','postmark','sendgrid','sentry','telnyx'].includes(id)
+    const scopedSources = ['aimlapi','brevo','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','postmark','sendgrid','sentry','telnyx'].includes(id)
     const reports = page.sources?.filter(source => keys.some(key => source.id === key || scopedSources &&
       (source.id.endsWith('/'+key) || source.id.startsWith(key+'/')))) ?? []
     // Report success alone cannot establish which measurements were returned.
@@ -747,6 +757,8 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       id === 'civo' && key === 'quotas' ||
       id === 'gitlab' && key === 'quotas' ||
       ['bird','bulksms','mailersend','mailgun','mailtrap','sendgrid','telnyx'].includes(id) && key === 'quotas' ||
+      id==='aimlapi'&&['billing','balance','quotas'].includes(key) ||
+      id==='dynadot'&&['balance','quotas'].includes(key) ||
       id==='bulksms'&&key==='balance' ||
       ['hetzner','hostinger'].includes(id) && (key === 'quotas' || key === 'pricing') ||
       id === 'matmul_cloud' && (key === 'billing' || key === 'usage' || key === 'quotas' || key === 'pricing' || key === 'resources') ||
@@ -827,6 +839,11 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
       continue
     }
     if (['sendgrid.account_paid','sendgrid.sender_reputation'].includes(point.metricId)) continue
+    if (id==='aimlapi'&&['visible_keys','key_disabled','auto_topup_enabled','auto_topup_threshold','auto_topup_amount','low_balance','low_balance_threshold']
+      .includes(point.metricId.slice(id.length+1))) {
+      if (point.metricId==='aimlapi.visible_keys'||point.metricId==='aimlapi.key_disabled') states.resources='supported'
+      continue
+    }
     if (point.metricId === 'nanogpt.subscription_active') continue
     if (id === 'gandi' && !point.metricId.startsWith('gandi.domain_') && point.kind !== 'balance') continue
     if (point.metricId === 'bunny.monthly_pull_zone_bandwidth_unlimited') states.quotas = 'supported'

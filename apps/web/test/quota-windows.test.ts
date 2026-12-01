@@ -368,3 +368,20 @@ test('Venice derives DIEM consumption only from the same UTC epoch allocation an
   assert.deepEqual(mapper([balance]),[]);
   assert.deepEqual(mapper([balance,{...limit,periodEnd:later}]),[]);
 });
+
+test('AI/ML API key limits preserve documented cadence and withhold unrelated usage or reset estimates',()=>{
+  const keyId='key/'+'a'.repeat(64);
+  const day:ProviderObservation={metricId:'aimlapi.daily_key_spending_limit',kind:'limit',resourceId:keyId,value:'0',
+    unit:'money',currency:'USD',observedAt,source:'api',quality:'actual',coverage:'resource',completeness:'complete'};
+  const lifetime:ProviderObservation={...day,metricId:'aimlapi.lifetime_key_spending_limit',value:'10.125'};
+  const readings=mapProviderQuotaWindows('aimlapi','first',[day,lifetime]);
+  assert.deepEqual(readings.map(window=>[window.scopeId,window.used,window.limit,window.kind,window.windowType,
+    window.windowCadence,window.windowStart,window.windowEnd,window.resetAt,window.timezone]),[
+    [keyId,null,'0','hard_limit','calendar','day',null,null,null,null],
+    [keyId,null,'10.125','hard_limit','lifetime',null,null,null,null,null]
+  ]);
+  assert.deepEqual(mapProviderQuotaWindows('aimlapi','first',[
+    {...day,currency:'EUR'},{...day,periodStart:start},{...day,kind:'gauge'},
+    {...day,resourceId:'account'},{...day,coverage:'account'},{...day,completeness:'partial'}
+  ]),[]);
+});

@@ -4,7 +4,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 
 | Provider | Runtime status | Audit | Official starting point |
 | --- | --- | --- | --- |
-| AI/ML API | Experimental | Pending | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
+| AI/ML API | Experimental | [Batch 27](aimlapi.md) | [Vendor documentation](https://docs.aimlapi.com/api-references/service-endpoints/account-balance) |
 | Aircloud | Experimental | [Batch 14](aircloud.md) | [Vendor documentation](https://docs.aircloud.dev/account/billing) |
 | Aiven | Experimental | [Batch 5](aiven.md) | [Vendor documentation](https://api.aiven.io/doc/) |
 | Akamai Linode | Experimental | [Batch 8](linode.md) | [Vendor documentation](https://techdocs.akamai.com/linode-api/reference/get-account) |
@@ -35,7 +35,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | DeepSeek | Experimental | [Batch 24](deepseek.md) | [Vendor documentation](https://api-docs.deepseek.com/api/get-user-balance/) |
 | DigitalOcean | Experimental | [Batch 6](digitalocean.md) | [Vendor documentation](https://docs.digitalocean.com/platform/billing/reference/api/) |
 | DNSimple | Experimental | [Batch 11](dnsimple.md) | [Vendor documentation](https://developer.dnsimple.com/v2/billing-charges/) |
-| Dynadot | Experimental | Pending | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
+| Dynadot | Experimental | [Batch 27](dynadot.md) | [Vendor documentation](https://www.dynadot.com/domain/api-commands) |
 | Elastic Cloud | Experimental | [Batch 5](elastic-cloud.md) | [Vendor documentation](https://www.elastic.co/docs/api/cloud-billing/group/endpoint-billing-costs-analysis) |
 | ElevenLabs | Experimental | [Batch 17](elevenlabs.md) | [Vendor documentation](https://elevenlabs.io/docs/api-reference/user/subscription/get) |
 | fal.ai | Experimental | [Batch 15](fal.md) | [Vendor documentation](https://fal.ai/docs/platform-apis/v1/account/focus) |
@@ -61,7 +61,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Mistral AI | Experimental | [Batch 13](mistral.md) | [Vendor documentation](https://docs.mistral.ai/admin/admin-api/usage-metrics) |
 | MongoDB Atlas | Experimental | [Batch 4](mongodb-atlas.md) | [Vendor documentation](https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listorginvoices) |
 | Moonshot AI / Kimi | Experimental | [Batch 24](moonshot.md) | [Vendor documentation](https://platform.kimi.ai/docs/admin-api/overview) |
-| NameSilo | Experimental | Pending | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
+| NameSilo | Experimental | [Batch 27](namesilo.md) | [Vendor documentation](https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance) |
 | NanoGPT | Experimental | [Batch 22](nanogpt.md) | [Vendor documentation](https://docs.nano-gpt.com/api-reference/endpoint/check-balance) |
 | Neon | Beta | [Batch 2](neon.md) | [Vendor documentation](https://neon.com/docs/guides/consumption-metrics) |
 | Northflank | Experimental | [Batch 10](northflank.md) | [Vendor documentation](https://northflank.com/docs/v1/api/billing-api) |

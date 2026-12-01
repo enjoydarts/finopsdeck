@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "통화별 계정 자금.",
-  "permissions": "청구 계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
+  "description": "계정 잔액, 요금 등급, 도메인 목록 및 제출된 주문의 금액입니다.",
+  "permissions": "계정 잔액, TLD 가격, 도메인 및 주문 목록을 읽을 수 있는 운영 API 키를 사용하세요. Dynadot에서 접속 IP 또는 네트워크를 허용해야 합니다.",
   "account_balance": "계정 잔액",
-  "apiKey": "API 키 또는 토큰"
+  "apiKey": "운영 API 키",
+  "price_level": "계정 요금 등급",
+  "tier_api_requests_per_minute": "등급별 공식 분당 API 요청 한도",
+  "tier_api_threads": "등급별 공식 동시 API 요청 한도",
+  "listed_domains": "계정 목록의 도메인 수",
+  "active_domains": "활성 상태로 표시된 도메인 수",
+  "moved_domains": "이동된 상태로 표시된 도메인 수",
+  "domain_active": "활성 도메인",
+  "domain_locked": "도메인 잠금 상태",
+  "domain_on_hold": "도메인 보류 상태",
+  "domain_disabled": "도메인 비활성 상태",
+  "domain_days_to_expiry": "도메인 만료까지 남은 일수(정수)",
+  "order_status": "보고된 주문 상태",
+  "order_item_count": "주문에 기재된 항목 수",
+  "order_reported_total": "보고된 주문 총액",
+  "order_reported_paid": "보고된 주문 결제액"
 }

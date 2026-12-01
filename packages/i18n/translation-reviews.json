@@ -770,7 +770,7 @@
     ]
   },
   "provider/aimlapi": {
-    "revision": "5a871343363181a926c0f63c14e5bffc325383bce76bffa96f8f60d4a36d40eb",
+    "revision": "6ea7bf34bcc0491b95a5f5c3c6128bad95a54b11b098de22c41e5a905a365d99",
     "locales": [
       "de",
       "es",
@@ -1288,7 +1288,7 @@
     ]
   },
   "provider/dynadot": {
-    "revision": "238bb4220103c87ae181731bfe436e940dc607815310e82a7b695c10695736e4",
+    "revision": "6c125a57daed8ec74afddc7ccd7a14d122ee0f4087aea8c902a24336d243a1a3",
     "locales": [
       "de",
       "es",
@@ -1302,7 +1302,7 @@
     ]
   },
   "provider/namesilo": {
-    "revision": "2fd82695c2e17ad54b74d53b03028e65c1f34e0e2041fe8437e81a1f8f0d5c23",
+    "revision": "6b9dfc0af757814c4cd6695b09777e4d9a5e19ccaa945d6c22862fa5e2901d92",
     "locales": [
       "de",
       "es",

@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "Kontoguthaben je Währung.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
+  "description": "Kontoguthaben, Preisstufe, Domainbestand und Beträge eingereichter Bestellungen.",
+  "permissions": "Verwenden Sie einen Produktions-API-Schlüssel mit Zugriff auf Guthaben, TLD-Preise, Domains und Bestellungen. Geben Sie die Quell-IP oder das Quellnetz in Dynadot frei.",
   "account_balance": "Kontostand",
-  "apiKey": "API-Schlüssel oder Token"
+  "apiKey": "API-Schlüssel für die Produktion",
+  "price_level": "Preisstufe des Kontos",
+  "tier_api_requests_per_minute": "Veröffentlichtes Limit für API-Anfragen pro Minute je Preisstufe",
+  "tier_api_threads": "Veröffentlichtes Limit für gleichzeitige API-Anfragen je Preisstufe",
+  "listed_domains": "Domains im Kontoverzeichnis",
+  "active_domains": "Als aktiv aufgeführte Domains",
+  "moved_domains": "Als verschoben aufgeführte Domains",
+  "domain_active": "Domain als aktiv aufgeführt",
+  "domain_locked": "Domain gesperrt",
+  "domain_on_hold": "Domain in Wartestellung",
+  "domain_disabled": "Domain deaktiviert",
+  "domain_days_to_expiry": "Volle Tage bis zum Ablauf der Domain",
+  "order_status": "Gemeldeter Bestellstatus",
+  "order_item_count": "Bestellpositionen",
+  "order_reported_total": "Gemeldeter Bestellwert",
+  "order_reported_paid": "Gemeldeter bezahlter Bestellbetrag"
 }

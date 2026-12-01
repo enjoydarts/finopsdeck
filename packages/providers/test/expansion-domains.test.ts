@@ -9,6 +9,7 @@ test('registrar balances use fixed connection endpoints and keep their original 
     const url = new URL(String(input))
     assert.equal(url.origin,'https://api.dynadot.com')
     assert.equal(url.pathname,'/api3.json')
+    if (url.searchParams.get('command')!=='get_account_balance') return new Response(null,{status:403})
     assert.deepEqual(Object.fromEntries(url.searchParams),{command:'get_account_balance',key:'sample'})
     assert.equal(init?.redirect,'manual')
     assert.equal(new Headers(init?.headers).get('authorization'),null)
@@ -17,13 +18,14 @@ test('registrar balances use fixed connection endpoints and keep their original 
     ]}})
   })
   assert.deepEqual(dynadot.observations.map(p => [p.value,p.currency]),[['0','EUR'],['935.0140000000001','USD']])
-  const namesilo = await collectProviderPage('namesilo',{apiKey:'sample',billingCurrency:'USD'},now,undefined,async (input,init) => {
-    assert.equal(String(input),'https://www.namesilo.com/api/getAccountBalance?version=1&type=json&key=sample')
+  const namesilo = await collectProviderPage('namesilo',{apiKey:'sample',billingCurrency:'EUR'},now,undefined,async (input,init) => {
+    if (new URL(String(input)).pathname!=='/apibatch/getAccountBalance') return new Response(null,{status:403})
+    assert.equal(String(input),'https://www.namesilo.com/apibatch/getAccountBalance?version=1&type=json&key=sample')
     assert.equal(init?.redirect,'manual')
-    return Response.json({request:{operation:'getAccountBalance'},reply:{code:300,balance:4.75}})
+    return Response.json({request:{operation:'getAccountBalance'},reply:{code:300,detail:'success',balance:4.75}})
   })
   assert.deepEqual(namesilo.observations.map(p => [p.value,p.currency]),[['4.75','USD']])
-  await assert.rejects(collectProviderPage('namesilo',{apiKey:'sample',billingCurrency:'invalid'},now,undefined,
+  await assert.rejects(collectProviderPage('namesilo',{apiKey:'sample',orderCurrency:'invalid'},now,undefined,
     async () => assert.fail('invalid currency reached vendor')),{code:'invalid_credentials'})
 })
 

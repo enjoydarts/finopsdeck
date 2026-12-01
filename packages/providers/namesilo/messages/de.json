@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "Aktuelles Guthaben in der bestätigten Kontowährung.",
-  "permissions": "Verwende Zugangsdaten für das gesamte Abrechnungskonto.",
-  "account_balance": "Kontostand",
-  "apiKey": "API-Schlüssel oder Token",
-  "billingCurrency": "Originale Abrechnungswährung"
+  "description": "Kontoguthaben in USD, aktive Domains und Portfolios, tägliche Bestellungen und gemeldete Gutschriften.",
+  "permissions": "Verwenden Sie einen Kontoschlüssel aus dem API Manager. Dieser Schlüssel erlaubt auch Änderungen und Käufe. Geben Sie eine Währung nur an, wenn sie für alle Bestellsummen und Gutschriften der API bestätigt ist.",
+  "apiKey": "API-Schlüssel des Kontos",
+  "orderCurrency": "Bestätigte Währung für API-Bestellungen und Gutschriften (optional)",
+  "account_balance": "Kontoguthaben (USD)",
+  "active_domains": "Aktive Domains",
+  "active_portfolios": "Aktive Portfolios",
+  "expiring_domains_100_days": "Innerhalb von 100 Tagen ablaufende Domains",
+  "daily_order_count": "Bestellungen pro Tag",
+  "daily_gross_order_amount": "Tägliche Bruttobestellsumme",
+  "order_reported_credit_line_count": "Gutgeschriebene Bestellpositionen nach Gutschriftsdatum",
+  "order_reported_credit_amount": "Gemeldeter Gutschriftsbetrag nach Gutschriftsdatum"
 }

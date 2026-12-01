@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "按原币种显示账户资金。",
-  "permissions": "请使用可访问整个账单账户的凭据。",
+  "description": "账户余额、定价等级、域名清单及已提交订单的金额。",
+  "permissions": "使用有权读取余额、顶级域名价格、域名清单和订单清单的生产 API 密钥。请在 Dynadot 允许来源 IP 或网络。",
   "account_balance": "账户余额",
-  "apiKey": "API 密钥或令牌"
+  "apiKey": "生产 API 密钥",
+  "price_level": "账户定价等级",
+  "tier_api_requests_per_minute": "该等级公布的每分钟 API 请求上限",
+  "tier_api_threads": "该等级公布的 API 并发请求上限",
+  "listed_domains": "账户清单中的域名数",
+  "active_domains": "列为有效的域名数",
+  "moved_domains": "列为已移出的域名数",
+  "domain_active": "域名列为有效",
+  "domain_locked": "域名已锁定",
+  "domain_on_hold": "域名处于保留状态",
+  "domain_disabled": "域名已停用",
+  "domain_days_to_expiry": "域名到期前剩余的整天数",
+  "order_status": "报告的订单状态",
+  "order_item_count": "订单列出的项目数",
+  "order_reported_total": "报告的订单总额",
+  "order_reported_paid": "报告的订单已付金额"
 }

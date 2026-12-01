@@ -1,3 +1,5 @@
+import { dynadotReportingDate } from '../../../../../packages/providers/dynadot/adapter.ts';
+import { nameSiloReportingDate } from '../../../../../packages/providers/namesilo/adapter.ts';
 import { providerHistoryCadence, providerHistoryFloor } from '../../../../../packages/providers/src/index.ts';
 import { sendGridLatestDate } from '../../../../../packages/providers/sendgrid/adapter.ts';
 import { mailtrapReportingDate } from '../../../../../packages/providers/mailtrap/adapter.ts';
@@ -23,6 +25,8 @@ export function nextHistoryDate(date: string, providerId: string) {
 
 export function latestHistoryDate(providerId: string, now = Date.now()) {
   if (providerId === 'sendgrid') return sendGridLatestDate(now);
+  if (providerId === 'dynadot') return dynadotReportingDate(new Date(now).toISOString());
+  if (providerId === 'namesilo') return nameSiloReportingDate(new Date(now).toISOString());
   if (providerId === 'mailtrap') return mailtrapReportingDate(new Date(now).toISOString());
   if (providerId === 'moonshot') return moonshotDailyPeriod(new Date(now).toISOString()).reportedDate;
   const hours = providerId==='brevo' ? 12 : providerId==='postmark' ? 5 : 0;

@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "Fondi attuali nella valuta confermata del conto.",
-  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
-  "account_balance": "Saldo del conto",
-  "apiKey": "Chiave o token API",
-  "billingCurrency": "Valuta originale di fatturazione"
+  "description": "Fondi del conto in USD, domini e portafogli attivi, ordini giornalieri e accrediti registrati.",
+  "permissions": "Usa una chiave del conto creata in API Manager. La chiave consente anche modifiche e acquisti. Indica una valuta solo se hai verificato che si applica a tutti i totali e agli accrediti degli ordini dell’API.",
+  "apiKey": "Chiave API del conto",
+  "orderCurrency": "Valuta confermata degli ordini e degli accrediti API (facoltativa)",
+  "account_balance": "Fondi del conto (USD)",
+  "active_domains": "Domini attivi",
+  "active_portfolios": "Portafogli attivi",
+  "expiring_domains_100_days": "Domini in scadenza entro 100 giorni",
+  "daily_order_count": "Numero giornaliero di ordini",
+  "daily_gross_order_amount": "Totale lordo giornaliero degli ordini",
+  "order_reported_credit_line_count": "Righe d’ordine accreditate per data di accredito",
+  "order_reported_credit_amount": "Importo dell’accredito registrato per data di accredito"
 }

@@ -12,7 +12,9 @@ export const aiGuides: readonly (readonly [string,ConnectionGuide])[] = [
   ['aimlapi',{
     url:'https://docs.aimlapi.com/faq/how-can-i-work-with-my-api-keys',
     steps:[['open','AI/ML API Dashboard → Keys → API Keys'],['choose','Create API Key → FinOpsDeck'],
-      ['assign','Endpoint permissions → GET /v1/billing/balance'],['copy','API key','apiKey']]
+      ['copy','Regular API key','apiKey'],
+      ['open','AI/ML API Dashboard → Keys → Management Keys'],
+      ['copy','Management key','managementKey']]
   }],
   ['venice',{
     url:'https://docs.venice.ai/guides/getting-started/generating-api-key',

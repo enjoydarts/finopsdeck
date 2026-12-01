@@ -4,7 +4,7 @@ import { activeLeasewebAmounts, auditedCostObservations, currentLeasewebInvoiceR
   loadBillingCycleCosts, monthlyCostQuery, novitaInvoiceMetrics, selectMonthlyCostRows, sumCurrency, type BillingCycleSpend } from './cost-records.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
-const monthReportedCosts = new Set(['anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify',
+const monthReportedCosts = new Set(['aimlapi','anthropic','openai','openrouter','github','digitalocean','oci','posthog','aircloud','apify',
   'atlas_cloud','betterstack','hanzo','matmul_cloud','moonshot','nanogpt','northflank','plivo','qdrant','runpod','scaleway','twilio','venice']);
 const invoiceMetricIds = JSON.stringify([...invoiceDocumentMetrics]);
 const readingOrder = 'readingAt DESC,observedAt DESC';

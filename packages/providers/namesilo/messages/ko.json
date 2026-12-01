@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "확인한 계정 통화로 표시한 현재 자금.",
-  "permissions": "청구 계정 전체에 접근할 수 있는 자격 증명을 사용하세요.",
-  "account_balance": "계정 잔액",
-  "apiKey": "API 키 또는 토큰",
-  "billingCurrency": "청구 원본 통화"
+  "description": "미국 달러 계정 잔액, 활성 도메인과 포트폴리오, 일별 주문 및 주문에 기록된 환급을 확인합니다.",
+  "permissions": "API Manager에서 발급한 계정 API 키를 사용하세요. 이 키로 변경과 구매도 가능합니다. API의 모든 주문 총액과 환급액에 같은 통화가 적용되는지 확인한 경우에만 통화를 입력하세요.",
+  "apiKey": "계정 API 키",
+  "orderCurrency": "API 주문 및 환급에 대해 확인한 통화(선택)",
+  "account_balance": "계정 잔액(미국 달러)",
+  "active_domains": "활성 도메인 수",
+  "active_portfolios": "활성 포트폴리오 수",
+  "expiring_domains_100_days": "100일 이내 만료되는 도메인 수",
+  "daily_order_count": "일별 주문 수",
+  "daily_gross_order_amount": "일별 주문 총액(환급 차감 전)",
+  "order_reported_credit_line_count": "환급일별 환급 주문 항목 수",
+  "order_reported_credit_amount": "환급일별 주문 환급 기록 금액"
 }

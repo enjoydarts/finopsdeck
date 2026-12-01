@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "Fonds actuels dans la devise confirmée du compte.",
-  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
-  "account_balance": "Solde du compte",
-  "apiKey": "Clé ou jeton API",
-  "billingCurrency": "Devise de facturation d’origine"
+  "description": "Fonds du compte en USD, domaines et portefeuilles actifs, commandes quotidiennes et avoirs enregistrés.",
+  "permissions": "Utilisez une clé de compte créée dans API Manager. Cette clé permet aussi des modifications et des achats. Indiquez une devise uniquement si elle s’applique à tous les montants des commandes et des avoirs de l’API.",
+  "apiKey": "Clé API du compte",
+  "orderCurrency": "Devise confirmée des commandes et avoirs de l’API (facultatif)",
+  "account_balance": "Fonds du compte (USD)",
+  "active_domains": "Domaines actifs",
+  "active_portfolios": "Portefeuilles actifs",
+  "expiring_domains_100_days": "Domaines expirant dans les 100 prochains jours",
+  "daily_order_count": "Nombre quotidien de commandes",
+  "daily_gross_order_amount": "Montant brut quotidien des commandes",
+  "order_reported_credit_line_count": "Lignes de commande créditées par date d’avoir",
+  "order_reported_credit_amount": "Montant de l’avoir enregistré par date d’avoir"
 }

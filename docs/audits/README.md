@@ -99,5 +99,8 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 26 | Twilio SendGrid | [Audit](sendgrid.md) |
 | 26 | Mailtrap | [Audit](mailtrap.md) |
 | 26 | BulkSMS | [Audit](bulksms.md) |
+| 27 | Dynadot | [Audit](dynadot.md) |
+| 27 | NameSilo | [Audit](namesilo.md) |
+| 27 | AI/ML API | [Audit](aimlapi.md) |
 
 The [audit queue](queue.md) records all registered external adapters, including those awaiting review.

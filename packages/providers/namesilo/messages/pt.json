@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "Fundos atuais na moeda confirmada da conta.",
-  "permissions": "Use credenciais para toda a conta de cobrança.",
-  "account_balance": "Saldo da conta",
-  "apiKey": "Chave ou token de API",
-  "billingCurrency": "Moeda de cobrança original"
+  "description": "Fundos da conta em USD, domínios e portfólios ativos, pedidos diários e créditos registrados nos pedidos.",
+  "permissions": "Use uma chave da conta criada no API Manager. Essa chave também permite alterações e compras. Informe uma moeda apenas se tiver confirmado que ela se aplica a todos os totais e créditos de pedidos da API.",
+  "apiKey": "Chave de API da conta",
+  "orderCurrency": "Moeda confirmada dos pedidos e créditos da API (opcional)",
+  "account_balance": "Fundos da conta (USD)",
+  "active_domains": "Domínios ativos",
+  "active_portfolios": "Portfólios ativos",
+  "expiring_domains_100_days": "Domínios que expiram em até 100 dias",
+  "daily_order_count": "Número diário de pedidos",
+  "daily_gross_order_amount": "Valor bruto diário dos pedidos",
+  "order_reported_credit_line_count": "Itens de pedidos creditados por data do crédito",
+  "order_reported_credit_amount": "Valor creditado registrado por data do crédito"
 }

@@ -33,6 +33,8 @@ import {emailRead,emailReadOrigins,isEmailProvider} from './email-reads.ts'
 import {aiAccountOrigins,aiAccountRead,isAiAccountProvider,validateMoonshotCredentials,type MoonshotRead} from './ai-account-reads.ts'
 import {auditedSaasOrigin,auditedSaasRead,sumoOAuthCredential,type SegmentRead} from './saas-report-reads.ts'
 import {communicationReportRead,isCommunicationReport,isCommunicationReportAuth} from './communication-report-reads.ts'
+import {aimlapiLedgerMaxPages,aimlapiNextLedgerCursor,aimlapiRead,isAimlapiRead} from './aimlapi-reads.ts'
+import {isRegistrarReport,registrarReportRead} from './registrar-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
@@ -47,6 +49,15 @@ export interface Endpoint {
   readonly mailtrapDate?:string
   readonly bulkSmsDate?:string
   readonly bulkSmsBeforeId?:string
+  readonly aimlapiDate?:string
+  readonly aimlapiScope?:'primary'|'management'
+  readonly aimlapiKeyPrefix?:string
+  readonly aimlapiLedger?:'model-charges'|'movements'
+  readonly nameSiloDate?:string
+  readonly nameSiloOrderId?:string
+  readonly nameSiloPage?:number
+  readonly dynadotDate?:string
+  readonly dynadotPage?:number
   readonly moonshotRead?:MoonshotRead
   readonly resendRead?:'account'|'domain'
   readonly dataForSeoRead?:DataForSeoRead
@@ -66,7 +77,7 @@ export interface Endpoint {
   readonly awsNextToken?: string
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
-  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
+  readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | 'pagerduty' | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
   readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
@@ -89,8 +100,6 @@ const clickHouseOrigin = 'https://api.clickhouse.cloud'
 const elasticCloudOrigin = 'https://cloud.elastic.co'
 const siteScoped = new Set(['segment','sumologic','saucelabs','pagerduty'])
 const queryKeyRoutes = new Map<string,readonly [string,string]>([
-  ['dynadot',['https://api.dynadot.com/api3.json?command=get_account_balance','key']],
-  ['namesilo',['https://www.namesilo.com/api/getAccountBalance?version=1&type=json','key']],
   ['serpapi',['https://serpapi.com/account.json','api_key']],
   ['scraperapi',['https://api.scraperapi.com/account','api_key']],
   ['scrapingant',['https://api.scrapingant.com/v2/usage','x-api-key']]
@@ -102,7 +111,7 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   // Preserve resource-scoped credentials from connections saved before inventory discovery.
   if (manifest.id === 'sentry') allowed.add('projectId')
   // Older Heroku connections stored an invoice currency before USD was established from the billing documentation.
-  if (manifest.id === 'heroku') allowed.add('billingCurrency')
+  if (manifest.id === 'heroku' || manifest.id === 'namesilo') allowed.add('billingCurrency')
   if (manifest.id === 'hetzner') allowed.add('serverId')
   if (Object.keys(credentials).some(key => !allowed.has(key))) throw new ProviderError('invalid_credentials')
   for (const f of manifest.fields) {
@@ -127,8 +136,9 @@ export function validateCredentials(manifest: Manifest, credentials: Record<stri
   if (manifest.id === 'posthog' && credentials.region !== 'us' && credentials.region !== 'eu') throw new ProviderError('invalid_credentials')
   if (manifest.id === 'clickhouse_cloud' && !uuid.test(credentials.organizationId ?? '')) throw new ProviderError('invalid_credentials')
   if (manifest.id === 'datadog' && !datadogSites.some(site => site === credentials.site)) throw new ProviderError('invalid_credentials')
-  if (credentials.billingCurrency !== undefined) {
-    try { currency(credentials.billingCurrency) }
+  const billingCurrency = manifest.id==='namesilo' ? credentials.orderCurrency : credentials.billingCurrency
+  if (billingCurrency !== undefined) {
+    try { currency(billingCurrency) }
     catch { throw new ProviderError('invalid_credentials') }
   }
   if (siteScoped.has(manifest.id) && !manifest.allowedOrigins.includes('https://' + credentials.site)) throw new ProviderError('invalid_credentials')
@@ -313,8 +323,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const init = await request()
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
-      const communicationReport=isCommunicationReportAuth(auth)
-      if (communicationReport&&response.ok&&(response.status!==200||
+      const auditedAccountReport=isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
+      if (auditedAccountReport&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
       const saasReport=auditedSaasOrigin(requestUrl)
@@ -440,8 +450,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:communicationReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
-        ...(communicationReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
+        rejectDuplicateKeys:auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        ...(auditedAccountReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}
     })()])
@@ -465,8 +475,31 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   if (endpoint.auth==='sumo-oauth') sumoOAuthCredential(manifest,credentials)
   else validateCredentials(manifest, credentials)
-  if(isCommunicationReport(manifest.id,endpoint)){
-    const {url,init}=communicationReportRead(manifest,endpoint,credentials)
+  if(isAimlapiRead(manifest,endpoint)){
+    const read=aimlapiRead(manifest,endpoint,credentials)
+    let pages=0,next:string|undefined
+    const seen=new Set<string>()
+    return {origin:read.url.origin,async get(cursor){
+      if(pages>=(read.ledger?aimlapiLedgerMaxPages:1)||
+        (!pages?cursor!==undefined:typeof cursor!=='string'||cursor!==next||seen.has(cursor)))throw new ProviderError('unsupported_cursor')
+      const url=new URL(read.url)
+      if(typeof cursor==='string'){
+        seen.add(cursor)
+        url.searchParams.set('cursor',cursor)
+      }
+      pages++
+      next=undefined
+      const {payload}=await fetchProviderJson(url,()=>read.init,fetcher,deadline,endpoint.auth)
+      if(read.ledger){
+        next=aimlapiNextLedgerCursor(payload)
+        if(next!==undefined&&seen.has(next))throw new ProviderError('invalid_response')
+      }
+      return payload
+    }}
+  }
+  if(isRegistrarReport(manifest,endpoint)||isCommunicationReport(manifest.id,endpoint)){
+    const {url,init}=isRegistrarReport(manifest,endpoint)?registrarReportRead(manifest,endpoint,credentials):
+      communicationReportRead(manifest,endpoint,credentials)
     let used=false
     return {origin:url.origin,async get(cursor){
       if(used||cursor!==undefined)throw new ProviderError('unsupported_cursor')

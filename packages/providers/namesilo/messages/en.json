@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "Current funds in the account’s confirmed currency.",
-  "permissions": "Use credentials for the complete billing account.",
-  "account_balance": "Account balance",
-  "apiKey": "API key or token",
-  "billingCurrency": "Source billing currency"
+  "description": "USD account funds, active domains and portfolios, daily orders and reported order credits.",
+  "permissions": "Use an account API key from API Manager. This key can also make changes and purchases. Enter a currency only if you have verified that it applies to all API order totals and credits.",
+  "apiKey": "Account API key",
+  "orderCurrency": "Confirmed currency of API orders and credits (optional)",
+  "account_balance": "Account funds (USD)",
+  "active_domains": "Active domains",
+  "active_portfolios": "Active portfolios",
+  "expiring_domains_100_days": "Domains expiring within 100 days",
+  "daily_order_count": "Daily order count",
+  "daily_gross_order_amount": "Daily gross order total",
+  "order_reported_credit_line_count": "Credited order lines by credit date",
+  "order_reported_credit_amount": "Reported order credit by credit date"
 }

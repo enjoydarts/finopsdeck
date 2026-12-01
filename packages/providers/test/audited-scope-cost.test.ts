@@ -46,3 +46,27 @@ test('calendar reports count a repeated NanoGPT key and Hanzo organization once 
   assert.deepEqual(sumCurrency(selection.billable,'reportedCost'),[{currency:'USD',amount:'9'}])
   assert.deepEqual(sumCurrency(selection.billable,'billedCost'),[])
 })
+
+test('AI/ML API maps only complete native USD wallet debits and reconciles multiple keys of one account',async()=>{
+  const charge:ProviderObservation={...base,metricId:'aimlapi.daily_reported_model_cost',resourceId:'account',
+    reportedDate:start.slice(0,10),value:'0.0123456789',costEvidence:{billingAccountId:'321',billedCost:'1',effectiveCost:'2',focusInputVersion:'1.4'}}
+  const points=[charge,{...charge,value:'0.02',observedAt:end},{...charge,value:'0.003',costEvidence:{billingAccountId:'123'}}]
+  const rows=await Promise.all(points.map(async(point,index)=>{
+    const [row]=await mapCostRecords('aimlapi','conn'+index,[point])
+    assert.ok(row?.billingAccountKey)
+    assert.deepEqual([row.metricId,row.reportedCost,row.billedCost,row.effectiveCost,row.focusInputVersion,row.billingPeriodStart,
+      row.chargePeriodStart,row.chargePeriodEnd,row.reportedDate,row.scope],
+      [charge.metricId,point.value,null,null,null,null,start,end,start.slice(0,10),'account'])
+    return {...row,providerId:'aimlapi'}
+  }))
+  assert.equal(rows[0]!.billingAccountKey,rows[1]!.billingAccountKey)
+  assert.equal(rows[0]!.sourceRecordKey,rows[1]!.sourceRecordKey)
+  assert.notEqual(rows[0]!.billingAccountKey,rows[2]!.billingAccountKey)
+  assert.deepEqual(sumCurrency(selectMonthlyCostRows(rows,rows).billable,'reportedCost'),[{currency:'USD',amount:'0.0153456789'}])
+  assert.deepEqual(await mapCostRecords('aimlapi','fixture',[
+    {...charge,reportedDate:undefined},{...charge,periodStart:'2026-11-20T00:00:00.000001Z'},
+    {...charge,resourceId:'key/fixture'},{...charge,completeness:'unknown'},{...charge,value:'-1'},
+    {...charge,costEvidence:undefined},{...charge,costEvidence:{billingAccountId:'name@example.invalid'}},
+    {...charge,metricId:'aimlapi.daily_key_usage_cost'},{...charge,metricId:'aimlapi.daily_topup_amount'}
+  ]),[])
+})

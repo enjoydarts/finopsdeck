@@ -292,3 +292,28 @@ test('range validation and pagination bound the D1 selection after filtering and
   assert.equal(second.costs.length, 1);
   assert.equal(new Set([...first.costs,...second.costs].map(r => r.point.resourceId)).size, 51);
 });
+
+test('project allocation withholds a posted AI/ML charge when two connections report the same account day',async()=>{
+  using db=database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('first','aimlapi','Primary','connected','2026-02-01T00:00:00Z',0),
+    ('second','aimlapi','Second key','connected','2026-02-01T00:00:00Z',0)`);
+  const start='2026-02-04T00:00:00.000Z',end='2026-02-05T00:00:00.000Z',receipt='2026-02-05T01:00:00.000Z';
+  const metric='aimlapi.daily_reported_model_cost';
+  function add(connectionId:string,account:string){
+    db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,
+      coverage,completeness,observed_at,period_start,period_end) VALUES (?,'account',?,'cost','3','money','USD','api','actual',
+      'account','complete',?,?,?)`).run(connectionId,metric,receipt,start,end);
+    db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'aimlapi/2','provider_api','fixture',?,'USD',?,?,'3',?,'daily','account','complete',?)`)
+      .run(connectionId,account+'-day',account,start,end,metric,receipt);
+  }
+  add('first','same-owner');
+  assert.equal((await history(db)).costs.length,1);
+  add('second','same-owner');
+  assert.equal((await history(db)).costs.length,0);
+  db.exec(`UPDATE cost_records SET billing_account_key='other',source_record_key='other-day' WHERE connection_id='second'`);
+  assert.equal((await history(db)).costs.length,2);
+});

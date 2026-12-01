@@ -1,3 +1,4 @@
+import {aimlapiAdapter} from '../../aimlapi/adapter.ts'
 import {novitaBalance,novitaReports} from '../../novita/adapter.ts'
 import { instant, object, previousUtcMonth, ProviderError } from '../../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, SupplementalAdapter } from '../../src/collectors.ts'
@@ -7,11 +8,6 @@ import {siliconflowBalance} from '../../siliconflow/adapter.ts'
 import { tavilyOperations } from './definitions.ts'
 
 function invalid(): never { throw new ProviderError('invalid_response') }
-
-const aimlapi: Adapter = {auth:'bearer',path:'/v1/billing/balance',decode(row) {
-  const stamp = {providerUpdatedAt:instant(row.lastUpdated)}
-  return [['balance_credits',row.balance,stamp],['low_balance_threshold',row.lowBalanceThreshold,stamp]]
-}}
 
 const tavily: Adapter = {auth:'bearer',path:'/usage',decode(row) {
   const account = object(row.account)
@@ -59,7 +55,7 @@ const firecrawlHistory: SupplementalAdapter = {auth:'bearer',path:'/v2/team/cred
 }}
 
 export const aiAdapters: readonly (readonly [string,Adapter])[] = [
-  ['aimlapi',aimlapi],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
+  ['aimlapi',aimlapiAdapter],['venice',veniceBalance],['tavily',tavily],['firecrawl',firecrawl],
   ['novita',novitaBalance],['siliconflow',siliconflowBalance],['nanogpt',nanoBalance]
 ]
 export const aiSupplementalAdapters: readonly (readonly [string,readonly SupplementalAdapter[]])[] = [

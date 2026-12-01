@@ -1,3 +1,4 @@
+import {limitIds as aimlapiLimits} from '../aimlapi/definition.ts';
 import { combineDecimals, instant, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
 import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
 import { civoQuotaFields } from '../civo/definition.ts';
@@ -251,8 +252,30 @@ function mapMoonshotProjectCaps(connectionId:string,points:readonly ProviderObse
   return windows;
 }
 
+const aimlapiCapCadences = new Map<string,QuotaWindow['windowCadence']>([
+  ['aimlapi.'+aimlapiLimits.day,'day'],['aimlapi.'+aimlapiLimits.week,'week'],
+  ['aimlapi.'+aimlapiLimits.month,'month'],['aimlapi.'+aimlapiLimits.no_reset,null]
+]);
+function mapAimlapiKeyLimits(connectionId:string,points:readonly ProviderObservation[]){
+  const windows:QuotaWindow[]=[];
+  for(const point of points){
+    const cadence=aimlapiCapCadences.get(point.metricId);
+    if(cadence===undefined||point.kind!=='limit'||point.unit!=='money'||point.currency!=='USD'||
+      point.source!=='api'||point.quality!=='actual'||point.completeness!=='complete'||point.coverage!=='resource'||
+      !/^key\/[a-f0-9]{64}$/.test(point.resourceId)||point.periodStart||point.periodEnd||point.resetAt||point.quotaLimitKind==='unlimited')continue;
+    try {
+      windows.push(normalizeQuotaWindow({connectionId,metricKey:point.metricId,scopeId:point.resourceId,scope:'resource',
+        used:null,limit:point.value,limitKind:'finite',unit:'money',currency:'USD',kind:'hard_limit',
+        windowType:cadence?'calendar':'lifetime',windowCadence:cadence,windowStart:null,windowEnd:null,resetAt:null,timezone:null,
+        observedAt:point.observedAt,sourceRef:'aimlapi.management.keys.limits',quality:'actual',coverage:'complete'}));
+    } catch(cause) { if(!(cause instanceof ProviderError))throw cause; }
+  }
+  return windows;
+}
+
 /** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
 export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
+  if (providerId === 'aimlapi') return mapAimlapiKeyLimits(connectionId,points);
   if (providerId === 'nanogpt') return mapNanoCaps(connectionId,points);
   if (providerId === 'moonshot') return mapMoonshotProjectCaps(connectionId,points);
   if (providerId === 'resend') return mapResendWindows(connectionId,points);

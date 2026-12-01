@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "以確認的原幣別顯示目前資金。",
-  "permissions": "請使用可存取整個帳單帳戶的憑證。",
-  "account_balance": "帳戶余額",
-  "apiKey": "API 金鑰或權杖",
-  "billingCurrency": "帳單原幣別"
+  "description": "查看美元帳戶資金、有效網域與網域組合、每日訂單及已記錄的訂單貸記。",
+  "permissions": "請使用在 API Manager 建立的帳戶 API 金鑰。此金鑰也能變更資料和購買服務。僅在確認 API 中所有訂單總額及貸記均使用同一幣別後填寫幣別。",
+  "apiKey": "帳戶 API 金鑰",
+  "orderCurrency": "已確認的 API 訂單及貸記幣別（選填）",
+  "account_balance": "帳戶資金（美元）",
+  "active_domains": "有效網域數",
+  "active_portfolios": "有效網域組合數",
+  "expiring_domains_100_days": "100 天內到期的網域數",
+  "daily_order_count": "每日訂單數",
+  "daily_gross_order_amount": "每日訂單總額（扣除貸記前）",
+  "order_reported_credit_line_count": "依貸記日期統計的已貸記訂單明細數",
+  "order_reported_credit_amount": "依貸記日期統計的已記錄訂單貸記金額"
 }

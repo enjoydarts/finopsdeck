@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "以确认的原币种显示当前资金。",
-  "permissions": "请使用可访问整个账单账户的凭据。",
-  "account_balance": "账户余额",
-  "apiKey": "API 密钥或令牌",
-  "billingCurrency": "账单原币种"
+  "description": "查看美元账户资金、有效域名和域名组合、每日订单及已记录的订单贷记。",
+  "permissions": "请使用在 API Manager 中创建的账户 API 密钥。此密钥也能修改数据和购买服务。仅在确认 API 中的所有订单总额和贷记都使用同一币种后填写币种。",
+  "apiKey": "账户 API 密钥",
+  "orderCurrency": "已确认的 API 订单及贷记币种（可选）",
+  "account_balance": "账户资金（美元）",
+  "active_domains": "有效域名数",
+  "active_portfolios": "有效域名组合数",
+  "expiring_domains_100_days": "100 天内到期的域名数",
+  "daily_order_count": "每日订单数",
+  "daily_gross_order_amount": "每日订单总额（扣除贷记前）",
+  "order_reported_credit_line_count": "按贷记日期统计的已贷记订单明细数",
+  "order_reported_credit_amount": "按贷记日期统计的已记录订单贷记金额"
 }

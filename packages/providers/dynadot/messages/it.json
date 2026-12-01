@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "Fondi del conto per valuta.",
-  "permissions": "Usa credenziali per l’intero conto di fatturazione.",
+  "description": "Saldi del conto, fascia tariffaria, inventario dei domini e importi degli ordini inoltrati.",
+  "permissions": "Usa una chiave API di produzione autorizzata a leggere saldi, prezzi dei TLD, domini e ordini. Consenti l’IP o la rete di origine in Dynadot.",
   "account_balance": "Saldo del conto",
-  "apiKey": "Chiave o token API"
+  "apiKey": "Chiave API di produzione",
+  "price_level": "Fascia tariffaria del conto",
+  "tier_api_requests_per_minute": "Limite pubblicato di richieste API al minuto per la fascia",
+  "tier_api_threads": "Limite pubblicato di richieste API simultanee per la fascia",
+  "listed_domains": "Domini nell’elenco del conto",
+  "active_domains": "Domini indicati come attivi",
+  "moved_domains": "Domini indicati come trasferiti",
+  "domain_active": "Dominio indicato come attivo",
+  "domain_locked": "Dominio bloccato",
+  "domain_on_hold": "Dominio in sospeso",
+  "domain_disabled": "Dominio disabilitato",
+  "domain_days_to_expiry": "Giorni interi alla scadenza del dominio",
+  "order_status": "Stato dichiarato dell’ordine",
+  "order_item_count": "Articoli elencati nell’ordine",
+  "order_reported_total": "Totale dichiarato dell’ordine",
+  "order_reported_paid": "Importo pagato dichiarato per l’ordine"
 }

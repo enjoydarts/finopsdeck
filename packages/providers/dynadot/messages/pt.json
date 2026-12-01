@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "Fundos da conta por moeda.",
-  "permissions": "Use credenciais para toda a conta de cobrança.",
+  "description": "Saldos da conta, escalão de preços, inventário de domínios e montantes das encomendas submetidas.",
+  "permissions": "Use uma chave de API de produção com acesso aos saldos, preços dos TLD, domínios e encomendas. Autorize o IP ou a rede de origem na Dynadot.",
   "account_balance": "Saldo da conta",
-  "apiKey": "Chave ou token de API"
+  "apiKey": "Chave de API de produção",
+  "price_level": "Escalão de preços da conta",
+  "tier_api_requests_per_minute": "Limite publicado de pedidos de API por minuto para o escalão",
+  "tier_api_threads": "Limite publicado de pedidos de API simultâneos para o escalão",
+  "listed_domains": "Domínios na lista da conta",
+  "active_domains": "Domínios indicados como ativos",
+  "moved_domains": "Domínios indicados como transferidos",
+  "domain_active": "Domínio indicado como ativo",
+  "domain_locked": "Domínio bloqueado",
+  "domain_on_hold": "Domínio em espera",
+  "domain_disabled": "Domínio desativado",
+  "domain_days_to_expiry": "Dias completos até à expiração do domínio",
+  "order_status": "Estado comunicado da encomenda",
+  "order_item_count": "Artigos indicados na encomenda",
+  "order_reported_total": "Total comunicado da encomenda",
+  "order_reported_paid": "Montante pago comunicado para a encomenda"
 }

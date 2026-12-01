@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "按原幣別顯示帳戶資金。",
-  "permissions": "請使用可存取整個帳單帳戶的憑證。",
+  "description": "帳戶餘額、定價等級、網域清單與已送出訂單的金額。",
+  "permissions": "使用有權讀取餘額、頂級網域價格、網域與訂單清單的正式環境 API 金鑰。請在 Dynadot 允許來源 IP 或網路。",
   "account_balance": "帳戶余額",
-  "apiKey": "API 金鑰或權杖"
+  "apiKey": "正式環境 API 金鑰",
+  "price_level": "帳戶定價等級",
+  "tier_api_requests_per_minute": "該等級公布的每分鐘 API 請求上限",
+  "tier_api_threads": "該等級公布的 API 並行請求上限",
+  "listed_domains": "帳戶清單中的網域數",
+  "active_domains": "列為有效的網域數",
+  "moved_domains": "列為已移出的網域數",
+  "domain_active": "網域列為有效",
+  "domain_locked": "網域已鎖定",
+  "domain_on_hold": "網域處於保留狀態",
+  "domain_disabled": "網域已停用",
+  "domain_days_to_expiry": "網域到期前剩餘的完整天數",
+  "order_status": "回報的訂單狀態",
+  "order_item_count": "訂單列出的項目數",
+  "order_reported_total": "回報的訂單總額",
+  "order_reported_paid": "回報的訂單已付金額"
 }

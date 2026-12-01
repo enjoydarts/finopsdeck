@@ -1,3 +1,4 @@
+import {aimlapiDefinition} from '../../aimlapi/definition.ts'
 import {nanogptDefinition} from '../../nanogpt/definition.ts'
 import {novitaDefinition} from '../../novita/definition.ts'
 import {siliconflowDefinition} from '../../siliconflow/definition.ts'
@@ -25,11 +26,7 @@ function describe(metrics: readonly ProviderMetric[], metadata: ProviderMetricMe
 }
 
 export const aiDefinitions: readonly ProviderDefinition[] = [
-  {...key,id:'aimlapi',name:'AI/ML API',origin:'https://api.aimlapi.com',
-    docsUrl:'https://docs.aimlapi.com/api-references/service-endpoints/account-balance',risk:'read_only',
-    scopes:['GET /v1/billing/balance'],capabilities:['balance'],
-    metrics:[['balance_credits','credits','balance'],['low_balance_threshold','credits','gauge']],
-    metadata:{balance_credits:gauge}},
+  aimlapiDefinition,
   {...key,id:'venice',name:'Venice',origin:'https://api.venice.ai',
     docsUrl:'https://docs.venice.ai/api-reference/endpoint/billing/balance',scopes:['Admin'],
     capabilities:['balance','cost','quota','usage'],history:'day',maxRequests:10,resources:true,

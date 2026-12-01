@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "通貨ごとのアカウント残高。",
-  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
+  "description": "アカウント残高、価格ランク、ドメイン一覧、提出済み注文の金額。",
+  "permissions": "残高、TLD 価格、ドメイン一覧、注文一覧を参照できる本番 API キーを使用します。Dynadot で接続元 IP またはネットワークを許可してください。",
   "account_balance": "アカウント残高",
-  "apiKey": "APIキーまたはトークン"
+  "apiKey": "本番 API キー",
+  "price_level": "アカウントの価格ランク",
+  "tier_api_requests_per_minute": "価格ランク別の公表 API リクエスト上限（毎分）",
+  "tier_api_threads": "価格ランク別の公表 API 同時リクエスト上限",
+  "listed_domains": "アカウント一覧のドメイン数",
+  "active_domains": "有効と記録されたドメイン数",
+  "moved_domains": "移動済みと記録されたドメイン数",
+  "domain_active": "ドメインが有効",
+  "domain_locked": "ドメインがロック中",
+  "domain_on_hold": "ドメインが保留中",
+  "domain_disabled": "ドメインが無効",
+  "domain_days_to_expiry": "ドメイン有効期限までの残り日数（満日）",
+  "order_status": "報告された注文状態",
+  "order_item_count": "注文に記録された明細数",
+  "order_reported_total": "報告された注文総額",
+  "order_reported_paid": "報告された注文支払済額"
 }

@@ -2,6 +2,7 @@ import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRe
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const sourceRefs: Readonly<Record<string,string>> = {
+  aimlapi:'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions',
   aiven:'https://api.aiven.io/doc/#operation/OrganizationBillingInvoiceList',
   aircloud:'https://docs.aircloud.dev/account/billing',
   anthropic:'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list',
@@ -65,6 +66,7 @@ export const hanzoOrganizationCharge = 'hanzo.daily_reported_spend'
 export const nanogptKeyCharge = 'nanogpt.daily_key_net_cost'
 export const elevenlabsWorkspaceCharge = 'elevenlabs.daily_workspace_base_usage_cost'
 export const moonshotDailyCharge = 'moonshot.daily_billed_fee'
+export const aimlapiWalletCharge = 'aimlapi.daily_reported_model_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
@@ -105,7 +107,7 @@ const invoiceResourcePatterns = new Map<string,RegExp>([
 ])
 export const invoiceDocumentMetrics: ReadonlySet<string> = new Set([...invoiceResourcePatterns.keys(),falInvoiceCharge])
 
-const reportedOnlyProviders = new Set(['aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana','hanzo',
+const reportedOnlyProviders = new Set(['aimlapi','aircloud','apify','atlas_cloud','betterstack','bunny','digitalocean','dnsimple','elevenlabs','github','grafana','hanzo',
   'heroku','ionos_cloud','matmul_cloud','moonshot','nanogpt','northflank','openrouter','plivo','qdrant','railway','runpod','scaleway','turso','twilio','upcloud','venice'])
 export const accountUsageDays: ReadonlySet<string> = new Set(['aircloud.daily_cost','apify.daily_usage_cost','atlas_cloud.daily_model_cost',
   'brightdata.daily_cost','northflank.daily_cost','runpod.daily_cost','venice.daily_usd_cost',plivoAccountCharge])
@@ -130,7 +132,7 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['ionos_cloud.invoice_total','billing_cycle'],
   ['leaseweb.invoice_total','billing_cycle'],['linode.invoice_total','billing_cycle'],
   ['matmul_cloud.daily_posted_usage_cost','daily'],['mongodb_atlas.issued_charges','billing_cycle'], ['mongodb_atlas.pending_charges','billing_cycle'],
-  [moonshotDailyCharge,'daily'],
+  [moonshotDailyCharge,'daily'],[aimlapiWalletCharge,'daily'],
   ['northflank.daily_cost','daily'],['railway.current_period_resource_cost','billing_cycle'],['runpod.daily_cost','daily'],
   ['novita.invoice_gross','billing_cycle'],['turso.issued_invoice_amount','billing_cycle'],[twilioAccountCharge,'daily'],[plivoAccountCharge,'daily'],
   ['upcloud.monthly_usage_cost','billing_cycle'],
@@ -217,8 +219,9 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const reported = decimal(point.value)
       const datedAccount = datedCostMetrics.has(point.metricId)
       const moonshotDay = point.metricId === moonshotDailyCharge
+      const aimlapiDay = point.metricId === aimlapiWalletCharge
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
-      const reportedDate = datedAccount || moonshotDay ? point.reportedDate : undefined
+      const reportedDate = datedAccount || moonshotDay || aimlapiDay ? point.reportedDate : undefined
       if (moonshotDay) {
         const [region,id,...extra] = (evidence?.billingAccountId ?? '').split('/')
         if (!id || !moonshotOrgId.test(id) || extra.length || (region==='global'?billingCurrency!=='USD':region!=='china'||billingCurrency!=='CNY') ||
@@ -263,11 +266,13 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           !nativeUtcDayBoundary.test(point.periodStart??'') || !nativeUtcDayBoundary.test(point.periodEnd??''))) continue
       const hanzoDay = point.metricId === hanzoOrganizationCharge
       const nanogptDay = point.metricId === nanogptKeyCharge
-      const scopedReportedDay = hanzoDay || nanogptDay
+      const scopedReportedDay = aimlapiDay || hanzoDay || nanogptDay
       if (scopedReportedDay && (point.quality !== 'actual' || point.completeness !== 'complete' || billingCurrency !== 'USD' ||
           !start || !end || !nativeUtcDayBoundary.test(point.periodStart??'') || !nativeUtcDayBoundary.test(point.periodEnd??'') ||
           Date.parse(end) - Date.parse(start) !== 86_400_000 || end > observedAt || reported.startsWith('-') ||
           (point.reportedDate !== undefined && point.reportedDate !== start.slice(0,10)))) continue
+      if (aimlapiDay && (point.coverage !== 'account' || point.resourceId !== 'account' || reportedDate !== start?.slice(0,10) ||
+          !/^[1-9]\d{0,38}$/.test(evidence?.billingAccountId ?? ''))) continue
       if (hanzoDay && (point.coverage !== 'account' || !evidence?.billingAccountId ||
           !/^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$/.test(evidence.billingAccountId) ||
           point.resourceId !== 'organization/' + evidence.billingAccountId)) continue
@@ -334,7 +339,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const stableInvoiceKey = invoiceDocument && ['dnsimple','fastly','heroku','ionos_cloud','leaseweb','novita','turso'].includes(providerId)
       // A corrected invoice keeps its source identity across changes in dates or currency.
       const stableAccountDayKey = point.metricId === 'northflank.daily_cost' || aircloudDay || twilioDay || plivoDay || scopedReportedDay
-      const sourceKey = moonshotDay ? [point.metricId,billingAccountKey,reportedDate] :
+      const sourceKey = aimlapiDay || moonshotDay ? [point.metricId,billingAccountKey,reportedDate] :
         datedAccount ? [point.metricId,point.resourceId,reportedDate] : railwayCycle ? [point.metricId,point.resourceId,start] :
         stableInvoiceKey ? [point.metricId,point.resourceId] : upcloudUsage || stableAccountDayKey
         ? [point.metricId,point.resourceId,start,end]

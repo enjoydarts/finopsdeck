@@ -37,6 +37,9 @@ import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
 import {collectAlgoliaPage} from '../algolia/adapter.ts'
 import {collectSendGridPage,sendGridLatestDate} from '../sendgrid/adapter.ts'
 import {collectMailtrapPage,mailtrapReportingDate} from '../mailtrap/adapter.ts'
+import {collectDynadotPage,dynadotReportingDate} from '../dynadot/adapter.ts'
+import {collectNameSiloPage,nameSiloReportingDate} from '../namesilo/adapter.ts'
+import {collectAimlapiPage} from '../aimlapi/adapter.ts'
 import {collectBulkSmsPage} from '../bulksms/adapter.ts'
 import {algoliaHistoryFloor} from '../algolia/definition.ts'
 import {collectSegmentPage} from '../segment/adapter.ts'
@@ -148,6 +151,9 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id==='dynadot') return collectDynadotPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
+  if (id==='namesilo') return collectNameSiloPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
+  if (id==='aimlapi') return collectAimlapiPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='mailtrap') return collectMailtrapPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='sendgrid') return collectSendGridPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   if (id==='bulksms') {
@@ -286,7 +292,7 @@ function historyAdapters(id: string) {
 }
 
 export function providerHistoryCadence(id: string): 'day' | 'month' | undefined {
-  if (['algolia','bird','brevo','bulksms','cloudflare','dataforseo','hanzo','hostinger','mailgun','mailtrap','moonshot','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
+  if (['aimlapi','algolia','bird','brevo','bulksms','cloudflare','dataforseo','dynadot','hanzo','hostinger','mailgun','mailtrap','moonshot','namesilo','nanogpt','plivo','postmark','resend','segment','sendgrid','telnyx'].includes(id)) return 'day'
   if (id === 'gitlab') return 'month'
   const reports = historyAdapters(id)
   return reports.some(report => report.history === 'day') ? 'day' : reports.length ? 'month' : undefined
@@ -346,10 +352,14 @@ export async function collectProviderHistory(
   const now = instant(observedAt,true)
   if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now ||
       (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
-      (id==='mailtrap'&&date>mailtrapReportingDate(now))) throw new ProviderError('invalid_timestamp')
+      (id==='mailtrap'&&date>mailtrapReportingDate(now)) || (id==='namesilo'&&date>nameSiloReportingDate(now)) ||
+      (id==='dynadot'&&date>dynadotReportingDate(now))) throw new ProviderError('invalid_timestamp')
   if (id === 'cloudinary' && Object.hasOwn(credentials,'provisioningAccountId')) throw new ProviderError('unsupported_cursor')
   const oldest = providerHistoryFloor(id,Date.parse(now))
   if (oldest && date < oldest) return {observations:[]}
+  if (id==='dynadot') return collectDynadotPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
+  if (id==='namesilo') return collectNameSiloPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
+  if (id==='aimlapi') return collectAimlapiPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='mailtrap') return collectMailtrapPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='sendgrid') return collectSendGridPage(declared,credentials,now,fetcher,date,receivedAt,cursor)
   if (id==='bulksms') {
@@ -466,7 +476,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   const neonAccount = id === 'neon' && !Object.hasOwn(credentials,'projectId')
   const qdrantAccount = id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')
-  if (neonAccount || qdrantAccount || ['brevo','bunny','dataforseo','gitlab','hetzner','hostinger','mailersend','mailtrap','sendgrid','telnyx'].includes(id) ||
+  if (neonAccount || qdrantAccount || ['aimlapi','brevo','bunny','dataforseo','dynadot','gitlab','hetzner','hostinger','mailersend','mailtrap','namesilo','sendgrid','telnyx'].includes(id) ||
       (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) ||
       (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) ||
       (id === 'postmark' && Object.hasOwn(credentials,'accountToken')) || usesProjectInventory(id,credentials)) {

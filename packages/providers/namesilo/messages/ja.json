@@ -1,8 +1,15 @@
 {
   "name": "NameSilo",
-  "description": "確認した原通貨で表示する現在の残高。",
-  "permissions": "請求アカウント全体を参照できる認証情報を使います。",
-  "account_balance": "アカウント残高",
-  "apiKey": "APIキーまたはトークン",
-  "billingCurrency": "請求元の通貨"
+  "description": "米ドルのアカウント資金、有効なドメインとポートフォリオ、日別注文、注文の返金記録を表示します。",
+  "permissions": "API Managerでアカウント用APIキーを発行してください。このキーには変更や購入の権限もあります。APIのすべての注文総額と返金に共通する通貨を確認できた場合のみ入力してください。",
+  "apiKey": "アカウントのAPIキー",
+  "orderCurrency": "APIの注文と返金で確認した通貨（任意）",
+  "account_balance": "アカウント資金（米ドル）",
+  "active_domains": "有効なドメイン数",
+  "active_portfolios": "有効なポートフォリオ数",
+  "expiring_domains_100_days": "100日以内に期限を迎えるドメイン数",
+  "daily_order_count": "日別注文数",
+  "daily_gross_order_amount": "日別注文総額（返金控除前）",
+  "order_reported_credit_line_count": "返金日別の返金対象明細数",
+  "order_reported_credit_amount": "返金日別の注文返金記録額"
 }

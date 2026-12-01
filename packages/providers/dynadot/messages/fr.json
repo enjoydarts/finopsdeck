@@ -1,7 +1,22 @@
 {
   "name": "Dynadot",
-  "description": "Fonds du compte par devise.",
-  "permissions": "Utilisez les identifiants de tout le compte de facturation.",
+  "description": "Soldes du compte, niveau tarifaire, inventaire des domaines et montants des commandes soumises.",
+  "permissions": "Utilisez une clé d’API de production autorisée à consulter les soldes, les tarifs des TLD, les domaines et les commandes. Autorisez l’adresse IP ou le réseau source dans Dynadot.",
   "account_balance": "Solde du compte",
-  "apiKey": "Clé ou jeton API"
+  "apiKey": "Clé d’API de production",
+  "price_level": "Niveau tarifaire du compte",
+  "tier_api_requests_per_minute": "Limite publiée de requêtes API par minute pour le niveau",
+  "tier_api_threads": "Limite publiée de requêtes API simultanées pour le niveau",
+  "listed_domains": "Domaines figurant sur le compte",
+  "active_domains": "Domaines indiqués comme actifs",
+  "moved_domains": "Domaines indiqués comme déplacés",
+  "domain_active": "Domaine indiqué comme actif",
+  "domain_locked": "Domaine verrouillé",
+  "domain_on_hold": "Domaine en attente",
+  "domain_disabled": "Domaine désactivé",
+  "domain_days_to_expiry": "Jours entiers avant l’expiration du domaine",
+  "order_status": "Statut déclaré de la commande",
+  "order_item_count": "Articles figurant sur la commande",
+  "order_reported_total": "Montant total déclaré de la commande",
+  "order_reported_paid": "Montant payé déclaré pour la commande"
 }

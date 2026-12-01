@@ -21,11 +21,17 @@ function reads(origin:string, routes:Record<string,unknown>,key=credentials.apiK
 }
 
 test('AI/ML API preserves the credit unit and explicit zero threshold',async () => {
-  const page = await collectProviderPage('aimlapi',credentials,now,undefined,reads('https://api.aimlapi.com',{
+  const legacy=reads('https://api.aimlapi.com',{
     '/v1/billing/balance':{balance:'10000000.000012',lowBalance:false,lowBalanceThreshold:0,lastUpdated:'2026-11-24T11:50:00Z'}
-  }))
+  })
+  const page=await collectProviderPage('aimlapi',credentials,now,undefined,async(input,init)=>{
+    const url=new URL(String(input));assert.equal(url.origin,'https://api.aimlapi.com')
+    return url.pathname==='/v1/billing/balance'?legacy(input,init):new Response(null,{status:403})
+  })
+  assert.ok(page.observations.every(p=>p.coverage==='resource'&&/^key\/[0-9a-f]{64}$/.test(p.resourceId)))
   assert.deepEqual(page.observations.map(p => [p.value,p.unit,p.providerUpdatedAt,p.currency]),[
-    ['10000000.000012','credits','2026-11-24T11:50:00.000Z',undefined],['0','credits','2026-11-24T11:50:00.000Z',undefined]
+    ['10000000.000012','credits','2026-11-24T11:50:00.000Z',undefined],['0','credits','2026-11-24T11:50:00.000Z',undefined],
+    ['0','count','2026-11-24T11:50:00.000Z',undefined]
   ])
 })
 

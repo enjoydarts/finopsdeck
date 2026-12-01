@@ -1,3 +1,5 @@
+import {dynadotDefinition} from '../../dynadot/definition.ts'
+import {nameSiloDefinition} from '../../namesilo/definition.ts'
 import type {ProviderDefinition,ProviderMetric} from '../../src/provider-registration.ts'
 
 const apiKey = {id:'apiKey',labelKey:'apiKey',kind:'secret',required:true} as const
@@ -13,16 +15,8 @@ export const dnsimpleFinancialMetrics: readonly ProviderMetric[] = [
 ]
 
 export const domainDefinitions: readonly ProviderDefinition[] = [
-  {
-    id:'dynadot',name:'Dynadot',category:'platform',origin:'https://api.dynadot.com',
-    docsUrl:'https://www.dynadot.com/domain/api-commands',auth:'api_key',risk:'broad',capabilities:['balance'],
-    metrics:[balance]
-  },
-  {
-    id:'namesilo',name:'NameSilo',category:'platform',origin:'https://www.namesilo.com',
-    docsUrl:'https://www.namesilo.com/api-reference/pages?uid=account/get-account-balance',auth:'api_key',risk:'broad',
-    capabilities:['balance'],fields:[apiKey,billingCurrency],metrics:[balance]
-  },
+  dynadotDefinition,
+  nameSiloDefinition,
   {
     id:'gandi',name:'Gandi',category:'platform',origin:'https://api.gandi.net',
     docsUrl:'https://api.gandi.net/docs/billing/',auth:'api_token',risk:'broad',capabilities:['balance','usage'],resources:true,maxRequests:10,
