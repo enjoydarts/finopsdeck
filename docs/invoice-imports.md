@@ -2,6 +2,8 @@
 
 Open **Costs → Invoice imports** to import issued invoice totals from a FinOpsDeck invoice template. Imported invoices are listed and totaled separately in their original currencies. Provider costs, forecasts, and contract reconciliation use the existing datasets until account identity and overlap with these invoices can be verified.
 
+Use the same screen to archive a native invoice-detail file or an Azure cost export. [FOCUS Invoice Detail](focus-invoice-detail.md) · [Azure Cost Management exports](azure-focus-imports.md)
+
 ## Prepare a file
 
 Download a CSV header or an empty JSON array from the import screen. Use UTF-8 with at most 64 KiB and 100 invoices per file. CSV accepts quoting and doubled quotation marks, with line endings of LF or CRLF. The CSV header and every JSON object use the following eight required fields. Column order can vary.

@@ -776,6 +776,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     const importPath = '/costs/imports';
     assert.equal((await request(importPath,{authenticated:false})).status,303);
+    const azureImportPath = importPath + '/azure';
+    const azureImportPage = await request(azureImportPath);
+    assert.equal(azureImportPage.status,200);
+    assert.match(await azureImportPage.text(),/id="azure-focus-upload"/);
     assert.equal((await request(importPath + '/template?format=csv',{authenticated:false})).status,303);
     const invoiceTemplate = await request(importPath + '/template?format=csv');
     assert.equal(invoiceTemplate.status,200);
@@ -891,6 +895,76 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(focusPath+'?/undo',{data:{batchId:secondFocusId}})).status,303);
     assert.equal((await request(revisedExport+'source')).status,404);
     assert.equal((await request(firstFocusExport+'csv')).status,200);
+
+    const azureSubscription = '88888888-7777-4888-8888-999999999999';
+    const azureRun = 'ba000000-0000-4000-8000-000000000001';
+    const azureRow = {
+      BilledCost:'19.5001',EffectiveCost:'18',ContractedCost:'20',ListCost:'25',BillingCurrency:'USD',
+      BillingAccountId:'/providers/Microsoft.Billing/billingAccounts/1234567',SubAccountId:`/subscriptions/${azureSubscription}`,BillingPeriodStart:'2026-10-01T00:00:00Z',
+      BillingPeriodEnd:'2026-11-01T00:00:00Z',ChargePeriodStart:'2026-10-08T00:00:00Z',ChargePeriodEnd:'2026-10-09T00:00:00Z',
+      ChargeCategory:'Usage',ChargeClass:'',ServiceName:'Virtual Machines',ChargeDescription:'Synthetic compute charge',
+      ResourceId:`/subscriptions/${azureSubscription}/resourceGroups/FinOpsFixture/providers/Microsoft.Compute/virtualMachines/fixture`
+    };
+    const azureParts = [
+      {name:'part0.csv',text:focusCsv(azureRow)},
+      {name:'part1.csv',text:focusCsv({...azureRow,BilledCost:'-4.25',EffectiveCost:'-4.11',ContractedCost:'0',ListCost:'0',
+        ChargeCategory:'Credit',ChargeDescription:'=1+1'})}
+    ];
+    const azureBlobs = azureParts.map(part => ({blobName:`finopsdeck/20261001-20261031/${azureRun}/${part.name}`,
+      byteCount:Buffer.byteLength(part.text),dataRowCount:1}));
+    const azureManifest = JSON.stringify({manifestVersion:'2024-04-01',byteCount:azureBlobs.reduce((sum,part)=>sum+part.byteCount,0),
+      blobCount:azureBlobs.length,dataRowCount:2,exportConfig:{exportName:'finopsdeck',
+        resourceId:`/subscriptions/${azureSubscription}/providers/Microsoft.CostManagement/exports/finopsdeck`,
+        dataVersion:'1.0r2',apiVersion:'2025-03-01',type:'FocusCost',timeFrame:'Custom',granularity:'Daily'},
+      deliveryConfig:{partitionData:true,dataOverwriteBehavior:'CreateNewReport',fileFormat:'Csv',compressionMode:'None'},
+      runInfo:{executionType:'OnDemand',submittedTime:focusDelivery,runId:azureRun,startDate:'2026-10-01T00:00:00',
+        endDate:'2026-10-31T00:00:00Z'},blobs:azureBlobs});
+    const azureUpload = (parts = azureParts) => {
+      const upload = new FormData();
+      upload.append('manifest',new File([azureManifest],'manifest.json'));
+      for (const part of parts) upload.append('files',new File([part.text],part.name));
+      upload.append('complete','on');
+      return upload;
+    };
+    assert.equal((await request(azureImportPath,{authenticated:false})).status,303);
+    assert.match(await (await request(importPath)).text(),/href="\/costs\/imports\/azure"/);
+    assert.equal((await request(azureImportPath+'?/preview',{body:azureUpload(azureParts.slice(0,1))})).status,422);
+    assert.equal((await request(azureImportPath+'?/preview',{body:azureUpload(),headers:{origin:'https://unrelated.example'}})).status,403);
+    const azurePreview = await request(azureImportPath+'?/preview',{body:azureUpload(azureParts.toReversed()),headers:{accept:'text/html'}});
+    assert.equal(azurePreview.status,200);
+    const azurePreviewHtml = await azurePreview.text();
+    assert.match(azurePreviewHtml,/data-azure-focus-preview/);
+    assert.match(azurePreviewHtml,/data-azure-focus-currency="USD"/);
+    assert.match(azurePreviewHtml,/data-azure-focus-billing-start="2026-10-01T00:00:00Z"/);
+    assert.ok(azurePreviewHtml.includes(formatAlertValue('ja','15.2501','USD','money')));
+    const azureToken = azurePreviewHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(azureToken);
+    const azureConfirmation = await request(azureImportPath+'?/confirm',{data:{preview:azureToken}});
+    assert.equal(azureConfirmation.status,303);
+    const azureLocation = new URL(azureConfirmation.headers.get('location'),base);
+    const azureId = azureLocation.searchParams.get('batch');
+    assert.match(azureId,/^[a-f0-9-]{36}$/);
+    const viewAzureBatch = await request(azureLocation.pathname + azureLocation.search);
+    assert.equal(viewAzureBatch.status,200);
+    assert.match(await viewAzureBatch.text(),/id="azure-focus-batch"/);
+    const azureExport = azureImportPath + '/' + azureId + '/export';
+    assert.equal((await request(azureExport,{authenticated:false})).status,303);
+    const archivedManifest = await request(azureExport);
+    assert.equal(archivedManifest.status,200);
+    assert.match(archivedManifest.headers.get('content-disposition'),/filename="manifest\.json"/);
+    assert.equal(await archivedManifest.text(),azureManifest);
+    const archivedCsv = await request(azureExport+'?part=part0.csv');
+    assert.equal(archivedCsv.status,200);
+    assert.deepEqual(Buffer.from(await archivedCsv.arrayBuffer()),Buffer.from(azureParts[0].text));
+    assert.equal((await request(azureExport+'?part=part1.csv')).status,409);
+    const archivedText = await request(azureExport+'?part=part1.csv&format=text');
+    assert.equal(archivedText.status,200);
+    assert.match(archivedText.headers.get('content-disposition'),/\.txt"/);
+    assert.deepEqual(Buffer.from(await archivedText.arrayBuffer()),Buffer.from(azureParts[1].text));
+    assert.equal((await request(azureImportPath+'?/preview',{body:azureUpload()})).status,409);
+    assert.equal((await request(azureImportPath+'?/undo',{data:{batchId:azureId}})).status,303);
+    assert.equal((await request(azureExport)).status,404);
+    assert.equal((await request(azureImportPath+'?/confirm',{data:{preview:azureToken}})).status,409);
 
     const issued = await request('/settings?/createToken', {
       data: { label: 'Worker integration', days: '1' },

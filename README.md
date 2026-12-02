@@ -62,6 +62,8 @@ Projects let you split a connection’s cost by percentage and see the amount as
 
 Record recurring contracts for subscriptions and domains. See monthly equivalents and payment dates in their original currencies, match verified bills, and opt in to renewal reminders. [Contracts and renewals](docs/fixed-costs.md)
 
+Archive issued invoice totals and preview native FOCUS and Azure exports in their original currencies. The native import history retains the source files for each confirmed batch. [Invoice imports](docs/invoice-imports.md) · [Azure exports](docs/azure-focus-imports.md)
+
 | Usage and quotas | Project allocations |
 | --- | --- |
 | [![Two provider quota windows with used, remaining, utilization and reset time](docs/screenshots/usage-quotas.webp)](docs/screenshots/usage-quotas.webp) | [![Historical cost allocation showing the source charge and each project’s share](docs/screenshots/projects.webp)](docs/screenshots/projects.webp) |

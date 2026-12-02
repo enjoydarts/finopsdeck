@@ -1,6 +1,6 @@
 # Microsoft Azure Cost Management
 
-**Planned · Public documentation reviewed 2026-12-02.** Start with files from a customer-configured Cost Management export. The export manifest identifies the scope, dataset version and constituent files. A typed file importer can work without cloud credentials. A subsequent Blob reader would require separate consent for storage access and its costs. Live account and invoice comparisons are pending.
+**Experimental file import · Public documentation reviewed 2026-12-02.** FinOpsDeck can archive a bounded Cost Management FOCUS 1.0r2 CSV run from its manifest and partitions. The manual workflow requires the FinOpsDeck administrator session. A Blob reader and account collection remain planned. Live account and invoice comparisons are pending. [Azure export imports](../../azure-focus-imports.md)
 
 ## Source, scope and commercial coverage
 

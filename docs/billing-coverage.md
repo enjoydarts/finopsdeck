@@ -38,6 +38,8 @@ Use **Costs → Invoice imports** for a separate record of issued invoice totals
 
 The FOCUS Invoice Detail workflow validates and archives complete replacements for one issuer, account and exact billing period. The original-currency totals cover issued billing amounts, with settlement amounts shown separately. Reconciliation to the issuer's invoice and provider cost data requires outside evidence. [FOCUS 1.4 Invoice Detail CSV](focus-invoice-detail.md)
 
+The Azure Cost Management archive reads a native FOCUS 1.0r2 export with its manifest and all CSV partitions. Each report presents the four cost axes in the original currency for the selected run. Its archive is independent of posted invoice totals and provider collections. [Azure export imports](azure-focus-imports.md)
+
 ### Cost changes
 
 Open **Costs → Compare cost changes** to compare two reporting windows in UTC. Choose adjacent days, adjacent seven-day spans, equal elapsed days from the start of the current and previous months, or two closed calendar months. The dates on screen are inclusive. The closed months can have different lengths. For OCI, eligible dates end at least 48 hours before the analysis, in line with the Cost Analysis publication schedule. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

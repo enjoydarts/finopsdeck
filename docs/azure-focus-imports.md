@@ -1,0 +1,26 @@
+# Azure Cost Management exports
+
+Open **Costs → Invoice imports → Azure Cost Management** to archive a completed export run and read its FOCUS cost and usage data. The importer accepts native `FocusCost` files with dataset version **1.0r2** and manifest version **2024-04-01**. Supported export scopes include a subscription, a billing account, and a billing profile. [Azure FOCUS schema](https://learn.microsoft.com/en-us/azure/cost-management-billing/dataset-schema/cost-usage-details-focus) · [Azure export types](https://learn.microsoft.com/en-us/rest/api/cost-management/exports/get?view=rest-cost-management-2025-03-01#exporttype)
+
+## Get the files from Azure
+
+1. In the Azure portal, open **Cost Management**, select the billing scope, and open **Exports**. Open an existing suitable export or select **Create**. The Azure operator needs permission to work with exports at that scope and to read the delivered files.
+2. On **Datasets**, choose **Cost and usage details (FOCUS)**, set the dataset version to **1.0r2**, and select your reporting period. On **Destination**, choose **CSV** and compression **None**. Azure creates the manifest and CSV partitions in your selected storage location.
+3. Wait for a completed export in **Run history**. Open the destination in **Azure Storage Explorer** and download `manifest.json` and every CSV partition from that one run. Keep the original filenames and bytes. Upload these files to FinOpsDeck together. [Create exports and download data](https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-improved-exports)
+
+Azure export availability depends on the billing agreement and chosen scope. Azure storage and export delivery can incur charges. Uploading already downloaded files uses only the FinOpsDeck administrator session. [Azure export prerequisites and limitations](https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-improved-exports)
+
+## Preview, confirm and undo
+
+- Select the manifest and all CSV partitions, declare that they cover the reported range, and open the preview. Limits are 16 KiB for the manifest, 384 KiB of CSV data, twelve partitions, 1,000 data rows, 128 columns, and 64 billing-period and currency groups. FinOpsDeck verifies partition names, bytes, and data row counts. For an oversized run, use Azure's supported export scope and date controls to obtain a smaller complete export.
+- Compare the original-currency totals, reporting scope, and range before confirming. The preview identifies problematic files and rows. Its encrypted confirmation expires after 15 minutes. The saved batch has an ID that can be used to find it in history.
+- An identical upload for a run already saved leaves its archive in place. Within the same Azure scope and exact manifest range, revisions are ordered by the run's submission timestamp. Earlier confirmed versions remain visible in history. Undoing the current batch removes its stored source files and data and makes the preceding accepted version current when one exists.
+- Open a saved batch to page through its rows or download the original manifest and files. CSV files with formula-like text are delivered through the text download. Their underlying bytes are preserved.
+
+## Amounts and coverage
+
+The Costs view shows `BilledCost`, `EffectiveCost`, `ContractedCost`, and `ListCost` separately for each billing period and billing currency. Signed corrections and explicit zeros retain their decimal values. Identical charge lines within a delivered export each contribute once per occurrence. The manifest range describes the export run. Each cost row identifies its billing and charge periods separately.
+
+The archive is separate from provider collection, issued invoice totals, residual balances, and allowances. Export ranges can overlap. Each tabulated total covers the selected run. Azure billing reconciliation and an authorized account export remain unverified. This path validates the supported file contract and preserves the delivered records. FOCUS conformance for the complete dataset requires additional verification. [Azure cost and usage schema](https://learn.microsoft.com/en-us/azure/cost-management-billing/dataset-schema/cost-usage-details-focus)
+
+Preview uses a bounded in-memory upload and an encrypted confirmation token. Confirmation, history, downloads, and undo use D1. FinOpsDeck bounds the stored report and originals to 1,800,000 UTF-8 bytes per batch, with metadata stored alongside them. This workflow uses neither scheduled Azure queries nor background jobs. [D1 deployment limits](https://developers.cloudflare.com/d1/platform/limits/)
