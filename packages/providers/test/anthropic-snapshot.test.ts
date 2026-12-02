@@ -13,14 +13,14 @@ const usage = (offset:number,output_tokens:number) => ({...period(offset),group:
 const analytics = (data:unknown[],refreshed:string|null = at(31)) => ({...terminal,data_refreshed_at:refreshed,data})
 const buckets = (result:(offset:number)=>unknown[]) => Array.from({length:31},(_,i)=>({...period(i),results:result(i)}))
 
-function collect(respond:(url:URL)=>unknown, observedAt = asOf) {
+function collect(respond:(url:URL)=>unknown, observedAt = asOf, receivedAt?: () => string) {
   return collectProviderPage('anthropic',{apiKey:'synthetic-identity'},observedAt,undefined,async (input,init) => {
     const url = new URL(String(input))
     assert.equal(url.origin,'https://api.anthropic.com')
     assert.equal(new Headers(init?.headers).get('x-api-key'),'synthetic-identity')
     const result = respond(url)
     return typeof result === 'number' ? new Response(null,{status:result}) : Response.json(result)
-  })
+  },receivedAt)
 }
 
 test('Anthropic snapshot requests 31 completed UTC days, keeps sparse days and ignores unrefreshed buckets',async()=>{
@@ -37,6 +37,21 @@ test('Anthropic snapshot requests 31 completed UTC days, keeps sparse days and i
   assert.ok(costs.every(p=>p.observedAt===asOf))
   assert.deepEqual(result.observations.filter(p=>p.metricId==='anthropic.daily_output_tokens').map(p=>[p.periodStart,p.value]),[[at(30),'7']])
   assert.deepEqual(result.historicalObservations?.filter(p=>p.metricId==='anthropic.daily_output_tokens').map(p=>p.value),['0'])
+})
+
+test('Anthropic snapshot dates current and historical buckets at receipt without moving the requested UTC range',async()=>{
+  const requestedAt = '2026-12-01T23:59:59.000Z'
+  const watermark = '2026-12-02T00:00:00.500Z'
+  const receipt = '2026-12-02T00:00:01.000Z'
+  const result = await collect(url=>{
+    assert.deepEqual(Object.fromEntries(url.searchParams),{time_bucket_width:'1d',limit:'31',starting_at:at(0),ending_at:at(31)})
+    return url.pathname.endsWith('/cost') ? analytics([cost(29,'0'),cost(30,'150')],watermark) : analytics([],null)
+  },requestedAt,()=>receipt)
+  const costs = [...result.observations,...result.historicalObservations ?? []].filter(p=>p.metricId==='anthropic.daily_cost')
+  assert.deepEqual(costs.map(p=>[p.periodStart,p.periodEnd,p.value,p.observedAt,p.providerUpdatedAt]),[
+    [at(30),at(31),'1.5',receipt,watermark],
+    [at(29),at(30),'0',receipt,watermark]
+  ])
 })
 
 test('the full-range Enterprise and Console compatibility reads preserve separate watermarks, provenance and missing days',async()=>{

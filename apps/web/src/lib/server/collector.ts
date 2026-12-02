@@ -320,7 +320,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         cursor:['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
-        receivedAt:['firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
+        receivedAt:['anthropic','firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
           ? receiptClock : undefined});
       if (['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId)) {
         afterResource = page.nextCursor ?? null;
@@ -426,7 +426,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     if (receiptStampedReports.has(target.providerId)) job = {...job,observedAt:snapshotClock()};
     scanStartedAt = target.scanStartedAt ?? job.observedAt;
     const receivedAt = receiptStampedReports.has(target.providerId) ||
-      ['bunny','digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
+      ['anthropic','bunny','digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt,target.cursor??undefined)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
@@ -437,7 +437,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       const observedAt = receivedAt();
       job = {...job,observedAt};
       // These reads preserve receipt times for independent sources.
-      if (!['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
+      if (!['anthropic','serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','algolia','apify','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailersend','mailtrap','namesilo','pdfco','segment','sendgrid','siliconflow','sumologic','venice'].includes(target.providerId)) page = observeAtReceipt(page,observedAt);
     }
     if (target.providerId === 'aws' && new Date(Date.now()).toISOString().slice(0,7) !== job.observedAt.slice(0,7)) {
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.

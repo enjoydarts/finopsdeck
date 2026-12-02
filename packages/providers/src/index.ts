@@ -6,7 +6,7 @@ import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } 
 import { collectAwsFreeTier } from '../aws/adapter.ts'
 import { collectOciUsage } from '../oci/adapter.ts'
 import { collectOpenAIPage } from '../openai/collection.ts'
-import { collectAnthropicSnapshot } from '../anthropic/collection.ts'
+import { collectAnthropicHistory, collectAnthropicSnapshot } from '../anthropic/collection.ts'
 import { collectOpenRouterReports } from '../openrouter/collection.ts'
 import { findProvider } from './catalog.ts'
 import type {ProviderSyncRequest} from '../../plugin-sdk/src/metric-definitions.ts'
@@ -268,7 +268,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id === 'openai') return collectOpenAIPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'anthropic') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return collectAnthropicSnapshot(plugin.manifest,credentials,now,fetcher)
+    return collectAnthropicSnapshot(plugin.manifest,credentials,now,fetcher,receivedAt)
   }
   if (id === 'github') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -502,6 +502,7 @@ export async function collectProviderHistory(
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+  if (id === 'anthropic') return collectAnthropicHistory(declared,credentials,end,now,fetcher,receivedAt)
   if (id === 'github') {
     const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage')
     return {...result,observations:result.observations.map(point => ({...point,observedAt:now}))}

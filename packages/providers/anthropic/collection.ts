@@ -1,7 +1,7 @@
 import {instant,object,previousUtcDay,ProviderError,type CollectionPage,type Manifest,type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {anthropicEnterpriseLegacyCost,anthropicEnterpriseLegacyUsage} from '../src/anthropic-enterprise-legacy.ts'
 import {anthropicLegacyCost,anthropicLegacyUsage} from '../src/anthropic-legacy.ts'
-import {collectReports} from '../src/collection-reports.ts'
+import {collectReports,type CollectionReport} from '../src/collection-reports.ts'
 import {adapters,type Adapter,type RawMetric} from '../src/collectors.ts'
 import {prioritySupplemental} from '../src/priority-supplemental.ts'
 
@@ -46,9 +46,27 @@ function rangeAdapter(singleDay:Adapter,start:string,end:string):Adapter {
   }
 }
 
+function anthropicReports(asOf:string, wrap:(adapter:Adapter)=>Adapter, receivedAt?:()=>string):CollectionReport[] {
+  return [
+    {primary:adapters.get('anthropic')!,console:anthropicLegacyCost,enterprise:anthropicEnterpriseLegacyCost},
+    {primary:prioritySupplemental.get('anthropic')![0]!,console:anthropicLegacyUsage,enterprise:anthropicEnterpriseLegacyUsage}
+  ].map(report=>({adapter:wrap(report.primary),asOf,resourceId:'account',receivedAt,anthropicCompatibility:{
+    console:wrap(report.console),enterprise:wrap(report.enterprise)
+  }}))
+}
+
+export function collectAnthropicHistory(manifest:Manifest,credentials:Record<string,string>,dayEnd:string,observedAt:string,
+  fetcher:typeof fetch,receivedAt = ()=>observedAt):Promise<CollectionPage> {
+  // The HTTP query and each fallback decoder use the requested day. Observations use the report receipt.
+  const reports = anthropicReports(dayEnd,adapter=>({
+    ...adapter,decode:(payload,ctx)=>adapter.decode(payload,{...ctx,asOf:dayEnd})
+  }),receivedAt)
+  return collectReports(manifest,credentials,reports,fetcher,'history')
+}
+
 /** Fetch daily organization totals over the most recent 31 closed UTC days. */
 export async function collectAnthropicSnapshot(manifest:Manifest,credentials:Record<string,string>,asOf:string,
-  fetcher:typeof fetch=fetch):Promise<CollectionPage> {
+  fetcher:typeof fetch=fetch,receivedAt?:()=>string):Promise<CollectionPage> {
   if (manifest.id !== 'anthropic' || manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== 'https://api.anthropic.com') {
     throw new ProviderError('invalid_manifest')
   }
@@ -56,12 +74,7 @@ export async function collectAnthropicSnapshot(manifest:Manifest,credentials:Rec
   const end = previousUtcDay(now).periodEnd
   const start = new Date(Math.max(firstReportDate,Date.parse(end) - maximumDays * day)).toISOString()
   if (start >= end) return {observations:[],refreshMetricIds:[]}
-  const reports = [
-    {primary:adapters.get('anthropic')!,console:anthropicLegacyCost,enterprise:anthropicEnterpriseLegacyCost},
-    {primary:prioritySupplemental.get('anthropic')![0]!,console:anthropicLegacyUsage,enterprise:anthropicEnterpriseLegacyUsage}
-  ].map(report=>({adapter:rangeAdapter(report.primary,start,end),asOf:now,resourceId:'account',anthropicCompatibility:{
-    console:rangeAdapter(report.console,start,end),enterprise:rangeAdapter(report.enterprise,start,end)
-  }}))
+  const reports = anthropicReports(now,adapter=>rangeAdapter(adapter,start,end),receivedAt)
   const page = await collectReports(manifest,credentials,reports,fetcher)
   const latest = new Map<string,ProviderObservation>()
   const historical:ProviderObservation[] = []

@@ -9,7 +9,7 @@ const terminal = {has_more:false, next_page:null, data_refreshed_at:ending_at}
 const period = {starting_at, ending_at, group:{}}
 const credentials = {apiKey:'synthetic-analytics-key'}
 
-function collect(cost: unknown, usage: unknown) {
+function collect(cost: unknown, usage: unknown, receivedAt?: () => string) {
   return collectProviderHistory('anthropic',credentials,'2026-11-29',asOf,async input => {
     const url = new URL(String(input))
     assert.equal(url.origin,'https://api.anthropic.com')
@@ -17,7 +17,7 @@ function collect(cost: unknown, usage: unknown) {
     if (url.pathname === '/v1/organizations/analytics/cost') return Response.json(cost)
     assert.equal(url.pathname,'/v1/organizations/analytics/usage')
     return Response.json(usage)
-  })
+  },undefined,receivedAt)
 }
 
 test('Anthropic keeps empty exports and incomplete days out of observations', async () => {
@@ -41,6 +41,18 @@ test('Anthropic restricts imports to whole documented UTC days', () => {
   assert.equal(providerHistoryFloor('anthropic',Date.parse(asOf)),'2026-01-01')
   assert.equal(providerHistoryFloor('anthropic',Date.UTC(2027,1,2)),'2026-02-02')
   assert.equal(providerHistoryFloor('anthropic',Date.UTC(2027,1,2,12)),'2026-02-03')
+})
+
+test('Anthropic history dates the requested day at report receipt and excludes an unrefreshed source', async () => {
+  const watermark = '2026-12-01T00:00:00.500Z'
+  const receipt = '2026-12-01T00:00:01.000Z'
+  const cost = {...terminal,data_refreshed_at:watermark,data:[{...period,cost:{amount:'125',currency:'USD'}}]}
+  const usage = {...terminal,data_refreshed_at:'2026-11-29T23:59:59.999Z',data:[{...period,usage:{output_tokens:12}}]}
+  const page = await collect(cost,usage,()=>receipt)
+  assert.deepEqual(page.observations.map(p=>[p.metricId,p.value,p.observedAt,p.periodStart,p.periodEnd,p.providerUpdatedAt]),[
+    ['anthropic.daily_cost','1.25',receipt,starting_at,ending_at,watermark]
+  ])
+  assert.deepEqual(page.sources?.map(source=>source.status),['available','no_data'])
 })
 
 test('Anthropic retains fractional USD and reported zero with distinct request and token counts', async () => {

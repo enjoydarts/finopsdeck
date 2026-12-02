@@ -53,7 +53,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
   const queued: unknown[] = [];
   const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key, COLLECT_QUEUE: { send: async (job: unknown) => { queued.push(job); } } } as unknown as Env;
 
-  async function collect(observedAt: string, response: unknown, newLease?: () => void, receivedAt = observedAt) {
+  async function collect(observedAt: string, response: unknown, newLease?: () => void, receivedAt: string | (() => string) = observedAt) {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
     sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
     const fetcher = globalThis.fetch;
@@ -80,7 +80,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
       return Response.json(response);
     };
     try {
-      await runCollection(env, job, () => receivedAt);
+      await runCollection(env, job, typeof receivedAt === 'string' ? () => receivedAt : receivedAt);
     } finally {
       globalThis.fetch = fetcher;
     }
@@ -851,6 +851,50 @@ test('exact closed-period reports compact until the provider watermark or report
     const forecasts = await loadCurrentForecasts(db, { now: new Date('2026-11-04T12:00:00.000Z') });
     assert.deepEqual(forecasts.rows[0]?.forecast, { amount: '30', currency: 'USD' });
   } finally { sqlite.close(); }
+});
+
+test('Anthropic queue persistence keeps the requested UTC day and the later cost report receipt', async t => {
+  const queuedAt = '2026-11-30T23:59:59.000Z';
+  const snapshotReceipt = '2026-12-01T00:00:01.000Z';
+  const snapshotComplete = '2026-12-01T00:00:02.000Z';
+  const historyReceipt = '2026-12-01T00:00:03.000Z';
+  const snapshotWatermark = '2026-12-01T00:00:00.500Z';
+  const historyWatermark = '2026-12-01T00:00:02.500Z';
+  t.mock.method(Date,'now',()=>Date.parse(queuedAt));
+  const {sqlite,db,env,collect,queued,all} = await fixture('anthropic');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  function response(start: string, end: string, watermark: string, queryStart: string): typeof fetch {
+    return async input => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('ending_at'),end);
+      assert.equal(url.searchParams.get('starting_at'),queryStart);
+      const cost = url.pathname.endsWith('/cost');
+      return Response.json({has_more:false,next_page:null,data_refreshed_at:cost ? watermark : null,data:cost ? [{
+        starting_at:start,ending_at:end,group:{},cost:{amount:'125',currency:'USD'}
+      }] : []});
+    };
+  }
+  const snapshot = response('2026-11-29T00:00:00.000Z','2026-11-30T00:00:00.000Z',snapshotWatermark,'2026-10-30T00:00:00.000Z');
+  let receipts = 0;
+  await collect(queuedAt,snapshot,undefined,()=>++receipts <= 2 ? snapshotReceipt : snapshotComplete);
+  assert.equal(receipts,3);
+
+  assert.equal(await queueBackfill(db,'c',{first:'2026-11-28',last:'2026-11-28'}),true);
+  assert.equal(await enqueueConnection(env,'c'),'queued');
+  const fetcher = globalThis.fetch;
+  globalThis.fetch = response('2026-11-28T00:00:00.000Z','2026-11-29T00:00:00.000Z',historyWatermark,'2026-11-28T00:00:00.000Z');
+  try { await runCollection(env,queued[0],()=>historyReceipt); }
+  finally { globalThis.fetch = fetcher; }
+
+  assert.equal((await getBackfill(db,'c'))?.status,'completed');
+  assert.deepEqual(all('SELECT charge_period_start,observed_at,source_revision FROM cost_records ORDER BY charge_period_start'),[
+    {charge_period_start:'2026-11-28T00:00:00.000Z',observed_at:historyReceipt,source_revision:historyWatermark},
+    {charge_period_start:'2026-11-29T00:00:00.000Z',observed_at:snapshotReceipt,source_revision:snapshotWatermark}
+  ]);
+  assert.deepEqual(all("SELECT period_start,observed_at FROM metric_current WHERE metric_id='anthropic.daily_cost'"),[
+    {period_start:'2026-11-29T00:00:00.000Z',observed_at:snapshotReceipt}
+  ]);
+  assert.deepEqual(all('SELECT last_collected_at FROM connections'),[{last_collected_at:snapshotComplete}]);
 });
 
 test('active cost readings retain distinct observation timestamps for project attribution', async () => {
