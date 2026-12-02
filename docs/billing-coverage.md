@@ -32,6 +32,10 @@ The existing notification switch enables delivery of newly opened Anthropic or s
 
 Enable **OCI service and resource summaries** in the same section to receive one summary per reporting day, reporting tenancy, original currency and enabled channel. The summary shows the number of newly opened dimension incidents and links to an incident for that group. This setting defaults to off and requires the main anomaly notification switch. Pending summaries are canceled if the monitored connection changes, notifications are turned off, or every incident in the group resolves. Live confirmation of provider evidence and webhook delivery remains in the [development roadmap](roadmap/finops-next.md).
 
+### Uploaded invoices
+
+Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)
+
 ### Cost changes
 
 Open **Costs → Compare cost changes** to compare two reporting windows in UTC. Choose adjacent days, adjacent seven-day spans, equal elapsed days from the start of the current and previous months, or two closed calendar months. The dates on screen are inclusive. The closed months can have different lengths. For OCI, eligible dates end at least 48 hours before the analysis, in line with the Cost Analysis publication schedule. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

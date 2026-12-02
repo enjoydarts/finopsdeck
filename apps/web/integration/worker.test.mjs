@@ -770,6 +770,65 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const exportResponse = await request('/api/v1/exports?format=csv');
     assert.match(await exportResponse.text(), /"fixture"/);
 
+    const importPath = '/costs/imports';
+    assert.equal((await request(importPath,{authenticated:false})).status,303);
+    assert.equal((await request(importPath + '/template?format=csv',{authenticated:false})).status,303);
+    const invoiceTemplate = await request(importPath + '/template?format=csv');
+    assert.equal(invoiceTemplate.status,200);
+    assert.match(invoiceTemplate.headers.get('content-disposition'),/attachment;.*finopsdeck-invoice-template\.csv/);
+    const csvColumns = (await invoiceTemplate.text()).trimEnd();
+    assert.match(csvColumns,/"issuer".*"invoiceId".*"billedAmount"/);
+    const invoiceFixture = {issuer:'=Synthetic Invoice Issuer',billingAccountId:'synthetic-account',invoiceId:'synthetic-bill',
+      currency:'USD',billingPeriodStart:'2026-11-01',billingPeriodEnd:'2026-12-01',issuedOn:'2026-12-01',billedAmount:'9841.0000075'};
+    const invoiceCsv = csvColumns + '\r\n' + Object.values(invoiceFixture).join(',') + '\r\n';
+    function invoiceUpload(format,contents) {
+      const upload = new FormData();
+      upload.append('format',format);
+      upload.append('file',new File([contents],'synthetic-invoice.' + format));
+      return upload;
+    }
+    assert.equal((await request(importPath + '?/preview',{body:invoiceUpload('csv',invoiceCsv),
+      headers:{origin:'https://different.example'}})).status,403);
+    assert.equal((await request(importPath + '?/preview',{body:invoiceUpload('csv','x'.repeat(65537))})).status,413);
+    const invalidInvoice = await request(importPath + '?/preview',{
+      body:invoiceUpload('json',JSON.stringify([{...invoiceFixture,billedAmount:1e21}]))
+    });
+    assert.equal(invalidInvoice.status,422);
+    assert.match(await invalidInvoice.text(),/billedAmount/);
+    const previewInvoice = await request(importPath + '?/preview',{body:invoiceUpload('csv',invoiceCsv),headers:{accept:'text/html'}});
+    assert.equal(previewInvoice.status,200);
+    assert.match(previewInvoice.headers.get('cache-control'),/no-store/);
+    const invoicePreviewHtml = await previewInvoice.text();
+    assert.match(invoicePreviewHtml,/id="invoice-preview"/);
+    assert.ok(invoicePreviewHtml.includes(formatAlertValue('ja',invoiceFixture.billedAmount,'USD','money')));
+    const invoiceToken = invoicePreviewHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(invoiceToken);
+    assert.doesNotMatch(await (await request(importPath)).text(),/Synthetic Invoice Issuer/);
+    const invoiceConfirmation = await request(importPath + '?/confirm',{data:{preview:invoiceToken}});
+    assert.equal(invoiceConfirmation.status,303);
+    const invoiceDetailUrl = new URL(invoiceConfirmation.headers.get('location'),base);
+    const importedBatchId = invoiceDetailUrl.searchParams.get('batch');
+    assert.match(importedBatchId,/^[a-f0-9-]{36}$/);
+    const invoiceDetailPath = invoiceDetailUrl.pathname + invoiceDetailUrl.search;
+    const invoiceExportPath = importPath + '/' + importedBatchId + '/export?format=';
+    const replayInvoice = await request(importPath + '?/confirm',{data:{preview:invoiceToken}});
+    assert.equal(replayInvoice.status,303);
+    assert.equal(replayInvoice.headers.get('location'),invoiceConfirmation.headers.get('location'));
+    assert.equal((await request(importPath + '?/preview',{body:invoiceUpload('json',JSON.stringify([invoiceFixture]))})).status,409);
+    assert.match(await (await request(invoiceDetailPath)).text(),/Synthetic Invoice Issuer/);
+    assert.doesNotMatch(await (await request('/costs')).text(),/Synthetic Invoice Issuer/);
+    const originalInvoice = await request(invoiceExportPath+'json');
+    assert.equal(originalInvoice.status,200);
+    assert.deepEqual(await originalInvoice.json(),[invoiceFixture]);
+    const safeInvoiceCsv = await (await request(invoiceExportPath+'csv')).text();
+    assert.match(safeInvoiceCsv,/"issuerEscapedV1"/);
+    assert.match(safeInvoiceCsv,/"'=Synthetic Invoice Issuer"/);
+    assert.equal((await request(importPath + '?/preview',{body:invoiceUpload('csv',safeInvoiceCsv)})).status,409);
+    assert.equal((await request(importPath+'?/undo',{data:{batchId:importedBatchId}})).status,303);
+    assert.equal((await request(invoiceExportPath+'json')).status,404);
+    assert.doesNotMatch(await (await request(invoiceDetailPath)).text(),/Synthetic Invoice Issuer/);
+    assert.equal((await request(importPath+'?/confirm',{data:{preview:invoiceToken}})).status,409);
+
     const issued = await request('/settings?/createToken', {
       data: { label: 'Worker integration', days: '1' },
       headers: { 'x-sveltekit-action': 'true', accept: 'application/json' }
