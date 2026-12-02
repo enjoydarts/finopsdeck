@@ -127,6 +127,13 @@ export const matmulLedger:Adapter={
     for(const [id,amount] of resources) points.push(['daily_resource_usage_charge',dollars(amount),{...scope,resourceId:id,coverage:'resource'}])
     for(const [kind,amount] of cash) points.push([cashKinds.get(kind)!,dollars(amount),scope])
     return points
+  },
+  decodeWithdrawnCosts(row,ctx) {
+    // pagination.read returns this envelope only after proving both UTC day boundaries.
+    const date=previousUtcDay(ctx.asOf).periodStart.slice(0,10)
+    if(row.date!==date || !Array.isArray(row.entries)) return invalid()
+    return row.entries.length ? [] : [{metricId:'matmul_cloud.daily_posted_usage_cost',resourceId:'account',
+      reportedDate:date,observedAt:ctx.asOf}]
   }
 }
 

@@ -6,6 +6,8 @@ import { parseWindow, readPage } from '../apps/web/src/lib/server/api-format.ts'
 import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
+import { allowanceForecastReasons } from '../apps/web/src/lib/server/allowance-forecasts.ts';
+import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forecasts.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
 import { costChangePeriods } from '../packages/pricing/src/cost-changes.ts';
 
@@ -151,6 +153,26 @@ const forecastRow = object({
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
   method: literal('utc_daily_usage_run_rate')
 });
+const resourceForecastRow = {
+  connectionId:text, connectionLabel:text, metricId:text, sourceRef:{...text,format:'uri'},
+  observedDays:integers(0,7),
+  scenarioRange:nullable(object({earliestAt:nullable(utc),latestAt:nullable(utc)}))
+};
+const allowanceForecastRow = object({
+  ...resourceForecastRow,
+  providerId:literal('turso'), scopeId:text, unit:literal('rows'), method:literal('daily_cumulative_usage_rate'),
+  reason:choices(...allowanceForecastReasons), used:decimal, limit:decimal, observedAt:utc, windowStart:utc, resetAt:utc,
+  sampleStart:nullable(utc), dailyUsage:nullable(decimal), projectedLimitAt:nullable(utc),
+  backtest:nullable(object({scoredDays:integers(1,5),meanAbsoluteError:decimal})),
+  projectedOverageCost:nil
+});
+const balanceForecastRow = object({
+  ...resourceForecastRow,
+  providerId:literal('matmul_cloud'), resourceId:literal('account'), currency:literal('USD'), method:literal('posted_usage_no_funding'),
+  reason:choices(...balanceForecastReasons), balance:nullable(ref('Money')), observedAt:nullable(utc), sampleStart:nullable(date),
+  sampleEnd:nullable(date), averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
+  backtest:nullable(object({date,absoluteError:ref('Money')}))
+});
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -206,6 +228,8 @@ const schema = {
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
+  AllowanceForecastRow: allowanceForecastRow,
+  BalanceForecastRow: balanceForecastRow,
   Health: health
 };
 
@@ -230,6 +254,10 @@ const observationList = (id, summary, kinds) => operation(
   'Returns current rows when no time range is supplied. Provide both from and to to select retained observations by collection time. Missing readings are absent from the results.',
   [...listParams, ...filters], jsonResponse('Page of observations.', paged(observationKind(...kinds))), [400]
 );
+const resourceForecast = (id, summary, description, item) => operation(id,summary,description,[parameter('ForecastConnectionId')],
+  jsonResponse('Forecast readings, reasons, and truncation status.',object({
+    data:object({rows:{...array(ref(item)),maxItems:100},truncated:binary}),meta:object({asOf:utc})
+  })),[400]);
 
 const document = {
   openapi: '3.1.0',
@@ -268,6 +296,10 @@ const document = {
       jsonResponse('Forecast series and end-exclusive UTC month boundaries.', paged(ref('ForecastRow'), {
         ...metadata, periodStart: date, periodEnd: date, truncated: binary
       })), [400]),
+    '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
+      'Forecasts Turso account row allowances from consecutive observations within the same UTC calendar month.', 'AllowanceForecastRow'),
+    '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
+      'Forecasts MatMul Cloud wallet depletion under a no-funding scenario using complete posted usage debits in USD.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',
       'Open events precede resolved events. Threshold alerts carry measurement details and a reporting or reset window.', ref('Alert')),
     '/api/v1/health': operation('getHealth', 'Get collection diagnostics',
@@ -304,6 +336,7 @@ const document = {
         description: 'Decimal offset from meta.nextCursor. The request accepts offsets through 50,000.'
       },
       ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
+      ForecastConnectionId: { name: 'connectionId', in: 'query', schema: {...text,format:'uuid'}, description: 'Filter by connection UUID.' },
       From: {
         name: 'from', in: 'query', schema: instantInput,
         description: 'Inclusive start. Provide to as well. The range may span at most 366 days.'

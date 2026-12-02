@@ -171,3 +171,19 @@ test('MatMul withholds every source that receives an error or undocumented pagin
   assert.equal(r.error,'invalid_response')
   assert.ok(!r.observations.some(o=>o.metricId==='matmul_cloud.daily_posted_usage_cost'))
 })
+
+test('MatMul withdraws only a completely empty posting day and retains the receipt on a history reread', async () => {
+  const expected = { metricId: 'matmul_cloud.daily_posted_usage_cost', resourceId: 'account', reportedDate: day, observedAt: now }
+  const empty = await collect((p,q,b) => p.endsWith('ledger') ? {entries:[]} : b)
+  assert.deepEqual(empty.withdrawnCosts, [expected])
+  assert.equal(empty.sources?.find(source => source.id==='matmul-ledger')?.status, 'no_data')
+  const history = await collectProviderHistory('matmul_cloud',auth,'2026-11-20',now,fetcher(() => ({entries:[]})))
+  assert.deepEqual(history.withdrawnCosts, [{...expected,reportedDate:'2026-11-20'}])
+  assert.deepEqual(history.observations, [])
+  const moneyOnly = await collect((p,q,b) => p.endsWith('ledger') ? {entries:q.has('before')?[]:[posting('c','credit_purchase',50)]} : b)
+  assert.deepEqual(moneyOnly.withdrawnCosts ?? [], [])
+  assert.equal(moneyOnly.observations.find(point => point.metricId===expected.metricId)?.value, '0')
+  const partial = await collect((p,q,b) => p.endsWith('ledger') ? new Response(null,{status:502}) : b)
+  assert.deepEqual(partial.withdrawnCosts ?? [], [])
+  assert.equal(partial.sources?.find(source => source.id==='matmul-ledger')?.status, 'unavailable')
+})

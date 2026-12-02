@@ -143,7 +143,7 @@ export async function collectReports(
         if(result.value.refresh) resourceRefresh.push(...result.value.refresh)
         billingAccountId ??= result.value.billingAccountId
         if (trackSources) sources.push({
-          id,status:result.value.points.length || result.value.historical.length || result.value.withdrawnCosts.length ||
+          id,status:result.value.points.length || result.value.historical.length || (id !== 'matmul-ledger' && result.value.withdrawnCosts.length) ||
             result.value.billingAccountId ? 'available' : 'no_data'
         })
         const embedded=result.value.embedded

@@ -89,11 +89,11 @@ const orgUsage:Adapter={
   }},
   decode(payload,ctx){
     const org=checked(envelope(payload,'organization'))
-    uuid(org.uuid)
+    const quotaAccountId=uuid(org.uuid)
     const usage=checked(org.usage),period=utcCalendarMonth(ctx.asOf)
     const points=tursoOrganizationUsageFields.flatMap(([field,key,,kind]):RawMetric[]=>{
       if(usage[field]==null) return []
-      return [[key,count(usage[field]),kind==='period_total'?{...period,resetAt:period.periodEnd}:{}]]
+      return [[key,count(usage[field]),kind==='period_total'?{...period,resetAt:period.periodEnd,quotaAccountId}:{}]]
     })
     if(!points.length) invalid()
     return points

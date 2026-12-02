@@ -1,0 +1,265 @@
+import type { QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
+import { utcCalendarMonth, type ProviderObservation } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { addDecimal, divideDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+
+const metrics = ['turso.organization_rows_read', 'turso.organization_rows_written'] as const;
+const quotaSource = 'turso.organization.subscription-limits';
+const sourceRef = 'https://docs.turso.tech/help/usage-and-billing';
+const dayMilliseconds = 86_400_000;
+const maxReadingAge = 2 * 60 * 60 * 1000;
+const reportLimit = 100;
+const historyLimit = 7;
+const integer = /^(?:0|[1-9]\d*)$/;
+
+interface Lease {
+  connectionId: string;
+  generation: number;
+  leaseToken: string;
+}
+
+const currentWindow = `q.scope = 'account' AND q.scope_id = 'account' AND q.kind = 'included' AND q.unit = 'rows' AND q.currency = ''
+  AND q.window_type = 'calendar' AND q.window_cadence = 'month' AND q.origin = 'provider'
+  AND q.limit_kind = 'finite' AND q.used IS NOT NULL AND q.quality = 'actual' AND q.coverage = 'complete'
+  AND q.timezone = 'UTC' AND q.source_ref = '${quotaSource}'`;
+
+/** Collect one sample per UTC day and start a new series when comparable evidence changes. */
+export function allowanceSampleWrites(db: D1Database, lease: Lease, quotas: readonly QuotaWindow[], points: readonly ProviderObservation[]) {
+  const readings = points.filter(point => point.source === 'api' && point.quality === 'actual' && point.completeness === 'complete');
+  const samples = quotas.flatMap(quota => {
+    if (!metrics.some(id => id === quota.metricKey) || quota.connectionId !== lease.connectionId ||
+        quota.scope !== 'account' || quota.scopeId !== 'account' || quota.sourceRef !== quotaSource || quota.kind !== 'included' ||
+        quota.unit !== 'rows' || quota.currency !== null || quota.quality !== 'actual' || quota.coverage !== 'complete' ||
+        quota.limitKind !== 'finite' || !quota.limit || quota.limit === '0' || quota.used === null ||
+        !integer.test(quota.limit) || !integer.test(quota.used) || quota.windowType !== 'calendar' ||
+        quota.windowCadence !== 'month' || quota.timezone !== 'UTC') return [];
+    const { periodStart, periodEnd } = utcCalendarMonth(quota.observedAt);
+    if (quota.windowStart !== periodStart || quota.windowEnd !== periodEnd || quota.resetAt !== periodEnd) return [];
+    const current = readings.filter(point => point.observedAt === quota.observedAt);
+    // The quota normalizer uses "account" for storage. The provider observations retain the selected organization.
+    const usage = current.filter(point => point.metricId === quota.metricKey && point.resourceId.startsWith('organization/') &&
+      point.periodStart === periodStart && point.periodEnd === periodEnd && point.resetAt === periodEnd && point.value === quota.used);
+    const organization = usage[0]?.resourceId;
+    if (usage.length !== 1 || !usage[0]?.quotaAccountId || !organization) return [];
+    const plan = current.filter(point => point.metricId === 'turso.subscription_active_plan' &&
+      point.resourceId.startsWith(organization + '/plan/'));
+    const overages = current.filter(point => point.metricId === 'turso.subscription_overages_enabled' &&
+      point.resourceId === organization);
+    if (plan.length !== 1 || overages.length !== 1) return [];
+    const signature = JSON.stringify([usage[0].quotaAccountId, plan[0]!.resourceId, overages[0]!.value, quota.limit]);
+    return [[quota.metricKey, quota.scopeId, signature, periodStart, periodEnd, quota.observedAt, quota.used, quota.limit]];
+  });
+  const incomplete = incompleteAllowanceWrites(db,lease,readings,samples);
+  if (!samples.length) return incomplete;
+
+  return [...incomplete,db.prepare(`
+    WITH incoming AS (
+      SELECT value ->> '$[0]' AS metric_id, value ->> '$[1]' AS scope_id, value ->> '$[2]' AS signature,
+        value ->> '$[3]' AS window_start, value ->> '$[4]' AS reset_at, value ->> '$[5]' AS observed_at,
+        value ->> '$[6]' AS used, value ->> '$[7]' AS quota_limit FROM json_each(?)
+    )
+    INSERT INTO allowance_forecast_samples (connection_id,metric_id,sample_day,observed_at,scope_id,plan_signature,
+      generation,window_start,sequence_start,used)
+    SELECT c.id,i.metric_id,substr(i.observed_at,1,10),i.observed_at,i.scope_id,i.signature,c.generation,i.window_start,
+      CASE WHEN p.plan_signature = i.signature AND p.generation = c.generation AND p.window_start = i.window_start
+        AND q.quota_limit = i.quota_limit AND
+          (length(q.used) < length(i.used) OR (length(q.used) = length(i.used) AND q.used <= i.used))
+        THEN p.sequence_start ELSE i.observed_at END, i.used
+    FROM connections c CROSS JOIN incoming i
+    LEFT JOIN allowance_forecast_samples p ON p.connection_id = c.id AND p.metric_id = i.metric_id AND p.sample_day = (
+      SELECT max(s.sample_day) FROM allowance_forecast_samples s WHERE s.connection_id = c.id AND s.metric_id = i.metric_id
+    )
+    LEFT JOIN quota_windows q ON q.connection_id = c.id AND q.scope_id = i.scope_id AND q.metric_key = i.metric_id
+      AND q.window_id = 'start:' || i.window_start AND q.window_start = i.window_start AND q.reset_at = i.reset_at AND ${currentWindow}
+    WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
+      AND c.provider_id = 'turso' AND (p.observed_at IS NULL OR p.observed_at < i.observed_at)
+      AND (q.observed_at IS NULL OR q.observed_at < i.observed_at)
+    ON CONFLICT(connection_id,metric_id,sample_day) DO UPDATE SET
+      observed_at = excluded.observed_at,scope_id = excluded.scope_id,plan_signature = excluded.plan_signature,
+      generation = excluded.generation,window_start = excluded.window_start,sequence_start = excluded.sequence_start,used = excluded.used
+    WHERE excluded.sequence_start <> allowance_forecast_samples.sequence_start
+  `).bind(JSON.stringify(samples),lease.connectionId,lease.generation,lease.leaseToken)];
+}
+
+function incompleteAllowanceWrites(db: D1Database, lease: Lease, readings: readonly ProviderObservation[],
+  complete: readonly (readonly string[])[]) {
+  const signals: string[][] = [];
+  const completed = (metric: string, receipt: string) => complete.some(sample => sample[0] === metric && sample[5] === receipt);
+  for (const point of readings) {
+    if (metrics.some(metric => metric === point.metricId) && point.quotaAccountId && integer.test(point.value) &&
+        point.resourceId.startsWith('organization/') && point.periodStart && !completed(point.metricId,point.observedAt)) {
+      const { periodStart, periodEnd } = utcCalendarMonth(point.observedAt);
+      if (point.periodStart === periodStart && point.periodEnd === periodEnd && point.resetAt === periodEnd) {
+        signals.push([point.metricId,'account',periodStart,point.observedAt,'usage',point.quotaAccountId,point.value]);
+      }
+    }
+    if (point.metricId === 'turso.subscription_active_plan') {
+      const scope = point.resourceId.slice(0,point.resourceId.lastIndexOf('/plan/'));
+      const overage = readings.find(item => item.metricId === 'turso.subscription_overages_enabled' &&
+        item.resourceId === scope && item.observedAt === point.observedAt);
+      if (!overage) continue;
+      for (const metric of metrics) {
+        if (!completed(metric,point.observedAt)) {
+          signals.push([metric,'account',utcCalendarMonth(point.observedAt).periodStart,point.observedAt,'plan',point.resourceId,overage.value]);
+        }
+      }
+    }
+  }
+  if (!signals.length) return [];
+
+  // A changed count without its matching plan can conceal a correction on a later receipt.
+  // Retire the derived samples and retain the original quota and metric observations.
+  return [db.prepare(`
+    WITH evidence AS (
+      SELECT value ->> '$[0]' AS metric_id,value ->> '$[1]' AS scope_id,value ->> '$[2]' AS window_start,
+        value ->> '$[3]' AS observed_at,value ->> '$[4]' AS kind,value ->> '$[5]' AS identity,value ->> '$[6]' AS reading
+      FROM json_each(?1)
+    ), incompatible AS MATERIALIZED (
+      SELECT e.metric_id
+      FROM connections c CROSS JOIN evidence e
+      JOIN quota_windows q ON q.connection_id = c.id AND q.scope_id = e.scope_id AND q.metric_key = e.metric_id
+        AND q.window_id = 'start:' || e.window_start AND q.observed_at < e.observed_at AND ${currentWindow}
+      JOIN allowance_forecast_samples s ON s.connection_id = c.id AND s.metric_id = e.metric_id
+        AND s.scope_id = e.scope_id AND s.generation = c.generation AND s.sample_day = substr(q.observed_at,1,10)
+      WHERE c.id = ?2 AND c.generation = ?3 AND c.lease_token = ?4 AND c.status <> 'paused' AND c.provider_id = 'turso'
+        AND ((e.kind = 'usage' AND (json_extract(s.plan_signature,'$[0]') <> e.identity OR q.used <> e.reading))
+          OR (e.kind = 'plan' AND (json_extract(s.plan_signature,'$[1]') <> e.identity
+            OR json_extract(s.plan_signature,'$[2]') <> e.reading)))
+    )
+    DELETE FROM allowance_forecast_samples WHERE connection_id = ?2 AND metric_id IN (SELECT metric_id FROM incompatible)
+  `).bind(JSON.stringify(signals),lease.connectionId,lease.generation,lease.leaseToken)];
+}
+
+interface CurrentAllowance {
+  connectionId: string;
+  connectionLabel: string;
+  scopeId: string;
+  metricId: typeof metrics[number];
+  used: string;
+  limit: string;
+  observedAt: string;
+  windowStart: string;
+  resetAt: string;
+  connectionStatus: string;
+  sequenceStart: string | null;
+  history: string;
+}
+
+export const allowanceForecastReasons = [
+  'projected', 'at_limit', 'below_limit', 'no_usage', 'stale', 'insufficient_history'
+] as const;
+type AllowanceForecastReason = typeof allowanceForecastReasons[number];
+
+type AllowanceForecastRow = Omit<CurrentAllowance, 'history' | 'sequenceStart' | 'connectionStatus'> & {
+  providerId: 'turso';
+  unit: 'rows';
+  method: 'daily_cumulative_usage_rate';
+  sourceRef: string;
+  reason: AllowanceForecastReason;
+  observedDays: number;
+  sampleStart: string | null;
+  dailyUsage: string | null;
+  projectedLimitAt: string | null;
+  scenarioRange: { earliestAt: string | null; latestAt: string | null } | null;
+  backtest: { scoredDays: number; meanAbsoluteError: string } | null;
+  projectedOverageCost: null;
+};
+
+export async function loadAllowanceForecasts(db: D1Database, options: { now?: Date; connectionId?: string } = {}) {
+  const now = (options.now ?? new Date()).toISOString();
+  const { periodStart, periodEnd } = utcCalendarMonth(now);
+  const { results } = await db.prepare(`
+    SELECT c.id AS connectionId,c.label AS connectionLabel,c.status AS connectionStatus,q.scope_id AS scopeId,
+      q.metric_key AS metricId,q.used,q.quota_limit AS "limit",q.observed_at AS observedAt,q.window_start AS windowStart,
+      q.reset_at AS resetAt,s.sequence_start AS sequenceStart,
+      (SELECT json_group_array(json_array(observed_at,used)) FROM (
+        SELECT h.observed_at,h.used FROM allowance_forecast_samples h
+        WHERE h.connection_id = c.id AND h.metric_id = q.metric_key AND h.scope_id = q.scope_id
+          AND h.sequence_start = s.sequence_start AND h.generation = c.generation
+          AND h.sample_day >= substr(q.window_start,1,10) AND h.sample_day < s.sample_day
+        ORDER BY h.sample_day DESC LIMIT ${historyLimit}
+      )) AS history
+    FROM connections c CROSS JOIN quota_windows q
+    LEFT JOIN allowance_forecast_samples s ON s.connection_id = c.id AND s.metric_id = q.metric_key
+      AND s.sample_day = substr(q.observed_at,1,10) AND s.scope_id = q.scope_id AND s.generation = c.generation
+      AND s.window_start = q.window_start AND s.observed_at <= q.observed_at
+    WHERE c.provider_id = 'turso' AND q.connection_id = c.id
+      AND q.metric_key IN (SELECT value FROM json_each(?)) AND ${currentWindow}
+      AND q.window_id = 'start:' || ?2 AND q.window_start = ?2 AND q.reset_at = ? AND q.window_end = q.reset_at
+      AND q.observed_at >= q.window_start AND q.observed_at <= ? AND q.observed_at < q.reset_at
+      ${options.connectionId === undefined ? '' : 'AND c.id = ?'}
+    ORDER BY c.id,q.metric_key,q.scope_id LIMIT ${reportLimit + 1}
+  `).bind(JSON.stringify(metrics),periodStart,periodEnd,now,...(options.connectionId === undefined ? [] : [options.connectionId]))
+    .all<CurrentAllowance>();
+  const truncated = results.length > reportLimit;
+  return { rows: truncated ? [] : results.map(row => projectAllowance(row,Date.parse(now))), truncated };
+}
+
+interface Change {
+  used: bigint;
+  elapsed: bigint;
+}
+
+function compareRates(a: Change, b: Change) {
+  const delta = a.used * b.elapsed - b.used * a.elapsed;
+  return delta < 0n ? -1 : delta > 0n ? 1 : 0;
+}
+
+function projectAllowance({ history, sequenceStart, connectionStatus, ...row }: CurrentAllowance, now: number): AllowanceForecastRow {
+  const projection: AllowanceForecastRow = {
+    ...row, providerId: 'turso', unit: 'rows', method: 'daily_cumulative_usage_rate', sourceRef,
+    reason: 'insufficient_history', observedDays: 0, sampleStart: null, dailyUsage: null,
+    projectedLimitAt: null, scenarioRange: null, backtest: null, projectedOverageCost: null
+  };
+  if (connectionStatus === 'paused' || now - Date.parse(row.observedAt) >= maxReadingAge) {
+    return { ...projection, reason: 'stale' };
+  }
+  if (!sequenceStart || !integer.test(row.used) || !integer.test(row.limit)) return projection;
+
+  let currentAt = row.observedAt;
+  let currentUsed = BigInt(row.used);
+  const remaining = BigInt(row.limit) - currentUsed;
+  const changes: Change[] = [];
+  for (const [earlierAt, earlierUsed] of JSON.parse(history) as [string, string][]) {
+    const dayDistance = Date.parse(currentAt.slice(0,10)) - Date.parse(earlierAt.slice(0,10));
+    if (dayDistance !== dayMilliseconds || !integer.test(earlierUsed)) break;
+    const consumed = currentUsed - BigInt(earlierUsed);
+    if (consumed < 0n) break;
+    changes.push({ used: consumed, elapsed: BigInt(Date.parse(currentAt) - Date.parse(earlierAt)) });
+    currentUsed = BigInt(earlierUsed);
+    currentAt = earlierAt;
+  }
+  projection.observedDays = changes.length;
+  projection.sampleStart = currentAt;
+  if (remaining <= 0n) return { ...projection, reason: 'at_limit' };
+  if (changes.length < 3) return projection;
+
+  let used = 0n;
+  let elapsed = 0n;
+  let errors = '0';
+  let scoredDays = 0;
+  for (const [index, change] of changes.toReversed().entries()) {
+    if (index >= 2) {
+      const residual = change.used * elapsed - used * change.elapsed;
+      const absolute = residual < 0n ? -residual : residual;
+      const dailyError = divideDecimal(String(absolute * BigInt(dayMilliseconds)),String(elapsed * change.elapsed));
+      errors = addDecimal(errors,dailyError);
+      scoredDays++;
+    }
+    used += change.used;
+    elapsed += change.elapsed;
+  }
+  const limitAt = (change: Change) => {
+    if (change.used === 0n) return null;
+    const duration = (remaining * change.elapsed + change.used - 1n) / change.used;
+    const start = Date.parse(row.observedAt);
+    return duration < BigInt(Date.parse(row.resetAt) - start)
+      ? new Date(start + Number(duration)).toISOString() : null;
+  };
+  const sorted = changes.toSorted(compareRates);
+  projection.dailyUsage = divideDecimal(String(used * BigInt(dayMilliseconds)),String(elapsed));
+  projection.backtest = { scoredDays, meanAbsoluteError: divideDecimal(errors,String(scoredDays)) };
+  projection.projectedLimitAt = limitAt({ used, elapsed });
+  projection.scenarioRange = { earliestAt: limitAt(sorted.at(-1)!), latestAt: limitAt(sorted[0]!) };
+  projection.reason = used === 0n ? 'no_usage' : projection.projectedLimitAt ? 'projected' : 'below_limit';
+  return projection;
+}

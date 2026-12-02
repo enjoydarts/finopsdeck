@@ -80,7 +80,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
         ('anthropic-fixture', 'anthropic', 'Cost analytics fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
+        ('turso-fixture', 'turso', 'Turso row allowance fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}),
         ('neon-fixture', 'neon', 'Neon Free fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
+      INSERT INTO quota_windows (connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
+        used,quota_limit,limit_kind,window_start,window_end,reset_at,timezone,observed_at,quality,coverage,source_ref)
+      VALUES ('turso-fixture','account','account','turso.organization_rows_read','included','rows','calendar','month','provider',
+        'start:${monthStart}','100','100','finite','${monthStart}','${monthEnd}','${monthEnd}','UTC','${observedAt}',
+        'actual','complete','turso.organization.subscription-limits');
+      INSERT INTO allowance_forecast_samples
+        (connection_id,metric_id,sample_day,observed_at,scope_id,plan_signature,generation,window_start,sequence_start,used)
+      VALUES ('turso-fixture','turso.organization_rows_read','${fxDate}','${observedAt}','account','["fixture"]',
+        0,'${monthStart}','${observedAt}','100');
       INSERT INTO connection_capabilities (connection_id,checked_at,report)
       VALUES ('neon-fixture','${observedAt}','{"historicalUsage":"plan_required"}');
       WITH RECURSIVE indexes(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM indexes WHERE i < 51)
@@ -515,6 +525,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual((await alertHistoryApi.json()).data, []);
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
     const costs = await (await request('/costs')).text();
+    const quotaPage = await (await request('/usage')).text();
+    assert.match(quotaPage,/id="allowance-forecast-title"/);
     assert.match(costs, /id="forecast-title"/);
     assert.match(costs, /id="cost-anomaly-title"/);
     assert.match(costs, /費用の急増/);
@@ -618,6 +630,53 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(forecastTool.periodStart, forecastResult.meta.periodStart);
     assert.deepEqual(forecastTool.rows, forecastResult.data);
 
+    const walletFixture = join(directory,'wallet.sql');
+    const walletSources = JSON.stringify([
+      {id:'matmul-billing',status:'available'}, {id:'matmul-ledger',status:'available'}
+    ]);
+    await writeFile(walletFixture,`
+      INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at,collection_sources)
+      VALUES ('matmul-fixture','matmul_cloud','MatMul wallet fixture','connected','${fxDate}',${Date.now()+3600000},
+        '${observedAt}','${walletSources}');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES ('matmul-fixture','account','matmul_cloud.credit_balance','balance','14','money','USD','api','actual','account','complete','${observedAt}'),
+        ('matmul-fixture','account','matmul_cloud.account_frozen','gauge','0','count','','api','actual','account','complete','${observedAt}');
+      INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,reported_date,
+        reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ${analyticsReadings.slice(-7).map(({start}) => `('matmul-fixture',
+        json_array('matmul_cloud.daily_posted_usage_cost','account','${start.slice(0,10)}'),'matmul_cloud/1','provider_api',
+        'https://matmul.cloud/docs/api#billing','USD','${start.slice(0,10)}','2','matmul_cloud.daily_posted_usage_cost',
+        'daily','account','complete','${observedAt}')`).join(',')};
+    `);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',walletFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    assert.match(await (await request('/costs')).text(),/id="balance-forecast-title"/);
+    for (const [collection, tool] of [
+      ['allowance-forecasts','get_allowance_forecasts'], ['balance-forecasts','get_balance_forecasts']
+    ]) {
+      const path = '/api/v1/' + collection;
+      assert.equal((await request(path,{authenticated:false})).status,401);
+      assert.equal((await request(path + '?unexpected=1',{authenticated:false,headers:bearer})).status,400);
+      const rest = await request(path,{authenticated:false,headers:bearer});
+      assert.equal(rest.status,200);
+      const { data } = await rest.json();
+      assert.equal(data.rows.length,1);
+      if (collection === 'allowance-forecasts') {
+        assert.equal(data.rows[0].reason,'at_limit');
+        assert.equal(data.rows[0].projectedOverageCost,null);
+      } else {
+        assert.equal(data.rows[0].reason,'projected');
+        assert.deepEqual(data.rows[0].balance,{amount:'14',currency:'USD'});
+        assert.equal(data.rows[0].exhaustionAt,new Date(Date.parse(observedAt) + 7 * 86_400_000).toISOString());
+      }
+      const response = await request('/mcp',{
+        authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body: JSON.stringify({jsonrpc:'2.0',id:17,method:'tools/call',params:{name:tool,arguments:{}}})
+      });
+      assert.equal(response.status,200);
+      assert.deepEqual((await response.json()).result.structuredContent.data,data);
+    }
+
     const project = { projectId: '0e984e8d-e2a8-40f4-8256-f0f2cacacc16', from: '2026-02-01', to: '2026-03-01' };
     const projectCosts = await request('/api/v1/costs?' + new URLSearchParams(project), { authenticated: false, headers: bearer });
     assert.equal(projectCosts.status, 200);
@@ -650,7 +709,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
     assert.equal(firstConnections.meta.nextCursor,'100');
     const secondConnections = await (await request('/api/v1/connections?limit=100&cursor=100')).json();
-    assert.equal(secondConnections.data.length,3);
+    // The forecast fixtures add Turso and MatMul to the existing 103 connections.
+    assert.equal(secondConnections.data.length,5);
     assert.equal(secondConnections.meta.nextCursor,null);
     const connectionsList = await (await request('/connections')).text();
     assert.match(connectionsList,/Beyond 100 connections/);

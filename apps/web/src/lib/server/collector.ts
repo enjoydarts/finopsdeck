@@ -16,6 +16,8 @@ import { applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPending
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
+import { allowanceSampleWrites } from './allowance-forecasts.ts';
+import { matmulEmptyDayWrites } from './balance-forecasts.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
@@ -384,6 +386,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(target.providerId === 'fal' ? await retireFalInvoiceCharges(DB,{...job,observedAt:receivedAt},page,
       utcCalendarMonth(job.historyDate+'T00:00:00.000Z')) : []),
     ...withdrawInvoiceCosts(DB,job,page),
+    ...matmulEmptyDayWrites(DB,job,page),
     ...(page.observations.length || page.sources?.length
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
@@ -565,8 +568,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const complete = page.refreshMetricIds?.filter(key=>key.startsWith('nanogpt.key_')) ?? [];
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
+  if (target.providerId === 'turso') writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
-  writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
+  writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'anthropic' && records.length) {
     const {periodStart,periodEnd} = previousUtcDay(job.observedAt);

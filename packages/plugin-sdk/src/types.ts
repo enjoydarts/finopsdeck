@@ -71,6 +71,8 @@ export interface ProviderObservation {
   completeness: 'complete' | 'unknown'
   /** Plan evidence from the same response as this raw limit. */
   quotaLimitKind?: 'finite' | 'unlimited' | 'unknown'
+  /** Stable provider account identifier for matching cumulative allowance observations. */
+  quotaAccountId?: string
   costEvidence?: CostEvidence
 }
 export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'
@@ -113,6 +115,7 @@ export interface WithdrawnCost {
   readonly metricId: string
   readonly resourceId: string
   readonly observedAt: string
+  readonly reportedDate?: string
   readonly billingAccountId?: string
 }
 export interface ResourceMetricRefresh {

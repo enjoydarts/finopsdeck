@@ -9,6 +9,8 @@ import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
+import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -58,6 +60,15 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     async ({ connectionId }) => toolResult(await connection(db, connectionId)));
   server.registerTool('get_forecast', { inputSchema: { connectionId: z.uuid().optional() }, annotations },
     async ({ connectionId }) => toolResult(await loadCurrentForecasts(db, { connectionId })));
+  for (const [name, load] of [
+    ['get_allowance_forecasts',loadAllowanceForecasts], ['get_balance_forecasts',loadBalanceForecasts]
+  ] as const) {
+    server.registerTool(name, { inputSchema: z.strictObject({connectionId:z.uuid().optional()}), annotations },
+      async ({connectionId}) => {
+        const now = new Date();
+        return toolResult(await load(db,{connectionId:connectionId?.toLowerCase(),now}),now.toISOString());
+      });
+  }
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({
       provider: z.enum(costChangeProviders).default('oci'),

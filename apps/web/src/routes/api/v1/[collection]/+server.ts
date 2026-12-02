@@ -1,4 +1,5 @@
 import { json } from '@sveltejs/kit';
+import { z } from 'zod';
 import type { RequestHandler } from './$types';
 import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
@@ -6,6 +7,8 @@ import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
+import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -50,6 +53,15 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
         data: rows.slice(page.offset, end),
         meta: { ...summary, asOf, nextCursor: end < rows.length ? String(end) : null }
       });
+    }
+    case 'allowance-forecasts':
+    case 'balance-forecasts': {
+      if ([...query.keys()].some(key => key !== 'connectionId') || query.getAll('connectionId').length > 1 ||
+          !z.uuid().optional().safeParse(connectionId).success) {
+        return invalid();
+      }
+      const load = params.collection === 'allowance-forecasts' ? loadAllowanceForecasts : loadBalanceForecasts;
+      return json({ data: await load(db,{connectionId:connectionId?.toLowerCase(),now}), meta: {asOf} });
     }
     case 'usage':
     case 'quotas':

@@ -4,6 +4,7 @@
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
   import CostAnomalyIncidents from '$lib/ui/CostAnomalyIncidents.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
+  import ResourceForecasts from '$lib/ui/ResourceForecasts.svelte';
   import { t } from '$lib/i18n';
   import type { PageProps } from './$types';
 
@@ -24,5 +25,8 @@
   {/if}
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} />
+  {/if}
+  {#if data.balanceForecasts}
+    <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />
   {/if}
 </MeasurementPage>

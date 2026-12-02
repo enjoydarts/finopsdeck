@@ -809,6 +809,146 @@
         }
       }
     },
+    "/api/v1/allowance-forecasts": {
+      "get": {
+        "operationId": "getAllowanceForecasts",
+        "summary": "Get allowance forecasts",
+        "description": "Forecasts Turso account row allowances from consecutive observations within the same UTC calendar month.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ForecastConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forecast readings, reasons, and truncation status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "rows",
+                        "truncated"
+                      ],
+                      "properties": {
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AllowanceForecastRow"
+                          },
+                          "maxItems": 100
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/v1/balance-forecasts": {
+      "get": {
+        "operationId": "getBalanceForecasts",
+        "summary": "Get wallet depletion forecasts",
+        "description": "Forecasts MatMul Cloud wallet depletion under a no-funding scenario using complete posted usage debits in USD.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ForecastConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forecast readings, reasons, and truncation status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "rows",
+                        "truncated"
+                      ],
+                      "properties": {
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BalanceForecastRow"
+                          },
+                          "maxItems": 100
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/alerts": {
       "get": {
         "operationId": "listAlerts",
@@ -1044,6 +1184,15 @@
           "type": "string"
         },
         "description": "Filter by connection identifier."
+      },
+      "ForecastConnectionId": {
+        "name": "connectionId",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "Filter by connection UUID."
       },
       "From": {
         "name": "from",
@@ -2482,6 +2631,399 @@
           },
           "method": {
             "const": "utc_daily_usage_run_rate"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AllowanceForecastRow": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "connectionLabel",
+          "metricId",
+          "sourceRef",
+          "observedDays",
+          "scenarioRange",
+          "providerId",
+          "scopeId",
+          "unit",
+          "method",
+          "reason",
+          "used",
+          "limit",
+          "observedAt",
+          "windowStart",
+          "resetAt",
+          "sampleStart",
+          "dailyUsage",
+          "projectedLimitAt",
+          "backtest",
+          "projectedOverageCost"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string"
+          },
+          "connectionLabel": {
+            "type": "string"
+          },
+          "metricId": {
+            "type": "string"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "observedDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "scenarioRange": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "earliestAt",
+                  "latestAt"
+                ],
+                "properties": {
+                  "earliestAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "latestAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerId": {
+            "const": "turso"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "unit": {
+            "const": "rows"
+          },
+          "method": {
+            "const": "daily_cumulative_usage_rate"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "projected",
+              "at_limit",
+              "below_limit",
+              "no_usage",
+              "stale",
+              "insufficient_history"
+            ]
+          },
+          "used": {
+            "type": "string",
+            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+            "description": "Exact decimal string without exponent notation."
+          },
+          "limit": {
+            "type": "string",
+            "pattern": "^-?\\d+(?:\\.\\d+)?$",
+            "description": "Exact decimal string without exponent notation."
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "windowStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resetAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sampleStart": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dailyUsage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectedLimitAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "scoredDays",
+                  "meanAbsoluteError"
+                ],
+                "properties": {
+                  "scoredDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "meanAbsoluteError": {
+                    "type": "string",
+                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                    "description": "Exact decimal string without exponent notation."
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectedOverageCost": {
+            "type": "null"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BalanceForecastRow": {
+        "type": "object",
+        "required": [
+          "connectionId",
+          "connectionLabel",
+          "metricId",
+          "sourceRef",
+          "observedDays",
+          "scenarioRange",
+          "providerId",
+          "resourceId",
+          "currency",
+          "method",
+          "reason",
+          "balance",
+          "observedAt",
+          "sampleStart",
+          "sampleEnd",
+          "averageDailyDebit",
+          "exhaustionAt",
+          "backtest"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string"
+          },
+          "connectionLabel": {
+            "type": "string"
+          },
+          "metricId": {
+            "type": "string"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "observedDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "scenarioRange": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "earliestAt",
+                  "latestAt"
+                ],
+                "properties": {
+                  "earliestAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "latestAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerId": {
+            "const": "matmul_cloud"
+          },
+          "resourceId": {
+            "const": "account"
+          },
+          "currency": {
+            "const": "USD"
+          },
+          "method": {
+            "const": "posted_usage_no_funding"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "projected",
+              "connection_unavailable",
+              "missing_balance",
+              "stale_balance",
+              "freeze_unknown",
+              "frozen",
+              "nonpositive_balance",
+              "incomplete_history",
+              "no_drain",
+              "beyond_horizon"
+            ]
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sampleStart": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sampleEnd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "averageDailyDebit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Money"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exhaustionAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "date",
+                  "absoluteError"
+                ],
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "absoluteError": {
+                    "$ref": "#/components/schemas/Money"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

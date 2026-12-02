@@ -67,6 +67,7 @@ test('Turso joins only the subscribed plan, keeps current organization usage sep
   assert.deepEqual(readings('active_plan_bytes_synced_limit').map(p=>[p.value,p.quotaLimitKind]),[['0','unlimited']])
   assert.equal(readings('plan_database_limit').length,0)
   const used=readings('organization_rows_read')[0]!
+  assert.equal(used.quotaAccountId,first)
   assert.deepEqual([used.value,used.resetAt,used.periodStart],['44','2026-12-01T00:00:00.000Z','2026-11-01T00:00:00.000Z'])
   assert.equal(readings('organization_storage_bytes')[0]?.periodStart,undefined)
   const invoice=readings('issued_invoice_amount')[0]!

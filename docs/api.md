@@ -15,6 +15,8 @@ The [OpenAPI 3.1 contract](openapi.json) describes the deployed REST reads and t
 - `GET /api/v1/cost-changes`
 - `GET /api/v1/balances`
 - `GET /api/v1/forecast`
+- `GET /api/v1/allowance-forecasts`
+- `GET /api/v1/balance-forecasts`
 - `GET /api/v1/alerts`
 - `GET /api/v1/health`
 - `GET /api/v1/exports?format=csv`
@@ -28,6 +30,11 @@ Monthly usage projections use the FOCUS-aligned ledger and currently cover Anthr
 
 `scenarioRange` replaces the remaining daily usage with the observed minimum and maximum rates while keeping the actual observed charges. `backtest` shows the count of scored days and the mean absolute one-day forecast error in the original currency. It uses the latest stored revisions and trains each prediction on at least three earlier complete days. A range or backtest is null if the data cannot support it. If the forecast scan exceeds 100 series, query one connection at a time.
 
+The allowance and balance forecast endpoints each accept an optional `connectionId` UUID. They return up to 100 rows in `data.rows`, a `data.truncated` flag and the evaluation timestamp in `meta.asOf`. A truncated result has no rows. The `reason` field explains an unavailable result or current state. A null event time or scenario bound means there is no supported estimate within the model horizon.
+
+- The Turso allowance model compares consecutive daily changes in the current UTC calendar month for row reads and row writes. It returns the observed usage, finite limit, reset timestamp, average daily usage, projected limit date and daily retrospective absolute error in rows. The slowest and fastest observed rates form the date range. The model stops at a gap and restarts after meter corrections, changes in plan, organization, limit or credential generation, or a changed counter without matching plan evidence. An estimate at or after reset does not belong to this allowance. `projectedOverageCost` remains null because this model has no verified overage tariff for the observed plan. [Turso usage and billing](https://docs.turso.tech/help/usage-and-billing)
+- The MatMul Cloud model uses the current USD wallet balance and seven complete UTC posting days of usage debits. It projects up to 365 days without new funding. Its range uses the most and least expensive observed eligible days. The optional backtest compares a prior seven-day debit-rate estimate with the latest eligible day, if the training evidence was available at its cutoff. The result stays in USD. [MatMul billing](https://matmul.cloud/docs/api#billing)
+
 Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
 
 `GET /api/v1/cost-changes` compares one saved provider account. It accepts `provider=oci` (default) or `provider=anthropic`, and `period=day` (default), `week`, `monthToDate`, or `month`. Both returned UTC windows include their `start` date and exclude their `end` date. `monthToDate` compares an equal number of elapsed days, capped by the shorter month. `month` compares the last two fully closed calendar months. OCI windows account for the provider's 48-hour reporting delay.
@@ -39,5 +46,7 @@ The response returns the entire report in `data` with its evaluation time in `me
 ## MCP
 
 Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_cost_changes`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Call `get_cost_changes` with the same optional `provider` and `period` as the REST endpoint. Its structured result contains the same report in `data` and its evaluation time in `asOf`. Tools read stored data. Starting collections and changing account state require the authenticated application UI.
+
+`get_allowance_forecasts` and `get_balance_forecasts` mirror the forecast REST reports, including their optional `connectionId` filter, `data.rows`, `data.truncated`, and evaluation time in `asOf`.
 
 Instances with a dedicated Workers KV binding also support OAuth through a preregistered public client. Follow the [MCP OAuth guide](mcp-oauth.md) to register a callback, request `mcp:read`, and approve the connection. The OAuth token grants access to MCP. A Settings access token grants read access to both REST and MCP.
