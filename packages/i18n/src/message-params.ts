@@ -40,6 +40,12 @@ export const messageParamNames = {
   "providerDashboard.latestSamples": ["count"],
   "providerDashboard.numberedPage": ["page"],
   "providerDashboard.pageStatus": ["page","pages"],
+  "scheduledReports.atLeast": ["count"],
+  "scheduledReports.costLine": ["amount","days","observed","provider"],
+  "scheduledReports.costPeriod": ["end","start"],
+  "scheduledReports.messageTitle": ["cadence"],
+  "scheduledReports.period": ["end","start","timeZone"],
+  "scheduledReports.renewalPeriod": ["end","start"],
   "usage.pageRange": ["first","last","page","pages","total"],
 } as const;
 

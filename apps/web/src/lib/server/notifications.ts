@@ -3,8 +3,10 @@ import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
+import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
+import type { ReportCadence } from './scheduled-reports.ts';
 import {
-  channelKinds, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
+  channelKinds, deliverScheduledWebhook, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
 } from '../../../../../packages/notifications/src/index.ts';
 
 type DeliveryState = 'pending' | 'sent' | 'failed' | 'unconfirmed';
@@ -120,6 +122,8 @@ interface ClaimedDelivery {
   anomalyId: string | null;
   contractReminderId: number | null;
   ociDimensionIncidentId: string | null;
+  scheduledReportCadence: ReportCadence | null;
+  scheduledReportPayload: string | null;
 }
 
 function anomalyLink(origin: string, id: string) {
@@ -180,15 +184,16 @@ export async function drainNotificationOutbox(
 ) {
   const db = env.DB;
   const { results } = await db.prepare(`
-    SELECT id, attempts FROM notification_outbox WHERE state = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT ?
-  `).bind(clock(), limit).all<{ id: number; attempts: number }>();
-  for (const { id, attempts } of results) {
-    if (attempts >= maxAttempts) {
-      // A worker stopped after reserving the final attempt. Its HTTP result is unknown.
+    SELECT id, attempts, scheduled_report_cadence IS NOT NULL AS scheduled, lease_token IS NOT NULL AS leased
+    FROM notification_outbox WHERE state = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT ?
+  `).bind(clock(), limit).all<{ id: number; attempts: number; scheduled: number; leased: number }>();
+  for (const { id, attempts, scheduled, leased } of results) {
+    if (attempts >= maxAttempts || (scheduled && leased)) {
+      // A stopped worker may already have sent this report before its lease expired.
       await db.prepare(`
         UPDATE notification_outbox SET state = 'unconfirmed', lease_token = NULL
-        WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts >= ?
-      `).bind(id, clock(), maxAttempts).run();
+        WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts = ?
+      `).bind(id, clock(), attempts).run();
       continue;
     }
     const token = crypto.randomUUID();
@@ -201,6 +206,7 @@ export async function drainNotificationOutbox(
     const job = await db.prepare(`
       SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
         o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId,
+        o.scheduled_report_cadence AS scheduledReportCadence, o.scheduled_report_payload AS scheduledReportPayload,
         COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
         COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
         COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
@@ -217,11 +223,15 @@ export async function drainNotificationOutbox(
       WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
     `).bind(id, token).first<ClaimedDelivery>();
     if (!job) continue;
-    let result: DeliveryResult;
+    let result: DeliveryResult | 'unconfirmed';
+    let retryAfter = 0;
     try {
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       let message: string;
-      if (job.ociDimensionIncidentId !== null) {
+      if (job.scheduledReportCadence !== null) {
+        const snapshot: ReportSnapshot = JSON.parse(job.scheduledReportPayload!);
+        message = formatScheduledReport(job.locale, job.origin, job.scheduledReportCadence, job.timeZone, snapshot);
+      } else if (job.ociDimensionIncidentId !== null) {
         const digest = await db.prepare(`
           SELECT i.currency, i.opened_day AS day, COUNT(*) AS count
           FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
@@ -260,9 +270,22 @@ export async function drainNotificationOutbox(
       } else {
         message = deliveryMessage(job);
       }
-      result = await deliverWebhook(job.kind, endpoint, message, request);
+      if (job.scheduledReportCadence !== null) {
+        const deliverable = await db.prepare(`SELECT 1 FROM notification_outbox o
+          JOIN notification_channels n ON n.kind = o.channel
+          JOIN scheduled_report_settings s ON s.cadence = o.scheduled_report_cadence
+          WHERE o.id = ? AND o.lease_token = ? AND o.state = 'pending'
+            AND n.enabled = 1 AND n.revision = ? AND s.mode = 'active'
+        `).bind(id, token, job.revision).first();
+        if (!deliverable) continue;
+        const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);
+        result = delivery.state === 'rate-limited' ? 'retry' : delivery.state;
+        if (delivery.state === 'rate-limited') retryAfter = delivery.retryAfterMs;
+      } else {
+        result = await deliverWebhook(job.kind, endpoint, message, request);
+      }
     } catch {
-      result = 'retry';
+      result = job.scheduledReportCadence === null ? 'retry' : 'failed';
     }
 
     if (result === 'rejected') {
@@ -273,8 +296,8 @@ export async function drainNotificationOutbox(
       `).bind(crypto.randomUUID(), job.kind, job.revision, id, token).run();
     } else {
       const retry = result === 'retry' && claim.attempts < maxAttempts;
-      const state = retry ? 'pending' : result === 'sent' ? 'sent' : 'failed';
-      const due = retry ? clock() + backoff[claim.attempts - 1] : 0;
+      const state = retry ? 'pending' : result === 'sent' || result === 'unconfirmed' ? result : 'failed';
+      const due = retry ? clock() + Math.max(backoff[claim.attempts - 1]!, retryAfter) : 0;
       await db.prepare(`
         UPDATE notification_outbox SET state = ?, due_at = ?, lease_token = NULL WHERE id = ? AND lease_token = ?
       `).bind(state, due, id, token).run();

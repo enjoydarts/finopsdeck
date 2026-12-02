@@ -65,6 +65,8 @@ Cron processes up to three queued deliveries per tick. A transient failure is re
 
 See the official [Slack incoming webhooks guide](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/) and [Discord webhook reference](https://docs.discord.com/developers/resources/webhook#execute-webhook).
 
+Configure daily, weekly or monthly reports with individual time zones, severity filters and mute settings on the same page. [Scheduled reports](scheduled-reports.md)
+
 ## Repair provider collection
 
 Open **Connections** and select the affected connection to see its last collection result. A scheduled retry time is the earliest point the collector will try again. The next scheduler run may happen later.

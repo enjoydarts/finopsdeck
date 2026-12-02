@@ -10,6 +10,9 @@ import { balanceAlertWrites } from './balance-rules.ts';
 import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
 import { claimContractReminderScan, queueContractReminders } from './contract-reminders.ts';
+import { loadScheduledReport } from './scheduled-report-data.ts';
+import { buildScheduledReportWindow, deferScheduledReportFailure, enqueueScheduledReport, rescheduleInvalidScheduledReport,
+  scheduledReportDueQuery, type ScheduledReportDue } from './scheduled-reports.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
@@ -117,11 +120,12 @@ export async function runScheduler(env: Env): Promise<void> {
     if (await enqueueConnection(env, id) === 'budget') break;
   }
   const scheduledAt = new Date(now);
-  const housekeeping = await env.DB.batch<CostAnomalyPending>([
+  const housekeeping = await env.DB.batch<CostAnomalyPending | ScheduledReportDue>([
     env.DB.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 20)').bind(now),
     env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600),
     costAnomalyPendingQuery(env.DB,scheduledAt),
-    claimContractReminderScan(env.DB, now)
+    claimContractReminderScan(env.DB, now),
+    scheduledReportDueQuery(env.DB, now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {
@@ -131,8 +135,26 @@ export async function runScheduler(env: Env): Promise<void> {
     }
   }
   // Leave room for collection queue failures and lease releases in a busy cron invocation.
-  const pending = housekeeping[2]?.results?.[0];
-  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' ? 1 : 3);
+  const anomaly = housekeeping[2]?.results?.[0];
+  const pending = anomaly && 'provider' in anomaly ? anomaly : undefined;
+  const digest = housekeeping[4]?.results?.[0];
+  const scheduledReport = digest && 'cadence' in digest && results.length < 9 && !pending ? digest : undefined;
+  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' || scheduledReport ? 1 : 3);
+  if (scheduledReport) {
+    try {
+      const window = buildScheduledReportWindow(scheduledReport, now);
+      if (window) {
+        const report = await loadScheduledReport(env.DB, window, scheduledReport.severity, now);
+        await enqueueScheduledReport(env.DB, scheduledReport, window, JSON.stringify(report), now);
+      } else {
+        await rescheduleInvalidScheduledReport(env.DB, scheduledReport, now);
+      }
+    } catch {
+      console.warn('scheduled_report_generation_failed');
+      await deferScheduledReportFailure(env.DB, scheduledReport, now)
+        .catch(() => console.warn('scheduled_report_deferral_failed'));
+    }
+  }
   if (pending) {
     try {
       // Later manual imports can revise the same dates. They cannot trigger scheduled notifications.

@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, decryptCredentials } from '../../../packages/core/src/security.ts';
 import { formatCalendarDate, formatDateTime, t } from '../../../packages/i18n/src/index.ts';
-import { deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
+import { deliverScheduledWebhook, deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '../src/lib/server/cost-anomaly-notification-settings.ts';
 import {
@@ -78,6 +78,107 @@ test('webhooks only post to the exact official URL form, do not follow redirects
     }), 'sent');
     assert.ok(cancelled);
   }
+});
+
+test('scheduled deliveries retry explicit rate limits and preserve ambiguous outcomes', async () => {
+  const now = Date.parse('2026-12-02T12:00:00Z');
+  const clock = () => now;
+  const send = (status: number, retryAfter?: string) => deliverScheduledWebhook('discord', discord, 'fixture',
+    async () => new Response(null, { status, headers: retryAfter ? { 'retry-after': retryAfter } : undefined }), clock);
+  assert.deepEqual(await send(200), { state: 'sent' });
+  assert.deepEqual(await send(429, '332.25'), { state: 'rate-limited', retryAfterMs: 332_250 });
+  assert.deepEqual(await send(429, new Date(now + 902_000).toUTCString()), { state: 'rate-limited', retryAfterMs: 902_000 });
+  assert.deepEqual(await send(429, 'invalid'), { state: 'rate-limited', retryAfterMs: 0 });
+  assert.deepEqual(await send(429, '86400'), { state: 'failed' });
+  assert.deepEqual(await send(408), { state: 'unconfirmed' });
+  assert.deepEqual(await send(503), { state: 'unconfirmed' });
+  assert.deepEqual(await send(404), { state: 'rejected' });
+  assert.deepEqual(await send(400), { state: 'failed' });
+  assert.deepEqual(await deliverScheduledWebhook('slack', slack, 'fixture', async () => { throw new Error('lost reply'); }),
+    { state: 'unconfirmed' });
+});
+
+function queueScheduledFixture(sqlite: DatabaseSync, due: number) {
+  const payload = JSON.stringify({ startDate: '2026-12-01', endDate: '2026-12-02', costStartDate: '2026-12-01',
+    costEndDate: '2026-12-02', costDays: 1, costs: [], moreCosts: false, renewalStartDate: '2026-12-02',
+    renewalEndDate: '2026-12-09', counts: { failures: { count: 1, atLeast: false } } });
+  sqlite.prepare(`UPDATE scheduled_report_settings SET mode = 'active', time_zone = 'UTC', next_run_at = ?
+    WHERE cadence = 'daily'`).run(due + 86_400_000);
+  sqlite.prepare(`INSERT INTO notification_outbox
+    (channel,locale,time_zone,due_at,scheduled_report_cadence,scheduled_report_period_end,scheduled_report_payload)
+    VALUES ('slack','ja','UTC',?,'daily','2026-12-02',?)`).run(due,payload);
+}
+
+test('scheduled outbox respects server backoff and a lost reply is not sent again', async () => {
+  const { env, sqlite } = fixture();
+  try {
+    await saveNotificationChannel(env, 'slack', '', slack, true);
+    const start = Date.parse('2026-12-02T12:00:00Z');
+    let now = start;
+    queueScheduledFixture(sqlite,start);
+    const current = () => sqlite.prepare('SELECT attempts,state,due_at AS dueAt FROM notification_outbox WHERE scheduled_report_cadence IS NOT NULL').get();
+    let sends = 0;
+    let message = '';
+    const outbound: typeof fetch = async (_url,init) => {
+      sends++;
+      const {text} = JSON.parse(String(init?.body));
+      message = text;
+      if (sends === 1) return new Response(null,{status:429,headers:{'retry-after':'420.25'}});
+      throw new Error('reply lost');
+    };
+    const clock = () => now;
+    await drainNotificationOutbox(env,3,outbound,clock);
+    assert.notEqual(message,t('ja','notifications.testMessage'));
+    assert.ok(message.includes('https://admin.example/alerts'));
+    assert.deepEqual({...current()},{attempts:1,state:'pending',dueAt:start+420_250});
+    now = start+420_249;
+    await drainNotificationOutbox(env,3,outbound,clock);
+    assert.equal(sends,1);
+    now++;
+    await drainNotificationOutbox(env,3,outbound,clock);
+    assert.deepEqual({...current()},{attempts:2,state:'unconfirmed',dueAt:0});
+    now += 3_600_000;
+    await drainNotificationOutbox(env,3,outbound,clock);
+    assert.equal(sends,2);
+  } finally { sqlite.close(); }
+});
+
+test('muting a schedule after its outbox claim cancels the pending HTTP send', async () => {
+  const { env, sqlite } = fixture();
+  try {
+    await saveNotificationChannel(env,'slack','',slack,true);
+    const now = Date.parse('2026-12-02T12:00:00Z');
+    queueScheduledFixture(sqlite,now);
+    const prepare = env.DB.prepare.bind(env.DB);
+    let preflight = false;
+    let sends = 0;
+    env.DB.prepare = sql => {
+      if (sql.includes('JOIN scheduled_report_settings s')) {
+        preflight = true;
+        sqlite.exec("UPDATE scheduled_report_settings SET mode='muted',revision='muted',next_run_at=NULL WHERE cadence='daily'");
+      }
+      return prepare(sql);
+    };
+    await drainNotificationOutbox(env,3,async () => { sends++; return new Response(null); },() => now);
+    assert.equal(preflight,true);
+    assert.equal(sends,0);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM notification_outbox').get()?.count,0);
+  } finally { sqlite.close(); }
+});
+
+test('recovering a timed out scheduled lease records an unconfirmed send without reposting', async () => {
+  const { env, sqlite } = fixture();
+  try {
+    await saveNotificationChannel(env, 'slack', '', slack, true);
+    const now = Date.parse('2026-12-02T12:00:00Z');
+    queueScheduledFixture(sqlite,now);
+    sqlite.exec("UPDATE notification_outbox SET attempts=1,lease_token='unknown-result' WHERE scheduled_report_cadence='daily'");
+    let sends = 0;
+    await drainNotificationOutbox(env,3,async () => { sends++; return new Response(null); },() => now);
+    assert.equal(sends,0);
+    const job = sqlite.prepare('SELECT attempts,state,lease_token AS lease FROM notification_outbox').get();
+    assert.deepEqual({...job},{attempts:1,state:'unconfirmed',lease:null});
+  } finally { sqlite.close(); }
 });
 
 test('channel writes protect existing settings, ciphertext and pending deliveries on configuration changes', async () => {

@@ -1132,6 +1132,44 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(revoked.status, 200);
     assert.equal((await request('/api/v1/balances', { authenticated: false, headers: bearer })).status, 401);
 
+    const channelsPath = '/alerts/channels';
+    const saveScheduledReportPath = channelsPath + '?/saveScheduledReport';
+    const dailyReport = {cadence:'daily',revision:'',mode:'active',severity:'critical',timeZone:'UTC'};
+    assert.equal((await request(channelsPath,{authenticated:false})).status,303);
+    assert.match(await (await request(channelsPath)).text(),/id="scheduled-reports"/);
+    const duplicateReportZone = new URLSearchParams(dailyReport);
+    duplicateReportZone.append('timeZone','Asia/Tokyo');
+    assert.equal((await request(saveScheduledReportPath,{data:duplicateReportZone})).status,400);
+    assert.equal((await request(saveScheduledReportPath,{data:dailyReport,headers:{origin:'https://unrelated.example'}})).status,403);
+    assert.equal((await request(saveScheduledReportPath,{data:dailyReport})).status,200);
+    assert.equal((await request(saveScheduledReportPath,{data:dailyReport})).status,409);
+
+    const reportEnd = Math.floor(Date.now() / 86_400_000) * 86_400_000;
+    const reportEvent = new Date(reportEnd - 43_200_000).toISOString();
+    const reportFixture = join(directory,'scheduled-report.sql');
+    await writeFile(reportFixture,`
+      UPDATE scheduled_report_settings SET next_run_at=${reportEnd} WHERE cadence='daily';
+      INSERT INTO alerts(id,connection_id,kind,created_at,resolved_at)
+        VALUES ('scheduled-report-fixture','d1-fixture','connection_failed','${reportEvent}','${observedAt}');
+      INSERT INTO notification_channels(kind,revision,encrypted,enabled)
+        VALUES ('slack','local-fixture','invalid-local-fixture-ciphertext',1);
+    `);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',reportFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const readReportState = () => JSON.parse(execFileSync(wrangler,
+      ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--json','--command',
+        "SELECT o.attempts, o.state, o.scheduled_report_payload AS payload, s.revision, s.last_period_end AS periodEnd, n.last_test_at AS lastTest FROM scheduled_report_settings s CROSS JOIN notification_channels n LEFT JOIN notification_outbox o ON o.channel=n.kind AND o.scheduled_report_cadence=s.cadence WHERE s.cadence='daily'"],
+      {env,encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}))[0].results[0];
+    await runLocalSchedule();
+    const reportJob = readReportState();
+    assert.equal(reportJob.state,'pending');
+    assert.equal(reportJob.attempts,0);
+    assert.equal(reportJob.lastTest,null);
+    assert.equal(reportJob.periodEnd,new Date(reportEnd).toISOString().slice(0,10));
+    assert.ok(JSON.parse(reportJob.payload).counts.failures.count >= 1);
+    assert.equal((await request(saveScheduledReportPath,{data:{...dailyReport,revision:reportJob.revision,mode:'muted'}})).status,200);
+    assert.equal(readReportState().payload,null);
+
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
     const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,96);
