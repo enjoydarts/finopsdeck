@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCostChanges } from '../src/lib/server/cost-changes.ts';
+import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
 const ociRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm';
@@ -254,4 +255,23 @@ test('a historical project rules cap withholds rather than truncates the allocat
   const report = await loadCostChanges(f.db,{provider:'anthropic',period:'day',now});
   assert.equal(report.state,'too_many');
   assert.deepEqual(report.comparisons,[]);
+  const evidence = await loadDailyCostEvidence(f.db,{
+    provider:'anthropic',start:'2026-12-04',end:'2026-12-06',observedThrough:now.toISOString()
+  });
+  assert.equal(evidence.state,'ready');
+  assert.deepEqual(evidence.rows.map(row => [row.amount,row.projects]),[['12',[]],['15',[]]]);
+});
+
+test('explicit daily evidence scope selects a single connection for the requested provider', async () => {
+  using f = fixture('oci');
+  f.connect();
+  f.connect('two');
+  f.reading({date:'2026-12-03',amount:'1'});
+  f.reading({date:'2026-12-03',amount:'2',id:'two'});
+  const options = {provider:'oci',start:'2026-12-03',end:'2026-12-04',observedThrough:now.toISOString()} as const;
+  assert.equal((await loadDailyCostEvidence(f.db,options)).state,'ambiguous_scope');
+  const scoped = await loadDailyCostEvidence(f.db,{...options,connectionId:'two'});
+  assert.deepEqual(scoped.connection,{id:'two',label:'two'});
+  assert.deepEqual(scoped.rows.map(row => row.amount),['2']);
+  assert.equal((await loadDailyCostEvidence(f.db,{...options,connectionId:'two',provider:'anthropic'})).state,'no_connection');
 });

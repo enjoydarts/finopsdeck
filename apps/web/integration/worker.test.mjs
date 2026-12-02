@@ -12,7 +12,7 @@ import { gzipSync } from 'node:zlib';
 import { formatMoney } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
-import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 
@@ -528,6 +528,30 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(alertHistoryApi.status, 200);
     assert.deepEqual((await alertHistoryApi.json()).data, []);
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
+    const ociConnection = 'd0000000-0000-4000-8000-000000000003';
+    const relatedOciConnection = 'd0000000-0000-4000-8000-000000000004';
+    const ociAnomalyDay = dailyChargeDates[0].slice(0,10);
+    const ociAnomalyRows = Array.from({length:8},(_,index) => {
+      const start = new Date(Date.parse(ociAnomalyDay) - (7 - index) * 86_400_000);
+      return {start:start.toISOString(),end:new Date(start.getTime() + 86_400_000).toISOString(),cost:index === 7 ? 12 : 2};
+    });
+    const ociAnomalyFixture = join(directory,'oci-anomaly.sql');
+    await writeFile(ociAnomalyFixture,`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+        VALUES ('${ociConnection}','oci','OCI Cost Analysis fixture','paused','${fxDate}',0),
+          ('${relatedOciConnection}','oci','Related OCI fixture','paused','${fxDate}',0);
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+        billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ${ociAnomalyRows.map(({start,end,cost}) => `('${ociConnection}','${start}','oci/1','provider_api',
+          '${ociCostAnalysisRef}','fixture-tenancy','USD','${start}','${end}','${cost + 5}',
+          'oci.daily_cost','daily','account','complete','${observedAt}')`).join(',')};
+      INSERT INTO observations (connection_id,resource_id,metric_id,kind,unit,value,currency,source,quality,coverage,completeness,
+        period_start,period_end,observed_at)
+        VALUES ${ociAnomalyRows.flatMap(({start,end,cost}) => ['service/Block%20Storage','resource/volume-fixture']
+          .map(resource => `('${ociConnection}','${resource}','oci.daily_${resource.split('/')[0]}_cost','cost','money',
+            '${cost}','USD','api','actual','resource','complete','${start}','${end}','${observedAt}')`)).join(',')};`);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',ociAnomalyFixture],
+      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
     const costs = await (await request('/costs')).text();
     const quotaPage = await (await request('/usage')).text();
     assert.match(quotaPage,/id="allowance-forecast-title"/);
@@ -538,6 +562,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(costs.includes('/dashboards/anthropic?connection=' + costConnection));
     assert.match(costs, /id="anomaly-incidents-title"/);
     assert.match(costs, /href="\/costs\/changes"/);
+    assert.match(costs, /name="ociConnection"/);
+    const ociScopedPage = await request('/costs?ociConnection=' + ociConnection);
+    assert.equal(ociScopedPage.status,200);
+    const ociScopedHtml = await ociScopedPage.text();
+    assert.match(ociScopedHtml,/id="oci-cost-anomaly-title"/);
+    assert.match(ociScopedHtml,/Block Storage/);
+    assert.ok(ociScopedHtml.includes('resource=resource%2Fvolume-fixture'));
+    const ociEvidencePath = '/dashboards/oci?' + new URLSearchParams({
+      connection:ociConnection,resource:'resource/volume-fixture',from:ociAnomalyRows[0].start.slice(0,10),to:ociAnomalyDay
+    });
+    assert.equal((await request(ociEvidencePath)).status,200);
     const changes = await request('/costs/changes?provider=anthropic&period=day');
     assert.equal(changes.status,200);
     const changeHtml = await changes.text();
@@ -705,6 +740,32 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(fxMcp.status,200);
     assert.deepEqual((await fxMcp.json()).result.structuredContent.data,comparisonWithFx);
+    const anomalyPath = '/api/v1/cost-anomalies';
+    assert.equal((await request(anomalyPath,{authenticated:false})).status,401);
+    const ambiguousOci = await request(anomalyPath,{authenticated:false,headers:bearer});
+    assert.equal(ambiguousOci.status,200);
+    assert.equal((await ambiguousOci.json()).data.state,'ambiguous_scope');
+    const scopedOci = await request(anomalyPath+'?connectionId='+ociConnection.toUpperCase(),{authenticated:false,headers:bearer});
+    assert.equal(scopedOci.status,200);
+    const ociReport = (await scopedOci.json()).data;
+    assert.equal(ociReport.date,ociAnomalyDay);
+    assert.equal(ociReport.connection.id,ociConnection);
+    assert.equal(ociReport.series[0].assessment.observed,'17');
+    assert.equal(ociReport.series[0].assessment.delta,'10');
+    assert.deepEqual(ociReport.series[0].details.services.findings.map(({id,assessment})=>[id,assessment.delta]),
+      [['service/Block%20Storage','10']]);
+    assert.equal(ociReport.series[0].details.resources.comparable,1);
+    const anthAnomaly = await request(anomalyPath + '?provider=anthropic',{authenticated:false,headers:bearer});
+    assert.equal(anthAnomaly.status,200);
+    assert.equal((await anthAnomaly.json()).data.assessment.kind,'spike');
+    assert.equal((await request(anomalyPath+'?provider=anthropic&connectionId='+ociConnection,{authenticated:false,headers:bearer})).status,400);
+    const ociMcp = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:21,method:'tools/call',
+        params:{name:'get_cost_anomalies',arguments:{connectionId:ociConnection}}})
+    });
+    assert.equal(ociMcp.status,200);
+    assert.deepEqual((await ociMcp.json()).result.structuredContent.data,ociReport);
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });
@@ -730,7 +791,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(mcp.status, 200);
     const tools = (await mcp.json()).result.tools;
-    for (const name of ['get_balances', 'get_forecast', 'get_project_costs']) {
+    for (const name of ['get_balances', 'get_forecast', 'get_project_costs', 'get_cost_anomalies']) {
       assert.ok(tools.some(tool => tool.name === name && tool.annotations.readOnlyHint));
     }
     const mcpForecast = await request('/mcp', {
@@ -822,9 +883,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
     assert.equal(firstConnections.meta.nextCursor,'100');
     const secondConnections = await (await request('/api/v1/connections?limit=100&cursor=100')).json();
-    // The forecast fixtures add Turso and MatMul to the existing 103 connections.
-    assert.equal(secondConnections.data.length,5);
+    // The two OCI connections join the 105 preexisting fixtures in this pagination check.
+    assert.equal(secondConnections.data.length,7);
     assert.equal(secondConnections.meta.nextCursor,null);
+    const listedIds = new Set([...firstConnections.data,...secondConnections.data].map(({id}) => id));
+    assert.equal(listedIds.size,107);
+    assert.ok(listedIds.has(ociConnection) && listedIds.has(relatedOciConnection));
     const connectionsList = await (await request('/connections')).text();
     assert.match(connectionsList,/Beyond 100 connections/);
     assert.match(connectionsList,/Capacity fixture/);

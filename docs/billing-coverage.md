@@ -14,9 +14,15 @@ A comparison uses at least seven comparable observations from the preceding 28 d
 
 The assessment is advisory. Provider data can still be revised, and the API does not identify the cause of a change in an ungrouped daily amount. The current daily view can reflect later revisions. Follow the provider evidence before acting.
 
-An eligible scheduled collection can open an incident once per UTC day. The incident retains its original comparison evidence. Acknowledging it leaves the incident open until two consecutive comparable days are at or below its original expected amount. Missing days interrupt recovery. Open **Alerts → Alert rules** to opt in to notifications for new incidents through configured Slack and Discord channels. Historical imports and repeat evaluation of the same day do not enqueue new notifications.
+An eligible scheduled Anthropic collection can open an incident once per UTC day. The incident retains its original comparison evidence. Acknowledging it leaves the incident open until two consecutive comparable days are at or below its original expected amount. Missing days interrupt recovery. Open **Alerts → Alert rules** to opt in to notifications for new incidents through configured Slack and Discord channels. Historical imports and repeat evaluation of the same day do not enqueue new notifications.
 
-Custom thresholds and further provider coverage are tracked in the [development roadmap](roadmap/finops-next.md).
+The OCI panel assesses the most recent UTC day that ended at least 48 hours earlier. Choose a connection if several are saved. Within that connection, eligible reports must identify one reporting tenancy. Parent and child tenancies can contain overlapping costs, so each report is scoped to the selected source. The absolute threshold is one major unit of each original currency, with the same relative and dispersion thresholds and 28-day baseline. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm) · [OCI tenancy reporting](https://docs.oracle.com/en-us/iaas/Content/General/organization/organization_cost_reporting.htm)
+
+The OCI assessment can highlight a service or resource increase even when the tenancy total is stable, declining or negative after credits. Detail must match the date, currency and exact receipt of the eligible account record. Each series uses its own observed baseline and excludes negative amounts from that baseline. Coverage counts show when a series has too few comparable days. Each dimension has an independent baseline and the increases describe reported amounts. Use the linked source charts for investigation. The screen and the read-only REST and MCP reports share the same assessments. [API guide](api.md#rest)
+
+New OCI collections keep the latest verified detail from each daily currency receipt together. This preserves unchanged details when hourly rereads compact identical observations. Existing history uses available exact receipt matches. Missing historical detail leaves gaps in the baseline. The source charts use UTC charge dates even when the application uses another timezone.
+
+OCI incident delivery, configurable thresholds and further provider coverage remain in the [development roadmap](roadmap/finops-next.md).
 
 ### Cost changes
 

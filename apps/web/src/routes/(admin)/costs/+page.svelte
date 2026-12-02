@@ -2,6 +2,7 @@
   import MeasurementPage from '$lib/ui/MeasurementPage.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
+  import OciCostAnomalies from '$lib/ui/OciCostAnomalies.svelte';
   import CostAnomalyIncidents from '$lib/ui/CostAnomalyIncidents.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import ResourceForecasts from '$lib/ui/ResourceForecasts.svelte';
@@ -19,6 +20,9 @@
   </div>
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />
+  {/if}
+  {#if data.ociAnomalies && (data.ociAnomalies.state !== 'no_connection' || data.ociChoices.length)}
+    <OciCostAnomalies locale={data.locale} report={data.ociAnomalies} choices={data.ociChoices} selected={data.ociConnection} />
   {/if}
   <FormFeedback locale={data.locale} feedback={form} />
   {#if data.incidents.length}

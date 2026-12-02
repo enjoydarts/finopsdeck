@@ -12,6 +12,7 @@ import { drainNotificationOutbox } from './notifications.ts';
 import { claimContractReminderScan, queueContractReminders } from './contract-reminders.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
+import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import { applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, type CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
@@ -392,6 +393,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
+    ...(target.providerId === 'oci' ? ociCostDetailReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'fal' ? await retireFalInvoiceCharges(DB,{...job,observedAt:receivedAt},page,
       utcCalendarMonth(job.historyDate+'T00:00:00.000Z')) : []),
     ...withdrawInvoiceCosts(DB,job,page),
@@ -540,7 +542,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
     ...persistMetrics(DB,job,historicalObservations,'archive')
   ];
-  const records = await mapCostRecords(target.providerId,job.connectionId,[...points,...historicalObservations,...(page.costObservations ?? [])]);
+  const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
+  const records = await mapCostRecords(target.providerId,job.connectionId,costPoints);
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
@@ -579,7 +582,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   }
   if (target.providerId === 'turso') writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
-  writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
+  writes.push(...costRecordWrites(DB,job,records),
+    ...(target.providerId === 'oci' ? ociCostDetailReceiptWrites(DB,job,records,costPoints) : []),
+    ...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'anthropic' && records.length) {
     const {periodStart,periodEnd} = previousUtcDay(job.observedAt);

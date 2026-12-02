@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { measurementWindow } from '../src/lib/server/measurement-window.ts';
 import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
 
 const interval = { from:'2026-11-10T15:00:00.000Z',to:'2026-11-13T15:00:00.000Z',fromDate:'2026-11-11',toDate:'2026-11-13' };
@@ -142,6 +143,40 @@ test('Anthropic evidence charts retain the reported UTC dates at the edges of th
     interval:{from:'2026-11-13T08:00:00.000Z',to:'2026-11-14T08:00:00.000Z',fromDate:'2026-11-13',toDate:'2026-11-13'}});
   assert.deepEqual(result.series[0]?.samples.map(({at,calendarDate,value}) => [at,calendarDate,value]),
     [['2026-11-13T00:00:00.000Z',true,'21']]);
+});
+
+test('OCI evidence charts use inclusive UTC charge dates for account, service and resource costs', async () => {
+  const {db,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'oci' WHERE id = 'one'");
+  const insert = sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('one',?,?,'cost',?,'money','USD','api','actual',?,'complete','2026-11-29T12:00:00.000Z',?,?)`);
+  const metrics = [
+    ['oci.daily_cost','account','account'],
+    ['oci.daily_service_cost','resource','service/Storage'],
+    ['oci.daily_resource_cost','resource','resource/volume']
+  ] as const;
+  const boundary = (day: number) => `2026-11-${day}T00:00:00.000Z`;
+  for (const [metricId,coverage,resourceId] of metrics) {
+    for (const day of [12,13,14,15]) insert.run(resourceId,metricId,String(day),coverage,boundary(day),boundary(day + 1));
+  }
+  const resources = await loadProviderDashboardResources(db,'oci',[{id:'one'}]);
+  const fromDate = '2026-11-13';
+  const toDate = '2026-11-14';
+  for (const timeZone of ['America/Los_Angeles','Asia/Tokyo']) {
+    const bounds = measurementWindow(fromDate,toDate,timeZone);
+    assert.ok(bounds?.from && bounds.to);
+    for (const [metricId,coverage,resourceId] of metrics) {
+      const scopedResources = resources.filter(row => row.scope === coverage &&
+        (coverage === 'account' || row.resourceId === resourceId));
+      const result = await loadDashboardSeries(db,{resources:scopedResources,sections:[],page:1,
+        interval:{from:bounds.from,to:bounds.to,fromDate,toDate}});
+      assert.deepEqual(result.series.map(row => row.metricId),[metricId]);
+      assert.deepEqual(result.series[0]?.samples.map(({at,calendarDate,value}) => [at,calendarDate,value]),
+        [[boundary(13),true,'13'],[boundary(14),true,'14']],`${timeZone}, ${metricId}`);
+    }
+  }
 });
 
 test('provider chart preserves original metric series and latest corrections for an imported calendar date',async () => {

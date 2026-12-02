@@ -1,0 +1,133 @@
+import { evaluateDailyCostAnomaly, minimumBaselineDays, type DailyCostAnomaly, type DailyCostSample } from '../../../../../packages/pricing/src/anomalies.ts';
+import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostReading, type OciCostDetail } from './daily-cost-evidence.ts';
+
+const dayMs = 86_400_000;
+const maxCurrencies = 16;
+const maxDetailCandidates = 64;
+const maxFindings = 5;
+const maxReportBytes = 64 * 1024;
+const dayOf = (time: number) => new Date(time).toISOString().slice(0,10);
+
+interface Finding {
+  id: string;
+  label: string;
+  assessment: DailyCostAnomaly;
+}
+
+interface DimensionReport {
+  present: number;
+  comparable: number;
+  anomalous: number;
+  findings: Finding[];
+}
+
+interface Series {
+  assessment: DailyCostAnomaly;
+  details: {
+    state: 'ready' | 'unavailable' | 'too_many';
+    services: DimensionReport;
+    resources: DimensionReport;
+  };
+}
+
+interface OciCostAnomalyReport {
+  provider: 'oci';
+  date: string;
+  state: 'no_connection' | 'ambiguous_scope' | 'too_many' | 'unavailable' | 'assessed';
+  connection: {id: string; label: string} | null;
+  series: Series[];
+}
+
+interface DetailReading {
+  date: string;
+  rows: OciCostDetail[];
+}
+
+const emptyDimension = (): DimensionReport => ({present:0,comparable:0,anomalous:0,findings:[]});
+const emptyDetails = (state: 'unavailable' | 'too_many'): Series['details'] =>
+  ({state,services:emptyDimension(),resources:emptyDimension()});
+
+function evaluate(date: string, currency: string, samples: readonly DailyCostSample[]) {
+  return evaluateDailyCostAnomaly({date,currency,samples,minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000});
+}
+
+function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']): DimensionReport {
+  const candidates = days.find(day => day.date === assessed.date)?.rows.filter(row => row.kind === kind) ?? [];
+  const byId = Map.groupBy(candidates,row => row.id);
+  if (!byId.size) return emptyDimension();
+
+  const history = new Map<string, DailyCostSample[]>();
+  for (const {date,rows} of days) {
+    const scopedRows = rows.filter(row => row.kind === kind && byId.has(row.id));
+    for (const [id, copies] of Map.groupBy(scopedRows,row => row.id)) {
+      const prior = history.get(id) ?? [];
+      prior.push({date,amount:copies.length === 1 ? copies[0]!.amount : null});
+      history.set(id,prior);
+    }
+  }
+
+  const findings: Finding[] = [];
+  let comparable = 0;
+  for (const [id, rows] of byId) {
+    const assessment = evaluate(assessed.date,assessed.currency,history.get(id) ?? []);
+    if (assessment.kind === 'unavailable') continue;
+    comparable++;
+    if (assessment.kind !== 'normal') findings.push({id,label:rows[0]!.label,assessment});
+  }
+  findings.sort((a,b) => {
+    const difference = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
+    return difference === '0' ? a.id.localeCompare(b.id) : difference.startsWith('-') ? -1 : 1;
+  });
+  return {present:byId.size,comparable,anomalous:findings.length,findings:findings.slice(0,maxFindings)};
+}
+
+export async function loadOciCostAnomalies(db: D1Database, now = new Date(), connectionId?: string): Promise<OciCostAnomalyReport> {
+  const cutoff = Math.floor(now.getTime() / dayMs) * dayMs - 2 * dayMs;
+  const date = dayOf(cutoff - dayMs);
+  const history = await loadDailyCostEvidence(db,{
+    provider:'oci',start:dayOf(cutoff - 29 * dayMs),end:dayOf(cutoff),observedThrough:now.toISOString(),connectionId
+  });
+  const empty = (state: OciCostAnomalyReport['state']): OciCostAnomalyReport =>
+    ({provider:'oci',date,state,connection:history.connection,series:[]});
+  if (history.state !== 'ready') return empty(history.state);
+  if (!history.currencies.length) return empty('unavailable');
+  if (history.currencies.length > maxCurrencies) return empty('too_many');
+
+  const byCurrency = Map.groupBy(history.rows,row => row.currency);
+  const series: Series[] = history.currencies.map(currency => ({
+    assessment:evaluate(date,currency,byCurrency.get(currency) ?? []),details:emptyDetails('unavailable')
+  }));
+  // A signed account total can still identify a complete receipt. Each detail
+  // series applies its own eligibility checks to its own amounts.
+  const detailCurrencies = new Set([...byCurrency].filter(([,rows]) =>
+    rows.length > minimumBaselineDays && rows.some(row => row.date === date)).map(([currency]) => currency));
+  const receipts: DailyCostReading[] = history.rows.filter(row => detailCurrencies.has(row.currency));
+  const report: OciCostAnomalyReport = {provider:'oci',date,state:'assessed',connection:history.connection,series};
+  if (!receipts.length) return report;
+
+  const result = await loadOciCostDetails(db,history.connection.id,receipts);
+  if (result === null || receipts.reduce((total,row,index) =>
+    row.date === date ? total + result[index]!.length : total,0) > maxDetailCandidates) {
+    for (const item of series) if (detailCurrencies.has(item.assessment.currency)) item.details = emptyDetails('too_many');
+    return report;
+  }
+
+  const detailed = Map.groupBy(receipts.map((row,index) => ({currency:row.currency,date:row.date,rows:result[index]!})),
+    row => row.currency);
+  for (const item of series) {
+    const days = detailed.get(item.assessment.currency);
+    if (!days?.some(day => day.date === date && day.rows.length)) continue;
+    item.details = {
+      state:'ready',
+      services:dimensionReport(item.assessment,days,'service'),
+      resources:dimensionReport(item.assessment,days,'resource')
+    };
+  }
+  // Keep the original account assessment if the detailed evidence exceeds
+  // the report budget shared by the API routes and the page.
+  if (new TextEncoder().encode(JSON.stringify(report)).byteLength > maxReportBytes) {
+    for (const item of series) if (item.details.state === 'ready') item.details = emptyDetails('too_many');
+  }
+  return report;
+}

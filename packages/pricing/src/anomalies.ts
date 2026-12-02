@@ -36,7 +36,7 @@ export interface DailyCostAnomaly {
 
 const dayMilliseconds = 86_400_000;
 const lookbackDays = 28;
-const minimumBaselineDays = 7;
+export const minimumBaselineDays = 7;
 
 function utcDate(day: number): string {
   return new Date(day * dayMilliseconds).toISOString().split('T')[0]!;

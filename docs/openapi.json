@@ -567,6 +567,62 @@
         }
       }
     },
+    "/api/v1/cost-anomalies": {
+      "get": {
+        "operationId": "getCostAnomalies",
+        "summary": "Get daily cost anomalies",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago and keeps each source currency separate. Anthropic evaluates the previous UTC day in USD. The report is unpaginated.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CostAnomalyProvider"
+          },
+          {
+            "$ref": "#/components/parameters/CostAnomalyConnectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daily anomaly assessments and their evaluation time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CostAnomalyReport"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/cost-changes": {
       "get": {
         "operationId": "getCostChanges",
@@ -1273,6 +1329,28 @@
           "pattern": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"
         },
         "description": "Select historical allocations for this project. Requires from and to."
+      },
+      "CostAnomalyProvider": {
+        "name": "provider",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "oci",
+            "anthropic"
+          ],
+          "default": "oci"
+        },
+        "description": "Provider whose stored costs are evaluated."
+      },
+      "CostAnomalyConnectionId": {
+        "name": "connectionId",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "Select one saved OCI connection. Omit to evaluate the sole saved OCI connection. Anthropic requests must omit this parameter."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -2284,6 +2362,370 @@
           }
         },
         "additionalProperties": false
+      },
+      "DailyCostAnomaly": {
+        "type": "object",
+        "required": [
+          "kind",
+          "reason",
+          "date",
+          "currency",
+          "observed",
+          "expected",
+          "delta",
+          "mad",
+          "baseline",
+          "evidence"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "unavailable",
+              "new_spend",
+              "spike",
+              "sustained_increase"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "within_thresholds",
+              "missing_candidate",
+              "excluded_adjustment",
+              "insufficient_baseline",
+              "zero_baseline",
+              "thresholds_exceeded",
+              "consecutive_increases"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "description": "ISO currency code in which the amount was reported."
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mad": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline": {
+            "type": "object",
+            "required": [
+              "start",
+              "end",
+              "usableDays"
+            ],
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date",
+                "description": "Inclusive UTC start date."
+              },
+              "end": {
+                "type": "string",
+                "format": "date",
+                "description": "Exclusive UTC end date."
+              },
+              "usableDays": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 28
+              }
+            },
+            "additionalProperties": false
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "amount"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 3
+          }
+        },
+        "additionalProperties": false
+      },
+      "OciCostAnomalyDimension": {
+        "type": "object",
+        "required": [
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2500
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2500
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2500
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
+      "OciCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "date",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "oci"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "too_many",
+              "unavailable",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "assessment",
+                "details"
+              ],
+              "properties": {
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                },
+                "details": {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "services",
+                    "resources"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "ready",
+                        "unavailable",
+                        "too_many"
+                      ]
+                    },
+                    "services": {
+                      "$ref": "#/components/schemas/OciCostAnomalyDimension"
+                    },
+                    "resources": {
+                      "$ref": "#/components/schemas/OciCostAnomalyDimension"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 16
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnthropicCostAnomalyReport": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "provider",
+              "state",
+              "date"
+            ],
+            "properties": {
+              "provider": {
+                "const": "anthropic"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "no_connection",
+                  "ambiguous_scope"
+                ]
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "provider",
+              "state",
+              "date",
+              "connectionId",
+              "connectionLabel",
+              "assessment"
+            ],
+            "properties": {
+              "provider": {
+                "const": "anthropic"
+              },
+              "state": {
+                "const": "assessed"
+              },
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "connectionLabel": {
+                "type": "string"
+              },
+              "assessment": {
+                "$ref": "#/components/schemas/DailyCostAnomaly"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CostAnomalyReport": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OciCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/AnthropicCostAnomalyReport"
+          }
+        ]
       },
       "CostChangeWindow": {
         "type": "object",

@@ -1,0 +1,183 @@
+import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { projectRulesAt } from './project-history.ts';
+
+const reportLimit = 512;
+const detailLimit = 2500;
+const projectRulesLimit = 128;
+const midnight = (date: string) => date + 'T00:00:00.000Z';
+
+interface LedgerRow {
+  accountCount: number;
+  connectionId: string | null;
+  connectionLabel: string | null;
+  billingAccountKey: string | null;
+  sourceRecordKey: string | null;
+  date: string | null;
+  currency: string | null;
+  amount: string | null;
+  observedAt: string | null;
+  chargeStart: string | null;
+  chargeEnd: string | null;
+  rules: string;
+}
+
+export interface DailyCostReading extends CostChangeReading {
+  sourceRecordKey: string;
+  observedAt: string;
+  chargeStart: string;
+  chargeEnd: string;
+}
+
+type Connection = {id: string; label: string};
+type UnavailableState = 'no_connection' | 'ambiguous_scope' | 'too_many';
+
+export type DailyCostEvidenceReport = {
+  rows: DailyCostReading[];
+  currencies: string[];
+} & (
+  {state: 'ready'; connection: Connection} |
+  {state: UnavailableState; connection: Connection | null}
+);
+
+export async function loadDailyCostEvidence(db: D1Database, options: {
+  provider: 'oci' | 'anthropic'; start: string; end: string; observedThrough: string;
+  exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string;
+}): Promise<DailyCostEvidenceReport> {
+  const {provider,start,end,observedThrough,exclude,includeProjects,connectionId} = options;
+  const oci = provider === 'oci';
+  const empty = (state: UnavailableState, connection: Connection | null = null) =>
+    ({state,connection,rows:[],currencies:[]});
+  const sourceRef = oci ? ociCostAnalysisRef : anthropicAnalyticsCostRef;
+  const reportGate = oci
+    ? `m.billing_account_key IS NOT NULL
+      AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
+      AND m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)`
+    : "m.source_revision BETWEEN m.charge_period_end AND m.observed_at";
+  const revisionOrder = oci ? 'm.observed_at DESC' : 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC';
+
+  const rules = includeProjects
+    ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',projectRulesLimit + 1)} ELSE '[]' END`
+    : "'[]'";
+
+  // Rank before checking the report's eligibility. A newer unavailable
+  // revision must not revive an older eligible amount for the same date.
+  const {results} = await db.prepare(`
+    WITH accounts AS (SELECT id,label FROM connections WHERE provider_id = ?1
+      ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
+    scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
+    ranked AS (
+      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
+        strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
+        CASE WHEN m.mapping_version = ?2 AND m.source_ref = ?3 AND m.completeness = 'complete'
+          AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
+        DENSE_RANK() OVER (PARTITION BY m.billing_currency,m.charge_period_start ORDER BY ${revisionOrder}) AS revision
+      FROM scope s CROSS JOIN cost_records m INDEXED BY cost_records_scope
+      WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
+        AND m.metric_id = ?4 AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
+        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${oci ? '' : "AND m.billing_currency = 'USD'"}
+        AND m.observed_at BETWEEN ?5 AND ?6
+        AND m.charge_period_start >= ?5 AND m.charge_period_start < ?7
+        AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)
+        AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
+        AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
+        AND m.charge_period_end <= m.observed_at
+    )
+    SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
+      r.source_record_key AS sourceRecordKey,
+      substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,r.amount,r.observed_at AS observedAt,
+      r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,
+      ${rules} AS rules
+    FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1
+      LEFT JOIN ranked r ON r.revision = 1
+    ORDER BY r.charge_period_start,r.billing_currency LIMIT ${reportLimit + 1}
+  `).bind(provider,provider + '/1',sourceRef,provider + '.daily_cost',midnight(start),observedThrough,
+    midnight(end),midnight(exclude?.start ?? end),midnight(exclude?.end ?? end),...(connectionId === undefined ? [] : [connectionId])).all<LedgerRow>();
+
+  const account = results[0]!;
+  if (account.accountCount === 0) return empty('no_connection');
+  if (account.accountCount !== 1 || oci && new Set(results.flatMap(row => row.billingAccountKey ? [row.billingAccountKey] : [])).size > 1) {
+    return empty('ambiguous_scope');
+  }
+  const connection = {id:account.connectionId!,label:account.connectionLabel!};
+  if (results.length > reportLimit) return empty('too_many',connection);
+
+  const byDay = Map.groupBy(results,row => JSON.stringify([row.date,row.currency]));
+  const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ? [] : [{
+    date:row.date!,currency:row.currency!,amount:row.amount,projects:JSON.parse(row.rules),sourceRecordKey:row.sourceRecordKey!,
+    chargeStart:row.chargeStart!,chargeEnd:row.chargeEnd!,observedAt:row.observedAt!
+  }]);
+  if (includeProjects && rows.some(row => row.projects.length > projectRulesLimit)) return empty('too_many',connection);
+  const currencies = [...new Set(results.flatMap(row => row.currency ? [row.currency] : []))].sort();
+  return {state:'ready',connection,rows,currencies};
+}
+
+export interface OciCostDetail {
+  kind: 'service' | 'resource';
+  id: string;
+  label: string;
+  amount: string;
+}
+
+type OciDimension = Omit<OciCostDetail,'label'> & {position: number};
+type OciDetailRow = OciDimension | {position: number; id: null; amount: null; kind: null};
+
+function dimensionLabel(id: string) {
+  const value = id.slice(id.indexOf('/') + 1);
+  try { return decodeURIComponent(value); }
+  catch { return value; }
+}
+
+export async function loadOciCostDetails(db: D1Database, connectionId: string,
+  receipts: readonly DailyCostReading[]): Promise<OciCostDetail[][] | null> {
+  if (!receipts.length) return [];
+  const legacy = (table: 'observations' | 'metric_current') => `
+    SELECT d.position,m.resource_id,m.value,
+      CASE m.metric_id WHEN 'oci.daily_service_cost' THEN 'service' ELSE 'resource' END
+    FROM matched d CROSS JOIN ${table} m ${table === 'observations' ? 'INDEXED BY observations_by_connection_time' : ''}
+    WHERE NOT d.saved AND m.connection_id = ?2 AND m.observed_at = d.receipt AND m.currency = d.currency
+      AND m.period_start = d.start AND m.period_end = d.end AND m.source = 'api' AND m.quality = 'actual'
+      AND m.completeness = 'complete' AND m.coverage = 'resource' AND m.kind = 'cost' AND m.unit = 'money'
+      AND ((m.metric_id = 'oci.daily_service_cost' AND m.resource_id GLOB 'service/?*') OR
+        (m.metric_id = 'oci.daily_resource_cost' AND m.resource_id GLOB 'resource/?*'))
+      ${table === 'metric_current' ? `AND NOT EXISTS (
+        SELECT 1 FROM observations archived INDEXED BY observations_snapshot_period
+        WHERE archived.connection_id = m.connection_id AND archived.resource_id = m.resource_id
+          AND archived.metric_id = m.metric_id AND archived.currency = m.currency AND archived.observed_at = m.observed_at
+          AND archived.period_start = m.period_start AND archived.period_end = m.period_end AND archived.value = m.value
+          AND archived.source = 'api' AND archived.quality = 'actual' AND archived.completeness = 'complete'
+          AND archived.coverage = 'resource' AND archived.kind = 'cost' AND archived.unit = 'money'
+      )` : ''}
+  `;
+  const {results} = await db.prepare(`
+    WITH receipts AS (
+      SELECT CAST(key AS INTEGER) AS position,value ->> '$[0]' AS start,value ->> '$[1]' AS end,
+        value ->> '$[2]' AS currency,value ->> '$[3]' AS receipt,value ->> '$[4]' AS source_key FROM json_each(?1)
+    ), matched AS MATERIALIZED (
+      SELECT d.*,s.observed_at IS NOT NULL AS saved,s.details
+      FROM receipts d LEFT JOIN oci_cost_detail_receipts s ON s.connection_id = ?2
+        AND s.source_record_key = d.source_key AND s.observed_at = d.receipt
+    )
+    SELECT position,NULL AS id,NULL AS amount,NULL AS kind FROM matched WHERE saved AND details IS NULL
+    UNION ALL
+    SELECT d.position,m.value ->> '$[1]',m.value ->> '$[2]',m.value ->> '$[0]'
+    FROM matched d CROSS JOIN json_each(d.details) m
+    UNION ALL ${legacy('observations')}
+    UNION ALL ${legacy('metric_current')}
+    LIMIT ${detailLimit + 1}
+  `).bind(JSON.stringify(receipts.map(({chargeStart,chargeEnd,currency,observedAt,sourceRecordKey}) =>
+    [chargeStart,chargeEnd,currency,observedAt,sourceRecordKey])),connectionId).all<OciDetailRow>();
+  if (results.length > detailLimit) return null;
+
+  const byPosition = new Map<number, Map<string, OciCostDetail | null>>();
+  for (const {position,id,kind,amount} of results) {
+    if (id === null) return null;
+    const entries = byPosition.get(position) ?? new Map<string,OciCostDetail | null>();
+    const key = kind + ':' + id;
+    const previous = entries.get(key);
+    if (previous === undefined) entries.set(key,{kind,id,amount,label:dimensionLabel(id)});
+    else if (previous?.amount !== amount) entries.set(key,null);
+    byPosition.set(position,entries);
+  }
+  return receipts.map((_,index) => [...(byPosition.get(index)?.values() ?? [])].filter(entry => entry !== null));
+}

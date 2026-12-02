@@ -46,7 +46,9 @@ function parse(path) {
 
 const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
+  'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
+  'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly'],
   'packages/pricing/src/index.ts': ['Money', 'Forecast']
 };
 const dtoNames = Object.values(dtoFiles).flat();
@@ -80,6 +82,9 @@ function schemaForType(node) {
   if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return schemaForType(node.type);
   if (ts.isTypeLiteralNode(node)) return objectFromMembers(node.members);
   if (ts.isArrayTypeNode(node)) return array(schemaForType(node.elementType));
+  if (ts.isTypeReferenceNode(node) && node.typeName.getText() === 'ReadonlyArray' && node.typeArguments?.length === 1) {
+    return array(schemaForType(node.typeArguments[0]));
+  }
   if (ts.isTypeReferenceNode(node) && !node.typeArguments && dtoNames.includes(node.typeName.getText())) return ref(node.typeName.getText());
   throw new Error('Unsupported public DTO type ' + node.getText());
 }
@@ -186,6 +191,35 @@ const balanceForecastRow = object({
   sampleEnd:nullable(date), averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
   backtest:nullable(object({date,absoluteError:ref('Money')}))
 });
+const dailyCostAnomaly = dtoSchemas.DailyCostAnomaly;
+const dailyCostAnomalySchema = refine(dailyCostAnomaly, {
+  date, currency, observed: nullable(decimal), expected: nullable(decimal), delta: nullable(decimal), mad: nullable(decimal),
+  baseline: refine(dailyCostAnomaly.properties.baseline, {
+    start: { ...date, description: 'Inclusive UTC start date.' },
+    end: { ...date, description: 'Exclusive UTC end date.' }, usableDays: integers(0, 28)
+  }),
+  evidence: { ...dailyCostAnomaly.properties.evidence, maxItems: 3,
+    items: refine(dailyCostAnomaly.properties.evidence.items, { date, amount: decimal }) }
+});
+const anthropicCostAnomalyReport = { oneOf: dtoSchemas.CostAnomalyReport.anyOf.map(variant => {
+  const { properties, required } = refine(variant, { date });
+  return object({ provider: literal('anthropic'), ...properties }, ['provider', ...required]);
+}) };
+const ociCostAnomalyDimension = object({
+  present: integers(0, 2500), comparable: integers(0, 2500), anomalous: integers(0, 2500),
+  findings: { ...array(object({ id: text, label: text, assessment: ref('DailyCostAnomaly') })), maxItems: 5 }
+});
+const ociCostAnomalyReport = object({
+  provider: literal('oci'), date,
+  state: choices('no_connection', 'ambiguous_scope', 'too_many', 'unavailable', 'assessed'),
+  connection: nullable(object({ id: text, label: text })),
+  series: { ...array(object({
+    assessment: ref('DailyCostAnomaly'),
+    details: object({ state: choices('ready', 'unavailable', 'too_many'),
+      services: ref('OciCostAnomalyDimension'), resources: ref('OciCostAnomalyDimension') })
+  })), maxItems: 16 }
+});
+const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport')] };
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -248,6 +282,11 @@ const schema = {
   Alert: alert,
   Money: refine(dtoSchemas.Money, { amount: decimal, currency }),
   ProjectCost: object({ projectId: text, projectName: text, weightBps: integers(1, 10_000), amount: decimal, currency, point: costPoint }),
+  DailyCostAnomaly: dailyCostAnomalySchema,
+  OciCostAnomalyDimension: ociCostAnomalyDimension,
+  OciCostAnomalyReport: ociCostAnomalyReport,
+  AnthropicCostAnomalyReport: anthropicCostAnomalyReport,
+  CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
@@ -309,6 +348,11 @@ const document = {
       jsonResponse('A page of cost observations, or a page of allocations when projectId is supplied.', {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
+    '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago and keeps each source currency separate. Anthropic evaluates the previous UTC day in USD. The report is unpaginated.',
+      [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId')],
+      jsonResponse('Daily anomaly assessments and their evaluation time.',
+        object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
       'Returns one unpaginated report for two UTC windows with end-exclusive dates. Original amounts require an eligible cost per day. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
@@ -376,6 +420,14 @@ const document = {
       ProjectId: {
         name: 'projectId', in: 'query', schema: { ...text, pattern: '^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$' },
         description: 'Select historical allocations for this project. Requires from and to.'
+      },
+      CostAnomalyProvider: {
+        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic'), default: 'oci' },
+        description: 'Provider whose stored costs are evaluated.'
+      },
+      CostAnomalyConnectionId: {
+        name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
+        description: 'Select one saved OCI connection. Omit to evaluate the sole saved OCI connection. Anthropic requests must omit this parameter.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

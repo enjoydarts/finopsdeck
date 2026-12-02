@@ -7,11 +7,13 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connection, connections, queryMetrics } from '$lib/server/data';
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
+import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
+import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -74,6 +76,20 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
         return toolResult(await load(db,{connectionId:connectionId?.toLowerCase(),now}),now.toISOString());
       });
   }
+  server.registerTool('get_cost_anomalies', {
+    inputSchema: z.strictObject({
+      provider: z.enum(['oci', 'anthropic']).default('oci'),
+      connectionId: z.uuid().optional()
+    }),
+    annotations
+  }, async ({ provider, connectionId }) => {
+    if (provider === 'anthropic' && connectionId !== undefined) return invalidToolInput(locals.locale);
+    const now = new Date();
+    const data = provider === 'oci'
+      ? await loadOciCostAnomalies(db, now, connectionId?.toLowerCase())
+      : { provider, ...await loadCurrentCostAnomalies(db, now) };
+    return toolResult(data, now.toISOString());
+  });
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({
       provider: z.enum(costChangeProviders).default('oci'),

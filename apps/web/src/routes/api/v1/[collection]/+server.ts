@@ -5,11 +5,13 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
+import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
+import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -37,6 +39,19 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     case 'providers': return paginate(providerCatalog, page, asOf);
     case 'connections': return queryPage(await connections(db,page.limit + 1,page.offset),page,asOf);
     case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
+    case 'cost-anomalies': {
+      const [provider = 'oci', ...extraProviders] = query.getAll('provider');
+      if (extraProviders.length || query.getAll('connectionId').length > 1 ||
+        [...query.keys()].some(key => key !== 'provider' && key !== 'connectionId') ||
+        !z.uuid().optional().safeParse(connectionId).success) return invalid();
+      if (provider === 'oci') {
+        return json({ data: await loadOciCostAnomalies(db, now, connectionId?.toLowerCase()), meta: { asOf } });
+      }
+      if (provider === 'anthropic' && connectionId === undefined) {
+        return json({ data: { provider, ...await loadCurrentCostAnomalies(db, now) }, meta: { asOf } });
+      }
+      return invalid();
+    }
     case 'cost-changes': {
       const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');
       const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
