@@ -195,12 +195,13 @@ const withoutDailyBills = `AND NOT (${cloudflareDailyMetric} AND m.kind = 'cost'
   ))`;
 
 function chartClock(includeCloudflareDailyCosts: boolean) {
-  // Older manual Cloudflare history has exact UTC bounds and no separate reported_date.
-  const date = includeCloudflareDailyCosts ? `COALESCE(m.reported_date,CASE
-    WHEN ${cloudflareDailyMetric} AND m.kind = 'cost' AND m.coverage = 'account' AND m.source = 'api' AND m.quality = 'actual'
+  // Daily Anthropic and manual Cloudflare reports supply exact UTC bounds in place of a date label.
+  const utcDayMetric = "m.metric_id = 'anthropic.daily_cost'" + (includeCloudflareDailyCosts ? ' OR ' + cloudflareDailyMetric : '');
+  const date = `COALESCE(m.reported_date,CASE
+    WHEN (${utcDayMetric}) AND m.kind = 'cost' AND m.coverage = 'account' AND m.source = 'api' AND m.quality = 'actual'
       AND substr(m.period_start,11) = 'T00:00:00.000Z'
       AND m.period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.period_start,'+1 day') AND m.period_end <= m.observed_at
-    THEN substr(m.period_start,1,10) END)` : 'm.reported_date';
+    THEN substr(m.period_start,1,10) END)`;
   // Revisable reports retain their reporting date. Active counters, gauges and allowances use snapshots.
   const timestamp = `CASE WHEN ${date} IS NOT NULL THEN ${date} || 'T00:00:00.000Z'
     WHEN m.period_start < m.period_end AND m.period_end <= m.observed_at THEN m.period_start

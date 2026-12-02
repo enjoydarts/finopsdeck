@@ -1,6 +1,7 @@
 <script lang="ts">
   import MeasurementPage from '$lib/ui/MeasurementPage.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
+  import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -8,6 +9,9 @@
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
   rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext} sort={data.sort} total={data.total} pageSize={data.pageSize}>
+  {#if data.anomalies}
+    <CostAnomalies locale={data.locale} report={data.anomalies} />
+  {/if}
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} />
   {/if}

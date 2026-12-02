@@ -128,6 +128,22 @@ test('Cloudflare manual history follows the same UTC dates as the ledger in a we
     [at,calendarDate,value])]),[['EUR',[['2026-11-13T00:00:00.000Z',true,'14']]],['USD',[['2026-11-13T00:00:00.000Z',true,'6.25']]]]);
 });
 
+test('Anthropic evidence charts retain the reported UTC dates at the edges of the selected range', async () => {
+  const {db,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'anthropic' WHERE id = 'one'");
+  const insert = sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('one','account','anthropic.daily_cost','cost',?,'money','USD','api','actual','account','complete','2026-11-29T12:00:00.000Z',?,?)`);
+  insert.run('21','2026-11-13T00:00:00.000Z','2026-11-14T00:00:00.000Z');
+  insert.run('29','2026-11-14T00:00:00.000Z','2026-11-15T00:00:00.000Z');
+  const resources = await loadProviderDashboardResources(db,'anthropic',[{id:'one'}]);
+  const result = await loadDashboardSeries(db,{resources,sections:[],page:1,
+    interval:{from:'2026-11-13T08:00:00.000Z',to:'2026-11-14T08:00:00.000Z',fromDate:'2026-11-13',toDate:'2026-11-13'}});
+  assert.deepEqual(result.series[0]?.samples.map(({at,calendarDate,value}) => [at,calendarDate,value]),
+    [['2026-11-13T00:00:00.000Z',true,'21']]);
+});
+
 test('provider chart preserves original metric series and latest corrections for an imported calendar date',async () => {
   const { db,record,sql } = fixture();
   try {

@@ -6,6 +6,16 @@ The additional provider references include invoice coverage, reported use and re
 
 Additional account reports cover [GPU compute and storage](providers/expansion-cloud-next.md), [cloud platforms](providers/expansion-cloud-platforms.md), [search and automation](providers/expansion-search-next.md), [developer tools and document processing](providers/expansion-saas-next.md), and [domain registrars](providers/expansion-domains.md).
 
+### Daily cost anomalies
+
+Open **Costs** without a date filter to see the previous UTC day's assessment. The first assessment uses a single Anthropic connection with complete USD usage-cost readings from the current [Cost Analytics API](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api). The source watermark must cover the end of the day and be consistent with the recorded observation time. When multiple saved Anthropic connections might overlap, the assessment is unavailable.
+
+A comparison uses at least seven comparable observations from the preceding 28 days. It takes the median as the expected cost and requires a rise of at least USD 1, 50% of the median, and three median absolute deviations when that deviation is positive. A newly observed cost requires an explicitly zero baseline. Sustained increases use three consecutive observations and a baseline that precedes the run. Missing or negative readings cannot fill gaps. The display links to the reported daily costs and shows native amounts.
+
+This is an advisory, read-only assessment of the latest closed day. Provider data can still be revised, and the API does not identify the cause of a change in an ungrouped daily amount. Follow the provider evidence before acting. Incident acknowledgment, recovery, notifications, custom thresholds and further provider coverage are tracked in the [development roadmap](roadmap/finops-next.md).
+
+### Provider reports
+
 | Provider | Collected scope | Eligible credentials and historical reach |
 | --- | --- | --- |
 | AWS | Active Free account plan credit balance in USD and time remaining until the returned plan expiry. Per-offer monthly use, limit, remaining allowance and provider forecast in each offer’s native unit. The collector follows up to seven signed offer pages. The plan read succeeds independently of the offer report. | SigV4 credentials with `freetier:GetAccountPlanState` and `freetier:GetFreeTierUsage`. Offer eligibility varies by plan, signup date and service. Both APIs expose current state. Cost Explorer has separately priced API calls. [AWS read permissions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_freetier.html) · [Free Tier readings](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-free-tier-api.html) · [Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/) |

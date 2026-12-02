@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { formatMoney } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
+import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { formatAlertValue } from '../src/lib/alert-values.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
@@ -55,6 +57,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const previousCycle = new Date(Date.now() - 44 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     const dailyChargeDates = [3,2,1].map(days =>
       new Date(Date.now() - days * 86_400_000).toISOString().slice(0,10) + 'T00:00:00.000Z');
+    const analyticsDates = Array.from({length:9}, (_,index) =>
+      new Date(Date.parse(fxDate) - (8 - index) * 86_400_000).toISOString());
+    const analyticsReadings = analyticsDates.slice(0,-1).map((start,index) => ({
+      start,end:analyticsDates[index + 1],amount:index === 7 ? 12 : 2
+    }));
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
@@ -65,6 +72,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('paused-fixture', 'cloudflare', 'Paused connection fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
+        ('anthropic-fixture', 'anthropic', 'Cost analytics fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
         ('neon-fixture', 'neon', 'Neon Free fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       INSERT INTO connection_capabilities (connection_id,checked_at,report)
       VALUES ('neon-fixture','${observedAt}','{"historicalUsage":"plan_required"}');
@@ -105,7 +113,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('d1-fixture','daily-first','cloudflare/1','provider_api','fixture','known-account','USD','${dailyChargeDates[0]}','${dailyChargeDates[1]}',
         '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}'),
         ('d1-fixture','daily-second','cloudflare/1','provider_api','fixture','known-account','USD','${dailyChargeDates[1]}','${dailyChargeDates[2]}',
-        '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}');`);
+        '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}');
+      INSERT INTO cost_records (connection_id,source_record_key,source_revision,mapping_version,source_type,source_ref,billing_currency,
+        charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ${analyticsReadings.map(({start,end,amount}) => `('anthropic-fixture','${start}','${end}','anthropic/1','provider_api',
+        '${anthropicAnalyticsCostRef}','USD','${start}','${end}','${amount}','anthropic.daily_cost','daily','account','complete','${observedAt}')`).join(',')};`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -198,7 +210,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(dashboard.includes('data-billing-cycle-start="' + currentCycle + '"'));
     const calendar = dashboard.match(/<article[^>]+data-calendar-month-costs[^>]*>([\s\S]*?)<\/article>/)?.[1];
     assert.ok(calendar);
-    assert.equal(calendar.match(/class="headline-value"[^>]*>([^<]+)<\/p>/)?.[1],formatMoney('ja','USD','18'));
+    const currentAnalytics = analyticsReadings.filter(({start}) => start >= monthStart).reduce((sum,{amount}) => sum + amount,0);
+    assert.equal(calendar.match(/class="headline-value"[^>]*>([^<]+)<\/p>/)?.[1],formatMoney('ja','USD',String(18 + currentAnalytics)));
     const firstProviderPage = await (await request('/api/v1/providers?limit=100')).json();
     assert.equal(firstProviderPage.data.length, 100);
     assert.equal(firstProviderPage.meta.nextCursor, '100');
@@ -491,7 +504,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(alertHistoryApi.status, 200);
     assert.deepEqual((await alertHistoryApi.json()).data, []);
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
-    assert.match(await (await request('/costs')).text(), /id="forecast-title"/);
+    const costs = await (await request('/costs')).text();
+    assert.match(costs, /id="forecast-title"/);
+    assert.match(costs, /id="cost-anomaly-title"/);
+    assert.match(costs, /費用の急増/);
+    assert.ok(costs.includes(formatAlertValue('ja','12','USD','money')));
+    assert.match(costs, /\/dashboards\/anthropic\?connection=anthropic-fixture/);
 
     assert.match(await (await request('/')).text(), /European Central Bank \(ECB\)/);
     const fx = await request('/settings/fx?/save', { data: {
@@ -574,7 +592,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
     assert.equal(firstConnections.meta.nextCursor,'100');
     const secondConnections = await (await request('/api/v1/connections?limit=100&cursor=100')).json();
-    assert.equal(secondConnections.data.length,2);
+    assert.equal(secondConnections.data.length,3);
     assert.equal(secondConnections.meta.nextCursor,null);
     const connectionsList = await (await request('/connections')).text();
     assert.match(connectionsList,/Beyond 100 connections/);

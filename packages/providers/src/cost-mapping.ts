@@ -2,11 +2,13 @@ import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRe
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 
+export const anthropicAnalyticsCostRef = 'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list'
+
 const sourceRefs: Readonly<Record<string,string>> = {
   aimlapi:'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions',
   aiven:'https://api.aiven.io/doc/#operation/OrganizationBillingInvoiceList',
   aircloud:'https://docs.aircloud.dev/account/billing',
-  anthropic:'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list',
+  anthropic:anthropicAnalyticsCostRef,
   apify:'https://docs.apify.com/api/v2/users-me-usage-monthly-get',
   atlas_cloud:'https://www.atlascloud.ai/docs/public-api/model-costs',
   betterstack:'https://betterstack.com/docs/uptime/api/usage/overview/',

@@ -1,5 +1,6 @@
 import { addDecimal, forecastRatio, multiplyDecimal, shareBps, subtractDecimal } from './decimal.ts';
 export { addDecimal, multiplyDecimal, subtractDecimal } from './decimal.ts';
+export { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyInput, type DailyCostSample } from './anomalies.ts';
 
 export interface Money { amount: string; currency: string }
 export interface FxRate { base: string; quote: string; rate: string; date: string; source: string }
