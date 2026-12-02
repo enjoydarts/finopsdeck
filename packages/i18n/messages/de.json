@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "Kostenereignisse",
+  "anomaly.acknowledge": "Als gesehen markieren",
+  "anomaly.acknowledged": "Gesehen",
   "anomaly.adjustment": "Negativer gemeldeter Betrag ausgeschlossen",
   "anomaly.ambiguous": "Die gespeicherten Anthropic-Verbindungen können dieselbe Organisation betreffen. Für die Auswertung ist genau eine Verbindung erforderlich.",
   "anomaly.baseline": "Vergleichszeitraum {from} bis {to} · {count} vergleichbare Tage",

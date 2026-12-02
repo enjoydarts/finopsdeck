@@ -12,6 +12,7 @@ import { formatMoney } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
@@ -62,6 +63,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const analyticsReadings = analyticsDates.slice(0,-1).map((start,index) => ({
       start,end:analyticsDates[index + 1],amount:index === 7 ? 12 : 2
     }));
+    const incidentId = 'd0000000-0000-4000-8000-000000000001';
+    const anomalyDate = analyticsDates[7].slice(0,10);
+    const openingAssessment = evaluateDailyCostAnomaly({
+      date:anomalyDate,currency:'USD',minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000,
+      samples:analyticsReadings.map(({start,amount}) => ({date:start.slice(0,10),amount:String(amount)}))
+    });
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
@@ -117,7 +124,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO cost_records (connection_id,source_record_key,source_revision,mapping_version,source_type,source_ref,billing_currency,
         charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
       VALUES ${analyticsReadings.map(({start,end,amount}) => `('anthropic-fixture','${start}','${end}','anthropic/1','provider_api',
-        '${anthropicAnalyticsCostRef}','USD','${start}','${end}','${amount}','anthropic.daily_cost','daily','account','complete','${observedAt}')`).join(',')};`);
+        '${anthropicAnalyticsCostRef}','USD','${start}','${end}','${amount}','anthropic.daily_cost','daily','account','complete','${observedAt}')`).join(',')};
+      INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+      VALUES ('${incidentId}','anthropic-fixture','anthropic.daily_cost','USD','${anomalyDate}','${observedAt}',
+        '${JSON.stringify(openingAssessment)}','2','${anomalyDate}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -510,6 +520,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(costs, /費用の急増/);
     assert.ok(costs.includes(formatAlertValue('ja','12','USD','money')));
     assert.match(costs, /\/dashboards\/anthropic\?connection=anthropic-fixture/);
+    assert.match(costs, /id="anomaly-incidents-title"/);
+    assert.match(costs, /確認済みにする/);
+    const acknowledged = await request('/costs?/acknowledgeAnomaly', {data:{id:incidentId}});
+    assert.equal(acknowledged.status,200);
+    assert.match(await acknowledged.text(), /確認済み<\/span>/);
+    const missingIncident = await request('/costs?/acknowledgeAnomaly', {data:{id:'d0000000-0000-4000-8000-000000000002'}});
+    assert.equal(missingIncident.status,404);
+    const enableAnomaly = await request('/alerts/rules?/saveAnomaly', {data:{notify:'on'}});
+    assert.equal(enableAnomaly.status,200);
+    assert.match(await enableAnomaly.text(), /name="notify"[^>]*checked/);
+    const invalidAnomaly = await request('/alerts/rules?/saveAnomaly', {data:{notify:'off'}});
+    assert.equal(invalidAnomaly.status,400);
+    const disableAnomaly = await request('/alerts/rules?/saveAnomaly', {data:{}});
+    assert.equal(disableAnomaly.status,200);
+    assert.doesNotMatch(await disableAnomaly.text(), /name="notify"[^>]*checked/);
 
     assert.match(await (await request('/')).text(), /European Central Bank \(ECB\)/);
     const fx = await request('/settings/fx?/save', { data: {

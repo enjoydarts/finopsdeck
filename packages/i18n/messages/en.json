@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "Cost anomaly incidents",
+  "anomaly.acknowledge": "Acknowledge",
+  "anomaly.acknowledged": "Acknowledged",
   "anomaly.adjustment": "Negative reported amount excluded",
   "anomaly.ambiguous": "Saved Anthropic connections may cover the same organization. The assessment requires a single connection.",
   "anomaly.baseline": "Baseline {from} to {to} · {count} comparable days",

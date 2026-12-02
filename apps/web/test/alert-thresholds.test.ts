@@ -4,7 +4,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { emailMetrics } from '../../../packages/providers/resend/definition.ts';
-import { enqueueConnection,runCollection } from '../src/lib/server/collector.ts';
+import { enqueueConnection,runCollection,runScheduler } from '../src/lib/server/collector.ts';
+import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { completedInventoryWrites } from '../src/lib/server/account-resources.ts';
 import collectorWorker from '../src/collector-worker.ts';
 import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
@@ -29,7 +30,8 @@ async function fixture(provider: string, credentials: Record<string, string> = {
       bind: (...values: SQLInputValue[]) => prepare(query, values),
       run: () => ({ meta: stmt.run(...args) }),
       first: () => stmt.get(...args) ?? null,
-      all: () => ({ results: stmt.all(...args) })
+      all: () => ({ results: stmt.all(...args) }),
+      batchResult: () => /^\s*SELECT\b/i.test(query) ? {results:stmt.all(...args)} : {meta:stmt.run(...args)}
     };
   }
   const db = {
@@ -37,7 +39,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
     batch(stmts: ReturnType<typeof prepare>[]) {
       sqlite.exec('BEGIN');
       try {
-        const results = stmts.map((stmt) => stmt.run());
+        const results = stmts.map((stmt) => stmt.batchResult());
         sqlite.exec('COMMIT');
         return results;
       } catch (error) {
@@ -895,6 +897,38 @@ test('Anthropic queue persistence keeps the requested UTC day and the later cost
     {period_start:'2026-11-29T00:00:00.000Z',observed_at:snapshotReceipt}
   ]);
   assert.deepEqual(all('SELECT last_collected_at FROM connections'),[{last_collected_at:snapshotComplete}]);
+});
+
+test('a live eligible Cost Analytics report opens only one durable daily incident via the scheduler', async t => {
+  const now = '2026-12-02T15:00:00.000Z';
+  const end = '2026-12-02T00:00:00.000Z';
+  const start = '2026-12-01T00:00:00.000Z';
+  t.mock.method(Date,'now',() => Date.parse(now));
+  const {sqlite,env,collect,all} = await fixture('anthropic');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const ledger = sqlite.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_revision,source_type,mapping_version,
+    source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('c',?,?,'provider_api','anthropic/1',?,'USD',?,?,'2','anthropic.daily_cost','daily','account','complete',?)`);
+  for (let day = 23; day < 30; day++) {
+    const previous = '2026-11-' + day + 'T00:00:00.000Z';
+    const close = '2026-11-' + (day + 1) + 'T00:00:00.000Z';
+    ledger.run(previous,close,anthropicAnalyticsCostRef,previous,close,close);
+  }
+  await collect(now,async (input: string) => {
+    const cost = new URL(input).pathname.endsWith('/cost');
+    return Response.json({has_more:false,next_page:null,data_refreshed_at:cost ? end : null,data:cost ? [{
+      starting_at:start,ending_at:end,group:{},cost:{amount:'1200',currency:'USD'}
+    }] : []});
+  });
+  assert.deepEqual(all('SELECT pending_day FROM cost_anomaly_progress'),[{pending_day:'2026-12-01'}]);
+  await runScheduler(env);
+  await runScheduler(env);
+  assert.deepEqual(all("SELECT opened_day,opening_assessment ->> '$.kind' AS kind FROM cost_anomaly_incidents"),[
+    {opened_day:'2026-12-01',kind:'spike'}
+  ]);
+  assert.deepEqual(all('SELECT pending_day,last_assessed_day FROM cost_anomaly_progress'),[
+    {pending_day:null,last_assessed_day:'2026-12-01'}
+  ]);
 });
 
 test('active cost readings retain distinct observation timestamps for project attribution', async () => {

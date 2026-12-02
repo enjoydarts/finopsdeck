@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "Incidents de coût",
+  "anomaly.acknowledge": "Marquer comme vu",
+  "anomaly.acknowledged": "Vu",
   "anomaly.adjustment": "Montant négatif exclu",
   "anomaly.ambiguous": "Les connexions Anthropic enregistrées peuvent concerner la même organisation. Une seule connexion est requise pour l’évaluation.",
   "anomaly.baseline": "Période de référence du {from} au {to} · {count} jours comparables",

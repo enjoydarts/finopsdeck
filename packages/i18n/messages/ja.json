@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "費用異常の履歴",
+  "anomaly.acknowledge": "確認済みにする",
+  "anomaly.acknowledged": "確認済み",
   "anomaly.adjustment": "報告額が負のため判定対象外",
   "anomaly.ambiguous": "保存済みの Anthropic 接続が同じ組織を指している可能性があります。判定には接続が1件必要です。",
   "anomaly.baseline": "比較期間 {from}～{to} · 有効な観測 {count} 日",

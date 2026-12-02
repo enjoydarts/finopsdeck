@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
+import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '$lib/server/cost-anomaly-notification-settings';
 import type { Actions, PageServerLoad } from './$types';
 
 function decimalMark(locale: string) {
@@ -10,11 +11,20 @@ function decimalMark(locale: string) {
 
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
-  const [groups, quotas, budgets] = await Promise.all([balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB)]);
-  return { groups, quotas, budgets, decimalMark: decimalMark(locals.locale) };
+  const [groups, quotas, budgets, anomalies] = await Promise.all([
+    balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB), getCostAnomalyNotificationSettings(DB)
+  ]);
+  return { groups, quotas, budgets, anomalies, decimalMark: decimalMark(locals.locale) };
 };
 
 export const actions: Actions = {
+  saveAnomaly: async ({ locals, request }) => {
+    const form = await readForm(request,locals.locale);
+    const notify = form.get('notify');
+    if (notify !== null && notify !== 'on') return fail(400,{error:'error.invalidForm' as const});
+    await setCostAnomalyNotifications(locals.env.DB,notify === 'on');
+    return {success:'settings.saved' as const};
+  },
   save: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const target = parseBalanceTarget(form.get('target'));

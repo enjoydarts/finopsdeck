@@ -15,7 +15,7 @@ type CostAnomalyReport =
   | {state:'no_connection' | 'ambiguous_scope';date:string}
   | {state:'assessed';date:string;connectionId:string;connectionLabel:string;assessment:DailyCostAnomaly};
 
-export async function loadCurrentCostAnomalies(db: D1Database, now = new Date()): Promise<CostAnomalyReport> {
+export async function loadCurrentCostAnomalies(db: D1Database, now = new Date(), observedThrough = now.toISOString()): Promise<CostAnomalyReport> {
   const today = Math.floor(now.getTime() / dayMs) * dayMs;
   const closedDay = new Date(today - dayMs).toISOString();
   const from = new Date(today - 29 * dayMs).toISOString();
@@ -45,7 +45,7 @@ export async function loadCurrentCostAnomalies(db: D1Database, now = new Date())
     FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1
       LEFT JOIN revisions r ON r.revision = 1
     ORDER BY r.date
-  `).bind(anthropicAnalyticsCostRef,from,now.toISOString(),from,to).all<LedgerReading>();
+  `).bind(anthropicAnalyticsCostRef,from,observedThrough,from,to).all<LedgerReading>();
   const account = results[0]!;
   if (account.accountCount === 0) return {state:'no_connection',date};
   if (account.accountCount !== 1) return {state:'ambiguous_scope',date};

@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "Incidenti di costo",
+  "anomaly.acknowledge": "Segna come visto",
+  "anomaly.acknowledged": "Visto",
   "anomaly.adjustment": "Importo negativo escluso",
   "anomaly.ambiguous": "Le connessioni Anthropic salvate potrebbero riferirsi alla stessa organizzazione. La valutazione richiede una sola connessione.",
   "anomaly.baseline": "Periodo di riferimento dal {from} al {to} · {count} giorni confrontabili",

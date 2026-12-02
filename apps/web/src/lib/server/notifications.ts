@@ -1,5 +1,5 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
-import { formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
+import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
 import {
@@ -79,6 +79,10 @@ export async function queueNotificationTest(db: D1Database, kind: ChannelKind, r
   return current ? 'rate-limited' : 'conflict';
 }
 
+const anomalyLabels = {
+  new_spend: 'anomaly.newSpend', spike: 'anomaly.spike', sustained_increase: 'anomaly.sustained'
+} as const;
+
 interface ClaimedDelivery {
   kind: ChannelKind;
   revision: string;
@@ -95,6 +99,8 @@ interface ClaimedDelivery {
   threshold: string | null;
   thresholdUnit: string | null;
   limitValue: string | null;
+  anomalyKind: keyof typeof anomalyLabels | null;
+  anomalyDay: string | null;
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
@@ -108,6 +114,17 @@ function deliveryMessage(job: ClaimedDelivery): string {
   const { currency, metricId, amount, threshold, thresholdUnit, limitValue } = job;
   if (provider && metricId && provider.metrics.some((metric) => metric.id === metricId)) {
     details.push(providerText(job.locale, provider.id, metricId));
+  }
+  if (job.anomalyKind) {
+    if (!job.anomalyDay || !currency || amount === null || threshold === null) throw new Error('invalid_anomaly_delivery');
+    const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
+    return [
+      t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
+      service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
+      t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
+      t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
+      formatCalendarDate(job.locale, job.anomalyDay) + ' (UTC)', job.origin + '/costs'
+    ].join('\n');
   }
   if (low && currency && amount !== null && threshold !== null) {
     // Keep sub-cent differences visible without converting either decimal string to Number.
@@ -159,15 +176,18 @@ export async function drainNotificationOutbox(
     if (!claim) continue;
     const job = await db.prepare(`
       SELECT n.kind, n.revision, n.encrypted, o.locale, c.provider_id AS providerId,
-        COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id) AS metricId,
-        COALESCE(d.currency, NULLIF(v.currency, '')) AS currency,
-        COALESCE(d.amount, v.amount) AS amount, COALESCE(d.threshold, v.threshold) AS threshold,
+        COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
+        COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
+        COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
+        COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
         v.unit AS thresholdUnit, v.limit_value AS limitValue,
-        COALESCE(a.created_at, v.created_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
+        i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay,
+        COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
       FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
       JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
       LEFT JOIN threshold_alerts v ON v.id = o.threshold_alert_id
-      LEFT JOIN connections c ON c.id = COALESCE(a.connection_id, v.connection_id)
+      LEFT JOIN cost_anomaly_incidents i ON i.id = o.anomaly_incident_id
+      LEFT JOIN connections c ON c.id = COALESCE(a.connection_id, v.connection_id, i.connection_id)
       LEFT JOIN balance_alert_details d ON d.alert_id = a.id
       WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
     `).bind(id, token).first<ClaimedDelivery>();

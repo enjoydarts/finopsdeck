@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "비용 이상 기록",
+  "anomaly.acknowledge": "확인함으로 표시",
+  "anomaly.acknowledged": "확인함",
   "anomaly.adjustment": "보고 금액이 음수여서 제외됨",
   "anomaly.ambiguous": "저장된 Anthropic 연결이 동일한 조직에 속할 수 있습니다. 평가에는 연결 하나만 필요합니다.",
   "anomaly.baseline": "기준 기간 {from}~{to} · 비교 가능한 날짜 {count}일",

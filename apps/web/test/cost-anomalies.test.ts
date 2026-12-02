@@ -84,3 +84,18 @@ test('unidentified organizations cannot safely produce a shared assessment acros
   f.connect('two');
   assert.equal((await loadCurrentCostAnomalies(f.db,now)).state,'ambiguous_scope');
 });
+
+test('scheduled assessments cannot use an import received after the live report', async () => {
+  using f = fixture();
+  f.connect();
+  f.baseline();
+  f.reading({date:day,amount:'20',observedAt:'2026-12-02T15:10:00.000Z'});
+  const scheduledAt = new Date('2026-12-02T15:15:00.000Z');
+  const liveCutoff = await loadCurrentCostAnomalies(f.db,scheduledAt,now.toISOString());
+  const current = await loadCurrentCostAnomalies(f.db,scheduledAt);
+  assert.equal(liveCutoff.state,'assessed');
+  assert.equal(current.state,'assessed');
+  if (liveCutoff.state !== 'assessed' || current.state !== 'assessed') return;
+  assert.equal(liveCutoff.assessment.reason,'missing_candidate');
+  assert.equal(current.assessment.kind,'spike');
+});

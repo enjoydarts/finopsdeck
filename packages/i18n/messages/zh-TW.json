@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "費用異常紀錄",
+  "anomaly.acknowledge": "標記為已確認",
+  "anomaly.acknowledged": "已確認",
   "anomaly.adjustment": "回報金額為負，已排除",
   "anomaly.ambiguous": "已儲存的 Anthropic 連線可能屬於同一個組織。評估需要單一連線。",
   "anomaly.baseline": "基準期間 {from} 至 {to} · {count} 天可比較資料",

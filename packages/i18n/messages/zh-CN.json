@@ -1,4 +1,7 @@
 {
+  "anomaly.incidents": "费用异常记录",
+  "anomaly.acknowledge": "标记为已确认",
+  "anomaly.acknowledged": "已确认",
   "anomaly.adjustment": "报告金额为负，已排除",
   "anomaly.ambiguous": "已保存的 Anthropic 连接可能属于同一组织。评估需要一个连接。",
   "anomaly.baseline": "基准期 {from} 至 {to} · {count} 天可比较数据",

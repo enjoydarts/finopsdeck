@@ -2,15 +2,21 @@
   import MeasurementPage from '$lib/ui/MeasurementPage.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
+  import CostAnomalyIncidents from '$lib/ui/CostAnomalyIncidents.svelte';
+  import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import type { PageProps } from './$types';
 
-  let { data }: PageProps = $props();
+  let { data, form }: PageProps = $props();
 </script>
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
   rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext} sort={data.sort} total={data.total} pageSize={data.pageSize}>
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />
+  {/if}
+  <FormFeedback locale={data.locale} feedback={form} />
+  {#if data.incidents.length}
+    <CostAnomalyIncidents locale={data.locale} incidents={data.incidents} />
   {/if}
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} />

@@ -12,7 +12,11 @@ Open **Costs** without a date filter to see the previous UTC day's assessment. T
 
 A comparison uses at least seven comparable observations from the preceding 28 days. It takes the median as the expected cost and requires a rise of at least USD 1, 50% of the median, and three median absolute deviations when that deviation is positive. A newly observed cost requires an explicitly zero baseline. Sustained increases use three consecutive observations and a baseline that precedes the run. Missing or negative readings cannot fill gaps. The display links to the reported daily costs and shows native amounts.
 
-This is an advisory, read-only assessment of the latest closed day. Provider data can still be revised, and the API does not identify the cause of a change in an ungrouped daily amount. Follow the provider evidence before acting. Incident acknowledgment, recovery, notifications, custom thresholds and further provider coverage are tracked in the [development roadmap](roadmap/finops-next.md).
+The assessment is advisory. Provider data can still be revised, and the API does not identify the cause of a change in an ungrouped daily amount. The current daily view can reflect later revisions. Follow the provider evidence before acting.
+
+An eligible scheduled collection can open an incident once per UTC day. The incident retains its original comparison evidence. Acknowledging it leaves the incident open until two consecutive comparable days are at or below its original expected amount. Missing days interrupt recovery. Open **Alerts → Alert rules** to opt in to notifications for new incidents through configured Slack and Discord channels. Historical imports and repeat evaluation of the same day do not enqueue new notifications.
+
+Custom thresholds and further provider coverage are tracked in the [development roadmap](roadmap/finops-next.md).
 
 ### Provider reports
 

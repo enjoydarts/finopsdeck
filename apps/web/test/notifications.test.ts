@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, decryptCredentials } from '../../../packages/core/src/security.ts';
-import { formatDateTime, t } from '../../../packages/i18n/src/index.ts';
+import { formatCalendarDate, formatDateTime, t } from '../../../packages/i18n/src/index.ts';
 import { deliverWebhook, validWebhook } from '../../../packages/notifications/src/index.ts';
+import { formatAlertValue } from '../src/lib/alert-values.ts';
+import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '../src/lib/server/cost-anomaly-notification-settings.ts';
 import {
   drainNotificationOutbox, notificationChannels, queueNotificationTest, removeNotificationChannel, saveNotificationChannel
 } from '../src/lib/server/notifications.ts';
@@ -12,16 +14,15 @@ import {
 const slack = 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repeat(24);
 const discord = 'https://discord.com/api/webhooks/123456789012345678/' + 'y'.repeat(64);
 
-function fixture() {
+function fixture(provider = 'openai') {
   const sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql', '0009_alert_thresholds.sql']) {
+  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
+    '0009_alert_thresholds.sql', '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
-  sqlite.exec(`
-    INSERT INTO admin VALUES (1, 'hash', 'https://admin.example', 'ja', 'Asia/Tokyo', 'USD', '2026-01-01');
-    INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
-      VALUES ('c', 'openai', 'private connection label', 'connected', '2026-01-01', 0);
-  `);
+  sqlite.exec("INSERT INTO admin VALUES (1, 'hash', 'https://admin.example', 'ja', 'Asia/Tokyo', 'USD', '2026-01-01')");
+  sqlite.prepare(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
+    VALUES ('c', ?, 'private connection label', 'connected', '2026-01-01', 0)`).run(provider);
   function prepare(query: string, args: SQLInputValue[] = []) {
     const statement = sqlite.prepare(query);
     return {
@@ -38,6 +39,19 @@ function fixture() {
   `).run(id);
   const revision = () => sqlite.prepare("SELECT revision FROM notification_channels WHERE kind = 'slack'").get()!.revision as string;
   return { env, sqlite, open, revision };
+}
+
+const anomalyAssessment = {kind:'spike',expected:'0.1250000001',observed:'12.0000000009'};
+
+function openAnomaly(sqlite: DatabaseSync, id: string, day: string, openedAt: string, currency = 'USD') {
+  sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,
+    opening_assessment,recovery_threshold,last_anomaly_day) VALUES (?,'c','anthropic.daily_cost',?,?,?,?,?,?)`)
+    .run(id,currency,day,openedAt,JSON.stringify(anomalyAssessment),anomalyAssessment.expected,day);
+}
+
+function recoverAnomaly(sqlite: DatabaseSync, id: string) {
+  sqlite.prepare(`UPDATE cost_anomaly_incidents SET healthy_days = 2, resolved_day = '2026-12-02',
+    resolved_at = '2026-12-03T12:00:00.000Z' WHERE id = ?`).run(id);
 }
 
 test('webhooks only post to the exact official URL form, do not follow redirects or consume response content', async () => {
@@ -125,6 +139,70 @@ test('newly opened alerts atomically fan out once with the saved language and ti
     await drainNotificationOutbox(env, 3, async () => new Response(null, { status: 204 }), () => when + 1);
     assert.equal(sqlite.prepare('SELECT count(*) AS n FROM notification_outbox').get()!.n, 1);
   } finally { sqlite.close(); }
+});
+
+test('anomaly opt-in sends fresh incidents once through both existing channels without using the test slot', async () => {
+  const {env,sqlite,revision} = fixture('anthropic');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  assert.equal(await saveNotificationChannel(env,'slack','',slack,true),'saved');
+  assert.equal(await saveNotificationChannel(env,'discord','',discord,true),'saved');
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false});
+  openAnomaly(sqlite,'old','2026-11-28','2026-11-29T10:00:00.000Z');
+  await setCostAnomalyNotifications(env.DB,true);
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:true});
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM notification_outbox').get()?.n,0);
+  recoverAnomaly(sqlite,'old');
+
+  const openedAt = '2026-11-30T10:00:00.000Z';
+  const when = Date.parse(openedAt);
+  openAnomaly(sqlite,'incident','2026-11-29',openedAt);
+  sqlite.exec("UPDATE cost_anomaly_incidents SET acknowledged_at = opened_at, last_anomaly_day = '2026-11-30' WHERE id = 'incident'");
+  assert.deepEqual(sqlite.prepare('SELECT anomaly_incident_id FROM notification_outbox ORDER BY channel').all().map(row=>row.anomaly_incident_id),['incident','incident']);
+  assert.ok(sqlite.prepare('SELECT last_test_at FROM notification_channels').all().every(row=>row.last_test_at === null));
+  assert.throws(()=>sqlite.exec(`INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at)
+    VALUES ('slack','incident','ja','UTC',0)`),/UNIQUE constraint failed/i);
+  assert.throws(()=>sqlite.exec(`INSERT INTO notification_outbox (channel,alert_id,anomaly_incident_id,locale,time_zone,due_at)
+    VALUES ('slack','alert','incident','ja','UTC',0)`),/CHECK constraint failed/i);
+  assert.equal(await queueNotificationTest(env.DB,'slack',revision(),when),'queued');
+  sqlite.exec("UPDATE admin SET locale = 'en', time_zone = 'America/New_York'");
+
+  const messages = new Map<string,string[]>();
+  await drainNotificationOutbox(env,3,async (url,init)=>{
+    const payload = JSON.parse(String(init?.body));
+    const endpoint = String(url);
+    messages.set(endpoint,[...messages.get(endpoint) ?? [],payload.text ?? payload.content]);
+    return new Response(null,{status:204});
+  },()=>when);
+  const message = messages.get(discord + '?wait=true')?.[0];
+  assert.ok(message);
+  assert.deepEqual(messages.get(slack),[message,t('ja','notifications.testMessage')]);
+  for (const line of [t('ja','anomaly.title'),t('ja','anomaly.spike'),'Anthropic',
+    t('ja','anomaly.expected') + ' · ' + formatAlertValue('ja',anomalyAssessment.expected,'USD','money'),
+    t('ja','anomaly.observed') + ' · ' + formatAlertValue('ja',anomalyAssessment.observed,'USD','money'),
+    formatCalendarDate('ja','2026-11-29') + ' (UTC)','https://admin.example/costs']) assert.ok(message.includes(line));
+  assert.ok(!message.includes('private connection label'));
+  await drainNotificationOutbox(env,3,()=>assert.fail('incident enqueued again'),()=>when);
+});
+
+test('anomaly recovery and opt-out cancel only pending anomaly deliveries', async () => {
+  const {env,open,sqlite,revision} = fixture('anthropic');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  assert.equal(await saveNotificationChannel(env,'slack','',slack,true),'saved');
+  open('existing-alert');
+  assert.equal(await queueNotificationTest(env.DB,'slack',revision(),10),'queued');
+  await setCostAnomalyNotifications(env.DB,true);
+  openAnomaly(sqlite,'recovered','2026-11-28','2026-11-29T10:00:00.000Z');
+  openAnomaly(sqlite,'disabled','2026-11-29','2026-11-30T10:00:00.000Z','EUR');
+  const pending = () => sqlite.prepare("SELECT anomaly_incident_id FROM notification_outbox WHERE state = 'pending' ORDER BY id")
+    .all().map(row=>row.anomaly_incident_id);
+  assert.deepEqual(pending(),[null,null,'recovered','disabled']);
+  recoverAnomaly(sqlite,'recovered');
+  assert.deepEqual(pending(),[null,null,'disabled']);
+  await setCostAnomalyNotifications(env.DB,false);
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false});
+  assert.deepEqual(pending(),[null,null]);
+  await setCostAnomalyNotifications(env.DB,true);
+  assert.deepEqual(pending(),[null,null]);
 });
 
 test('owner tests are rate-limited and transient errors back off to a bounded terminal failure', async () => {

@@ -1,8 +1,8 @@
 import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
-import { fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { anthropicAnalyticsCostRef, fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { previousUtcDay, previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -12,6 +12,8 @@ import { drainNotificationOutbox } from './notifications.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
+import { applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, type CostAnomalyPending } from './cost-anomaly-incidents.ts';
+import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
@@ -106,12 +108,26 @@ export async function runScheduler(env: Env): Promise<void> {
   for (const { id } of results) {
     if (await enqueueConnection(env, id) === 'budget') break;
   }
-  await env.DB.batch([
+  const scheduledAt = new Date(now);
+  const housekeeping = await env.DB.batch<CostAnomalyPending>([
     env.DB.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 20)').bind(now),
-    env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600)
+    env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600),
+    costAnomalyPendingQuery(env.DB,scheduledAt)
   ]);
   // Leave room for collection queue failures and lease releases in a busy cron invocation.
   await drainNotificationOutbox(env, results.length >= 9 ? 1 : 3);
+  const pending = housekeeping[2]?.results?.[0];
+  if (pending) {
+    try {
+      // Later manual imports can revise the same dates. They cannot trigger scheduled notifications.
+      const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
+      if (report.state === 'assessed' && report.connectionId === pending.connectionId) {
+        await applyCostAnomalyAssessment(env.DB,pending,report.assessment,{assessedAt:scheduledAt.toISOString()});
+      }
+    } catch {
+      console.warn('cost_anomaly_evaluation_failed');
+    }
+  }
 }
 
 const metricColumns = [
@@ -552,6 +568,16 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),...withdrawInvoiceCosts(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
+  if (target.providerId === 'anthropic' && records.length) {
+    const {periodStart,periodEnd} = previousUtcDay(job.observedAt);
+    const comparableDay = records.some(record => record.metricId === 'anthropic.daily_cost'
+      && record.billingCurrency === 'USD' && record.scope === 'account' && record.completeness === 'complete'
+      && record.sourceType === 'provider_api' && record.sourceRef === anthropicAnalyticsCostRef
+      && record.reportedCost !== null && record.billedCost === null
+      && record.grain === 'daily' && record.chargePeriodStart === periodStart && record.chargePeriodEnd === periodEnd
+      && record.sourceRevision !== null && record.sourceRevision >= periodEnd && record.sourceRevision <= record.observedAt);
+    if (comparableDay) writes.push(costAnomalyPendingWrite(DB,job,periodStart.slice(0,10)));
+  }
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }

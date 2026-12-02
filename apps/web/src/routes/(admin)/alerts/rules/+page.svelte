@@ -29,6 +29,17 @@
 
 <FormFeedback {locale} feedback={form} />
 
+<section class="panel form-panel" aria-labelledby="anomaly-rules">
+  <h2 id="anomaly-rules">{t(locale, 'anomaly.title')}</h2>
+  <form method="POST" action="?/saveAnomaly" class="stack-form">
+    <label class="flex items-center gap-2">
+      <input type="checkbox" name="notify" checked={data.anomalies.enabled} />
+      <span>{t(locale, 'alertRules.notify')}</span>
+    </label>
+    <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
+</section>
+
 <section class="panel form-panel" aria-labelledby="quota-rules">
   <h2 id="quota-rules">{t(locale, 'alertRules.quota')}</h2>
   <p class="page-description" id="quota-rules-description">{t(locale, 'alertRules.quotaDescription')}</p>
