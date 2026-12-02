@@ -358,6 +358,7 @@
   "history.inventory": "D1 데이터베이스 목록",
   "history.monthly": "완료된 달의 말일을 포함하는 기간을 선택합니다.",
   "history.noData": "보고된 데이터 없음",
+  "history.pacific": "미국 태평양 시간으로 종료된 보고 날짜를 선택하세요. 가져오기는 대기열 예산 내에서 실행됩니다.",
   "history.pending": "가져오는 중",
   "history.queued": "기록 가져오기가 대기열에 추가되었습니다",
   "history.start": "가져오기 시작",

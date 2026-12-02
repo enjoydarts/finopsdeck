@@ -3,6 +3,16 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { queryMetrics } from '../src/lib/server/data.ts';
+import { historyRange, latestHistoryDate } from '../src/lib/server/history.ts';
+
+test('Vercel history accepts the long Pacific day only after it has closed', () => {
+  const before = Date.parse('2026-11-02T07:59:59.999Z');
+  const closed = Date.parse('2026-11-02T08:00:00.000Z');
+  assert.equal(latestHistoryDate('vercel',before),'2026-10-31');
+  assert.equal(historyRange('2026-11-01','2026-11-01','vercel',before),null);
+  assert.equal(latestHistoryDate('vercel',closed),'2026-11-01');
+  assert.deepEqual(historyRange('2026-11-01','2026-11-01','vercel',closed),{first:'2026-11-01',last:'2026-11-01'});
+});
 
 test('history queries filter kind and window before pagination', async () => {
   const sqlite = new DatabaseSync(':memory:');

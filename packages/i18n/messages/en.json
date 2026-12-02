@@ -358,6 +358,7 @@
   "history.inventory": "D1 inventory",
   "history.monthly": "Choose a date range containing the end of a completed month.",
   "history.noData": "No reported data",
+  "history.pacific": "Choose completed Pacific reporting days. Imports run within the queue budget.",
   "history.pending": "Import in progress",
   "history.queued": "History import queued",
   "history.start": "Start import",

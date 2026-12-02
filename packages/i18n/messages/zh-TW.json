@@ -358,6 +358,7 @@
   "history.inventory": "D1 資料庫清單",
   "history.monthly": "選擇包含已結束月份月底的日期範圍。",
   "history.noData": "無回報資料",
+  "history.pacific": "請選擇已結束的美國太平洋時間報告日。匯入會在佇列預算內執行。",
   "history.pending": "正在匯入",
   "history.queued": "歷史匯入已加入佇列",
   "history.start": "開始匯入",

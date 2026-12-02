@@ -160,7 +160,7 @@
 {#if data.cadence && connection.status !== 'paused'}
   <section class="panel form-panel" aria-labelledby="history-import-title">
     <h2 id="history-import-title">{t(locale, 'history.title')}</h2>
-    <p>{t(locale, data.cadence === 'month' ? 'history.monthly' : 'history.daily')}</p>
+    <p>{t(locale, connection.providerId === 'vercel' ? 'history.pacific' : data.cadence === 'month' ? 'history.monthly' : 'history.daily')}</p>
     {#if data.backfill}
       <p role="status">{t(locale, statuses[data.backfill.status])}
         {#if data.backfill.status === 'pending'}

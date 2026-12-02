@@ -358,6 +358,7 @@
   "history.inventory": "D1データベース一覧",
   "history.monthly": "確定済みの月の月末を含む期間を指定します。",
   "history.noData": "報告データなし",
+  "history.pacific": "米国太平洋時間で終了した日を選択してください。取り込みはキューの予算内で実行します。",
   "history.pending": "取り込み中",
   "history.queued": "過去データの取り込みを予約しました",
   "history.start": "取り込みを開始",

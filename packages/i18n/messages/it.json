@@ -358,6 +358,7 @@
   "history.inventory": "Inventario D1",
   "history.monthly": "Scegli un intervallo che includa l’ultimo giorno di un mese concluso.",
   "history.noData": "Nessun dato riportato",
+  "history.pacific": "Scegli giorni di rendicontazione conclusi nel fuso del Pacifico. Le importazioni rispettano il budget della coda.",
   "history.pending": "Importazione in corso",
   "history.queued": "Importazione della cronologia in coda",
   "history.start": "Avvia importazione",

@@ -1,4 +1,4 @@
-import {currency, decimal, instant, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
+import {currency, decimal, instant, pacificDay, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 
@@ -227,8 +227,17 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const tavilyDay=point.metricId===tavilyOrganizationCharge
       const moonshotDay = point.metricId === moonshotDailyCharge
       const aimlapiDay = point.metricId === aimlapiWalletCharge
+      const vercelDay = point.metricId === 'vercel.daily_billed_cost'
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
-      const reportedDate = datedAccount || moonshotDay || aimlapiDay ? point.reportedDate : undefined
+      const reportedDate = datedAccount || moonshotDay || aimlapiDay || vercelDay ? point.reportedDate : undefined
+      if (vercelDay) {
+        if (!reportedDate || !evidence?.billingAccountId || point.resourceId !== 'organization/' + evidence.billingAccountId ||
+            point.coverage !== 'account' || point.quality !== 'actual' || point.completeness !== 'complete' ||
+            billingCurrency !== 'USD' || evidence.focusInputVersion !== '1.3' || evidence.billedCost === undefined ||
+            decimal(evidence.billedCost) !== reported) continue
+        const period = pacificDay(reportedDate)
+        if (point.periodStart !== period.periodStart || point.periodEnd !== period.periodEnd || period.periodEnd > observedAt) continue
+      }
       if (moonshotDay) {
         const [region,id,...extra] = (evidence?.billingAccountId ?? '').split('/')
         if (!id || !moonshotOrgId.test(id) || extra.length || (region==='global'?billingCurrency!=='USD':region!=='china'||billingCurrency!=='CNY') ||
@@ -358,7 +367,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         connectionId,sourceRecordKey:novitaInvoice ? novitaInvoiceKey(point.metricId,point.resourceId,billingAccountKey!)! : JSON.stringify(sourceKey),
         sourceRevision,
         mappingVersion:providerId + (providerId === 'upstash' || providerId === 'openrouter' || atlasIssued || atlasPending ||
-          elasticPayment || stableInvoiceKey || upcloudUsage || stableAccountDayKey || atlasDay || brightDay ? '/2' : '/1'),
+          elasticPayment || stableInvoiceKey || upcloudUsage || stableAccountDayKey || atlasDay || brightDay || vercelDay ? '/2' : '/1'),
         focusInputVersion,
         sourceType:actual ? focusInputVersion ? 'native_focus' : 'provider_api' :
           point.quality === 'estimated' ? 'estimate' : 'manual',

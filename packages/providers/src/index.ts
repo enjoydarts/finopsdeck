@@ -1,7 +1,7 @@
 export * from './public.ts'
 export { ProviderError, type CollectionPage, type CollectionResource, type ProviderErrorCode } from '../../plugin-sdk/src/types.ts'
 export { cloudflareAccountMetricIds } from '../cloudflare/finops.ts'
-import { createProviderHttp, instant, object, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
+import { createProviderHttp, instant, object, pacificDay, ProviderError, validateCredentials, type CollectionPage, type ProviderContext, type ProviderObservation, type ProviderPlugin } from '../../plugin-sdk/src/index.ts'
 import { cloudflarePlugin, collectCloudflarePage, collectCloudflareHistorical } from '../cloudflare/adapter.ts'
 import { collectAwsFreeTier } from '../aws/adapter.ts'
 import { collectOciUsage } from '../oci/adapter.ts'
@@ -417,7 +417,8 @@ export async function collectProviderHistory(
   const start = instant(date + 'T00:00:00Z',true)
   const end = new Date(Date.parse(start) + 86_400_000).toISOString()
   const now = instant(observedAt,true)
-  if ((id==='moonshot'?moonshotReportingDay(date).readyAt:end)>now ||
+  const reportingDayEnd = id === 'vercel' ? pacificDay(date).periodEnd : end
+  if ((id==='moonshot'?moonshotReportingDay(date).readyAt:reportingDayEnd)>now ||
       (id==='sendgrid'&&date>sendGridLatestDate(Date.parse(now))) ||
       (id==='mailtrap'&&date>mailtrapReportingDate(now)) || (id==='namesilo'&&date>nameSiloReportingDate(now)) ||
       (id==='dynadot'&&date>dynadotReportingDate(now)) || (id==='convertapi'&&date>convertapiReportingDate(now)) ||
@@ -530,7 +531,7 @@ export async function collectProviderHistory(
       if ((adapter.source === 'novita-invoice' && date < '2025-10-01') ||
           (adapter.source === 'novita-key' && date < '2026-01-01')) return []
       const asOf = adapter.window === 'current_utc_billing_month' ? start :
-        adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : end
+        adapter.window === 'previous_est_day_dates' ? new Date(Date.parse(end) + 21_600_000).toISOString() : reportingDayEnd
       if (asOf > now) return []
       return [{adapter,asOf,resourceId,collectedAt:['wasabi','fal','twilio','mailjet'].includes(id) ? now : undefined}]
     })

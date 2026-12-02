@@ -358,6 +358,7 @@
   "history.inventory": "D1-Inventar",
   "history.monthly": "Wähle einen Zeitraum, der den letzten Tag eines abgeschlossenen Monats enthält.",
   "history.noData": "Keine gemeldeten Daten",
+  "history.pacific": "Wähle abgeschlossene Berichtstage in US-Pazifikzeit. Importe laufen innerhalb des Warteschlangenbudgets.",
   "history.pending": "Import läuft",
   "history.queued": "Verlaufsimport eingereiht",
   "history.start": "Import starten",

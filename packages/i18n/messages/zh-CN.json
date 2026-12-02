@@ -358,6 +358,7 @@
   "history.inventory": "D1 数据库清单",
   "history.monthly": "选择包含已完成月份月末的日期范围。",
   "history.noData": "无报告数据",
+  "history.pacific": "请选择已结束的美国太平洋时间报告日。导入在队列预算内执行。",
   "history.pending": "正在导入",
   "history.queued": "历史导入已加入队列",
   "history.start": "开始导入",

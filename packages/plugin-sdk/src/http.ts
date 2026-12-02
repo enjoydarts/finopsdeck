@@ -43,7 +43,7 @@ import {isScrapingUsage,isScrapingUsageAuth,scrapingUsageRead,type ScrapingUsage
 import {isSearchReport,isSearchReportAuth,searchReportRead,SerpexRateLimitError,type SearchReportAuth} from './search-report-reads.ts'
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import {isOpenAIReport,openaiReportError} from './openai-report-errors.ts'
-import { previousEstDay, previousUtcDay, previousUtcMonth } from './time.ts'
+import { previousEstDay, previousPacificDay, previousUtcDay, previousUtcMonth } from './time.ts'
 import { currency, instant, object, parseLosslessJson } from './validation.ts'
 
 export interface Endpoint {
@@ -107,7 +107,7 @@ export interface Endpoint {
   readonly pageParameter?: 'page' | 'pageNo' | 'pageNum' | 'cursor' | 'cursor_only' | 'offset' | 'betterstack_dimension'
   readonly responseFormat?: 'jsonl' | 'aws-json'
   readonly auth: 'oci-usage' | 'atlas-billing' | 'aivenv1' | 'clickhouse-cloud' | 'datadog' | 'elastic-api-key' | 'aws-freetier' | 'bearer' | 'basic' | 'xi-api-key' | 'anthropic' | 'anthropic-legacy' | 'twilio' | 'github' | 'brevo' | 'mailgun' | 'cloudinary' | 'postmark' | 'postmark-account' | 'key' | 'accesskey' | 'x-auth-token' | 'algolia' | 'mailjet' | 'x-api-key' | 'qdrant' | 'x-lsw-auth' | OperationsReportAuth | WorkspaceReportAuth | AccountReportAuth | ScrapingUsageAuth | SearchReportAuth | 'mailtrap-report-read' | 'sendgrid-report-read' | 'bulksms-report-read' | 'aimlapi-report-read' | 'namesilo-report-read' | 'dynadot-report-read' | 'cloudconvert-report-read' | 'convertapi-report-read' | 'pdfco-report-read' | 'bird' | 'hyperstack' | 'wasabi-stats' | 'account-query-key' | 'fastly' | 'heroku' | 'sumo-oauth'
-  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
+  readonly window?: 'previous_utc_day_unix' | 'previous_utc_day_iso' | 'previous_utc_day_from_to' | 'previous_pacific_day_from_to' | 'previous_utc_day_parts' | 'previous_utc_day_start_end' | 'previous_est_day_dates' | 'previous_utc_day_inclusive' | 'current_utc_billing_month' | 'previous_utc_day_start_end_date' | 'previous_utc_month_parts' | 'previous_utc_day_dates_from_to' | 'recent_utc_hour_since_until'
     | 'previous_utc_day_date' | 'previous_utc_day_twilio' | 'previous_utc_day_sendgrid' | 'previous_utc_month_start_end_time'
     | 'previous_utc_day_mailersend' | 'previous_utc_day_mailjet' | 'previous_utc_day_brevo'
     | 'previous_utc_day_inclusive_dates_from_to' | 'previous_utc_month_path' | 'current_utc_month_path'
@@ -1164,7 +1164,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
   const url = new URL(path, origin)
   if (endpoint.window && !monthlyPath) {
     if (!asOf) throw new ProviderError('invalid_timestamp')
-    const {periodStart, periodEnd} = previousUtcDay(asOf)
+    const {periodStart, periodEnd} = endpoint.window === 'previous_pacific_day_from_to' ? previousPacificDay(asOf) : previousUtcDay(asOf)
     if (endpoint.window === 'previous_utc_day_unix') {
       url.searchParams.set('start_time',String(Date.parse(periodStart) / 1000))
       url.searchParams.set('end_time',String(Date.parse(periodEnd) / 1000))
@@ -1185,7 +1185,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
       url.searchParams.set('year',String(day.getUTCFullYear()))
       url.searchParams.set('month',String(day.getUTCMonth() + 1))
       url.searchParams.set('day',String(day.getUTCDate()))
-    } else if (endpoint.window === 'previous_utc_day_from_to') {
+    } else if (endpoint.window === 'previous_utc_day_from_to' || endpoint.window === 'previous_pacific_day_from_to') {
       url.searchParams.set('from',periodStart)
       url.searchParams.set('to',periodEnd)
     } else if (endpoint.window === 'previous_utc_day_dates_from_to') {

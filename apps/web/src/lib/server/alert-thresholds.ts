@@ -11,7 +11,9 @@ const quotaPairs: Readonly<Record<string, readonly (readonly [string, string])[]
   elevenlabs: [['characters_used', 'character_limit']],
   mailersend: [['daily_requests_used', 'daily_request_limit']]
 };
-const actualCost = "kind = 'cost' AND source = 'api' AND quality = 'actual' AND completeness = 'complete' AND unit = 'money'";
+// Daily budget windows require UTC-midnight buckets. Vercel bills Pacific days.
+const actualCost = `kind = 'cost' AND source = 'api' AND quality = 'actual' AND completeness = 'complete' AND unit = 'money'
+  AND metric_id <> 'vercel.daily_billed_cost'`;
 const providerRevision = 'COALESCE(provider_updated_at, observed_at)';
 
 interface QuotaSettings {

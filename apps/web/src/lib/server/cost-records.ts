@@ -85,7 +85,11 @@ export const activeNovitaAmounts = `(NOT (${novitaInvoiceMetrics}) OR EXISTS (
 ))`;
 
 export const auditedCostObservations = `(
-  (m.metric_id NOT IN ('heroku.invoice_total','heroku.invoice_charges','heroku.invoice_credits') OR NOT EXISTS (
+  (m.source <> 'api' OR m.metric_id NOT IN ('vercel.daily_billed_cost','vercel.daily_effective_cost',
+      'vercel.daily_consumed_quantity','vercel.daily_pricing_quantity') OR
+    (substr(m.period_start,11) IN ('T07:00:00.000Z','T08:00:00.000Z')
+      AND substr(m.period_end,11) IN ('T07:00:00.000Z','T08:00:00.000Z')))
+  AND (m.metric_id NOT IN ('heroku.invoice_total','heroku.invoice_charges','heroku.invoice_credits') OR NOT EXISTS (
     SELECT 1 FROM cost_records legacy WHERE legacy.connection_id = m.connection_id AND legacy.resource_id = m.resource_id
       AND legacy.metric_id = 'heroku.invoice_total' AND legacy.mapping_version = 'heroku/legacy_invoice'
       AND legacy.observed_at = m.observed_at
@@ -180,7 +184,8 @@ export async function retireFalInvoiceCharges(db: D1Database,
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
-    WHERE m.connection_id = ? AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
+    WHERE m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
+      AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded')
       AND ${activeNovitaInvoice('m')}
@@ -405,6 +410,7 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
       AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ? ${commonScope}` : '';
   return db.prepare(`${projection}
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
+      AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
         'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day',
         'fal/superseded') AND m.observed_at <= ? AND

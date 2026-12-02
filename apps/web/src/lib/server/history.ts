@@ -7,6 +7,7 @@ import { providerHistoryCadence, providerHistoryFloor } from '../../../../../pac
 import { sendGridLatestDate } from '../../../../../packages/providers/sendgrid/adapter.ts';
 import { mailtrapReportingDate } from '../../../../../packages/providers/mailtrap/adapter.ts';
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { previousPacificDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 
 const dayMilliseconds = 86_400_000;
 
@@ -35,6 +36,7 @@ export function latestHistoryDate(providerId: string, now = Date.now()) {
   if (providerId === 'namesilo') return nameSiloReportingDate(new Date(now).toISOString());
   if (providerId === 'mailtrap') return mailtrapReportingDate(new Date(now).toISOString());
   if (providerId === 'moonshot') return moonshotDailyPeriod(new Date(now).toISOString()).reportedDate;
+  if (providerId === 'vercel') return previousPacificDay(new Date(now).toISOString()).date;
   const hours = providerId==='brevo' ? 12 : providerId==='postmark' ? 5 : 0;
   return new Date(now - dayMilliseconds - hours*3_600_000).toISOString().slice(0,10);
 }

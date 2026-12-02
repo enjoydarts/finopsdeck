@@ -1,5 +1,5 @@
 import {sendGridAdapter} from '../sendgrid/adapter.ts'
-import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { currency, decimal, instant, object, previousPacificDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
 import { addValue, dimensionId } from './usage-quantities.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
@@ -111,7 +111,8 @@ function vercelDayBoundary(value: unknown, expected: string): boolean {
 
 function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
-  const window = previousUtcDay(ctx.asOf)
+  const {date:reportedDate,periodStart,periodEnd} = previousPacificDay(ctx.asOf)
+  const window = {reportedDate,periodStart,periodEnd}
   const totals = new Map<string,string>()
   const effective = new Map<string,string>()
   const missingEffective = new Set<string>()
@@ -147,7 +148,7 @@ function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
 }
 
 export const additionalAdapters: [string,Adapter][] = [
-  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_utc_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
+  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_pacific_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
   ['sentry',sentryPrimary],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],

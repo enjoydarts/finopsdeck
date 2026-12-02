@@ -358,6 +358,7 @@
   "history.inventory": "Inventario de D1",
   "history.monthly": "Selecciona un intervalo que incluya el último día de un mes cerrado.",
   "history.noData": "Sin datos informados",
+  "history.pacific": "Elige días de informe completos en el horario del Pacífico. Las importaciones respetan el presupuesto de la cola.",
   "history.pending": "Importación en curso",
   "history.queued": "Importación de historial en cola",
   "history.start": "Iniciar importación",

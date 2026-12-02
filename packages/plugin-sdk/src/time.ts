@@ -1,3 +1,5 @@
+import { ProviderError } from './types.ts'
+
 export function previousUtcDay(asOf: string) {
   const end = asOf.slice(0,10) + 'T00:00:00.000Z'
   return {periodStart:new Date(Date.parse(end) - 86_400_000).toISOString(), periodEnd:end}
@@ -23,4 +25,46 @@ export function previousEstDay(asOf: string) {
     periodStart:periodStart.slice(0,10) + 'T05:00:00.000Z',
     periodEnd:periodEnd.slice(0,10) + 'T05:00:00.000Z'
   }
+}
+
+const dayMilliseconds = 86_400_000
+const pacificCalendar = new Intl.DateTimeFormat('en-US', {
+  timeZone:'America/Los_Angeles', calendar:'iso8601', numberingSystem:'latn',
+  year:'numeric', month:'2-digit', day:'2-digit'
+})
+
+function pacificDate(time: number) {
+  const parts = pacificCalendar.formatToParts(time)
+  const year = parts.find(part => part.type === 'year')!.value.padStart(4,'0')
+  const month = parts.find(part => part.type === 'month')!.value
+  const day = parts.find(part => part.type === 'day')!.value
+  return `${year}-${month}-${day}`
+}
+
+function pacificMidnight(utcMidnight: number) {
+  const date = new Date(utcMidnight).toISOString().slice(0,10)
+  let lower = utcMidnight
+  let upper = utcMidnight + dayMilliseconds
+  while (lower < upper) {
+    const middle = Math.floor((lower + upper) / 2)
+    if (pacificDate(middle) < date) lower = middle + 1
+    else upper = middle
+  }
+  return new Date(lower).toISOString()
+}
+
+export function pacificDay(date: string) {
+  const utcMidnight = Date.parse(date + 'T00:00:00.000Z')
+  if (!Number.isFinite(utcMidnight) || new Date(utcMidnight).toISOString().slice(0,10) !== date) {
+    throw new ProviderError('invalid_timestamp')
+  }
+  // Locate both civil midnights independently. Days spanning DST changes need not be 24 hours.
+  return {date,periodStart:pacificMidnight(utcMidnight),periodEnd:pacificMidnight(utcMidnight + dayMilliseconds)}
+}
+
+export function previousPacificDay(asOf: string) {
+  const time = Date.parse(asOf)
+  if (!Number.isFinite(time)) throw new ProviderError('invalid_timestamp')
+  const today = Date.parse(pacificDate(time) + 'T00:00:00.000Z')
+  return pacificDay(new Date(today - dayMilliseconds).toISOString().slice(0,10))
 }

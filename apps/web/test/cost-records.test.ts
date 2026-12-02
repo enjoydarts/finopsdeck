@@ -912,6 +912,8 @@ test('connection metric tabs separate monetary forecasts from usage in current a
     insert.run('dd','datadog.projected_cost','gauge','money','EUR',observedAt);
     insert.run('vc','vercel.daily_effective_cost','gauge','money','USD',observedAt);
     insert.run('vc','vercel.daily_consumed_quantity','period_total','units','',observedAt);
+    sql.exec(`UPDATE ${table} SET period_start='2026-11-20T08:00:00.000Z',period_end='2026-11-21T08:00:00.000Z',
+      reported_date='2026-11-20' WHERE connection_id='vc'`);
   }
   const db = {prepare(query:string) { return {bind(...args:Array<string|number>) {
     return {all:async () => ({results:sql.prepare(query).all(...args)})};
@@ -938,8 +940,9 @@ test('legacy migration retains Cloudflare reported amount with an unknown billin
   } finally { db.close(); }
 });
 
-test('Vercel FOCUS counts each billed organization and UTC day once, independent of effective cost', async () => {
+test('Vercel FOCUS counts each billed organization and Pacific day once, independent of effective cost', async () => {
   const observation: ProviderObservation = {...cloud,metricId:'vercel.daily_billed_cost',resourceId:'organization/org_a',
+    completeness:'complete',periodStart:'2026-11-20T08:00:00.000Z',periodEnd:'2026-11-21T08:00:00.000Z',reportedDate:'2026-11-20',
     value:'11.25',costEvidence:{billingAccountId:'org_a',billedCost:'11.25',effectiveCost:'50',focusInputVersion:'1.3'}};
   const connections = ['old','new','other'].map(id => ({id,providerId:'vercel'}));
   const rows = (await Promise.all([

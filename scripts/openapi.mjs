@@ -114,7 +114,7 @@ const metric = refine(dtoSchemas.Metric, {
   coverage: { ...dtoSchemas.ProviderObservation.properties.coverage, description: 'Account or shared organization scope, or scope limited to the named resource.' },
   completeness: { ...dtoSchemas.ProviderObservation.properties.completeness, description: 'Whether the collector can establish completeness for this observation and its scope.' },
   quality: { ...dtoSchemas.ProviderObservation.properties.quality, description: 'Provider-reported actual, estimated or manual fixture data.' },
-  reportedDate: { ...nullable({ type: 'string', format: 'date' }), description: 'Provider calendar date when a reporting timezone is unspecified.' },
+  reportedDate: { ...nullable({ type: 'string', format: 'date' }), description: 'Provider calendar date when the source uses a date label.' },
   observedAt: utc, periodStart: nullable(utc), periodEnd: nullable(utc), providerUpdatedAt: nullable(utc), resetAt: nullable(utc)
 });
 const alert = refine(dtoSchemas.Alert, {

@@ -1716,7 +1716,7 @@
                 "type": "null"
               }
             ],
-            "description": "Provider calendar date when a reporting timezone is unspecified."
+            "description": "Provider calendar date when the source uses a date label."
           },
           "providerUpdatedAt": {
             "anyOf": [
@@ -2040,7 +2040,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Provider calendar date when a reporting timezone is unspecified."
+                "description": "Provider calendar date when the source uses a date label."
               },
               "providerUpdatedAt": {
                 "anyOf": [
