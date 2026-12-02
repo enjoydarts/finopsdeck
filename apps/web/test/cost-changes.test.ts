@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
-import { loadCostChanges, loadDashboardCostComparison } from '../src/lib/server/cost-changes.ts';
+import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
@@ -43,12 +43,17 @@ function fixture(provider: 'oci'|'anthropic') {
       .run(id,key,revision,provider + '/1',source,account,currency,midnight(date),tomorrow(date),amount,provider + '.daily_cost',
         completeness,observedAt);
   }
-  function detail(date: string, metric: string, resource: string, amount: string, receipt = now.toISOString()) {
-    sql.prepare(`INSERT INTO observations (connection_id,metric_id,resource_id,kind,unit,value,currency,source,quality,coverage,completeness,
+  function detail(date: string, metric: string, resource: string, amount: string, receipt = now.toISOString(), current = false) {
+    const table = current ? 'metric_current' : 'observations';
+    sql.prepare(`INSERT INTO ${table} (connection_id,metric_id,resource_id,kind,unit,value,currency,source,quality,coverage,completeness,
       period_start,period_end,observed_at) VALUES ('one',?,?,'cost','money',?,'USD','api','actual','resource','complete',?,?,?)`)
       .run(metric,resource,amount,midnight(date),tomorrow(date),receipt);
   }
-  return {db,sql,queries,connect,reading,detail,[Symbol.dispose]:() => sql.close()};
+  function snapshot(key: string, receipt: string, details: string[][] | null) {
+    sql.prepare('INSERT OR REPLACE INTO oci_cost_detail_receipts VALUES (?,?,?,?)')
+      .run('one',key,receipt,details === null ? null : JSON.stringify(details));
+  }
+  return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
 
 test('OCI detail and overview wait for eligible days in the current UTC month', async () => {
@@ -159,6 +164,226 @@ test('the dashboard caps currencies while retaining exact totals and complete ch
     assert.equal(row.previous,row.current);
     assert.ok(row.samples.length === 0 || row.samples.length === 56);
   }
+});
+
+test('dashboard project preview follows the historical rule on each charge day and reconciles to signed native totals', async () => {
+  using f = fixture('anthropic');
+  f.connect();
+  const now = new Date('2026-12-02T12:00Z');
+  const options = {now,connections:[{providerId:'anthropic'}]};
+  f.reading({date:'2026-11-01',amount:'20',observedAt:now.toISOString()});
+  f.reading({date:'2026-12-01',amount:'-8',observedAt:now.toISOString()});
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES ('one','alpha','Former',5000,'2026-01-01','2026-12-01'),('one','alpha','Current',2500,'2026-12-01',NULL)`);
+  const [baseline] = await loadDashboardCostComparison(f.db,options);
+  assert.equal('breakdowns' in baseline!,false);
+  const [report] = await loadDashboardCostComparison(f.db,{...options,includeBreakdown:true});
+  assert.deepEqual(report?.comparisons,baseline?.comparisons);
+  assert.deepEqual(report?.breakdowns?.USD,{
+    projects:{state:'ready',items:[{id:'alpha',label:'Current',current:'-2',previous:'10',delta:'-12'}],
+      other:null,residual:{current:'-6',previous:'10',delta:'-16'}},
+    services:{state:'unsupported'}
+  });
+  const detail = await loadCostChanges(f.db,{provider:'anthropic',period:'monthToDate',now});
+  const projects = report.breakdowns.USD.projects;
+  assert.equal(projects.state,'ready');
+  assert.deepEqual(projects.items,detail.comparisons[0]?.projects.items);
+  assert.deepEqual(projects.residual,detail.comparisons[0]?.projects.residual);
+});
+
+test('dashboard services rank exact spend and refunds independently, with other attributed costs separate from the residual', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-04T12:00Z');
+  const receipt = now.toISOString();
+  const options = {now,connections:[{providerId:'oci'}],includeBreakdown:true};
+  // A and B differ beyond double precision. The latest spend and absolute change leaders are disjoint.
+  const previous = ['3','3','10','-20','50','60','70'];
+  const current = ['3','3.000000000000000001','10','-20','0','1','2'];
+  for (const [date,amount,values] of [['2026-11-01','180',previous],['2026-12-01','0',current]] as const) {
+    f.reading({date,amount,observedAt:receipt});
+    f.snapshot(date,receipt,values.map((value,i) => ['service','service/'+ 'ABCDEFG'[i],value]));
+  }
+  const [report] = await loadDashboardCostComparison(f.db,options);
+  const services = report?.breakdowns?.USD?.services;
+  assert.equal(services?.state,'ready');
+  assert.deepEqual(services.items.map(row => row.id),['service/D','service/C','service/B','service/G','service/F','service/E']);
+  assert.deepEqual(services.other,{current:'3',previous:'3',delta:'0'});
+  assert.deepEqual(services.residual,{current:'0.999999999999999999',previous:'4',delta:'-3.000000000000000001'});
+  const full = await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now});
+  assert.deepEqual(services.residual,full.comparisons[0]?.services.residual);
+  for (const row of services.items) assert.deepEqual(row,full.comparisons[0]?.services.items.find(item => item.id === row.id));
+});
+
+test('dashboard OCI detail follows the selected receipt and handles missing, conflicting and limited detail per currency', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-04T12:00Z');
+  const receipt = now.toISOString();
+  const options = {now,connections:[{providerId:'oci'}],includeBreakdown:true};
+  for (const date of ['2026-11-01','2026-12-01']) {
+    for (const currency of ['USD','JPY']) f.reading({date,key:date+currency,currency,amount:'7',observedAt:receipt});
+    f.snapshot(date+'JPY',receipt,null);
+    f.detail(date,'oci.daily_service_cost','service/Compute','7',receipt);
+  }
+  f.reading({date:'2026-12-01',key:'gap',currency:'EUR',amount:'3',observedAt:receipt});
+  const load = async () => (await loadDashboardCostComparison(f.db,options))[0]!;
+  let report = await load();
+  assert.deepEqual(Object.keys(report.breakdowns!).sort(),['JPY','USD']);
+  assert.deepEqual(report.breakdowns!.JPY.services,{state:'unavailable'});
+  assert.deepEqual(report.breakdowns!.USD.services,{state:'ready',items:[
+    {id:'service/Compute',label:'Compute',previous:'7',current:'7',delta:'0'}
+  ],other:null,residual:{current:'0',previous:'0',delta:'0'}});
+  f.detail('2026-12-01','oci.daily_service_cost','service/Compute','8',receipt,true);
+  f.detail('2026-12-01','oci.daily_service_cost','service/Storage','1',receipt);
+  assert.deepEqual((await load()).breakdowns!.USD.services,{state:'unavailable'});
+  f.snapshot('2026-12-01USD',receipt,[]);
+  assert.deepEqual((await load()).breakdowns!.USD.services,{state:'unavailable'});
+  f.snapshot('2026-12-01USD',receipt,[['service','service/Compute','0']]);
+  report = await load();
+  assert.equal(report.breakdowns!.USD.services.state,'ready');
+  const corrected = new Date('2026-12-04T13:00Z');
+  f.reading({date:'2026-12-01',key:'corrected',amount:'2',observedAt:corrected.toISOString()});
+  const [changed] = await loadDashboardCostComparison(f.db,{...options,now:corrected});
+  assert.deepEqual(changed?.breakdowns?.USD?.services,{state:'unavailable'});
+  assert.equal(changed?.comparisons[0]?.delta,'-5');
+  f.connect('two');
+  const ambiguous = await load();
+  assert.equal(ambiguous.state,'ambiguous_scope');
+  assert.deepEqual(Object.keys(ambiguous.breakdowns ?? {}),[]);
+});
+
+test('dashboard keeps chart and service evidence when historical project rules exceed the bound or cannot be read', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-04T12:00Z');
+  const receipt = now.toISOString();
+  const options = {now,connections:[{providerId:'oci'}],includeBreakdown:true};
+  for (const date of ['2026-11-01','2026-12-01']) {
+    f.reading({date,amount:'0',observedAt:receipt});
+    f.snapshot(date,receipt,[['service','service/Compute','0']]);
+  }
+  f.sql.exec(`WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 129)
+    INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    SELECT 'one','id' || id,'Name ' || id,1,'2026-12-01' FROM ids`);
+  const [report] = await loadDashboardCostComparison(f.db,options);
+  assert.equal(report?.comparisons[0]?.samples.length,2);
+  assert.deepEqual(report?.breakdowns?.USD?.projects,{state:'too_many'});
+  assert.equal(report?.breakdowns?.USD?.services.state,'ready');
+  assert.equal((await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now})).state,'too_many');
+  f.sql.exec('DROP TABLE project_allocation_history');
+  const [unavailable] = await loadDashboardCostComparison(f.db,options);
+  assert.deepEqual(unavailable?.breakdowns?.USD?.projects,{state:'unavailable'});
+  assert.deepEqual(unavailable?.breakdowns?.USD?.services,report.breakdowns.USD.services);
+  assert.deepEqual(unavailable?.comparisons,report.comparisons);
+});
+
+test('dashboard detail row and byte limits withhold only the affected preview, preserving chart samples', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-04T12:00Z');
+  const receipt = now.toISOString();
+  const options = {now,connections:[{providerId:'oci'}]};
+  for (const date of ['2026-11-01','2026-12-01']) {
+    f.reading({date,amount:'-1',observedAt:receipt});
+    f.snapshot(date,receipt,Array.from({length:200},(_,i) => ['service','service/'+i,'0']));
+  }
+  const [baseline] = await loadDashboardCostComparison(f.db,options);
+  const load = async () => (await loadDashboardCostComparison(f.db,{...options,includeBreakdown:true}))[0]!;
+  let report = await load();
+  assert.deepEqual(report.breakdowns?.USD?.services,{state:'too_many'});
+  assert.equal(report.breakdowns?.USD?.projects.state,'ready');
+  for (const date of ['2026-11-01','2026-12-01']) {
+    f.snapshot(date,receipt,Array.from({length:65},(_,i) => ['service','service/'+ 'x'.repeat(1350)+i,'0']));
+  }
+  assert.deepEqual((await load()).breakdowns?.USD?.services,{state:'too_many'});
+  for (const date of ['2026-11-01','2026-12-01']) f.snapshot(date,receipt,[['service','service/'+ 'あ'.repeat(8200),'0']]);
+  report = await load();
+  assert.deepEqual(report.breakdowns?.USD?.services,{state:'too_many'});
+  assert.equal(report.breakdowns?.USD?.projects.state,'ready');
+  assert.deepEqual(report.comparisons,baseline?.comparisons);
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 32766);
+});
+
+test('dashboard withholds service preview when exact snapshots exceed the raw JSON budget before resource filtering', async () => {
+  using f = fixture('oci');
+  f.connect();
+  for (const date of ['2026-11-01','2026-11-02','2026-11-03','2026-12-01','2026-12-02','2026-12-03']) {
+    f.reading({date,amount:'0'});
+    f.snapshot(date,now.toISOString(),[['service','service/Compute','0'],['resource','resource/'+ 'r'.repeat(400000),'0']]);
+  }
+  const [report] = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'oci'}],includeBreakdown:true});
+  assert.equal(report?.state,'ready');
+  assert.deepEqual(report?.breakdowns?.USD?.services,{state:'too_many'});
+  assert.equal(report?.breakdowns?.USD?.projects.state,'ready');
+});
+
+test('focused cost evidence opens the selected OCI currency even if the general report drops all details', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-04T12:00Z');
+  const receipt = now.toISOString();
+  for (const date of ['2026-11-01','2026-12-01']) {
+    for (const currency of ['JPY','USD']) f.reading({date,key:date+currency,currency,amount:'20',observedAt:receipt});
+    f.snapshot(date+'JPY',receipt,null);
+    f.snapshot(date+'USD',receipt,Array.from({length:8},(_,i) => ['service','service/'+i,'2']));
+  }
+  const options = {provider:'oci',now,period:'monthToDate'} as const;
+  const general = await loadCostChanges(f.db,options);
+  assert.deepEqual(general.comparisons.find(row => row.currency === 'USD')?.services.items,[]);
+  const start = f.queries.length;
+  const report = await loadFocusedCostChanges(f.db,{...options,currency:'USD',dimension:'services'});
+  assert.equal(report.state,'ready');
+  assert.equal(report.detailState,'ready');
+  assert.deepEqual(report.comparisons.map(row => row.currency),['USD']);
+  assert.equal(report.comparisons[0]?.services.items.length,8);
+  assert.deepEqual(report.comparisons[0]?.services.residual,{current:'4',previous:'4',delta:'0'});
+  assert.ok(f.queries.slice(start).every(query => !/project_allocation_history|fx_ecb/.test(query)));
+  const partial = await loadFocusedCostChanges(f.db,{...options,currency:'JPY',dimension:'services'});
+  assert.equal(partial.state,'ready');
+  assert.equal(partial.detailState,'unavailable');
+  assert.equal(partial.comparisons[0]?.current,'20');
+  for (const date of ['2026-11-01','2026-12-01']) {
+    f.snapshot(date+'USD',receipt,Array.from({length:70},(_,i) => ['service','service/'+ 'a'.repeat(500)+i,'2']));
+  }
+  const large = await loadFocusedCostChanges(f.db,{...options,currency:'USD',dimension:'services'});
+  assert.equal(large.state,'ready');
+  assert.equal(large.detailState,'too_many');
+  assert.deepEqual(large.comparisons[0]?.services.items,[]);
+  assert.equal(large.comparisons[0]?.previous,'20');
+  assert.ok(Buffer.byteLength(JSON.stringify(large)) <= 65536);
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Project',2500,'2026-12-01')`);
+  const before = f.queries.length;
+  const project = await loadFocusedCostChanges(f.db,{...options,currency:'USD',dimension:'projects'});
+  assert.equal(project.detailState,'ready');
+  assert.deepEqual(project.comparisons[0]?.projects.items,[{id:'p',label:'Project',current:'5',previous:'0',delta:'5'}]);
+  assert.ok(f.queries.slice(before).every(query => !/oci_cost_detail_receipts|fx_ecb/.test(query)));
+});
+
+test('dashboard bounds project allocations across all displayed currencies and reads only visible, comparable service receipts', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-31T12:00Z');
+  const receipt = now.toISOString();
+  for (const currency of ['AUD','CAD','CHF','EUR','GBP','JPY','USD']) {
+    for (const month of ['2026-11','2026-12']) for (let day = 1; day <= 28; day++) {
+      const date = month + '-' + String(day).padStart(2,'0');
+      f.reading({date,key:date+currency,currency,amount:'1',observedAt:receipt});
+    }
+  }
+  f.sql.exec(`WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 35)
+    INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    SELECT 'one','id' || id,'Name ' || id,1,'2026-01-01' FROM ids`);
+  const options = {now,connections:[{providerId:'oci'}]};
+  const [baseline] = await loadDashboardCostComparison(f.db,options);
+  const [report] = await loadDashboardCostComparison(f.db,{...options,includeBreakdown:true});
+  assert.deepEqual(report?.comparisons,baseline?.comparisons);
+  assert.deepEqual(Object.keys(report!.breakdowns!),['AUD','CAD','CHF','EUR','GBP','JPY']);
+  assert.deepEqual(Object.values(report!.breakdowns!).map(entry => entry.projects.state),
+    ['ready','ready','too_many','too_many','too_many','too_many']);
+  assert.equal(f.queries.filter(query => query.includes('project_allocation_history')).length,1);
+  assert.equal(f.queries.filter(query => query.includes('oci_cost_detail_receipts')).length,6);
 });
 
 test('the dashboard surfaces ledger overflow without summarizing the incomplete result', async () => {

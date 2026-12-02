@@ -1,7 +1,7 @@
 import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
   type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
 export const costChangeProviders = ['oci','anthropic'] as const;
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
@@ -9,6 +9,7 @@ type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
 const comparisonBytesLimit = 64 * 1024;
 const dashboardCurrencyLimit = 6;
+const dashboardProjectShareLimit = 4096;
 const dashboardReportBytesLimit = Math.floor((comparisonBytesLimit - 3) / costChangeProviders.length);
 const maximumRateAgeDays = 7;
 const reportBytes = (report: unknown) => new TextEncoder().encode(JSON.stringify(report)).byteLength;
@@ -31,6 +32,13 @@ interface ExchangeReport {
   comparisons: ExchangeComparison[];
 }
 
+type Dimension = NativeComparison['projects'];
+type LoadedDimension = {state:'ready';dimension:Dimension} | {state:'unavailable'|'too_many'|'unsupported'};
+export type DashboardCostDimension =
+  | ({state:'ready'; other:Dimension['residual'] | null} & Dimension)
+  | {state:'unavailable' | 'unsupported' | 'too_many'};
+export type DashboardCostBreakdown = {services:DashboardCostDimension; projects:DashboardCostDimension};
+
 export interface DashboardCostComparisonReport {
   provider: Provider;
   connection: DailyCostEvidenceReport['connection'];
@@ -39,6 +47,7 @@ export interface DashboardCostComparisonReport {
   comparisons: NativeSummary['comparisons'];
   gaps: CoverageGap[];
   more: boolean;
+  breakdowns?: Record<string,DashboardCostBreakdown>;
 }
 
 function comparisonWindows(provider: Provider, period: CostChangePeriod, now: Date) {
@@ -61,15 +70,15 @@ function includeAbsentCurrencyGaps(evidence: DailyCostEvidenceReport, gaps: Cove
     .sort((a,b) => a.currency.localeCompare(b.currency));
 }
 
-export function loadDashboardCostComparison(db: D1Database, {now,connections}: {
-  now: Date; connections: readonly {providerId:string}[];
+export function loadDashboardCostComparison(db: D1Database, {now,connections,includeBreakdown = false}: {
+  now: Date; connections: readonly {providerId:string}[]; includeBreakdown?: boolean;
 }): Promise<DashboardCostComparisonReport[]> {
   const providers = new Set(connections.map(({providerId}) => providerId));
   return Promise.all(costChangeProviders.filter(provider => providers.has(provider))
-    .map(provider => loadDashboardProviderComparison(db,provider,now)));
+    .map(provider => loadDashboardProviderComparison(db,provider,now,includeBreakdown)));
 }
 
-async function loadDashboardProviderComparison(db: D1Database, provider: Provider, now: Date): Promise<DashboardCostComparisonReport> {
+async function loadDashboardProviderComparison(db: D1Database, provider: Provider, now: Date, includeBreakdown: boolean): Promise<DashboardCostComparisonReport> {
   const windows = comparisonWindows(provider,'monthToDate',now);
   const empty = (state: DashboardCostComparisonReport['state'], connection: DashboardCostComparisonReport['connection'] = null) =>
     ({provider,connection,windows,state,comparisons:[],gaps:[],more:state === 'too_many'});
@@ -97,6 +106,142 @@ async function loadDashboardProviderComparison(db: D1Database, provider: Provide
     }
     row.samples = samples;
     remainingBytes -= sampleBytes;
+  }
+  if (includeBreakdown && report.comparisons.length) {
+    await addDashboardBreakdowns(db,report,evidence.connection.id,windows,evidence.rows);
+  }
+  return report;
+}
+
+function previewDimension({items,residual}: Dimension): DashboardCostDimension {
+  // Input items already have a stable ID ordering, including on monetary ties.
+  const byMagnitude = (field: 'current' | 'delta') => items.toSorted((a,b) => {
+    const difference = subtractDecimal(b[field].replace(/^-/,''),a[field].replace(/^-/,''));
+    return difference === '0' ? 0 : difference.startsWith('-') ? -1 : 1;
+  });
+  const largest = byMagnitude('current');
+  const shown = items.length <= 6 ? new Set(largest)
+    : new Set([...largest.slice(0,3),...byMagnitude('delta').slice(0,3)]);
+  let other: Dimension['residual'] | null = null;
+  for (const item of items) {
+    if (shown.has(item)) continue;
+    other ??= {current:'0',previous:'0',delta:'0'};
+    other.current = addDecimal(other.current,item.current);
+    other.previous = addDecimal(other.previous,item.previous);
+    other.delta = addDecimal(other.delta,item.delta);
+  }
+  return {state:'ready',items:[...shown],other,residual};
+}
+
+async function projectDimensions(db: D1Database, connectionId: string, windows: CostChangeWindows,
+  groups: DailyCostReading[][]): Promise<LoadedDimension[]> {
+  const rules = await loadDailyProjectRules(db,connectionId,groups.flat()).catch(() => null);
+  let remainingShares = dashboardProjectShareLimit;
+  return groups.map(receipts => {
+    if (!rules) return {state:'unavailable'};
+    if (receipts.some(row => rules.get(row.chargeEnd) === null)) return {state:'too_many'};
+    try {
+      const readings = receipts.map(row => ({...row,projects:rules.get(row.chargeEnd)!}));
+      const shares = readings.reduce((count,row) => count + row.projects.length,0);
+      if (shares > remainingShares) return {state:'too_many'};
+      remainingShares -= shares;
+      return {state:'ready',dimension:compareCostChanges(windows,readings).comparisons[0]!.projects};
+    } catch {
+      return {state:'unavailable'};
+    }
+  });
+}
+
+async function serviceDimension(db: D1Database, connectionId: string, windows: CostChangeWindows,
+  receipts: DailyCostReading[]): Promise<LoadedDimension> {
+  const details = await loadOciCostDetails(db,connectionId,receipts,'dashboardServices');
+  if (details === null) return {state:'too_many'};
+  if (details.some(day => day.length === 0)) return {state:'unavailable'};
+  const readings = receipts.map((row,index) => ({...row,services:details[index]!}));
+  return {state:'ready',dimension:compareCostChanges(windows,readings).comparisons[0]!.services};
+}
+
+async function addDashboardBreakdowns(db: D1Database, report: DashboardCostComparisonReport, connectionId: string,
+  windows: CostChangeWindows, readings: DailyCostReading[]) {
+  const byCurrency = Map.groupBy(readings,row => row.currency);
+  const groups = report.comparisons.map(({currency}) => byCurrency.get(currency)!);
+  const [projects,services] = await Promise.all([
+    projectDimensions(db,connectionId,windows,groups),
+    Promise.all(groups.map(receipts => report.provider === 'oci'
+      ? serviceDimension(db,connectionId,windows,receipts).catch(() => ({state:'unavailable' as const}))
+      : {state:'unsupported' as const}))
+  ]);
+  const preview = (result: LoadedDimension): DashboardCostDimension => {
+    if (result.state !== 'ready') return result;
+    try { return previewDimension(result.dimension); }
+    catch { return {state:'unavailable'}; }
+  };
+  const previews = report.comparisons.map(({currency},index) => ({
+    currency,projects:preview(projects[index]!),services:preview(services[index]!)
+  }));
+
+  // Totals and complete daily series already own their budget. Reserve status
+  // entries for all displayed currencies before spending the rest on ranked items.
+  const breakdowns: Record<string,DashboardCostBreakdown> = {};
+  const placeholder = (value: DashboardCostDimension): DashboardCostDimension =>
+    value.state === 'ready' ? {state:'too_many'} : value;
+  for (const preview of previews) {
+    const {currency} = preview;
+    breakdowns[currency] = {services:placeholder(preview.services),projects:placeholder(preview.projects)};
+    if (reportBytes({...report,breakdowns}) > dashboardReportBytesLimit) {
+      delete breakdowns[currency];
+      report.more = true;
+    }
+  }
+  if (!Object.keys(breakdowns).length) return;
+  report.breakdowns = breakdowns;
+  let remainingBytes = dashboardReportBytesLimit - reportBytes(report);
+  for (const preview of previews) {
+    const entry = breakdowns[preview.currency];
+    if (!entry) continue;
+    for (const name of ['services','projects'] as const) {
+      if (preview[name].state !== 'ready') continue;
+      const extraBytes = reportBytes(preview[name]) - reportBytes(entry[name]);
+      if (extraBytes <= remainingBytes) {
+        entry[name] = preview[name];
+        remainingBytes -= extraBytes;
+      }
+    }
+  }
+}
+
+/** Evidence for an authenticated Overview drilldown, restricted to its native currency and dimension. */
+export async function loadFocusedCostChanges(db: D1Database, {provider,period,currency,dimension,now = new Date()}: {
+  provider: Provider; period: CostChangePeriod; currency:string; dimension:'services' | 'projects'; now?: Date;
+}) {
+  const windows = comparisonWindows(provider,period,now);
+  type DetailState = 'ready' | 'unavailable' | 'too_many';
+  const empty = (state: State, connection: DailyCostEvidenceReport['connection'] = null) => ({
+    provider,period,windows,state,connection,comparisons:[] as NativeComparison[],gaps:[] as CoverageGap[],fx:undefined,
+    detailState:(state === 'too_many' ? 'too_many' : 'unavailable') as DetailState
+  });
+  if (!windows) return empty('unavailable');
+  const evidence = await loadComparisonEvidence(db,provider,windows,now);
+  if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
+  const receipts = evidence.rows.filter(row => row.currency === currency);
+  const {comparisons,gaps} = compareCostChanges(windows,receipts);
+  const report = empty(comparisons.length ? 'ready' : 'unavailable',evidence.connection);
+  report.gaps = includeAbsentCurrencyGaps(evidence,gaps).filter(row => row.currency === currency);
+  if (!comparisons.length) return report;
+  report.comparisons = comparisons;
+  if (!reportFits(report)) return empty('too_many',evidence.connection);
+  const detail = dimension === 'projects'
+    ? (await projectDimensions(db,evidence.connection.id,windows,[receipts]))[0]!
+    : provider === 'oci'
+      ? await serviceDimension(db,evidence.connection.id,windows,receipts).catch(() => ({state:'unavailable' as const}))
+      : {state:'unavailable' as const};
+  if (detail.state === 'ready') {
+    const comparison = {...comparisons[0]!,[dimension]:detail.dimension};
+    const detailed = {...report,detailState:'ready' as const,comparisons:[comparison]};
+    if (reportFits(detailed)) return detailed;
+    report.detailState = 'too_many';
+  } else {
+    report.detailState = detail.state === 'too_many' ? 'too_many' : 'unavailable';
   }
   return report;
 }

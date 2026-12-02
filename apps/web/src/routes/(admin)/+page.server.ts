@@ -15,6 +15,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const now = new Date();
   const attentionExpanded = url.searchParams.get('attention') === 'all';
+  const breakdownRequested = url.searchParams.get('breakdown') === 'all';
   const [data, monthEndForecast, monthlyCosts, windows, budgetProgress] = await Promise.all([
     dashboard(DB), loadDashboardForecast(DB,{now}).catch(() => {
       console.warn('dashboard_forecast_unavailable');
@@ -42,14 +43,14 @@ export const load: PageServerLoad = async ({ locals, url }) => {
         return {items:[],more:false,unavailable:true};
       }),
     addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency),
-    loadDashboardCostComparison(DB,{now,connections:data.connections}).catch(() => {
+    loadDashboardCostComparison(DB,{now,connections:data.connections,includeBreakdown:breakdownRequested}).catch(() => {
       console.warn('dashboard_comparison_unavailable');
       return null;
     }),
     loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows})
   ]);
   return {
-    ...data, monthEndForecast, costComparison, budgetProgress, resourceOutlook,
+    ...data, monthEndForecast, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, quotaLeaders:Object.fromEntries(quotaLeaders),

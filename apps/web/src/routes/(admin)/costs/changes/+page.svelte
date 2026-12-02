@@ -7,6 +7,7 @@
   let { data }: PageProps = $props();
   let locale = $derived(data.locale);
   let report = $derived(data.report);
+  let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({ provider: report.provider, period: report.period }));
   let providerName = $derived(providerText(locale, report.provider, 'name'));
   let sourceLink = $derived(report.connection
     ? '/dashboards/' + encodeURIComponent(report.provider) + '?' + new URLSearchParams({ connection: report.connection.id })
@@ -77,6 +78,9 @@
     </select>
   </label>
   <button class="button button-secondary" type="submit">{t(locale, 'common.apply')}</button>
+  {#if data.focus}
+    <a class="button button-secondary" href={fullReportLink}>{t(locale, 'common.clear')}</a>
+  {/if}
 </form>
 
 {#snippet windowDates(window: Window)}
@@ -201,7 +205,7 @@
   {@const headingId = 'cost-change-' + currency}
   {@const conversion = report.fx?.comparisons.find(row => row.currency === currency)}
   {@const displayCurrency = data.displayCurrency}
-  <section class="panel" aria-labelledby={headingId}>
+  <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}>
     <header class="panel-heading">
       <h2 id={headingId}>{currency}</h2>
     </header>
@@ -219,7 +223,7 @@
         <dd class="numeric-value">{amount(comparison.delta, currency)}</dd>
       </div>
     </dl>
-    {#if displayCurrency !== currency}
+    {#if !data.focus && displayCurrency !== currency}
       {@const fxHeading = headingId + '-fx'}
       <section class="comparison-breakdown" aria-labelledby={fxHeading}>
         <h3 id={fxHeading}>{t(locale, 'costChanges.fxHeading', {currency:displayCurrency})}</h3>
@@ -286,17 +290,30 @@
         {/if}
       </section>
     {/if}
-    {#if comparison.projects}
+    {#if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
-    {#if comparison.services?.items.length}
+    {#if comparison.services?.items.length && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready')}
       {@render breakdown(comparison.services, currency, 'services')}
     {/if}
-    {#if comparison.resources?.items.length}
+    {#if !data.focus && comparison.resources?.items.length}
       {@render breakdown(comparison.resources, currency, 'resources')}
     {/if}
   </section>
 {/each}
+
+{#if data.focus && data.focus.state !== 'ready'}
+  {@const headingId = 'cost-change-' + data.focus.currency + '-' + data.focus.dimension}
+  <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus.dimension}
+    data-cost-change-focus-state={data.focus.state}>
+    <header class="panel-heading">
+      <h2 id={headingId}>{t(locale, breakdownKeys[data.focus.dimension][0])} · {data.focus.currency}</h2>
+    </header>
+    <p class="panel-empty" role="status">
+      {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : 'dashboard.breakdownUnavailable')}
+    </p>
+  </section>
+{/if}
 
 <style>
   .comparison-breakdown {

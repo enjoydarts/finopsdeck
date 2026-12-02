@@ -5,6 +5,9 @@ import { projectRulesAt } from './project-history.ts';
 
 const reportLimit = 512;
 const detailLimit = 2500;
+const previewServiceLimit = 384;
+const previewSnapshotBytes = 2 * 1024 * 1024;
+const previewServiceBytes = 128 * 1024;
 const projectRulesLimit = 128;
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 
@@ -28,6 +31,21 @@ export interface DailyCostReading extends CostChangeReading {
   observedAt: string;
   chargeStart: string;
   chargeEnd: string;
+}
+
+// Each complete native currency uses the same pair of UTC windows. Read a day's
+// rules once even when several currencies reference that cutoff.
+export async function loadDailyProjectRules(db: D1Database, connectionId: string, receipts: readonly DailyCostReading[]) {
+  const ends = [...new Set(receipts.map(row => row.chargeEnd))];
+  const {results} = await db.prepare(`
+    WITH cutoffs AS (SELECT value AS chargeEnd,strftime('%Y-%m-%dT%H:%M:%fZ',value,'-0.001 seconds') AS cutoff
+      FROM json_each(?1))
+    SELECT chargeEnd,${projectRulesAt('?2','cutoffs.cutoff',projectRulesLimit + 1)} AS rules FROM cutoffs
+  `).bind(JSON.stringify(ends),connectionId).all<{chargeEnd:string;rules:string}>();
+  return new Map(results.map(({chargeEnd,rules}) => {
+    const projects: DailyCostReading['projects'] = JSON.parse(rules);
+    return [chargeEnd,projects.length > projectRulesLimit ? null : projects];
+  }));
 }
 
 type Connection = {id: string; label: string};
@@ -133,17 +151,20 @@ function dimensionLabel(id: string) {
 }
 
 export async function loadOciCostDetails(db: D1Database, connectionId: string,
-  receipts: readonly DailyCostReading[]): Promise<OciCostDetail[][] | null> {
+  receipts: readonly DailyCostReading[], mode?: 'dashboardServices'): Promise<OciCostDetail[][] | null> {
   if (!receipts.length) return [];
+  const servicesOnly = mode === 'dashboardServices';
+  const limit = servicesOnly ? previewServiceLimit : detailLimit;
+  const eligible = servicesOnly ? 'in_budget' : 'matched';
   const legacy = (table: 'observations' | 'metric_current') => `
     SELECT d.position,m.resource_id,m.value,
       CASE m.metric_id WHEN 'oci.daily_service_cost' THEN 'service' ELSE 'resource' END
-    FROM matched d CROSS JOIN ${table} m ${table === 'observations' ? 'INDEXED BY observations_by_connection_time' : ''}
+    FROM ${eligible} d CROSS JOIN ${table} m ${table === 'observations' ? 'INDEXED BY observations_by_connection_time' : ''}
     WHERE NOT d.saved AND m.connection_id = ?2 AND m.observed_at = d.receipt AND m.currency = d.currency
       AND m.period_start = d.start AND m.period_end = d.end AND m.source = 'api' AND m.quality = 'actual'
       AND m.completeness = 'complete' AND m.coverage = 'resource' AND m.kind = 'cost' AND m.unit = 'money'
-      AND ((m.metric_id = 'oci.daily_service_cost' AND m.resource_id GLOB 'service/?*') OR
-        (m.metric_id = 'oci.daily_resource_cost' AND m.resource_id GLOB 'resource/?*'))
+      AND ((m.metric_id = 'oci.daily_service_cost' AND m.resource_id GLOB 'service/?*')
+        ${servicesOnly ? '' : "OR (m.metric_id = 'oci.daily_resource_cost' AND m.resource_id GLOB 'resource/?*')"})
       ${table === 'metric_current' ? `AND NOT EXISTS (
         SELECT 1 FROM observations archived INDEXED BY observations_snapshot_period
         WHERE archived.connection_id = m.connection_id AND archived.resource_id = m.resource_id
@@ -153,6 +174,27 @@ export async function loadOciCostDetails(db: D1Database, connectionId: string,
           AND archived.coverage = 'resource' AND archived.kind = 'cost' AND archived.unit = 'money'
       )` : ''}
   `;
+  const detailRows = `
+    ${servicesOnly ? '' : 'SELECT position,NULL AS id,NULL AS amount,NULL AS kind FROM matched WHERE saved AND details IS NULL UNION ALL'}
+    SELECT d.position,m.value ->> '$[1]' AS id,m.value ->> '$[2]' AS amount,m.value ->> '$[0]' AS kind
+    FROM ${eligible} d CROSS JOIN json_each(d.details) m
+    ${servicesOnly ? "WHERE m.value ->> '$[0]' = 'service'" : ''}
+    UNION ALL ${legacy('observations')}
+    UNION ALL ${legacy('metric_current')}
+    LIMIT ${limit + 1}`;
+  // Saved NULL can indicate invalid data as well as overflow. In the service preview
+  // it leaves that receipt empty. Only measured limits yield the NULL overflow sentinel.
+  const boundedServices = `
+    , input_size AS MATERIALIZED (
+      SELECT COALESCE(SUM(length(CAST(details AS BLOB))),0) > ${previewSnapshotBytes} AS exceeded FROM matched
+    ), in_budget AS (
+      SELECT d.* FROM input_size CROSS JOIN matched d WHERE NOT exceeded
+    ), detail_rows AS MATERIALIZED (${detailRows}), output_size AS (
+      SELECT COALESCE(SUM(length(CAST(id AS BLOB)) + length(CAST(amount AS BLOB))),0) > ${previewServiceBytes} AS exceeded
+      FROM detail_rows
+    )
+    SELECT d.* FROM output_size CROSS JOIN detail_rows d WHERE NOT exceeded
+    UNION ALL SELECT 0,NULL,NULL,NULL FROM input_size,output_size WHERE input_size.exceeded OR output_size.exceeded`;
   const {results} = await db.prepare(`
     WITH receipts AS (
       SELECT CAST(key AS INTEGER) AS position,value ->> '$[0]' AS start,value ->> '$[1]' AS end,
@@ -162,16 +204,10 @@ export async function loadOciCostDetails(db: D1Database, connectionId: string,
       FROM receipts d LEFT JOIN oci_cost_detail_receipts s ON s.connection_id = ?2
         AND s.source_record_key = d.source_key AND s.observed_at = d.receipt
     )
-    SELECT position,NULL AS id,NULL AS amount,NULL AS kind FROM matched WHERE saved AND details IS NULL
-    UNION ALL
-    SELECT d.position,m.value ->> '$[1]',m.value ->> '$[2]',m.value ->> '$[0]'
-    FROM matched d CROSS JOIN json_each(d.details) m
-    UNION ALL ${legacy('observations')}
-    UNION ALL ${legacy('metric_current')}
-    LIMIT ${detailLimit + 1}
+    ${servicesOnly ? boundedServices : detailRows}
   `).bind(JSON.stringify(receipts.map(({chargeStart,chargeEnd,currency,observedAt,sourceRecordKey}) =>
     [chargeStart,chargeEnd,currency,observedAt,sourceRecordKey])),connectionId).all<OciDetailRow>();
-  if (results.length > detailLimit) return null;
+  if (results.length > limit) return null;
 
   const byPosition = new Map<number, Map<string, OciCostDetail | null>>();
   for (const {position,id,kind,amount} of results) {
@@ -183,7 +219,12 @@ export async function loadOciCostDetails(db: D1Database, connectionId: string,
     else if (previous?.amount !== amount) entries.set(key,null);
     byPosition.set(position,entries);
   }
-  return receipts.map((_,index) => [...(byPosition.get(index)?.values() ?? [])].filter(entry => entry !== null));
+  return receipts.map((_,index) => {
+    const entries = [...(byPosition.get(index)?.values() ?? [])];
+    // A disputed legacy service prevents treating a partially identified day as complete.
+    if (servicesOnly && entries.includes(null)) return [];
+    return entries.filter(entry => entry !== null);
+  });
 }
 
 /** Read all receipt fingerprints and their candidate-matched amounts from one SQLite snapshot. */

@@ -4,9 +4,10 @@
   import { collectionError, metricName, providerName } from '$lib/ui/measurements';
   import type { AttentionItem } from '$lib/server/dashboard-attention';
 
-  let { attention, expanded, hasLiveConnections, locale, timeZone }: {
+  let { attention, expanded, breakdownRequested, hasLiveConnections, locale, timeZone }: {
     attention: { items: AttentionItem[]; more: boolean; unavailable: boolean };
     expanded: boolean;
+    breakdownRequested: boolean;
     hasLiveConnections: boolean;
     locale: Locale;
     timeZone: string;
@@ -63,9 +64,15 @@
   <header class="panel-heading">
     <h2 id="dashboard-attention-title">{t(locale, 'dashboard.attentionTitle')}</h2>
     {#if !attention.unavailable && expanded}
-      <a href="/#dashboard-attention">{t(locale, 'dashboard.attentionFewer')}</a>
+      <a href={breakdownRequested ? '/?breakdown=all#dashboard-attention' : '/#dashboard-attention'}
+        data-sveltekit-preload-data={breakdownRequested ? 'false' : undefined}>
+        {t(locale, 'dashboard.attentionFewer')}
+      </a>
     {:else if !attention.unavailable && attention.more}
-      <a href="/?attention=all#dashboard-attention">{t(locale, 'dashboard.attentionMore')}</a>
+      <a href={breakdownRequested ? '/?attention=all&breakdown=all#dashboard-attention' : '/?attention=all#dashboard-attention'}
+        data-sveltekit-preload-data={breakdownRequested ? 'false' : undefined}>
+        {t(locale, 'dashboard.attentionMore')}
+      </a>
     {/if}
   </header>
   {#if attention.unavailable}

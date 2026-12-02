@@ -5,10 +5,12 @@
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
 
-  let { locale, comparison, forecast }: {
+  let { locale, comparison, forecast, breakdownRequested, attentionExpanded }: {
     locale: Locale;
     comparison: DashboardCostComparisonReport[] | null;
     forecast: DashboardForecastReport | null;
+    breakdownRequested: boolean;
+    attentionExpanded: boolean;
   } = $props();
 
   const calendarTimeZone = 'UTC';
@@ -27,10 +29,36 @@
     mixed_currencies: 'common.unavailable',
     stale_history: 'forecast.stale'
   } as const;
+  const breakdownDimensions = ['services', 'projects'] as const;
+  const breakdownLabels = {
+    services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
+    projects: ['dashboard.breakdownProjects', 'projects.project', 'projects.unassigned']
+  } as const;
+  const breakdownStates = {
+    unavailable: 'dashboard.breakdownUnavailable',
+    unsupported: 'dashboard.breakdownUnsupported',
+    too_many: 'dashboard.breakdownTooMany'
+  } as const;
+  const limitedBreakdown = { state: 'too_many' } as const;
+  const unsupportedBreakdown = { state: 'unsupported' } as const;
+  let canShowBreakdown = $derived(comparison?.some(report => report.state === 'ready' && report.comparisons.length));
+  let breakdownToggle = $derived.by(() => {
+    const params = new URLSearchParams();
+    if (attentionExpanded) params.set('attention', 'all');
+    if (!breakdownRequested) params.set('breakdown', 'all');
+    return '/' + (params.size ? '?' + params : '') + '#dashboard-month-comparison';
+  });
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
+  type Dimension = (typeof breakdownDimensions)[number];
+  type Breakdown = NonNullable<DashboardCostComparisonReport['breakdowns']>[string][Dimension];
+  type BreakdownAmounts = Extract<Breakdown, { state: 'ready' }>['residual'];
   type ForecastRow = DashboardForecastReport['rows'][number];
   type ScenarioRange = NonNullable<ForecastRow['scenarioRange']>;
+
+  function costsHref(provider: DashboardCostComparisonReport['provider'], scope?: { dimension: Dimension; currency: string }) {
+    return '/costs/changes?' + new URLSearchParams({ provider, period: 'monthToDate', ...scope });
+  }
 
   function inclusiveEnd(end: string) {
     return new Date(Date.parse(end) - dayMilliseconds).toISOString().slice(0, 10);
@@ -104,14 +132,84 @@
   </span>
 {/snippet}
 
+{#snippet breakdownAmounts(row: BreakdownAmounts, currency: string)}
+  <td>{amount(row.current, currency)}</td>
+  <td>{amount(row.previous, currency)}</td>
+  <td class="breakdown-change">{amount(row.delta, currency, true)}</td>
+{/snippet}
+
+{#snippet breakdown(report: DashboardCostComparisonReport, currency: string, dimension: Dimension)}
+  {@const group = report.breakdowns?.[currency]?.[dimension] ??
+    (report.provider !== 'oci' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
+  {@const [heading, name, remainder] = breakdownLabels[dimension]}
+  {@const headingId = 'overview-breakdown-' + report.provider + '-' + currency + '-' + dimension}
+  {@const costsTarget = group.state === 'unsupported' ? costsHref(report.provider)
+    : costsHref(report.provider, { dimension, currency }) + '#cost-change-' + currency + '-' + dimension}
+  <section class="breakdown" aria-labelledby={headingId}
+    data-overview-breakdown={dimension} data-overview-breakdown-state={group.state}>
+    <div class="group-heading">
+      <h5 id={headingId}>{t(locale, heading)}</h5>
+      <div class="breakdown-links">
+        <a href={costsTarget} data-sveltekit-preload-data="false"
+          aria-label={t(locale, 'costChanges.title') + ' · ' + t(locale, heading) + ' · ' + currency}>
+          {t(locale, 'costChanges.title')}
+        </a>
+        {#if dimension === 'projects'}
+          <a href="/projects">{t(locale, 'projects.title')}</a>
+        {/if}
+      </div>
+    </div>
+    {#if group.state === 'ready'}
+      <table class="breakdown-table" aria-labelledby={headingId}>
+        <thead>
+          <tr>
+            <th scope="col">{t(locale, name)}</th>
+            <th scope="col">{t(locale, 'costChanges.current')}</th>
+            <th scope="col">{t(locale, 'costChanges.previous')}</th>
+            <th scope="col">{t(locale, 'metric.delta')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each group.items as item (item.id)}
+            <tr data-overview-breakdown-item={item.id} data-overview-breakdown-delta={item.delta}>
+              <th scope="row">{item.label}</th>
+              {@render breakdownAmounts(item, currency)}
+            </tr>
+          {/each}
+          {#if group.other}
+            <tr data-overview-breakdown-remainder="other" data-overview-breakdown-delta={group.other.delta}>
+              <th scope="row">{t(locale, 'dashboard.breakdownOther')}</th>
+              {@render breakdownAmounts(group.other, currency)}
+            </tr>
+          {/if}
+          <tr data-overview-breakdown-remainder="residual" data-overview-breakdown-delta={group.residual.delta}>
+            <th scope="row">{t(locale, remainder)}</th>
+            {@render breakdownAmounts(group.residual, currency)}
+          </tr>
+        </tbody>
+      </table>
+    {:else}
+      <p class="secondary">{t(locale, breakdownStates[group.state])}</p>
+    {/if}
+  </section>
+{/snippet}
+
 <div class="month-grid">
-  <section class="panel" id="dashboard-month-comparison" aria-labelledby="dashboard-month-comparison-title"
+  <section class="panel" id="dashboard-month-comparison" aria-labelledby="dashboard-month-comparison-title" tabindex="-1"
     data-comparison-state={comparison ? 'ready' : 'unavailable'}>
-    <header class="panel-heading">
+    <header class="panel-heading comparison-heading">
       <div>
         <h2 id="dashboard-month-comparison-title">{t(locale, 'dashboard.monthComparison')}</h2>
         <p>{t(locale, 'costChanges.description')}</p>
+        {#if breakdownRequested && canShowBreakdown}
+          <p>{t(locale, 'dashboard.breakdownHelp')}</p>
+        {/if}
       </div>
+      {#if canShowBreakdown}
+        <a href={breakdownToggle} data-overview-breakdown-toggle data-sveltekit-preload-data="false">
+          {t(locale, breakdownRequested ? 'dashboard.breakdownHide' : 'dashboard.breakdownShow')}
+        </a>
+      {/if}
     </header>
     {#if comparison === null}
       <p class="panel-empty" role="status">{t(locale, 'dashboard.comparisonUnavailable')}</p>
@@ -126,8 +224,7 @@
                 <a class="secondary" href={'/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
             </div>
-            <a href={'/costs/changes?' + new URLSearchParams({ provider: report.provider, period: 'monthToDate' })}
-              aria-label={t(locale, 'costChanges.title') + ' · ' + name}>
+            <a href={costsHref(report.provider)} aria-label={t(locale, 'costChanges.title') + ' · ' + name}>
               {t(locale, 'costChanges.title')}
             </a>
           </div>
@@ -169,6 +266,11 @@
                       formatAxisValue={(value) => formatNumber(locale, value, { maximumSignificantDigits: 3 })} />
                   {:else}
                     <p class="secondary">{t(locale, 'dashboard.comparisonTrendLimited')}</p>
+                  {/if}
+                  {#if breakdownRequested}
+                    {#each breakdownDimensions as dimension (dimension)}
+                      {@render breakdown(report, row.currency, dimension)}
+                    {/each}
                   {/if}
                 </li>
               {/each}
@@ -339,7 +441,8 @@
   }
   .group-heading a { font-size: .85rem; }
   h3 { font-size: .95rem; font-weight: 650; }
-  h4 { font-size: .85rem; font-weight: 650; }
+  h4, h5 { font-size: .85rem; font-weight: 650; }
+  h5 { margin: 0; }
   .secondary { display: block; color: var(--text-muted); font-size: .8125rem; font-weight: 400; }
   .month-items, .gap-list { display: grid; gap: .55rem; list-style: none; padding: 0; }
   .month-item {
@@ -358,6 +461,24 @@
   .fact-grid dd { margin: 0; font-variant-numeric: tabular-nums; }
   .period { font-size: .8125rem; }
   .figures { margin-block: .35rem; font-weight: 600; }
+  .comparison-heading { flex-wrap: wrap; }
+  .comparison-heading > div { flex: 1 1 16rem; }
+  #dashboard-month-comparison { scroll-margin-block-start: 72px; }
+  .breakdown {
+    display: grid;
+    gap: .35rem;
+    border-block-start: 1px solid var(--border);
+    margin-block-start: .65rem;
+    padding-block-start: .55rem;
+  }
+  .breakdown-links { display: flex; flex-wrap: wrap; gap: .25rem .65rem; }
+  .breakdown-table { table-layout: fixed; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+  .breakdown-table th, .breakdown-table td { padding: .35rem .4rem; overflow-wrap: anywhere; }
+  .breakdown-table thead th { white-space: normal; }
+  .breakdown-table thead th:first-child { inline-size: 34%; }
+  .breakdown-table tbody th { min-inline-size: 0; }
+  .breakdown-table th:not(:first-child), .breakdown-table td { text-align: end; }
+  .breakdown-change { font-weight: 650; }
   .coverage {
     padding: .35rem .75rem .55rem;
     border-radius: 8px;

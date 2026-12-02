@@ -60,7 +60,7 @@
 </header>
 
 <DashboardAttention {locale} {timeZone} attention={data.attention} expanded={data.attentionExpanded}
-  hasLiveConnections={data.monthlyCosts.connections > 0} />
+  breakdownRequested={data.breakdownRequested} hasLiveConnections={data.monthlyCosts.connections > 0} />
 
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class={['headline-grid', { 'balance-headline-hidden': !showBalanceHeadline }]}>
   <article class="panel headline" data-calendar-month-costs>
@@ -182,7 +182,8 @@
   {/if}
 </section>
 
-<DashboardMonth {locale} comparison={data.costComparison} forecast={data.monthEndForecast} />
+<DashboardMonth {locale} comparison={data.costComparison} forecast={data.monthEndForecast}
+  breakdownRequested={data.breakdownRequested} attentionExpanded={data.attentionExpanded} />
 <DashboardBudget {locale} {timeZone} budgetProgress={data.budgetProgress} />
 <DashboardResources {locale} {timeZone} resourceOutlook={data.resourceOutlook} />
 

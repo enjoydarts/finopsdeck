@@ -1240,6 +1240,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       source_type,source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
       VALUES ${monthlyEvidence.join(',')};` : '';
     await writeFile(monthlyFixture,`${snapshotRows}
+      INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+        VALUES ('${costConnection}','overview-project','Overview allocation fixture',5000,'2025-01-01T00:00:00.000Z');
       INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
         VALUES ('d0000000-0000-4000-8000-000000000023','Independent EUR fixed fee','manual','monthly',
           '${comparisonToday}','${comparisonToday}','29.123456','EUR','included');
@@ -1313,6 +1315,30 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.ok(monthlyHtml.includes('data-comparison-delta="' + multiplyDecimal(days,'1.012') + '"'));
       assert.match(monthlyHtml,/data-comparison-currency="USD"/);
       assert.match(monthlyHtml,/href="\/costs\/changes\?provider=anthropic&amp;period=monthToDate"/);
+      assert.match(monthlyHtml,/href="\/\?breakdown=all#dashboard-month-comparison"/);
+      assert.match(monthlyHtml,/<a\b(?=[^>]*data-overview-breakdown-toggle)(?=[^>]*data-sveltekit-preload-data="false")[^>]*>/);
+      assert.doesNotMatch(monthlyHtml,/data-overview-breakdown="projects"/);
+      const expandedBreakdown = await request('/?breakdown=all&attention=all');
+      assert.equal(expandedBreakdown.status,200);
+      const breakdownHtml = await expandedBreakdown.text();
+      assert.match(breakdownHtml,/<[a-z]+\b(?=[^>]*data-overview-breakdown="projects")(?=[^>]*data-overview-breakdown-state="ready")[^>]*>/);
+      assert.match(breakdownHtml,/<[a-z]+\b(?=[^>]*data-overview-breakdown="services")(?=[^>]*data-overview-breakdown-state="unsupported")[^>]*>/);
+      assert.ok(breakdownHtml.includes('Overview allocation fixture'));
+      assert.ok(breakdownHtml.includes('data-overview-breakdown-delta="' + multiplyDecimal(days,'0.506') + '"'));
+      assert.match(breakdownHtml,/href="\/\?attention=all#dashboard-month-comparison"/);
+      assert.match(breakdownHtml,/href="\/\?breakdown=all#dashboard-attention"/);
+      assert.match(breakdownHtml,/href="\/costs\/changes\?provider=anthropic&amp;period=monthToDate&amp;dimension=projects&amp;currency=USD#cost-change-USD-projects"/);
+      const detailedBreakdown = await request('/costs/changes?provider=anthropic&period=monthToDate&dimension=projects&currency=USD');
+      assert.equal(detailedBreakdown.status,200);
+      const focusedHtml = await detailedBreakdown.text();
+      assert.match(focusedHtml,/id="cost-change-USD-projects"/);
+      assert.match(focusedHtml,/data-cost-change-focus="projects"/);
+      assert.ok(focusedHtml.includes('Overview allocation fixture'));
+      const missingBreakdown = await request('/costs/changes?provider=anthropic&period=monthToDate&dimension=projects&currency=JPY');
+      const missingHtml = await missingBreakdown.text();
+      assert.equal(missingBreakdown.status,200);
+      assert.match(missingHtml,/id="cost-change-JPY-projects"/);
+      assert.match(missingHtml,/data-cost-change-focus-state="unavailable"/);
     } else {
       assert.match(monthlyHtml,/data-comparison-state="waiting_for_period"/);
     }
