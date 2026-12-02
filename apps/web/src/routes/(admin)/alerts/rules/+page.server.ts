@@ -31,7 +31,10 @@ export const actions: Actions = {
     const form = await readForm(request, locals.locale);
     const notify = form.get('notify');
     const [ociConnection, ...otherSelections] = form.getAll('ociConnection');
-    if ((notify !== null && notify !== 'on') || otherSelections.length) {
+    const [digestField, ...otherDigestFields] = form.getAll('ociDimensionDigestField');
+    const [digest, ...otherDigests] = form.getAll('ociDimensionDigest');
+    if ((notify !== null && notify !== 'on') || otherSelections.length || otherDigestFields.length || otherDigests.length
+      || (digestField !== undefined && digestField !== '1') || (digest !== undefined && (digestField !== '1' || digest !== 'on'))) {
       return fail(400, { error: 'error.invalidForm' as const });
     }
     let ociConnectionId: string | null | undefined;
@@ -41,7 +44,8 @@ export const actions: Actions = {
       if (!parsed.success) return fail(400, { error: 'alertRules.ociAnomalyInvalid' as const });
       ociConnectionId = parsed.data.toLowerCase();
     }
-    if (!await setCostAnomalyNotifications(locals.env.DB, notify === 'on', ociConnectionId)) {
+    const ociDimensionDigestEnabled = digestField === '1' ? digest === 'on' : undefined;
+    if (!await setCostAnomalyNotifications(locals.env.DB, notify === 'on', ociConnectionId, ociDimensionDigestEnabled)) {
       return fail(400, { error: 'alertRules.ociAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

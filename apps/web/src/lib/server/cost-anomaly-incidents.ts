@@ -3,6 +3,9 @@ import { subtractDecimal, type DailyCostAnomaly } from '../../../../../packages/
 import type { CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import type { OciScheduledDimensions } from './oci-cost-anomalies.ts';
+import { ociDimensionIncidentWrites } from './oci-cost-dimension-incidents.ts';
+import { ociDimensionDigestWrite } from './notifications.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -32,6 +35,9 @@ export interface CostAnomalyPending {
 
 export interface CostAnomalyIncident {
   provider: 'anthropic' | 'oci';
+  scopeKind: 'account' | 'service' | 'resource';
+  resourceId: string | null;
+  resourceLabel: string | null;
   baselineStart: string;
   delta: string | null;
   minimumAbsoluteIncrease: string | null;
@@ -222,7 +228,8 @@ export function nextCostAnomalyPending(db: D1Database, now = new Date()) {
   return costAnomalyPendingQuery(db, now).first<CostAnomalyPending>();
 }
 
-const incidentFields = `c.provider_id AS provider,COALESCE(i.opening_assessment ->> '$.baseline.start',i.opened_day) AS baselineStart,
+const incidentFields = `c.provider_id AS provider,i.scope_kind AS scopeKind,i.resource_id AS resourceId,i.resource_label AS resourceLabel,
+  COALESCE(i.opening_assessment ->> '$.baseline.start',i.opened_day) AS baselineStart,
   i.opening_assessment ->> '$.thresholds.minimumAbsoluteIncrease' AS minimumAbsoluteIncrease,
   i.opening_assessment ->> '$.thresholds.minimumRelativeIncreaseBps' AS minimumRelativeIncreaseBps,
   i.opening_assessment ->> '$.delta' AS delta,i.id, i.connection_id AS connectionId, c.label AS connectionLabel, i.metric_id AS metricId, i.currency,
@@ -233,25 +240,47 @@ const incidentFields = `c.provider_id AS provider,COALESCE(i.opening_assessment 
 
 export function activeCostAnomaly(db: D1Database, connectionId: string): Promise<CostAnomalyIncident | null> {
   return db.prepare(`
-    SELECT ${incidentFields} FROM cost_anomaly_incidents i JOIN connections c ON c.id = i.connection_id
-    WHERE i.connection_id = ? AND i.metric_id = ? AND i.currency = ? AND i.resolved_at IS NULL
+    SELECT ${incidentFields} FROM cost_anomaly_incident_items i JOIN connections c ON c.id = i.connection_id
+    WHERE i.connection_id = ? AND i.metric_id = ? AND i.currency = ? AND i.scope_kind = 'account' AND i.resolved_at IS NULL
   `).bind(connectionId, metricId, currency).first<CostAnomalyIncident>();
 }
 
-export async function loadCostAnomalyIncidents(db: D1Database, limit = 50, linkedId?: string): Promise<CostAnomalyIncident[]> {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError('invalid_anomaly_limit');
+interface IncidentCursor { key:string; direction:'before' | 'after' }
+
+export function readIncidentCursor(value: string | null): IncidentCursor | undefined {
+  const match = /^(before|after):([01]\|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z\|[0-9a-f-]{36})$/.exec(value ?? '');
+  if (match) return {direction:match[1] === 'before' ? 'before' : 'after',key:match[2]!};
+}
+
+export async function loadCostAnomalyIncidentPage(db: D1Database,limit = 50,linkedId?: string,cursor?: IncidentCursor) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError('invalid_anomaly_page');
+  const reverse = cursor?.direction === 'before';
+  const order = reverse ? 'ASC' : 'DESC';
+  const boundary = `WHERE page_key ${reverse ? '>' : '<'} ?1 ORDER BY page_key ${order} LIMIT ?2`;
+  // Seek and limit each index before merging the two histories.
   const { results } = await db.prepare(`
-    SELECT ${incidentFields} FROM cost_anomaly_incidents i JOIN connections c ON c.id = i.connection_id
-    ORDER BY i.resolved_at IS NOT NULL, i.opened_at DESC, i.id LIMIT ?
-  `).bind(limit).all<CostAnomalyIncident>();
-  if (linkedId && !results.some(item => item.id === linkedId)) {
+    WITH candidates AS (
+      SELECT * FROM (SELECT * FROM account_cost_anomaly_incident_items ${boundary})
+      UNION ALL SELECT * FROM (SELECT * FROM oci_dimension_incident_items ${boundary})
+    )
+    SELECT ${incidentFields},i.page_key AS pageKey FROM candidates i JOIN connections c ON c.id=i.connection_id
+    ORDER BY i.page_key ${order} LIMIT ?2
+  `).bind(cursor?.key ?? '~',limit + 1).all<CostAnomalyIncident & {pageKey:string}>();
+  const visible = results.slice(0,limit);
+  if (reverse) visible.reverse();
+  const first = visible[0];
+  const last = visible.at(-1);
+  const previousKey = first && (reverse ? results.length > limit : cursor) ? 'before:' + first.pageKey : null;
+  const nextKey = last && (reverse ? cursor : results.length > limit) ? 'after:' + last.pageKey : null;
+  const items = visible.map(({pageKey,...entry}) => entry);
+  if (linkedId && !items.some(item => item.id === linkedId)) {
     const linked = await db.prepare(`
-      SELECT ${incidentFields} FROM cost_anomaly_incidents i JOIN connections c ON c.id = i.connection_id
+      SELECT ${incidentFields} FROM cost_anomaly_incident_items i JOIN connections c ON c.id = i.connection_id
       WHERE i.id = ?
     `).bind(linkedId).first<CostAnomalyIncident>();
-    if (linked) return [...results,linked];
+    if (linked) items.push(linked);
   }
-  return results;
+  return {items,previousKey,nextKey};
 }
 
 export async function acknowledgeCostAnomaly(db: D1Database, id: string, acknowledgedAt: string): Promise<boolean> {
@@ -260,7 +289,12 @@ export async function acknowledgeCostAnomaly(db: D1Database, id: string, acknowl
     UPDATE cost_anomaly_incidents SET acknowledged_at = COALESCE(acknowledged_at, ?1)
     WHERE id = ?2 AND opened_at <= ?1
   `).bind(acknowledgedAt, id).run();
-  return Boolean(meta.changes);
+  if (meta.changes) return true;
+  const dimension = await db.prepare(`
+    UPDATE oci_cost_dimension_incidents SET acknowledged_at = COALESCE(acknowledged_at, ?1)
+    WHERE id = ?2 AND opened_at <= ?1
+  `).bind(acknowledgedAt,id).run();
+  return Boolean(dimension.meta.changes);
 }
 
 const pendingMatch = `
@@ -278,6 +312,12 @@ const pendingMatch = `
     AND COALESCE((SELECT t.minimum_absolute_increase=?12 AND t.minimum_relative_increase_bps=?13
       FROM cost_anomaly_thresholds t WHERE t.currency=p.currency),
       ?12='${defaultCostAnomalyThresholds.minimumAbsoluteIncrease}' AND ?13=${defaultCostAnomalyThresholds.minimumRelativeIncreaseBps})
+    AND (?14 IS NULL OR NOT EXISTS (
+      SELECT 1 FROM json_each(?14) proof WHERE (proof.value ->> '$[2]') <> EXISTS (
+        SELECT 1 FROM oci_cost_detail_receipts d WHERE d.connection_id=p.connection_id
+          AND d.source_record_key=proof.value ->> '$[0]' AND d.observed_at=proof.value ->> '$[1]'
+      )
+    ))
 `;
 
 // Keep the evidence predicate separate from the write and its triggers in D1's query planner.
@@ -302,7 +342,8 @@ function isAnomaly(assessment: DailyCostAnomaly): boolean {
  * incident for a date already consumed here.
  */
 export async function applyCostAnomalyAssessment(
-  db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly, { assessedAt }: { assessedAt: string }
+  db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
+  {assessedAt,dimensions}: {assessedAt:string;dimensions?:OciScheduledDimensions | null}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== pending.provider + '.daily_cost' ||
@@ -311,7 +352,8 @@ export async function applyCostAnomalyAssessment(
   }
   const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
     pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
-    assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps] as const;
+    assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
+    pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
   const activeScope = pending.provider === 'oci'
     ? "i.billing_account_key = p.pending_billing_account_key AND i.metric_id = 'oci.daily_cost'"
     : "i.connection_id = p.connection_id AND i.metric_id = p.metric_id AND i.metric_id <> 'oci.daily_cost'";
@@ -342,11 +384,11 @@ export async function applyCostAnomalyAssessment(
     writes.push(db.prepare(`
       ${guardedPending}
       UPDATE cost_anomaly_incidents SET
-        healthy_days = ?14,
-        last_anomaly_day = CASE WHEN ?15 THEN ?4 ELSE last_anomaly_day END,
-        resolved_day = CASE WHEN ?14 = 2 THEN ?4 END,
-        resolved_at = CASE WHEN ?14 = 2 THEN ?7 END
-      WHERE id = ?16 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM pending)
+        healthy_days = ?15,
+        last_anomaly_day = CASE WHEN ?16 THEN ?4 ELSE last_anomaly_day END,
+        resolved_day = CASE WHEN ?15 = 2 THEN ?4 END,
+        resolved_at = CASE WHEN ?15 = 2 THEN ?7 END
+      WHERE id = ?17 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM pending)
     `).bind(...binding, healthyDays, Number(anomaly && !healthy), state.incidentId));
     if (resolves) result = 'resolved';
   } else if (anomaly) {
@@ -360,9 +402,16 @@ export async function applyCostAnomalyAssessment(
       INSERT INTO cost_anomaly_incidents (
         id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day,billing_account_key
       )
-      SELECT ?14, connection_id, metric_id, currency, ?4, ?7, ?15, ?16, ?4,pending_billing_account_key FROM pending
+      SELECT ?15, connection_id, metric_id, currency, ?4, ?7, ?16, ?17, ?4,pending_billing_account_key FROM pending
     `).bind(...binding, crypto.randomUUID(), JSON.stringify(assessment), assessment.expected));
     result = 'opened';
+  }
+
+  if (pending.provider === 'oci' && dimensions) {
+    const dimension = await ociDimensionIncidentWrites(db,pending,dimensions,
+      state.lastAssessedAccount === pending.billingAccountKey,guardedPending,binding);
+    writes.push(...dimension.writes);
+    if (dimension.noticeAnchor) writes.push(ociDimensionDigestWrite(db,dimension.noticeAnchor));
   }
 
   writes.push(db.prepare(`

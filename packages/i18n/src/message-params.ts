@@ -3,6 +3,7 @@ export const messageParamNames = {
   "anomaly.appliedThresholds": ["amount","percent"],
   "anomaly.baseline": ["count","from","to"],
   "anomaly.ociDetailCoverage": ["count","total"],
+  "anomaly.ociDimensionSummary": ["count"],
   "anomaly.ociMoreFindings": ["shown","total"],
   "connectionGuide.assign": ["value"],
   "connectionGuide.choose": ["value"],

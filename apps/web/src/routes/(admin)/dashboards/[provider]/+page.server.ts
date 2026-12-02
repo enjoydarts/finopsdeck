@@ -1,10 +1,12 @@
 import { error, redirect } from '@sveltejs/kit';
+import { z } from 'zod';
 import { t } from '$lib/i18n';
 import { findProvider, findProviderContract, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
 import { measurementWindow } from '$lib/server/measurement-window';
 import { loadDashboardSeries, loadProviderDashboardResources, usesChartPagedResources, type DashboardResource } from '$lib/server/provider-dashboard';
 import { loadProviderSpend } from '$lib/server/provider-spend';
+import { loadOciIncidentResource } from '$lib/server/oci-cost-dimension-incidents';
 import { openaiSnapshotDays } from '../../../../../../../packages/providers/openai/collection.ts';
 import type { PageServerLoad } from './$types';
 
@@ -28,8 +30,18 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const selected = requested ? connections.find(connection => connection.id === requested) : undefined;
   if (requested && !selected) error(404,t(locals.locale,'error.connectionNotFound'));
 
-  const resource = url.searchParams.get('resource');
+  let resource = url.searchParams.get('resource');
   if (resource !== null && (!resource || resource.length > 512)) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
+  const dimensionIncident = url.searchParams.get('dimensionIncident');
+  if (dimensionIncident !== null) {
+    const id = z.uuid().safeParse(dimensionIncident);
+    if (provider.id !== 'oci' || !selected || resource !== null || !id.success) {
+      error(404,t(locals.locale,'providerDashboard.resourceMissing'));
+    }
+    const evidence = await loadOciIncidentResource(db,id.data.toLowerCase(),selected.id);
+    if (!evidence) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
+    resource = evidence.resourceId;
+  }
   const scopedConnections = selected ? [selected] : connections;
   const pageResources = resource === null && usesChartPagedResources(provider.id);
   const [inventory,spend] = await Promise.all([
@@ -91,7 +103,7 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
       resourceName:entry.resourceName,scope:entry.scope,series}] : [];
   });
   return {
-    providerId:provider.id,connections,selected:selected ?? null,resource,resourceName,sections,section,groups,resources,spend,
+    providerId:provider.id,connections,selected:selected ?? null,resource,dimensionIncident,resourceName,sections,section,groups,resources,spend,
     fromDate,toDate,invalidRange,page:available.page,totalPages:available.totalPages
   };
 };

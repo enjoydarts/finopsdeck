@@ -7,7 +7,8 @@ import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts'
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
   acknowledgeCostAnomaly, activeCostAnomaly, applyCostAnomalyAssessment, costAnomalyPendingWrite,
-  loadCostAnomalyIncidents, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardOciCostAnomalyPending, ociEmptyCostAnomalyWrite
+  loadCostAnomalyIncidentPage, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardOciCostAnomalyPending, ociEmptyCostAnomalyWrite,
+  readIncidentCursor
 } from '../src/lib/server/cost-anomaly-incidents.ts';
 
 const dayMs = 86_400_000;
@@ -15,6 +16,8 @@ const connectionId = 'anthropic-one';
 const start = '2026-11-29';
 const stamp = (date: string, hour = 12) => new Date(Date.parse(date) + dayMs + hour * 3_600_000).toISOString();
 const dateAfter = (date: string, days: number) => new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
+const loadCostAnomalyIncidents = async (...args: Parameters<typeof loadCostAnomalyIncidentPage>) =>
+  (await loadCostAnomalyIncidentPage(...args)).items;
 
 function assessment(date: string, observed: string | null, baseline = '10', relativeBps = 5000) {
   return evaluateDailyCostAnomaly({
@@ -296,6 +299,98 @@ function ociFixture(f: ReturnType<typeof fixture>) {
   }
   return {mark,record,select};
 }
+
+function ociDimensionReport(pending: NonNullable<Awaited<ReturnType<typeof nextCostAnomalyPending>>>,
+  service: string | null,resource: string | null,hasDetail = true) {
+  return {
+    receipts:[[pending.sourceRecordKey!,pending.observedThrough,hasDetail]] as [string,string,boolean][],
+    assessments:[
+      {kind:'service' as const,id:'service/Block%20Storage',label:'Block Storage',assessment:assessment(pending.date,service)},
+      {kind:'resource' as const,id:'resource/boot-volume',label:'boot-volume',assessment:assessment(pending.date,resource)}
+    ].filter(item => item.assessment.kind !== 'unavailable')
+  };
+}
+
+function saveOciDetailFixture(f: ReturnType<typeof fixture>,pending: NonNullable<Awaited<ReturnType<typeof nextCostAnomalyPending>>>) {
+  f.sqlite.prepare('INSERT INTO oci_cost_detail_receipts (connection_id,source_record_key,observed_at,details) VALUES (?,?,?,?)')
+    .run(pending.connectionId,pending.sourceRecordKey,pending.observedThrough,'[]');
+}
+
+test('OCI keeps separate dimension incidents with acknowledgment, replay rejection and consecutive recovery',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  async function assess(day:string,service:string|null,resource:string|null,id = 'oci-a') {
+    const pending = await o.mark(day,'10',{id});
+    assert.ok(pending);
+    saveOciDetailFixture(f,pending);
+    const options = {assessedAt:pending.observedThrough,dimensions:ociDimensionReport(pending,service,resource)};
+    assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(day,'10'),options),'assessed');
+    assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(day,'10'),options),'stale');
+  }
+  await assess(start,'20','24');
+  const opened = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual(opened.map(i => [i.scopeKind,i.resourceId,i.expected,i.observed]).sort(),[
+    ['resource','resource/boot-volume','10','24'],['service','service/Block%20Storage','10','20']
+  ]);
+  const service = opened.find(i => i.scopeKind === 'service')!;
+  const firstPage = await loadCostAnomalyIncidentPage(f.db,1);
+  assert.ok(firstPage.nextKey);
+  const secondPage = await loadCostAnomalyIncidentPage(f.db,1,undefined,readIncidentCursor(firstPage.nextKey));
+  assert.equal(secondPage.nextKey,null);
+  assert.ok(secondPage.previousKey);
+  assert.deepEqual([...firstPage.items,...secondPage.items].map(i=>i.id),opened.map(i=>i.id));
+  const back = await loadCostAnomalyIncidentPage(f.db,1,undefined,readIncidentCursor(secondPage.previousKey));
+  assert.equal(back.items[0]?.id,firstPage.items[0]?.id);
+  assert.equal(back.previousKey,null);
+  assert.equal(await acknowledgeCostAnomaly(f.db,service.id,stamp(dateAfter(start,2),13)),true);
+  await assess(dateAfter(start,1),'10','10');
+  o.select('oci-b');
+  await assess(dateAfter(start,2),'10',null,'oci-b');
+  await assess(dateAfter(start,3),'10','10','oci-b');
+  const later = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual(later.map(i => [i.scopeKind,i.healthyDays,i.resolvedDay]).sort(),[
+    ['resource',1,null],['service',2,dateAfter(start,3)]
+  ]);
+  assert.ok(later.find(i => i.id === service.id)?.acknowledgedAt);
+});
+
+test('changing the exact OCI details between assessment and commit leaves incidents and marker consistent',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const pending = await o.mark(start,'20');
+  assert.ok(pending);
+  saveOciDetailFixture(f,pending);
+  f.beforeNextBatch(() => f.sqlite.prepare('DELETE FROM oci_cost_detail_receipts WHERE connection_id=? AND source_record_key=?')
+    .run(pending.connectionId,pending.sourceRecordKey));
+  const options = {assessedAt:pending.observedThrough,dimensions:ociDimensionReport(pending,'20','25')};
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(start,'20'),options),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  assert.equal((await nextCostAnomalyPending(f.db,new Date(pending.observedThrough)))?.token,pending.token);
+});
+
+test('deselecting and reselecting the same OCI connection restarts dimension recovery',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  for (let offset = 0; offset <= 3; offset++) {
+    if (offset === 2) {
+      o.select(null);
+      o.select('oci-a');
+    }
+    const day = dateAfter(start,offset);
+    const pending = await o.mark(day,'10');
+    assert.ok(pending);
+    saveOciDetailFixture(f,pending);
+    await applyCostAnomalyAssessment(f.db,pending,assessment(day,'10'),{
+      assessedAt:pending.observedThrough,dimensions:ociDimensionReport(pending,offset ? '10' : '20',null)
+    });
+    const [service] = await loadCostAnomalyIncidents(f.db);
+    assert.equal(service?.healthyDays,offset === 3 ? 2 : offset === 0 ? 0 : 1);
+    assert.equal(service?.resolvedDay,offset === 3 ? day : null);
+  }
+});
 
 test('OCI lifecycle requires a selected live receipt, transfers active tenancy across credentials and prevents resolved-day replay',async () => {
   using f = fixture();

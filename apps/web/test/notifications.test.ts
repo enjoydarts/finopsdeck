@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, decryptCredentials } from '../../../packages/core/src/security.ts';
@@ -8,7 +8,8 @@ import { deliverWebhook, validWebhook } from '../../../packages/notifications/sr
 import { formatAlertValue } from '../src/lib/alert-values.ts';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '../src/lib/server/cost-anomaly-notification-settings.ts';
 import {
-  drainNotificationOutbox, notificationChannels, queueNotificationTest, removeNotificationChannel, saveNotificationChannel
+  drainNotificationOutbox, notificationChannels, ociDimensionDigestWrite, queueNotificationTest, removeNotificationChannel,
+  saveNotificationChannel
 } from '../src/lib/server/notifications.ts';
 
 const slack = 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repeat(24);
@@ -16,11 +17,9 @@ const discord = 'https://discord.com/api/webhooks/123456789012345678/' + 'y'.rep
 
 function fixture(provider = 'openai') {
   const sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
-    '0009_alert_thresholds.sql', '0015_cost_records.sql', '0037_reported_cost_dates.sql',
-    '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql',
-    '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql', '0058_oci_cost_anomaly_incidents.sql']) {
-    sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
+  const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+  for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
   sqlite.exec("INSERT INTO admin VALUES (1, 'hash', 'https://admin.example', 'ja', 'Asia/Tokyo', 'USD', '2026-01-01')");
   sqlite.prepare(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
@@ -161,32 +160,32 @@ function ociAnomalySettingsFixture() {
 test('OCI monitoring defaults to none and can be saved independently of notification opt-in', async () => {
   const { env: { DB: db }, sqlite } = ociAnomalySettingsFixture();
   using close = { [Symbol.dispose]: () => sqlite.close() };
-  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: null });
+  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: null, ociDimensionDigestEnabled: false });
   assert.equal(await setCostAnomalyNotifications(db, false, oci), true);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: oci });
+  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: oci, ociDimensionDigestEnabled: false });
   assert.equal(await setCostAnomalyNotifications(db, false, oci), true);
   await setCostAnomalyNotifications(db, true);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: oci });
+  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: oci, ociDimensionDigestEnabled: false });
   assert.equal(await setCostAnomalyNotifications(db, true, null), true);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: null });
+  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: null, ociDimensionDigestEnabled: false });
 });
 
-test('a missing or non-OCI selection leaves both settings intact', async () => {
+test('a missing or non-OCI selection leaves notification preferences and the selected connection intact', async () => {
   const { env: { DB: db }, sqlite } = ociAnomalySettingsFixture();
   using close = { [Symbol.dispose]: () => sqlite.close() };
   assert.equal(await setCostAnomalyNotifications(db, false, oci), true);
   for (const id of [anthropic, missing]) {
-    assert.equal(await setCostAnomalyNotifications(db, true, id), false);
-    assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: oci });
+    assert.equal(await setCostAnomalyNotifications(db, true, id, true), false);
+    assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: false, ociConnectionId: oci, ociDimensionDigestEnabled: false });
   }
 });
 
-test('deleting the monitored connection clears the selection and preserves opt-in', async () => {
+test('deleting the monitored connection clears the selection and preserves both opt-ins', async () => {
   const { env: { DB: db }, sqlite } = ociAnomalySettingsFixture();
   using close = { [Symbol.dispose]: () => sqlite.close() };
-  assert.equal(await setCostAnomalyNotifications(db, true, oci), true);
+  assert.equal(await setCostAnomalyNotifications(db, true, oci, true), true);
   sqlite.prepare('DELETE FROM connections WHERE id = ?').run(oci);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: null });
+  assert.deepEqual(await getCostAnomalyNotificationSettings(db), { enabled: true, ociConnectionId: null, ociDimensionDigestEnabled: true });
 });
 
 test('anomaly opt-in sends fresh incidents once through both existing channels without using the test slot', async () => {
@@ -194,10 +193,10 @@ test('anomaly opt-in sends fresh incidents once through both existing channels w
   using close = {[Symbol.dispose]:() => sqlite.close()};
   assert.equal(await saveNotificationChannel(env,'slack','',slack,true),'saved');
   assert.equal(await saveNotificationChannel(env,'discord','',discord,true),'saved');
-  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false,ociConnectionId:null});
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false,ociConnectionId:null,ociDimensionDigestEnabled:false});
   openAnomaly(sqlite,'old','2026-11-28','2026-11-29T10:00:00.000Z');
   await setCostAnomalyNotifications(env.DB,true);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:true,ociConnectionId:null});
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:true,ociConnectionId:null,ociDimensionDigestEnabled:false});
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM notification_outbox').get()?.n,0);
   recoverAnomaly(sqlite,'old');
 
@@ -248,10 +247,171 @@ test('anomaly recovery and opt-out cancel only pending anomaly deliveries', asyn
   recoverAnomaly(sqlite,'recovered');
   assert.deepEqual(pending(),[null,null,'disabled']);
   await setCostAnomalyNotifications(env.DB,false);
-  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false,ociConnectionId:null});
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB),{enabled:false,ociConnectionId:null,ociDimensionDigestEnabled:false});
   assert.deepEqual(pending(),[null,null]);
   await setCostAnomalyNotifications(env.DB,true);
   assert.deepEqual(pending(),[null,null]);
+});
+
+function openOciDimension(sqlite: DatabaseSync, id: string, {
+  connection = oci, tenancy = 'private tenancy', currency = 'USD', day = '2026-11-29'
+} = {}) {
+  sqlite.prepare(`
+    INSERT INTO oci_cost_dimension_incidents (id, connection_id, billing_account_key, currency, scope_kind, resource_id,
+      resource_label, source_record_key, receipt_observed_at, opened_day, opened_at, opening_assessment, recovery_threshold,
+      last_anomaly_day, last_assessed_day, last_assessed_connection_id, last_assessed_generation)
+    VALUES (?1, ?2, ?3, ?4, 'service', 'service/' || ?1, 'private resource label', 'private source key',
+      '2026-11-30T10:00:00.000Z', ?5, '2026-11-30T10:00:00.000Z', ?6, ?7, ?5, ?5, ?2, 0)
+  `).run(id, connection, tenancy, currency, day, JSON.stringify(anomalyAssessment), anomalyAssessment.expected);
+}
+
+function recoverOciDimension(sqlite: DatabaseSync, id: string) {
+  sqlite.prepare(`UPDATE oci_cost_dimension_incidents SET healthy_days = 2, last_assessed_day = '2026-12-02',
+    resolved_day = '2026-12-02', resolved_at = '2026-12-03T12:00:00.000Z' WHERE id = ?`).run(id);
+}
+
+test('OCI dimension digests require both opt-ins and the selected connection', async () => {
+  const { env, sqlite } = ociAnomalySettingsFixture();
+  using close = { [Symbol.dispose]: () => sqlite.close() };
+  await saveNotificationChannel(env, 'slack', '', slack, true);
+  await saveNotificationChannel(env, 'discord', '', discord, false);
+  const queue = async (id: string) => (await ociDimensionDigestWrite(env.DB, id).run()).meta.changes;
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB), {
+    enabled: false, ociConnectionId: null, ociDimensionDigestEnabled: false
+  });
+  assert.equal(await setCostAnomalyNotifications(env.DB, true, oci), true);
+  openOciDimension(sqlite, 'default-off', { day: '2026-11-27' });
+  assert.equal(await queue('default-off'), 0);
+  assert.equal(await setCostAnomalyNotifications(env.DB, false, undefined, true), true);
+  openOciDimension(sqlite, 'global-off', { day: '2026-11-28' });
+  assert.equal(await queue('global-off'), 0);
+  assert.equal(await setCostAnomalyNotifications(env.DB, true, null), true);
+  assert.deepEqual(await getCostAnomalyNotificationSettings(env.DB), {
+    enabled: true, ociConnectionId: null, ociDimensionDigestEnabled: true
+  });
+  openOciDimension(sqlite, 'unselected');
+  assert.equal(await queue('unselected'), 0);
+  sqlite.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'oci','private alternate connection','connected','2026-01-01',0)`).run(missing);
+  assert.equal(await setCostAnomalyNotifications(env.DB, true, missing), true);
+  assert.equal(await queue('unselected'), 0);
+  assert.equal(await setCostAnomalyNotifications(env.DB, true, oci), true);
+  assert.equal(await queue('absent'), 0);
+  openOciDimension(sqlite, 'selected');
+  assert.equal(await queue('selected'), 1);
+  assert.deepEqual(sqlite.prepare(`SELECT channel FROM notification_outbox`).all().map(row => row.channel), ['slack']);
+});
+
+test('OCI dimension digest coalesces by UTC day, currency and tenancy across delivery and compaction', async () => {
+  const { env, sqlite, revision } = ociAnomalySettingsFixture();
+  using close = { [Symbol.dispose]: () => sqlite.close() };
+  await saveNotificationChannel(env, 'slack', '', slack, true);
+  await saveNotificationChannel(env, 'discord', '', discord, true);
+  await setCostAnomalyNotifications(env.DB, true, oci, true);
+  const queue = async (id: string) => (await ociDimensionDigestWrite(env.DB, id).run()).meta.changes;
+  const now = Date.parse('2026-11-30T10:00:00.000Z');
+  sqlite.exec('BEGIN');
+  openOciDimension(sqlite, 'rollback');
+  assert.equal(await queue('rollback'), 2);
+  sqlite.exec('ROLLBACK');
+  openOciDimension(sqlite, 'anchor');
+  openOciDimension(sqlite, 'sibling');
+  assert.equal(await queue('anchor'), 2);
+  assert.equal(await queue('sibling'), 0);
+  assert.throws(() => sqlite.exec(`INSERT INTO notification_outbox (channel, oci_dimension_incident_id, locale, time_zone, due_at)
+    VALUES ('slack', 'sibling', 'ja', 'UTC', 0)`), /UNIQUE constraint failed/i);
+  assert.throws(() => sqlite.exec(`INSERT INTO notification_outbox (channel, alert_id, oci_dimension_incident_id, locale, time_zone, due_at)
+    VALUES ('slack', 'alert', 'anchor', 'ja', 'UTC', 0)`), /CHECK constraint failed/i);
+  assert.ok(sqlite.prepare('SELECT last_test_at FROM notification_channels').all().every(row => row.last_test_at === null));
+  assert.equal(await queueNotificationTest(env.DB, 'slack', revision(), now + 300_000), 'queued');
+  recoverOciDimension(sqlite, 'anchor');
+  sqlite.exec("UPDATE admin SET locale='en', time_zone='America/New_York'");
+  const messages = new Map<string, string>();
+  const send: typeof fetch = async (url, init) => {
+    const payload = JSON.parse(String(init?.body));
+    const endpoint = String(url);
+    assert.ok(!messages.has(endpoint));
+    messages.set(endpoint, payload.text ?? payload.content);
+    if (endpoint.endsWith('?wait=true')) assert.deepEqual(payload.allowed_mentions, { parse: [] });
+    return new Response(null, { status: 204 });
+  };
+  await drainNotificationOutbox(env, 3, send, () => now);
+  const expected = [
+    `${t('ja', 'brand.name')} · ${t('ja', 'anomaly.ociDimensionSummary', { count: 2 })}`,
+    'USD', formatCalendarDate('ja', '2026-11-29') + ' (UTC)',
+    'https://admin.example/costs?incident=anchor#cost-anomaly-anchor'
+  ].join('\n');
+  assert.deepEqual(messages, new Map([[discord + '?wait=true', expected], [slack, expected]]));
+  assert.equal(await queue('sibling'), 0);
+  await drainNotificationOutbox(env, 3, async () => new Response(null, { status: 204 }), () => now + 300_000);
+  assert.equal(sqlite.prepare(`SELECT count(*) AS n FROM notification_outbox WHERE oci_dimension_incident_id IS NOT NULL`).get()?.n, 1);
+  assert.equal(await queue('sibling'), 0);
+  for (const [id, overrides] of [
+    ['currency-test', { currency: 'JPY' }], ['tenancy-test', { tenancy: 'other private tenancy' }], ['day-test', { day: '2026-11-28' }]
+  ] as const) {
+    openOciDimension(sqlite, id, overrides);
+    assert.equal(await queue(id), 2);
+  }
+});
+
+test('OCI dimension digest cancels pending deliveries on group recovery, preference opt-out and selection changes', async () => {
+  const { env, sqlite, revision } = ociAnomalySettingsFixture();
+  using close = { [Symbol.dispose]: () => sqlite.close() };
+  await saveNotificationChannel(env, 'slack', '', slack, true);
+  await setCostAnomalyNotifications(env.DB, true, oci, true);
+  await queueNotificationTest(env.DB, 'slack', revision());
+  const pending = () => sqlite.prepare(`SELECT oci_dimension_incident_id AS id FROM notification_outbox
+    WHERE state = 'pending' ORDER BY id`).all().map(row => row.id);
+  for (const [idx, setting] of ['recover', 'ociDigest', 'global', 'connection'].entries()) {
+    const id = `${setting}-anchor`;
+    const day = `2026-11-${26 + idx}`;
+    openOciDimension(sqlite, id, { day });
+    await ociDimensionDigestWrite(env.DB, id).run();
+    assert.deepEqual(pending(), [null, id]);
+    if (setting === 'recover') {
+      openOciDimension(sqlite, 'recover-sibling', { day });
+      recoverOciDimension(sqlite, id);
+      assert.deepEqual(pending(), [null, id]);
+      recoverOciDimension(sqlite, 'recover-sibling');
+    }
+    if (setting === 'ociDigest') await setCostAnomalyNotifications(env.DB, true, undefined, false);
+    if (setting === 'global') await setCostAnomalyNotifications(env.DB, false);
+    if (setting === 'connection') await setCostAnomalyNotifications(env.DB, true, null);
+    assert.deepEqual(pending(), [null]);
+    await setCostAnomalyNotifications(env.DB, true, oci, true);
+    await ociDimensionDigestWrite(env.DB, id).run();
+    assert.deepEqual(pending(), [null]);
+  }
+});
+
+test('OCI dimension digest retries use the existing lease and a disabled preference cancels a claimed retry', async () => {
+  const { env, sqlite } = ociAnomalySettingsFixture();
+  using close = { [Symbol.dispose]: () => sqlite.close() };
+  await saveNotificationChannel(env, 'slack', '', slack, true);
+  await setCostAnomalyNotifications(env.DB, true, oci, true);
+  openOciDimension(sqlite, 'retry-anchor');
+  await ociDimensionDigestWrite(env.DB, 'retry-anchor').run();
+  const when = Date.parse('2026-11-30T10:00:00.000Z');
+  const delivery = () => sqlite.prepare(`SELECT state, attempts, due_at AS dueAt, lease_token AS lease
+    FROM notification_outbox WHERE oci_dimension_incident_id = 'retry-anchor'`).get();
+  let sends = 0;
+  const noDelivery: typeof fetch = async () => { assert.fail('digest was claimed again'); };
+  await drainNotificationOutbox(env, 3, async () => {
+    sends++;
+    await drainNotificationOutbox(env, 3, noDelivery, () => when);
+    return new Response(null, { status: 429 });
+  }, () => when);
+  assert.deepEqual({ ...delivery() }, { state: 'pending', attempts: 1, dueAt: when + 300_000, lease: null });
+  await drainNotificationOutbox(env, 3, noDelivery, () => when + 299_999);
+  await drainNotificationOutbox(env, 3, async () => {
+    sends++;
+    await setCostAnomalyNotifications(env.DB, true, undefined, false);
+    return new Response(null, { status: 429 });
+  }, () => when + 300_000);
+  assert.equal(sends, 2);
+  assert.equal(delivery(), undefined);
+  await setCostAnomalyNotifications(env.DB, true, undefined, true);
+  assert.equal((await ociDimensionDigestWrite(env.DB, 'retry-anchor').run()).meta.changes, 0);
 });
 
 test('owner tests are rate-limited and transient errors back off to a bounded terminal failure', async () => {

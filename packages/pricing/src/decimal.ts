@@ -1,4 +1,4 @@
-interface Decimal {
+export interface Decimal {
   coefficient: bigint;
   scale: number;
 }
@@ -87,3 +87,5 @@ export function forecastRatio(amount: string, fullDays: number, elapsedDays: num
   if (2n * remainder > denominator || (2n * remainder === denominator && whole % 2n !== 0n)) whole++;
   return format(whole * sign, scale);
 }
+
+export { parse as parseDecimal, format as formatDecimal };

@@ -531,6 +531,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const ociConnection = 'd0000000-0000-4000-8000-000000000003';
     const relatedOciConnection = 'd0000000-0000-4000-8000-000000000004';
     const ociBillingAccount = 'b'.repeat(64);
+    const longOciResource = 'resource/' + 'volume-fixture-'.repeat(45) + 'long';
     const ociAnomalyDay = dailyChargeDates[0].slice(0,10);
     const ociAnomalyRows = Array.from({length:8},(_,index) => {
       const start = new Date(Date.parse(ociAnomalyDay) - (7 - index) * 86_400_000);
@@ -546,9 +547,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         VALUES ${ociAnomalyRows.map(({start,end,cost}) => `('${ociConnection}','${start}','oci/1','provider_api',
           '${ociCostAnalysisRef}','${ociBillingAccount}','USD','${start}','${end}','${cost + 5}',
           'oci.daily_cost','daily','account','complete','${observedAt}')`).join(',')};
+      INSERT INTO oci_cost_detail_receipts (connection_id,source_record_key,observed_at,details)
+        VALUES ${ociAnomalyRows.map(({start,cost}) => `('${ociConnection}','${start}','${observedAt}',
+          '${JSON.stringify([['service','service/Block%20Storage',String(cost)],['resource','resource/volume-fixture',String(cost)],
+            ['resource',longOciResource,String(cost)]])}')`).join(',')};
       INSERT INTO observations (connection_id,resource_id,metric_id,kind,unit,value,currency,source,quality,coverage,completeness,
         period_start,period_end,observed_at)
-        VALUES ${ociAnomalyRows.flatMap(({start,end,cost}) => ['service/Block%20Storage','resource/volume-fixture']
+        VALUES ${ociAnomalyRows.flatMap(({start,end,cost}) => ['service/Block%20Storage','resource/volume-fixture',longOciResource]
           .map(resource => `('${ociConnection}','${resource}','oci.daily_${resource.split('/')[0]}_cost','cost','money',
             '${cost}','USD','api','actual','resource','complete','${start}','${end}','${observedAt}')`)).join(',')};`);
     execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',ociAnomalyFixture],
@@ -638,6 +643,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(monitorHtml,/name="ociConnection"/);
     assert.match(monitorHtml,new RegExp('value="' + ociConnection + '"[^>]*selected'));
     assert.doesNotMatch(monitorHtml,/name="notify"[^>]*checked/);
+    assert.match(monitorHtml,/name="ociDimensionDigestField"[^>]*value="1"/);
+    assert.doesNotMatch(monitorHtml,/name="ociDimensionDigest"[^>]*checked/);
+    const optInDigest = await request('/alerts/rules?/saveAnomaly',{
+      data:{ociDimensionDigestField:'1',ociDimensionDigest:'on'}
+    });
+    assert.equal(optInDigest.status,200);
+    const digestHtml = await optInDigest.text();
+    assert.match(digestHtml,/name="ociDimensionDigest"[^>]*checked/);
+    assert.doesNotMatch(digestHtml,/name="notify"[^>]*checked/);
 
     const thresholdPath = '/alerts/rules?/saveAnomalyThreshold';
     const thresholdForm = {currency:'USD',revision:'',absoluteIncrease:'9.999999',relativeIncrease:'50.25'};
@@ -674,33 +688,77 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       return result;
     }
     function ociIncidentRows(html) {
-      return [...html.matchAll(/<tr id="cost-anomaly-([a-f0-9-]+)">((?:(?!<\/tr>)[\s\S])*)<\/tr>/g)]
+      return [...html.matchAll(/<tr\b[^>]*\bid="cost-anomaly-([a-f0-9-]+)"[^>]*>([\s\S]*?)<\/tr>/g)]
         .filter(([, ,row]) => row.includes('/dashboards/oci?connection=' + ociConnection));
     }
     const scheduledResult = await runLocalSchedule();
     let emitted = [];
-    for (let attempt = 0; attempt < 10 && !emitted.length; attempt++) {
-      emitted = ociIncidentRows(await (await request('/costs')).text());
-      if (!emitted.length) await delay(100);
+    let incidentHtml = '';
+    for (let attempt = 0; attempt < 10 && emitted.length < 4; attempt++) {
+      incidentHtml = await (await request('/costs')).text();
+      emitted = ociIncidentRows(incidentHtml);
+      if (emitted.length < 4) await delay(100);
     }
-    if (emitted.length !== 1) {
+    if (emitted.length !== 4) {
       const stateResult = execFileSync(wrangler, ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--json',
-        '--command',"SELECT metric_id, pending_day, last_assessed_day FROM cost_anomaly_progress; SELECT metric_id, opened_day FROM cost_anomaly_incidents;"],
+        '--command',"SELECT metric_id, pending_day, last_assessed_day FROM cost_anomaly_progress; SELECT scope_kind, opened_day FROM cost_anomaly_incident_items;"],
       {env,encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']});
-      assert.fail('Scheduled OCI fixture did not render an incident. ' + scheduledResult + ' ' + stateResult);
+      const rendered = incidentHtml.match(/id="anomaly-incidents-title"[\s\S]*?<\/section>/)?.[0] ?? '';
+      const tags = rendered.match(/<tr\b[^>]*>|<a\b[^>]*href="\/dashboards\/[^>]*>/g) ?? [];
+      assert.fail('Expected four OCI incident rows. Found ' + emitted.length + ' after ' + scheduledResult + '. ' +
+        JSON.stringify(tags) + ' ' + stateResult);
     }
-    const [,ociIncidentId,ociIncidentRow] = emitted[0];
+    const [,ociIncidentId,ociIncidentRow] = emitted.find(([, ,row]) => !row.includes('resource=') && !row.includes('dimensionIncident='));
+    const [,serviceIncidentId,serviceIncidentRow] = emitted.find(([, ,row]) => row.includes('resource=service%2FBlock%2520Storage'));
+    const [,resourceIncidentId,resourceIncidentRow] = emitted.find(([, ,row]) => row.includes('resource=resource%2Fvolume-fixture'));
+    const [,longIncidentId,longIncidentRow] = emitted.find(([, ,row]) => row.includes('dimensionIncident='));
+    assert.ok(serviceIncidentRow.includes('Block Storage'));
+    assert.ok(resourceIncidentRow.includes('volume-fixture'));
+    assert.ok(longIncidentRow.includes('dimensionIncident=' + longIncidentId));
+    const longEvidence = '/dashboards/oci?' + new URLSearchParams({connection:ociConnection,dimensionIncident:longIncidentId});
+    const longChart = await request(longEvidence);
+    assert.equal(longChart.status,200);
+    assert.match(await longChart.text(),new RegExp('name="dimensionIncident" value="' + longIncidentId + '"'));
+    assert.equal((await request(longEvidence.replace(ociConnection,relatedOciConnection))).status,404);
     assert.ok(ociIncidentRow.includes('from=' + new Date(Date.parse(ociAnomalyDay) - 28 * 86_400_000).toISOString().slice(0,10)));
     assert.ok(ociIncidentRow.includes(formatAlertValue('ja','17','USD','money')));
     assert.ok(ociIncidentRow.includes(formatAlertValue('ja','10','USD','money')));
     assert.ok(ociIncidentRow.includes(formatAnomalyThresholds('ja','USD','9.999999',5025)));
     await runLocalSchedule();
-    assert.equal(ociIncidentRows(await (await request('/costs')).text()).length,1);
-    const confirmedOci = await request('/costs?/acknowledgeAnomaly',{data:{id:ociIncidentId}});
+    assert.equal(ociIncidentRows(await (await request('/costs')).text()).length,4);
+    const confirmedOci = await request('/costs?/acknowledgeAnomaly&incident='+serviceIncidentId,{data:{id:serviceIncidentId}});
     assert.equal(confirmedOci.status,200);
-    assert.match(ociIncidentRows(await confirmedOci.text())[0][2],/確認済み<\/span>/);
-    const clearOciMonitor = await request('/alerts/rules?/saveAnomaly',{data:{ociConnection:''}});
+    const confirmedRows = new Map(ociIncidentRows(await confirmedOci.text()).map(([,id,row])=>[id,row]));
+    assert.match(confirmedRows.get(serviceIncidentId),/確認済み<\/span>/);
+    assert.doesNotMatch(confirmedRows.get(resourceIncidentId),/確認済み<\/span>/);
+    assert.doesNotMatch(confirmedRows.get(ociIncidentId),/確認済み<\/span>/);
+    const clearOciMonitor = await request('/alerts/rules?/saveAnomaly',{data:{ociConnection:'',ociDimensionDigestField:'1'}});
     assert.equal(clearOciMonitor.status,200);
+
+    const moreIncidents = join(directory,'incident-pages.sql');
+    await writeFile(moreIncidents,`INSERT INTO cost_anomaly_incidents
+      (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+        healthy_days,resolved_day,resolved_at)
+      VALUES ${Array.from({length:20},(_,index) => {
+        const date = new Date(Date.parse(ociAnomalyDay) - (30 + index) * 86_400_000).toISOString().slice(0,10);
+        const id = 'd1000000-0000-4000-8000-' + String(index).padStart(12,'0');
+        return `('${id}','${costConnection}','anthropic.daily_cost','USD','${date}','${date}T12:00:00.000Z',
+          '{"kind":"spike","expected":"2","observed":"10"}','2','${date}',2,'${ociAnomalyDay}','${observedAt}')`;
+      }).join(',')};`);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',moreIncidents],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const firstIncidentPage = await (await request('/costs?ociConnection='+ociConnection)).text();
+    const firstNextHref = firstIncidentPage.match(/<a [^>]*href="([^"]+)" rel="next"/)?.[1];
+    assert.ok(firstNextHref);
+    const nextIncidentUrl = new URL(firstNextHref.replaceAll('&amp;','&'), base + '/costs');
+    assert.equal(nextIncidentUrl.searchParams.get('ociConnection'),ociConnection);
+    assert.equal(nextIncidentUrl.searchParams.get('incidentPage'),'2');
+    assert.match(nextIncidentUrl.searchParams.get('incidentCursor'),/^after:/);
+    assert.equal(nextIncidentUrl.hash,'#anomaly-incidents-title');
+    const secondIncidentPage = await (await request(nextIncidentUrl.pathname + nextIncidentUrl.search)).text();
+    assert.match(secondIncidentPage,/id="cost-anomaly-d1000000-0000-4000-8000-000000000019"/);
+    assert.match(secondIncidentPage,/<a [^>]*href="[^\"]+" rel="prev"/);
+    assert.doesNotMatch(secondIncidentPage,/<a [^>]*href="[^\"]+" rel="next"/);
 
     assert.match(await (await request('/')).text(), /European Central Bank \(ECB\)/);
     const fx = await request('/settings/fx?/save', { data: {
@@ -829,7 +887,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual(ociReport.series[0].details.services.findings[0].assessment.thresholds,expectedThresholds);
     assert.deepEqual(ociReport.series[0].details.services.findings.map(({id,assessment})=>[id,assessment.delta]),
       [['service/Block%20Storage','10']]);
-    assert.equal(ociReport.series[0].details.resources.comparable,1);
+    assert.equal(ociReport.series[0].details.resources.comparable,2);
     const anthAnomaly = await request(anomalyPath + '?provider=anthropic',{authenticated:false,headers:bearer});
     assert.equal(anthAnomaly.status,200);
     const anthropicAssessment = (await anthAnomaly.json()).data.assessment;
@@ -851,7 +909,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(restoredThresholds.status,200);
     assert.deepEqual((await restoredThresholds.json()).data.series[0].assessment.thresholds,
       {minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000});
-    assert.ok(ociIncidentRows(await (await request('/costs')).text())[0][2].includes(formatAnomalyThresholds('ja','USD','9.999999',5025)));
+    assert.ok(ociIncidentRows(await (await request('/costs')).text()).every(([, ,row]) =>
+      row.includes(formatAnomalyThresholds('ja','USD','9.999999',5025))));
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });

@@ -1,3 +1,4 @@
+import { minimumBaselineDays } from '../../../../../packages/pricing/src/anomalies.ts';
 import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { projectRulesAt } from './project-history.ts';
@@ -183,4 +184,47 @@ export async function loadOciCostDetails(db: D1Database, connectionId: string,
     byPosition.set(position,entries);
   }
   return receipts.map((_,index) => [...(byPosition.get(index)?.values() ?? [])].filter(entry => entry !== null));
+}
+
+/** Read all receipt fingerprints and their candidate-matched amounts from one SQLite snapshot. */
+export async function loadOciScheduledCostDetails(db: D1Database, connectionId: string,
+  receipts: readonly DailyCostReading[], candidatePosition: number, candidateLimit: number) {
+  type Result = {position:number; saved:number | null; candidate:number | null;
+    kind:OciCostDetail['kind'] | null; id:string | null; amount:string | null};
+  const {results} = await db.prepare(`
+    WITH receipts AS MATERIALIZED (
+      SELECT CAST(r.key AS INTEGER) AS position,r.value ->> '$[0]' AS source_key,r.value ->> '$[1]' AS receipt,
+        s.observed_at IS NOT NULL AS saved,json_array_length(s.details) AS size
+      FROM json_each(?1) r LEFT JOIN oci_cost_detail_receipts s
+        ON s.connection_id = ?2 AND s.source_record_key = r.value ->> '$[0]' AND s.observed_at = r.value ->> '$[1]'
+    ), eligible AS (
+      SELECT COUNT(*) FROM receipts HAVING SUM(size) <= ${detailLimit} AND MAX(CASE WHEN position = ?3 THEN size END) BETWEEN 1 AND ?4
+        AND COUNT(CASE WHEN saved AND size IS NULL THEN 1 END) = 0 AND COUNT(CASE WHEN size > 0 THEN 1 END) > ?5
+    ), candidates AS MATERIALIZED (
+      SELECT j.key AS candidate,j.value ->> '$[0]' AS kind,j.value ->> '$[1]' AS id,j.value ->> '$[2]' AS amount
+      FROM eligible CROSS JOIN receipts r CROSS JOIN oci_cost_detail_receipts s
+        ON s.connection_id = ?2 AND s.source_record_key = r.source_key AND s.observed_at = r.receipt
+      CROSS JOIN json_each(s.details) j WHERE r.position = ?3
+    )
+    SELECT position,saved,NULL AS candidate,NULL AS kind,NULL AS id,NULL AS amount FROM receipts
+    UNION ALL SELECT ?3,NULL,candidate,kind,id,amount FROM candidates
+    UNION ALL SELECT r.position,NULL,c.candidate,NULL,NULL,j.value ->> '$[2]'
+      FROM receipts r CROSS JOIN oci_cost_detail_receipts s CROSS JOIN json_each(s.details) j
+      JOIN candidates c ON c.id = j.value ->> '$[1]' AND c.kind = j.value ->> '$[0]'
+      WHERE EXISTS (SELECT 1 FROM candidates) AND r.position <> ?3 AND s.connection_id = ?2
+        AND s.source_record_key = r.source_key AND s.observed_at = r.receipt
+  `).bind(JSON.stringify(receipts.map(r => [r.sourceRecordKey,r.observedAt])),connectionId,candidatePosition,
+    candidateLimit,minimumBaselineDays).all<Result>();
+  const candidates = new Map<number,{kind:OciCostDetail['kind'];id:string;label:string}>();
+  const stored = new Set<number>();
+  for (const row of results) {
+    if (row.saved) stored.add(row.position);
+    if (row.id !== null) candidates.set(row.candidate!,{kind:row.kind!,id:row.id,label:dimensionLabel(row.id)});
+  }
+  if (!candidates.size) return null;
+  const days = receipts.map(r => ({date:r.date,rows:[] as OciCostDetail[]}));
+  for (const row of results) {
+    if (row.candidate !== null) days[row.position]!.rows.push({...candidates.get(row.candidate)!,amount:row.amount!});
+  }
+  return {days,receipts:receipts.map((r,i):[string,string,boolean] => [r.sourceRecordKey,r.observedAt,stored.has(i)])};
 }

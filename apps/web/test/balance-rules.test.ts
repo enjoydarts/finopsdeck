@@ -18,7 +18,8 @@ async function fixture() {
     '0009_alert_thresholds.sql', '0013_collection_inventory.sql', '0014_collection_history.sql', '0015_cost_records.sql',
     '0016_quota_windows.sql', '0017_upstash_account.sql', '0019_collection_retry.sql', '0037_reported_cost_dates.sql',
     '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql',
-    '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql']) {
+    '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql', '0058_oci_cost_anomaly_incidents.sql',
+    '0060_oci_cost_dimension_incidents.sql', '0061_oci_cost_dimension_digest.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {

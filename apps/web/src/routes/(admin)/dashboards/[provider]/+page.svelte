@@ -46,7 +46,8 @@
     const query = new URLSearchParams({from:data.fromDate,to:data.toDate,page:String(page)});
     if (selected) query.set('connection',selected.id);
     if (data.section) query.set('section',data.section);
-    if (data.resource) query.set('resource',data.resource);
+    if (data.dimensionIncident) query.set('dimensionIncident',data.dimensionIncident);
+    else if (data.resource) query.set('resource',data.resource);
     return route + '?' + query + '#dashboard-charts';
   }
 
@@ -133,7 +134,11 @@
 
   <form id="dashboard-charts" class="panel filter-bar" action={route} method="GET" aria-label={t(locale,'common.filters')}>
     {#if data.resource}
-      <input type="hidden" name="resource" value={data.resource} />
+      {#if data.dimensionIncident}
+        <input type="hidden" name="dimensionIncident" value={data.dimensionIncident} />
+      {:else}
+        <input type="hidden" name="resource" value={data.resource} />
+      {/if}
       {#if selected}<input type="hidden" name="connection" value={selected.id} />{/if}
       <a href={scopeHref()}>{t(locale,'providerDashboard.allResources')}</a>
     {:else}

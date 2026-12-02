@@ -1,6 +1,6 @@
 import { evaluateDailyCostAnomaly, minimumBaselineDays, type DailyCostAnomaly, type DailyCostAnomalyThresholds, type DailyCostSample } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostReading, type OciCostDetail } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadOciCostDetails, loadOciScheduledCostDetails, type DailyCostReading, type OciCostDetail } from './daily-cost-evidence.ts';
 import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 
 const dayMs = 86_400_000;
@@ -61,25 +61,34 @@ function loadOciDailyHistory(db: D1Database, date: string, observedThrough: stri
   });
 }
 
+export interface OciScheduledDimensions {
+  assessments: Array<Finding & {kind: OciCostDetail['kind']}>;
+  receipts: Array<[sourceRecordKey:string,observedAt:string,hasStoredDetail:boolean]>;
+}
+
 /** Scheduled account scoring uses the causal cutoff and the single live receipt behind the marker. */
 export async function loadOciCostIncidentAssessment(db: D1Database, marker: {
   connectionId: string; date: string; currency: string; sourceRecordKey: string | null; observedThrough: string;
-}): Promise<DailyCostAnomaly | null> {
+}): Promise<{account: DailyCostAnomaly; dimensions: OciScheduledDimensions | null} | null> {
   const {connectionId,date,currency,sourceRecordKey,observedThrough} = marker;
   const history = await loadOciDailyHistory(db,date,observedThrough,connectionId);
   if (history.state !== 'ready') return null;
   const rows = history.rows.filter(row => row.currency === currency);
-  if (!rows.some(row => row.date === date && row.sourceRecordKey === sourceRecordKey && row.observedAt === observedThrough)) {
-    return null;
-  }
+  const candidate = rows.findIndex(row => row.date === date && row.sourceRecordKey === sourceRecordKey && row.observedAt === observedThrough);
+  if (candidate < 0) return null;
   const [rule] = await loadCostAnomalyThresholds(db,[currency]);
-  return evaluate(date,currency,rows,rule ?? defaultCostAnomalyThresholds);
+  const account = evaluate(date,currency,rows,rule ?? defaultCostAnomalyThresholds);
+  const details = rows.length > minimumBaselineDays
+    ? await loadOciScheduledCostDetails(db,connectionId,rows,candidate,maxDetailCandidates) : null;
+  if (!details) return {account,dimensions:null};
+  const assessments = (['service','resource'] as const).flatMap(kind =>
+    assessDimension(account,details.days,kind).comparable.map(entry => ({kind,...entry})));
+  return {account,dimensions:assessments.length ? {assessments,receipts:details.receipts} : null};
 }
 
-function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']): DimensionReport {
+function assessDimension(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']) {
   const candidates = days.find(day => day.date === assessed.date)?.rows.filter(row => row.kind === kind) ?? [];
   const byId = Map.groupBy(candidates,row => row.id);
-  if (!byId.size) return emptyDimension();
 
   const history = new Map<string, DailyCostSample[]>();
   for (const {date,rows} of days) {
@@ -91,19 +100,23 @@ function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind
     }
   }
 
-  const findings: Finding[] = [];
-  let comparable = 0;
+  const comparable: Finding[] = [];
   for (const [id, rows] of byId) {
     const assessment = evaluate(assessed.date,assessed.currency,history.get(id) ?? [],assessed.thresholds);
     if (assessment.kind === 'unavailable') continue;
-    comparable++;
-    if (assessment.kind !== 'normal') findings.push({id,label:rows[0]!.label,assessment});
+    comparable.push({id,label:rows[0]!.label,assessment});
   }
+  return {present:byId.size,comparable};
+}
+
+function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']): DimensionReport {
+  const {present,comparable} = assessDimension(assessed,days,kind);
+  const findings = comparable.filter(entry => entry.assessment.kind !== 'normal');
   findings.sort((a,b) => {
     const difference = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
     return difference === '0' ? a.id.localeCompare(b.id) : difference.startsWith('-') ? -1 : 1;
   });
-  return {present:byId.size,comparable,anomalous:findings.length,findings:findings.slice(0,maxFindings)};
+  return {present,comparable:comparable.length,anomalous:findings.length,findings:findings.slice(0,maxFindings)};
 }
 
 export async function loadOciCostAnomalies(db: D1Database, now = new Date(), connectionId?: string): Promise<OciCostAnomalyReport> {

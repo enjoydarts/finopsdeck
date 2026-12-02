@@ -131,15 +131,15 @@ export async function runScheduler(env: Env): Promise<void> {
     }
   }
   // Leave room for collection queue failures and lease releases in a busy cron invocation.
-  await drainNotificationOutbox(env, results.length >= 9 ? 1 : 3);
   const pending = housekeeping[2]?.results?.[0];
+  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' ? 1 : 3);
   if (pending) {
     try {
       // Later manual imports can revise the same dates. They cannot trigger scheduled notifications.
       const assessedAt = scheduledAt.toISOString();
       if (pending.provider === 'oci') {
-        const assessment = await loadOciCostIncidentAssessment(env.DB,pending);
-        if (assessment) await applyCostAnomalyAssessment(env.DB,pending,assessment,{assessedAt});
+        const result = await loadOciCostIncidentAssessment(env.DB,pending);
+        if (result) await applyCostAnomalyAssessment(env.DB,pending,result.account,{assessedAt,dimensions:result.dimensions});
         else await discardOciCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);

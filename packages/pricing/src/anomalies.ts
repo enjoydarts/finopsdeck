@@ -1,4 +1,4 @@
-import { addDecimal, multiplyDecimal, shareBps, subtractDecimal } from './decimal.ts';
+import { formatDecimal, parseDecimal, type Decimal } from './decimal.ts';
 
 export interface DailyCostSample {
   date: string;
@@ -55,40 +55,18 @@ function dayNumber(date: string): number {
   return day;
 }
 
-function compare(left: string, right: string): number {
-  const difference = subtractDecimal(left, right);
-  return difference === '0' ? 0 : difference.startsWith('-') ? -1 : 1;
+function median(values: bigint[]): bigint {
+  values.sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  const middle = Math.floor(values.length / 2);
+  const high = values[middle]!;
+  return values.length % 2 ? high : (values[middle - 1]! + high) / 2n;
 }
 
-function median(values: readonly string[]): string {
-  const ordered = values.toSorted(compare);
-  const middle = Math.floor(ordered.length / 2);
-  const high = ordered[middle]!;
-  return ordered.length % 2 ? high : multiplyDecimal(addDecimal(ordered[middle - 1]!, high), '0.5');
-}
-
-function usable(amount: string | null | undefined): amount is string {
-  return typeof amount === 'string' && !amount.startsWith('-');
-}
-
-interface Comparison {
-  expected: string;
-  delta: string;
-  mad: string;
-  exceeds: boolean;
-}
-
-function compareWithBaseline(values: readonly string[], observed: string, minimumAbsoluteIncrease: string,
-  minimumRelativeIncreaseBps: number): Comparison {
+function compareWithBaseline(values: bigint[], observed: bigint, absolute: bigint, relativeBps: bigint) {
   const expected = median(values);
-  const delta = subtractDecimal(observed, expected);
-  const mad = median(values.map((amount) => {
-    const deviation = subtractDecimal(amount, expected);
-    return deviation.startsWith('-') ? deviation.slice(1) : deviation;
-  }));
-  const exceeds = compare(delta, '0') > 0 && compare(delta, minimumAbsoluteIncrease) >= 0
-    && compare(delta, shareBps(expected, minimumRelativeIncreaseBps)) >= 0
-    && (mad === '0' || compare(delta, multiplyDecimal(mad, '3')) >= 0);
+  const delta = observed - expected;
+  const mad = median(values.map(amount => amount < expected ? expected - amount : amount - expected));
+  const exceeds = delta > 0n && delta >= absolute && delta * 10_000n >= expected * relativeBps && delta >= mad * 3n;
   return { expected, delta, mad, exceeds };
 }
 
@@ -102,54 +80,73 @@ function compareWithBaseline(values: readonly string[], observed: string, minimu
 export function evaluateDailyCostAnomaly(input: DailyCostAnomalyInput): DailyCostAnomaly {
   const { date, currency, minimumRelativeIncreaseBps } = input;
   if (currency.length !== 3 || !/^[A-Z]{3}$/.test(currency)) throw new RangeError('invalid_currency');
-  const minimumAbsoluteIncrease = addDecimal(input.minimumAbsoluteIncrease, '0');
-  if (minimumAbsoluteIncrease.startsWith('-') || !Number.isSafeInteger(minimumRelativeIncreaseBps)
+  const absolute = parseDecimal(input.minimumAbsoluteIncrease);
+  if (absolute.coefficient < 0n || !Number.isSafeInteger(minimumRelativeIncreaseBps)
     || minimumRelativeIncreaseBps < 0) throw new RangeError('invalid_threshold');
 
   const target = dayNumber(date);
   const start = target - lookbackDays;
-  const byDay = new Map<number, string | null>();
+  const byDay = new Map<number, Decimal | null>();
+  let inputScale = absolute.scale;
   for (const sample of input.samples) {
     const day = dayNumber(sample.date);
     if (byDay.has(day)) throw new RangeError('duplicate_daily_sample');
-    byDay.set(day, sample.amount === null ? null : addDecimal(sample.amount, '0'));
+    const amount = sample.amount === null ? null : parseDecimal(sample.amount);
+    byDay.set(day, amount);
+    if (day >= start && day <= target && amount && amount.coefficient >= 0n) inputScale = Math.max(inputScale, amount.scale);
   }
 
-  const observed = byDay.get(target) ?? null;
-  const precedingAmounts = Array.from({ length: lookbackDays }, (_, offset) => byDay.get(start + offset));
-  const baseline = precedingAmounts.filter(usable);
-  const base = { date, currency, observed, thresholds: { minimumAbsoluteIncrease, minimumRelativeIncreaseBps } };
+  // Two spare decimal places keep both the even median and the median of its deviations exact.
+  const scale = inputScale + 2;
+  const align = (amount: Decimal) => amount.coefficient * (10n ** BigInt(scale - amount.scale));
+  const baseline: bigint[] = [];
+  for (let day = start; day < target; day++) {
+    const amount = byDay.get(day);
+    if (amount && amount.coefficient >= 0n) baseline.push(align(amount));
+  }
+  const candidateAmount = byDay.get(target);
+  const observed = candidateAmount ? formatDecimal(candidateAmount.coefficient, candidateAmount.scale) : null;
+  const thresholds = { minimumAbsoluteIncrease: formatDecimal(absolute.coefficient, absolute.scale), minimumRelativeIncreaseBps };
+  const base = { date, currency, observed, thresholds };
   const describedBaseline = (end: number, usableDays: number) => ({ start: utcDate(start), end: utcDate(end), usableDays });
-  if (!usable(observed) || baseline.length < minimumBaselineDays) return {
+  if (!candidateAmount || candidateAmount.coefficient < 0n || baseline.length < minimumBaselineDays) return {
     ...base, kind: 'unavailable',
-    reason: observed === null ? 'missing_candidate' : !usable(observed) ? 'excluded_adjustment' : 'insufficient_baseline',
+    reason: !candidateAmount ? 'missing_candidate' : candidateAmount.coefficient < 0n ? 'excluded_adjustment' : 'insufficient_baseline',
     expected: null, delta: null, mad: null, baseline: describedBaseline(target, baseline.length), evidence: []
   };
 
-  const { expected, delta, mad, exceeds } = compareWithBaseline(baseline, observed, minimumAbsoluteIncrease, minimumRelativeIncreaseBps);
-  const daily = { ...base, expected, delta, mad, baseline: describedBaseline(target, baseline.length) };
-  const candidate = { date, amount: observed };
-  if (exceeds && baseline.every((amount) => amount === '0')) {
-    return { ...daily, kind: 'new_spend', reason: 'zero_baseline', evidence: [candidate] };
-  }
-
+  const candidate = { date, amount: observed! };
+  const cutoff = align(absolute);
+  const relativeBps = BigInt(minimumRelativeIncreaseBps);
+  const current = align(candidateAmount);
+  const describe = (comparison: ReturnType<typeof compareWithBaseline>, end: number, count: number) => ({
+    ...base, expected: formatDecimal(comparison.expected, scale), delta: formatDecimal(comparison.delta, scale),
+    mad: formatDecimal(comparison.mad, scale), baseline: describedBaseline(end, count)
+  });
   // Compare the entire run to a fixed pre-run baseline within the target day’s lookback.
   // Only the final day has to pass all gates so that a gradual rise can be detected.
   const first = byDay.get(target - 2);
   const second = byDay.get(target - 1);
-  const earlier = precedingAmounts.slice(0, -2).filter(usable);
-  if (usable(first) && usable(second) && earlier.length >= minimumBaselineDays
-    && compare(first, second) <= 0 && compare(second, observed) <= 0) {
-    const run = compareWithBaseline(earlier, observed, minimumAbsoluteIncrease, minimumRelativeIncreaseBps);
-    if (run.exceeds && compare(first, run.expected) > 0) return {
-      ...base, kind: 'sustained_increase', reason: 'consecutive_increases',
-      expected: run.expected, delta: run.delta, mad: run.mad,
-      baseline: describedBaseline(target - 2, earlier.length),
-      evidence: [{ date: utcDate(target - 2), amount: first }, { date: utcDate(target - 1), amount: second }, candidate]
-    };
+  if (first && first.coefficient >= 0n && second && second.coefficient >= 0n && baseline.length >= minimumBaselineDays + 2) {
+    const firstValue = baseline[baseline.length - 2]!;
+    const secondValue = baseline[baseline.length - 1]!;
+    if (firstValue > 0n && firstValue <= secondValue && secondValue <= current) {
+      const earlier = baseline.slice(0, -2);
+      const run = compareWithBaseline(earlier, current, cutoff, relativeBps);
+      if (run.exceeds && firstValue > run.expected) return {
+        ...describe(run, target - 2, earlier.length), kind: 'sustained_increase', reason: 'consecutive_increases',
+        evidence: [{ date: utcDate(target - 2), amount: formatDecimal(firstValue, scale) },
+          { date: utcDate(target - 1), amount: formatDecimal(secondValue, scale) }, candidate]
+      };
+    }
   }
 
-  return exceeds
+  const comparison = compareWithBaseline(baseline, current, cutoff, relativeBps);
+  const daily = describe(comparison, target, baseline.length);
+  if (comparison.exceeds && baseline.every(amount => amount === 0n)) {
+    return { ...daily, kind: 'new_spend', reason: 'zero_baseline', evidence: [candidate] };
+  }
+  return comparison.exceeds
     ? { ...daily, kind: 'spike', reason: 'thresholds_exceeded', evidence: [candidate] }
     : { ...daily, kind: 'normal', reason: 'within_thresholds', evidence: [] };
 }

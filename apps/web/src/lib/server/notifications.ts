@@ -80,6 +80,21 @@ export async function queueNotificationTest(db: D1Database, kind: ChannelKind, r
   return current ? 'rate-limited' : 'conflict';
 }
 
+export function ociDimensionDigestWrite(db: D1Database, anchorIncidentId: string): D1PreparedStatement {
+  return db.prepare(`
+    INSERT INTO notification_outbox (channel, oci_dimension_incident_id, locale, time_zone, due_at)
+    SELECT n.kind, i.id, a.locale, a.time_zone, COALESCE(unixepoch(i.opened_at), unixepoch()) * 1000
+    FROM oci_cost_dimension_incidents i
+    JOIN cost_anomaly_notification_settings s ON s.id = 1 AND s.oci_connection_id = i.connection_id
+    CROSS JOIN notification_channels n CROSS JOIN admin a
+    WHERE i.id = ? AND i.resolved_at IS NULL AND s.enabled = 1 AND s.oci_dimension_digest_enabled = 1
+      AND n.enabled = 1 AND a.id = 1 AND NOT EXISTS (
+        SELECT 1 FROM oci_cost_dimension_digest_deliveries d WHERE d.billing_account_key = i.billing_account_key
+          AND d.currency = i.currency AND d.opened_day = i.opened_day AND d.channel = n.kind
+      )
+  `).bind(anchorIncidentId);
+}
+
 const anomalyLabels = {
   new_spend: 'anomaly.newSpend', spike: 'anomaly.spike', sustained_increase: 'anomaly.sustained'
 } as const;
@@ -104,6 +119,11 @@ interface ClaimedDelivery {
   anomalyDay: string | null;
   anomalyId: string | null;
   contractReminderId: number | null;
+  ociDimensionIncidentId: string | null;
+}
+
+function anomalyLink(origin: string, id: string) {
+  return origin + '/costs?' + new URLSearchParams({ incident: id }) + '#cost-anomaly-' + encodeURIComponent(id);
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
@@ -127,7 +147,7 @@ function deliveryMessage(job: ClaimedDelivery): string {
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
       t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
       formatCalendarDate(job.locale, job.anomalyDay) + ' (UTC)',
-      job.origin + '/costs?' + new URLSearchParams({incident:job.anomalyId}) + '#cost-anomaly-' + encodeURIComponent(job.anomalyId)
+      anomalyLink(job.origin, job.anomalyId)
     ].join('\n');
   }
   if (low && currency && amount !== null && threshold !== null) {
@@ -179,7 +199,8 @@ export async function drainNotificationOutbox(
     `).bind(token, now + 60_000, id, now, attempts).first<{ attempts: number }>();
     if (!claim) continue;
     const job = await db.prepare(`
-      SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId, c.provider_id AS providerId,
+      SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
+        o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId,
         COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
         COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
         COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
@@ -200,7 +221,28 @@ export async function drainNotificationOutbox(
     try {
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       let message: string;
-      if (job.contractReminderId !== null) {
+      if (job.ociDimensionIncidentId !== null) {
+        const digest = await db.prepare(`
+          SELECT i.currency, i.opened_day AS day, COUNT(*) AS count
+          FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
+          JOIN oci_cost_dimension_incidents i ON i.id = o.oci_dimension_incident_id
+          JOIN cost_anomaly_notification_settings s ON s.id = 1 AND s.oci_connection_id = i.connection_id
+          JOIN oci_cost_dimension_incidents member ON member.billing_account_key = i.billing_account_key
+            AND member.currency = i.currency AND member.opened_day = i.opened_day
+          WHERE o.id = ? AND o.lease_token = ? AND o.state = 'pending' AND n.enabled = 1 AND n.revision = ?
+            AND s.enabled = 1 AND s.oci_dimension_digest_enabled = 1
+          GROUP BY i.id, i.currency, i.opened_day HAVING COUNT(CASE WHEN member.resolved_at IS NULL THEN 1 END) > 0
+        `).bind(id, token, job.revision).first<{ currency: string; day: string; count: number }>();
+        if (!digest) {
+          await db.prepare("DELETE FROM notification_outbox WHERE id = ? AND lease_token = ? AND state = 'pending'")
+            .bind(id, token).run();
+          continue;
+        }
+        message = [
+          t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.ociDimensionSummary', { count: formatNumber(job.locale, digest.count) }),
+          digest.currency, formatCalendarDate(job.locale, digest.day) + ' (UTC)', anomalyLink(job.origin, job.ociDimensionIncidentId)
+        ].join('\n');
+      } else if (job.contractReminderId !== null) {
         const reminder = await loadDeliverableContractReminder(db, id, token, job.revision, clock());
         if (!reminder) {
           await db.prepare("DELETE FROM notification_outbox WHERE id = ? AND lease_token = ? AND state = 'pending'")

@@ -118,3 +118,14 @@ test('rejects duplicate revisions, malformed UTC dates, and invalid thresholds',
     date: target, currency: 'USD\n', samples: [], minimumAbsoluteIncrease: '1', minimumRelativeIncreaseBps: 0
   }), /invalid_currency/);
 });
+
+test('keeps an exact even median and deviation at the maximum input scale', () => {
+  const prefix = '0.' + '0'.repeat(509);
+  const samples = baseline(['1', '1', '1', '1', '2', '2', '2', '2'].map(digit => prefix + digit));
+  const result = evaluate([...samples, sample(0, prefix + '3')], '0', 10_000);
+  assert.equal(result.expected, prefix + '15');
+  assert.equal(result.mad, prefix + '05');
+  assert.equal(result.delta, prefix + '15');
+  assert.equal(result.kind, 'spike');
+  assert.equal(evaluate([...samples, sample(0, prefix + '3')], '0', 10_001).kind, 'normal');
+});

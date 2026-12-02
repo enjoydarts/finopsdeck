@@ -8,7 +8,7 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { providerConnections } from '$lib/server/data';
-import { acknowledgeCostAnomaly, loadCostAnomalyIncidents } from '$lib/server/cost-anomaly-incidents';
+import { acknowledgeCostAnomaly, loadCostAnomalyIncidentPage, readIncidentCursor } from '$lib/server/cost-anomaly-incidents';
 import { readForm } from '$lib/server/forms';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -16,21 +16,27 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const historical = url.searchParams.has('from') || url.searchParams.has('to');
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
+  const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
+  const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
+  const incidentPage = incidentCursor && Number.isSafeInteger(requestedIncidentPage) && requestedIncidentPage >= 1
+    ? requestedIncidentPage : 1;
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
-  const [data, forecasts, anomalies, ociAnomalies, incidents, balanceForecasts] = await Promise.all([
+  const [data, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs'),
     historical ? null : loadMonthlyForecastWithContracts(DB),
     historical ? null : loadCurrentCostAnomalies(DB,now),
     historical ? null : loadOciCostAnomalies(DB,now,ociConnection),
-    historical ? [] : loadCostAnomalyIncidents(DB,20,linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined),
+    historical ? {items:[],previousKey:null,nextKey:null} : loadCostAnomalyIncidentPage(DB,20,
+      linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined,incidentCursor),
     historical ? null : loadBalanceForecasts(DB)
   ]);
   const ociChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope')
     ? (await providerConnections(DB,'oci')).map(({id,label}) => ({id,label}))
     : [];
   const rows = await addDisplayConversions(locals.env.DB, data.rows, locals.settings.displayCurrency);
-  return { ...data, rows, forecasts, anomalies, ociAnomalies, ociChoices, ociConnection, incidents, balanceForecasts };
+  return { ...data, rows, forecasts, anomalies, ociAnomalies, ociChoices, ociConnection, incidents:incidentList.items,
+    incidentPage, incidentPreviousKey:incidentList.previousKey, incidentNextKey:incidentList.nextKey, balanceForecasts };
 };
 
 export const actions: Actions = {

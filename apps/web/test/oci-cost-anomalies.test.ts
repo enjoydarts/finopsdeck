@@ -134,7 +134,16 @@ test('a native-currency rule applies to OCI account, service, resource and sched
   const scheduled = await loadOciCostIncidentAssessment(f.db,{
     connectionId:'one',date:target,currency:'USD',sourceRecordKey:target + '/USD',observedThrough:oldReceipt
   });
-  assert.deepEqual(scheduled,usd.assessment);
+  assert.deepEqual(scheduled,{account:usd.assessment,dimensions:null});
+  const save = f.sql.prepare("INSERT INTO oci_cost_detail_receipts VALUES ('one',?,?,?)");
+  const snapshot = (day:string,amount:string) => save.run(day+'/USD',oldReceipt,
+    JSON.stringify([['service','service/Block',amount],['resource','resource/volume',amount]]));
+  f.baseline(day => snapshot(day,'10'));
+  snapshot(target,'19.99');
+  const stored = await loadOciCostIncidentAssessment(f.db,{
+    connectionId:'one',date:target,currency:'USD',sourceRecordKey:target+'/USD',observedThrough:oldReceipt
+  });
+  assert.deepEqual(stored?.dimensions?.assessments.map(x => x.assessment),[usd.assessment,usd.assessment]);
 });
 
 test('a selected OCI connection is evaluated independently and unconfirmed account changes withhold evaluation', async () => {
@@ -188,10 +197,10 @@ test('a scheduled OCI assessment uses a single exact live receipt and excludes l
   f.record(target,'14',{receipt:oldReceipt});
   const marker = {connectionId:'one',date:target,currency:'USD',sourceRecordKey:target+'/USD',observedThrough:oldReceipt};
   const result = await loadOciCostIncidentAssessment(f.db,marker);
-  assert.equal(result?.kind,'spike');
-  assert.equal(result?.expected,'2');
-  assert.equal(result?.observed,'14');
-  assert.equal(result?.baseline.usableDays,7);
+  assert.equal(result?.account.kind,'spike');
+  assert.equal(result?.account.expected,'2');
+  assert.equal(result?.account.observed,'14');
+  assert.equal(result?.account.baseline.usableDays,7);
   assert.equal(await loadOciCostIncidentAssessment(f.db,{...marker,sourceRecordKey:'different'}),null);
   assert.equal(await loadOciCostIncidentAssessment(f.db,{...marker,observedThrough:latestReceipt}),null);
   assert.equal(await loadOciCostIncidentAssessment(f.db,{...marker,currency:'EUR'}),null);
@@ -205,17 +214,17 @@ test('an empty OCI receipt removes a superseded baseline date until a newer usab
   f.baseline(day => f.record(day,'2'));
   f.record(target,'14',{receipt:latestReceipt});
   const marker = {connectionId:'one',date:target,currency:'USD',sourceRecordKey:target+'/USD',observedThrough:latestReceipt};
-  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.kind,'spike');
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.account.kind,'spike');
   f.sql.prepare("INSERT INTO oci_cost_empty_receipts VALUES ('one','2026-11-26',?)").run(latestReceipt);
   const withheld = await loadOciCostIncidentAssessment(f.db,marker);
-  assert.equal(withheld?.reason,'insufficient_baseline');
-  assert.equal(withheld?.baseline.usableDays,6);
+  assert.equal(withheld?.account.reason,'insufficient_baseline');
+  assert.equal(withheld?.account.baseline.usableDays,6);
   const [display] = (await loadOciCostAnomalies(f.db,now)).series;
   assert.equal(display?.assessment.reason,'insufficient_baseline');
   assert.equal(f.sql.prepare("SELECT reported_cost FROM cost_records WHERE source_record_key='2026-11-26/USD'").get()?.reported_cost,'2');
   f.record('2026-11-26','2',{key:'valid-again',receipt:'2026-12-02T14:00:00.000Z'});
   assert.equal((await loadOciCostAnomalies(f.db,now)).series[0]?.assessment.kind,'spike');
-  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.reason,'insufficient_baseline');
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.account.reason,'insufficient_baseline');
 });
 
 test('offsetting signed credits leave positive service and resource series independently comparable', async () => {
@@ -294,4 +303,64 @@ test('exact saved receipt covers compacted history and an account-only marker di
   [series] = (await loadOciCostAnomalies(f.db,now)).series;
   assert.equal(series?.details.state,'too_many');
   assert.equal(series?.assessment.kind,'spike');
+});
+
+test('scheduled dimensions use exact durable receipts, keep normal series and prove missing days', async () => {
+  using f = fixture();
+  f.connect();
+  const save = f.sql.prepare("INSERT INTO oci_cost_detail_receipts VALUES ('one',?,?,?)");
+  const rows = (value:string) => [['service','service/Block%20Storage',value],['resource','resource/one',value],
+    ['service','service/other','2'],['service','service/credit','-1']];
+  const proof: Array<[string,string,boolean]> = [];
+  f.baseline(day => {
+    f.record(day,'-1');
+    save.run(day+'/USD',oldReceipt,JSON.stringify(rows('2')));
+    proof.push([day+'/USD',oldReceipt,true]);
+  });
+  for (const day of ['2026-11-27','2026-11-28']) {
+    f.record(day,'-1');
+    f.detail(day,'resource/one','100');
+    if (day.endsWith('27')) save.run(day+'/USD',latestReceipt,JSON.stringify(rows('100')));
+    proof.push([day+'/USD',oldReceipt,false]);
+  }
+  f.record(target,'-2');
+  save.run(target+'/USD',oldReceipt,JSON.stringify([...rows('12'),['resource','resource/missing','90']]));
+  const marker = {connectionId:'one',date:target,currency:'USD',sourceRecordKey:target+'/USD',observedThrough:oldReceipt};
+  const assessed = await loadOciCostIncidentAssessment(f.db,marker);
+  assert.equal(assessed?.account.reason,'excluded_adjustment');
+  assert.deepEqual(assessed?.dimensions?.receipts,[...proof,[target+'/USD',oldReceipt,true]]);
+  assert.deepEqual(assessed?.dimensions?.assessments.map(x => [x.kind,x.label,x.assessment.kind,x.assessment.baseline.usableDays]).sort(),
+    [['resource','one','spike',7],['service','Block Storage','spike',7],['service','other','normal',7]]);
+  f.sql.prepare('DELETE FROM oci_cost_detail_receipts WHERE source_record_key=?').run(proof[0]![0]);
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.dimensions,null);
+});
+
+test('scheduled detail bounds preserve account assessment and require the publication cutoff', async () => {
+  using f = fixture();
+  f.connect();
+  const save = f.sql.prepare("INSERT INTO oci_cost_detail_receipts VALUES ('one',?,?,?)");
+  const set = f.sql.prepare('UPDATE oci_cost_detail_receipts SET details=? WHERE source_record_key=?');
+  const details = (n:number) => JSON.stringify(Array.from({length:n},(_,i) => ['resource','resource/'+i,'2']));
+  const boundary = '2026-12-02T00:00:00.000Z';
+  f.baseline(day => {
+    f.record(day,'1',{receipt:boundary});
+    save.run(day+'/USD',boundary,details(1));
+  });
+  const marker = {connectionId:'one',date:target,currency:'USD',sourceRecordKey:target+'/USD',observedThrough:boundary};
+  f.record(target,'10',{receipt:'2026-12-01T23:59:59.999Z',key:'early'});
+  assert.equal(await loadOciCostIncidentAssessment(f.db,{...marker,sourceRecordKey:'early',observedThrough:'2026-12-01T23:59:59.999Z'}),null);
+  f.record(target,'10',{receipt:boundary});
+  save.run(target+'/USD',boundary,details(64));
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.dimensions?.assessments.length,1);
+  for (const detail of [details(65),'[]',null]) {
+    set.run(detail,target+'/USD');
+    const result = await loadOciCostIncidentAssessment(f.db,marker);
+    assert.equal(result?.account.kind,'spike');
+    assert.equal(result?.dimensions,null);
+  }
+  set.run(details(1),target+'/USD');
+  set.run(details(2493),'2026-11-20/USD');
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.dimensions?.assessments.length,1);
+  set.run(details(2494),'2026-11-20/USD');
+  assert.equal((await loadOciCostIncidentAssessment(f.db,marker))?.dimensions,null);
 });

@@ -63,6 +63,15 @@
       <input type="checkbox" name="notify" checked={data.anomalies.enabled} />
       <span>{t(locale, 'alertRules.notify')}</span>
     </label>
+    <input type="hidden" name="ociDimensionDigestField" value="1" />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="ociDimensionDigest" checked={data.anomalies.ociDimensionDigestEnabled}
+          aria-describedby="oci-dimension-digest-description" />
+        <span>{t(locale, 'alertRules.ociDimensionDigest')}</span>
+      </label>
+      <p class="page-description" id="oci-dimension-digest-description">{t(locale, 'alertRules.ociDimensionDigestDescription')}</p>
+    </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
 </section>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import MeasurementPage from '$lib/ui/MeasurementPage.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
@@ -10,6 +11,25 @@
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
+  let costsQuery = $derived.by(() => {
+    const query = new URLSearchParams(page.url.search);
+    query.delete('/acknowledgeAnomaly');
+    return query;
+  });
+  let acknowledgeAction = $derived('?/acknowledgeAnomaly' + (costsQuery.size ? '&' + costsQuery : ''));
+
+  function incidentPageHref(index: number, cursor?: string | null) {
+    const query = new URLSearchParams(costsQuery);
+    query.delete('incident');
+    if (index > 1 && cursor) {
+      query.set('incidentPage',String(index));
+      query.set('incidentCursor',cursor);
+    } else {
+      query.delete('incidentPage');
+      query.delete('incidentCursor');
+    }
+    return '?' + query + '#anomaly-incidents-title';
+  }
 </script>
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
@@ -25,8 +45,11 @@
     <OciCostAnomalies locale={data.locale} report={data.ociAnomalies} choices={data.ociChoices} selected={data.ociConnection} />
   {/if}
   <FormFeedback locale={data.locale} feedback={form} />
-  {#if data.incidents.length}
-    <CostAnomalyIncidents locale={data.locale} incidents={data.incidents} />
+  {#if data.incidents.length || data.incidentPage > 1 || data.incidentNextKey}
+    <CostAnomalyIncidents locale={data.locale} incidents={data.incidents} currentPage={data.incidentPage}
+      previousHref={data.incidentPage > 1 ? incidentPageHref(data.incidentPage - 1,data.incidentPreviousKey) : undefined}
+      nextHref={data.incidentNextKey ? incidentPageHref(data.incidentPage + 1,data.incidentNextKey) : undefined}
+      {acknowledgeAction} />
   {/if}
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} />
