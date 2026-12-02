@@ -21,6 +21,8 @@ export const messageParamNames = {
   "dashboard.attentionLimit": ["count"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
+  "dashboard.comparisonDailyTrend": ["currency"],
+  "dashboard.comparisonNoSources": ["anthropic","oci"],
   "dashboard.costCoverageExcluded": ["connections","providers"],
   "dashboard.providerCostCoverage": ["all","covered"],
   "dashboard.seriesCount": ["count"],

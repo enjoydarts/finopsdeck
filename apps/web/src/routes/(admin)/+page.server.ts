@@ -1,8 +1,9 @@
 import type { PageServerLoad } from './$types';
 import { dashboard } from '$lib/server/data';
 import { addDisplayConversions } from '$lib/server/fx';
-import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
+import { loadDashboardForecast } from '$lib/server/fixed-cost-forecast';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
+import { loadDashboardCostComparison } from '$lib/server/cost-changes';
 import { listQuotaWindows } from '$lib/server/quota-windows';
 import { loadDashboardAttention } from '$lib/server/dashboard-attention';
 import { findProvider } from '$lib/providers';
@@ -12,8 +13,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const now = new Date();
   const attentionExpanded = url.searchParams.get('attention') === 'all';
-  const [data, forecasts, monthlyCosts, windows] = await Promise.all([
-    dashboard(DB), loadMonthlyForecastWithContracts(DB,{now}), loadMonthlyCosts(DB,{now}),
+  const [data, monthEndForecast, monthlyCosts, windows] = await Promise.all([
+    dashboard(DB), loadDashboardForecast(DB,{now}).catch(() => {
+      console.warn('dashboard_forecast_unavailable');
+      return null;
+    }), loadMonthlyCosts(DB,{now}),
     listQuotaWindows(DB,{authenticated:locals.authenticated,asOf:now.toISOString()})
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
@@ -24,17 +28,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       quotaLeaders.set(window.connectionId,window);
     }
   }
-  const [attention, metrics] = await Promise.all([
+  const [attention, metrics, costComparison] = await Promise.all([
     loadDashboardAttention(DB,{connections:data.connections,windows,now,expanded:attentionExpanded})
       .then(result => ({...result,unavailable:false}))
       .catch(() => {
         console.warn('dashboard_attention_unavailable');
         return {items:[],more:false,unavailable:true};
       }),
-    addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency)
+    addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency),
+    loadDashboardCostComparison(DB,{now,connections:data.connections}).catch(() => {
+      console.warn('dashboard_comparison_unavailable');
+      return null;
+    })
   ]);
   return {
-    ...data, forecasts: forecasts.rows.filter(row => row.forecast !== null),
+    ...data, monthEndForecast, costComparison,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, quotaLeaders:Object.fromEntries(quotaLeaders),

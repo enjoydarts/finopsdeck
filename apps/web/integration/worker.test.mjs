@@ -14,6 +14,8 @@ import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
+import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
+import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatAnomalyThresholds } from '../src/lib/alert-values.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
@@ -1214,6 +1216,49 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const preciseAlert = '/alerts?alert=' + budgetEventId;
     assert.ok(top.includes('href="' + preciseAlert + '#alert-' + budgetEventId + '"'));
     assert.match(await (await request(preciseAlert)).text(),new RegExp(`id="alert-${budgetEventId}"`));
+
+    const comparisonNow = new Date();
+    const comparisonReceived = comparisonNow.toISOString();
+    const comparisonToday = comparisonReceived.slice(0,10);
+    const monthComparison = getCostChangeWindows('monthToDate',comparisonNow);
+    const monthlyEvidence = [];
+    for (const amountSide of ['previous','current']) {
+      const window = monthComparison?.[amountSide];
+      if (!window) continue;
+      for (let start = Date.parse(window.start); start < Date.parse(window.end); start += 86_400_000) {
+        const from = new Date(start).toISOString();
+        const through = new Date(start + 86_400_000).toISOString();
+        const amount = amountSide === 'previous' ? '1.005' : '2.017';
+        monthlyEvidence.push(`('${costConnection}','overview:${from}','${comparisonReceived}','anthropic/1','provider_api',
+          '${anthropicAnalyticsCostRef}','USD','${from}','${through}','${amount}','anthropic.daily_cost',
+          'daily','account','complete','${comparisonReceived}')`);
+      }
+    }
+    const monthlyFixture = join(directory,'dashboard-monthly-insight.sql');
+    const snapshotRows = monthlyEvidence.length ? `INSERT INTO cost_records(connection_id,source_record_key,source_revision,mapping_version,
+      source_type,source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ${monthlyEvidence.join(',')};` : '';
+    await writeFile(monthlyFixture,`${snapshotRows}
+      INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        VALUES ('d0000000-0000-4000-8000-000000000023','Independent EUR fixed fee','manual','monthly',
+          '${comparisonToday}','${comparisonToday}','29.123456','EUR','included');`);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',monthlyFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const monthlyOverview = await request('/');
+    assert.equal(monthlyOverview.status,200);
+    const monthlyHtml = await monthlyOverview.text();
+    assert.match(monthlyHtml,/id="dashboard-month-comparison"/);
+    assert.match(monthlyHtml,/id="dashboard-month-forecast"/);
+    assert.match(monthlyHtml,/data-forecast-fixed-currency="EUR"/);
+    assert.ok(monthlyHtml.includes(formatAlertValue('ja','29.123456','EUR','money')));
+    if (monthComparison) {
+      const days = String((Date.parse(monthComparison.current.end) - Date.parse(monthComparison.current.start)) / 86_400_000);
+      assert.ok(monthlyHtml.includes('data-comparison-delta="' + multiplyDecimal(days,'1.012') + '"'));
+      assert.match(monthlyHtml,/data-comparison-currency="USD"/);
+      assert.match(monthlyHtml,/href="\/costs\/changes\?provider=anthropic&amp;period=monthToDate"/);
+    } else {
+      assert.match(monthlyHtml,/data-comparison-state="waiting_for_period"/);
+    }
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');

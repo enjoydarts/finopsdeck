@@ -41,7 +41,23 @@ interface VariableForecast {
   scenarioRange: { low: Money; high: Money } | null;
 }
 
+type CurrentForecastRow = Awaited<ReturnType<typeof loadCurrentForecasts>>['rows'][number];
+type DashboardForecastRow = Pick<CurrentForecastRow, 'connectionId' | 'connectionLabel' | 'providerId' | 'currency'
+  | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason'> & {
+  fixedCosts: ReturnType<typeof addFixedCosts>;
+};
+
+export interface DashboardForecastReport {
+  periodStart: string;
+  periodEnd: string;
+  rows: DashboardForecastRow[];
+  truncated: boolean;
+  more: boolean;
+  fixed: { totals: Total[]; truncated: boolean; more: boolean };
+}
+
 const linkLimit = 1000;
+const dashboardLimit = 6;
 const key = (id: string, date: string) => id + '/' + date;
 const money = (currency: string, amount = '0'): Money => ({ currency, amount });
 
@@ -127,4 +143,33 @@ export async function loadMonthlyForecastWithContracts(db: D1Database, options: 
     ...row,
     fixedCosts: fixedCosts ? addFixedCosts(row,{...fixedCosts,rows:byPayer.get(key(row.connectionId,row.currency)) ?? []}) : null
   })) };
+}
+
+function dashboardForecastRows(rows: CurrentForecastRow[]) {
+  const projected: CurrentForecastRow[] = [];
+  const unavailableByReason = new Map<CurrentForecastRow['reason'], CurrentForecastRow>();
+  const remaining: CurrentForecastRow[] = [];
+  for (const row of rows) {
+    if (row.forecast !== null) projected.push(row);
+    else if (unavailableByReason.has(row.reason)) remaining.push(row);
+    else unavailableByReason.set(row.reason, row);
+  }
+  return [...projected, ...unavailableByReason.values(), ...remaining].slice(0, dashboardLimit);
+}
+
+export async function loadDashboardForecast(db: D1Database, { now }: { now: Date }): Promise<DashboardForecastReport> {
+  const [variable, fixed] = await Promise.all([loadCurrentForecasts(db, { now }), loadFixedCostForecast(db, now)]);
+  const rows = dashboardForecastRows(variable.rows).map(row => ({
+    connectionId: row.connectionId, connectionLabel: row.connectionLabel, providerId: row.providerId,
+    currency: row.currency, forecast: row.forecast, scenarioRange: row.scenarioRange, observedDays: row.observedDays,
+    observedThrough: row.observedThrough, lastObservedAt: row.lastObservedAt, reason: row.reason,
+    fixedCosts: addFixedCosts(row, fixed)
+  }));
+  return {
+    periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows,
+    truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
+    fixed: {
+      totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit
+    }
+  };
 }

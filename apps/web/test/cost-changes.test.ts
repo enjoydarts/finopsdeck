@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
-import { loadCostChanges } from '../src/lib/server/cost-changes.ts';
+import { loadCostChanges, loadDashboardCostComparison } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
@@ -17,12 +17,16 @@ function fixture(provider: 'oci'|'anthropic') {
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
-  const db = {prepare(query: string) { return {
-    bind: (...values: SQLInputValue[]) => ({
-      all: () => ({results:sql.prepare(query).all(...values)}),
-      first: () => sql.prepare(query).get(...values) ?? null
-    })
-  }; }} as unknown as D1Database;
+  const queries: string[] = [];
+  const db = {prepare(query: string) {
+    queries.push(query);
+    return {
+      bind: (...values: SQLInputValue[]) => ({
+        all: () => ({results:sql.prepare(query).all(...values)}),
+        first: () => sql.prepare(query).get(...values) ?? null
+      })
+    };
+  }} as unknown as D1Database;
   function connect(id = 'one') {
     sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected','2026-01-01',0)")
       .run(id,provider,id);
@@ -44,8 +48,132 @@ function fixture(provider: 'oci'|'anthropic') {
       period_start,period_end,observed_at) VALUES ('one',?,?,'cost','money',?,'USD','api','actual','resource','complete',?,?,?)`)
       .run(metric,resource,amount,midnight(date),tomorrow(date),receipt);
   }
-  return {db,sql,connect,reading,detail,[Symbol.dispose]:() => sql.close()};
+  return {db,sql,queries,connect,reading,detail,[Symbol.dispose]:() => sql.close()};
 }
+
+test('OCI detail and overview wait for eligible days in the current UTC month', async () => {
+  using f = fixture('oci');
+  f.connect();
+  for (const wallDate of ['2026-12-01T12:00Z','2026-12-03T00:10:00+09:00','2026-12-03T23:59Z']) {
+    const now = new Date(wallDate);
+    const detail = await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now});
+    assert.equal(detail.state,'unavailable');
+    assert.equal(detail.windows,null);
+    const reports = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'oci'}]});
+    assert.deepEqual(reports,[{
+      provider:'oci',connection:null,windows:null,state:'waiting_for_period',comparisons:[],gaps:[],more:false
+    }]);
+  }
+  assert.equal(f.queries.length,0);
+});
+
+test('the dashboard uses one native ledger read per listed comparison provider, with exact detail parity', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const asOf = new Date('2026-12-04T15:00Z');
+  for (const [currency, previous, current] of [
+    ['USD','8000000000000000.000000000000000008','9000000000000000.000000000000000009'],
+    ['EUR','0','0'],
+    ['JPY','-2','-4']
+  ] as const) {
+    f.reading({date:'2026-11-01',key:'prior-' + currency,amount:previous,currency,observedAt:asOf.toISOString()});
+    f.reading({date:'2026-12-01',key:'current-' + currency,amount:current,currency,observedAt:asOf.toISOString()});
+  }
+  f.reading({date:'2026-12-01',key:'gap',amount:'5',currency:'GBP',observedAt:asOf.toISOString()});
+  f.reading({date:'2026-12-02',key:'still-open',amount:'90',observedAt:asOf.toISOString()});
+  const reports = await loadDashboardCostComparison(f.db,{now:asOf,connections:[
+    {providerId:'oci'},{providerId:'anthropic'},{providerId:'oci'},{providerId:'vercel'}
+  ]});
+  assert.equal(f.queries.length,2);
+  assert.ok(f.queries.every(query => query.includes('cost_records') && query.includes('LIMIT 513') &&
+    !/project_allocation|oci_cost_detail_receipts|fx_ecb/.test(query)));
+  assert.equal(reports.length,2);
+  const report = reports.find(row => row.provider === 'oci')!;
+  const absent = reports.find(row => row.provider === 'anthropic')!;
+  assert.equal(absent.state,'no_connection');
+  assert.equal(report.state,'ready');
+  assert.deepEqual(report.connection,{id:'one',label:'one'});
+  assert.deepEqual(report.comparisons,[
+    {currency:'EUR',current:'0',previous:'0',delta:'0',relativeChange:null,samples:[
+      {date:'2026-11-01',amount:'0'},{date:'2026-12-01',amount:'0'}]},
+    {currency:'JPY',current:'-4',previous:'-2',delta:'-2',relativeChange:null,samples:[
+      {date:'2026-11-01',amount:'-2'},{date:'2026-12-01',amount:'-4'}]},
+    {currency:'USD',current:'9000000000000000.000000000000000009',previous:'8000000000000000.000000000000000008',
+      delta:'1000000000000000.000000000000000001',relativeChange:'0.125',samples:[
+        {date:'2026-11-01',amount:'8000000000000000.000000000000000008'},
+        {date:'2026-12-01',amount:'9000000000000000.000000000000000009'}]}
+  ]);
+  assert.deepEqual(report.gaps,[{currency:'GBP',currentObservedDays:1,previousObservedDays:0}]);
+  assert.equal(report.more,false);
+  const detailed = await loadCostChanges(f.db,{provider:'oci',period:'monthToDate',now:asOf});
+  assert.deepEqual(report.windows,detailed.windows);
+  assert.deepEqual(report.gaps,detailed.gaps);
+  const native = ({currency,current,previous,delta}:typeof report.comparisons[number]) => ({currency,current,previous,delta});
+  assert.deepEqual(report.comparisons.map(native),detailed.comparisons.map(({currency,current,previous,delta}) => ({currency,current,previous,delta})));
+});
+
+test('the dashboard preserves missing and ambiguous account evidence without chart values', async () => {
+  using f = fixture('anthropic');
+  const now = new Date('2026-12-02T15:00Z');
+  const connections = [{providerId:'anthropic'}];
+  assert.deepEqual(await loadDashboardCostComparison(f.db,{now,connections:[]}),[]);
+  assert.equal(f.queries.length,0);
+  f.connect();
+  f.reading({date:'2026-12-01',amount:'0',observedAt:now.toISOString()});
+  const [unavailable] = await loadDashboardCostComparison(f.db,{now,connections});
+  assert.equal(unavailable?.state,'unavailable');
+  assert.deepEqual(unavailable?.gaps,[{currency:'USD',currentObservedDays:1,previousObservedDays:0}]);
+  assert.deepEqual(unavailable?.comparisons,[]);
+  f.connect('two');
+  const [ambiguous] = await loadDashboardCostComparison(f.db,{now,connections});
+  assert.equal(ambiguous?.state,'ambiguous_scope');
+  assert.equal(ambiguous?.connection,null);
+  assert.deepEqual(ambiguous?.comparisons,[]);
+});
+
+test('the dashboard caps currencies while retaining exact totals and complete chart series', async () => {
+  using f = fixture('oci');
+  f.connect();
+  const now = new Date('2026-12-31T12:00Z');
+  const observedAt = now.toISOString();
+  const amount = '1' + '0'.repeat(223) + '.5';
+  const pairs = ['AUD','CAD','CHF','EUR','GBP','JPY','NOK','USD'];
+  for (const currency of pairs) {
+    for (const month of ['2026-11','2026-12']) {
+      for (let day = 1; day <= 28; day++) {
+        const date = month + '-' + String(day).padStart(2,'0');
+        f.reading({date,key:currency + date,amount,currency,observedAt});
+      }
+    }
+  }
+  const reports = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'oci'}]});
+  const [report] = reports;
+  assert.equal(report?.state,'ready');
+  assert.equal(report?.more,true);
+  assert.equal(report?.comparisons.length,6);
+  assert.ok(Buffer.byteLength(JSON.stringify(reports)) <= 64 * 1024);
+  assert.ok(report.comparisons.some(row => row.samples.length === 0));
+  for (const row of report.comparisons) {
+    assert.equal(row.delta,'0');
+    assert.equal(row.current,'28' + '0'.repeat(221) + '14');
+    assert.equal(row.previous,row.current);
+    assert.ok(row.samples.length === 0 || row.samples.length === 56);
+  }
+});
+
+test('the dashboard surfaces ledger overflow without summarizing the incomplete result', async () => {
+  using f = fixture('oci');
+  f.connect();
+  for (let revision = 0; revision < 513; revision++) {
+    f.reading({date:'2026-12-01',key:'receipt-' + revision,amount:'0'});
+  }
+  const [report] = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'oci'}]});
+  assert.equal(report?.state,'too_many');
+  assert.equal(report?.more,true);
+  assert.deepEqual(report?.comparisons,[]);
+  assert.deepEqual(report?.gaps,[]);
+  assert.equal(f.queries.length,1);
+});
 
 test('latest Anthropic revisions, reported zero, negative costs and historical project weights reconcile exactly', async () => {
   using f = fixture('anthropic');

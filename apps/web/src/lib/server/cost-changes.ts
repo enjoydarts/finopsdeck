@@ -1,18 +1,23 @@
-import { compareCostChanges, getCostChangeWindows, type CostChangePeriod } from '../../../../../packages/pricing/src/cost-changes.ts';
+import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
+  type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostReading } from './daily-cost-evidence.ts';
+import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
 export const costChangeProviders = ['oci','anthropic'] as const;
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
-const dayMilliseconds = 86_400_000;
 const comparisonBytesLimit = 64 * 1024;
+const dashboardCurrencyLimit = 6;
+const dashboardReportBytesLimit = Math.floor((comparisonBytesLimit - 3) / costChangeProviders.length);
 const maximumRateAgeDays = 7;
+const reportBytes = (report: unknown) => new TextEncoder().encode(JSON.stringify(report)).byteLength;
 // MCP represents this report as both JSON text and structured content.
-const reportFits = (report: unknown) => new TextEncoder().encode(JSON.stringify(report)).byteLength <= comparisonBytesLimit;
+const reportFits = (report: unknown) => reportBytes(report) <= comparisonBytesLimit;
 
 type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number];
+type NativeSummary = ReturnType<typeof compareNativeCostChanges>;
+type CoverageGap = NativeSummary['gaps'][number];
 type ExchangeRateEvidence = { date: string; rateDate: string; rate: string; source: string };
 type ExchangeComparison = { currency: string } & (
   { state: 'missing_rate'; missingDates: string[] } |
@@ -26,32 +31,94 @@ interface ExchangeReport {
   comparisons: ExchangeComparison[];
 }
 
+export interface DashboardCostComparisonReport {
+  provider: Provider;
+  connection: DailyCostEvidenceReport['connection'];
+  windows: CostChangeWindows | null;
+  state: State | 'waiting_for_period';
+  comparisons: NativeSummary['comparisons'];
+  gaps: CoverageGap[];
+  more: boolean;
+}
+
+function comparisonWindows(provider: Provider, period: CostChangePeriod, now: Date) {
+  // OCI reports can take up to 48 hours to appear.
+  return getCostChangeWindows(period,now,provider === 'oci' ? 2 : 0);
+}
+
+function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
+  includeProjects = false) {
+  return loadDailyCostEvidence(db,{
+    provider,start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
+    exclude:{start:windows.previous.end,end:windows.current.start},includeProjects
+  });
+}
+
+function includeAbsentCurrencyGaps(evidence: DailyCostEvidenceReport, gaps: CoverageGap[]) {
+  const observedCurrencies = new Set(evidence.rows.map(row => row.currency));
+  const absentCurrencies = evidence.currencies.filter(currency => !observedCurrencies.has(currency));
+  return [...gaps,...absentCurrencies.map(currency => ({currency,currentObservedDays:0,previousObservedDays:0}))]
+    .sort((a,b) => a.currency.localeCompare(b.currency));
+}
+
+export function loadDashboardCostComparison(db: D1Database, {now,connections}: {
+  now: Date; connections: readonly {providerId:string}[];
+}): Promise<DashboardCostComparisonReport[]> {
+  const providers = new Set(connections.map(({providerId}) => providerId));
+  return Promise.all(costChangeProviders.filter(provider => providers.has(provider))
+    .map(provider => loadDashboardProviderComparison(db,provider,now)));
+}
+
+async function loadDashboardProviderComparison(db: D1Database, provider: Provider, now: Date): Promise<DashboardCostComparisonReport> {
+  const windows = comparisonWindows(provider,'monthToDate',now);
+  const empty = (state: DashboardCostComparisonReport['state'], connection: DashboardCostComparisonReport['connection'] = null) =>
+    ({provider,connection,windows,state,comparisons:[],gaps:[],more:state === 'too_many'});
+  if (!windows) return empty('waiting_for_period');
+
+  const evidence = await loadComparisonEvidence(db,provider,windows,now);
+  if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
+  const { comparisons, gaps } = compareNativeCostChanges(windows,evidence.rows);
+  const allGaps = includeAbsentCurrencyGaps(evidence,gaps);
+  const report: DashboardCostComparisonReport = {
+    ...empty(comparisons.length ? 'ready' : 'unavailable',evidence.connection),
+    comparisons:comparisons.slice(0,dashboardCurrencyLimit).map(({samples: _samples,...totals}) => ({...totals,samples:[]})),
+    gaps:allGaps.slice(0,Math.max(0,dashboardCurrencyLimit - comparisons.length)),
+    more:comparisons.length + allGaps.length > dashboardCurrencyLimit
+  };
+  let remainingBytes = dashboardReportBytesLimit - reportBytes(report);
+  if (remainingBytes < 0) return empty('too_many');
+  for (const [index,row] of report.comparisons.entries()) {
+    const { samples } = comparisons[index]!;
+    // The empty array brackets are already in the report, so count only the contents.
+    const sampleBytes = reportBytes(samples) - 2;
+    if (sampleBytes > remainingBytes) {
+      report.more = true;
+      continue;
+    }
+    row.samples = samples;
+    remainingBytes -= sampleBytes;
+  }
+  return report;
+}
+
 export async function loadCostChanges(db: D1Database, options: {
   provider: Provider; period: CostChangePeriod; now?: Date; displayCurrency?: string;
 }) {
   const {provider,period,now = new Date(),displayCurrency} = options;
   const oci = provider === 'oci';
-  // OCI says reports can take up to 48 hours to appear. Close a comparison at
-  // the latest UTC boundary old enough for that reporting schedule.
-  const windows = getCostChangeWindows(period,new Date(now.getTime() - (oci ? 2 * dayMilliseconds : 0)));
+  const windows = comparisonWindows(provider,period,now);
   const requestedFx: ExchangeReport | undefined = displayCurrency ? {currency:displayCurrency,state:'ready',comparisons:[]} : undefined;
   const empty = (state: State, connection: {id:string;label:string} | null = null) =>
     ({provider,period,windows,state,connection,comparisons:[],gaps:[],fx:requestedFx});
   if (!windows) return empty('unavailable');
 
-  const evidence = await loadDailyCostEvidence(db,{
-    provider,start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
-    exclude:{start:windows.previous.end,end:windows.current.start},includeProjects:true
-  });
+  const evidence = await loadComparisonEvidence(db,provider,windows,now,true);
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const {rows,connection} = evidence;
   const {comparisons,gaps} = compareCostChanges(windows,rows);
-  const observedCurrencies = new Set(rows.map(row => row.currency));
-  const absentCurrencies = evidence.currencies.filter(currency => !observedCurrencies.has(currency));
   let report = {
     provider,period,windows,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
-    comparisons,gaps:[...gaps,...absentCurrencies.map(currency => ({currency,currentObservedDays:0,previousObservedDays:0}))]
-      .sort((a,b) => a.currency.localeCompare(b.currency)),
+    comparisons,gaps:includeAbsentCurrencyGaps(evidence,gaps),
     fx: undefined as ExchangeReport | undefined
   };
   if (!reportFits(report)) return empty('too_many',connection);

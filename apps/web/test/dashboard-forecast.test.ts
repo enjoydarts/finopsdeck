@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { linkContractCharge, listEligibleCharges, saveContract } from '../src/lib/server/contracts.ts';
+import * as forecasts from '../src/lib/server/fixed-cost-forecast.ts';
+
+const now = new Date('2028-02-04T17:00:00.000Z');
+const money = (amount: string, currency = 'USD') => ({ amount, currency });
+const monthlyTerms = {
+  name: 'Monthly subscription', projectId: null, url: null, cadence: 'monthly', startsOn: '2028-02-01',
+  firstRenewalOn: '2028-02-02', endsOn: null, amount: '10.25', currency: 'USD',
+  taxTreatment: 'exempt', taxAmount: null
+} as const;
+
+function fixture() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+  for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
+  }
+  let reads = 0;
+  function prepare(sql: string, params: SQLInputValue[] = []) {
+    const statement = sqlite.prepare(sql);
+    return {
+      bind: (...values: SQLInputValue[]) => prepare(sql, values),
+      all: () => {
+        reads++;
+        return { results: statement.all(...params) };
+      },
+      first: () => statement.get(...params) ?? null
+    };
+  }
+  const db = { prepare } as unknown as D1Database;
+
+  function connect(id: string, providerId = 'anthropic') {
+    sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES (?,?,?,'connected','2028-01-01T00:00:00.000Z',0)`).run(id, providerId, id);
+  }
+  function usage(id: string, days: number[], payer = id, cost = '2') {
+    const insert = sqlite.prepare(`INSERT INTO cost_records
+      (connection_id,source_record_key,source_revision,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+        charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,?,'anthropic/1','provider_api',?,?,'USD',?,?,?,'anthropic.daily_cost','daily','account','complete',?)`);
+    for (const day of days) {
+      const observed = `2028-02-0${day + 1}T12:00:00.000Z`;
+      insert.run(id, 'usage-' + day, observed, anthropicAnalyticsCostRef, payer,
+        `2028-02-0${day}T00:00:00.000Z`, `2028-02-0${day + 1}T00:00:00.000Z`, cost, observed);
+    }
+  }
+  async function manual(currency = 'USD', options: { amount?: string; firstRenewalOn?: string } = {}) {
+    const created = await saveContract(db, { ...monthlyTerms, ...options, currency, billingMode: 'manual', connectionId: null });
+    assert.equal(created.status, 'saved');
+  }
+  async function linkCharge(connectionId: string) {
+    const created = await saveContract(db, { ...monthlyTerms, billingMode: 'connection', connectionId });
+    assert.equal(created.status, 'saved');
+    sqlite.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,reported_date,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,'invoice','anthropic/1','provider_api','https://example.test/invoice',?,'USD','2028-02-02',
+        '10.25','anthropic.invoice','billing_cycle','account','complete','2028-02-02T12:00:00.000Z')`).run(connectionId, connectionId);
+    const [charge] = await listEligibleCharges(db, created.id, monthlyTerms.firstRenewalOn);
+    assert.ok(charge);
+    assert.equal(await linkContractCharge(db, created.id, 1, monthlyTerms.firstRenewalOn, charge.sourceRecordKey, charge.evidence), true);
+  }
+  return {
+    sqlite, db, connect, usage, manual, linkCharge,
+    async load() {
+      const before = reads;
+      const report = await forecasts.loadDashboardForecast(db, { now });
+      assert.equal(reads - before, 3);
+      return report;
+    },
+    [Symbol.dispose]: () => sqlite.close()
+  };
+}
+
+test('shows original-currency manual renewals even when the month has no eligible variable forecast', async () => {
+  using f = fixture();
+  f.connect('synthetic', 'fixture');
+  f.usage('synthetic', [1, 2, 3]);
+  assert.equal((await saveContract(f.db, {
+    ...monthlyTerms, billingMode: 'connection', connectionId: 'synthetic'
+  })).status, 'invalid');
+  assert.deepEqual(await f.load(), {
+    periodStart: '2028-02-01', periodEnd: '2028-03-01',
+    rows: [], truncated: false, more: false, fixed: { totals: [], truncated: false, more: false }
+  });
+  await f.manual('EUR', { amount: '9007199254740993.123456789' });
+  await f.manual('EUR', { amount: '0.000000001' });
+  await f.manual('USD', { firstRenewalOn: '2028-03-01' });
+  const report = await f.load();
+  assert.deepEqual(report.rows, []);
+  assert.deepEqual(report.fixed, {
+    totals: [{ currency: 'EUR', billed: money('0', 'EUR'), scheduled: money('9007199254740993.12345679', 'EUR'), unresolved: 0 }],
+    truncated: false, more: false
+  });
+});
+
+test('counts a matched charge once and leaves changed fees out of account projections and fixed totals', async () => {
+  using f = fixture();
+  for (const id of ['account', 'overlap', 'review']) {
+    f.connect(id);
+    f.usage(id, [1, 2, 3], id === 'overlap' ? 'account' : id);
+  }
+  await f.linkCharge('account');
+  await f.linkCharge('review');
+  f.sqlite.exec("UPDATE cost_records SET billed_cost = '11' WHERE connection_id = 'review' AND source_record_key = 'invoice'");
+  await f.manual();
+
+  const { rows, fixed } = await f.load();
+  assert.deepEqual(rows, [
+    {
+      connectionId: 'account', connectionLabel: 'account', providerId: 'anthropic', currency: 'USD',
+      forecast: money('58'), scenarioRange: { low: money('58'), high: money('58') },
+      observedDays: 3, observedThrough: '2028-02-04', lastObservedAt: '2028-02-04T12:00:00.000Z', reason: 'projected',
+      fixedCosts: {
+        billed: money('10.25'), scheduled: money('0'), unresolved: 0, monthEndTotal: money('68.25'),
+        scenarioRange: { low: money('68.25'), high: money('68.25') }
+      }
+    },
+    {
+      connectionId: 'overlap', connectionLabel: 'overlap', providerId: 'anthropic', currency: 'USD',
+      forecast: money('58'), scenarioRange: { low: money('58'), high: money('58') },
+      observedDays: 3, observedThrough: '2028-02-04', lastObservedAt: '2028-02-04T12:00:00.000Z', reason: 'projected',
+      fixedCosts: null
+    },
+    {
+      connectionId: 'review', connectionLabel: 'review', providerId: 'anthropic', currency: 'USD',
+      forecast: money('58'), scenarioRange: { low: money('58'), high: money('58') },
+      observedDays: 3, observedThrough: '2028-02-04', lastObservedAt: '2028-02-04T12:00:00.000Z', reason: 'projected',
+      fixedCosts: { billed: money('0'), scheduled: money('0'), unresolved: 1, monthEndTotal: null, scenarioRange: null }
+    }
+  ]);
+  assert.deepEqual(fixed.totals, [{ currency: 'USD', billed: money('10.25'), scheduled: money('10.25'), unresolved: 1 }]);
+});
+
+test('prioritizes usable forecasts and shows representative gaps within the display limit', async () => {
+  using f = fixture();
+  for (const [id, days] of [
+    ['a', [1]], ['b', [1]], ['c', [1]], ['d', [1]], ['e', [1, 3]], ['f', [1, 2, 3]], ['g', [1]], ['h', [2]]
+  ] as const) {
+    f.connect(id);
+    f.usage(id, [...days], id, '0');
+  }
+  for (const currency of ['AUD', 'CAD', 'CHF', 'EUR', 'GBP', 'JPY', 'USD']) await f.manual(currency);
+  const report = await f.load();
+  assert.deepEqual(report.rows.map(row => [row.connectionId, row.reason, row.forecast]), [
+    ['f', 'projected', money('0')], ['a', 'stale_history', null], ['e', 'incomplete_history', null],
+    ['h', 'insufficient_days', null], ['b', 'stale_history', null], ['c', 'stale_history', null]
+  ]);
+  assert.equal(report.more, true);
+  assert.equal(report.truncated, false);
+  assert.deepEqual(report.fixed.totals.map(total => total.currency), ['AUD', 'CAD', 'CHF', 'EUR', 'GBP', 'JPY']);
+  assert.equal(report.fixed.more, true);
+  assert.equal(report.fixed.truncated, false);
+});
+
+test('withholds projections when their evidence exceeds the read limit and keeps independent fixed totals', async () => {
+  using f = fixture();
+  for (let index = 0; index < 101; index++) {
+    const id = String(index);
+    f.connect(id);
+    f.usage(id, [1]);
+  }
+  await f.manual();
+  const report = await f.load();
+  assert.equal(report.truncated, true);
+  assert.equal(report.more, false);
+  assert.deepEqual(report.rows, []);
+  assert.deepEqual(report.fixed, {
+    totals: [{ currency: 'USD', billed: money('0'), scheduled: money('10.25'), unresolved: 0 }],
+    truncated: false, more: false
+  });
+});
+
+test('exposes a fixed-cost read limit without withholding the underlying variable forecast', async () => {
+  using f = fixture();
+  f.connect('account');
+  f.usage('account', [1, 2, 3]);
+  f.sqlite.exec(`
+    WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i < 1001)
+    INSERT INTO fixed_contracts
+      (id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment,archived_at)
+    SELECT 'expired-' || i,'Expired','connection','monthly','2028-02-01','2028-02-02','10.25','USD','exempt','2028-02-03'
+      FROM rows;
+    INSERT INTO contract_charge_links
+      (id,contract_id,renewal_on,connection_id,source_record_key,provider_id,charge_key,snapshot,observed_at,linked_at)
+    SELECT id,id,'2028-02-02','account',id,'anthropic',id,'{"amount":"10.25","currency":"USD"}','2028-02-02','2028-02-02'
+      FROM fixed_contracts;`);
+  const report = await f.load();
+  assert.deepEqual(report.rows[0]?.forecast, money('58'));
+  assert.deepEqual(report.rows[0]?.fixedCosts, {
+    billed: null, scheduled: null, unresolved: null, monthEndTotal: null, scenarioRange: null
+  });
+  assert.deepEqual(report.fixed, { totals: [], truncated: true, more: false });
+});

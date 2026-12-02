@@ -2,11 +2,13 @@
   import { formatCalendarDate, formatDateTime, t, type Locale } from '$lib/i18n';
   import type { MetricChartOptions } from './metric-chart';
 
-  let { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue }: MetricChartOptions & {
+  let { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue, disclosureLabel }: MetricChartOptions & {
     locale: Locale;
     timeZone: string;
+    disclosureLabel?: string;
   } = $props();
 
+  let open = $state(false);
   const sameDate = $derived(Map.groupBy(samples, sample => sample.at));
 
   function draw(canvas: HTMLCanvasElement) {
@@ -27,13 +29,18 @@
   }
 </script>
 
+{#snippet plot()}
+  <div class="plot" role="img" aria-label={label}>
+    <canvas {@attach draw} aria-hidden="true"></canvas>
+  </div>
+{/snippet}
+
 {#if samples.length}
   <div class="metric-series">
-    <div class="plot" role="img" aria-label={label}>
-      <canvas {@attach draw} aria-hidden="true"></canvas>
-    </div>
-    <details>
-      <summary>{t(locale, 'connections.collectionHistory')}</summary>
+    {#if !disclosureLabel}{@render plot()}{/if}
+    <details bind:open>
+      <summary>{disclosureLabel ?? t(locale, 'connections.collectionHistory')}</summary>
+      {#if disclosureLabel && open}{@render plot()}{/if}
       <div class="readings">
         <table aria-label={label}>
           <thead>

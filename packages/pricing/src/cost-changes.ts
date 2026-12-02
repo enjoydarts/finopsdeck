@@ -1,14 +1,17 @@
 import { allocateMoney, addDecimal, subtractDecimal, type Weight } from './index.ts';
+import { divideDecimal } from './decimal.ts';
 
 export const costChangePeriods = ['day', 'week', 'monthToDate', 'month'] as const;
 export type CostChangePeriod = typeof costChangePeriods[number];
 type Window = { start: string; end: string };
 export type CostChangeWindows = { current: Window; previous: Window };
 type Component = { id: string; label: string; amount: string };
-export interface CostChangeReading {
+interface NativeCostReading {
   date: string;
   currency: string;
   amount: string;
+}
+export interface CostChangeReading extends NativeCostReading {
   projects: readonly (Weight & { projectName: string })[];
   services?: readonly Component[];
   resources?: readonly Component[];
@@ -18,16 +21,18 @@ const day = 86_400_000;
 const isoDate = (time: number) => new Date(time).toISOString().slice(0, 10);
 const windowOf = (start: number, end: number): Window => ({ start: isoDate(start), end: isoDate(end) });
 
-/** Both endpoints are UTC dates. The end and the cutoff day are excluded. */
-export function getCostChangeWindows(period: CostChangePeriod, cutoff: Date): CostChangeWindows | null {
-  if (!Number.isFinite(cutoff.getTime())) return null;
-  const end = Math.floor(cutoff.getTime() / day) * day;
+/** The exclusive cutoff is a UTC day. Month-to-date stays in the current UTC month despite reporting lag. */
+export function getCostChangeWindows(period: CostChangePeriod, now: Date, reportingLagDays = 0): CostChangeWindows | null {
+  const time = now.getTime();
+  if (!Number.isFinite(time) || !Number.isSafeInteger(reportingLagDays) || reportingLagDays < 0) return null;
+  const today = Math.floor(time / day) * day;
+  const end = today - reportingLagDays * day;
   if (period === 'day' || period === 'week') {
     const length = period === 'day' ? day : 7 * day;
     const start = end - length;
     return { current: windowOf(start, end), previous: windowOf(start - length, start) };
   }
-  const month = new Date(end);
+  const month = new Date(period === 'monthToDate' ? today : end);
   const start = month.setUTCDate(1);
   const previous = month.setUTCMonth(month.getUTCMonth() - 1);
   if (period === 'month') {
@@ -35,7 +40,7 @@ export function getCostChangeWindows(period: CostChangePeriod, cutoff: Date): Co
     return { current: windowOf(previous, start), previous: windowOf(earlier, previous) };
   }
   const elapsed = Math.min(end - start, start - previous);
-  return elapsed ? { current: windowOf(start, start + elapsed), previous: windowOf(previous, previous + elapsed) } : null;
+  return elapsed > 0 ? { current: windowOf(start, start + elapsed), previous: windowOf(previous, previous + elapsed) } : null;
 }
 
 type Side = keyof CostChangeWindows;
@@ -79,9 +84,8 @@ function projectShares(reading: CostChangeReading): Component[] {
   }));
 }
 
-/** Compare a single canonical account and monetary axis, retaining each original currency separately. */
-export function compareCostChanges(windows: CostChangeWindows, readings: readonly CostChangeReading[]) {
-  const comparisons: Comparison[] = [];
+function comparableCosts<Reading extends NativeCostReading>(windows: CostChangeWindows, readings: readonly Reading[]) {
+  const complete: { currency: string; total: Totals; readings: Reading[] }[] = [];
   const gaps: Gap[] = [];
   const sides = new Map<string, Side>();
   const expected = { previous: 0, current: 0 };
@@ -108,12 +112,34 @@ export function compareCostChanges(windows: CostChangeWindows, readings: readonl
       const side = sides.get(row.date)!;
       total[side] = addDecimal(total[side], row.amount);
     }
-    comparisons.push({
-      currency, ...change(total),
-      projects: breakdown(usable, sides, total, projectShares),
-      services: breakdown(usable, sides, total, row => row.services ?? []),
-      resources: breakdown(usable, sides, total, row => row.resources ?? [])
-    });
+    complete.push({ currency, total, readings: usable });
   }
+  return { complete, gaps, sides };
+}
+
+/** Compare a single canonical account and monetary axis, retaining each original currency separately. */
+export function compareCostChanges(windows: CostChangeWindows, readings: readonly CostChangeReading[]) {
+  const { complete, gaps, sides } = comparableCosts(windows, readings);
+  const comparisons: Comparison[] = complete.map(({ currency, total, readings }) => ({
+    currency, ...change(total),
+    projects: breakdown(readings, sides, total, projectShares),
+    services: breakdown(readings, sides, total, row => row.services ?? []),
+    resources: breakdown(readings, sides, total, row => row.resources ?? [])
+  }));
+  return { comparisons, gaps };
+}
+
+export function compareNativeCostChanges(windows: CostChangeWindows, readings: readonly NativeCostReading[]) {
+  const { complete, gaps } = comparableCosts(windows, readings);
+  const comparisons = complete.map(({ currency, total, readings }) => {
+    const totals = change(total);
+    return {
+      currency, ...totals,
+      relativeChange: totals.previous === '0' || totals.previous.startsWith('-')
+        // Four ratio decimals equal the dashboard's two percentage decimals. Round from the exact operands once.
+        ? null : divideDecimal(totals.delta, totals.previous, 4),
+      samples: readings.map(({ date, amount }) => ({ date, amount }))
+    };
+  });
   return { comparisons, gaps };
 }

@@ -8,6 +8,7 @@
   import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { metricName, metricValue, providerName } from '$lib/ui/measurements';
   import DashboardAttention from './DashboardAttention.svelte';
+  import DashboardMonth from './DashboardMonth.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -27,11 +28,6 @@
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
   let providerHealth = $derived([...Map.groupBy(data.connections, connection => connection.providerId)]);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
-  let loneForecast = $derived.by(() => {
-    if (data.forecasts.length !== 1) return null;
-    const row = data.forecasts[0];
-    return row.fixedCosts ? row.fixedCosts.monthEndTotal : row.forecast;
-  });
   let calendarMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
     .format(new Date(data.monthlyCosts.periodStart)));
   let collected = $derived(data.monthlyCosts.collected);
@@ -142,17 +138,9 @@
       </a>
     </article>
   {/each}
-  <article class="panel headline">
-    <h2>{t(locale, 'forecast.title')}</h2>
-    <p class="headline-value">{loneForecast ? formatMoney(locale,loneForecast.currency,loneForecast.amount)
-      : data.forecasts.length ? t(locale,'dashboard.seriesCount',{count:formatNumber(locale,data.forecasts.length)})
-      : t(locale,'common.emptyValue')}</p>
-    {#if !data.forecasts.length}
-      <p class="headline-caption">{t(locale,'forecast.empty')}</p>
-    {/if}
-    <a href="/costs#forecast-title" class="headline-caption">{t(locale, 'forecast.details')}</a>
-  </article>
 </section>
+
+<DashboardMonth {locale} comparison={data.costComparison} forecast={data.monthEndForecast} />
 
 {#if data.monthlyCosts.billingCycles.length}
   <section class="panel" aria-labelledby="billing-cycles-title">
@@ -316,6 +304,12 @@
 
 
 <style>
+  @media (min-width: 1091px) {
+    .headline-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 621px) and (max-width: 1090px) {
+    [data-calendar-month-costs] { grid-row: span 2; }
+  }
   .calendar-breakdown { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
   .calendar-breakdown div { margin-block-end: 0.5rem; }
   .calendar-breakdown dt { font-weight: 600; }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareCostChanges, getCostChangeWindows, type CostChangeReading } from '../src/cost-changes.ts';
+import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangeReading } from '../src/cost-changes.ts';
 
 const windows = {
   previous: { start: '2026-11-29', end: '2026-11-30' },
@@ -30,9 +30,42 @@ test('monthly windows respect leap days, unequal months and first-day cutoffs', 
   });
 });
 
+test('a delayed month-to-date cutoff only limits days in the current UTC month', () => {
+  assert.equal(getCostChangeWindows('monthToDate', new Date('2026-12-02T00:10:00+09:00'), 2), null);
+  assert.equal(getCostChangeWindows('monthToDate', new Date('2026-12-03T23:59Z'), 2), null);
+  assert.deepEqual(getCostChangeWindows('monthToDate', new Date('2026-12-04T00:00Z'), 2), {
+    previous: { start: '2026-11-01', end: '2026-11-02' }, current: { start: '2026-12-01', end: '2026-12-02' }
+  });
+  assert.deepEqual(getCostChangeWindows('monthToDate', new Date('2024-03-31T23:59Z'), 2), {
+    previous: { start: '2024-02-01', end: '2024-02-29' }, current: { start: '2024-03-01', end: '2024-03-29' }
+  });
+  assert.deepEqual(getCostChangeWindows('monthToDate', new Date('2026-03-31T23:59Z'), 2), {
+    previous: { start: '2026-02-01', end: '2026-03-01' }, current: { start: '2026-03-01', end: '2026-03-29' }
+  });
+  assert.deepEqual(getCostChangeWindows('month', new Date('2026-12-02T00:10:00+09:00'), 2), {
+    previous: { start: '2026-09-01', end: '2026-10-01' }, current: { start: '2026-10-01', end: '2026-11-01' }
+  });
+});
+
+test('reporting lag must be a nonnegative whole number of days', () => {
+  for (const lag of [-1,0.5,Number.NaN]) {
+    assert.equal(getCostChangeWindows('day',new Date('2026-12-05'),lag),null);
+  }
+});
+
 function reading(date: string, amount: string, currency = 'USD'): CostChangeReading {
   return { date, currency, amount, projects: [] };
 }
+
+test('month overview ratios round once at the final percentage precision and keep large values exact', () => {
+  const relative = (previous:string,current:string) => compareNativeCostChanges(windows,[
+    reading('2026-11-29',previous),reading('2026-11-30',current)
+  ]).comparisons[0]?.relativeChange;
+  assert.equal(relative('2000000000000000000','2000099999999999999.9'),'0');
+  assert.equal(relative('20000','20001'),'0');
+  assert.equal(relative('20000','20003'),'0.0002');
+  assert.equal(relative('0.' + '0'.repeat(189) + '1','1' + '0'.repeat(190)),'9'.repeat(380));
+});
 
 test('missing or duplicate days withhold only the affected currency, while a recorded zero qualifies', () => {
   const zero = reading('2026-11-29', '0', 'JPY');
