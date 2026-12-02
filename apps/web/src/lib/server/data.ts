@@ -113,6 +113,10 @@ export async function connections(db: D1Database, limit = connectionLimit, offse
     .bind(limit,offset).all<Connection>()).results;
 }
 
+export async function countLiveConnections(db: D1Database): Promise<number> {
+  return await db.prepare("SELECT COUNT(*) AS total FROM connections WHERE provider_id <> 'fixture'").first<number>('total') ?? 0;
+}
+
 export async function providerConnections(db: D1Database, providerId?: string): Promise<Connection[]> {
   return (await db.prepare(`SELECT ${connectionColumns} FROM connections ${providerId ? 'WHERE provider_id = ?' : ''}
     ORDER BY label COLLATE NOCASE,id`).bind(...(providerId ? [providerId] : [])).all<Connection>()).results;
@@ -290,11 +294,16 @@ export async function resolveAlert(db: D1Database, id: string, resolvedAt: strin
   ]);
 }
 
-export async function dashboard(db: D1Database) {
+export async function dashboard(db: D1Database, include: {
+  metrics: boolean; history: boolean; connections: boolean; alerts: boolean; resourceCounts: boolean;
+}) {
+  const emptyCounts: Record<string,number> = {};
   const [current, history, connected, warnings, resourceCounts] = await Promise.all([
-    queryMetrics(db,{kinds:['cost','balance','counter','period_total','gauge'],limit:500}),
-    queryMetrics(db,{kinds:['cost','balance'],history:true,limit:160}),
-    connections(db), alerts(db), connectionResourceCounts(db)
+    include.metrics ? queryMetrics(db,{kinds:['cost','balance','counter','period_total','gauge'],limit:500}) : [],
+    include.history ? queryMetrics(db,{kinds:['cost','balance'],history:true,limit:160}) : [],
+    include.connections ? connections(db) : [],
+    include.alerts ? alerts(db) : [],
+    include.resourceCounts ? connectionResourceCounts(db) : emptyCounts
   ]);
   return { metrics: current, history, connections: connected, alerts: warnings, resourceCounts };
 }

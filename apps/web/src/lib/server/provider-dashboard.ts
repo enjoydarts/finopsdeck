@@ -120,6 +120,7 @@ type Query = SeriesScope & {
   section?: string;
   interval: DashboardInterval;
   page: number;
+  resourcePageOnly?: boolean;
 }
 
 interface Series {
@@ -227,6 +228,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
   }
   const fromInventory = options.resources !== undefined;
   const byProvider = options.providerId !== undefined;
+  const resourcePageOnly = byProvider && options.resourcePageOnly === true;
   const pageSize = fromInventory || byProvider ? cardsPerResource : cardsPerPage;
   const dates = [interval.fromDate,interval.toDate,interval.from,interval.to];
   const explicitResource = resourceId !== undefined;
@@ -247,6 +249,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       ${fromInventory ? 'a.priority' : '0'} AS inventory_order
     FROM ${fromInventory || byProvider ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id${matchScope}` : table + ' m'}
     WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading}
+      ${resourcePageOnly ? "AND m.coverage = 'resource'" : ''}
       ${includeCloudflareDailyCosts && table !== 'daily_bills' ? withoutDailyBills : ''}`;
   const args = fromInventory || byProvider ? dates : [...scope,...dates];
   const ledgerArgs = includeCloudflareDailyCosts ? dates.slice(0,2) : [];
@@ -257,6 +260,9 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
   const groupOrder = byProvider ? `DENSE_RANK() OVER (ORDER BY s.coverage,
       CASE WHEN s.coverage = 'account' THEN a.label ELSE COALESCE(r.name,s.resource_id) END COLLATE NOCASE,
       s.connection_id,CASE WHEN s.coverage = 'resource' THEN s.resource_id ELSE '' END)` : 's.inventory_order';
+  const slots = resourcePageOnly
+    ? `SELECT *,1 + (ROW_NUMBER() OVER (ORDER BY groupOrder) - 1) / ${cardsPerResource} AS slot FROM cards WHERE position = 1`
+    : `SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${pageSize}) AS slot FROM cards`;
   // Rank only chart-bearing groups so filtered resources never add empty pages.
   // Keep scopes together and split a scope only when it exceeds the page size.
   const results = await db.prepare(`
@@ -280,21 +286,22 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       FROM labeled s LEFT JOIN definitions d ON d.metric = s.metric_id
       WHERE (? IS NULL OR COALESCE(d.section,'other') = ?)
     ), chunks AS (
-      SELECT *,DENSE_RANK() OVER (ORDER BY groupOrder,(position - 1) / ${pageSize}) AS slot FROM cards
+      ${slots}
     ), counted AS (
       SELECT *,MAX(slot) OVER () AS totalPages FROM chunks
     )
-    SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY position LIMIT ${pageSize}
+    SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY ${resourcePageOnly ? 'groupOrder' : 'position'} LIMIT ${pageSize}
   `).bind(JSON.stringify(layout),...allowlistArgs,...ledgerArgs,...args,...args,...(includeCloudflareDailyCosts ? args : []),section ?? null,section ?? null,
     page).all<Series>();
   const selected = results.results;
   const current = selected[0];
   if (!current) return {series:[],page:1,totalPages:0,hasNext:false};
 
+  // The resource spending panel uses group names and page counts without chart histories.
   const definition = new Map(layout.map(metric => [metric.id,metric]));
-  const slice = dbPrepareSamples(db);
+  const slice = resourcePageOnly ? null : dbPrepareSamples(db);
   const billSlice = includeCloudflareDailyCosts ? dbPrepareSamples(db,true) : undefined;
-  const rows = await db.batch<Sample>(selected.map(series => {
+  const rows = slice ? await db.batch<Sample>(selected.map(series => {
     const ids = options.resources?.[series.groupOrder]?.connectionIds ?? [series.connectionId];
     const args = sampleArguments(series,dates);
     if (billSlice && series.coverage === 'account' && series.kind === 'cost' && series.quality === 'actual' &&
@@ -302,9 +309,9 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       return billSlice.bind(JSON.stringify(ids),...ledgerArgs,series.currency,...args,...args,...args,series.connectionId,sampleLimit + 1);
     }
     return slice.bind(JSON.stringify(ids),...args,...args,series.connectionId,sampleLimit + 1);
-  }));
+  })) : [];
   return {page:current.slot,totalPages:current.totalPages,hasNext:current.slot < current.totalPages,series:selected.map((series,index) => {
-    const points = rows[index]!.results;
+    const points = rows[index]?.results ?? [];
     const chart = definition.get(series.metricId);
     return {...series,id:JSON.stringify([series.connectionId,series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source]),
       currency:series.currency || null,mode:chart?.chart ?? 'point' as const,grain:chart?.grain ?? 'unknown' as const,

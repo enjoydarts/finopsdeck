@@ -36,6 +36,14 @@ Each series keeps its resource, unit, currency, data quality, coverage, and sour
 
 Storage is displayed in binary units such as 1 KiB for 1,024 bytes. Durations switch from milliseconds to seconds at 1,000 ms. Hover over a reading or open its chart table to see the original value. Usage has a dedicated quota section for paired usage and limits, with remaining allowance and reset time when available.
 
+## Save a dashboard layout
+
+Open **Edit dashboard layout** on Overview or a connected provider's dashboard. Check the sections you want to see, move them up or down, and select **Save**. Move buttons work with the keyboard and announce the section's position. The new order applies to the page's reading and tab order. Choose **Restore defaults** to show the initial sections in their original order.
+
+The administrator's Overview and each provider have independent layouts. A provider's layout also applies when an individual connection is selected. The app saves these preferences across browsers and sessions. A stale tab receives a conflict if another tab has saved or restored the same layout. The page keeps its existing filters when saving. A connection selector stays available when the provider charts are hidden. Where resources are paginated, their spending panel keeps its date and metric filters and page controls. Resource and incident links open the default sections for their evidence. The Overview's billing-cycle links open a focused provider spend view.
+
+Saving or restoring uses one atomic revision-checked database write per layout and applies on the next page load. Each customizable page makes one indexed preference read. The Overview skips analyses whose sections are hidden, and provider charts and spending queries run when their visible sections need them. The resource list can read one page of resource names with its charts hidden. The balance card can still show its source readings when the resource forecast section is hidden. [D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/)
+
 ## Add or customize a dashboard
 
 Every registered Provider gets a dashboard from its SDK metric definitions and manifest. Add the metric and its translations as described in the [Provider development guide](provider-development.md). Define its meaning, grain, scope, and history capability in the SDK contract. The dashboard uses these declarations when choosing cards and charts.

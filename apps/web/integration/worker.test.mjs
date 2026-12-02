@@ -1575,6 +1575,130 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.match(monthlyHtml,/data-comparison-state="waiting_for_period"/);
     }
 
+    const overviewDefaults = ['attention','financialSummary','monthOutlook','budgets','resourceOutlook','billingCycles',
+      'overviewFacts','trendAndSources','observations','connectionHealth'];
+    const providerDefaults = ['providerSpend','resourceSpend','providerCharts'];
+    const widgetIds = html => Array.from(html.matchAll(/data-dashboard-widget="([a-zA-Z]+)"/g),match=>match[1]);
+    function widgetsForm(revision,ordered,visible, intent='save') {
+      const form = new URLSearchParams({revision:String(revision),intent});
+      for (const id of ordered) form.append('widget',id);
+      for (const id of visible) form.append('visible',id);
+      return form;
+    }
+    assert.match(monthlyHtml,/id="dashboard-layout-editor"/);
+    assert.deepEqual(widgetIds(monthlyHtml),overviewDefaults);
+    const overviewAction = '/?/saveLayout&attention=all&breakdown=all';
+    const overviewOrder = ['connectionHealth',...overviewDefaults.slice(0,-1)];
+    const overviewVisible = overviewOrder.filter(id=>!['resourceOutlook','observations'].includes(id));
+    const draftOverview = widgetsForm(0,overviewOrder,overviewVisible);
+    assert.equal((await request(overviewAction,{data:draftOverview,authenticated:false})).status,303);
+    assert.equal((await request(overviewAction,{data:draftOverview,headers:{origin:'https://other.example'}})).status,403);
+    assert.equal((await request(overviewAction,{data:widgetsForm(0,overviewOrder.slice(0,-1),overviewVisible)})).status,400);
+    const savedOverview = await request(overviewAction,{data:draftOverview});
+    assert.equal(savedOverview.status,303);
+    const savedOverviewUrl = new URL(savedOverview.headers.get('location'),base);
+    assert.equal(savedOverviewUrl.searchParams.get('attention'),'all');
+    assert.equal(savedOverviewUrl.searchParams.get('breakdown'),'all');
+    assert.equal(savedOverviewUrl.hash,'#dashboard-layout-editor');
+    const savedOverviewHtml = await (await request(savedOverviewUrl.pathname+savedOverviewUrl.search)).text();
+    assert.deepEqual(widgetIds(savedOverviewHtml),overviewVisible);
+    assert.doesNotMatch(savedOverviewHtml,/id="dashboard-resource-outlook"/);
+    assert.match(savedOverviewHtml,/data-overview-balance-connection="matmul-fixture"/);
+    assert.deepEqual(widgetIds(await (await request('/')).text()),overviewVisible);
+    assert.equal((await request(overviewAction,{data:draftOverview})).status,409);
+
+    const providerDashboardPath = '/dashboards/cloudflare';
+    const providerScope = 'connection=d1-fixture';
+    const providerAction = providerDashboardPath+'?/saveLayout&'+providerScope+'&from=2026-11-01&to=2026-11-11';
+    const defaultCharts = await request(providerDashboardPath+'?'+providerScope);
+    assert.deepEqual(widgetIds(await defaultCharts.text()),providerDefaults);
+    const customizedCharts = await request(providerAction,{
+      data:widgetsForm(0,['resourceSpend','providerCharts','providerSpend'],['resourceSpend','providerSpend'])
+    });
+    assert.equal(customizedCharts.status,303);
+    const providerLayoutUrl = new URL(customizedCharts.headers.get('location'),base);
+    assert.equal(providerLayoutUrl.searchParams.get('connection'),'d1-fixture');
+    assert.equal(providerLayoutUrl.searchParams.get('from'),'2026-11-01');
+    assert.equal(providerLayoutUrl.searchParams.get('to'),'2026-11-11');
+    const customizedProvider = await request(providerLayoutUrl.pathname+providerLayoutUrl.search);
+    const customizedProviderHtml = await customizedProvider.text();
+    assert.deepEqual(widgetIds(customizedProviderHtml),['resourceSpend','providerSpend']);
+    assert.match(customizedProviderHtml,/id="dashboard-charts"/);
+    assert.match(customizedProviderHtml,/name="connection"/);
+    assert.doesNotMatch(customizedProviderHtml,/data-metric-id=/);
+    assert.equal((await request(providerDashboardPath+'?/saveLayout&connection=removed-connection',{
+      data:widgetsForm(1,[],[],'reset')
+    })).status,404);
+    const focusedResourceId = 'd1/e9000000-0000-4000-8000-000000000007';
+    const focusedResourceFixture = join(directory,'layout-resource-detail.sql');
+    await writeFile(focusedResourceFixture,`
+      INSERT INTO collection_resources(connection_id,resource_id,name,seen_at)
+      VALUES ('d1-fixture','${focusedResourceId}','Layout evidence fixture','${observedAt}');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at)
+      VALUES ('d1-fixture','${focusedResourceId}','cloudflare.d1_storage','gauge','1024','bytes','api','actual','resource','complete','${observedAt}');`);
+    execFileSync(wrangler,[...localDb,'--file',focusedResourceFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    const resourceScope = providerScope+'&'+new URLSearchParams({resource:focusedResourceId});
+    const unchangedDetail = await request(providerDashboardPath+'?'+resourceScope);
+    assert.equal(unchangedDetail.status,200);
+    const unchangedDetailHtml = await unchangedDetail.text();
+    assert.doesNotMatch(unchangedDetailHtml,/id="dashboard-layout-editor"/);
+    assert.deepEqual(widgetIds(unchangedDetailHtml),providerDefaults);
+    assert.match(unchangedDetailHtml,/data-metric-id="cloudflare\.d1_storage"/);
+    assert.equal((await request(providerDashboardPath+'?/saveLayout&'+resourceScope,{
+      data:widgetsForm(1,[],[],'reset')
+    })).status,400);
+    assert.deepEqual(widgetIds(await (await request('/dashboards/upstash')).text()),providerDefaults);
+    assert.equal((await request(providerAction,{data:widgetsForm(1,[],[],'reset')})).status,303);
+    assert.deepEqual(widgetIds(await (await request(providerDashboardPath+'?'+providerScope)).text()),providerDefaults);
+    assert.equal((await request(providerAction,{
+      data:widgetsForm(2,providerDefaults,['providerCharts'])
+    })).status,303);
+    const focusedBillingUrl = providerDashboardPath+'?'+providerScope+'&evidence=spend';
+    const focusedBillingHtml = await (await request(focusedBillingUrl)).text();
+    assert.deepEqual(widgetIds(focusedBillingHtml),['providerSpend']);
+    assert.match(focusedBillingHtml,/id="provider-spend-summary"/);
+    assert.doesNotMatch(focusedBillingHtml,/id="dashboard-layout-editor"/);
+    assert.deepEqual(widgetIds(await (await request(providerDashboardPath+'?'+providerScope)).text()),['providerCharts']);
+    assert.equal((await request(providerAction,{data:widgetsForm(3,[],[],'reset')})).status,303);
+
+    const pagerFixture = join(directory,'layout-resource-page.sql');
+    await writeFile(pagerFixture,`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('layout-runpod','runpod','Resource pager fixture','paused','${observedAt}',${Date.now()+3600000});
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES ('layout-runpod','account','runpod.account_balance','balance','1','money','USD','api','actual','account','complete','${observedAt}'),
+        ${Array.from({length:25},(_,index)=>
+          `('layout-runpod','pod/${String(index+1).padStart(2,'0')}','runpod.daily_pod_gpu_cost','gauge','2','money','USD','api','actual','resource','complete','${observedAt}')`
+        ).join(',')};`);
+    execFileSync(wrangler,[...localDb,'--file',pagerFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    const runpod = '/dashboards/runpod';
+    assert.equal((await request(runpod+'?/saveLayout',{
+      data:widgetsForm(0,providerDefaults,['resourceSpend'])
+    })).status,303);
+    const firstResources = await (await request(runpod)).text();
+    assert.deepEqual(widgetIds(firstResources),['resourceSpend']);
+    assert.equal([...firstResources.matchAll(/data-resource-spend=/g)].length,24);
+    assert.doesNotMatch(firstResources,/data-metric-id=/);
+    assert.match(firstResources,/name="from"/);
+    const nextResourceLink = firstResources.match(/<a [^>]*href="([^"]+)" rel="next"/)?.[1];
+    assert.ok(nextResourceLink);
+    const resourcePage = new URL(nextResourceLink.replaceAll('&amp;','&'),base);
+    assert.equal(resourcePage.searchParams.get('page'),'2');
+    assert.equal(resourcePage.hash,'#resource-spend-title');
+    const secondResources = await (await request(resourcePage.pathname+resourcePage.search)).text();
+    assert.equal([...secondResources.matchAll(/data-resource-spend=/g)].length,1);
+    assert.match(secondResources,/data-resource-spend="pod\/25"/);
+    execFileSync(wrangler,[...localDb,'--command',"DELETE FROM connections WHERE id='layout-runpod'"],
+      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+
+    const emptyLayout = await request(overviewAction,{data:widgetsForm(1,overviewDefaults,[])});
+    assert.equal(emptyLayout.status,303);
+    const emptyLayoutHtml = await (await request('/')).text();
+    assert.deepEqual(widgetIds(emptyLayoutHtml),[]);
+    assert.match(emptyLayoutHtml,/id="dashboard-layout-editor"/);
+    assert.equal((await request(overviewAction,{data:widgetsForm(2,[],[],'reset')})).status,303);
+    assert.deepEqual(widgetIds(await (await request('/')).text()),overviewDefaults);
+
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
     const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,96);

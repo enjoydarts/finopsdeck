@@ -1,5 +1,5 @@
-import type { PageServerLoad } from './$types';
-import { dashboard } from '$lib/server/data';
+import type { Actions, PageServerLoad } from './$types';
+import { countLiveConnections, dashboard } from '$lib/server/data';
 import { addDisplayConversions } from '$lib/server/fx';
 import { loadDashboardForecast } from '$lib/server/fixed-cost-forecast';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
@@ -7,28 +7,46 @@ import { loadDashboardCostComparison } from '$lib/server/cost-changes';
 import { listQuotaWindows } from '$lib/server/quota-windows';
 import { loadDashboardAttention } from '$lib/server/dashboard-attention';
 import { loadDashboardBudget } from '$lib/server/dashboard-budget';
-import { loadDashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
+import { loadDashboardResourceOutlook, type DashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
+import { loadDashboardLayout } from '$lib/server/dashboard-layouts';
+import { dashboardLayoutQuery, saveDashboardLayout } from '$lib/server/dashboard-layout-action';
+import type { DashboardWidgetId } from '$lib/dashboard-layout';
 import { findProvider } from '$lib/providers';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+
+const target = {kind:'overview'} as const;
+const emptyOutlook:DashboardResourceOutlook = {balances:null,allowances:null,freeQuotas:{rows:[],more:false}};
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const now = new Date();
+  const layout = await loadDashboardLayout(DB,target);
+  const visible = new Set(layout.widgets.filter(widget=>widget.visible).map(widget=>widget.id));
+  const shows = (...ids:DashboardWidgetId[]) => ids.some(id=>visible.has(id));
   const attentionExpanded = url.searchParams.get('attention') === 'all';
   const breakdownRequested = url.searchParams.get('breakdown') === 'all';
-  const [data, monthEndForecast, monthlyCosts, windows, budgetProgress] = await Promise.all([
-    dashboard(DB), loadDashboardForecast(DB,{now}).catch(() => {
+  const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
+  const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress] = await Promise.all([
+    dashboard(DB,{
+      metrics:shows('financialSummary','overviewFacts','trendAndSources','observations'),
+      history:shows('trendAndSources'),
+      connections:shows('attention','financialSummary','monthOutlook','resourceOutlook','billingCycles','connectionHealth','trendAndSources'),
+      alerts:shows('trendAndSources'),resourceCounts:shows('connectionHealth')
+    }),
+    shows('monthOutlook') ? loadDashboardForecast(DB,{now}).catch(() => {
       console.warn('dashboard_forecast_unavailable');
       return null;
-    }), loadMonthlyCosts(DB,{now}),
-    listQuotaWindows(DB,{authenticated:locals.authenticated,asOf:now.toISOString()}),
-    loadDashboardBudget(DB,{now}).catch(() => {
+    }) : null,
+    needsMonthlyCosts ? loadMonthlyCosts(DB,{now}) : null,
+    !needsMonthlyCosts && shows('attention','overviewFacts') ? countLiveConnections(DB) : 0,
+    shows('attention','resourceOutlook','connectionHealth') ? listQuotaWindows(DB,{authenticated:locals.authenticated,asOf:now.toISOString()}) : [],
+    shows('budgets') ? loadDashboardBudget(DB,{now}).catch(() => {
       console.warn('dashboard_budget_unavailable');
       return null;
-    })
+    }) : null
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
-  for (const window of windows) {
+  for (const window of shows('connectionHealth') ? windows : []) {
     if (window.utilizationPercent === null || window.availability !== 'available') continue;
     const current = quotaLeaders.get(window.connectionId)?.utilizationPercent;
     if (current == null || !subtractDecimal(window.utilizationPercent,current).startsWith('-')) {
@@ -36,24 +54,29 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     }
   }
   const [attention, metrics, costComparison, resourceOutlook] = await Promise.all([
-    loadDashboardAttention(DB,{connections:data.connections,windows,now,expanded:attentionExpanded})
+    shows('attention') ? loadDashboardAttention(DB,{connections:data.connections,windows,now,expanded:attentionExpanded})
       .then(result => ({...result,unavailable:false}))
       .catch(() => {
         console.warn('dashboard_attention_unavailable');
         return {items:[],more:false,unavailable:true};
-      }),
-    addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency),
-    loadDashboardCostComparison(DB,{now,connections:data.connections,includeBreakdown:breakdownRequested}).catch(() => {
+      }) : {items:[],more:false,unavailable:false},
+    shows('observations') ? addDisplayConversions(DB,data.metrics,locals.settings.displayCurrency) : data.metrics,
+    shows('monthOutlook') ? loadDashboardCostComparison(DB,{now,connections:data.connections,includeBreakdown:breakdownRequested}).catch(() => {
       console.warn('dashboard_comparison_unavailable');
       return null;
-    }),
-    loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows})
+    }) : null,
+    shows('resourceOutlook') ? loadDashboardResourceOutlook(DB,{now,connections:data.connections,windows}) : emptyOutlook
   ]);
   return {
     ...data, monthEndForecast, costComparison, breakdownRequested, budgetProgress, resourceOutlook,
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
-    monthlyCosts, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics
+    monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
+    attention, attentionExpanded, metrics, layout, layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
+    layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };
+};
+
+export const actions: Actions = {
+  saveLayout: event => saveDashboardLayout(event,target)
 };
