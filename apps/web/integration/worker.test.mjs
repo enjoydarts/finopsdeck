@@ -51,7 +51,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     const state = join(directory, 'state');
     execFileSync(wrangler, ['d1', 'migrations', 'apply', 'DB', '--local', '--config', configPath, '--persist-to', state],
-      { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
+      { env, timeout: 25_000, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
     const fxDate = new Date().toISOString().slice(0, 10);
     const observedAt = new Date().toISOString();
     const {periodStart: monthStart, periodEnd: monthEnd} = utcCalendarMonth(observedAt);
@@ -127,7 +127,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         NULL,'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');
       INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
         billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
-      VALUES ('d1-fixture','calendar-billed','cloudflare/1','provider_api','fixture','known-account','USD','${monthStart}','${monthEnd}', '5.66',
+      VALUES ('d1-fixture','calendar-billed','cloudflare/1','provider_api','fixture','known-account','USD','${monthStart}','${monthEnd}', '5.665',
         'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');
       INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
         charge_period_start,charge_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
@@ -235,7 +235,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const calendar = dashboard.match(/<article[^>]+data-calendar-month-costs[^>]*>([\s\S]*?)<\/article>/)?.[1];
     assert.ok(calendar);
     const currentAnalytics = analyticsReadings.filter(({start}) => start >= monthStart).reduce((sum,{amount}) => sum + amount,0);
-    assert.equal(calendar.match(/class="headline-value"[^>]*>([^<]+)<\/p>/)?.[1],formatMoney('ja','USD',String(18 + currentAnalytics)));
+    assert.equal(calendar.match(/class="headline-value"[^>]*>([^<]+)<\/p>/)?.[1],formatAlertValue('ja',`${18 + currentAnalytics}.005`,'USD','money'));
+    assert.match(calendar,/data-calendar-cost-coverage/);
+    assert.match(calendar,/data-calendar-cost-component="billed"/);
     const firstProviderPage = await (await request('/api/v1/providers?limit=100')).json();
     assert.equal(firstProviderPage.data.length, 100);
     assert.equal(firstProviderPage.meta.nextCursor, '100');
@@ -1169,6 +1171,49 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(JSON.parse(reportJob.payload).counts.failures.count >= 1);
     assert.equal((await request(saveScheduledReportPath,{data:{...dailyReport,revision:reportJob.revision,mode:'muted'}})).status,200);
     assert.equal(readReportState().payload,null);
+
+    const budgetEventId = 'd0000000-0000-4000-8000-000000000021';
+    const upcomingRenewalId = 'd0000000-0000-4000-8000-000000000022';
+    const nextDay = new Date(Date.parse(fxDate) + 86_400_000).toISOString().slice(0,10);
+    const staleSince = new Date(Date.parse(observedAt) - 4 * 3_600_000).toISOString();
+    const attentionFixture = join(directory,'dashboard-attention.sql');
+    await writeFile(attentionFixture,`
+      UPDATE connections SET last_error='invalid_credentials',last_collected_at='${staleSince}' WHERE id='d1-fixture';
+      UPDATE connections SET status='connected',last_error=NULL,last_collected_at='${staleSince}' WHERE id='neon-fixture';
+      INSERT INTO threshold_alerts(id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,threshold,period_start,period_end,created_at)
+        VALUES ('${budgetEventId}','d1-fixture','budget_threshold','account','cloudflare.daily_billed_usage_cost','USD','money','13','10','10',
+          '${fxDate}T00:00:00.000Z','${nextDay}T00:00:00.000Z','${observedAt}');
+      INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        VALUES ('${upcomingRenewalId}','Priority renewal fixture','manual','monthly','${fxDate}','${nextDay}','13.02','USD','included');
+      WITH RECURSIVE x(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM x WHERE i<9)
+      INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        SELECT printf('d1000000-0000-4000-8000-%012d',i),'Renewal preview fixture ' || i,'manual','monthly',
+          '${fxDate}','${nextDay}','1','USD','included' FROM x;
+    `);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',attentionFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    assert.equal((await request('/',{authenticated:false})).status,303);
+    const attentionDashboard = await request('/');
+    assert.equal(attentionDashboard.status,200);
+    assert.match(attentionDashboard.headers.get('cache-control'),/no-store/);
+    const attentionPanel = html => html.match(/<section\b[^>]*id="dashboard-attention"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    const top = attentionPanel(await attentionDashboard.text());
+    assert.ok(top);
+    const categories = panel => [...panel.matchAll(/data-attention-category="([^"]+)"/g)].map(match=>match[1]);
+    assert.equal(categories(top).length,8);
+    assert.equal(categories(top)[0],'collection');
+    assert.ok(categories(top).includes('budget'));
+    assert.ok(categories(top).includes('quota'));
+    assert.match(top,/href="\/connections\/d1-fixture#collection-state-title"/);
+    assert.match(top,/href="\/\?attention=all#dashboard-attention"/);
+    const more = attentionPanel(await (await request('/?attention=all')).text());
+    assert.ok(categories(more).length > categories(top).length);
+    assert.ok(categories(more).includes('stale'));
+    assert.ok(categories(more).includes('renewal'));
+    assert.match(more,new RegExp(`href="/costs/contracts/${upcomingRenewalId}"`));
+    const preciseAlert = '/alerts?alert=' + budgetEventId;
+    assert.ok(top.includes('href="' + preciseAlert + '#alert-' + budgetEventId + '"'));
+    assert.match(await (await request(preciseAlert)).text(),new RegExp(`id="alert-${budgetEventId}"`));
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');

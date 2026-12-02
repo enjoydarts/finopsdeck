@@ -4,13 +4,17 @@ import { addDisplayConversions } from '$lib/server/fx';
 import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadMonthlyCosts } from '$lib/server/cost-records';
 import { listQuotaWindows } from '$lib/server/quota-windows';
+import { loadDashboardAttention } from '$lib/server/dashboard-attention';
 import { findProvider } from '$lib/providers';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
+  const now = new Date();
+  const attentionExpanded = url.searchParams.get('attention') === 'all';
   const [data, forecasts, monthlyCosts, windows] = await Promise.all([
-    dashboard(DB), loadMonthlyForecastWithContracts(DB), loadMonthlyCosts(DB), listQuotaWindows(DB,{authenticated:locals.authenticated})
+    dashboard(DB), loadMonthlyForecastWithContracts(DB,{now}), loadMonthlyCosts(DB,{now}),
+    listQuotaWindows(DB,{authenticated:locals.authenticated,asOf:now.toISOString()})
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
   for (const window of windows) {
@@ -20,11 +24,20 @@ export const load: PageServerLoad = async ({ locals }) => {
       quotaLeaders.set(window.connectionId,window);
     }
   }
+  const [attention, metrics] = await Promise.all([
+    loadDashboardAttention(DB,{connections:data.connections,windows,now,expanded:attentionExpanded})
+      .then(result => ({...result,unavailable:false}))
+      .catch(() => {
+        console.warn('dashboard_attention_unavailable');
+        return {items:[],more:false,unavailable:true};
+      }),
+    addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency)
+  ]);
   return {
     ...data, forecasts: forecasts.rows.filter(row => row.forecast !== null),
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, quotaLeaders:Object.fromEntries(quotaLeaders),
-    metrics: await addDisplayConversions(DB, data.metrics, locals.settings.displayCurrency)
+    attention, attentionExpanded, metrics
   };
 };

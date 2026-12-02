@@ -1,5 +1,15 @@
 # Provider dashboards
 
+## Overview and attention required
+
+The Overview lists actions above the financial and collection details. Critical collection failures, budget alerts and exhausted allowances appear before warning-level items. The list includes eligible unresolved balance alerts, unacknowledged cost anomalies, approaching allowance limits, collection delays and upcoming unpaid contract renewals. Its links open the connection, exact alert or incident, allowance table, or contract. The overview shows eight items and can expand to 24. [Cost anomalies](billing-coverage.md#daily-cost-anomalies) · [Contract renewals](fixed-costs.md)
+
+An allowance must come from an available, complete, actual free-tier or included-usage window. The alert rule settings determine the warning threshold. Collection freshness compares the latest saved collection time with two of the adapter's snapshot intervals. Paused and synthetic connections do not generate collection and allowance actions. Contract dates use the UTC schedule and include renewals through seven days from today, even across a month boundary.
+
+The overview's UTC month card shows the billed and eligible reported components behind the collected total in each original currency. The same scope and overlap rules determine both the amounts and which providers or connections were included. An explicitly reported zero counts as coverage. A provider with one included connection is covered even if another of its connections is excluded. Estimated amounts and provider billing-cycle totals are shown separately. The monthly components and connection scope use one D1 read transaction. [Billing coverage](billing-coverage.md) · [D1 batch semantics](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
+
+## Connected dashboards
+
 Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one dashboard link. Expand its connection count to see the individual connections, their status, and their last collection time. The dashboard opens across all saved connections for that provider, with a filter for an individual connection.
 
 The first panel shows collected billed costs by billing currency. When a provider reports its own billing cycle, the panel leads with the latest cycle total and displays its start date and product breakdown. Cloudflare's cycle total covers metered usage charges. Fixed subscriptions and the final invoice use a separate data source. A cycle can start mid-month, so the calendar-month subtotal stays separate. [Cloudflare Billable Usage](https://developers.cloudflare.com/billing/manage/billable-usage/)

@@ -62,7 +62,7 @@
         <tbody>
           {#each data.alerts as alert (alert.id)}
             {@const details = alert.reading}
-            <tr>
+            <tr id={'alert-' + alert.id} tabindex="-1">
               <th scope="row">
                 {alertKind(locale, alert.kind)}
                 {#if details}
@@ -139,4 +139,6 @@
 
 <style>
   .critical { color: var(--danger); background: var(--danger-soft); }
+  tr:target { background: var(--surface-hover); scroll-margin-block-start: 72px; }
+  tr:target th { box-shadow: inset 3px 0 var(--accent); }
 </style>

@@ -1,4 +1,4 @@
-import { alerts } from './data.ts';
+import { alerts, findAlert } from './data.ts';
 
 type Delivery = {
   alertId: string;
@@ -12,8 +12,12 @@ type BalanceReading = {
   currency: string; amount: string; threshold: string;
 };
 
-export async function loadAlertHistory(db: D1Database) {
+export async function loadAlertHistory(db: D1Database, focusedId?: string) {
   const events = await alerts(db);
+  if (focusedId && !events.some(event => event.id === focusedId)) {
+    const selected = await findAlert(db,focusedId);
+    if (selected) events.unshift(selected);
+  }
   if (!events.length) return [];
   const ids = JSON.stringify(events.map(event => event.id));
   const [deliveries, readings] = await Promise.all([

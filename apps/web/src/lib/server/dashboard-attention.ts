@@ -1,0 +1,249 @@
+import { digestToken } from '../../../../../packages/core/src/security.ts';
+import { quotaUtilizationPercent } from '../../../../../packages/plugin-sdk/src/quota.ts';
+import { metricUnits } from '../../../../../packages/plugin-sdk/src/types.ts';
+import { instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
+import { contractAmounts, isContractDate, nextContractRenewal, type ContractSchedule,
+  type ContractTerms } from '../../../../../packages/pricing/src/contract-schedule.ts';
+import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
+import { quotaAlertSettings } from './alert-thresholds.ts';
+import { paidContractLinkExists } from './contracts.ts';
+import type { Connection } from './data.ts';
+import type { QuotaWindowView } from './quota-windows.ts';
+
+export type AttentionItem = {
+  id: string;
+  category: 'collection' | 'stale' | 'no_data' | 'anomaly' | 'budget' | 'quota' | 'balance' | 'renewal';
+  severity: 'critical' | 'warning';
+  label: string;
+  providerId: string | null;
+  href: string;
+  at: string | null;
+  atKind: 'instant' | 'date';
+  metricId?: string;
+  detailLabel?: string;
+  errorCode?: string;
+  amount?: {value: string; currency: string | null; unit: string};
+  limit?: {value: string; currency: string | null; unit: string};
+  utilization?: string;
+};
+
+type Candidate = AttentionItem & { sortAt?: string };
+type Collector = { connection: Connection; grace: number; createdAt: string | null };
+type Reading = { currency: string | null; unit: string | null; amount: string | null; limitValue: string | null };
+type AlertReading = Reading & { id: string; connectionId: string; at: string; metricId: string | null };
+type Incident = AlertReading & { openedDay: string; resourceLabel: string | null };
+
+const dayMs = 86_400_000;
+const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
+  provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id, 2_000 * job.intervalSeconds] as const)));
+const collectionErrorCodes = new Set([
+  'invalid_credentials','invalid_timestamp','unauthorized','rate_limited','billing_limit','upstream_error','timeout',
+  'response_too_large','invalid_response','invalid_manifest','unsupported_cursor','unknown_provider','plan_required'
+]);
+const supportedUnits = new Set<string>(metricUnits);
+
+function timestamp(value: string | null): string | null {
+  try { return instant(value); } catch { return null; }
+}
+
+function displayLabel(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,160);
+}
+
+function safeReading({amount, limitValue, currency, unit}: Reading): Pick<AttentionItem, 'amount' | 'limit'> {
+  if (!unit || !supportedUnits.has(unit) || (currency !== null && !/^[A-Z]{3}$/.test(currency))) return {};
+  const isDecimal = (value: string | null): value is string =>
+    typeof value === 'string' && value.length <= 512 && /^-?\d+(?:\.\d+)?$/.test(value);
+  return {
+    ...(isDecimal(amount) && {amount:{value:amount,currency,unit}}),
+    ...(isDecimal(limitValue) && {limit:{value:limitValue,currency,unit}})
+  };
+}
+
+function collectAttention({connection,grace,createdAt}: Collector, now: number): Candidate | null {
+  const {id,providerId,label,lastCollectedAt,lastError} = connection;
+  const common = {label:displayLabel(label),providerId,href:`/connections/${encodeURIComponent(id)}#collection-state-title`,
+    atKind:'instant'} as const;
+  if (lastError) {
+    return {...common,id:'collection:' + id,category:'collection',severity:'critical',at:null,
+      errorCode:collectionErrorCodes.has(lastError) ? lastError : 'collection_failed'};
+  }
+  const at = lastCollectedAt === null ? createdAt : timestamp(lastCollectedAt);
+  if (!at || (createdAt && at < createdAt) || Date.parse(at) > now - grace) return null;
+  const category = lastCollectedAt === null ? 'no_data' : 'stale';
+  return {...common,id:category + ':' + id,category,severity:'warning',at};
+}
+
+// JSON IDs come from the current dashboard's at-most-200 connections. Each branch seeks its own index
+// on a known eligible connection before trimming the combined result to the requested display size.
+const eligibleCollectors = `FROM json_each(?1) ids CROSS JOIN connections c
+  ON c.id = ids.value ->> '$[0]' AND c.provider_id = ids.value ->> '$[1]' AND c.status <> 'paused'`;
+
+async function financialAttention(db: D1Database, collectors: Map<string, Collector>, now: string, take: number) {
+  if (!collectors.size) return [];
+  const allowed = JSON.stringify([...collectors.values()].map(({connection: c}) => [c.id,c.providerId]));
+  const [budgets,balances,accounts,dimensions] = await Promise.all([
+    db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,a.metric_id AS metricId,
+        NULLIF(a.currency,'') AS currency,a.unit,a.amount,a.limit_value AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN threshold_alerts a ON a.id IN (
+        SELECT b.id FROM threshold_alerts b INDEXED BY dashboard_open_budget
+        WHERE b.connection_id = c.id AND b.kind = 'budget_threshold' AND b.resolved_at IS NULL AND b.created_at <= ?2
+        ORDER BY b.created_at DESC,b.id LIMIT ?3)
+      ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
+    db.prepare(`SELECT a.id,c.id AS connectionId,a.created_at AS at,d.metric_id AS metricId,
+        NULLIF(d.currency,'') AS currency,'money' AS unit,d.amount,d.threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN alerts a INDEXED BY open_alert ON a.connection_id = c.id AND a.kind = 'low_balance'
+        AND a.resolved_at IS NULL AND a.created_at <= ?2
+      LEFT JOIN balance_alert_details d ON d.alert_id = a.id
+      ORDER BY a.created_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<AlertReading>(),
+    db.prepare(`SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
+        NULL AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+        a.recovery_threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN cost_anomaly_incidents a ON a.id = (
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
+        WHERE i.connection_id = c.id AND i.metric_id = c.provider_id || '.daily_cost' AND i.resolved_at IS NULL
+          AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE c.provider_id IN ('anthropic','oci')
+      ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
+    db.prepare(`SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
+        a.resource_label AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+        a.recovery_threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN oci_cost_dimension_incidents a ON a.id = (
+        SELECT i.id FROM oci_cost_dimension_incidents i INDEXED BY dashboard_open_oci_dimension
+        WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE c.provider_id = 'oci'
+      ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
+  ]);
+  const connectionEvidence = (id: string) => {
+    const {label,providerId} = collectors.get(id)!.connection;
+    return {label:displayLabel(label),providerId};
+  };
+  function alertItem(category: 'budget' | 'balance', row: AlertReading): Candidate {
+    const linkedId = encodeURIComponent(row.id);
+    return {...connectionEvidence(row.connectionId),id:category + ':' + row.id,category,
+      severity:category === 'budget' ? 'critical' : 'warning',at:timestamp(row.at),atKind:'instant',
+      href:`/alerts?alert=${linkedId}#alert-${linkedId}`,...(row.metricId && {metricId:row.metricId}),...safeReading(row)};
+  }
+  function incidentItem(row: Incident): Candidate | null {
+    if (!isContractDate(row.openedDay) || row.openedDay > now.slice(0,10)) return null;
+    const linkedId = encodeURIComponent(row.id);
+    const detailLabel = row.resourceLabel && displayLabel(row.resourceLabel);
+    return {...connectionEvidence(row.connectionId),id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
+      at:row.openedDay,atKind:'date',sortAt:row.at,href:`/costs?incident=${linkedId}#cost-anomaly-${linkedId}`,
+      ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
+  }
+  return [...budgets.results.map(row => alertItem('budget',row)),...balances.results.map(row => alertItem('balance',row)),
+    ...[...accounts.results,...dimensions.results].map(incidentItem).filter(item => item !== null)];
+}
+
+async function quotaAttention(db: D1Database, collectors: Map<string, Collector>, windows: readonly QuotaWindowView[], now: string) {
+  const eligible = windows.flatMap(window => {
+    const collector = collectors.get(window.connectionId);
+    if (!collector || collector.connection.providerId !== window.providerId || window.availability !== 'available' ||
+      (window.kind !== 'free_tier' && window.kind !== 'included') || window.quality !== 'actual' || window.coverage !== 'complete' ||
+      window.limitKind !== 'finite' || window.used === null || window.limit === null) return [];
+    const observedAt = timestamp(window.observedAt);
+    const ended = [window.windowEnd,window.resetAt].some(value => value !== null && (timestamp(value) ?? '') <= now);
+    const starts = window.windowStart === null ? null : timestamp(window.windowStart);
+    if (!observedAt || (collector.createdAt && observedAt < collector.createdAt) || observedAt > now ||
+      Date.parse(now) - Date.parse(observedAt) >= collector.grace ||
+      ended || (window.windowStart !== null && (!starts || starts > observedAt))) return [];
+    return [{collector,window,observedAt,used:window.used,limit:window.limit}];
+  });
+  if (!eligible.length) return [];
+  const {thresholds} = await quotaAlertSettings(db);
+  const threshold = Math.min(...thresholds);
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) return [];
+
+  const candidates = new Map<string,Candidate>();
+  for (const {collector:{connection},window,observedAt,used,limit} of eligible) {
+    const scaledLimit = multiplyDecimal(limit,String(threshold));
+    if (scaledLimit === '0' || scaledLimit.startsWith('-') ||
+      subtractDecimal(multiplyDecimal(used,'100'),scaledLimit).startsWith('-')) continue;
+    const utilization = quotaUtilizationPercent(window);
+    if (utilization === null) continue;
+    const id = JSON.stringify([window.connectionId,window.metricKey,window.scope,window.scopeId,window.kind,
+      window.unit,window.currency,window.windowType,window.windowCadence ?? null,window.windowId]);
+    const detailLabel = window.resourceName && displayLabel(window.resourceName);
+    const severity = subtractDecimal(used,limit).startsWith('-') ? 'warning' : 'critical';
+    if ((candidates.get(id)?.at ?? '') >= observedAt) continue;
+    candidates.set(id,{id,category:'quota',severity,label:displayLabel(connection.label),providerId:connection.providerId,
+      href:'/usage#quotas',at:observedAt,atKind:'instant',metricId:window.metricKey,utilization,...(detailLabel && {detailLabel}),
+      ...safeReading({amount:used,limitValue:limit,currency:window.currency,unit:window.unit})});
+  }
+  return [...candidates.values()];
+}
+
+async function renewalAttention(db: D1Database, today: string, through: string, take: number): Promise<Candidate[]> {
+  // Contract creation already enforces the 250 active-row cap. Read only schedule fields to project upcoming occurrences.
+  const {results} = await db.prepare(`SELECT id,cadence,starts_on AS startsOn,ends_on AS endsOn,first_renewal_on AS firstRenewalOn
+    FROM fixed_contracts WHERE archived_at IS NULL ORDER BY name,id LIMIT 250`).all<ContractSchedule & {id: string}>();
+  const upcoming = results.flatMap(schedule => {
+    const renewal = nextContractRenewal(schedule,today);
+    return renewal && renewal <= through ? [{...schedule,renewal}] : [];
+  });
+  if (!upcoming.length) return [];
+  const unpaid = await db.prepare(`SELECT c.id,c.name,c.cadence,c.amount,c.currency,c.tax_treatment AS taxTreatment,
+      c.tax_amount AS taxAmount,p.provider_id AS providerId,r.value ->> '$.renewal' AS renewal
+    FROM json_each(?1) r CROSS JOIN fixed_contracts c ON c.id = r.value ->> '$.id'
+    LEFT JOIN connections p ON p.id = c.connection_id
+    WHERE c.archived_at IS NULL AND c.cadence = r.value ->> '$.cadence' AND c.starts_on = r.value ->> '$.startsOn'
+      AND c.ends_on IS r.value ->> '$.endsOn' AND c.first_renewal_on = r.value ->> '$.firstRenewalOn'
+      AND p.provider_id IS NOT 'fixture' AND NOT ${paidContractLinkExists('c.id',"r.value ->> '$.renewal'")}
+    ORDER BY renewal,c.id LIMIT ?2`).bind(JSON.stringify(upcoming),take)
+    .all<ContractTerms & {id: string; name: string; cadence: ContractSchedule['cadence']; providerId: string | null; renewal: string}>();
+
+  return unpaid.results.map(row => {
+    const {payable} = contractAmounts(row,row.cadence);
+    return {id:'renewal:' + row.id,category:'renewal',severity:'warning',label:displayLabel(row.name),
+      providerId:row.providerId && snapshotGrace.has(row.providerId) ? row.providerId : null,
+      href:`/costs/contracts/${encodeURIComponent(row.id)}`,at:row.renewal,atKind:'date',
+      ...(payable && {amount:{value:payable.amount,currency:payable.currency,unit:'money'}})};
+  });
+}
+
+const categoryOrder = {collection:0,budget:1,anomaly:2,balance:3,quota:4,stale:6,no_data:7,renewal:8};
+const priority = (item: Candidate, tomorrow: string) =>
+  item.category === 'renewal' && item.at !== null && item.at <= tomorrow ? 5 : categoryOrder[item.category];
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+export async function loadDashboardAttention(db: D1Database, options: {
+  connections: readonly Connection[];
+  windows: readonly QuotaWindowView[];
+  now: Date;
+  expanded?: boolean;
+}): Promise<{items: AttentionItem[]; more: boolean}> {
+  const time = options.now.getTime();
+  const now = options.now.toISOString();
+  const tomorrow = new Date(time + dayMs).toISOString().slice(0,10);
+  const through = new Date(time + 7 * dayMs).toISOString().slice(0,10);
+  const cap = options.expanded ? 24 : 8;
+  const collectors = new Map<string,Collector>();
+  for (const connection of options.connections) {
+    const grace = snapshotGrace.get(connection.providerId);
+    const createdAt = timestamp(connection.createdAt);
+    if (grace !== undefined && (!createdAt || createdAt <= now) && connection.status !== 'paused') {
+      collectors.set(connection.id,{connection,grace,createdAt});
+    }
+  }
+  const [financial,quotas,renewals] = await Promise.all([
+    financialAttention(db,collectors,now,cap + 1),
+    quotaAttention(db,collectors,options.windows,now),
+    renewalAttention(db,now.slice(0,10),through,cap + 1)
+  ]);
+  const collection = [...collectors.values()].map(collector => collectAttention(collector,time)).filter(item => item !== null);
+  const candidates = [...collection,...financial,...quotas,...renewals];
+  candidates.sort((a,b) => compare(a.severity,b.severity) || priority(a,tomorrow) - priority(b,tomorrow) ||
+    (a.category === 'renewal' ? compare(a.at!,b.at!) : compare(b.sortAt ?? b.at ?? '',a.sortAt ?? a.at ?? '')) || compare(a.id,b.id));
+  const items = await Promise.all(candidates.slice(0,cap).map(async ({sortAt: _sortAt,...item}) =>
+    item.category === 'quota' ? {...item,id:'quota:' + await digestToken(item.id)} : item));
+  return {items,more:candidates.length > cap};
+}

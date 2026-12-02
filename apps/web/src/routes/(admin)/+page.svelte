@@ -1,11 +1,13 @@
 <script lang="ts">
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
+  import { formatAlertValue } from '$lib/alert-values';
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
   import Observations from '$lib/ui/Observations.svelte';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { metricName, metricValue, providerName } from '$lib/ui/measurements';
+  import DashboardAttention from './DashboardAttention.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -32,6 +34,9 @@
   });
   let calendarMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
     .format(new Date(data.monthlyCosts.periodStart)));
+  let collected = $derived(data.monthlyCosts.collected);
+  let coverage = $derived(data.monthlyCosts.coverage);
+  const componentLabels = { billed: 'providerDashboard.billed', reported: 'providerDashboard.reported' } as const;
 
   let headlines = $derived([
     { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'),
@@ -53,29 +58,64 @@
   <a href="/connections#add-connection" class="button button-primary">{t(locale, 'dashboard.connect')}</a>
 </header>
 
+<DashboardAttention {locale} {timeZone} attention={data.attention} expanded={data.attentionExpanded}
+  hasLiveConnections={data.monthlyCosts.connections > 0} />
+
 <section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
   <article class="panel headline" data-calendar-month-costs>
     <h2>{t(locale, 'dashboard.collectedCosts')}</h2>
     <p class="headline-period">{calendarMonth} · {billingTimeZone}</p>
-    {#each data.monthlyCosts.collected.totals as total (total.currency)}
-      <p class="headline-value" data-calendar-currency={total.currency}>{formatMoney(locale, total.currency, total.amount)}</p>
+    {#each collected.totals as total (total.currency)}
+      <p class="headline-value" data-calendar-currency={total.currency}>{formatAlertValue(locale,total.amount,total.currency,'money')}</p>
     {:else}
       <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
       <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? 'dashboard.noCollectedCosts' : 'connections.empty')}</p>
     {/each}
-    <p class="headline-caption">{t(locale, 'dashboard.billingCoverage', {
-      covered: formatNumber(locale, data.monthlyCosts.collected.coveredConnections), all: formatNumber(locale, data.monthlyCosts.connections)
-    })}</p>
-    {#if data.monthlyCosts.collected.latest}
+    {#if collected.totals.length}
+      <dl class="headline-caption calendar-breakdown">
+        {#each (['billed', 'reported'] as const) as source (source)}
+          {#if collected.components[source].length}
+            <div data-calendar-cost-component={source}>
+              <dt>{t(locale, componentLabels[source])}</dt>
+              <dd>
+                <ul>
+                  {#each collected.components[source] as total (total.currency)}
+                    <li>{formatAlertValue(locale, total.amount, total.currency, 'money')}</li>
+                  {/each}
+                </ul>
+              </dd>
+            </div>
+          {/if}
+        {/each}
+      </dl>
+      {#if coverage.originalCurrencies.length}
+        <p class="headline-caption">{t(locale, 'dashboard.originalCostCurrencies')}</p>
+      {/if}
+    {/if}
+    {#if data.monthlyCosts.connections}
+      <div class="headline-caption calendar-coverage" data-calendar-cost-coverage
+        data-calendar-excluded-connections={coverage.excludedConnections} data-calendar-excluded-providers={coverage.excludedProviders}>
+        <p>{t(locale, 'dashboard.billingCoverage', {
+          covered: formatNumber(locale, collected.coveredConnections), all: formatNumber(locale, data.monthlyCosts.connections)
+        })}</p>
+        <p>{t(locale, 'dashboard.providerCostCoverage', {
+          covered: formatNumber(locale, collected.coveredProviders), all: formatNumber(locale, coverage.totalProviders)
+        })}</p>
+        <p>{t(locale, 'dashboard.costCoverageExcluded', {
+          connections: formatNumber(locale, coverage.excludedConnections), providers: formatNumber(locale, coverage.excludedProviders)
+        })}</p>
+      </div>
+    {/if}
+    {#if collected.latest}
       <p class="headline-period">
-        {t(locale, 'dashboard.latest')} · <time datetime={data.monthlyCosts.collected.latest}>{formatDateTime(locale, timeZone, data.monthlyCosts.collected.latest)}</time>
+        {t(locale, 'dashboard.latest')} · <time datetime={collected.latest}>{formatDateTime(locale, timeZone, collected.latest)}</time>
       </p>
     {/if}
-    {#if data.monthlyCosts.collected.totals.length}
+    {#if data.monthlyCosts.connections}
       <a class="headline-caption" href="/dashboards">{t(locale,'dashboard.collectedCostSources')}</a>
-      {#if data.monthlyCosts.collected.partial}
-        <p class="headline-caption">{t(locale,'providerDashboard.partialSpend')}</p>
-      {/if}
+    {/if}
+    {#if collected.partial}
+      <p class="headline-caption">{t(locale, 'dashboard.collectedCostsPartial')}</p>
     {/if}
   </article>
   {#each headlines as item (item.label)}
@@ -276,6 +316,11 @@
 
 
 <style>
+  .calendar-breakdown { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
+  .calendar-breakdown div { margin-block-end: 0.5rem; }
+  .calendar-breakdown dt { font-weight: 600; }
+  .calendar-breakdown ul { list-style: none; padding: 0; font-variant-numeric: tabular-nums; }
+  .calendar-coverage { display: grid; gap: 0.25rem; margin-block: 0.5rem; }
   .billing-cycles > li { flex-wrap: wrap; }
   .cycle-totals { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
   .cycle-totals strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }

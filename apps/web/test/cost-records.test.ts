@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { mapCostRecords, mapNovitaWithdrawals } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
@@ -17,16 +17,42 @@ const cloud: ProviderObservation = {
   costEvidence:{billedCost:'0',effectiveCost:'19',contractedCost:'5',billingAccountId:'private-account'}
 };
 
+function monthlyCostTestDatabase(sql: DatabaseSync, reads?: {standalone:number;batchSizes:number[]}) {
+  function statement(query: string, values: SQLInputValue[] = []) {
+    const read = () => ({results:sql.prepare(query).all(...values)});
+    return {
+      read,
+      bind:(...args: SQLInputValue[]) => statement(query,args),
+      async all() {
+        if (reads) reads.standalone++;
+        return read();
+      },
+      run:async () => sql.prepare(query).run(...values)
+    };
+  }
+  return {
+    prepare:statement,
+    async batch(statements: ReturnType<typeof statement>[]) {
+      reads?.batchSizes.push(statements.length);
+      sql.exec('BEGIN');
+      try {
+        const results = statements.map(statement => statement.read());
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  } as unknown as D1Database;
+}
+
 test('Kimi assigns closed charge days to the published UTC+8 calendar and deduplicates verified organizations', async () => {
   using sql = new DatabaseSync(':memory:');
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:async()=>sql.prepare(query).run(...args)};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   const connect=sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at,lease_token) VALUES (?,'moonshot',?,'connected',?,0,'fixture-lease')");
   const firstDay:ProviderObservation={...cloud,metricId:'moonshot.daily_billed_fee',completeness:'complete',
     periodStart:'2026-11-30T16:00:00.000Z',periodEnd:'2026-12-01T16:00:00.000Z',reportedDate:'2026-12-01',
@@ -313,9 +339,7 @@ test('fal a successful unreconciled or empty export retires only older confirmed
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {return {bind(...args:string[]) {
-    return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
-  },all:async () => ({results:sql.prepare(query).all()})}}} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   for (const id of ['a','b','other']) sql.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
     VALUES (?,'fal',?,'connected',?,0,'fixture-lease')`).run(id,id,start);
   const group = (accountId:string):ProviderObservation => ({
@@ -408,11 +432,7 @@ test('audited billed totals replace legacy readings and deduplicate account revi
   using sql = new DatabaseSync(':memory:');
   const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) migrate(name);
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   const add = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
     VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
   for (const [id,provider] of [['b-old','brightdata'],['a-old','aircloud']]) add.run(id,provider,id,start);
@@ -487,11 +507,7 @@ test('active workspace totals deduplicate IDs and date-only spend uses the provi
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   const add = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
     VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
   const write = async (id:string,provider:string,...points:ProviderObservation[]) => {
@@ -792,11 +808,7 @@ test('OpenRouter migration retains legacy readings and excludes unconfirmed acco
     FROM cost_records WHERE connection_id='old'`).get();
   assert.deepEqual(Object.values(before ?? {}),[key,'openrouter/scope_pending',null,'0','unknown']);
   assert.equal(sql.prepare("SELECT billed_cost FROM cost_records WHERE connection_id='another'").get()?.billed_cost,'1');
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}),bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)})};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   assert.deepEqual((await loadProviderSpend(db,'openrouter',['old'],{now:new Date(observedAt)})).reportedTotals,[]);
   assert.equal((await loadMonthlyCosts(db,{now:new Date(observedAt)})).reported.byProvider.openrouter,undefined);
   const [confirmed] = await mapCostRecords('openrouter','old',[{...cloud,metricId:metric,value:'2.50',costEvidence:undefined}]);
@@ -1152,11 +1164,8 @@ test('the calendar-month overview deduplicates account meters and excludes close
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)}),run:() => sql.prepare(query).run(...args)};
-    }};
-  }} as unknown as D1Database;
+  const reads = {standalone:0,batchSizes:[]};
+  const db = monthlyCostTestDatabase(sql,reads);
   const november = {periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'};
   const october = {periodStart:'2026-10-01T00:00:00.000Z',periodEnd:november.periodStart};
   const scaleway = {...cloud,...november,metricId:'scaleway.current_month_consumption',currency:'EUR',value:'7',
@@ -1176,13 +1185,21 @@ test('the calendar-month overview deduplicates account meters and excludes close
   await write('q','qdrant',[qdrant,{...qdrant,...october,value:'90'}]);
   const now = new Date(observedAt);
   const totals = await loadMonthlyCosts(db,{now});
+  assert.deepEqual(reads,{standalone:1,batchSizes:[3]});
   assert.deepEqual(totals.totals,[]);
   assert.deepEqual(totals.collected.totals,[{currency:'EUR',amount:'7'},{currency:'USD',amount:'0'}]);
+  assert.equal(totals.collected.coveredProviders,2);
+  assert.equal(totals.collected.coveredConnections,2);
+  assert.deepEqual(totals.coverage,{totalProviders:3,excludedProviders:1,excludedConnections:2,originalCurrencies:['EUR','USD']});
+  assert.deepEqual(totals.collected.components,{billed:[],reported:[{currency:'EUR',amount:'7'},{currency:'USD',amount:'0'}]});
   assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now})).reportedTotals,[{currency:'EUR',amount:'7'}]);
   assert.deepEqual((await loadProviderSpend(db,'qdrant',['q'],{now})).reportedTotals,[{currency:'USD',amount:'0'}]);
   await write('other','qdrant',[{...qdrant,currency:'GBP',value:'21',costEvidence:{billingAccountId:'another-qdrant-account'}}]);
   const ambiguous = await loadMonthlyCosts(db,{now});
   assert.deepEqual(ambiguous.collected.totals,[{currency:'EUR',amount:'7'}]);
+  assert.equal(ambiguous.collected.coveredProviders,1);
+  assert.equal(ambiguous.collected.coveredConnections,1);
+  assert.deepEqual(ambiguous.coverage,{totalProviders:3,excludedProviders:2,excludedConnections:4,originalCurrencies:['EUR']});
   assert.equal(ambiguous.collected.partial,true);
   assert.deepEqual((await loadProviderSpend(db,'qdrant',['q','other'],{now})).reportedTotals,[]);
   const revisedAt = '2026-11-25T00:00:00.000Z';
@@ -1199,11 +1216,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)})};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   const connection = sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected',?,0)");
   for (const [id,provider] of [['a','upstash'],['b','upstash'],['c','example'],['d','example']]) connection.run(id,provider,id,start);
   const first = '2026-11-01T00:00:00.000Z';
@@ -1302,6 +1315,9 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   assert.deepEqual(overview.reported.byProvider.example?.totals,[{currency:'USD',amount:'90'}]);
   assert.equal(overview.reported.byProvider.fixture,undefined);
   assert.deepEqual(overview.collected.totals,[{currency:'USD',amount:'10.790000000000000019'}]);
+  assert.deepEqual(overview.collected.components,{
+    billed:[{currency:'USD',amount:'5.55'}],reported:[{currency:'USD',amount:'5.240000000000000019'}]
+  });
   assert.equal(overview.reported.partial,true);
   assert.equal(overview.reported.truncated,false);
 });
@@ -1311,11 +1327,7 @@ test('current billing cycle uses one account snapshot and is kept separate from 
   for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
-  const db = {prepare(query:string) {
-    return {all:async () => ({results:sql.prepare(query).all()}), bind(...args:string[]) {
-      return {all:async () => ({results:sql.prepare(query).all(...args)})};
-    }};
-  }} as unknown as D1Database;
+  const db = monthlyCostTestDatabase(sql);
   const connections = sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,'cloudflare',?,'connected',?,0)");
   for (const id of ['primary','duplicate']) connections.run(id,id,start);
   const insert = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
@@ -1334,16 +1346,22 @@ test('current billing cycle uses one account snapshot and is kept separate from 
   insert.run('primary','r2-daily','1.25',active,null,start,end,'cloudflare.daily_r2_billed_usage_cost','daily',observedAt);
   const report = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
     billing_account_key,billing_currency,reported_cost,charge_period_start,charge_period_end,metric_id,grain,scope,completeness,observed_at)
-    VALUES ('primary',?,'cloudflare/1','provider_api','provider-api',?,'USD',?,?,?,'cloudflare.daily_r2_billed_usage_cost',
+    VALUES (?,?,'cloudflare/1','provider_api','provider-api',?,'USD',?,?,?,'cloudflare.daily_r2_billed_usage_cost',
     'daily','account','complete',?)`);
-  report.run('same-day','same-account','99',start,end,observedAt);
-  report.run('separate-day','same-account','2.75',end,'2026-11-22T00:00:00.000Z',observedAt);
-  report.run('separate-account','another-account','0.30',start,end,observedAt);
+  report.run('duplicate','same-day','same-account','99',start,end,observedAt);
+  report.run('primary','separate-day','same-account','2.75',end,'2026-11-22T00:00:00.000Z',observedAt);
+  report.run('primary','separate-account','another-account','0.30',start,end,observedAt);
 
   const now = new Date(observedAt);
   const provider = await loadProviderSpend(db,'cloudflare',['primary','duplicate'],{now});
   const overview = await loadMonthlyCosts(db,{now});
   assert.deepEqual(overview.collected.totals,[{currency:'USD',amount:'4.3'}]);
+  assert.deepEqual(overview.collected.components,{
+    billed:[{currency:'USD',amount:'1.25'}],reported:[{currency:'USD',amount:'3.05'}]
+  });
+  assert.equal(overview.collected.coveredProviders,1);
+  assert.equal(overview.collected.coveredConnections,1);
+  assert.deepEqual(overview.coverage,{totalProviders:1,excludedProviders:0,excludedConnections:1,originalCurrencies:['USD']});
   assert.equal(overview.collected.partial,true);
   for (const spend of [provider,overview]) {
     assert.deepEqual(spend.totals,[{currency:'USD',amount:'1.25'}]);

@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import { linkContractCharge, listEligibleCharges } from '../src/lib/server/contracts.ts';
+import { loadDashboardAttention } from '../src/lib/server/dashboard-attention.ts';
+import { connections, type Connection } from '../src/lib/server/data.ts';
+import type { QuotaWindowView } from '../src/lib/server/quota-windows.ts';
+
+const now = new Date('2026-01-28T12:00:00.000Z');
+const observedAt = '2026-01-28T11:00:00.000Z';
+
+function fixture() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+  for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
+  }
+  sqlite.limits.exprDepth = 100;
+  function prepare(query: string, args: SQLInputValue[] = []) {
+    const statement = sqlite.prepare(query);
+    return {
+      bind: (...values: SQLInputValue[]) => prepare(query, values),
+      all: () => ({results: statement.all(...args)}),
+      first: () => statement.get(...args) ?? null,
+      run: () => ({meta: statement.run(...args)})
+    };
+  }
+  const db = {prepare} as unknown as D1Database;
+  function connect(id: string, options: Partial<Omit<Connection, 'id'>> = {}) {
+    const {providerId = 'anthropic', label = id, status = 'connected', createdAt = '2026-01-01T00:00:00.000Z',
+      lastCollectedAt = observedAt, lastError = null} = options;
+    sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,last_collected_at,last_error,due_at)
+      VALUES (?,?,?,?,?,?,?,0)`).run(id,providerId,label,status,createdAt,lastCollectedAt,lastError);
+  }
+  const load = async (extra: {windows?: QuotaWindowView[]; expanded?: boolean; connections?: Connection[]} = {}) =>
+    loadDashboardAttention(db,{now,windows:[],connections:await connections(db),...extra});
+  return {sqlite,db,connect,load,[Symbol.dispose]: () => sqlite.close()};
+}
+
+test('collection freshness uses two snapshot intervals and suppresses conflicting or private evidence', async () => {
+  using f = fixture();
+  const cutoff = '2026-01-28T10:00:00.000Z';
+  f.connect('broken', {lastCollectedAt:cutoff,lastError:'unauthorized'});
+  f.connect('private', {lastCollectedAt:cutoff,lastError:'provider body with a private token'});
+  f.connect('stale', {lastCollectedAt:cutoff});
+  f.connect('legacy-stale', {lastCollectedAt:cutoff,createdAt:'2026-01-01'});
+  f.connect('legacy-missing', {lastCollectedAt:null,createdAt:'2026-01-01'});
+  f.connect('missing', {lastCollectedAt:null,status:'pending',createdAt:cutoff});
+  f.connect('fresh', {lastCollectedAt:'2026-01-28T10:00:00.001Z'});
+  f.connect('new', {lastCollectedAt:null,createdAt:'2026-01-28T10:00:00.001Z'});
+  f.connect('future', {lastCollectedAt:'2026-01-28T12:00:00.001Z'});
+  f.connect('future-creation', {lastCollectedAt:null,createdAt:'2026-01-28T12:00:00.001Z'});
+  f.connect('malformed', {lastCollectedAt:'2026-01-03T10:00:00.000Z',createdAt:'2026-01-04T00:00:00.000Z'});
+  f.connect('bad-date', {lastCollectedAt:'2025-02-30T00:00:00.000Z'});
+  f.connect('unknown', {providerId:'unregistered',lastCollectedAt:cutoff});
+  f.connect('paused', {status:'paused',lastCollectedAt:cutoff,lastError:'timeout'});
+  f.connect('fixture', {providerId:'fixture',lastCollectedAt:cutoff,lastError:'timeout'});
+
+  const {items,more} = await f.load();
+  assert.equal(more,false);
+  assert.deepEqual(items.map(({category,label,severity}) => [category,label,severity]),[
+    ['collection','broken','critical'],['collection','private','critical'],
+    ['stale','legacy-stale','warning'],['stale','stale','warning'],['no_data','missing','warning']
+  ]);
+  assert.equal(items[0]?.href,'/connections/broken#collection-state-title');
+  assert.equal(items[0]?.errorCode,'unauthorized');
+  assert.equal(items[2]?.at,cutoff);
+  assert.equal(items[4]?.at,cutoff);
+  assert.doesNotMatch(JSON.stringify(items),/private token/);
+});
+
+const budgetId = '10000000-0000-4000-8000-000000000001';
+const balanceId = '10000000-0000-4000-8000-000000000002';
+
+function insertBudget(sqlite: DatabaseSync, id: string, connectionId: string, options: {
+  createdAt?: string; resolvedAt?: string | null; kind?: string;
+} = {}) {
+  const {createdAt = observedAt, resolvedAt = null, kind = 'budget_threshold'} = options;
+  sqlite.prepare(`INSERT INTO threshold_alerts (id,connection_id,kind,resource_id,metric_id,currency,unit,amount,limit_value,
+    threshold,period_start,period_end,created_at,resolved_at) VALUES (?,?,?,?,'anthropic.daily_cost','USD','money',
+      '9007199254740993.12345678','850000','850000','2026-01-01','2026-02-01',?,?)`)
+    .run(id,connectionId,kind,id,createdAt,resolvedAt);
+}
+
+test('open alerts keep saved monetary evidence and are scoped to the eligible supplied connections', async () => {
+  using f = fixture();
+  for (const id of ['eligible','old-balance','resolved','outside']) f.connect(id,{createdAt:'2026-01-01'});
+  f.connect('paused',{status:'paused'});
+  f.connect('fixture',{providerId:'fixture'});
+  insertBudget(f.sqlite,budgetId,'eligible');
+  insertBudget(f.sqlite,'future','eligible',{createdAt:'2026-02-01T00:00:00.000Z'});
+  insertBudget(f.sqlite,'resolved','eligible',{resolvedAt:observedAt});
+  insertBudget(f.sqlite,'out-of-scope','outside');
+  insertBudget(f.sqlite,'paused','paused');
+  insertBudget(f.sqlite,'fixture','fixture');
+  insertBudget(f.sqlite,'quota-event','eligible',{kind:'quota_threshold'});
+  const alert = f.sqlite.prepare("INSERT INTO alerts (id,connection_id,kind,created_at,resolved_at) VALUES (?,?,'low_balance',?,?)");
+  alert.run(balanceId,'eligible',observedAt,null);
+  alert.run('legacy','old-balance',observedAt,null);
+  alert.run('closed','resolved',observedAt,observedAt);
+  alert.run('outside','outside',observedAt,null);
+  f.sqlite.prepare(`INSERT INTO balance_alert_details (alert_id,resource_id,metric_id,currency,amount,threshold)
+    VALUES (?,'private internal resource ID','anthropic.credit_balance','EUR','0','10.25')`).run(balanceId);
+
+  const {items} = await f.load({connections:(await connections(f.db)).filter(row => row.id !== 'outside')});
+  assert.deepEqual(items.map(({category,label,severity}) => [category,label,severity]),[
+    ['budget','eligible','critical'],['balance','eligible','warning'],['balance','old-balance','warning']
+  ]);
+  assert.equal(items[0]?.href,`/alerts?alert=${budgetId}#alert-${budgetId}`);
+  assert.deepEqual(items[0]?.amount,{value:'9007199254740993.12345678',currency:'USD',unit:'money'});
+  assert.deepEqual(items[0]?.limit,{value:'850000',currency:'USD',unit:'money'});
+  assert.equal(items[1]?.href,`/alerts?alert=${balanceId}#alert-${balanceId}`);
+  assert.deepEqual(items[1]?.amount,{value:'0',currency:'EUR',unit:'money'});
+  assert.deepEqual(items[1]?.limit,{value:'10.25',currency:'EUR',unit:'money'});
+  assert.equal(items[2]?.amount,undefined);
+  assert.doesNotMatch(JSON.stringify(items),/private internal resource ID/);
+});
+
+test('anomalies retain independent OCI account and latest dimension evidence without flooding one connection', async () => {
+  using f = fixture();
+  f.connect('anthropic');
+  f.connect('oci',{providerId:'oci'});
+  f.connect('outside',{providerId:'oci'});
+  f.connect('paused',{providerId:'oci',status:'paused'});
+  f.connect('wrong-provider',{providerId:'cloudflare'});
+  const opening = JSON.stringify({kind:'spike',expected:'8.75',observed:'90.0123456789',private:'raw response'});
+  const account = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,acknowledged_at,healthy_days,resolved_day,resolved_at)
+    VALUES (?,?,?,?,'2026-01-24',?,?,'8.75','2026-01-24',?,?,?, ?,?)`);
+  account.run('account-anthropic','anthropic','anthropic.daily_cost','USD',observedAt,opening,null,null,0,null,null);
+  account.run('acknowledged','anthropic','anthropic.daily_cost','EUR',observedAt,opening,null,observedAt,0,null,null);
+  account.run('recovered','anthropic','anthropic.daily_cost','GBP',observedAt,opening,null,null,2,'2026-01-27',observedAt);
+  account.run('account-oci','oci','oci.daily_cost','GBP',observedAt,opening,'oci-tenant',null,0,null,null);
+  account.run('on-pause','paused','oci.daily_cost','GBP',observedAt,opening,'other-tenant',null,0,null,null);
+  account.run('unsupported','wrong-provider','oci.daily_cost','GBP',observedAt,opening,'wrong-tenant',null,0,null,null);
+
+  const dimension = f.sqlite.prepare(`INSERT INTO oci_cost_dimension_incidents
+    (id,connection_id,billing_account_key,currency,scope_kind,resource_id,resource_label,source_record_key,receipt_observed_at,
+      opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,last_assessed_day,last_assessed_connection_id,
+      last_assessed_generation,acknowledged_at)
+    VALUES (?,?,?,'JPY','service',?,?, 'private-source-key',?,'2026-01-25',?,?,'8.75','2026-01-25','2026-01-25',?,0,?)`);
+  dimension.run('dimension-older','oci','oci-tenant','service/older','Older service',observedAt,
+    '2026-01-28T08:00:00.000Z',opening,'oci',null);
+  dimension.run('dimension-latest','oci','oci-tenant','service/latest','Latest service',observedAt,
+    '2026-01-28T10:00:00.000Z',opening,'oci',null);
+  dimension.run('dimension-ack','oci','oci-tenant','service/acknowledged','Acknowledged service',observedAt,
+    observedAt,opening,'oci',observedAt);
+  dimension.run('dimension-future','oci','oci-tenant','service/future','Future service',observedAt,
+    '2026-01-29T10:00:00.000Z',opening,'oci',null);
+  dimension.run('dimension-outside','outside','oci-outside','service/outside','Outside service',observedAt,
+    observedAt,opening,'outside',null);
+
+  const {items,more} = await f.load({connections:(await connections(f.db)).filter(row => row.id !== 'outside')});
+  assert.equal(more,false);
+  assert.deepEqual(items.map(({href}) => href),[
+    '/costs?incident=account-anthropic#cost-anomaly-account-anthropic',
+    '/costs?incident=account-oci#cost-anomaly-account-oci',
+    '/costs?incident=dimension-latest#cost-anomaly-dimension-latest'
+  ]);
+  const detailed = items.at(-1);
+  assert.equal(detailed?.detailLabel,'Latest service');
+  assert.equal(detailed?.metricId,'oci.daily_service_cost');
+  assert.equal(detailed?.at,'2026-01-25');
+  assert.equal(detailed?.atKind,'date');
+  assert.deepEqual(detailed?.amount,{value:'90.0123456789',currency:'JPY',unit:'money'});
+  assert.deepEqual(detailed?.limit,{value:'8.75',currency:'JPY',unit:'money'});
+  assert.doesNotMatch(JSON.stringify(items),/raw response|private-source-key|oci-tenant/);
+});
+
+function quota(metricKey: string, options: Partial<QuotaWindowView> = {}): QuotaWindowView {
+  return {connectionId:'usage',connectionLabel:'Usage',providerId:'turso',scope:'account',scopeId:'account',resourceName:null,
+    metricKey,kind:'included',unit:'rows',currency:null,used:'70',limit:'100',limitKind:'finite',windowType:'calendar',
+    windowCadence:'month',windowStart:'2026-01-01T00:00:00.000Z',windowEnd:'2026-02-01T00:00:00.000Z',resetAt:null,
+    windowId:'start:2026-01-01T00:00:00.000Z',timezone:'UTC',observedAt,quality:'actual',coverage:'complete',
+    sourceRef:'turso.usage',remaining:null,utilizationPercent:null,availability:'available',...options};
+}
+
+test('current complete allowances use live settings and exact threshold comparisons', async () => {
+  using f = fixture();
+  f.connect('usage',{providerId:'turso',createdAt:'2026-01-01'});
+  f.connect('paused',{providerId:'turso',status:'paused'});
+  f.connect('fixture',{providerId:'fixture'});
+  f.sqlite.exec(`UPDATE quota_alert_settings SET thresholds = '[90]'`);
+  const windows = [
+    quota('threshold',{used:'9007199254740992.4',limit:'10007999171934436',kind:'free_tier'}),
+    quota('near-threshold',{used:'899999999999999999.99999999',limit:'1000000000000000000'}),
+    quota('crossed',{used:'900000000000000000',limit:'1000000000000000000'}),
+    quota('exhausted',{used:'100'}),
+    quota('lower-default'),quota('partial',{used:'100',coverage:'partial'}),
+    quota('estimated',{used:'100',quality:'estimated'}),quota('expired',{used:'100',windowEnd:now.toISOString()}),
+    quota('reset',{used:'100',resetAt:now.toISOString()}),quota('stale',{used:'100',availability:'stale'}),
+    quota('old-reading',{used:'100',observedAt:'2026-01-28T10:00:00.000Z'}),
+    quota('future-window',{used:'100',windowStart:'2026-01-29T00:00:00.000Z'}),
+    quota('future-read',{used:'100',observedAt:'2026-01-29T00:00:00.000Z'}),
+    quota('zero',{used:'100',limit:'0'}),quota('unknown',{used:'100',limit:null,limitKind:'unknown'}),
+    quota('hard-limit',{used:'100',kind:'hard_limit'}),quota('outside',{used:'100',connectionId:'outside'}),
+    quota('paused',{used:'100',connectionId:'paused'}),quota('fixture',{used:'100',connectionId:'fixture',providerId:'fixture'})
+  ];
+  const {items} = await f.load({windows});
+  assert.deepEqual(items.map(({category,metricId,severity,utilization,href}) => [category,metricId,severity,utilization,href]),[
+    ['quota','exhausted','critical','100','/usage#quotas'],['quota','crossed','warning','90','/usage#quotas'],
+    ['quota','threshold','warning','90','/usage#quotas']
+  ]);
+  assert.deepEqual(items[1]?.limit,{value:'1000000000000000000',currency:null,unit:'rows'});
+});
+
+test('upcoming unpaid renewals span UTC month-end and a corrected charge makes a previously paid renewal actionable', async () => {
+  using f = fixture();
+  f.connect('payer',{providerId:'digitalocean',status:'paused'});
+  f.connect('fixture',{providerId:'fixture'});
+  const rows = f.sqlite.prepare(`INSERT INTO fixed_contracts
+    (id,name,billing_mode,connection_id,cadence,starts_on,ends_on,first_renewal_on,amount,currency,tax_treatment,tax_amount,archived_at,url)
+    VALUES (?,?,COALESCE(?,'manual'),?,?,'2025-09-01',?,?,'20.123456789','USD',?,?,?,'https://private.example/signed')`);
+  rows.run('today','Due today',null,null,'yearly',null,'2025-10-28','unknown',null,null);
+  f.sqlite.exec("UPDATE fixed_contracts SET starts_on='2025-01-01', first_renewal_on='2025-01-28' WHERE id='today'");
+  rows.run('month-end','Month end',null,null,'monthly',null,'2025-10-31','excluded','1.25',null);
+  rows.run('through','Seventh day','connection','payer','monthly',null,'2025-10-04','included',null,null);
+  rows.run('beyond','Eighth day',null,null,'monthly',null,'2025-10-05','included',null,null);
+  rows.run('ended','Ended',null,null,'monthly','2026-02-02','2025-10-02','included',null,null);
+  rows.run('archived','Archived',null,null,'monthly',null,'2025-10-02','included',null,observedAt);
+  rows.run('fixture','Fixture','connection','fixture','monthly',null,'2025-10-02','included',null,null);
+  rows.run('paid','Paid','connection','payer','monthly',null,'2025-10-01','included',null,null);
+  f.sqlite.exec(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+    billed_cost,metric_id,grain,scope,completeness,observed_at,charge_period_start,charge_period_end,billing_account_key)
+    VALUES ('payer','invoice','digitalocean/1','provider_api','private evidence','USD','20.123456789','digitalocean.fee','billing_cycle',
+      'account','complete','2026-01-27T00:00:00.000Z','2026-02-01T00:00:00.000Z','2026-02-02T00:00:00.000Z','payer account')`);
+  const charge = (await listEligibleCharges(f.db,'paid','2026-02-01'))[0];
+  assert.ok(charge);
+  assert.equal(await linkContractCharge(f.db,'paid',1,'2026-02-01','invoice',charge.evidence),true);
+
+  const first = (await f.load()).items;
+  assert.deepEqual(first.map(({category,label,at,atKind,href}) => [category,label,at,atKind,href]),[
+    ['renewal','Due today','2026-01-28','date','/costs/contracts/today'],
+    ['renewal','Month end','2026-01-31','date','/costs/contracts/month-end'],
+    ['renewal','Seventh day','2026-02-04','date','/costs/contracts/through']
+  ]);
+  assert.equal(first[0]?.amount,undefined);
+  assert.deepEqual(first[1]?.amount,{value:'21.373456789',currency:'USD',unit:'money'});
+  assert.equal(first[2]?.providerId,'digitalocean');
+  assert.doesNotMatch(JSON.stringify(first),/private.example|payer account/);
+  f.sqlite.exec("UPDATE cost_records SET billed_cost='20.00' WHERE source_record_key='invoice'");
+  assert.deepEqual((await f.load()).items.map(({label}) => label),['Due today','Month end','Paid','Seventh day']);
+});
+
+test('critical items precede warnings and results cap at eight or twenty-four with stable ties', async () => {
+  using f = fixture();
+  f.connect('broken',{lastError:'timeout'});
+  f.connect('budget');
+  f.connect('usage',{providerId:'turso'});
+  for (let number = 29; number >= 0; number--) insertBudget(f.sqlite,`budget-${String(number).padStart(2,'0')}`,'budget');
+  const windows = [quota('full',{used:'100'})];
+  const compact = await f.load({windows});
+  const expanded = await f.load({windows,expanded:true});
+  assert.equal(compact.more,true);
+  assert.equal(expanded.more,true);
+  assert.equal(compact.items.length,8);
+  assert.equal(expanded.items.length,24);
+  assert.deepEqual(expanded.items.slice(0,8),compact.items);
+  assert.equal(expanded.items[0]?.category,'collection');
+  assert.equal(expanded.items[1]?.href,'/alerts?alert=budget-00#alert-budget-00');
+  assert.equal(expanded.items.at(-1)?.href,'/alerts?alert=budget-22#alert-budget-22');
+
+  f.sqlite.exec("DELETE FROM threshold_alerts WHERE id <> 'budget-00'");
+  const reduced = await f.load({windows:[...windows,quota('warn',{used:'90'})]});
+  assert.equal(reduced.more,false);
+  assert.deepEqual(reduced.items.map(({severity}) => severity),['critical','critical','critical','warning']);
+});

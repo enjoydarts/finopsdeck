@@ -252,21 +252,35 @@ export function metrics(db: D1Database, connectionId?: string, history = false, 
   return queryMetrics(db, { connectionId, history, limit });
 }
 
-export async function alerts(db: D1Database, limit = 100, offset = 0): Promise<Alert[]> {
-  const { results } = await db.prepare(`
+type AlertRecord = Alert & {detailsJson: string | null; resolved: number};
+
+function selectAlertEvents(focused = false) {
+  const filter = focused ? 'WHERE a.id = ?1' : '';
+  return `
     SELECT a.id AS id, a.connection_id AS connectionId, c.label AS connectionLabel, a.kind,
       a.created_at AS createdAt, a.resolved_at AS resolvedAt, a.resolved_at IS NOT NULL AS resolved, NULL AS detailsJson
-    FROM alerts a JOIN connections c ON c.id = a.connection_id
+    FROM alerts a JOIN connections c ON c.id = a.connection_id ${filter}
     UNION ALL
     SELECT a.id AS id, a.connection_id, c.label, a.kind, a.created_at, a.resolved_at, a.resolved_at IS NOT NULL AS resolved,
       json_object('providerId', c.provider_id, 'resourceId', a.resource_id, 'metricId', a.metric_id,
         'currency', NULLIF(a.currency, ''), 'unit', a.unit, 'amount', a.amount, 'limit', a.limit_value,
         'threshold', a.threshold, 'periodStart', a.period_start, 'periodEnd', a.period_end)
-    FROM threshold_alerts a JOIN connections c ON c.id = a.connection_id
-    ORDER BY resolved, createdAt DESC, id LIMIT ? OFFSET ?
-  `).bind(limit, offset).all<Alert & { detailsJson: string | null; resolved: number }>();
-  return results.map(({ detailsJson, resolved: _resolved, ...event }) =>
-    detailsJson ? { ...event, details: JSON.parse(detailsJson) as Alert['details'] } : event);
+    FROM threshold_alerts a JOIN connections c ON c.id = a.connection_id ${filter}`;
+}
+
+function alertDetails({ detailsJson, resolved: _resolved, ...event }: AlertRecord): Alert {
+  return detailsJson ? { ...event, details: JSON.parse(detailsJson) as Alert['details'] } : event;
+}
+
+export async function alerts(db: D1Database, limit = 100, offset = 0): Promise<Alert[]> {
+  const { results } = await db.prepare(selectAlertEvents() + ' ORDER BY resolved, createdAt DESC, id LIMIT ? OFFSET ?')
+    .bind(limit, offset).all<AlertRecord>();
+  return results.map(alertDetails);
+}
+
+export async function findAlert(db: D1Database, id: string): Promise<Alert | null> {
+  const row = await db.prepare(selectAlertEvents(true) + ' LIMIT 1').bind(id).first<AlertRecord>();
+  return row ? alertDetails(row) : null;
 }
 
 export async function resolveAlert(db: D1Database, id: string, resolvedAt: string): Promise<void> {

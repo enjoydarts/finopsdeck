@@ -76,6 +76,24 @@ async function fixture() {
   return { sqlite, env, db, count, rule, collect };
 }
 
+test('an exact alert link retrieves an older event beyond the recent alert history',async () => {
+  const {sqlite,db} = await fixture();
+  try {
+    const linked = '10000000-0000-4000-8000-000000000001';
+    const insert = sqlite.prepare(`INSERT INTO alerts(id,connection_id,kind,created_at,resolved_at)
+      VALUES (?,'c','connection_failed',?,'2026-12-04T00:00:00.000Z')`);
+    insert.run(linked,'2026-11-29T00:00:00.000Z');
+    for (let i=0; i<101; i++) insert.run('recent-' + i,'2026-12-02T00:00:00.000Z');
+    const recent = await loadAlertHistory(db);
+    assert.equal(recent.length,100);
+    assert.ok(!recent.some(event=>event.id===linked));
+    const results = await loadAlertHistory(db,linked);
+    assert.equal(results.length,101);
+    assert.equal(results[0]?.id,linked);
+    assert.deepEqual(results.slice(1).map(event=>event.id),recent.map(event=>event.id));
+  } finally { sqlite.close(); }
+});
+
 test('only a real, currently observed balance and ISO currency can enable a rule', async () => {
   const { sqlite, db, rule, collect } = await fixture();
   try {

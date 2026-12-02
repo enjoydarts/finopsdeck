@@ -388,6 +388,11 @@ export async function loadBillingCycleCosts(db: D1Database, asOf: string,
 
 export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: string, axis: CostAxis = 'billedCost',
   scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
+  return monthlyCostStatement(db,periodStart,asOf,axis,scope).all<MonthlyRow>();
+}
+
+function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string, axis: CostAxis,
+  scope?: {providerId:string; connectionIds:readonly string[]; resourceId?:string}) {
   const filters = scope ? "AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))" : '';
   const byResource = scope?.resourceId !== undefined;
   const reported = axis === 'reportedCost';
@@ -419,18 +424,22 @@ export function monthlyCostQuery(db: D1Database, periodStart: string, asOf: stri
       ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)
     .bind(asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
-        periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : [])).all<MonthlyRow>();
+        periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : []));
 }
 
 export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) {
   const asOf = now.toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
-  const [points, reportedPoints, connections, billingCycles] = await Promise.all([
-    monthlyCostQuery(db,periodStart,asOf),
-    monthlyCostQuery(db,periodStart,asOf,'reportedCost'),
-    db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'").all<ConnectedScope>(),
+  // Coverage and deduplication need cost rows and connection scopes from the same snapshot.
+  const [monthly, billingCycles] = await Promise.all([
+    db.batch([
+      monthlyCostStatement(db,periodStart,asOf,'billedCost'),
+      monthlyCostStatement(db,periodStart,asOf,'reportedCost'),
+      db.prepare("SELECT id, provider_id AS providerId FROM connections WHERE provider_id <> 'fixture'")
+    ]),
     loadBillingCycleCosts(db,asOf)
   ]);
+  const [points, reportedPoints, connections] = monthly as [D1Result<MonthlyRow>,D1Result<MonthlyRow>,D1Result<ConnectedScope>];
   const truncated = points.results.length > 5000;
   const billedSelection = selectMonthlyCostRows(truncated ? [] : points.results,connections.results);
   const billed = summarizeBilledRows(billedSelection.billable);
@@ -447,7 +456,9 @@ export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) 
       ...(rows.some(row => row.reportedDate) ? {providerDates:true as const} : {})
     }]));
   const totals = new Map(billed.totals.map(({currency,amount}) => [currency,amount]));
-  const covered = new Set(Object.keys(billed.byConnection));
+  const coveredConnections = new Set(Object.keys(billed.byConnection));
+  const coveredProviders = new Set(Object.keys(billed.byProvider));
+  const collectedReported: MonthlyRow[] = [];
   const providerCurrency = (row: MonthlyRow) => JSON.stringify([row.providerId,row.billingCurrency]);
   const billedWindows = Map.groupBy(billedSelection.billable,providerCurrency);
   let latest = billed.latest;
@@ -459,13 +470,17 @@ export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) 
       continue;
     }
     totals.set(row.billingCurrency,addDecimal(totals.get(row.billingCurrency) ?? '0',row.reportedCost!));
-    covered.add(row.connectionId);
+    collectedReported.push(row);
+    coveredConnections.add(row.connectionId);
+    coveredProviders.add(row.providerId);
     if (latest === null || row.observedAt > latest) latest = row.observedAt;
   }
   const partial = reported.ambiguous || Object.values(reportedByProvider).some(spend => spend.partial);
   const billedPartial = billedSelection.ambiguous || billedSelection.billable.some(row =>
     row.completeness === 'partial' || row.grain === 'daily' || row.metricId === falInvoiceCharge);
   const utcPartial = utcReported.ambiguous || utcReported.billable.some(row => row.completeness === 'partial' || row.grain === 'daily');
+  const collectedTotals = [...totals].sort(([a],[b]) => a.localeCompare(b)).map(([currency,amount]) => ({currency,amount}));
+  const totalProviders = new Set(connections.results.map(connection => connection.providerId)).size;
   return {
     ...billed,
     reported:{
@@ -473,8 +488,19 @@ export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) 
       partial,
       truncated:reportedTruncated
     },
-    collected:{totals:[...totals].sort(([a],[b]) => a.localeCompare(b)).map(([currency,amount]) => ({currency,amount})),
-      coveredConnections:covered.size,latest,partial:billedPartial || utcPartial || overlap || truncated || reportedTruncated},
+    collected:{
+      totals:collectedTotals,
+      components:{billed:billed.totals,reported:sumCurrency(collectedReported,'reportedCost')},
+      coveredConnections:coveredConnections.size,
+      coveredProviders:coveredProviders.size,
+      latest,partial:billedPartial || utcPartial || overlap || truncated || reportedTruncated
+    },
+    coverage:{
+      totalProviders,
+      excludedProviders:totalProviders - coveredProviders.size,
+      excludedConnections:connections.results.length - coveredConnections.size,
+      originalCurrencies:collectedTotals.map(({currency}) => currency)
+    },
     truncated,periodStart,periodEnd,billingCycles,connections:connections.results.length
   };
 }

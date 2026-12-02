@@ -67,7 +67,20 @@ test('a Pacific replay replaces legacy UTC evidence in active reports while pres
     return {bind:(...args:SQLInputValue[])=>statement(query,args),all:()=>({results:sql.prepare(query).all(...values)}),
       run:()=>sql.prepare(query).run(...values)};
   }
-  const db = {prepare:statement,batch:(queries:{all():unknown}[])=>queries.map(query=>query.all())} as unknown as D1Database;
+  const db = {
+    prepare:statement,
+    async batch(statements: ReturnType<typeof statement>[]) {
+      sql.exec('BEGIN');
+      try {
+        const results = statements.map(statement => statement.all());
+        sql.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sql.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  } as unknown as D1Database;
   const archived = sql.prepare('SELECT * FROM cost_records WHERE source_record_key = ?').get('old-source-key')!;
   assert.deepEqual([archived.mapping_version,archived.billed_cost,archived.effective_cost,archived.focus_input_version,
     archived.charge_period_start,archived.charge_period_end],['vercel/legacy_utc_day','9.0001','8.0002','1.3',
