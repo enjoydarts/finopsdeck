@@ -30,7 +30,9 @@ For each complete series in another currency, the page uses the configured displ
 
 The reference multiplier is the eligible rate for the last charge day of the previous window. Applying it to the native difference gives the change at a constant rate. The remaining difference between the converted totals is the exchange-rate effect. The calculation uses each actual day in both windows, including when adjacent months have different lengths. The display compares each original currency separately.
 
-Usage volume and unit price contributions remain open pending compatible source data. Cloudflare's PayGo daily archive has unknown completeness. Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Both remain available through their existing provider dashboards.
+For uploaded OCI proprietary cost reports, the file comparison separates usage volume and unit price if both periods have compatible billable lines. Corrections and charges that cannot be reconciled to quantity and price remain in the difference. This comparison applies to the files supplied. The regular OCI and Anthropic comparison continues to use saved account reports. [OCI cost report comparison](providers/oci.md#compare-proprietary-cost-reports)
+
+Cloudflare's PayGo daily archive has unknown completeness. Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Both remain available through their existing provider dashboards.
 
 ### Provider reports
 

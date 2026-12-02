@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { formatMoney } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
@@ -544,6 +545,39 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     for (const amount of ['1448','1400','48']) assert.ok(changeHtml.includes(formatAlertValue('ja',amount,'JPY','money')));
     assert.match(changeHtml, /id="cost-change-USD-fx"/);
     assert.match(changeHtml, /<time datetime="\d{4}-\d{2}-\d{2}"/);
+    const reportPath = '/costs/changes/oci-reports';
+    assert.ok(changeHtml.includes('href="' + reportPath + '"'));
+    assert.equal((await request(reportPath,{authenticated:false})).status,303);
+    assert.match(await (await request(reportPath)).text(), /multipart\/form-data/);
+    const ociHeader = 'lineItem/referenceNo,lineItem/TenantId,lineItem/intervalUsageStart,lineItem/intervalUsageEnd,' +
+      'product/service,product/region,product/compartmentId,product/resourceId,cost/subscriptionId,cost/productSku,cost/billingUnitReadable,' +
+      'cost/overageFlag,cost/currencyCode,cost/myCost,usage/billedQuantity,cost/unitPrice,lineItem/isCorrection,lineItem/backReferenceNo';
+    const ociCsv = (date,reference,amount,quantity,price) => ociHeader + '\n' + [
+      reference,'ocid1.tenancy.oc1..' + 'a'.repeat(60),date+'T01:00Z',date+'T02:00Z','Compute','us-ashburn-1',
+      'compartment-fixture','instance-fixture','subscription-fixture','B01234','ONE OCPU HOUR','false','USD',amount,quantity,price,'false',''
+    ].join(',') + '\n';
+    const previousOci = ociCsv(analyticsDates[6].slice(0,10),'previous-oci-reference',6,3,2);
+    const currentOci = ociCsv(anomalyDate,'current-oci-reference',15,5,3);
+    const ociUpload = (duplicate = false) => {
+      const form = new FormData();
+      form.append('previous',new File([previousOci],'previous.csv'));
+      form.append('current',new File([gzipSync(currentOci)],'current.csv.gz'));
+      if (duplicate) form.append('current',new File([currentOci],'overlap.csv'));
+      return form;
+    };
+    const uploadedOci = await request(reportPath+'?/compare',{body:ociUpload(),headers:{accept:'text/html'}});
+    assert.equal(uploadedOci.status,200);
+    assert.match(uploadedOci.headers.get('cache-control'),/no-store/);
+    const uploadedHtml = await uploadedOci.text();
+    assert.match(uploadedHtml,/id="oci-report-USD"/);
+    assert.match(uploadedHtml,/使用量の変化による影響/);
+    assert.match(uploadedHtml,/単価の変化による影響/);
+    for (const amount of ['6','15','9','4','5','0']) assert.ok(uploadedHtml.includes(formatAlertValue('ja',amount,'USD','money')));
+    assert.doesNotMatch(uploadedHtml,/previous-oci-reference|current-oci-reference/);
+    const duplicateOci = await request(reportPath+'?/compare',{body:ociUpload(true),headers:{accept:'text/html'}});
+    assert.equal(duplicateOci.status,422);
+    assert.match(await duplicateOci.text(),/課金参照 ID が複数/);
+    assert.equal((await request(reportPath+'?/compare',{body:ociUpload(),headers:{origin:'https://example.test'}})).status,403);
     const invalidComparisonService = await request('/costs/changes?provider=anthropic&period=none');
     assert.equal(invalidComparisonService.status,200);
     assert.match(costs, /確認済みにする/);

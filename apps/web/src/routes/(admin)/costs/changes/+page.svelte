@@ -56,6 +56,7 @@
     <h1>{t(locale, 'costChanges.title')}</h1>
     <p class="page-description">{t(locale, 'costChanges.description')}</p>
   </div>
+  <a class="button button-secondary" href="/costs/changes/oci-reports">{t(locale, 'ociCostReport.title')}</a>
 </header>
 
 <form class="panel filter-bar" action="/costs/changes" method="GET" aria-label={t(locale, 'common.filters')}>
