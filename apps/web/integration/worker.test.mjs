@@ -53,6 +53,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const {periodStart: monthStart, periodEnd: monthEnd} = utcCalendarMonth(observedAt);
     const currentCycle = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
     const previousCycle = new Date(Date.now() - 44 * 86_400_000).toISOString().slice(0, 10) + 'T00:00:00.000Z';
+    const dailyChargeDates = [3,2,1].map(days =>
+      new Date(Date.now() - days * 86_400_000).toISOString().slice(0,10) + 'T00:00:00.000Z');
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
@@ -97,7 +99,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
         billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
       VALUES ('d1-fixture','calendar-billed','cloudflare/1','provider_api','fixture','known-account','USD','${monthStart}','${monthEnd}', '5.66',
-        'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');`);
+        'cloudflare.daily_billed_usage_cost','month_to_date','account','complete','${observedAt}');
+      INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+        charge_period_start,charge_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('d1-fixture','daily-first','cloudflare/1','provider_api','fixture','known-account','USD','${dailyChargeDates[0]}','${dailyChargeDates[1]}',
+        '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}'),
+        ('d1-fixture','daily-second','cloudflare/1','provider_api','fixture','known-account','USD','${dailyChargeDates[1]}','${dailyChargeDates[2]}',
+        '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
@@ -368,6 +376,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(chartResponse.status, 200);
     const charts = await chartResponse.text();
     assert.match(charts, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
+    const dailyChart = charts.match(/data-metric-id="cloudflare\.daily_r2_billed_usage_cost"[^>]*>([\s\S]*?)<\/article>/)?.[1];
+    assert.ok(dailyChart);
+    for (const date of dailyChargeDates.slice(0,2).map(value => value.slice(0,10))) {
+      assert.ok(dailyChart.includes(`datetime="${date}"`), date);
+    }
     assert.match(charts, /data-resource-spend="d1\/a0000000-0000-0000-0000-000000000001"/);
     assert.doesNotMatch(charts, /data-metric-id="cloudflare\.d1_storage"/);
     assert.ok(charts.indexOf('id="provider-spend-summary"') > -1);
@@ -403,6 +416,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const scopedChartMarkup = await scopedCharts.text();
     assert.match(scopedChartMarkup, /data-metric-id="cloudflare\.d1_storage"/);
     assert.doesNotMatch(scopedChartMarkup, /data-metric-id="cloudflare\.workers_analytics_cpu_ms"/);
+    assert.doesNotMatch(scopedChartMarkup, /data-metric-id="cloudflare\.daily_r2_billed_usage_cost"/);
     assert.equal((scopedChartMarkup.match(/data-dashboard-resource=/g) ?? []).length, 1);
     assert.equal((await request('/dashboards/openrouter?connection=d1-fixture')).status, 404);
     assert.equal((await request('/dashboards/cloudflare?connection=d1-fixture&resource=account')).status, 404);

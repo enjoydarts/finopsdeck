@@ -111,9 +111,9 @@ export async function loadProviderDashboardResources(db: D1Database, providerId:
 }
 
 type SeriesScope =
-  {connectionId:string;resourceId?:string;resources?:never;providerId?:never;connections?:never} |
-  {resources:readonly DashboardResource[];connectionId?:never;resourceId?:never;providerId?:never;connections?:never} |
-  {providerId:string;connections:readonly {id:string}[];connectionId?:never;resourceId?:never;resources?:never};
+  {connectionId:string;resourceId?:string;resources?:never;providerId?:never;connections?:never;includeCloudflareDailyCosts?:never} |
+  {resources:readonly DashboardResource[];connectionId?:never;resourceId?:never;providerId?:never;connections?:never;includeCloudflareDailyCosts?:boolean} |
+  {providerId:string;connections:readonly {id:string}[];connectionId?:never;resourceId?:never;resources?:never;includeCloudflareDailyCosts?:never};
 
 type Query = SeriesScope & {
   sections: readonly DashboardSectionDefinition[];
@@ -154,15 +154,61 @@ const cardsPerPage = 12;
 const cardsPerResource = 24;
 const sampleLimit = 120;
 const dimensions = ['metric_id','resource_id','kind','unit','currency','quality','coverage','source'] as const;
+const cloudflareDailyMetric = "m.metric_id GLOB 'cloudflare.daily_*billed_usage_cost'";
 
-// Revisable reports keep their reporting period even when imported later. Active
-// counters, gauges and allowances are snapshots, including mid-cycle corrections.
-const timestamp = `CASE
-  WHEN m.reported_date IS NOT NULL THEN m.reported_date || 'T00:00:00.000Z'
-  WHEN m.period_start < m.period_end AND m.period_end <= m.observed_at THEN m.period_start
-  ELSE COALESCE(m.provider_updated_at,m.observed_at) END`;
-const inWindow = `((m.reported_date IS NOT NULL AND m.reported_date >= ? AND m.reported_date <= ?)
-  OR (m.reported_date IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
+// Snapshot collection already persists these dates in the cost ledger. Each account/day/currency
+// uses the latest report partition, with its account aggregate taking precedence over product rows.
+function cloudflareDailyCosts(allowedIds: string, byCurrency = false) {
+  return `ranked_daily_bills AS (
+    SELECT m.connection_id,m.metric_id,m.billing_currency,m.observed_at,m.completeness,m.source_revision,
+      m.billed_cost,m.contracted_cost,m.charge_period_start,m.charge_period_end,
+      DENSE_RANK() OVER (PARTITION BY m.connection_id,m.billing_currency,m.charge_period_start
+      ORDER BY COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC,
+        (m.metric_id = 'cloudflare.daily_billed_usage_cost') DESC) AS snapshot_rank
+    FROM cost_records m
+    WHERE m.connection_id IN (${allowedIds}) AND m.resource_id IS NULL AND m.billing_account_key IS NOT NULL
+      AND m.source_type = 'provider_api' AND m.mapping_version = 'cloudflare/1'
+      AND m.scope = 'account' AND m.grain = 'daily' AND ${cloudflareDailyMetric}
+      AND m.charge_period_start >= ? || 'T00:00:00.000Z' AND m.charge_period_start <= ? || 'T00:00:00.000Z'
+      AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
+      AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
+      AND m.charge_period_end <= m.observed_at
+      AND (m.billed_cost IS NOT NULL OR m.reported_cost = m.contracted_cost)
+      ${byCurrency ? 'AND m.billing_currency = ?' : ''}
+  ), daily_bills AS (
+    SELECT connection_id,metric_id,'account' AS resource_id,'cost' AS kind,'money' AS unit,billing_currency AS currency,
+      'actual' AS quality,'account' AS coverage,'api' AS source,observed_at,completeness,
+      COALESCE(billed_cost,contracted_cost) AS value,source_revision AS provider_updated_at,
+      substr(charge_period_start,1,10) AS reported_date,charge_period_start AS period_start,charge_period_end AS period_end,
+      NULL AS reset_at
+    FROM ranked_daily_bills WHERE snapshot_rank = 1
+  ), `;
+}
+
+// Manual history can have an observation for the same day. Keep legacy dates where no ledger
+// report exists and replace duplicates or obsolete product partitions for authoritative days.
+const withoutDailyBills = `AND NOT (${cloudflareDailyMetric} AND m.kind = 'cost' AND m.coverage = 'account'
+  AND m.quality = 'actual' AND m.source = 'api' AND EXISTS (
+    SELECT 1 FROM daily_bills d WHERE d.connection_id = m.connection_id AND d.currency = m.currency
+      AND (d.reported_date = m.reported_date OR (m.reported_date IS NULL
+        AND d.period_start = m.period_start AND d.period_end = m.period_end))
+  ))`;
+
+function chartClock(includeCloudflareDailyCosts: boolean) {
+  // Older manual Cloudflare history has exact UTC bounds and no separate reported_date.
+  const date = includeCloudflareDailyCosts ? `COALESCE(m.reported_date,CASE
+    WHEN ${cloudflareDailyMetric} AND m.kind = 'cost' AND m.coverage = 'account' AND m.source = 'api' AND m.quality = 'actual'
+      AND substr(m.period_start,11) = 'T00:00:00.000Z'
+      AND m.period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.period_start,'+1 day') AND m.period_end <= m.observed_at
+    THEN substr(m.period_start,1,10) END)` : 'm.reported_date';
+  // Revisable reports retain their reporting date. Active counters, gauges and allowances use snapshots.
+  const timestamp = `CASE WHEN ${date} IS NOT NULL THEN ${date} || 'T00:00:00.000Z'
+    WHEN m.period_start < m.period_end AND m.period_end <= m.observed_at THEN m.period_start
+    ELSE COALESCE(m.provider_updated_at,m.observed_at) END`;
+  const inWindow = `((${date} IS NOT NULL AND ${date} >= ? AND ${date} <= ?)
+    OR (${date} IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
+  return {date,timestamp,inWindow};
+}
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding'
@@ -170,7 +216,7 @@ const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
-  const { connectionId, resourceId, sections, section, interval, page } = options;
+  const { connectionId, resourceId, sections, section, interval, page, includeCloudflareDailyCosts } = options;
   const layout = sections.flatMap(group => group.metrics.map(metric => ({...metric,section:group.id})));
   if (options.resources?.length === 0 || options.connections?.length === 0) {
     return {series:[],page:1,totalPages:0,hasNext:false};
@@ -191,12 +237,15 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
     [JSON.stringify(options.resources ?? [])];
   const matchScope = byProvider ? '' : fromInventory
     ? " AND m.coverage = a.scope AND (a.scope = 'account' OR m.resource_id = a.resource_id)" : '';
+  const {inWindow} = chartClock(Boolean(includeCloudflareDailyCosts));
   const measured = (table:string) => `
     SELECT ${fromInventory ? 'a.preferred_id' : 'm.connection_id'} AS connection_id,${dimensions.map(key => 'm.' + key).join(', ')},
       ${fromInventory ? 'a.priority' : '0'} AS inventory_order
     FROM ${fromInventory || byProvider ? `allowed a JOIN ${table} m ON m.connection_id = a.connection_id${matchScope}` : table + ' m'}
-    WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading}`;
+    WHERE ${fromInventory || byProvider ? '' : matching + ' AND '}${inWindow} AND ${hasReading}
+      ${includeCloudflareDailyCosts && table !== 'daily_bills' ? withoutDailyBills : ''}`;
   const args = fromInventory || byProvider ? dates : [...scope,...dates];
+  const ledgerArgs = includeCloudflareDailyCosts ? dates.slice(0,2) : [];
   const order = "CASE WHEN s.kind = 'cost' THEN 0 ELSE 1 END, COALESCE(d.priority,2147483647), " +
     dimensions.map(key => 's.' + key).join(', ');
   // Each of these providers scopes resource IDs to the connection. Rank matching
@@ -210,9 +259,11 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
     WITH definitions AS (
       SELECT value ->> '$.id' AS metric, value ->> '$.section' AS section, CAST(key AS INTEGER) AS priority
       FROM json_each(?)
-    ), allowed AS (${allowlist}
-    ), measured AS (
+    ), allowed AS (${allowlist}),
+    ${includeCloudflareDailyCosts ? cloudflareDailyCosts("SELECT connection_id FROM allowed WHERE scope = 'account'") : ''}
+    measured AS (
       ${measured('metric_current')} UNION ${measured('observations')}
+      ${includeCloudflareDailyCosts ? 'UNION ' + measured('daily_bills') : ''}
     ), labeled AS (
       SELECT s.*,${groupOrder} AS group_order,r.name AS resource_name
       FROM measured s
@@ -230,7 +281,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       SELECT *,MAX(slot) OVER () AS totalPages FROM chunks
     )
     SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY position LIMIT ${pageSize}
-  `).bind(JSON.stringify(layout),...allowlistArgs,...args,...args,section ?? null,section ?? null,
+  `).bind(JSON.stringify(layout),...allowlistArgs,...ledgerArgs,...args,...args,...(includeCloudflareDailyCosts ? args : []),section ?? null,section ?? null,
     page).all<Series>();
   const selected = results.results;
   const current = selected[0];
@@ -238,9 +289,14 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
 
   const definition = new Map(layout.map(metric => [metric.id,metric]));
   const slice = dbPrepareSamples(db);
+  const billSlice = includeCloudflareDailyCosts ? dbPrepareSamples(db,true) : undefined;
   const rows = await db.batch<Sample>(selected.map(series => {
     const ids = options.resources?.[series.groupOrder]?.connectionIds ?? [series.connectionId];
     const args = sampleArguments(series,dates);
+    if (billSlice && series.coverage === 'account' && series.kind === 'cost' && series.quality === 'actual' &&
+        /^cloudflare\.daily_.*billed_usage_cost$/.test(series.metricId)) {
+      return billSlice.bind(JSON.stringify(ids),...ledgerArgs,series.currency,...args,...args,...args,series.connectionId,sampleLimit + 1);
+    }
     return slice.bind(JSON.stringify(ids),...args,...args,series.connectionId,sampleLimit + 1);
   }));
   return {page:current.slot,totalPages:current.totalPages,hasNext:current.slot < current.totalPages,series:selected.map((series,index) => {
@@ -257,18 +313,22 @@ function sampleArguments(series: Series, dates: string[]) {
   return [series.metricId,series.resourceId,series.kind,series.unit,series.currency,series.quality,series.coverage,series.source,...dates];
 }
 
-function dbPrepareSamples(db: D1Database) {
+function dbPrepareSamples(db: D1Database, includeCloudflareDailyCosts = false) {
+  const {date,timestamp,inWindow} = chartClock(includeCloudflareDailyCosts);
   const match = `m.connection_id IN (SELECT value FROM allowed) AND ${dimensions.map(key => `m.${key} = ?`).join(' AND ')} AND ${inWindow} AND ${hasReading}`;
-  const fields = `m.connection_id,${timestamp} AS at,m.reported_date IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
+  const fields = `m.connection_id,${timestamp} AS at,${date} IS NOT NULL AS calendarDate,m.value,m.observed_at AS observedAt,
     COALESCE(m.provider_updated_at,m.observed_at) AS providerRevision,m.completeness,m.reset_at AS resetAt,
     m.period_start AS periodStart,m.period_end AS periodEnd,
-    CASE WHEN m.kind = 'cost' AND m.reported_date IS NULL AND m.period_start < m.period_end AND m.period_end <= m.observed_at
+    CASE WHEN m.kind = 'cost' AND ${date} IS NULL AND m.period_start < m.period_end AND m.period_end <= m.observed_at
       THEN m.period_end END AS closedPeriodEnd`;
   return db.prepare(`
-    WITH allowed AS (SELECT value FROM json_each(?)), candidates AS (
-      SELECT ${fields} FROM observations m WHERE ${match}
+    WITH allowed AS (SELECT value FROM json_each(?)),
+    ${includeCloudflareDailyCosts ? cloudflareDailyCosts('SELECT value FROM allowed',true) : ''}
+    candidates AS (
+      SELECT ${fields} FROM observations m WHERE ${match} ${includeCloudflareDailyCosts ? withoutDailyBills : ''}
       UNION ALL
-      SELECT ${fields} FROM metric_current m WHERE ${match}
+      SELECT ${fields} FROM metric_current m WHERE ${match} ${includeCloudflareDailyCosts ? withoutDailyBills : ''}
+      ${includeCloudflareDailyCosts ? `UNION ALL SELECT ${fields} FROM daily_bills m WHERE ${match}` : ''}
     ), ranked AS (
       SELECT *,ROW_NUMBER() OVER (PARTITION BY at,closedPeriodEnd
         ORDER BY providerRevision DESC,observedAt DESC,(connection_id = ?) DESC,connection_id) AS revision FROM candidates

@@ -33,8 +33,100 @@ function fixture(maxBindBytes = Infinity) {
       coverage,completeness,observed_at,reported_date) VALUES (?,?,?,?,?,'money',?,'api',?,?,'complete',?,?)`)
       .run(id,resource,metricId,kind,value,currency,quality,coverage,observed,reportedDate);
   }
-  return {db:db as unknown as D1Database, record, sql};
+  function bill({key, value, id = 'one', metricId = metric, currency = 'USD', account = 'billing-one',
+    observed = '2026-11-29T12:00:00.000Z', revision = null, day = '2026-11-11', end,
+    grain = 'daily', axis = 'billed'}: {
+      key:string;value:string;id?:string;metricId?:string;currency?:string;account?:string|null;
+      observed?:string;revision?:string|null;day?:string;end?:string;grain?:string;axis?:'billed'|'contracted'|'reported';
+    }) {
+    const start = day + 'T00:00:00.000Z';
+    const periodEnd = end ?? new Date(Date.parse(start) + 86_400_000).toISOString();
+    sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_revision,mapping_version,source_type,
+      source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,billed_cost,contracted_cost,
+      reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,?,'cloudflare/1','provider_api','billable-usage',?,?,?,?,?,?,?,?,?,'account','unknown',?)`)
+      .run(id,key,revision,account,currency,start,periodEnd,axis === 'billed' ? value : null,
+        axis === 'contracted' ? value : null,axis === 'billed' ? null : value,metricId,grain,observed);
+  }
+  return {db:db as unknown as D1Database, record, bill, sql};
 }
+
+test('Cloudflare account charts show saved daily billable usage once per date, in original currency', async () => {
+  const {db,record,bill,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  bill({key:'before',day:'2026-11-10',value:'380'});
+  bill({key:'base',value:'17'});
+  bill({key:'correction',value:'-0.1234567890123456789',revision:'2026-11-30T12:00:00.000Z'});
+  bill({key:'zero',day:'2026-11-12',value:'0'});
+  bill({key:'contracted',day:'2026-11-13',value:'0.03',axis:'contracted'});
+  bill({key:'future',day:'2026-11-14',value:'300'});
+  bill({key:'foreign-currency',currency:'EUR',value:'11.6'});
+  bill({key:'other-connection',id:'two',value:'99'});
+  bill({key:'monthly-snapshot',value:'38',grain:'billing_cycle'});
+  bill({key:'invalid-period',value:'38',end:'2026-11-12T12:00:00.000Z'});
+  bill({key:'unidentified-charge',value:'38',account:null,currency:'JPY'});
+  bill({key:'unattributed-axis',value:'38',axis:'reported',currency:'GBP'});
+  record({value:'-0.1234567890123456789',resource:'account',coverage:'account',observed:'2026-11-30T12:00:00.000Z'});
+  record({value:'23',resource:'account',coverage:'account',reportedDate:'2026-11-12',currency:'EUR'});
+  record({value:'80',resource:'db/1'});
+  const connections = [{id:'one'}];
+  const resources = await loadProviderDashboardResources(db,'cloudflare',connections);
+  const result = await loadDashboardSeries(db,{resources,includeCloudflareDailyCosts:true,sections,interval,page:1});
+  assert.deepEqual(result.series.map(({connectionId,currency,quality,coverage}) => [connectionId,currency,quality,coverage]),[
+    ['one','EUR','actual','account'], ['one','USD','actual','account']
+  ]);
+  assert.deepEqual(result.series[0]?.samples.map(({value}) => value),['11.6','23']);
+  assert.deepEqual(result.series[1]?.samples.map(({at,value,calendarDate,completeness}) => [at,value,calendarDate,completeness]),[
+    ['2026-11-11T00:00:00.000Z','-0.1234567890123456789',true,'unknown'],
+    ['2026-11-12T00:00:00.000Z','0',true,'unknown'],
+    ['2026-11-13T00:00:00.000Z','0.03',true,'unknown']
+  ]);
+  const resource = await loadDashboardSeries(db,{connectionId:'one',resourceId:'db/1',sections,interval,page:1});
+  assert.deepEqual(resource.series[0]?.samples.map(({value}) => value),['80']);
+});
+
+test('Cloudflare chart supersedes obsolete product partitions while keeping each day and currency independent', async () => {
+  const {db,record,bill,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  const aggregate = 'cloudflare.daily_billed_usage_cost';
+  const workers = 'cloudflare.daily_workers_billed_usage_cost';
+  const revision = '2026-11-30T12:00:00.000Z';
+  bill({key:'old-r2',value:'130'});
+  bill({key:'new-aggregate',metricId:aggregate,value:'8',revision});
+  bill({key:'same-revision-product',metricId:workers,value:'8',revision});
+  bill({key:'old-aggregate',metricId:aggregate,day:'2026-11-12',value:'122'});
+  bill({key:'new-r2',day:'2026-11-12',value:'3',revision});
+  bill({key:'new-workers',metricId:workers,day:'2026-11-12',value:'4',revision});
+  record({value:'130',resource:'account',coverage:'account'});
+  record({value:'122',resource:'account',coverage:'account',metricId:aggregate,reportedDate:'2026-11-12'});
+  const resources = await loadProviderDashboardResources(db,'cloudflare',[{id:'one'}]);
+  const result = await loadDashboardSeries(db,{resources,includeCloudflareDailyCosts:true,sections,interval,page:1});
+  assert.deepEqual(Object.fromEntries(result.series.map(series => [
+    series.metricId,series.samples.map(({at,value}) => [at.slice(0,10),value])
+  ])),{
+    [aggregate]:[['2026-11-11','8']],
+    [metric]:[['2026-11-12','3']],
+    [workers]:[['2026-11-12','4']]
+  });
+});
+
+test('Cloudflare manual history follows the same UTC dates as the ledger in a western timezone', async () => {
+  const {db,sql,bill} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  const insert = sql.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('one','account',?,'cost',?,'money','USD','api','actual','account','unknown','2026-11-29T12:00:00.000Z',?,?)`);
+  insert.run(metric,'14','2026-11-13T00:00:00.000Z','2026-11-14T00:00:00.000Z');
+  insert.run(metric,'15','2026-11-14T00:00:00.000Z','2026-11-15T00:00:00.000Z');
+  bill({key:'ledger',day:'2026-11-13',value:'6.25',metricId:'cloudflare.daily_workers_billed_usage_cost'});
+  // A different currency without a matching ledger revision remains visible on the same UTC date.
+  sql.exec("UPDATE observations SET currency = 'EUR' WHERE value = '14'");
+  const resources = await loadProviderDashboardResources(db,'cloudflare',[{id:'one'}]);
+  const result = await loadDashboardSeries(db,{resources,includeCloudflareDailyCosts:true,sections,page:1,
+    interval:{from:'2026-11-13T08:00:00.000Z',to:'2026-11-14T08:00:00.000Z',fromDate:'2026-11-13',toDate:'2026-11-13'}});
+  assert.deepEqual(result.series.map(series => [series.currency,series.samples.map(({at,calendarDate,value}) =>
+    [at,calendarDate,value])]),[['EUR',[['2026-11-13T00:00:00.000Z',true,'14']]],['USD',[['2026-11-13T00:00:00.000Z',true,'6.25']]]]);
+});
 
 test('provider chart preserves original metric series and latest corrections for an imported calendar date',async () => {
   const { db,record,sql } = fixture();

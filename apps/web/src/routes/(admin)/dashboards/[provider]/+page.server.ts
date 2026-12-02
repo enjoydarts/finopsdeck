@@ -65,7 +65,8 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
   const pageText = url.searchParams.get('page') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;
   const available = (pageResources || inventory.length) && window?.from && window.to ? await loadDashboardSeries(db,{
-    ...(pageResources ? {providerId:provider.id,connections:scopedConnections} : {resources:inventory}),
+    ...(pageResources ? {providerId:provider.id,connections:scopedConnections} :
+      {resources:inventory,includeCloudflareDailyCosts:provider.id === 'cloudflare' && resource === null}),
     sections:definition.sections,section,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
   }) : {series:[],page:1,totalPages:0};
