@@ -13,4 +13,5 @@ FinOpsDeck collects provider-reported usage, quotas, balances and costs into a s
 | Export data or connect a REST or MCP client | [API and MCP guide](api.md) · [OpenAPI contract](openapi.json) |
 | Authorize a preregistered MCP client using OAuth | [MCP OAuth](mcp-oauth.md) |
 | Add a provider, maintain translations or contribute a change | [Provider development](provider-development.md) · [Translations](translation.md) · [Contributing](../CONTRIBUTING.md) |
+| Follow the next development priorities, acceptance criteria and verification | [Development roadmap](roadmap/finops-next.md) |
 | Report a security issue | [Security policy](../SECURITY.md) |
