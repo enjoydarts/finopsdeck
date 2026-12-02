@@ -809,6 +809,54 @@
         }
       }
     },
+    "/api/v1/fixed-costs": {
+      "get": {
+        "operationId": "getFixedCosts",
+        "summary": "Get recurring payments in the current month",
+        "description": "Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.",
+        "responses": {
+          "200": {
+            "description": "Scheduled and matched fixed costs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/FixedCostReport"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/allowance-forecasts": {
       "get": {
         "operationId": "getAllowanceForecasts",
@@ -2500,7 +2548,8 @@
           "backtest",
           "observedThrough",
           "lastObservedAt",
-          "method"
+          "method",
+          "fixedCosts"
         ],
         "properties": {
           "connectionId": {
@@ -2631,6 +2680,229 @@
           },
           "method": {
             "const": "utc_daily_usage_run_rate"
+          },
+          "fixedCosts": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "billed",
+                  "scheduled",
+                  "unresolved",
+                  "monthEndTotal",
+                  "scenarioRange"
+                ],
+                "properties": {
+                  "billed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scheduled": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "unresolved": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "monthEndTotal": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "scenarioRange": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "low",
+                          "high"
+                        ],
+                        "properties": {
+                          "low": {
+                            "$ref": "#/components/schemas/Money"
+                          },
+                          "high": {
+                            "$ref": "#/components/schemas/Money"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FixedCostReport": {
+        "type": "object",
+        "required": [
+          "periodStart",
+          "periodEnd",
+          "truncated",
+          "rows",
+          "totals"
+        ],
+        "properties": {
+          "periodStart": {
+            "type": "string",
+            "format": "date"
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "contractId",
+                "contractName",
+                "connectionId",
+                "projectId",
+                "renewalOn",
+                "quoted",
+                "payable",
+                "billed",
+                "state"
+              ],
+              "properties": {
+                "contractId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "contractName": {
+                  "type": "string"
+                },
+                "connectionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "projectId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "renewalOn": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "quoted": {
+                  "$ref": "#/components/schemas/Money"
+                },
+                "payable": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "billed": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "scheduled",
+                    "billed",
+                    "review",
+                    "unknown_tax",
+                    "payer_missing"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 1250
+          },
+          "totals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "billed",
+                "scheduled",
+                "unresolved"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "ISO currency code in which the amount was reported."
+                },
+                "billed": {
+                  "$ref": "#/components/schemas/Money"
+                },
+                "scheduled": {
+                  "$ref": "#/components/schemas/Money"
+                },
+                "unresolved": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

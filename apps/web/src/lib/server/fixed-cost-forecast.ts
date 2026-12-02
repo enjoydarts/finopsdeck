@@ -1,0 +1,130 @@
+import { contractAmounts, contractRenewals } from '../../../../../packages/pricing/src/contract-schedule.ts';
+import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
+import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
+import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
+import { loadCurrentForecasts } from './forecasts.ts';
+
+export const fixedCostStates = ['scheduled','billed','review','unknown_tax','payer_missing'] as const;
+type State = typeof fixedCostStates[number];
+
+interface Occurrence {
+  contractId: string;
+  contractName: string;
+  connectionId: string | null;
+  projectId: string | null;
+  renewalOn: string;
+  quoted: Money;
+  payable: Money | null;
+  billed: Money | null;
+  state: State;
+}
+
+interface Total {
+  currency: string;
+  billed: Money;
+  scheduled: Money;
+  unresolved: number;
+}
+
+interface FixedCostReport {
+  periodStart: string;
+  periodEnd: string;
+  rows: Occurrence[];
+  totals: Total[];
+  truncated: boolean;
+}
+
+interface VariableForecast {
+  connectionId: string;
+  currency: string;
+  forecast: Money | null;
+  scenarioRange: { low: Money; high: Money } | null;
+}
+
+const linkLimit = 1000;
+const key = (id: string, date: string) => id + '/' + date;
+const money = (currency: string, amount = '0'): Money => ({ currency, amount });
+
+function totalsFor(currency: string, rows: Occurrence[]): Total {
+  let billed = '0';
+  let scheduled = '0';
+  let unresolved = 0;
+  for (const row of rows) {
+    if (row.billed !== null) billed = addDecimal(billed,row.billed.amount);
+    else if (row.state === 'scheduled' && row.payable !== null) scheduled = addDecimal(scheduled,row.payable.amount);
+    else unresolved++;
+  }
+  return { currency,billed:money(currency,billed),scheduled:money(currency,scheduled),unresolved };
+}
+
+export function summarizeFixedCosts(contracts: readonly FixedContract[], links: readonly ContractLink[],
+  periodStart: string, periodEnd: string): FixedCostReport {
+  const empty = { periodStart,periodEnd,rows:[],totals:[] };
+  if (links.length > linkLimit) return { ...empty,truncated:true };
+  const byEvent = new Map(links.filter(link => link.status !== 'unlinked' &&
+    link.renewalOn >= periodStart && link.renewalOn < periodEnd).map(link => [key(link.contractId,link.renewalOn),link]));
+  const rows: Occurrence[] = [];
+  for (const contract of contracts) {
+    if (contract.archivedAt !== null) continue;
+    const { payable,quoted } = contractAmounts(contract,contract.cadence);
+    const { id: contractId,name: contractName,connectionId,projectId } = contract;
+    for (const renewalOn of contractRenewals(contract,periodStart,periodEnd)) {
+      const event = key(contractId,renewalOn);
+      const link = byEvent.get(event);
+      byEvent.delete(event);
+      const reconciled = link?.status === 'paid' && connectionId === link.connectionId &&
+        payable?.currency === link.currency && subtractDecimal(payable.amount,link.amount) === '0';
+      const billed = reconciled ? money(link.currency,link.amount) : null;
+      const state = billed ? 'billed' : link ? 'review' : !payable ? 'unknown_tax' :
+        contract.billingMode === 'connection' && !connectionId ? 'payer_missing' : 'scheduled';
+      rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted,payable,billed,state });
+    }
+  }
+
+  // Ending or archiving a contract does not remove an already matched billed charge.
+  for (const link of byEvent.values()) {
+    const billed = link.status === 'paid' ? money(link.currency,link.amount) : null;
+    const { contractId,contractName,connectionId,projectId,renewalOn } = link;
+    rows.push({ contractId,contractName,connectionId,projectId,renewalOn,quoted:money(link.currency,link.amount),
+      payable:billed,billed,state:billed ? 'billed' : 'review' });
+  }
+  rows.sort((left,right) => left.renewalOn.localeCompare(right.renewalOn) ||
+    left.contractName.localeCompare(right.contractName) || left.contractId.localeCompare(right.contractId));
+  const byCurrency = Map.groupBy(rows,row => row.quoted.currency);
+  const totals = [...byCurrency.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([currency,rows]) => totalsFor(currency,rows));
+  return { periodStart,periodEnd,rows,totals,truncated:false };
+}
+
+export function addFixedCosts(row: VariableForecast, report: FixedCostReport) {
+  if (report.truncated) return { billed:null,scheduled:null,unresolved:null,monthEndTotal:null,scenarioRange:null };
+  const rows = report.rows.filter(occurrence => occurrence.connectionId === row.connectionId &&
+    occurrence.quoted.currency === row.currency);
+  if (!rows.length) return null;
+  const { billed,scheduled,unresolved } = totalsFor(row.currency,rows);
+  const fixed = addDecimal(billed.amount,scheduled.amount);
+  const combine = (variable: Money) => money(row.currency,addDecimal(variable.amount,fixed));
+  return {
+    billed,scheduled,unresolved,
+    monthEndTotal: !unresolved && row.forecast ? combine(row.forecast) : null,
+    scenarioRange: !unresolved && row.scenarioRange
+      ? { low:combine(row.scenarioRange.low),high:combine(row.scenarioRange.high) } : null
+  };
+}
+
+export async function loadFixedCostForecast(db: D1Database, now = new Date()) {
+  const period = utcCalendarMonth(now.toISOString());
+  const [periodStart,periodEnd] = [period.periodStart.slice(0,10),period.periodEnd.slice(0,10)];
+  const [contracts,links] = await Promise.all([listActiveContracts(db),loadPeriodContractLinks(db,periodStart,periodEnd)]);
+  return summarizeFixedCosts(contracts,links,periodStart,periodEnd);
+}
+
+export async function loadMonthlyForecastWithContracts(db: D1Database, options: { now?: Date; connectionId?: string } = {}) {
+  const now = options.now ?? new Date();
+  const report = await loadCurrentForecasts(db,{...options,now});
+  const fixedCosts = report.rows.length ? await loadFixedCostForecast(db,now) : null;
+  const byPayer = Map.groupBy(fixedCosts?.rows ?? [],row => key(row.connectionId ?? '',row.quoted.currency));
+  return { ...report,rows:report.rows.map(row => ({
+    ...row,
+    fixedCosts: fixedCosts ? addFixedCosts(row,{...fixedCosts,rows:byPayer.get(key(row.connectionId,row.currency)) ?? []}) : null
+  })) };
+}

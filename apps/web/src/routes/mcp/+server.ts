@@ -8,7 +8,7 @@ import { alerts, connection, connections, queryMetrics } from '$lib/server/data'
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
-import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
@@ -59,7 +59,11 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   server.registerTool('get_connection_health', { inputSchema: { connectionId: z.uuid() }, annotations },
     async ({ connectionId }) => toolResult(await connection(db, connectionId)));
   server.registerTool('get_forecast', { inputSchema: { connectionId: z.uuid().optional() }, annotations },
-    async ({ connectionId }) => toolResult(await loadCurrentForecasts(db, { connectionId })));
+    async ({ connectionId }) => toolResult(await loadMonthlyForecastWithContracts(db, { connectionId })));
+  server.registerTool('get_fixed_costs',{inputSchema:z.strictObject({}),annotations},async () => {
+    const now = new Date();
+    return toolResult(await loadFixedCostForecast(db,now), now.toISOString());
+  });
   for (const [name, load] of [
     ['get_allowance_forecasts',loadAllowanceForecasts], ['get_balance_forecasts',loadBalanceForecasts]
   ] as const) {

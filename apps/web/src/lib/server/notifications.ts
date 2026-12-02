@@ -2,6 +2,7 @@ import { decryptCredentials, encryptCredentials } from '../../../../../packages/
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
+import { loadDeliverableContractReminder } from './contract-reminders.ts';
 import {
   channelKinds, deliverWebhook, validWebhook, type ChannelKind, type DeliveryResult
 } from '../../../../../packages/notifications/src/index.ts';
@@ -101,6 +102,7 @@ interface ClaimedDelivery {
   limitValue: string | null;
   anomalyKind: keyof typeof anomalyLabels | null;
   anomalyDay: string | null;
+  contractReminderId: number | null;
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
@@ -175,7 +177,7 @@ export async function drainNotificationOutbox(
     `).bind(token, now + 60_000, id, now, attempts).first<{ attempts: number }>();
     if (!claim) continue;
     const job = await db.prepare(`
-      SELECT n.kind, n.revision, n.encrypted, o.locale, c.provider_id AS providerId,
+      SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId, c.provider_id AS providerId,
         COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
         COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
         COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
@@ -195,7 +197,26 @@ export async function drainNotificationOutbox(
     let result: DeliveryResult;
     try {
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
-      result = await deliverWebhook(job.kind, endpoint, deliveryMessage(job), request);
+      let message: string;
+      if (job.contractReminderId !== null) {
+        const reminder = await loadDeliverableContractReminder(db, id, token, job.revision, clock());
+        if (!reminder) {
+          await db.prepare("DELETE FROM notification_outbox WHERE id = ? AND lease_token = ? AND state = 'pending'")
+            .bind(id, token).run();
+          continue;
+        }
+        // Slack interprets angle brackets as links and mentions.
+        const name = job.kind === 'slack' ? reminder.name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : reminder.name;
+        message = [
+          t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'contracts.renewalReminder'), name,
+          formatCalendarDate(job.locale, reminder.renewalOn) + ' (UTC)',
+          t(job.locale, 'contracts.cycleAmount') + ' · ' + formatAlertValue(job.locale, reminder.amount, reminder.currency, 'money'),
+          job.origin + '/costs/contracts/' + encodeURIComponent(reminder.id)
+        ].join('\n');
+      } else {
+        message = deliveryMessage(job);
+      }
+      result = await deliverWebhook(job.kind, endpoint, message, request);
     } catch {
       result = 'retry';
     }

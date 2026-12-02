@@ -60,6 +60,8 @@ A request allowance and a cash balance answer different questions. Usage shows t
 
 Projects let you split a connection’s cost by percentage and see the amount assigned to each team. Here, a $62.10 daily API charge is divided into $37.26 for Storefront and $24.84 for Research. The original charge and allocation date remain visible.
 
+Record recurring contracts for subscriptions and domains. See monthly equivalents and payment dates in their original currencies, match verified bills, and opt in to renewal reminders. [Contracts and renewals](docs/fixed-costs.md)
+
 | Usage and quotas | Project allocations |
 | --- | --- |
 | [![Two provider quota windows with used, remaining, utilization and reset time](docs/screenshots/usage-quotas.webp)](docs/screenshots/usage-quotas.webp) | [![Historical cost allocation showing the source charge and each project’s share](docs/screenshots/projects.webp)](docs/screenshots/projects.webp) |

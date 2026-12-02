@@ -25,7 +25,11 @@
     (current, row) => !current || row.observedAt > current ? row.observedAt : current, null));
   let providerHealth = $derived([...Map.groupBy(data.connections, connection => connection.providerId)]);
   let openAlerts = $derived(data.alerts.filter((alert) => !alert.resolvedAt).length);
-  let loneForecast = $derived(data.forecasts.length === 1 ? data.forecasts[0]?.forecast : null);
+  let loneForecast = $derived.by(() => {
+    if (data.forecasts.length !== 1) return null;
+    const row = data.forecasts[0];
+    return row.fixedCosts ? row.fixedCosts.monthEndTotal : row.forecast;
+  });
   let calendarMonth = $derived(new Intl.DateTimeFormat(locale, {month:'long', year:'numeric',timeZone:billingTimeZone})
     .format(new Date(data.monthlyCosts.periodStart)));
 

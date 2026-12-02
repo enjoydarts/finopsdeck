@@ -15,6 +15,7 @@ The [OpenAPI 3.1 contract](openapi.json) describes the deployed REST reads and t
 - `GET /api/v1/cost-changes`
 - `GET /api/v1/balances`
 - `GET /api/v1/forecast`
+- `GET /api/v1/fixed-costs`
 - `GET /api/v1/allowance-forecasts`
 - `GET /api/v1/balance-forecasts`
 - `GET /api/v1/alerts`
@@ -29,6 +30,10 @@ The forecast endpoint reports the current UTC calendar month and accepts `connec
 Monthly usage projections use the FOCUS-aligned ledger and currently cover Anthropic's primary Usage and Cost Analytics report. The latest eligible revision must cover an account's full UTC day in USD and have a provider update timestamp at or after the end of that day and at or before receipt. Missing amounts, incompatible source revisions and ties leave gaps. Confirmed zeros count as observations. This projection covers discounted pre-credit usage and omits separate commitment fees. Provider amounts can be revised later. [Anthropic cost and freshness semantics](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api#cost-endpoint)
 
 `scenarioRange` replaces the remaining daily usage with the observed minimum and maximum rates while keeping the actual observed charges. `backtest` shows the count of scored days and the mean absolute one-day forecast error in the original currency. It uses the latest stored revisions and trains each prediction on at least three earlier complete days. A range or backtest is null if the data cannot support it. If the forecast scan exceeds 100 series, query one connection at a time.
+
+`fixedCosts` adds the matched `billed` and pending `scheduled` recurring fees for the same connection and currency. `monthEndTotal` includes the usage projection and each eligible fixed charge once. A missing usage forecast or unresolved fixed charge leaves this total and its scenario range null. The existing `forecast` and `scenarioRange` fields continue to describe usage.
+
+`GET /api/v1/fixed-costs` reports the current UTC calendar month. It returns each renewal occurrence, the original quote, known payable amount, matched billed amount, and state. Totals separate verified billed matches, scheduled payments, and the unresolved count by original currency. Contract links and credentials are excluded. A result exceeding the reconciliation scan limit returns empty data and `truncated: true`.
 
 The allowance and balance forecast endpoints each accept an optional `connectionId` UUID. They return up to 100 rows in `data.rows`, a `data.truncated` flag and the evaluation timestamp in `meta.asOf`. A truncated result has no rows. The `reason` field explains an unavailable result or current state. A null event time or scenario bound means there is no supported estimate within the model horizon.
 
@@ -48,5 +53,7 @@ The response returns the entire report in `data` with its evaluation time in `me
 Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_cost_changes`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Call `get_cost_changes` with the same optional `provider` and `period` as the REST endpoint. Its structured result contains the same report in `data` and its evaluation time in `asOf`. Tools read stored data. Starting collections and changing account state require the authenticated application UI.
 
 `get_allowance_forecasts` and `get_balance_forecasts` mirror the forecast REST reports, including their optional `connectionId` filter, `data.rows`, `data.truncated`, and evaluation time in `asOf`.
+
+`get_fixed_costs` mirrors the current-month fixed-cost REST report without input arguments.
 
 Instances with a dedicated Workers KV binding also support OAuth through a preregistered public client. Follow the [MCP OAuth guide](mcp-oauth.md) to register a callback, request `mcp:read`, and approve the connection. The OAuth token grants access to MCP. A Settings access token grants read access to both REST and MCP.

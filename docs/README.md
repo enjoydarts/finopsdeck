@@ -10,6 +10,7 @@ FinOpsDeck collects provider-reported usage, quotas, balances and costs into a s
 | Understand which accounts and resources a credential can see | [Account and resource scopes](account-scopes.md) |
 | Read a provider chart, compare billing periods or investigate missing data | [Provider dashboards](provider-dashboards.md) |
 | Understand billed amounts, reported costs, balances and forecasts | [Billing coverage](billing-coverage.md) |
+| Track recurring fees, reconcile a bill or get renewal reminders | [Contracts and renewals](fixed-costs.md) |
 | Export data or connect a REST or MCP client | [API and MCP guide](api.md) · [OpenAPI contract](openapi.json) |
 | Authorize a preregistered MCP client using OAuth | [MCP OAuth](mcp-oauth.md) |
 | Add a provider, maintain translations or contribute a change | [Provider development](provider-development.md) · [Translations](translation.md) · [Contributing](../CONTRIBUTING.md) |

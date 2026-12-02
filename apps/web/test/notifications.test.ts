@@ -17,7 +17,9 @@ const discord = 'https://discord.com/api/webhooks/123456789012345678/' + 'y'.rep
 function fixture(provider = 'openai') {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
-    '0009_alert_thresholds.sql', '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql']) {
+    '0009_alert_thresholds.sql', '0015_cost_records.sql', '0037_reported_cost_dates.sql',
+    '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql',
+    '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   sqlite.exec("INSERT INTO admin VALUES (1, 'hash', 'https://admin.example', 'ja', 'Asia/Tokyo', 'USD', '2026-01-01')");

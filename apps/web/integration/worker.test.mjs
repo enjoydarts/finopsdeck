@@ -69,6 +69,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       date:anomalyDate,currency:'USD',minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000,
       samples:analyticsReadings.map(({start,amount}) => ({date:start.slice(0,10),amount:String(amount)}))
     });
+    const costConnection = 'd0000000-0000-4000-8000-000000000002';
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
@@ -79,7 +80,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('paused-fixture', 'cloudflare', 'Paused connection fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
       VALUES ('redis-fixture', 'upstash', 'Redis billing fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
-        ('anthropic-fixture', 'anthropic', 'Cost analytics fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
+        ('${costConnection}', 'anthropic', 'Cost analytics fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000}),
         ('turso-fixture', 'turso', 'Turso row allowance fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}),
         ('neon-fixture', 'neon', 'Neon Free fixture', 'paused', '${fxDate}', ${Date.now() + 60 * 60_000});
       INSERT INTO quota_windows (connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
@@ -133,10 +134,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         '0','cloudflare.daily_r2_billed_usage_cost','daily','account','unknown','${observedAt}');
       INSERT INTO cost_records (connection_id,source_record_key,source_revision,mapping_version,source_type,source_ref,billing_currency,
         charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
-      VALUES ${analyticsReadings.map(({start,end,amount}) => `('anthropic-fixture','${start}','${end}','anthropic/1','provider_api',
+      VALUES ${analyticsReadings.map(({start,end,amount}) => `('${costConnection}','${start}','${end}','anthropic/1','provider_api',
         '${anthropicAnalyticsCostRef}','USD','${start}','${end}','${amount}','anthropic.daily_cost','daily','account','complete','${observedAt}')`).join(',')};
       INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
-      VALUES ('${incidentId}','anthropic-fixture','anthropic.daily_cost','USD','${anomalyDate}','${observedAt}',
+      VALUES ('${incidentId}','${costConnection}','anthropic.daily_cost','USD','${anomalyDate}','${observedAt}',
         '${JSON.stringify(openingAssessment)}','2','${anomalyDate}');`);
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -531,7 +532,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(costs, /id="cost-anomaly-title"/);
     assert.match(costs, /費用の急増/);
     assert.ok(costs.includes(formatAlertValue('ja','12','USD','money')));
-    assert.match(costs, /\/dashboards\/anthropic\?connection=anthropic-fixture/);
+    assert.ok(costs.includes('/dashboards/anthropic?connection=' + costConnection));
     assert.match(costs, /id="anomaly-incidents-title"/);
     assert.match(costs, /href="\/costs\/changes"/);
     const changes = await request('/costs/changes?provider=anthropic&period=day');
@@ -578,6 +579,60 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(readToken, /^[A-Za-z0-9_-]{43}$/);
 
     const bearer = { authorization: 'Bearer ' + readToken };
+    const contractFixture = join(directory,'renewal-invoice.sql');
+    const contractProject = 'd0000000-0000-4000-8000-000000000003';
+    await writeFile(contractFixture,`
+      INSERT INTO projects(id,name) VALUES ('${contractProject}','zz Retained contract project');
+      WITH RECURSIVE position(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM position WHERE i < 250)
+      INSERT INTO projects(id,name) SELECT 'contract-project-' || i,'aa Contract project ' || i FROM position;
+      INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+        billing_period_start,billing_period_end,billed_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ('${costConnection}','fixture-renewal','anthropic/1','provider_api','fixture','USD','${monthStart}','${monthEnd}',
+        '13.75','anthropic.contract_invoice','billing_cycle','account','complete','${observedAt}');
+    `);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',contractFixture],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const contractPath = '/costs/contracts';
+    assert.equal((await request(contractPath,{authenticated:false})).status,303);
+    assert.match(await (await request(contractPath)).text(),/id="create-contract"/);
+    const contractInput = {name:'Renewal fixture',amount:'13.75',currency:'USD',cadence:'monthly',
+      startsOn:fxDate,endsOn:'',firstRenewalOn:fxDate,taxTreatment:'included',taxAmount:'',projectId:contractProject,
+      connectionId:costConnection,url:'https://example.com/contract'};
+    assert.equal((await request(contractPath+'?/create',{data:{...contractInput,url:'http://example.com'}})).status,400);
+    const newContract = await request(contractPath+'?/create',{data:contractInput});
+    assert.equal(newContract.status,303);
+    const contractDetail = newContract.headers.get('location');
+    assert.match(contractDetail,/^\/costs\/contracts\/[a-f0-9-]{36}$/);
+    const matchPage = await (await request(contractDetail)).text();
+    assert.match(matchPage,/name="revision" value="1"/);
+    assert.ok(matchPage.includes('zz Retained contract project'));
+    const choice = matchPage.match(/<option value="([^"]*)">[^<]*fixture-renewal<\/option>/)?.[1];
+    assert.ok(choice);
+    const match = choice.replaceAll('&quot;','"').replaceAll('&#34;','"').replaceAll('&amp;','&');
+    assert.equal(JSON.parse(match)[0],'fixture-renewal');
+    const beforeLink = (await (await request('/api/v1/fixed-costs')).json()).data;
+    assert.equal(beforeLink.rows[0].state,'scheduled');
+    assert.equal(beforeLink.totals[0].scheduled.amount,'13.75');
+    const submittedLink = {revision:'1',renewalOn:fxDate,match};
+    assert.equal((await request(contractDetail+'?/link',{data:{...submittedLink,match:JSON.stringify(['fixture-renewal','A'.repeat(43)])}})).status,409);
+    const linked = await request(contractDetail+'?/link',{data:submittedLink});
+    assert.equal(linked.status,200);
+    const fixedPath = '/api/v1/fixed-costs';
+    assert.equal((await request(fixedPath,{authenticated:false})).status,401);
+    const fixed = (await (await request(fixedPath,{authenticated:false,headers:bearer})).json()).data;
+    assert.equal(fixed.rows[0].state,'billed');
+    assert.equal(fixed.totals[0].billed.amount,'13.75');
+    assert.equal(fixed.totals[0].scheduled.amount,'0');
+    assert.equal(JSON.stringify(fixed).includes(contractInput.url),false);
+    const fixedMcp = await request('/mcp',{authenticated:false,
+      headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:19,method:'tools/call',params:{name:'get_fixed_costs',arguments:{}}})});
+    assert.equal(fixedMcp.status,200);
+    assert.deepEqual((await fixedMcp.json()).result.structuredContent.data,fixed);
+    const archived = await request(contractDetail+'?/archive',{data:{revision:'2'}});
+    assert.equal(archived.status,200);
+    assert.match(await archived.text(),/action="\?\/unlink/);
+    assert.deepEqual((await (await request(fixedPath)).json()).data,fixed);
     const changesPath = '/api/v1/cost-changes?provider=anthropic&period=day';
     const comparisonApi = await request(changesPath,{authenticated:false,headers:bearer});
     assert.equal(comparisonApi.status,200);
@@ -604,7 +659,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(forecastResult.data.length, monthReadings.length ? 1 : 0);
     if (monthReadings.length) {
       const [row] = forecastResult.data;
-      assert.equal(row.connectionId,'anthropic-fixture');
+      assert.equal(row.connectionId,costConnection);
+      assert.deepEqual(row.fixedCosts.billed,{amount:'13.75',currency:'USD'});
+      assert.deepEqual(row.fixedCosts.scheduled,{amount:'0',currency:'USD'});
       assert.equal(row.sourceRef,anthropicAnalyticsCostRef);
       assert.equal(row.observedDays,monthReadings.length);
       assert.equal(row.observedThrough,fxDate);

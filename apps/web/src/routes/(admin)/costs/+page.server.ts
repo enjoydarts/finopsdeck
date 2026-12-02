@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { loadMeasurements } from '$lib/server/measurements';
 import { addDisplayConversions } from '$lib/server/fx';
-import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { acknowledgeCostAnomaly, loadCostAnomalyIncidents } from '$lib/server/cost-anomaly-incidents';
@@ -13,7 +13,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const historical = url.searchParams.has('from') || url.searchParams.has('to');
   const [data, forecasts, anomalies, incidents, balanceForecasts] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs'),
-    historical ? null : loadCurrentForecasts(DB),
+    historical ? null : loadMonthlyForecastWithContracts(DB),
     historical ? null : loadCurrentCostAnomalies(DB),
     historical ? [] : loadCostAnomalyIncidents(DB,20),
     historical ? null : loadBalanceForecasts(DB)

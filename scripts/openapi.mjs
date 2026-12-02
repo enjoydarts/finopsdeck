@@ -8,6 +8,7 @@ import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
 import { allowanceForecastReasons } from '../apps/web/src/lib/server/allowance-forecasts.ts';
 import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forecasts.ts';
+import { fixedCostStates } from '../apps/web/src/lib/server/fixed-cost-forecast.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
 import { costChangePeriods } from '../packages/pricing/src/cost-changes.ts';
 
@@ -151,7 +152,19 @@ const forecastRow = object({
   reason: choices(...forecast.properties.reason.enum, 'stale_history'),
   observedThrough: { ...date, description: 'End-exclusive UTC date of the observed interval.' },
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
-  method: literal('utc_daily_usage_run_rate')
+  method: literal('utc_daily_usage_run_rate'),
+  fixedCosts: nullable(object({
+    billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
+    monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
+  }))
+});
+const fixedCostReport = object({
+  periodStart:date, periodEnd:date, truncated:binary,
+  rows:{...array(object({
+    contractId:{...text,format:'uuid'}, contractName:text, connectionId:nullable(text), projectId:nullable(text),renewalOn:date,
+    quoted:ref('Money'),payable:nullable(ref('Money')),billed:nullable(ref('Money')),state:choices(...fixedCostStates)
+  })),maxItems:1250},
+  totals:array(object({currency,billed:ref('Money'),scheduled:ref('Money'),unresolved:integers(0)}))
 });
 const resourceForecastRow = {
   connectionId:text, connectionLabel:text, metricId:text, sourceRef:{...text,format:'uri'},
@@ -228,6 +241,7 @@ const schema = {
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
+  FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,
   BalanceForecastRow: balanceForecastRow,
   Health: health
@@ -296,6 +310,9 @@ const document = {
       jsonResponse('Forecast series and end-exclusive UTC month boundaries.', paged(ref('ForecastRow'), {
         ...metadata, periodStart: date, periodEnd: date, truncated: binary
       })), [400]),
+    '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
+      'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
+      [],jsonResponse('Scheduled and matched fixed costs.',object({data:ref('FixedCostReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
       'Forecasts Turso account row allowances from consecutive observations within the same UTC calendar month.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',

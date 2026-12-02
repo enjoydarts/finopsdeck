@@ -13,8 +13,9 @@
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
   rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext} sort={data.sort} total={data.total} pageSize={data.pageSize}>
-  <div>
+  <div class="action-row">
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
+    <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
   </div>
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />

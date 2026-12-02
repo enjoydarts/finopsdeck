@@ -6,7 +6,7 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
-import { loadCurrentForecasts } from '$lib/server/forecasts';
+import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
@@ -47,13 +47,16 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     }
     case 'forecast': {
       if (window) return invalid();
-      const { rows, ...summary } = await loadCurrentForecasts(db, { connectionId });
+      const { rows, ...summary } = await loadMonthlyForecastWithContracts(db, { connectionId,now });
       const end = page.offset + page.limit;
       return json({
         data: rows.slice(page.offset, end),
         meta: { ...summary, asOf, nextCursor: end < rows.length ? String(end) : null }
       });
     }
+    case 'fixed-costs':
+      if (query.size) return invalid();
+      return json({ data: await loadFixedCostForecast(db,now), meta: {asOf} });
     case 'allowance-forecasts':
     case 'balance-forecasts': {
       if ([...query.keys()].some(key => key !== 'connectionId') || query.getAll('connectionId').length > 1 ||

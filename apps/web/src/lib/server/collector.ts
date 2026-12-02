@@ -9,6 +9,7 @@ import { decryptCredentials } from '../../../../../packages/core/src/security.ts
 import { balanceAlertWrites } from './balance-rules.ts';
 import { thresholdAlertWrites } from './alert-thresholds.ts';
 import { drainNotificationOutbox } from './notifications.ts';
+import { claimContractReminderScan, queueContractReminders } from './contract-reminders.ts';
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
@@ -114,8 +115,16 @@ export async function runScheduler(env: Env): Promise<void> {
   const housekeeping = await env.DB.batch<CostAnomalyPending>([
     env.DB.prepare('DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at <= ? LIMIT 20)').bind(now),
     env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600),
-    costAnomalyPendingQuery(env.DB,scheduledAt)
+    costAnomalyPendingQuery(env.DB,scheduledAt),
+    claimContractReminderScan(env.DB, now)
   ]);
+  if (housekeeping[3]?.results?.length) {
+    try {
+      await queueContractReminders(env.DB, now);
+    } catch {
+      console.warn('contract_reminder_scan_failed');
+    }
+  }
   // Leave room for collection queue failures and lease releases in a busy cron invocation.
   await drainNotificationOutbox(env, results.length >= 9 ? 1 : 3);
   const pending = housekeeping[2]?.results?.[0];
