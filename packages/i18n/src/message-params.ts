@@ -27,6 +27,8 @@ export const messageParamNames = {
   "dashboard.comparisonDailyTrend": ["currency"],
   "dashboard.comparisonNoSources": ["anthropic","oci"],
   "dashboard.costCoverageExcluded": ["connections","providers"],
+  "dashboard.projectAccountScope": ["provider"],
+  "dashboard.projectCostLimit": ["provider"],
   "dashboard.providerCostCoverage": ["all","covered"],
   "dashboard.seriesCount": ["count"],
   "dashboardLayout.moveDown": ["widget"],

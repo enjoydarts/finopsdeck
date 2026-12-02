@@ -2,6 +2,9 @@
   import type { Snippet } from 'svelte';
   import type { DashboardWidgetId } from '$lib/dashboard-layout';
   import DashboardLayoutEditor from '$lib/ui/DashboardLayoutEditor.svelte';
+  import DashboardScopeFilters from '$lib/ui/DashboardScopeFilters.svelte';
+  import DashboardProjectCosts from '$lib/ui/DashboardProjectCosts.svelte';
+  import { dashboardFilterQuery } from '$lib/dashboard-filters';
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
   import { formatAlertValue } from '$lib/alert-values';
   import ObservationChart from '$lib/ui/ObservationChart.svelte';
@@ -52,6 +55,12 @@
     billingCycles, overviewFacts, trendAndSources, observations, connectionHealth
   };
   let visibleWidgets = $derived(data.layout.widgets.filter(widget => widget.visible));
+
+  function observationPage(page: number) {
+    const query = dashboardFilterQuery(data.filters.filters);
+    query.set('page',String(page));
+    return '?' + query + '#filtered-observations';
+  }
 </script>
 
 <svelte:head>
@@ -66,18 +75,50 @@
   <a href="/connections#add-connection" class="button button-primary">{t(locale, 'dashboard.connect')}</a>
 </header>
 
-{#key data.layout.revision}
-  <DashboardLayoutEditor layout={data.layout} {locale} kind="overview" query={data.layoutQuery}
-    saved={data.layoutSaved} feedback={form?.layoutError ?? null} />
-{/key}
+<DashboardScopeFilters state={data.filters} {locale} route="/" hint="dashboardFilters.overviewHint"
+  defaultDates={data.projectCosts ? {from:data.projectCosts.from,to:data.projectCosts.to} : undefined} />
 
-{#each visibleWidgets as widget (widget.id)}
-  <div data-dashboard-widget={widget.id}>
-    {@render panels[widget.id]?.()}
-  </div>
+{#if data.filters.active}
+  {#if data.projectCosts}
+    <DashboardProjectCosts report={data.projectCosts} {locale} {timeZone} />
+  {:else if data.scopedMeasurements}
+    {@const result = data.scopedMeasurements}
+    <div id="filtered-observations" data-filtered-observations>
+      <ObservationChart {locale} {timeZone} rows={result.rows} />
+      <Observations {locale} {timeZone} rows={result.rows} title={t(locale,'dashboard.metrics')}
+        emptyText={t(locale,'dashboard.emptyTitle')} detailed history={!!(data.filters.filters.from || data.filters.filters.to)} />
+      {#if result.currentPage > 1 || result.hasNext}
+        <nav class="filter-bar" aria-label={t(locale,'dashboard.metrics')}>
+          <span>{t(locale,'usage.pageRange',{
+            first:formatNumber(locale,(result.currentPage - 1) * result.pageSize + 1),
+            last:formatNumber(locale,Math.min(result.currentPage * result.pageSize,result.total)),
+            total:formatNumber(locale,result.total),page:formatNumber(locale,result.currentPage),
+            pages:formatNumber(locale,Math.ceil(result.total / result.pageSize))
+          })}</span>
+          {#if result.currentPage > 1}
+            <a class="button button-secondary" href={observationPage(result.currentPage - 1)}>{t(locale,'projects.previous')}</a>
+          {/if}
+          {#if result.hasNext}
+            <a class="button button-secondary" href={observationPage(result.currentPage + 1)}>{t(locale,'projects.next')}</a>
+          {/if}
+        </nav>
+      {/if}
+    </div>
+  {/if}
 {:else}
-  <p class="panel panel-empty">{t(locale, 'dashboardLayout.empty')}</p>
-{/each}
+  {#key data.layout.revision}
+    <DashboardLayoutEditor layout={data.layout} {locale} kind="overview" query={data.layoutQuery}
+      saved={data.layoutSaved} feedback={form?.layoutError ?? null} />
+  {/key}
+
+  {#each visibleWidgets as widget (widget.id)}
+    <div data-dashboard-widget={widget.id}>
+      {@render panels[widget.id]?.()}
+    </div>
+  {:else}
+    <p class="panel panel-empty">{t(locale, 'dashboardLayout.empty')}</p>
+  {/each}
+{/if}
 
 {#snippet attention()}
   <DashboardAttention {locale} {timeZone} attention={data.attention} expanded={data.attentionExpanded}

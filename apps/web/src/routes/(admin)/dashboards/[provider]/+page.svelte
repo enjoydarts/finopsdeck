@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { DashboardWidgetId } from '$lib/dashboard-layout';
+  import { dashboardFilterHref, dashboardFilterQuery } from '$lib/dashboard-filters';
+  import DashboardScopeFilters from '$lib/ui/DashboardScopeFilters.svelte';
+  import DashboardProjectCosts from '$lib/ui/DashboardProjectCosts.svelte';
   import DashboardLayoutEditor from '$lib/ui/DashboardLayoutEditor.svelte';
   import { formatDateTime, formatMoney, formatNumber, formatQuantity, t } from '$lib/i18n';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
@@ -25,7 +28,7 @@
     r2:'providerDashboard.r2',kv:'providerDashboard.kv',workersAi:'providerDashboard.workersAi',vectorize:'providerDashboard.vectorize',
     images:'providerDashboard.images',stream:'providerDashboard.stream',redis:'providerDashboard.redis',activity:'providerDashboard.activity'
   } as const;
-  let sections = $derived(new Map(data.sections.map(section => [section.id,sectionLabels[section.label]])));
+  let sections = $derived(new Map(data.filterState.sections.map(section => [section.id,sectionLabels[section.label]])));
   let pages = $derived.by(() => {
     const {page,totalPages} = data;
     if (totalPages <= 7) return Array.from({length:totalPages},(_,index) => index + 1);
@@ -34,10 +37,19 @@
     return [1,'start-gap',page - 1,page,page + 1,'end-gap',totalPages];
   });
 
+  let filters = $derived({...data.filterState.filters,from:data.fromDate,to:data.toDate});
+  let hidden = $derived.by(() => {
+    const fields: Record<string,string> = {};
+    if (data.dimensionIncident) fields.dimensionIncident = data.dimensionIncident;
+    else if (data.resource) fields.resource = data.resource;
+    if (data.resource && selected) fields.connection = selected.id;
+    if (data.focusedSpend) fields.evidence = 'spend';
+    return fields;
+  });
+  let clearHref = $derived(Object.keys(hidden).length ? route + '?' + new URLSearchParams(hidden) : route);
+
   function scopeHref(entry?: typeof visibleResources[number]) {
-    const query = new URLSearchParams({from:data.fromDate,to:data.toDate});
-    if (data.section) query.set('section',data.section);
-    if (selected) query.set('connection',selected.id);
+    const query = dashboardFilterQuery(filters);
     if (entry) {
       query.set('resource',entry.resourceId);
       if (entry.connectionIds.length === 1) query.set('connection',entry.connectionId);
@@ -46,9 +58,8 @@
   }
 
   function pageHref(page: number) {
-    const query = new URLSearchParams({from:data.fromDate,to:data.toDate,page:String(page)});
-    if (selected) query.set('connection',selected.id);
-    if (data.section) query.set('section',data.section);
+    const query = dashboardFilterQuery(filters);
+    query.set('page',String(page));
     if (data.dimensionIncident) query.set('dimensionIncident',data.dimensionIncident);
     else if (data.resource) query.set('resource',data.resource);
     return route + '?' + query + (data.resourceSpendPaged ? '#resource-spend-title' : '#dashboard-charts');
@@ -72,7 +83,7 @@
 
 <header class="page-header">
   <div>
-    <a class="back-link" href="/dashboards">{t(locale,'nav.providerDashboards')}</a>
+    <a class="back-link" href={dashboardFilterHref('/dashboards',data.filterState.filters)}>{t(locale,'nav.providerDashboards')}</a>
     <div class="provider-identity">
       <ProviderLogo providerId={data.providerId} size="large" />
       <div>
@@ -105,21 +116,39 @@
   {/key}
 {/if}
 
-{#if !data.connections.length}
-  <p class="panel panel-empty">{t(locale, 'dashboard.emptyDescription')}</p>
-{:else if !visibleWidgets.some(widget => widget.id === 'providerCharts')}
-  {@render providerFilters(data.resourceSpendPaged)}
-{/if}
-
-{#each visibleWidgets as widget (widget.id)}
-  <div data-dashboard-widget={widget.id}>
-    {#if data.connections.length}
-      {@render panels[widget.id]?.()}
+{#if data.connections.length}
+  <div id="dashboard-charts">
+    <DashboardScopeFilters state={data.filterState} defaultDates={{from:data.projectCosts?.from ?? data.fromDate,to:data.projectCosts?.to ?? data.toDate}} {locale} {route} {clearHref} {hidden}
+      allowProject={!data.resource && !data.focusedSpend} hint="dashboardFilters.providerHint" />
+    {#if data.resource}
+      <a class="back-link" href={scopeHref()}>{t(locale,'providerDashboard.allResources')}</a>
     {/if}
   </div>
+{/if}
+{#if !data.connections.length}
+  <p class="panel panel-empty">{t(locale, 'dashboard.emptyDescription')}</p>
+{/if}
+{#if data.filterState.invalid || (!filters.project && data.invalidRange)}
+  {#if !data.filterState.invalid}
+    <p class="panel panel-empty" role="alert">{t(locale,'history.invalidRange')}</p>
+  {/if}
+{:else if filters.project}
+  {#if data.projectCosts}
+    <DashboardProjectCosts report={data.projectCosts} {locale} {timeZone} />
+  {:else}
+    <p class="panel panel-empty">{t(locale,'dashboardFilters.projectResourceHint')}</p>
+  {/if}
 {:else}
-  <p class="panel panel-empty">{t(locale, 'dashboardLayout.empty')}</p>
-{/each}
+  {#each visibleWidgets as widget (widget.id)}
+    <div data-dashboard-widget={widget.id}>
+      {#if data.connections.length}
+        {@render panels[widget.id]?.()}
+      {/if}
+    </div>
+  {:else}
+    <p class="panel panel-empty">{t(locale, 'dashboardLayout.empty')}</p>
+  {/each}
+{/if}
 
 {#snippet providerSpend()}
   <ProviderSpendSummary {locale} {timeZone} providerId={data.providerId} spend={data.spend}
@@ -130,9 +159,7 @@
   {#if !data.resource && (visibleResources.length || data.resourceSpendPaged)}
     <section class="panel" aria-labelledby="resource-spend-title">
       <header class="panel-heading"><h2 id="resource-spend-title">{t(locale,'providerDashboard.resourceSpend')}</h2></header>
-      {#if data.resourceSpendPaged && data.invalidRange}
-        <p class="panel-empty" role="alert">{t(locale,'history.invalidRange')}</p>
-      {:else if !visibleResources.length}
+      {#if !visibleResources.length}
         <p class="panel-empty">{t(locale,'providerDashboard.noSeries')}</p>
       {:else}
         <ul class="record-list resource-spend">
@@ -178,61 +205,8 @@
   {/if}
 {/snippet}
 
-{#snippet providerFilters(showMeasurementFilters: boolean)}
-  <form id="dashboard-charts" class="panel filter-bar" action={route} method="GET" aria-label={t(locale,'common.filters')}>
-    {#if data.focusedSpend}<input type="hidden" name="evidence" value="spend" />{/if}
-    {#if data.resource}
-      {#if data.dimensionIncident}
-        <input type="hidden" name="dimensionIncident" value={data.dimensionIncident} />
-      {:else}
-        <input type="hidden" name="resource" value={data.resource} />
-      {/if}
-      {#if selected}<input type="hidden" name="connection" value={selected.id} />{/if}
-      <a href={scopeHref()}>{t(locale,'providerDashboard.allResources')}</a>
-    {:else}
-      <label class="field">
-        <span>{t(locale,'common.connection')}</span>
-        <select name="connection" value={selected?.id ?? ''}>
-          <option value="">{t(locale,'common.all')}</option>
-          {#each data.connections as connection (connection.id)}
-            <option value={connection.id}>{connection.label} · {connection.id.slice(0,8)}</option>
-          {/each}
-        </select>
-      </label>
-    {/if}
-    {#if showMeasurementFilters}
-      <label class="field">
-        <span>{t(locale,'providerDashboard.metricGroup')}</span>
-        <select name="section" value={data.section ?? ''}>
-          <option value="">{t(locale,'common.all')}</option>
-          {#each data.sections as section (section.id)}
-            <option value={section.id}>{t(locale,sectionLabels[section.label])}</option>
-          {/each}
-        </select>
-      </label>
-      <label class="field">
-        <span>{t(locale,'common.from')}</span>
-        <input type="date" name="from" value={data.fromDate} required />
-      </label>
-      <label class="field">
-        <span>{t(locale,'common.to')}</span>
-        <input type="date" name="to" value={data.toDate} required />
-      </label>
-    {:else}
-      {#if data.section}<input type="hidden" name="section" value={data.section} />{/if}
-      <input type="hidden" name="from" value={data.fromDate} />
-      <input type="hidden" name="to" value={data.toDate} />
-    {/if}
-    <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
-  </form>
-{/snippet}
-
 {#snippet providerCharts()}
-  {@render providerFilters(true)}
-
-  {#if data.invalidRange}
-    <p class="panel panel-empty" role="alert">{t(locale,'history.invalidRange')}</p>
-  {:else if !data.groups.length}
+  {#if !data.groups.length}
     <p class="panel panel-empty">{t(locale,'providerDashboard.noSeries')}</p>
   {/if}
 

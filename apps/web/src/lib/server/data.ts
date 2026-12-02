@@ -1,4 +1,6 @@
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
+import { dashboardReportingDay } from './dashboard-reporting-day.ts';
 import { connectionLimit } from './connection-limit.ts';
 import { activeLeasewebAmounts, activeNovitaAmounts, auditedCostObservations, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, currentNovitaInvoiceRows,
   fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts, novitaInvoiceMetrics } from './cost-records.ts';
@@ -82,14 +84,15 @@ export interface Alert {
 
 const connectionColumns = `id, provider_id AS providerId, label, status, last_collected_at AS lastCollectedAt,
   last_error AS lastError, created_at AS createdAt`;
-const metricColumns = `m.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId,
+const metricColumns = (reportedDay: string) => `m.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId,
   m.metric_id AS metricId, m.resource_id AS resourceId, r.name AS resourceName, m.kind, m.value, m.unit, NULLIF(m.currency, '') AS currency,
   m.source, m.quality, m.observed_at AS observedAt, m.coverage, m.completeness,
-  m.period_start AS periodStart, m.period_end AS periodEnd, m.reported_date AS reportedDate,
+  m.period_start AS periodStart, m.period_end AS periodEnd, ${reportedDay} AS reportedDate,
   m.provider_updated_at AS providerUpdatedAt, m.reset_at AS resetAt`;
 const storageColumns = `m.connection_id,m.resource_id,m.metric_id,m.kind,m.value,m.unit,m.currency,m.source,m.quality,
   m.coverage,m.completeness,m.observed_at,m.period_start,m.period_end,m.provider_updated_at,m.reset_at,m.reported_date`;
 const fastlyInvoiceMetrics = `'fastly.invoiced_amount','${fastlyProductRegionCost}'`;
+const replacementCostPartitions = JSON.stringify(replacementCostMetricIds);
 // Backfill can revise a current invoice. Only invoice IDs tracked by the latest snapshot are current.
 const currentMetricRows = `(
   SELECT ${storageColumns} FROM metric_current m WHERE m.metric_id NOT IN (${fastlyInvoiceMetrics},${leasewebInvoiceAmounts})
@@ -159,6 +162,10 @@ export async function collectionInventory(db: D1Database, connectionId: string, 
 
 interface MetricQuery {
   connectionId?: string;
+  providerId?: string;
+  excludeFixture?: boolean;
+  currency?: string;
+  sectionMetrics?: { ids: readonly string[]; other: boolean };
   resourceId?: string;
   resourceScoped?: boolean;
   kinds?: readonly string[];
@@ -180,10 +187,26 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
     "m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];
-  const dateColumn = options.reportingWindow ? 'COALESCE(m.reported_date || \'T00:00:00.000Z\', m.period_start, m.observed_at)' : 'm.observed_at';
+  const reportedDay = options.reportingWindow || options.excludeFixture ? dashboardReportingDay(true) : 'm.reported_date';
+  const timestamp = 'COALESCE(m.period_start,m.observed_at)';
+  const dateColumn = options.reportingWindow ? `COALESCE(${reportedDay} || 'T00:00:00.000Z', ${timestamp})` : 'm.observed_at';
   if (options.connectionId) {
     conditions.push('m.connection_id = ?');
     args.push(options.connectionId);
+  }
+  if (options.providerId) {
+    conditions.push('m.connection_id IN (SELECT id FROM connections WHERE provider_id = ?)');
+    args.push(options.providerId);
+  }
+  if (options.excludeFixture) conditions.push("m.connection_id NOT IN (SELECT id FROM connections WHERE provider_id = 'fixture')");
+  if (options.currency) {
+    conditions.push('m.currency = ?');
+    args.push(options.currency);
+  }
+  if (options.sectionMetrics) {
+    const { ids, other } = options.sectionMetrics;
+    conditions.push(`m.metric_id ${other ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(?))`);
+    args.push(JSON.stringify(ids));
   }
   if (options.resourceId !== undefined) {
     conditions.push('m.resource_id = ?');
@@ -192,7 +215,7 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   if (options.resourceScoped) conditions.push("m.coverage = 'resource'");
   if (options.window?.from) {
     if (options.reportedDays?.from) {
-      conditions.push(`((m.reported_date IS NULL AND ${dateColumn} >= ?) OR m.reported_date >= ?)`);
+      conditions.push(`((${reportedDay} IS NULL AND ${timestamp} >= ?) OR ${reportedDay} >= ?)`);
       args.push(options.window.from,options.reportedDays.from);
     } else {
       conditions.push(dateColumn + ' >= ?');
@@ -201,7 +224,7 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   }
   if (options.window?.to) {
     if (options.reportedDays?.to) {
-      conditions.push(`((m.reported_date IS NULL AND ${dateColumn} < ?) OR m.reported_date <= ?)`);
+      conditions.push(`((${reportedDay} IS NULL AND ${timestamp} < ?) OR ${reportedDay} <= ?)`);
       args.push(options.window.to,options.reportedDays.to);
     } else {
       conditions.push(dateColumn + ' < ?');
@@ -222,17 +245,27 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
     args.push(...options.kinds);
   }
   if (options.history && options.reportingWindow) {
+    // These reports replace the entire currency partition for the period.
+    // Keep every currency in the newest receipt, including exact zeroes.
     conditions.push(`((m.period_start IS NULL AND m.reported_date IS NULL) OR m.observed_at = (
       SELECT recent.observed_at FROM observations recent
       WHERE recent.connection_id = m.connection_id AND recent.resource_id = m.resource_id
-        AND recent.metric_id = m.metric_id AND recent.currency = m.currency
+        AND recent.metric_id = m.metric_id AND (recent.currency = m.currency OR
+          (m.coverage = 'account' AND m.source = 'api' AND m.metric_id IN (SELECT value FROM json_each(?))))
         AND recent.unit = m.unit AND recent.quality = m.quality AND recent.coverage = m.coverage AND recent.source = m.source
         AND recent.period_start IS m.period_start AND recent.period_end IS m.period_end AND recent.reported_date IS m.reported_date
       ORDER BY COALESCE(recent.provider_updated_at,recent.observed_at) DESC, recent.observed_at DESC LIMIT 1
     ))`);
+    args.push(replacementCostPartitions);
+  }
+  if (options.reportingWindow || options.excludeFixture) {
+    conditions.push(`(m.coverage <> 'account' OR m.source <> 'api'
+      OR m.metric_id NOT IN (SELECT value FROM json_each(?)) OR
+      (${noNewerReplacement('metric_current')} ${options.history ? '' : 'AND ' + noNewerReplacement('observations')}))`);
+    args.push(replacementCostPartitions);
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  return {table,where,args,dateColumn};
+  return {table,where,args,dateColumn,reportedDay};
 }
 
 export async function countMetrics(db: D1Database, options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
@@ -241,10 +274,10 @@ export async function countMetrics(db: D1Database, options: Omit<MetricQuery,'li
 }
 
 export async function queryMetrics(db: D1Database, options: MetricQuery): Promise<Metric[]> {
-  const {table,where,args,dateColumn} = metricQueryScope(options);
+  const {table,where,args,dateColumn,reportedDay} = metricQueryScope(options);
   const direction = options.sort === 'oldest' ? 'ASC' : 'DESC';
   const orderBy = options.sort ? 'm.observed_at' : dateColumn;
-  const result = await db.prepare(`SELECT ${metricColumns} FROM ${table} m
+  const result = await db.prepare(`SELECT ${metricColumns(reportedDay)} FROM ${table} m
     JOIN connections c ON c.id = m.connection_id
     LEFT JOIN collection_resources r ON r.connection_id = m.connection_id AND r.resource_id = m.resource_id ${where}
     ORDER BY ${orderBy} ${direction}, m.connection_id, m.resource_id, m.metric_id, m.currency LIMIT ? OFFSET ?`)

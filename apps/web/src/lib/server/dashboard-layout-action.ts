@@ -1,15 +1,16 @@
 import { fail, isHttpError, redirect, type RequestEvent } from '@sveltejs/kit';
 import { parseDashboardLayoutForm, type DashboardLayoutKind, type DashboardLayoutTarget } from '../dashboard-layout';
+import { dashboardFilterQuery, readDashboardFilters } from '../dashboard-filters';
 import { writeDashboardLayout } from './dashboard-layouts';
 import { readForm } from './forms';
 
 const filters = {
   overview: ['attention','breakdown'],
-  provider: ['connection','from','to','section','page']
+  provider: ['page']
 } as const;
 
 export function dashboardLayoutQuery(url: URL, kind: DashboardLayoutKind) {
-  const query = new URLSearchParams();
+  const query = dashboardFilterQuery(readDashboardFilters(url.searchParams).filters);
   for (const key of filters[kind]) {
     const [value,...extras] = url.searchParams.getAll(key);
     if (value && value.length <= 512 && !extras.length && (kind === 'provider' || value === 'all')) query.set(key,value);

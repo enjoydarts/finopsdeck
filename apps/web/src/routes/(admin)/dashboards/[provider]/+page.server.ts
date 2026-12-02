@@ -3,17 +3,17 @@ import { z } from 'zod';
 import { t } from '$lib/i18n';
 import { findProvider, findProviderContract, findProviderDashboard } from '$lib/providers';
 import { providerConnections } from '$lib/server/data';
+import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
+import { loadDashboardProjectCosts } from '$lib/server/dashboard-project-costs';
 import { measurementWindow } from '$lib/server/measurement-window';
-import { loadDashboardSeries, loadProviderDashboardResources, usesChartPagedResources, type DashboardResource } from '$lib/server/provider-dashboard';
+import { loadDashboardSeries, loadProviderDashboardResources, providerDashboardDates, usesChartPagedResources, type DashboardResource } from '$lib/server/provider-dashboard';
 import { loadProviderSpend } from '$lib/server/provider-spend';
 import { loadOciIncidentResource } from '$lib/server/oci-cost-dimension-incidents';
 import { defaultDashboardLayout } from '$lib/dashboard-layout';
 import { loadDashboardLayout } from '$lib/server/dashboard-layouts';
 import { dashboardLayoutQuery, saveDashboardLayout } from '$lib/server/dashboard-layout-action';
-import { openaiSnapshotDays } from '../../../../../../../packages/providers/openai/collection.ts';
 import type { Actions, PageServerLoad } from './$types';
 
-const dayMs = 86_400_000;
 function showSpendEvidence(url: URL) {
   return url.searchParams.get('evidence') === 'spend' &&
     !url.searchParams.has('resource') && !url.searchParams.has('dimensionIncident');
@@ -21,14 +21,6 @@ function showSpendEvidence(url: URL) {
 
 function providerLayoutEditable(url: URL) {
   return !showSpendEvidence(url) && !url.searchParams.has('resource') && !url.searchParams.has('dimensionIncident');
-}
-
-function dateIn(timeZone: string, date: Date) {
-  const format = new Intl.DateTimeFormat('en',{
-    calendar:'iso8601',numberingSystem:'latn',timeZone,year:'numeric',month:'2-digit',day:'2-digit'
-  });
-  const parts = new Map(format.formatToParts(date).map(({type,value}) => [type,value]));
-  return [parts.get('year'),parts.get('month'),parts.get('day')].join('-');
 }
 
 export const load: PageServerLoad = async ({locals,params,url}) => {
@@ -62,15 +54,18 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
     if (!evidence) error(404,t(locals.locale,'providerDashboard.resourceMissing'));
     resource = evidence.resourceId;
   }
+  const filterState = await loadDashboardFilterState(db,url.searchParams,{providerId:provider.id,connections});
+  const {filters} = filterState;
+  const accountView = !filterState.invalid && !filters.project;
   const scopedConnections = selected ? [selected] : connections;
   const pageResources = resource === null && usesChartPagedResources(provider.id);
-  const chartsVisible = shown.has('providerCharts');
-  const resourceSpendPaged = pageResources && !chartsVisible && shown.has('resourceSpend');
-  const readsSpend = shown.has('providerSpend') || (shown.has('resourceSpend') && resource === null);
-  const needsResources = chartsVisible || readsSpend;
+  const chartsVisible = accountView && shown.has('providerCharts');
+  const resourceSpendPaged = accountView && pageResources && !chartsVisible && shown.has('resourceSpend');
+  const readsSpend = accountView && (shown.has('providerSpend') || (shown.has('resourceSpend') && resource === null));
+  const needsResources = resource !== null || chartsVisible || readsSpend;
   const [inventory,spend] = await Promise.all([
     pageResources || !needsResources ? [] : loadProviderDashboardResources(db,provider.id,scopedConnections,resource ?? undefined),
-    loadProviderSpend(db,provider.id,readsSpend ? scopedConnections.map(connection=>connection.id) : [],{resourceId:resource ?? undefined})
+    loadProviderSpend(db,provider.id,readsSpend ? scopedConnections.map(connection=>connection.id) : [],{resourceId:resource ?? undefined,currency:filters.currency})
   ]);
   if (resource !== null && !inventory.some(entry => entry.scope === 'resource')) {
     error(404,t(locals.locale,'providerDashboard.resourceMissing'));
@@ -79,32 +74,22 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
 
   const timeZone = locals.settings.timeZone;
   const now = new Date();
-  const today = dateIn(timeZone,now);
-  const rollingFrom = provider.id === 'openai'
-    ? dateIn(timeZone,new Date((Math.floor(now.getTime() / dayMs) - openaiSnapshotDays) * dayMs))
-    : new Date(Date.parse(today) - 29 * dayMs).toISOString().slice(0,10);
-  // Closed monthly observations are charted at their period start.
-  const priorMonth = definition.sections.some(section => section.metrics.some(metric => metric.grain === 'monthly'))
-    ? dateIn(timeZone,new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth() - 1,1)))
-    : rollingFrom;
-  const defaultFrom = priorMonth < rollingFrom ? priorMonth : rollingFrom;
-  const fromDate = url.searchParams.get('from') || defaultFrom;
-  const toDate = url.searchParams.get('to') || today;
+  const monthly = definition.sections.some(section => section.metrics.some(metric => metric.grain === 'monthly'));
+  const {fromDate,toDate} = providerDashboardDates(provider.id,monthly,filters,timeZone,now);
   const window = measurementWindow(fromDate,toDate,timeZone);
   const invalidRange = !window?.from || !window.to;
-  const requestedSection = url.searchParams.get('section');
   const billingAvailable = findProviderContract(provider.id)?.capabilities.billing !== 'unknown';
-  const sections = definition.sections.filter(({id})=>billingAvailable || id !== 'billing').map(({id,label}) => ({id,label}));
-  const unregisteredSection = 'other' as const;
-  sections.push({id:unregisteredSection,label:unregisteredSection});
-  const section = sections.find(group => group.id === requestedSection)?.id;
+  const sections = filterState.sections.filter(({id}) => billingAvailable || id !== 'billing' || id === filters.section);
   const pageText = url.searchParams.get('page') ?? '';
   const page = /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : 1;
+  const projectCosts = filters.project && !filterState.invalid && resource === null && !focusedSpend
+    ? await loadDashboardProjectCosts(db,filterState,url.searchParams,timeZone,now)
+    : null;
   const needsSeries = chartsVisible || resourceSpendPaged;
   const available = needsSeries && (pageResources || inventory.length) && window?.from && window.to ? await loadDashboardSeries(db,{
     ...(pageResources ? {providerId:provider.id,connections:scopedConnections,resourcePageOnly:resourceSpendPaged} :
       {resources:inventory,includeCloudflareDailyCosts:provider.id === 'cloudflare' && resource === null}),
-    sections:definition.sections,section,
+    sections:definition.sections,section:filters.section,currency:filters.currency,
     interval:{from:window.from,to:window.to,fromDate,toDate},page
   }) : {series:[],page:1,totalPages:0};
   if (available.totalPages && available.page !== page) {
@@ -128,8 +113,8 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
       resourceName:entry.resourceName,scope:entry.scope,series}] : [];
   });
   return {
-    providerId:provider.id,connections,selected:selected ?? null,resource,dimensionIncident,resourceName,sections,section,groups,resources,spend,
-    fromDate,toDate,invalidRange,page:available.page,totalPages:available.totalPages,layout,layoutEditable,resourceSpendPaged,focusedSpend,
+    providerId:provider.id,connections,selected:selected ?? null,resource,dimensionIncident,resourceName,groups,resources,spend,
+    filterState:{...filterState,sections},projectCosts,fromDate,toDate,invalidRange,page:available.page,totalPages:available.totalPages,layout,layoutEditable,resourceSpendPaged,focusedSpend,
     layoutQuery:layoutEditable ? dashboardLayoutQuery(url,'provider').toString() : '',
     layoutSaved:layoutEditable && url.searchParams.get('layoutSaved') === '1'
   };

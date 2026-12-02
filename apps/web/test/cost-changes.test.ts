@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
+import { loadDashboardProjectCosts } from '../src/lib/server/dashboard-project-costs.ts';
+import { loadDashboardFilterState } from '../src/lib/server/dashboard-filters.ts';
 
 const now = new Date('2026-12-06T15:00:00.000Z');
 const ociRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm';
@@ -21,6 +23,7 @@ function fixture(provider: 'oci'|'anthropic') {
   const db = {prepare(query: string) {
     queries.push(query);
     return {
+      all: async () => ({results:sql.prepare(query).all()}),
       bind: (...values: SQLInputValue[]) => ({
         all: () => ({results:sql.prepare(query).all(...values)}),
         first: () => sql.prepare(query).get(...values) ?? null
@@ -627,4 +630,70 @@ test('explicit daily evidence scope selects a single connection for the requeste
   assert.deepEqual(scoped.connection,{id:'two',label:'two'});
   assert.deepEqual(scoped.rows.map(row => row.amount),['2']);
   assert.equal((await loadDailyCostEvidence(f.db,{...options,connectionId:'two',provider:'anthropic'})).state,'no_connection');
+});
+
+test('dashboard project rows attribute the original UTC charge day once with its historical weight and native currency', async () => {
+  using f = fixture('oci');
+  f.connect();
+  f.sql.exec(`INSERT INTO projects VALUES ('p','Build');
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES ('one','p','Original name',2500,'2026-11-01','2026-12-02T00:00:00.000Z'),
+           ('one','p','Build',5000,'2026-12-02T00:00:00.000Z',NULL)`);
+  f.reading({date:'2026-12-01',amount:'-0.000000000000000008',currency:'EUR'});
+  f.reading({date:'2026-12-01',amount:'400',currency:'JPY',key:'yen'});
+  f.detail('2026-12-01','oci.daily_cost','account','700');
+  f.detail('2026-12-01','oci.daily_service_cost','service/Compute','700');
+  f.detail('2026-12-01','oci.daily_resource_cost','resource/x','700');
+  const params = new URLSearchParams('project=p&provider=oci&section=billing&from=2026-12-01&to=2026-12-01');
+  const state = await loadDashboardFilterState(f.db,params);
+  const load = (filters = state.filters) => loadDashboardProjectCosts(f.db,{...state,filters},params,'Asia/Tokyo',now);
+  const report = await load();
+  assert.deepEqual(report!.daily.map(({currency,amount,projectName,chargeStart,chargeEnd}) =>
+    [currency,amount,projectName,chargeStart,chargeEnd]),[
+    ['EUR','-0.000000000000000002','Original name',midnight('2026-12-01'),midnight('2026-12-02')],
+    ['JPY','100','Original name',midnight('2026-12-01'),midnight('2026-12-02')]
+  ]);
+  assert.deepEqual(report!.snapshots,[]);
+  const allMetrics = await loadDashboardProjectCosts(f.db,{...state,filters:{...state.filters,section:undefined}},params,'UTC',now);
+  assert.equal(allMetrics!.daily.length,2);
+  assert.deepEqual(allMetrics!.snapshots,[]);
+  assert.deepEqual((await load({...state.filters,currency:'JPY'}))!.daily.map(row => row.amount),['100']);
+  assert.deepEqual((await load({...state.filters,section:'usage'}))!.daily,[]);
+  f.connect('second');
+  assert.deepEqual((await load())!.warnings,[{provider:'oci',reason:'ambiguous_scope'}]);
+  assert.equal((await load({...state.filters,connection:'one'}))!.daily.length,2);
+});
+
+test('dashboard project pages cross the ledger/snapshot boundary without dropping or repeating a share', async () => {
+  using f = fixture('anthropic');
+  f.connect();
+  f.sql.exec(`INSERT INTO projects VALUES ('p','Build');
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Build',2500,'2025-01-01');`);
+  for (let i = 0; i < 49; i++) {
+    const date = new Date(Date.parse('2026-10-01') + i * 86_400_000).toISOString().slice(0,10);
+    f.reading({date,amount:'1'});
+  }
+  for (const resource of ['A','B','C']) f.detail('2026-10-06','historical-fee',resource,'10');
+  const params = new URLSearchParams('from=2026-10-01&to=2026-11-30&connection=one&currency=usd&project=p');
+  const state = await loadDashboardFilterState(f.db,params,{providerId:'anthropic'});
+  const first = await loadDashboardProjectCosts(f.db,state,params,'UTC',now);
+  assert.equal(first!.daily.length,49);
+  assert.deepEqual(first!.snapshots.map(row => row.point.resourceId),['A']);
+  assert.equal(first!.previous,null);
+  const link = new URL(first!.next!,'https://example.test/dashboards/anthropic');
+  assert.equal(link.pathname,'/dashboards/anthropic');
+  assert.equal(link.searchParams.get('currency'),'USD');
+  assert.equal(link.searchParams.get('connection'),'one');
+  assert.equal(link.searchParams.get('project'),'p');
+  const second = await loadDashboardProjectCosts(f.db,state,link.searchParams,'UTC',now);
+  assert.deepEqual(second!.daily,[]);
+  assert.deepEqual(second!.snapshots.map(row => [row.point.resourceId,row.amount]),[['B','2.5'],['C','2.5']]);
+  assert.equal(second!.next,null);
+  assert.equal(new URL(second!.previous!,link).searchParams.has('projectPage'),false);
+  const before = f.queries.length;
+  assert.equal(await loadDashboardProjectCosts(f.db,{...state,invalid:true},params,'UTC',now),null);
+  const tooLong = await loadDashboardProjectCosts(f.db,{...state,filters:{...state.filters,from:'2020-01-01'}},params,'UTC',now);
+  assert.equal(tooLong!.invalidRange,true);
+  assert.equal(f.queries.length,before);
 });

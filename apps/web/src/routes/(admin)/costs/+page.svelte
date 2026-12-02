@@ -1,6 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
   import MeasurementPage from '$lib/ui/MeasurementPage.svelte';
+  import DashboardScopeFilters from '$lib/ui/DashboardScopeFilters.svelte';
+  import DashboardProjectCosts from '$lib/ui/DashboardProjectCosts.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
   import OciCostAnomalies from '$lib/ui/OciCostAnomalies.svelte';
@@ -33,7 +35,22 @@
 </script>
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
+  showMeasurements={!data.filterState.invalid && !data.filterState.filters.project}
   rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext} sort={data.sort} total={data.total} pageSize={data.pageSize}>
+  {#snippet filters()}
+    <DashboardScopeFilters state={data.filterState} locale={data.locale} route="/costs" hint="dashboardFilters.scopeCosts"
+      defaultDates={data.projectCosts ? {from:data.projectCosts.from,to:data.projectCosts.to} : undefined}>
+      {#if !data.filterState.filters.project}
+        <label class="field">
+          <span>{t(data.locale, 'metric.observed')}</span>
+          <select name="sort" value={data.sort}>
+            <option value="newest">{t(data.locale, 'usage.newest')}</option>
+            <option value="oldest">{t(data.locale, 'usage.oldest')}</option>
+          </select>
+        </label>
+      {/if}
+    </DashboardScopeFilters>
+  {/snippet}
   <div class="action-row">
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
@@ -59,5 +76,8 @@
   {/if}
   {#if data.balanceForecasts}
     <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />
+  {/if}
+  {#if data.projectCosts}
+    <DashboardProjectCosts report={data.projectCosts} locale={data.locale} timeZone={data.settings.timeZone} />
   {/if}
 </MeasurementPage>

@@ -10,6 +10,9 @@ import { loadDashboardBudget } from '$lib/server/dashboard-budget';
 import { loadDashboardResourceOutlook, type DashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
 import { loadDashboardLayout } from '$lib/server/dashboard-layouts';
 import { dashboardLayoutQuery, saveDashboardLayout } from '$lib/server/dashboard-layout-action';
+import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
+import { loadDashboardProjectCosts } from '$lib/server/dashboard-project-costs';
+import { loadMeasurements } from '$lib/server/measurements';
 import type { DashboardWidgetId } from '$lib/dashboard-layout';
 import { findProvider } from '$lib/providers';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -20,13 +23,13 @@ const emptyOutlook:DashboardResourceOutlook = {balances:null,allowances:null,fre
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const now = new Date();
-  const layout = await loadDashboardLayout(DB,target);
+  const [layout, filters] = await Promise.all([loadDashboardLayout(DB,target),loadDashboardFilterState(DB,url.searchParams)]);
   const visible = new Set(layout.widgets.filter(widget=>widget.visible).map(widget=>widget.id));
-  const shows = (...ids:DashboardWidgetId[]) => ids.some(id=>visible.has(id));
+  const shows = (...ids:DashboardWidgetId[]) => !filters.active && ids.some(id=>visible.has(id));
   const attentionExpanded = url.searchParams.get('attention') === 'all';
   const breakdownRequested = url.searchParams.get('breakdown') === 'all';
   const needsMonthlyCosts = shows('financialSummary','billingCycles','connectionHealth');
-  const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress] = await Promise.all([
+  const [data, monthEndForecast, monthlyCosts, connectionCount, windows, budgetProgress, scopedMeasurements, projectCosts] = await Promise.all([
     dashboard(DB,{
       metrics:shows('financialSummary','overviewFacts','trendAndSources','observations'),
       history:shows('trendAndSources'),
@@ -43,7 +46,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     shows('budgets') ? loadDashboardBudget(DB,{now}).catch(() => {
       console.warn('dashboard_budget_unavailable');
       return null;
-    }) : null
+    }) : null,
+    filters.active && !filters.invalid && !filters.filters.project
+      ? loadMeasurements(DB,locals.settings.timeZone,url.searchParams,'overview',filters) : null,
+    filters.filters.project && !filters.invalid
+      ? loadDashboardProjectCosts(DB,filters,url.searchParams,locals.settings.timeZone,now) : null
   ]);
   const quotaLeaders = new Map<string, typeof windows[number]>();
   for (const window of shows('connectionHealth') ? windows : []) {
@@ -72,7 +79,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     balanceSupported:data.connections.some(connection => !findProvider(connection.providerId)?.synthetic &&
       findProvider(connection.providerId)?.capabilities.includes('balance')),
     monthlyCosts, liveConnectionCount:monthlyCosts?.connections ?? connectionCount, quotaLeaders:Object.fromEntries(quotaLeaders),
-    attention, attentionExpanded, metrics, layout, layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
+    attention, attentionExpanded, metrics, layout, filters, scopedMeasurements, projectCosts,
+    layoutQuery:dashboardLayoutQuery(url,'overview').toString(),
     layoutSaved:url.searchParams.get('layoutSaved') === '1'
   };
 };

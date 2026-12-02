@@ -1,6 +1,28 @@
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
 import { activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
+import { openaiSnapshotDays } from '../../../../../packages/providers/openai/collection.ts';
+import { cloudflareDailyMetric, dashboardReportingDay } from './dashboard-reporting-day.ts';
+import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
 import { providerResourceKey } from './provider-resource.ts';
+
+export function providerDashboardDates(provider: string, monthly: boolean, filters: {from?:string;to?:string},
+  timeZone: string, now: Date) {
+  const localDate = new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const today = localDate.format(now);
+  const toDate = filters.to ?? (filters.from && filters.from > today ? filters.from : today);
+  if (filters.from) return {fromDate:filters.from,toDate};
+  const day = 86_400_000;
+  const end = Date.parse(toDate);
+  // OpenAI snapshots cover closed UTC days, while the chart controls use local calendar dates.
+  const rollingFrom = provider === 'openai'
+    ? localDate.format(new Date((filters.to ? end : Math.floor(now.getTime() / day) * day) - openaiSnapshotDays * day))
+    : new Date(end - 29 * day).toISOString().slice(0,10);
+  const priorMonth = new Date(toDate.slice(0,7) + '-01T00:00:00.000Z');
+  priorMonth.setUTCMonth(priorMonth.getUTCMonth() - 1);
+  const previousMonthStart = priorMonth.toISOString().slice(0,10);
+  const fromDate = monthly && previousMonthStart < rollingFrom ? previousMonthStart : rollingFrom;
+  return {fromDate,toDate};
+}
 
 export interface DashboardInterval {
   from: string;
@@ -118,6 +140,7 @@ type SeriesScope =
 type Query = SeriesScope & {
   sections: readonly DashboardSectionDefinition[];
   section?: string;
+  currency?: string;
   interval: DashboardInterval;
   page: number;
   resourcePageOnly?: boolean;
@@ -155,7 +178,6 @@ const cardsPerPage = 12;
 const cardsPerResource = 24;
 const sampleLimit = 120;
 const dimensions = ['metric_id','resource_id','kind','unit','currency','quality','coverage','source'] as const;
-const cloudflareDailyMetric = "m.metric_id GLOB 'cloudflare.daily_*billed_usage_cost'";
 
 // Snapshot collection already persists these dates in the cost ledger. Each account/day/currency
 // uses the latest report partition, with its account aggregate taking precedence over product rows.
@@ -196,16 +218,7 @@ const withoutDailyBills = `AND NOT (${cloudflareDailyMetric} AND m.kind = 'cost'
   ))`;
 
 function chartClock(includeCloudflareDailyCosts: boolean) {
-  // Daily Anthropic, OCI and manual Cloudflare reports supply exact UTC bounds in place of a date label.
-  const utcAccountMetric = "m.metric_id IN ('anthropic.daily_cost','oci.daily_cost')" +
-    (includeCloudflareDailyCosts ? ' OR ' + cloudflareDailyMetric : '');
-  const utcDayMetric = `((m.coverage = 'account' AND (${utcAccountMetric}))
-    OR (m.coverage = 'resource' AND m.metric_id IN ('oci.daily_service_cost','oci.daily_resource_cost')))`;
-  const date = `COALESCE(m.reported_date,CASE
-    WHEN ${utcDayMetric} AND m.kind = 'cost' AND m.source = 'api' AND m.quality = 'actual'
-      AND substr(m.period_start,11) = 'T00:00:00.000Z'
-      AND m.period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.period_start,'+1 day') AND m.period_end <= m.observed_at
-    THEN substr(m.period_start,1,10) END)`;
+  const date = dashboardReportingDay(includeCloudflareDailyCosts);
   // Revisable reports retain their reporting date. Active counters, gauges and allowances use snapshots.
   const timestamp = `CASE WHEN ${date} IS NOT NULL THEN ${date} || 'T00:00:00.000Z'
     WHEN m.period_start < m.period_end AND m.period_end <= m.observed_at THEN m.period_start
@@ -214,11 +227,17 @@ function chartClock(includeCloudflareDailyCosts: boolean) {
     OR (${date} IS NULL AND ${timestamp} >= ? AND ${timestamp} < ?))`;
   return {date,timestamp,inWindow};
 }
+// A revision can live in history or current storage. Compare receipt identities
+// before selecting a currency so obsolete partitions never become chart points.
+const replacementMetrics = replacementCostMetricIds.map(id => `'${id}'`).join(',');
+const latestReplacement = `(m.metric_id NOT IN (${replacementMetrics}) OR m.coverage <> 'account' OR m.source <> 'api'
+  OR (m.period_start IS NULL AND m.reported_date IS NULL)
+  OR (${noNewerReplacement('observations')} AND ${noNewerReplacement('metric_current')}))`;
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding'
   AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
-  AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency}`;
+  AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page, includeCloudflareDailyCosts } = options;
@@ -279,6 +298,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       FROM measured s
       ${byProvider ? 'JOIN allowed a ON a.connection_id = s.connection_id' : ''}
       LEFT JOIN collection_resources r ON r.connection_id = s.connection_id AND r.resource_id = s.resource_id
+      ${options.currency ? 'WHERE s.currency = ?' : ''}
     ), cards AS (
       SELECT ROW_NUMBER() OVER (PARTITION BY s.group_order ORDER BY ${order}) AS position,
         s.connection_id AS connectionId,s.group_order AS groupOrder,s.metric_id AS metricId,s.resource_id AS resourceId,
@@ -291,7 +311,7 @@ export async function loadDashboardSeries(db: D1Database, options: Query) {
       SELECT *,MAX(slot) OVER () AS totalPages FROM chunks
     )
     SELECT * FROM counted WHERE slot = min(?,totalPages) ORDER BY ${resourcePageOnly ? 'groupOrder' : 'position'} LIMIT ${pageSize}
-  `).bind(JSON.stringify(layout),...allowlistArgs,...ledgerArgs,...args,...args,...(includeCloudflareDailyCosts ? args : []),section ?? null,section ?? null,
+  `).bind(JSON.stringify(layout),...allowlistArgs,...ledgerArgs,...args,...args,...(includeCloudflareDailyCosts ? args : []),...(options.currency ? [options.currency] : []),section ?? null,section ?? null,
     page).all<Series>();
   const selected = results.results;
   const current = selected[0];

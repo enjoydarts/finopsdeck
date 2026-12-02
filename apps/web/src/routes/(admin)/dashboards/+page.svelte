@@ -1,6 +1,8 @@
 <script lang="ts">
   import { formatDateTime, formatMoney, formatNumber, t } from '$lib/i18n';
+  import { dashboardFilterHref } from '$lib/dashboard-filters';
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
+  import DashboardScopeFilters from '$lib/ui/DashboardScopeFilters.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
   import { collectionError, metricName, providerName } from '$lib/ui/measurements';
@@ -10,7 +12,7 @@
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
   const zone = 'UTC';
-  let month = $derived(new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:zone}).format(new Date(data.periodStart)));
+  let month = $derived(data.periodStart ? new Intl.DateTimeFormat(locale,{month:'long',year:'numeric',timeZone:zone}).format(new Date(data.periodStart)) : '');
   let groups = $derived(data.groups.toSorted((a,b) =>
     providerName(locale,a.providerId).localeCompare(providerName(locale,b.providerId),locale)));
 </script>
@@ -26,6 +28,8 @@
   </div>
   <a class="button button-secondary" href="/providers">{t(locale,'connections.add')}</a>
 </header>
+
+<DashboardScopeFilters state={data.filterState} {locale} route="/dashboards" hint="dashboardFilters.listHint" />
 
 {#if groups.length}
   <ul class="provider-grid">
@@ -108,7 +112,7 @@
         <div class="collection-summary">
           {#if group.readings}
             <p>{formatNumber(locale,group.readings)} · {t(locale,'dashboard.observations')}</p>
-          {:else}
+          {:else if !data.filterState.active}
             <p>{t(locale,'dashboard.emptyTitle')}</p>
           {/if}
           {#if group.latest}
@@ -119,7 +123,10 @@
             <p class="table-secondary">{collectionError(locale,error)}</p>
           {/each}
         </div>
-        <a class="button button-secondary button-compact" href={'/dashboards/' + encodeURIComponent(group.providerId)}>{t(locale,'providerDashboard.open')}</a>
+        <a class="button button-secondary button-compact"
+          href={dashboardFilterHref('/dashboards/' + encodeURIComponent(group.providerId),{...data.filterState.filters,provider:undefined})}>
+          {t(locale,'providerDashboard.open')}
+        </a>
         <details class="connection-coverage">
         <summary>{t(locale,'providerDashboard.connectionCount',{count:formatNumber(locale,group.connections.length)})}</summary>
         <ul class="connection-records dashboard-connections">
@@ -148,7 +155,7 @@
       </li>
     {/each}
   </ul>
-{:else}
+{:else if !data.filterState.invalid}
   <p class="panel panel-empty">{t(locale,'connections.empty')}</p>
 {/if}
 

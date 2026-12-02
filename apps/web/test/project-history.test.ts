@@ -317,3 +317,77 @@ test('project allocation withholds a posted AI/ML charge when two connections re
   db.exec(`UPDATE cost_records SET billing_account_key='other',source_record_key='other-day' WHERE connection_id='second'`);
   assert.equal((await history(db)).costs.length,2);
 });
+
+test('dashboard filters a corrected billing currency after ranking and before taking a project page', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('u','upcloud','UpCloud','connected','2026-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('u','p','Build',2500,'2026-01-01'),('a','p','Build',5000,'2026-01-01');`);
+  const insert = db.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,'account',?,'cost',?,'money',?,'api','actual','account','complete',?,'2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z')`);
+  insert.run('u','upcloud.monthly_usage_cost','100','JPY','2026-03-01T01:00:00.000Z');
+  insert.run('u','upcloud.monthly_usage_cost','-0.000000000000000008','EUR','2026-03-02T01:00:00.000Z');
+  insert.run('u','other','11','EUR','2026-03-02T01:00:00.000Z');
+  insert.run('a','other','22','EUR','2026-03-02T01:00:00.000Z');
+  const window = {from:'2026-02-28T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  const options = {offset:0,limit:1,providerId:'upcloud',metricIds:['upcloud.monthly_usage_cost'],currency:'JPY'};
+  assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,options),[]);
+  const [corrected] = await queryProjectCosts(adapter(db),'p',window,{...options,currency:'EUR'});
+  assert.equal(corrected!.amount,'-0.000000000000000002');
+  const [other] = await queryProjectCosts(adapter(db),'p',window,{...options,currency:'EUR',otherSection:true});
+  assert.equal(other!.point.connectionId,'u');
+  assert.equal(other!.point.metricId,'other');
+});
+
+test('dashboard project costs include a replacement currency kept only in current storage and deduplicate compacted captures', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(migration('0014_collection_history'));
+  db.exec(migration('0020_observation_period_identity'));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('u','upcloud','UpCloud','connected','2025-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('u','p','Build',2500,'2025-01-01');`);
+  const put = (table:string,currency:string,amount:string,observed:string) =>
+    db.prepare(`INSERT INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,currency,
+      source,quality,coverage,completeness,observed_at,period_start,period_end)
+      VALUES ('u','account','upcloud.monthly_usage_cost','cost',?,'money',?,'api','actual','account','complete',?,
+      '2026-02-01T00:00:00.000Z','2026-03-01T00:00:00.000Z')`).run(amount,currency,observed);
+  put('observations','JPY','100','2026-03-02T00:00:00.000Z');
+  put('metric_current','JPY','100','2026-03-02T00:00:00.000Z');
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  const options = {offset:0,limit:4,providerId:'upcloud',includeCurrentReports:true};
+  assert.equal((await queryProjectCosts(adapter(db),'p',window,options)).length,1);
+  put('metric_current','EUR','48','2026-03-03T00:00:00.000Z');
+  assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,{...options,currency:'JPY'}),[]);
+  const revised = await queryProjectCosts(adapter(db),'p',window,options);
+  assert.deepEqual(revised.map(row=>[row.currency,row.amount]),[['EUR','12']]);
+  // The existing archive-only API remains unchanged.
+  const historical = await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:4});
+  assert.deepEqual(historical.map(row=>[row.currency,row.amount]),[['JPY','25']]);
+});
+
+test('dashboard daily account revisions retain every native currency from the winning capture', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  db.exec(migration('0014_collection_history'));
+  db.exec(migration('0020_observation_period_identity'));
+  db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+      ('n','northflank','Northflank','connected','2025-01-01',0);
+    INSERT INTO project_allocation_history (connection_id,project_id,project_name,weight_bps,effective_from)
+      VALUES ('n','p','Build',2500,'2025-01-01');`);
+  const put = (table:string,currency:string,amount:string,observed:string) => db.prepare(`INSERT INTO ${table}
+    (connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('n','account','northflank.daily_cost','cost',?,'money',?,'api','actual','account','complete',?,
+      '2026-02-01T00:00:00.000Z','2026-02-02T00:00:00.000Z')`).run(amount,currency,observed);
+  put('observations','JPY','200','2026-02-02T01:00:00.000Z');
+  put('observations','EUR','8','2026-02-03T01:00:00.000Z');
+  put('metric_current','USD','16','2026-02-03T01:00:00.000Z');
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-02-02T00:00:00.000Z'};
+  const options = {offset:0,limit:4,providerId:'northflank',includeCurrentReports:true};
+  const rows = await queryProjectCosts(adapter(db),'p',window,options);
+  assert.deepEqual(rows.map(row=>[row.currency,row.amount]),[['EUR','2'],['USD','4']]);
+});

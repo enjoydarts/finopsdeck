@@ -84,14 +84,14 @@ export interface ProviderSpend {
 }
 
 export async function loadProviderSpend(db: D1Database, providerId: string, connectionIds: readonly string[],
-  options: {resourceId?:string; now?:Date} = {}): Promise<ProviderSpend> {
+  options: {resourceId?:string; currency?:string; now?:Date} = {}): Promise<ProviderSpend> {
   const asOf = (options.now ?? new Date()).toISOString();
   const {periodStart,periodEnd} = utcCalendarMonth(asOf);
   const spend:ProviderSpend = {periodStart,periodEnd,latest:null,totals:[],reportedTotals:[],billingCycles:[],resources:[],reported:[],partial:false};
   if (!connectionIds.length) return spend;
 
   const ids = [...new Set(connectionIds)];
-  const {resourceId} = options;
+  const {resourceId,currency} = options;
   const redisStats = providerId === 'upstash';
   const reportsByKey = providerId === 'nanogpt';
   const reportedMonth = redisStats || reportsByKey || (monthReportedCosts.has(providerId) && resourceId === undefined);
@@ -99,9 +99,17 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
     monthlyCostQuery(db,periodStart,asOf,reportedMonth ? 'reportedCost' : 'billedCost',{providerId,connectionIds:ids,resourceId}),
     resourceId === undefined ? loadBillingCycleCosts(db,asOf,{providerId,connectionIds:ids}) : []
   ]);
-  spend.billingCycles = billingCycles;
+  spend.billingCycles = currency ? billingCycles.flatMap(cycle => {
+    const totals = cycle.totals.filter(total => total.currency === currency);
+    return totals.length ? [{...cycle,totals,products:cycle.products.filter(product=>product.currency === currency)}] : [];
+  }) : billingCycles;
   if (points.results.length > 5000) return {...spend,partial:true};
-  const {selected,billable,ambiguous} = selectMonthlyCostRows(points.results,ids.map(id => ({id,providerId})));
+  // Account revisions can replace the entire set of currencies. Apply the selected
+  // currency only after reconciling the complete source partition.
+  const monthly = selectMonthlyCostRows(points.results,ids.map(id => ({id,providerId})));
+  const selected = currency ? monthly.selected.filter(row=>row.billingCurrency === currency) : monthly.selected;
+  const billable = currency ? monthly.billable.filter(row=>row.billingCurrency === currency) : monthly.billable;
+  const {ambiguous} = monthly;
   spend.partial = ambiguous || selected.some(row => row.completeness === 'partial' || row.grain === 'daily');
   if (reportedMonth && selected.length) {
     spend.reportedTotals = sumCurrency(billable,'reportedCost');
@@ -121,7 +129,7 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
     spend.resources.sort((a,b) => a.resourceId.localeCompare(b.resourceId));
     return spend;
   }
-  if (billingCycles.length || providerId === 'openrouter') return spend;
+  if (billingCycles.length || providerId === 'openrouter' || (currency && monthly.selected.length && !selected.length)) return spend;
 
   const byResource = resourceId !== undefined;
   const reportedLimit = reportedMonth ? 5000 : 50;
@@ -133,8 +141,10 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
       ${byResource ? "AND coverage = 'resource' AND resourceId = ?" : ''}
   ) SELECT connectionId,CASE WHEN coverage = 'account' THEN 'account' ELSE resourceId END AS resourceId,
     coverage,reportedDate,metricId,currency,amount,periodStart,periodEnd,observedAt
-    FROM ranked WHERE revision = 1 ORDER BY ${readingOrder},connectionId,resourceId,metricId,currency LIMIT ?`)
-    .bind(providerId,JSON.stringify(ids),asOf,...(byResource ? [resourceId] : []),reportedLimit + 1).all<ReportedReading>();
+    FROM ranked WHERE revision = 1 ${currency ? 'AND currency = ?' : ''}
+    ORDER BY ${readingOrder},connectionId,resourceId,metricId,currency LIMIT ?`)
+    .bind(providerId,JSON.stringify(ids),asOf,...(byResource ? [resourceId] : []),...(currency ? [currency] : []),reportedLimit + 1)
+    .all<ReportedReading>();
   spend.reported = reported.results.slice(0,reportedLimit);
   spend.latest ??= spend.reported[0]?.observedAt ?? null;
   spend.partial ||= reported.results.length > reportedLimit;

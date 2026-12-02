@@ -7,7 +7,8 @@
   import { isUpstashCommandUpperBound } from '../../../../../packages/providers/upstash/limits.ts';
   import { exactReading, measurementKey, measurementReading, metricName, type Measurement } from './measurements';
 
-  let { section, locale, timeZone, rows, invalidRange, currentPage, hasNext, total, pageSize, sort, limits = false, children }: {
+  let { section, locale, timeZone, rows, invalidRange, currentPage, hasNext, total, pageSize, sort, limits = false,
+    filters, showMeasurements = true, children }: {
     section: 'usage' | 'costs';
     locale: Locale;
     timeZone: string;
@@ -16,7 +17,7 @@
     currentPage: number;
     hasNext: boolean;
     total: number; pageSize: number; sort: string; limits?: boolean;
-    children?: Snippet;
+    children?: Snippet; filters?: Snippet; showMeasurements?: boolean;
   } = $props();
 
   const dates = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -54,6 +55,9 @@
   </details>
 </header>
 
+{#if filters}
+  {@render filters()}
+{:else}
 <form class="panel filter-bar" action={route} method="GET" aria-label={t(locale, 'common.filters')}>
   <label class="field">
     <span>{t(locale, 'common.from')}</span>
@@ -84,14 +88,15 @@
     <a class="button button-secondary" href={route}>{t(locale, 'common.clear')}</a>
   {/if}
 </form>
+{/if}
 
-{#if invalidRange}
+{#if invalidRange && !filters}
   <p class="panel-note" role="alert">{t(locale, 'error.invalidForm')}</p>
 {/if}
 
 {@render children?.()}
 
-{#if isCost}
+{#if isCost && showMeasurements}
   <ObservationChart {locale} {timeZone} {rows} />
 {/if}
 
@@ -131,13 +136,13 @@
       <p class="panel-note">{t(locale, 'providerDashboard.noSeries')}</p>
     {/if}
   </section>
-{:else}
+{:else if showMeasurements}
   <Observations {locale} {timeZone} {rows}
     title={t(locale, isCost ? 'costs.observations' : 'usage.observations')}
     emptyText={t(locale, isCost ? 'costs.empty' : 'usage.empty')} detailed history={filtered} />
 {/if}
 
-{#if !invalidRange}
+{#if !invalidRange && showMeasurements}
   <nav class="filter-bar" aria-label={title}>
     <span>{t(locale, 'usage.pageRange', {
       first: formatNumber(locale, total ? (currentPage - 1) * pageSize + 1 : 0),

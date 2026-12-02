@@ -15,7 +15,10 @@ interface SnapshotWithRules extends CostSnapshot {
 }
 
 type CostWindow = { from: string; to: string };
-type Page = { offset: number; limit: number; connectionId?: string };
+type Page = {
+  offset: number; limit: number; connectionId?: string; providerId?: string; currency?: string;
+  metricIds?: readonly string[]; otherSection?: boolean; excludeMetrics?: readonly string[]; includeCurrentReports?: boolean;
+};
 
 const pageSize = 50;
 const day = 86_400_000;
@@ -29,11 +32,11 @@ const dailyAccountReports = JSON.stringify([...accountUsageDays]);
 const cutoff = `CASE WHEN period_end <= observed_at THEN strftime('%Y-%m-%dT%H:%M:%fZ', period_end, '-0.001 seconds')
   ELSE observed_at END`;
 
-// Expressions are internal SQL column references for the candidate charge and its cutoff.
-export function projectRulesAt(connection: string, cutoff: string, limit?: number) {
+// Expressions are internal SQL column references or bound parameters.
+export function projectRulesAt(connection: string, cutoff: string, limit?: number, project?: string) {
   return `(SELECT json_group_array(json_object('projectId', project_id, 'projectName', project_name, 'weightBps', weight_bps))
     FROM (SELECT project_id, project_name, weight_bps FROM project_allocation_history h
-      WHERE h.connection_id = ${connection} AND h.effective_from <= ${cutoff}
+      WHERE h.connection_id = ${connection} ${project ? 'AND h.project_id = ' + project : ''} AND h.effective_from <= ${cutoff}
         AND (h.effective_until IS NULL OR h.effective_until > ${cutoff})
       ORDER BY project_name, project_id ${limit === undefined ? '' : 'LIMIT ' + limit}))`;
 }
@@ -82,18 +85,48 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND h.effective_from <= ranked.cutoff AND (h.effective_until IS NULL OR h.effective_until > ranked.cutoff))
   ` : '';
   const connectionFilter = page.connectionId ? 'AND m.connection_id = ?' : '';
+  const providerFilter = page.providerId ? 'AND c.provider_id = ?' : '';
+  const sectionFilter = page.metricIds ? `AND m.metric_id ${page.otherSection ? 'NOT IN' : 'IN'} (SELECT value FROM json_each(?))` : '';
+  const excluded = page.excludeMetrics ? 'AND m.metric_id NOT IN (SELECT value FROM json_each(?))' : '';
   const upcloudSingleConnection = page.connectionId ? "OR m.metric_id = 'upcloud.monthly_usage_cost'" : '';
   const dailyScope = page.connectionId ? '' : `AND (m.metric_id NOT IN (SELECT metric_id FROM daily_reports) OR NOT EXISTS (
     SELECT 1 FROM connections other WHERE other.provider_id = c.provider_id AND other.id <> c.id))`;
+  const eligible = "kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''";
+  const currentReports = page.includeCurrentReports && projectId;
+  // The collector can compact an identical daily capture or retain a later replacement
+  // in current storage. Rank both sources together, once per stored capture.
+  const sources = currentReports ? `
+    project_accounts AS (SELECT DISTINCT h.connection_id FROM project_allocation_history h JOIN connections c ON c.id = h.connection_id
+      WHERE h.project_id = ? AND h.effective_from < ? AND (h.effective_until IS NULL OR h.effective_until > ?)
+      ${page.connectionId ? 'AND h.connection_id = ?' : ''} ${providerFilter}),
+    sources AS (
+      SELECT m.*,m.rowid AS sequence FROM observations m INDEXED BY project_cost_cutoff
+      WHERE ${eligible} AND ${cutoff} >= ? AND ${cutoff} < ? AND m.connection_id IN (SELECT connection_id FROM project_accounts)
+      UNION ALL
+      SELECT m.*,m.rowid AS sequence FROM project_accounts a CROSS JOIN metric_current m ON m.connection_id = a.connection_id
+      WHERE ${eligible} AND m.coverage = 'account' AND m.metric_id IN (SELECT metric_id FROM account_reports UNION ALL SELECT metric_id FROM daily_reports)
+        AND ${cutoff} >= ? AND ${cutoff} < ?
+        AND NOT EXISTS (SELECT 1 FROM observations seen WHERE seen.connection_id = m.connection_id AND seen.resource_id = m.resource_id
+          AND seen.metric_id = m.metric_id AND seen.currency = m.currency AND seen.observed_at = m.observed_at
+          AND COALESCE(seen.period_start,'') = COALESCE(m.period_start,'') AND COALESCE(seen.period_end,'') = COALESCE(m.period_end,'')
+          AND COALESCE(seen.reported_date,'') = COALESCE(m.reported_date,''))
+    ),` : '';
+  const otherAccount = (table: 'observations' | 'metric_current') => `NOT EXISTS (
+          SELECT 1 FROM connections q JOIN ${table} other ON other.connection_id = q.id
+          WHERE q.provider_id = c.provider_id AND q.id <> m.connection_id
+            AND other.metric_id = m.metric_id AND other.period_start = m.period_start
+            AND (q.provider_id = 'qdrant' OR other.resource_id = m.resource_id)
+            AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account')`;
   const result = await db.prepare(`
-    WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), daily_reports(metric_id) AS (SELECT value FROM json_each(?)), ranked AS (
+    WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), daily_reports(metric_id) AS (SELECT value FROM json_each(?)), ${sources} ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
         DENSE_RANK() OVER (PARTITION BY connection_id, resource_id, metric_id, period_start, period_end,
           CASE WHEN m.metric_id IN (SELECT metric_id FROM account_reports UNION ALL SELECT metric_id FROM daily_reports) THEN '' ELSE currency END
           ORDER BY COALESCE(provider_updated_at, observed_at) DESC, observed_at DESC,
-            CASE WHEN m.metric_id NOT IN (SELECT metric_id FROM account_reports) THEN m.rowid END DESC) AS revision
-      FROM observations m INDEXED BY project_cost_cutoff JOIN connections c ON c.id = m.connection_id
-      WHERE kind = 'cost' AND source = 'api' AND quality = 'actual' AND currency <> ''
+            CASE WHEN m.metric_id NOT IN (SELECT metric_id FROM account_reports
+              ${currentReports ? 'UNION ALL SELECT metric_id FROM daily_reports' : ''}) THEN ${currentReports ? 'm.sequence' : 'm.rowid'} END DESC) AS revision
+      FROM ${currentReports ? 'sources m' : 'observations m INDEXED BY project_cost_cutoff'} JOIN connections c ON c.id = m.connection_id
+      WHERE ${eligible}
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
         AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations}
@@ -105,16 +138,12 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
           WHERE own.connection_id = m.connection_id AND own.metric_id = m.metric_id
             AND own.charge_period_start = m.period_start AND own.charge_period_end = m.period_end
         ))
-        AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection} OR NOT EXISTS (
-          SELECT 1 FROM connections q JOIN observations other ON other.connection_id = q.id
-          WHERE q.provider_id = c.provider_id AND q.id <> m.connection_id
-            AND other.metric_id = m.metric_id AND other.period_start = m.period_start
-            AND (q.provider_id = 'qdrant' OR other.resource_id = m.resource_id)
-            AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account'
-        ))
-        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL) ${connectionFilter} ${dailyScope}
+        AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection}
+          OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
+        AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL)
+        ${connectionFilter} ${providerFilter} ${sectionFilter} ${excluded} ${dailyScope}
     ), page AS (
-      SELECT * FROM ranked WHERE revision = 1 ${projectFilter}
+      SELECT * FROM ranked WHERE revision = 1 ${projectFilter} ${page.currency ? 'AND currency = ?' : ''}
       ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end
       LIMIT ? OFFSET ?
     )
@@ -124,11 +153,16 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       metric_id AS metricId, kind, value, unit, currency, source, quality,
       observed_at AS observedAt, coverage, completeness, period_start AS periodStart, period_end AS periodEnd,
       provider_updated_at AS providerUpdatedAt, reset_at AS resetAt, cutoff,
-      ${projectRulesAt('page.connection_id','page.cutoff')} AS rules
+      ${projectRulesAt('page.connection_id','page.cutoff',undefined,projectId ? '?' : undefined)} AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
-    .bind(monthlyAccountReports, dailyAccountReports, window.from, window.to, liveProviders,
+    .bind(monthlyAccountReports, dailyAccountReports, ...(currentReports ? [projectId!,window.to,window.from,
+      ...(page.connectionId ? [page.connectionId] : []),...(page.providerId ? [page.providerId] : []),
+      window.from,window.to,window.from,window.to] : []), window.from, window.to, liveProviders,
       nonAllocatableCosts, ...(page.connectionId ? [page.connectionId] : []),
-      ...(projectId ? [projectId] : []), page.limit, page.offset)
+      ...(page.providerId ? [page.providerId] : []), ...(page.metricIds ? [JSON.stringify(page.metricIds)] : []),
+      ...(page.excludeMetrics ? [JSON.stringify(page.excludeMetrics)] : []),
+      ...(projectId ? [projectId] : []), ...(page.currency ? [page.currency] : []), page.limit, page.offset,
+      ...(projectId ? [projectId] : []))
     .all<SnapshotWithRules>();
   return result.results;
 }

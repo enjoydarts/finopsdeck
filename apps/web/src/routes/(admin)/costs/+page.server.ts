@@ -2,6 +2,8 @@ import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { Actions, PageServerLoad } from './$types';
 import { loadMeasurements } from '$lib/server/measurements';
+import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
+import { loadDashboardProjectCosts } from '$lib/server/dashboard-project-costs';
 import { addDisplayConversions } from '$lib/server/fx';
 import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
@@ -13,7 +15,9 @@ import { readForm } from '$lib/server/forms';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
-  const historical = url.searchParams.has('from') || url.searchParams.has('to');
+  const filterState = await loadDashboardFilterState(DB, url.searchParams);
+  const historical = Boolean(url.searchParams.get('from') || url.searchParams.get('to'));
+  const showCurrent = !filterState.active && !filterState.invalid && !historical;
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
@@ -22,21 +26,26 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ? requestedIncidentPage : 1;
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
-  const [data, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts] = await Promise.all([
-    loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs'),
-    historical ? null : loadMonthlyForecastWithContracts(DB),
-    historical ? null : loadCurrentCostAnomalies(DB,now),
-    historical ? null : loadOciCostAnomalies(DB,now,ociConnection),
-    historical ? {items:[],previousKey:null,nextKey:null} : loadCostAnomalyIncidentPage(DB,20,
-      linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined,incidentCursor),
-    historical ? null : loadBalanceForecasts(DB)
+  const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts] = await Promise.all([
+    loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
+    filterState.filters.project && !filterState.invalid
+      ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
+    showCurrent ? loadMonthlyForecastWithContracts(DB) : null,
+    showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
+    showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
+    showCurrent || (!historical && linkedIncident.success) ? loadCostAnomalyIncidentPage(DB,20,
+      linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined,incidentCursor)
+      : {items:[],previousKey:null,nextKey:null},
+    showCurrent ? loadBalanceForecasts(DB) : null
   ]);
   const ociChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope')
     ? (await providerConnections(DB,'oci')).map(({id,label}) => ({id,label}))
     : [];
   const rows = await addDisplayConversions(locals.env.DB, data.rows, locals.settings.displayCurrency);
-  return { ...data, rows, forecasts, anomalies, ociAnomalies, ociChoices, ociConnection, incidents:incidentList.items,
-    incidentPage, incidentPreviousKey:incidentList.previousKey, incidentNextKey:incidentList.nextKey, balanceForecasts };
+  const incidents = showCurrent ? incidentList.items : incidentList.items.filter(item => item.id === linkedIncident.data?.toLowerCase());
+  return { ...data, rows, filterState, projectCosts, forecasts, anomalies, ociAnomalies, ociChoices, ociConnection, incidents,
+    incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
+    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts };
 };
 
 export const actions: Actions = {

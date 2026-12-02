@@ -18,6 +18,14 @@ Monthly budget progress shows each saved rule's limit, observed spending, and th
 
 The resource outlook shows MatMul Cloud credit in its original currency and the exhaustion date when the debit history supports a projection. The balance card lists other reported balances with their original amounts, account or resource, and observation time. Turso row allowances show utilization, reset time, and the projected limit date when supported. Other free-tier and included allowances appear when recent provider observations supply a complete usage and limit pair. Each preview keeps its own connection, scope and unit. Open **Costs** or **Usage** for detailed evidence and the reason an estimate may be unavailable. [Resource forecast contract](api.md#rest)
 
+## Filter dashboard evidence
+
+Use **Dashboard filters** on Overview, Costs, or a connected provider's dashboard. Select dates, a saved connection, a metric category, a project, or an original currency. The links below the form carry the selection between views. Use **Clear** to see the default dashboard. The connected dashboard directory preserves the filters when you open a provider. Currency selection matches the recorded currency before any optional display conversion. Categories come from the provider dashboard definitions. Cloudflare, for example, has separate categories for Workers, D1, and R2.
+
+On Overview, applying a filter opens the matching observations or project allocations. On Costs, filters apply to the observations and allocations. On a provider dashboard, dates and metric categories select chart series. Calendar-month and billing-cycle summaries show their stated periods and use the selected connection and original currency. Resources and incident links retain their own evidence scope. Filtered charts and tables reflect available saved data. A missing amount stays unavailable.
+
+Selecting a project shows the exact share of each eligible cost using the allocation in effect at the end of the completed reporting period or at the observation time for open periods. The report includes eligible daily Anthropic Analytics and OCI account charges from the cost ledger using their UTC charge dates. The separate snapshot table uses the existing Projects attribution and the selected display time zone for its date bounds. It includes up to 50 combined rows per page. The default window is 30 days and the maximum is 366 days. Snapshots preserve their original periods so successive readings of a cumulative amount remain individually identifiable. [Cost changes and project evidence](billing-coverage.md#cost-changes)
+
 ## Connected dashboards
 
 Open **Connected dashboards** from the sidebar. Each provider with a saved connection gets one dashboard link. Expand its connection count to see the individual connections, their status, and their last collection time. The dashboard opens across all saved connections for that provider, with a filter for an individual connection.

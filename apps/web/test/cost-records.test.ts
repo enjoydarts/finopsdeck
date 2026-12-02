@@ -1209,6 +1209,9 @@ test('the calendar-month overview deduplicates account meters and excludes close
   assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now:new Date(revisedAt)})).reportedTotals,
     [{currency:'CHF',amount:'11'},{currency:'USD',amount:'10'}]);
   assert.deepEqual((await loadProviderSpend(db,'qdrant',['q'],{now:new Date(revisedAt)})).reportedTotals,[{currency:'EUR',amount:'2'}]);
+  assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now:new Date(revisedAt),currency:'EUR'})).reportedTotals,[]);
+  assert.deepEqual((await loadProviderSpend(db,'scaleway',['s1','s2'],{now:new Date(revisedAt),currency:'CHF'})).reportedTotals,
+    [{currency:'CHF',amount:'11'}]);
 });
 
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {

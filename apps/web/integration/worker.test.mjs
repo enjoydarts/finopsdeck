@@ -1699,6 +1699,72 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(overviewAction,{data:widgetsForm(2,[],[],'reset')})).status,303);
     assert.deepEqual(widgetIds(await (await request('/')).text()),overviewDefaults);
 
+    const scopeConnection = 'scope-connection';
+    const scopeProject = 'scope-project';
+    const scopeDate = new Date(Date.parse(observedAt.slice(0,10)) - 5*86_400_000);
+    const scopeStart = scopeDate.toISOString();
+    const scopeEnd = new Date(scopeDate.getTime()+86_400_000).toISOString();
+    const scopeFixture = join(directory,'dashboard-filters.sql');
+    const readings = [
+      `('${scopeConnection}','account','anthropic.daily_cost','cost','42.123456','money','USD','api','actual','account','complete','${observedAt}','${scopeStart}','${scopeEnd}')`,
+      `('${scopeConnection}','account','anthropic.daily_cost','cost','987654.321','money','EUR','api','actual','account','complete','${observedAt}','${scopeStart}','${scopeEnd}')`
+    ];
+    await writeFile(scopeFixture,`
+      INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+        VALUES ('${scopeConnection}','anthropic','Scope verification fixture','paused','${observedAt}',${Date.now()+3600000});
+      INSERT INTO projects(id,name) VALUES ('${scopeProject}','Scoped project fixture');
+      INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+        VALUES ('${scopeConnection}','${scopeProject}','Scoped project fixture',2500,'2025-01-01T00:00:00.000Z');
+      ${['observations','metric_current'].map(table=>`INSERT INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,currency,
+        source,quality,coverage,completeness,observed_at,period_start,period_end) VALUES ${readings.join(',')};`).join('\n')}
+      INSERT INTO cost_records(connection_id,source_record_key,source_revision,mapping_version,
+        source_type,source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ('${scopeConnection}','scoped-receipt','${observedAt}','anthropic/1','provider_api','${anthropicAnalyticsCostRef}',
+          'USD','${scopeStart}','${scopeEnd}','42.123456','anthropic.daily_cost','daily','account','complete','${observedAt}');`);
+    execFileSync(wrangler,[...localDb,'--file',scopeFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    const filters = new URLSearchParams({from:scopeStart.slice(0,10),to:scopeEnd.slice(0,10),connection:scopeConnection,section:'billing',currency:'USD'});
+    const scopedOverview = await request('/?'+filters);
+    assert.equal(scopedOverview.status,200);
+    const scopedOverviewHtml = await scopedOverview.text();
+    assert.match(scopedOverviewHtml,/data-filtered-observations/);
+    assert.doesNotMatch(scopedOverviewHtml,/data-calendar-month-costs|987.?654/);
+    assert.match(scopedOverviewHtml,/42\.123456/);
+    assert.ok(scopedOverviewHtml.includes('href="/costs?' + (filters+'&provider=anthropic').replaceAll('&','&amp;') + '"'));
+    const scopedCostHtml = await (await request('/costs?'+filters)).text();
+    assert.match(scopedCostHtml,/42\.123456/);
+    assert.doesNotMatch(scopedCostHtml,/987.?654|id="anomaly-incidents-title"/);
+    const scopedProvider = await (await request('/dashboards/anthropic?'+filters)).text();
+    assert.match(scopedProvider,/data-metric-id="anthropic\.daily_cost" data-currency="USD"/);
+    assert.doesNotMatch(scopedProvider,/data-currency="EUR"/);
+    const oneSided = new URLSearchParams(filters);
+    oneSided.delete('from');
+    oneSided.set('to',scopeStart.slice(0,10));
+    const oneSidedProvider = await (await request('/dashboards/anthropic?'+oneSided)).text();
+    assert.match(oneSidedProvider,/data-metric-id="anthropic\.daily_cost" data-currency="USD"/);
+    assert.ok(oneSidedProvider.includes('href="/costs?' + (oneSided+'&provider=anthropic').replaceAll('&','&amp;') + '"'));
+    const indexHtml = await (await request('/dashboards?'+filters)).text();
+    assert.equal([...indexHtml.matchAll(/data-dashboard-provider=/g)].length,1);
+    assert.match(indexHtml,/data-dashboard-provider="anthropic"/);
+    assert.ok(indexHtml.includes('href="/dashboards/anthropic?'+filters.toString().replaceAll('&','&amp;')+'"'));
+    filters.set('project',scopeProject);
+    for (const route of ['/','/costs','/dashboards/anthropic']) {
+      const result = await request(route+'?'+filters);
+      assert.equal(result.status,200,route);
+      const html = await result.text();
+      assert.match(html,/id="dashboard-project-costs"/);
+      assert.match(html,/10\.530864/);
+      assert.doesNotMatch(html,/data-calendar-month-costs|id="provider-spend-summary"|987.?654/);
+    }
+    oneSided.set('project',scopeProject);
+    const oneSidedProject = await (await request('/dashboards/anthropic?'+oneSided)).text();
+    assert.match(oneSidedProject,/id="dashboard-project-costs"/);
+    assert.match(oneSidedProject,/10\.530864/);
+    const invalidScope = await (await request('/?'+filters+'&currency=EUR')).text();
+    assert.match(invalidScope,/data-dashboard-filters/);
+    assert.doesNotMatch(invalidScope,/data-calendar-month-costs|data-filtered-observations|id="dashboard-project-costs"/);
+    execFileSync(wrangler,[...localDb,'--command',`DELETE FROM connections WHERE id='${scopeConnection}'; DELETE FROM projects WHERE id='${scopeProject}'`],
+      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
     const namedConnections = providerCatalog.filter(({synthetic})=>!synthetic).slice(0,96);

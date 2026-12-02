@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { measurementWindow } from '../src/lib/server/measurement-window.ts';
-import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
+import { providerDashboardDates, loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
 
 const interval = { from:'2026-11-10T15:00:00.000Z',to:'2026-11-13T15:00:00.000Z',fromDate:'2026-11-11',toDate:'2026-11-13' };
 const metric = 'cloudflare.daily_r2_billed_usage_cost';
@@ -52,6 +52,43 @@ function fixture(maxBindBytes = Infinity) {
   return {db:db as unknown as D1Database, record, bill, sql};
 }
 
+test('one-sided provider date ranges anchor rolling and monthly windows to the selected end', () => {
+  const now = new Date('2026-12-01T07:00:00.000Z');
+  const dates = (filters:{from?:string;to?:string},monthly = false,provider = 'oci') =>
+    providerDashboardDates(provider,monthly,filters,'America/Los_Angeles',now);
+  assert.deepEqual(dates({to:'2025-05-12'}),{fromDate:'2025-04-13',toDate:'2025-05-12'});
+  assert.deepEqual(dates({to:'2025-05-12'},true),{fromDate:'2025-04-01',toDate:'2025-05-12'});
+  assert.deepEqual(dates({to:'2025-05-12'},false,'openai'),{fromDate:'2025-04-10',toDate:'2025-05-12'});
+  assert.deepEqual(dates({from:'2027-01-01'}),{fromDate:'2027-01-01',toDate:'2027-01-01'});
+  assert.deepEqual(dates({}),{fromDate:'2026-11-01',toDate:'2026-11-30'});
+});
+
+test('replacement receipt currencies apply to chart discovery and individual samples for each window', async () => {
+  const {db,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'scaleway' WHERE id = 'one'");
+  const monthly = 'scaleway.current_month_consumption';
+  const insert = (table:string,month:string,currency:string,value:string,at:string) => {
+    const start = month + '-01T00:00:00.000Z';
+    const end = new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)).toISOString();
+    sql.prepare(`INSERT INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,
+      completeness,observed_at,period_start,period_end) VALUES ('one','account',?,'cost',?,'money',?,'api','actual','account',
+      'complete',?,?,?)`).run(monthly,value,currency,at,start,end);
+  };
+  insert('observations','2026-10','JPY','6','2026-10-15T00:00:00.000Z');
+  insert('observations','2026-11','JPY','9','2026-11-14T00:00:00.000Z');
+  insert('observations','2026-11','EUR','0','2026-11-15T00:00:00.000Z');
+  insert('metric_current','2026-11','USD','-1','2026-11-15T00:00:00.000Z');
+  const query = {connectionId:'one',sections,interval:{fromDate:'2026-10-01',toDate:'2026-11-30',
+    from:'2026-10-01T00:00:00.000Z',to:'2026-12-01T00:00:00.000Z'},page:1};
+  const all = await loadDashboardSeries(db,query);
+  assert.deepEqual(all.series.map(row => [row.currency,row.samples.map(sample => sample.value)]),[
+    ['EUR',['0']],['JPY',['6']],['USD',['-1']]
+  ]);
+  const november = {...query.interval,from:'2026-11-01T00:00:00.000Z',fromDate:'2026-11-01'};
+  assert.equal((await loadDashboardSeries(db,{...query,interval:november,currency:'JPY'})).totalPages,0);
+});
+
 test('Cloudflare account charts show saved daily billable usage once per date, in original currency', async () => {
   const {db,record,bill,sql} = fixture();
   using close = {[Symbol.dispose]:() => sql.close()};
@@ -82,8 +119,36 @@ test('Cloudflare account charts show saved daily billable usage once per date, i
     ['2026-11-12T00:00:00.000Z','0',true,'unknown'],
     ['2026-11-13T00:00:00.000Z','0.03',true,'unknown']
   ]);
+  const euros = await loadDashboardSeries(db,{resources,includeCloudflareDailyCosts:true,sections,interval,page:1,currency:'EUR'});
+  assert.deepEqual(euros.series.map(series => [series.currency,series.samples.map(sample => sample.value)]),[['EUR',['11.6','23']]]);
+  assert.equal(euros.totalPages,1);
   const resource = await loadDashboardSeries(db,{connectionId:'one',resourceId:'db/1',sections,interval,page:1});
   assert.deepEqual(resource.series[0]?.samples.map(({value}) => value),['80']);
+});
+
+test('currency-filtered pages exclude superseded Northflank reports and unrelated resource groups', async () => {
+  const {db,record,sql} = fixture();
+  using close = {[Symbol.dispose]:() => sql.close()};
+  sql.exec("UPDATE connections SET provider_id = 'northflank' WHERE id = 'one'");
+  for (const currency of ['USD','EUR']) {
+    record({metricId:'northflank.daily_cost',value:'1',resource:'account',coverage:'account',currency});
+  }
+  sql.exec(`UPDATE observations SET period_start = '2026-11-11T00:00:00.000Z',period_end = '2026-11-12T00:00:00.000Z';
+    INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+      charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    SELECT connection_id,json_array(metric_id,resource_id,period_start,period_end),'northflank/1','provider_api','usage',currency,
+      period_start,period_end,value,metric_id,'daily','account','complete',observed_at FROM observations WHERE currency = 'EUR'`);
+  for (let index = 0; index < 30; index++) {
+    record({metricId:'resource.amount',value:'2',resource:'resource/' + index,currency:'GBP'});
+  }
+  record({metricId:'resource.amount',value:'0',resource:'resource/last',currency:'EUR'});
+  const query = {providerId:'northflank',connections:[{id:'one'}],interval,sections,page:8};
+  const obsolete = await loadDashboardSeries(db,{...query,currency:'USD'});
+  assert.equal(obsolete.totalPages,0);
+  const page = await loadDashboardSeries(db,{...query,currency:'EUR',resourcePageOnly:true});
+  assert.equal(page.totalPages,1);
+  assert.equal(page.page,1);
+  assert.deepEqual(page.series.map(row => row.resourceId),['resource/last']);
 });
 
 test('Cloudflare chart supersedes obsolete product partitions while keeping each day and currency independent', async () => {
