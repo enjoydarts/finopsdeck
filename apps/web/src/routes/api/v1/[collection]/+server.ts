@@ -6,6 +6,7 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
+import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
@@ -39,11 +40,13 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     case 'cost-changes': {
       const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');
       const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
-      if (extraProviders.length || extraPeriods.length || [...query.keys()].some(key => key !== 'provider' && key !== 'period')) return invalid();
+      const [displayCurrency, ...extraCurrencies] = query.getAll('displayCurrency');
+      if (extraProviders.length || extraPeriods.length || extraCurrencies.length ||
+        [...query.keys()].some(key => key !== 'provider' && key !== 'period' && key !== 'displayCurrency')) return invalid();
       const provider = costChangeProviders.find(option => option === providerInput);
       const period = costChangePeriods.find(option => option === periodInput);
-      if (!provider || !period) return invalid();
-      return json({ data: await loadCostChanges(db, { provider, period, now }), meta: { asOf } });
+      if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency)) return invalid();
+      return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency }), meta: { asOf } });
     }
     case 'forecast': {
       if (window) return invalid();

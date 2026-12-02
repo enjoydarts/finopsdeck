@@ -17,7 +17,10 @@ function fixture(provider: 'oci'|'anthropic') {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
   const db = {prepare(query: string) { return {
-    bind: (...values: SQLInputValue[]) => ({all: () => ({results:sql.prepare(query).all(...values)})})
+    bind: (...values: SQLInputValue[]) => ({
+      all: () => ({results:sql.prepare(query).all(...values)}),
+      first: () => sql.prepare(query).get(...values) ?? null
+    })
   }; }} as unknown as D1Database;
   function connect(id = 'one') {
     sql.prepare("INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES (?,?,?,'connected','2026-01-01',0)")
@@ -76,6 +79,74 @@ test('an incompatible or partial newer report cannot resurrect an earlier eligib
   assert.deepEqual(report.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
   f.connect('two');
   assert.equal((await loadCostChanges(f.db,{provider:'anthropic',period:'day',now})).state,'ambiguous_scope');
+});
+
+test('attributes exchange-rate changes using each charge day and the prior period closing rate', async () => {
+  using f = fixture('anthropic');
+  f.connect();
+  f.reading({date:'2026-12-04',amount:'-1.1'});
+  f.reading({date:'2026-12-05',amount:'2.3'});
+  f.sql.exec(`INSERT INTO fx_ecb_refresh VALUES (1, ${now.getTime() + 60000});
+    INSERT INTO fx_ecb_days VALUES
+      ('2026-12-04','{"EUR":"1","USD":"2","JPY":"220"}'),
+      ('2026-12-05','{"EUR":"1","USD":"2","JPY":"240"}'),
+      ('2026-12-06','{"EUR":"1","USD":"2","JPY":"270"}');`);
+  const result = await loadCostChanges(f.db,{provider:'anthropic',period:'day',now,displayCurrency:'JPY'});
+  assert.equal(result.comparisons[0]?.delta,'3.4');
+  assert.deepEqual(result.fx,{
+    currency:'JPY',state:'ready',comparisons:[{
+      currency:'USD',state:'ready',previous:'-121',current:'276',delta:'397',constantRateDelta:'374',fxEffect:'23',
+      referenceDate:'2026-12-04',rates:[
+        {date:'2026-12-04',rateDate:'2026-12-04',rate:'110',source:'European Central Bank (ECB)'},
+        {date:'2026-12-05',rateDate:'2026-12-05',rate:'120',source:'European Central Bank (ECB)'}
+      ]
+    }]
+  });
+  const same = await loadCostChanges(f.db,{provider:'anthropic',period:'day',now,displayCurrency:'USD'});
+  assert.deepEqual(same.fx,{currency:'USD',state:'ready',comparisons:[]});
+});
+
+test('uses a prior dated rate only when recent and retains original totals for missing rates', async () => {
+  using f = fixture('anthropic');
+  f.connect();
+  f.reading({date:'2026-12-04',amount:'0'});
+  f.reading({date:'2026-12-05',amount:'2'});
+  f.sql.exec(`INSERT INTO fx_ecb_refresh VALUES (1, ${now.getTime() + 60000});
+    INSERT INTO fx_ecb_days VALUES ('2026-11-27','{"EUR":"1","USD":"2"}')`);
+  const report = await loadCostChanges(f.db,{provider:'anthropic',period:'day',now,displayCurrency:'EUR'});
+  assert.equal(report.comparisons[0]?.delta,'2');
+  assert.deepEqual(report.fx?.comparisons,[{currency:'USD',state:'missing_rate',missingDates:['2026-12-05']}]);
+  f.sql.exec(`INSERT INTO fx_ecb_days VALUES ('2026-12-04','{"EUR":"1","USD":"2"}')`);
+  const recovered = await loadCostChanges(f.db,{provider:'anthropic',period:'day',now,displayCurrency:'EUR'});
+  const converted = recovered.fx?.comparisons[0];
+  assert.equal(converted?.state,'ready');
+  if (converted?.state !== 'ready') throw new Error('Missing conversion');
+  assert.equal(converted.rates[1]?.rateDate,'2026-12-04');
+  assert.equal(converted.fxEffect,'0');
+});
+
+test('compares every actual day across unequal closed months', async () => {
+  using f = fixture('anthropic');
+  f.connect();
+  f.sql.exec(`INSERT INTO fx_ecb_refresh VALUES (1, ${now.getTime() + 60000})`);
+  const ecb = f.sql.prepare('INSERT INTO fx_ecb_days VALUES (?,?)');
+  for (let day = Date.parse('2026-10-01'); day < Date.parse('2026-12-01'); day += 86_400_000) {
+    const date = new Date(day).toISOString().slice(0,10);
+    const october = date < '2026-11-01';
+    f.reading({date,amount:'1'});
+    ecb.run(date,JSON.stringify({EUR:'1',USD:october ? '1' : '2'}));
+  }
+  const result = await loadCostChanges(f.db,{provider:'anthropic',period:'month',now,displayCurrency:'EUR'});
+  const converted = result.fx?.comparisons[0];
+  assert.equal(converted?.state,'ready');
+  if (converted?.state !== 'ready') throw new Error('Missing conversion');
+  assert.equal(converted.rates.length,61);
+  assert.equal(converted.referenceDate,'2026-10-31');
+  assert.equal(converted.previous,'31');
+  assert.equal(converted.current,'15');
+  assert.equal(converted.delta,'-16');
+  assert.equal(converted.constantRateDelta,'-1');
+  assert.equal(converted.fxEffect,'-15');
 });
 
 test('OCI uses the delayed UTC day and same-receipt detail with disjoint service, resource and project totals', async () => {

@@ -12,6 +12,8 @@ export const messageParamNames = {
   "connections.reauthorizeProvider": ["provider"],
   "connections.resourceCount": ["count"],
   "connections.retryScheduled": ["when"],
+  "costChanges.fxHeading": ["currency"],
+  "costChanges.fxUnavailable": ["date"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "dashboard.seriesCount": ["count"],

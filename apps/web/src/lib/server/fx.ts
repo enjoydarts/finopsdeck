@@ -16,6 +16,10 @@ interface DatedMoneyPoint {
   periodEnd: string | null;
 }
 
+export function isDisplayCurrency(value: string): boolean {
+  return currencies.has(value);
+}
+
 export function parseFxRate(input: Record<keyof FxRate, unknown>): FxRate | null {
   const { base, quote, date, rate, source } = input;
   if (typeof base !== 'string' || typeof quote !== 'string' || base === quote ||
@@ -39,7 +43,7 @@ export function rateDateFor(point: Pick<DatedMoneyPoint, 'observedAt' | 'periodE
 }
 
 export async function addDisplayConversions<T extends DatedMoneyPoint>(
-  db: D1Database, points: T[], target: string, refresh?: FxRefreshOptions
+  db: D1Database, points: T[], target: string, options?: FxRefreshOptions & { maximumRateAgeDays?: number }
 ): Promise<Array<T & { displayConversion?: DisplayConversion }>> {
   const targets = new Map<string, { base: string; date: string }>();
   for (const point of points) {
@@ -49,18 +53,20 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
   }
   if (!targets.size) return points;
 
-  await refreshEcbRates(db, refresh);
+  await refreshEcbRates(db, options);
+  const ageOffset = options?.maximumRateAgeDays === undefined ? null : '-' + options.maximumRateAgeDays + ' days';
   const rates = await db.prepare(`
     WITH targets AS (
-      SELECT json_extract(value, '$.base') AS base, json_extract(value, '$.date') AS date FROM json_each(?)
+      SELECT json_extract(value, '$.base') AS base, json_extract(value, '$.date') AS date,
+        COALESCE(date(json_extract(value, '$.date'), ?3), '') AS minDate FROM json_each(?1)
     ), dated AS (
       SELECT targets.*, (
         SELECT rate_date FROM fx_rates
-        WHERE base_currency = targets.base AND quote_currency = ?2 AND rate_date <= targets.date
+        WHERE base_currency = targets.base AND quote_currency = ?2 AND rate_date BETWEEN targets.minDate AND targets.date
         ORDER BY rate_date DESC LIMIT 1
       ) AS manualDate, (
         SELECT rate_date FROM fx_ecb_days
-        WHERE rate_date <= targets.date AND json_extract(rates, '$.' || targets.base) IS NOT NULL
+        WHERE rate_date BETWEEN targets.minDate AND targets.date AND json_extract(rates, '$.' || targets.base) IS NOT NULL
           AND json_extract(rates, '$.' || ?2) IS NOT NULL
         ORDER BY rate_date DESC LIMIT 1
       ) AS ecbDate
@@ -71,7 +77,7 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
     FROM dated d
     LEFT JOIN fx_rates q ON q.base_currency = d.base AND q.quote_currency = ?2 AND q.rate_date = d.manualDate
     LEFT JOIN fx_ecb_days e ON e.rate_date = d.ecbDate
-  `).bind(JSON.stringify([...targets.values()]), target).all<{
+  `).bind(JSON.stringify([...targets.values()]), target, ageOffset).all<{
     base: string;
     observationDate: string;
     manualDate: string | null;

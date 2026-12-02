@@ -198,6 +198,8 @@
 {#each report.comparisons as comparison (comparison.currency)}
   {@const currency = comparison.currency}
   {@const headingId = 'cost-change-' + currency}
+  {@const conversion = report.fx?.comparisons.find(row => row.currency === currency)}
+  {@const displayCurrency = data.displayCurrency}
   <section class="panel" aria-labelledby={headingId}>
     <header class="panel-heading">
       <h2 id={headingId}>{currency}</h2>
@@ -216,6 +218,73 @@
         <dd class="numeric-value">{amount(comparison.delta, currency)}</dd>
       </div>
     </dl>
+    {#if displayCurrency !== currency}
+      {@const fxHeading = headingId + '-fx'}
+      <section class="comparison-breakdown" aria-labelledby={fxHeading}>
+        <h3 id={fxHeading}>{t(locale, 'costChanges.fxHeading', {currency:displayCurrency})}</h3>
+        {#if conversion?.state === 'ready'}
+          <dl class="data-facts">
+            <div>
+              <dt>{t(locale, 'costChanges.current')}</dt>
+              <dd class="numeric-value">{amount(conversion.current, displayCurrency)}</dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'costChanges.previous')}</dt>
+              <dd class="numeric-value">{amount(conversion.previous, displayCurrency)}</dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'metric.delta')}</dt>
+              <dd class="numeric-value">{amount(conversion.delta, displayCurrency)}</dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'costChanges.fxNative')}</dt>
+              <dd class="numeric-value">{amount(conversion.constantRateDelta, displayCurrency)}</dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'costChanges.fxEffect')}</dt>
+              <dd class="numeric-value">{amount(conversion.fxEffect, displayCurrency)}</dd>
+            </div>
+          </dl>
+          <details class="fx-details">
+            <summary id={headingId + '-rates'}>{t(locale, 'costChanges.fxRates')}</summary>
+            <p>{t(locale, 'costChanges.fxMethod')}</p>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+            <div class="table-scroll" role="region" aria-labelledby={headingId + '-rates'} tabindex="0">
+              <table aria-labelledby={headingId + '-rates'}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t(locale, 'costChanges.fxCostDate')}</th>
+                    <th scope="col">{t(locale, 'costChanges.fxRateDate')}</th>
+                    <th scope="col">{t(locale, 'costChanges.fxRate')}</th>
+                    <th scope="col">{t(locale, 'costChanges.fxRateSource')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each conversion.rates as rate (rate.date)}
+                    <tr>
+                      <th scope="row">
+                        <time datetime={rate.date}>{formatCalendarDate(locale, rate.date)}</time>
+                        {#if rate.date === conversion.referenceDate}
+                          <small class="block">{t(locale, 'costChanges.fxReference')}</small>
+                        {/if}
+                      </th>
+                      <td><time datetime={rate.rateDate}>{formatCalendarDate(locale, rate.rateDate)}</time></td>
+                      <td class="numeric-value">{formatNumber(locale, rate.rate, {maximumFractionDigits:18})}</td>
+                      <td>{rate.source}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        {:else if conversion?.state === 'missing_rate'}
+          {@const dates = new Intl.ListFormat(locale).format(conversion.missingDates.map(date => formatCalendarDate(locale, date)))}
+          <p class="fx-details" role="status">{t(locale, 'costChanges.fxUnavailable', {date:dates})}</p>
+        {:else}
+          <p class="fx-details" role="status">{t(locale, 'costChanges.fxLimit')}</p>
+        {/if}
+      </section>
+    {/if}
     {#if comparison.projects}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
@@ -239,6 +308,14 @@
 
   .comparison-table thead th:not(:first-child) {
     text-align: end;
+  }
+
+  .fx-details {
+    padding: 0.75rem 1rem;
+  }
+
+  .fx-details p {
+    margin-block: 0.5rem;
   }
 
   .data-facts dd {

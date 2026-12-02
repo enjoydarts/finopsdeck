@@ -72,7 +72,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const costConnection = 'd0000000-0000-4000-8000-000000000002';
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
-      VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}');
+      VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}'),
+        ('${analyticsDates[6].slice(0,10)}', '{"EUR":"1","USD":"1.25","JPY":"175"}'),
+        ('${anomalyDate}', '{"EUR":"1","USD":"1.25","JPY":"180"}');
       INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ${Date.now() + 60 * 60_000});
       INSERT INTO connections (id, provider_id, label, status, created_at, due_at, resource_inventory_at)
       VALUES ('d1-fixture', 'cloudflare', 'D1 inventory fixture', 'connected', '${fxDate}', ${Date.now() + 60 * 60_000}, '${fxDate}');
@@ -539,6 +541,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(changes.status,200);
     const changeHtml = await changes.text();
     for (const amount of ['12','2','10']) assert.ok(changeHtml.includes(formatAlertValue('ja',amount,'USD','money')));
+    for (const amount of ['1448','1400','48']) assert.ok(changeHtml.includes(formatAlertValue('ja',amount,'JPY','money')));
+    assert.match(changeHtml, /id="cost-change-USD-fx"/);
     assert.match(changeHtml, /<time datetime="\d{4}-\d{2}-\d{2}"/);
     const invalidComparisonService = await request('/costs/changes?provider=anthropic&period=none');
     assert.equal(invalidComparisonService.status,200);
@@ -649,6 +653,24 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(comparisonMcp.status,200);
     assert.deepEqual((await comparisonMcp.json()).result.structuredContent.data,comparisonData);
+    const fxPath = changesPath + '&displayCurrency=JPY';
+    const comparisonWithFxResponse = await request(fxPath,{authenticated:false,headers:bearer});
+    assert.equal(comparisonWithFxResponse.status,200);
+    const comparisonWithFx = (await comparisonWithFxResponse.json()).data;
+    const {fx:exchange,...native} = comparisonWithFx;
+    assert.deepEqual(native,comparisonData);
+    assert.equal(exchange.currency,'JPY');
+    assert.deepEqual(exchange.comparisons.map(({delta,constantRateDelta,fxEffect}) => ({delta,constantRateDelta,fxEffect})),
+      [{delta:'1448',constantRateDelta:'1400',fxEffect:'48'}]);
+    assert.equal((await request(fxPath + '&displayCurrency=EUR',{authenticated:false,headers:bearer})).status,400);
+    assert.equal((await request(changesPath + '&displayCurrency=ZZZ',{authenticated:false,headers:bearer})).status,400);
+    const fxMcp = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:20,method:'tools/call',
+        params:{name:'get_cost_changes',arguments:{provider:'anthropic',period:'day',displayCurrency:'JPY'}}})
+    });
+    assert.equal(fxMcp.status,200);
+    assert.deepEqual((await fxMcp.json()).result.structuredContent.data,comparisonWithFx);
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });

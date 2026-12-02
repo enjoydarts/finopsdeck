@@ -571,13 +571,16 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Amounts remain in their original currencies. A currency needs an eligible amount for every day in both windows to produce totals. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Original amounts require an eligible cost per day. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
           },
           {
             "$ref": "#/components/parameters/CostChangePeriod"
+          },
+          {
+            "$ref": "#/components/parameters/CostChangeDisplayCurrency"
           }
         ],
         "responses": {
@@ -1298,6 +1301,16 @@
           "default": "day"
         },
         "description": "Compare consecutive UTC days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two closed calendar months."
+      },
+      "CostChangeDisplayCurrency": {
+        "name": "displayCurrency",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "Supported display currency code."
+        },
+        "description": "Add a dated exchange-rate comparison for complete series in other currencies."
       },
       "ExportFormat": {
         "name": "format",
@@ -2525,6 +2538,148 @@
               },
               "additionalProperties": false
             }
+          },
+          "fx": {
+            "type": "object",
+            "required": [
+              "currency",
+              "state",
+              "comparisons"
+            ],
+            "properties": {
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$",
+                "description": "Requested display currency."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "too_many"
+                ]
+              },
+              "comparisons": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "currency",
+                        "state",
+                        "missingDates"
+                      ],
+                      "properties": {
+                        "currency": {
+                          "type": "string",
+                          "pattern": "^[A-Z]{3}$",
+                          "description": "ISO currency code in which the amount was reported."
+                        },
+                        "state": {
+                          "const": "missing_rate"
+                        },
+                        "missingDates": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "format": "date"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "currency",
+                        "state",
+                        "current",
+                        "previous",
+                        "delta",
+                        "constantRateDelta",
+                        "fxEffect",
+                        "referenceDate",
+                        "rates"
+                      ],
+                      "properties": {
+                        "currency": {
+                          "type": "string",
+                          "pattern": "^[A-Z]{3}$",
+                          "description": "ISO currency code in which the amount was reported."
+                        },
+                        "state": {
+                          "const": "ready"
+                        },
+                        "current": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "previous": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "delta": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Current amount minus previous amount."
+                        },
+                        "constantRateDelta": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "fxEffect": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "referenceDate": {
+                          "type": "string",
+                          "format": "date",
+                          "description": "Charge date whose eligible rate is the constant reference."
+                        },
+                        "rates": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "date",
+                              "rateDate",
+                              "rate",
+                              "source"
+                            ],
+                            "properties": {
+                              "date": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "rateDate": {
+                                "type": "string",
+                                "format": "date"
+                              },
+                              "rate": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

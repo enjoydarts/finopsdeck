@@ -26,7 +26,11 @@ The first supported sources are a single OCI reporting tenancy and a single Anth
 
 Each day's charge uses the project weights in effect just before the period ends. For OCI, the latest receipt supplies the day's currency partition. Service and resource contributions use observations with that same receipt, exact day and currency. A date without matching detail withholds that breakdown for the currency. Large detail reports fall back to account totals and project shares. Each breakdown reconciles to the total difference including its remainder. Compare one breakdown at a time, since each describes the same underlying charge.
 
-Rate, usage volume and exchange rate contributions require input evidence on the same periods and scope. Cloudflare's PayGo daily archive has unknown completeness. Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Both remain available through their existing provider dashboards.
+For each complete series in another currency, the page uses the configured display currency. Each UTC charge date uses the latest eligible exchange rate dated on or before that day. FinOpsDeck permits a rate up to seven calendar days old for this report to cover weekends and closures. It withholds the conversion for that series when any charge date has no eligible rate. The shared cache uses ECB reference data and explicitly supplied rates. The detail lists each date, multiplier and source. These are reporting equivalents. [ECB reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+
+The reference multiplier is the eligible rate for the last charge day of the previous window. Applying it to the native difference gives the change at a constant rate. The remaining difference between the converted totals is the exchange-rate effect. The calculation uses each actual day in both windows, including when adjacent months have different lengths. The display compares each original currency separately.
+
+Usage volume and unit price contributions remain open pending compatible source data. Cloudflare's PayGo daily archive has unknown completeness. Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Both remain available through their existing provider dashboards.
 
 ### Provider reports
 

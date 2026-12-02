@@ -6,6 +6,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const requestedPeriod = url.searchParams.get('period');
   const provider = costChangeProviders.find((option) => option === requestedProvider) ?? 'oci';
   const period = costChangePeriods.find((option) => option === requestedPeriod) ?? 'day';
-  const report = await loadCostChanges(locals.env.DB, { provider, period });
-  return { report, providers: costChangeProviders, periods: costChangePeriods };
+  const { displayCurrency } = locals.settings;
+  const report = await loadCostChanges(locals.env.DB, { provider, period, displayCurrency });
+  return { report, displayCurrency, providers: costChangeProviders, periods: costChangePeriods };
 };

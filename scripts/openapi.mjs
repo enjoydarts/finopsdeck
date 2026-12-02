@@ -200,7 +200,17 @@ const costChangeBreakdown = object({
   items: array(object({ id: text, label: text, ...costChangeAmounts })),
   residual: { ...object(costChangeAmounts), description: 'Remainder after subtracting the listed contributions.' }
 });
-const costChangeReport = object({
+const costChangeExchange = object({
+  currency: { ...currency, description: 'Requested display currency.' },
+  state: choices('ready', 'too_many'),
+  comparisons: array({ oneOf: [
+    object({ currency, state: literal('missing_rate'), missingDates: array(date) }),
+    object({ currency, state: literal('ready'), ...costChangeAmounts, constantRateDelta: decimal, fxEffect: decimal,
+      referenceDate: { ...date, description: 'Charge date whose eligible rate is the constant reference.' },
+      rates: array(object({ date, rateDate: date, rate: decimal, source: text })) })
+  ] })
+});
+const costChangeReportFields = {
   provider: costChangeProvider,
   period: costChangePeriod,
   windows: nullable(object({ current: ref('CostChangeWindow'), previous: ref('CostChangeWindow') })),
@@ -209,7 +219,8 @@ const costChangeReport = object({
   comparisons: array(object({ currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
     services: ref('CostChangeBreakdown'), resources: ref('CostChangeBreakdown') })),
   gaps: array(object({ currency, currentObservedDays: integers(0, 31), previousObservedDays: integers(0, 31) }))
-});
+};
+const costChangeReport = object({ ...costChangeReportFields, fx: costChangeExchange }, Object.keys(costChangeReportFields));
 const health = object({
   data: object({
     queue: object({
@@ -299,8 +310,8 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Amounts remain in their original currencies. A currency needs an eligible amount for every day in both windows to produce totals. OCI uses a 48-hour reporting delay.',
-      [parameter('CostChangeProvider'), parameter('CostChangePeriod')],
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Original amounts require an eligible cost per day. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      [parameter('CostChangeProvider'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
@@ -373,6 +384,10 @@ const document = {
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },
         description: 'Compare consecutive UTC days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two closed calendar months.'
+      },
+      CostChangeDisplayCurrency: {
+        name: 'displayCurrency', in: 'query', schema: { ...currency, description: 'Supported display currency code.' },
+        description: 'Add a dated exchange-rate comparison for complete series in other currencies.'
       },
       ExportFormat: { name: 'format', in: 'query', schema: { ...choices('json', 'csv'), default: 'json' } }
     },

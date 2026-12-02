@@ -8,6 +8,7 @@ import { alerts, connection, connections, queryMetrics } from '$lib/server/data'
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
+import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
@@ -76,12 +77,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({
       provider: z.enum(costChangeProviders).default('oci'),
-      period: z.enum(costChangePeriods).default('day')
+      period: z.enum(costChangePeriods).default('day'),
+      displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional()
     }),
     annotations
-  }, async ({ provider, period }) => {
+  }, async ({ provider, period, displayCurrency }) => {
     const now = new Date();
-    return toolResult(await loadCostChanges(db, { provider, period, now }), now.toISOString());
+    return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency }), now.toISOString());
   });
   server.registerTool('get_project_costs', {
     inputSchema: {

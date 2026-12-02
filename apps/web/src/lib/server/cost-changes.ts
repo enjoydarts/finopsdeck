@@ -1,5 +1,7 @@
 import { compareCostChanges, getCostChangeWindows, type CostChangePeriod, type CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
+import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { addDisplayConversions } from './fx.ts';
 import { projectRulesAt } from './project-history.ts';
 
 export const costChangeProviders = ['oci','anthropic'] as const;
@@ -11,6 +13,7 @@ const reportLimit = 512;
 const detailLimit = 2500;
 const projectRulesLimit = 128;
 const comparisonBytesLimit = 64 * 1024;
+const maximumRateAgeDays = 7;
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 // MCP represents this report as both JSON text and structured content.
 const reportFits = (report: unknown) => new TextEncoder().encode(JSON.stringify(report)).byteLength <= comparisonBytesLimit;
@@ -35,14 +38,31 @@ interface AcceptedReading extends CostChangeReading {
   chargeEnd: string;
 }
 
-export async function loadCostChanges(db: D1Database, options: {provider:Provider;period:CostChangePeriod;now?:Date}) {
-  const {provider,period,now = new Date()} = options;
+type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number];
+type ExchangeRateEvidence = { date: string; rateDate: string; rate: string; source: string };
+type ExchangeComparison = { currency: string } & (
+  { state: 'missing_rate'; missingDates: string[] } |
+  { state: 'ready'; current: string; previous: string; delta: string; constantRateDelta: string; fxEffect: string;
+    referenceDate: string; rates: ExchangeRateEvidence[] }
+);
+
+interface ExchangeReport {
+  currency: string;
+  state: 'ready' | 'too_many';
+  comparisons: ExchangeComparison[];
+}
+
+export async function loadCostChanges(db: D1Database, options: {
+  provider: Provider; period: CostChangePeriod; now?: Date; displayCurrency?: string;
+}) {
+  const {provider,period,now = new Date(),displayCurrency} = options;
   const oci = provider === 'oci';
   // OCI says reports can take up to 48 hours to appear. Close a comparison at
   // the latest UTC boundary old enough for that reporting schedule.
   const windows = getCostChangeWindows(period,new Date(now.getTime() - (oci ? 2 * dayMilliseconds : 0)));
+  const requestedFx: ExchangeReport | undefined = displayCurrency ? {currency:displayCurrency,state:'ready',comparisons:[]} : undefined;
   const empty = (state: State, connection: {id:string;label:string} | null = null) =>
-    ({provider,period,windows,state,connection,comparisons:[],gaps:[]});
+    ({provider,period,windows,state,connection,comparisons:[],gaps:[],fx:requestedFx});
   if (!windows) return empty('unavailable');
 
   const sourceRef = oci ? ociCostAnalysisRef : anthropicAnalyticsCostRef;
@@ -102,10 +122,11 @@ export async function loadCostChanges(db: D1Database, options: {provider:Provide
   const {comparisons,gaps} = compareCostChanges(windows,rows);
   const observedCurrencies = new Set(rows.map(row => row.currency));
   const absentCurrencies = new Set(results.flatMap(row => row.currency && !observedCurrencies.has(row.currency) ? [row.currency] : []));
-  const report = {
+  let report = {
     provider,period,windows,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
     comparisons,gaps:[...gaps,...[...absentCurrencies].map(currency => ({currency,currentObservedDays:0,previousObservedDays:0}))]
-      .sort((a,b) => a.currency.localeCompare(b.currency))
+      .sort((a,b) => a.currency.localeCompare(b.currency)),
+    fx: undefined as ExchangeReport | undefined
   };
   if (!reportFits(report)) return empty('too_many',connection);
   if (oci && comparisons.length) {
@@ -113,10 +134,55 @@ export async function loadCostChanges(db: D1Database, options: {provider:Provide
     const enriched = await addOciBreakdown(db,connection.id,rows,currencies);
     if (enriched) {
       const detailReport = {...report,comparisons:compareCostChanges(windows,enriched).comparisons};
-      if (reportFits(detailReport)) return detailReport;
+      if (reportFits(detailReport)) report = detailReport;
     }
   }
-  return report;
+  if (!requestedFx) return report;
+  const exceeded = {...report,fx:{...requestedFx,state:'too_many' as const}};
+  // Reserve room for the status before reading rates. Preserve dimension data
+  // even when its size leaves no room for the optional exchange comparison.
+  if (!reportFits(exceeded)) return report;
+  const inDisplayCurrency = {...report,fx:{
+    ...requestedFx,
+    comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,now)
+  }};
+  return reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+}
+
+async function compareExchangeRates(db: D1Database, rows: AcceptedReading[], native: NativeComparison[],
+  target: string, previousEnd: string, now: Date): Promise<ExchangeComparison[]> {
+  const comparable = native.filter(row => row.currency !== target);
+  const currencies = new Set(comparable.map(row => row.currency));
+  const points = rows.filter(row => currencies.has(row.currency))
+    .map(row => ({ ...row, value:row.amount, periodEnd:row.chargeEnd }));
+  const converted = await addDisplayConversions(db,points,target,{now,maximumRateAgeDays});
+  const byCurrency = Map.groupBy(converted,row => row.currency);
+
+  return comparable.map(({currency,delta}) => {
+    const rates: ExchangeRateEvidence[] = [];
+    const missingDates: string[] = [];
+    let current = '0';
+    let previous = '0';
+    for (const {date,displayConversion} of byCurrency.get(currency) ?? []) {
+      const rate = displayConversion?.rate;
+      const convertedAmount = displayConversion?.converted?.amount;
+      if (!rate || convertedAmount === undefined) {
+        missingDates.push(date);
+        continue;
+      }
+      rates.push({date,rateDate:rate.date,rate:rate.rate,source:rate.source});
+      if (date < previousEnd) previous = addDecimal(previous,convertedAmount);
+      else current = addDecimal(current,convertedAmount);
+    }
+    if (missingDates.length) return {currency,state:'missing_rate',missingDates};
+    // Only complete native series reach this point. The rows are already ordered
+    // by charge day, so the last previous day exists even across unequal months.
+    const reference = rates.findLast(row => row.date < previousEnd)!;
+    const constantRateDelta = multiplyDecimal(delta,reference.rate);
+    const displayDelta = subtractDecimal(current,previous);
+    return {currency,state:'ready',current,previous,delta:displayDelta,constantRateDelta,
+      fxEffect:subtractDecimal(displayDelta,constantRateDelta),referenceDate:reference.date,rates};
+  });
 }
 
 interface OciDimension {
