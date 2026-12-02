@@ -65,7 +65,10 @@
     <h1>{t(locale, 'invoiceImport.title')}</h1>
     <p class="page-description">{t(locale, 'invoiceImport.description')}</p>
   </div>
-  <a class="button button-secondary" href="/costs">{t(locale, 'costs.title')}</a>
+  <div class="action-row">
+    <a class="button button-secondary" href="/costs/imports/focus">{t(locale, 'focusInvoice.title')}</a>
+    <a class="button button-secondary" href="/costs">{t(locale, 'costs.title')}</a>
+  </div>
 </header>
 
 {#if form?.fileError}

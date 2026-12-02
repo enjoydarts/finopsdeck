@@ -43,4 +43,4 @@ Use one row per issued invoice or credit document. Enter a zero amount when the 
 
 The raw upload is processed in memory. The preview uses a short-lived authenticated encrypted payload and writes no draft to D1. Confirmation and undo each use one transactional D1 batch. The workflow uses the authenticated admin session and same-origin form protection.
 
-The FinOpsDeck template records invoice-level summary totals. Native FOCUS Invoice Detail has its own mandatory and conditional columns and validation rules. Formal FOCUS and provider export support are tracked separately. [FOCUS 1.4 Invoice Detail](https://focus.finops.org/docs/specification/v1-4/datasets/invoice-detail/)
+The FinOpsDeck template records invoice-level summary totals. For an issuer's native FOCUS 1.4 Invoice Detail CSV, use the separate import and export workflow with its own column validation and revision history. [FOCUS Invoice Detail CSV guide](focus-invoice-detail.md)

@@ -829,6 +829,65 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(await (await request(invoiceDetailPath)).text(),/Synthetic Invoice Issuer/);
     assert.equal((await request(importPath+'?/confirm',{data:{preview:invoiceToken}})).status,409);
 
+    const focusPath = '/costs/imports/focus';
+    assert.equal((await request(focusPath,{authenticated:false})).status,303);
+    const focusSample = {
+      BilledCost:'12.00000075',BillingAccountId:'focus-fixture',BillingCurrency:'USD',BillingPeriodEnd:'2026-12-01T00:00:00Z',
+      BillingPeriodStart:'2026-11-01T00:00:00Z',ChargeCategory:'Usage',InvoiceDetailCreated:'2026-12-01T01:00:00Z',
+      InvoiceDetailDescription:'Synthetic hosting line',InvoiceDetailGrain:'{}',InvoiceDetailId:'line-1',InvoiceDetailLastUpdated:'2026-12-01T01:00:00Z',
+      InvoiceId:'FOCUS-FIXTURE',InvoiceIssueDate:'2026-12-01T00:00:00Z',InvoiceIssuerName:'Synthetic FOCUS Issuer',InvoiceIssueStatus:'Issued',
+      PaymentDueDate:'2026-12-31T00:00:00Z',PaymentTerms:'Net 30',ReferenceInvoiceId:'FOCUS-FIXTURE'
+    };
+    const focusCsv = row => '\uFEFF' + Object.keys(row).join(',') + '\r\n' +
+      Object.values(row).map(value => '"' + value.replaceAll('"','""') + '"').join(',') + '\r\n';
+    const focusDelivery = new Date(Date.now()-60_000).toISOString();
+    function focusUpload(csv,delivery=focusDelivery,complete=true) {
+      const uploaded = new FormData();
+      uploaded.append('file',new File([csv],'focus-fixture.csv'));
+      uploaded.append('deliveredAt',delivery);
+      if (complete) uploaded.append('complete','on');
+      return uploaded;
+    }
+    const originalFocus = focusCsv(focusSample);
+    assert.equal((await request(focusPath+'?/preview',{body:focusUpload(originalFocus,focusDelivery,false)})).status,400);
+    assert.equal((await request(focusPath+'?/preview',{body:focusUpload(originalFocus),headers:{origin:'https://unrelated.example'}})).status,403);
+    assert.equal((await request(focusPath+'?/preview',{body:focusUpload('BilledCost,BillingCurrency\n12,USD')})).status,422);
+    async function focusPreviewToken(csv,deliveredAt) {
+      const preview = await request(focusPath+'?/preview',{body:focusUpload(csv,deliveredAt),headers:{accept:'text/html'}});
+      assert.equal(preview.status,200);
+      const html = await preview.text();
+      const token = html.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+      assert.ok(token);
+      return {token,html};
+    }
+    const preparedFocus = await focusPreviewToken(originalFocus);
+    assert.ok(preparedFocus.html.includes(formatAlertValue('ja',focusSample.BilledCost,'USD','money')));
+    const confirmedFocus = await request(focusPath+'?/confirm',{data:{preview:preparedFocus.token}});
+    assert.equal(confirmedFocus.status,303);
+    const focusDetail = new URL(confirmedFocus.headers.get('location'),base);
+    const firstFocusId = focusDetail.searchParams.get('batch');
+    assert.match(firstFocusId,/^[a-f0-9-]{36}$/);
+    const firstFocusExport = focusPath + '/' + firstFocusId + '/export?format=';
+    const rawFocus = await request(firstFocusExport+'csv');
+    assert.equal(rawFocus.status,200);
+    assert.deepEqual(Buffer.from(await rawFocus.arrayBuffer()),Buffer.from(originalFocus));
+    assert.equal((await request(focusPath+'?/preview',{body:focusUpload(originalFocus)})).status,409);
+    const alternateFocus = focusCsv({...focusSample,InvoiceDetailDescription:'=1+1',BilledCost:'19.000003'});
+    const revisedFocus = await focusPreviewToken(alternateFocus,new Date(Date.now()-30_000).toISOString());
+    const confirmedRevision = await request(focusPath+'?/confirm',{data:{preview:revisedFocus.token}});
+    assert.equal(confirmedRevision.status,303);
+    const secondFocusId = new URL(confirmedRevision.headers.get('location'),base).searchParams.get('batch');
+    assert.ok(secondFocusId && secondFocusId !== firstFocusId);
+    const revisedExport = focusPath + '/' + secondFocusId + '/export?format=';
+    assert.equal((await request(revisedExport+'csv')).status,409);
+    const revisedSource = await request(revisedExport+'source');
+    assert.equal(revisedSource.status,200);
+    assert.match(revisedSource.headers.get('content-disposition'),/\.txt"/);
+    assert.deepEqual(Buffer.from(await revisedSource.arrayBuffer()),Buffer.from(alternateFocus));
+    assert.equal((await request(focusPath+'?/undo',{data:{batchId:secondFocusId}})).status,303);
+    assert.equal((await request(revisedExport+'source')).status,404);
+    assert.equal((await request(firstFocusExport+'csv')).status,200);
+
     const issued = await request('/settings?/createToken', {
       data: { label: 'Worker integration', days: '1' },
       headers: { 'x-sveltekit-action': 'true', accept: 'application/json' }

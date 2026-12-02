@@ -21,6 +21,8 @@ export const messageParamNames = {
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "dashboard.seriesCount": ["count"],
+  "focusInvoice.deliveryHelp": ["format"],
+  "focusInvoice.detailCount": ["rows"],
   "forecast.backtestDays": ["count"],
   "forecast.rangeAmounts": ["high","low"],
   "fx.converted": ["value"],
