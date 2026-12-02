@@ -2,6 +2,29 @@
 
 The audit queue covers existing adapters in batches of up to three. The number of registered services measures catalog breadth. Use each audit for collection scope, test evidence, and unresolved risks.
 
+<!-- provider-coverage:start -->
+## Registry coverage
+
+The registry contains 100 external providers and 2,247 metric definitions. Provider-level verification summaries include 0 Planned, 96 Experimental, 4 Beta, 0 Verified.
+
+Each row counts providers by declared capability and evidence level. An unspecified level has no stage recorded.
+
+| Capability | Supported | Planned | Experimental | Beta | Verified | Unspecified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Billing | 49 | 51 | 46 | 3 | 0 | 0 |
+| Usage | 88 | 3 | 84 | 4 | 0 | 9 |
+| Quotas | 62 | 25 | 59 | 3 | 0 | 13 |
+| Resources | 79 | 5 | 76 | 3 | 0 | 16 |
+| Balance | 49 | 33 | 49 | 0 | 0 | 18 |
+| Historical import | 77 | 19 | 74 | 3 | 0 | 4 |
+| Pricing | 16 | 54 | 16 | 0 | 0 | 30 |
+| Native FOCUS input | 2 | 77 | 2 | 0 | 0 | 21 |
+
+16 of 16 live evidence entries have an unknown plan. Consult the [provider matrix](../provider-matrix.md) and individual audits for documented access and plan conditions.
+
+Regenerate these counts with `node scripts/provider-coverage.mjs`.
+<!-- provider-coverage:end -->
+
 ## Verification levels
 
 | Level | Required evidence |
@@ -122,4 +145,4 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | 33 | SerpApi | [Audit](serpapi.md) |
 | 34 | Serpex | [Audit](serpex.md) |
 
-The [audit queue](queue.md) records all 100 registered external adapters. Each audit records the evidence and verification level for each capability.
+The [audit queue](queue.md) lists external adapters and links to their individual audits.

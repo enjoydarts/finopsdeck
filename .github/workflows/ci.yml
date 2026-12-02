@@ -19,6 +19,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: node scripts/openapi.mjs --check
+      - run: node scripts/provider-coverage.mjs --check
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
