@@ -47,6 +47,11 @@
   </div>
   <div class="tag-group flex flex-wrap items-start gap-1.5">
     <ConnectionStatus {locale} providerId={connection.providerId} status={connection.status} />
+    {#if connection.providerId === 'openai' && connection.status !== 'paused'}
+      <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/openai-costs'}>
+        {t(locale, 'openaiCost.title')}
+      </a>
+    {/if}
     <a class="button button-secondary button-compact"
       href={'/dashboards/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
       {t(locale,'providerDashboard.open')}

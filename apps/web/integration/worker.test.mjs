@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalie
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
 import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatAnomalyThresholds } from '../src/lib/alert-values.ts';
+import { encryptCredentials } from '../../../packages/core/src/security.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
@@ -48,6 +49,32 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     config.main = resolve(dirname(built), config.main);
     config.assets.directory = resolve(dirname(built), config.assets.directory);
     for (const database of config.d1_databases) database.migrations_dir = resolve(dirname(built), database.migrations_dir);
+    const fixtureBundle = join(directory, 'worker');
+    await cp(dirname(config.main),fixtureBundle,{recursive:true});
+    const upstreamFixture = join(fixtureBundle, 'upstream-fixture.mjs');
+    const openaiFixtureKey = 'synthetic-worker-openai-cost-report-key';
+    await writeFile(upstreamFixture,`
+      import worker from ${JSON.stringify('./' + basename(config.main))};
+      const originalFetch = globalThis.fetch.bind(globalThis);
+      globalThis.fetch = (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin !== 'https://api.openai.com') return originalFetch(input, init);
+        if (url.pathname !== '/v1/organization/costs' || init?.method !== 'GET' ||
+          new Headers(init.headers).get('authorization') !== ${JSON.stringify('Bearer ' + openaiFixtureKey)}) {
+          return Promise.resolve(new Response(null,{status:403}));
+        }
+        const start_time = Number(url.searchParams.get('start_time'));
+        const grouping = url.searchParams.get('group_by') ?? url.searchParams.get('group_by[]');
+        const result = (value, fields = {}) => ({object:'organization.costs.result',organization_id:'org-synthetic-costs',
+          amount:{currency:'usd',value},...fields});
+        const results = grouping === 'project_id'
+          ? [result(1.234501,{project_id:'project-integration-fixture'}),result(-0.000001,{project_id:null})] : [result(1.2345)];
+        return Promise.resolve(Response.json({object:'page',has_more:false,next_page:null,
+          data:[{object:'bucket',start_time,end_time:start_time+86400,results}]}));
+      };
+      export default worker;
+    `);
+    config.main = upstreamFixture;
     await writeFile(configPath, JSON.stringify(config));
     await writeFile(join(directory, '.dev.vars'), `SETUP_TOKEN="${setupToken}"\nDATA_ENCRYPTION_KEY_V1="${encryptionKey}"\n`, { mode: 0o600 });
 
@@ -73,6 +100,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       samples:analyticsReadings.map(({start,amount}) => ({date:start.slice(0,10),amount:String(amount)}))
     });
     const costConnection = 'd0000000-0000-4000-8000-000000000002';
+    const openaiCostConnection = 'e9000000-0000-4000-8000-000000000007';
+    const openaiCostEncrypted = await encryptCredentials(encryptionKey,openaiCostConnection,{apiKey:openaiFixtureKey});
     const fxFixture = join(directory, 'fx.sql');
     await writeFile(fxFixture, `INSERT INTO fx_ecb_days (rate_date, rates)
       VALUES ('${fxDate}', '{"EUR":"1","USD":"1.25","JPY":"175"}'),
@@ -355,6 +384,48 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.equal(forbidden.status, 403);
     }
     const inventory = await request('/connections/d1-fixture');
+    const openaiCostFixture = join(directory,'openai-costs.sql');
+    await writeFile(openaiCostFixture,`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('${openaiCostConnection}','openai','OpenAI costs integration fixture','connected','${fxDate}',${Date.now()+60*60_000});
+      INSERT INTO credentials (connection_id,encrypted) VALUES ('${openaiCostConnection}','${openaiCostEncrypted}');`);
+    const localDb = ['d1','execute','DB','--local','--config',configPath,'--persist-to',state];
+    execFileSync(wrangler,[...localDb,'--file',openaiCostFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    const openaiCostsPath = '/connections/' + openaiCostConnection + '/openai-costs';
+    assert.equal((await request(openaiCostsPath,{authenticated:false})).status,303);
+    const openaiCostScreen = await request(openaiCostsPath);
+    assert.equal(openaiCostScreen.status,200);
+    const openaiCostScreenHtml = await openaiCostScreen.text();
+    assert.match(openaiCostScreenHtml,/id="openai-cost-breakdown"/);
+    assert.doesNotMatch(openaiCostScreenHtml,/project-integration-fixture/);
+    assert.equal((await request('/connections/d1-fixture/openai-costs')).status,404);
+    assert.match(await (await request('/connections/'+openaiCostConnection)).text(),
+      new RegExp('href="'+openaiCostsPath+'"'));
+    assert.match(await (await request('/dashboards/openai?connection='+openaiCostConnection)).text(),
+      new RegExp('href="'+openaiCostsPath+'"'));
+    const openaiCostDay = analyticsDates[7].slice(0,10);
+    const openaiReadParams = {from:openaiCostDay,to:openaiCostDay,grouping:'project_id'};
+    assert.equal((await request(openaiCostsPath+'?/read',{
+      data:openaiReadParams,headers:{origin:'https://other.example'}
+    })).status,403);
+    assert.equal((await request(openaiCostsPath+'?/read',{
+      data:{...openaiReadParams,to:fxDate}
+    })).status,400);
+    const openaiRead = await request(openaiCostsPath+'?/read',{data:openaiReadParams});
+    assert.equal(openaiRead.status,200);
+    assert.match(openaiRead.headers.get('cache-control'),/no-store/);
+    const openaiReport = await openaiRead.text();
+    assert.match(openaiReport,/data-openai-cost-report/);
+    assert.match(openaiReport,/data-openai-cost-state="matched"/);
+    assert.match(openaiReport,/project-integration-fixture/);
+    assert.ok(openaiReport.includes(formatAlertValue('ja','1.2345','USD','money')));
+    assert.ok(!openaiReport.includes(openaiFixtureKey) && !openaiReport.includes(openaiCostEncrypted));
+    assert.equal((await request(openaiCostsPath+'?/read',{data:openaiReadParams})).status,429);
+    const openaiLedger = await request('/api/v1/costs?connectionId='+openaiCostConnection);
+    assert.equal(openaiLedger.status,200);
+    assert.deepEqual((await openaiLedger.json()).data,[]);
+    execFileSync(wrangler,[...localDb,'--command',`DELETE FROM connections WHERE id = '${openaiCostConnection}'`],
+      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
     assert.equal(inventory.status, 200);
     const connectionMarkup = await inventory.text();
     assert.match(connectionMarkup, /action="\?\/history"/);
