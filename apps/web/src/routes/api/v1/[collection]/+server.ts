@@ -4,8 +4,10 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
+import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { loadCurrentForecasts } from '$lib/server/forecasts';
 import { queryProjectCosts } from '$lib/server/project-history';
+import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
 export const GET: RequestHandler = async ({ locals, params, url }) => {
   const db = locals.env.DB;
@@ -18,7 +20,8 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
   const to = query.get('to');
   const window = from !== null && to !== null ? parseWindow(from, to) : null;
   if ((from !== null || to !== null) && !window) return invalid();
-  const asOf = new Date().toISOString();
+  const now = new Date();
+  const asOf = now.toISOString();
   const projectId = query.get('projectId');
   if (params.collection === 'costs' && projectId !== null) {
     if (!window || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(projectId)) return invalid();
@@ -30,6 +33,15 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     case 'providers': return paginate(providerCatalog, page, asOf);
     case 'connections': return queryPage(await connections(db,page.limit + 1,page.offset),page,asOf);
     case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
+    case 'cost-changes': {
+      const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');
+      const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
+      if (extraProviders.length || extraPeriods.length || [...query.keys()].some(key => key !== 'provider' && key !== 'period')) return invalid();
+      const provider = costChangeProviders.find(option => option === providerInput);
+      const period = costChangePeriods.find(option => option === periodInput);
+      if (!provider || !period) return invalid();
+      return json({ data: await loadCostChanges(db, { provider, period, now }), meta: { asOf } });
+    }
     case 'forecast': {
       if (window) return invalid();
       const { rows, ...summary } = await loadCurrentForecasts(db, { connectionId });

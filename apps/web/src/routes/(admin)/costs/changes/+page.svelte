@@ -1,0 +1,248 @@
+<script lang="ts">
+  import { formatAlertValue } from '$lib/alert-values';
+  import { formatCalendarDate, formatNumber, t } from '$lib/i18n';
+  import { providerText } from '$lib/providers';
+  import type { PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+  let locale = $derived(data.locale);
+  let report = $derived(data.report);
+  let providerName = $derived(providerText(locale, report.provider, 'name'));
+  let sourceLink = $derived(report.connection
+    ? '/dashboards/' + encodeURIComponent(report.provider) + '?' + new URLSearchParams({ connection: report.connection.id })
+    : null);
+
+  type Comparison = PageProps['data']['report']['comparisons'][number];
+  type Breakdown = NonNullable<Comparison['projects']>;
+  type Window = NonNullable<PageProps['data']['report']['windows']>['current'];
+
+  const periodKeys = {
+    day: 'costChanges.day',
+    week: 'costChanges.week',
+    monthToDate: 'costChanges.monthToDate',
+    month: 'costChanges.month'
+  } as const;
+  const statusKeys = {
+    no_connection: 'costChanges.noConnection',
+    ambiguous_scope: 'costChanges.ambiguous',
+    unavailable: 'costChanges.unavailable',
+    too_many: 'costChanges.tooMany'
+  } as const;
+  const breakdownKeys = {
+    projects: ['projects.title', 'projects.project', 'projects.unassigned'],
+    services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
+    resources: ['costChanges.resources', 'metric.resource', 'costChanges.residual']
+  } as const;
+
+  const dayMilliseconds = 86_400_000;
+  function inclusiveEnd(window: Window) {
+    return new Date(Date.parse(window.end) - dayMilliseconds).toISOString().slice(0, 10);
+  }
+  function daysIn(window: Window) {
+    return (Date.parse(window.end) - Date.parse(window.start)) / dayMilliseconds;
+  }
+  function amount(value: string, currency: string) {
+    return formatAlertValue(locale, value, currency, 'money');
+  }
+</script>
+
+<svelte:head>
+  <title>{t(locale, 'costChanges.title')} · {t(locale, 'brand.name')}</title>
+</svelte:head>
+
+<header class="page-header">
+  <div>
+    <a class="back-link" href="/costs">{t(locale, 'costs.title')}</a>
+    <h1>{t(locale, 'costChanges.title')}</h1>
+    <p class="page-description">{t(locale, 'costChanges.description')}</p>
+  </div>
+</header>
+
+<form class="panel filter-bar" action="/costs/changes" method="GET" aria-label={t(locale, 'common.filters')}>
+  <label class="field">
+    <span>{t(locale, 'common.provider')}</span>
+    <select name="provider" value={report.provider}>
+      {#each data.providers as provider (provider)}
+        <option value={provider}>{providerText(locale, provider, 'name')}</option>
+      {/each}
+    </select>
+  </label>
+  <label class="field">
+    <span>{t(locale, 'common.period')}</span>
+    <select name="period" value={report.period}>
+      {#each data.periods as period (period)}
+        <option value={period}>{t(locale, periodKeys[period])}</option>
+      {/each}
+    </select>
+  </label>
+  <button class="button button-secondary" type="submit">{t(locale, 'common.apply')}</button>
+</form>
+
+{#snippet windowDates(window: Window)}
+  {@const start = window.start.slice(0, 10)}
+  {@const end = inclusiveEnd(window)}
+  <time datetime={start}>{formatCalendarDate(locale, start)}</time>
+  {#if end !== start}
+    <span aria-hidden="true"> – </span>
+    <time datetime={end}>{formatCalendarDate(locale, end)}</time>
+  {/if}
+{/snippet}
+
+{#snippet breakdown(group: Breakdown, currency: string, dimension: keyof typeof breakdownKeys)}
+  {@const headingId = 'cost-change-' + currency + '-' + dimension}
+  {@const [heading, name, remainder] = breakdownKeys[dimension]}
+  <section class="comparison-breakdown" aria-labelledby={headingId}>
+    <h3 id={headingId}>{t(locale, heading)}</h3>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+    <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
+      <table class="comparison-table" aria-labelledby={headingId}>
+        <thead>
+          <tr>
+            <th scope="col">{t(locale, name)}</th>
+            <th scope="col">{t(locale, 'costChanges.current')}</th>
+            <th scope="col">{t(locale, 'costChanges.previous')}</th>
+            <th scope="col">{t(locale, 'metric.delta')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each group.items as item (item.id)}
+            <tr>
+              <th scope="row">{item.label}</th>
+              <td class="numeric-value">{amount(item.current, currency)}</td>
+              <td class="numeric-value">{amount(item.previous, currency)}</td>
+              <td class="numeric-value">{amount(item.delta, currency)}</td>
+            </tr>
+          {/each}
+          {#if dimension === 'projects' || group.residual.current !== '0' || group.residual.previous !== '0'}
+            <tr>
+              <th scope="row">{t(locale, remainder)}</th>
+              <td class="numeric-value">{amount(group.residual.current, currency)}</td>
+              <td class="numeric-value">{amount(group.residual.previous, currency)}</td>
+              <td class="numeric-value">{amount(group.residual.delta, currency)}</td>
+            </tr>
+          {/if}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{/snippet}
+
+<section class="panel panel-detail" aria-labelledby="cost-change-periods">
+  <header class="panel-heading">
+    <div>
+      <h2 id="cost-change-periods">{providerName}</h2>
+      {#if report.connection}<p>{report.connection.label}</p>{/if}
+    </div>
+    {#if sourceLink}
+      <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
+    {/if}
+  </header>
+  {#if report.windows}
+    <dl class="data-facts">
+      <div>
+        <dt>{t(locale, 'costChanges.current')}</dt>
+        <dd>{@render windowDates(report.windows.current)} <span>UTC</span></dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'costChanges.previous')}</dt>
+        <dd>{@render windowDates(report.windows.previous)} <span>UTC</span></dd>
+      </div>
+    </dl>
+  {/if}
+  {#if report.state !== 'ready'}
+    <div class="panel-empty">
+      <p role="status">{t(locale, statusKeys[report.state])}</p>
+      {#if report.state === 'no_connection'}
+        <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
+          {t(locale, 'connections.add')}
+        </a>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+{#if report.windows && report.gaps.length}
+  {@const currentDays = daysIn(report.windows.current)}
+  {@const previousDays = daysIn(report.windows.previous)}
+  <section class="panel" aria-labelledby="cost-change-coverage">
+    <header class="panel-heading">
+      <div>
+        <h2 id="cost-change-coverage">{t(locale, 'costChanges.coverage')}</h2>
+        <p>{t(locale, 'costChanges.coverageHelp')}</p>
+      </div>
+    </header>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+    <div class="table-scroll" role="region" aria-labelledby="cost-change-coverage" tabindex="0">
+      <table class="comparison-table" aria-labelledby="cost-change-coverage">
+        <thead>
+          <tr>
+            <th scope="col">{t(locale, 'common.currency')}</th>
+            <th scope="col">{t(locale, 'costChanges.current')}</th>
+            <th scope="col">{t(locale, 'costChanges.previous')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each report.gaps as gap (gap.currency)}
+            <tr>
+              <th scope="row">{gap.currency}</th>
+              <td class="numeric-value">{formatNumber(locale, gap.currentObservedDays)} / {formatNumber(locale, currentDays)}</td>
+              <td class="numeric-value">{formatNumber(locale, gap.previousObservedDays)} / {formatNumber(locale, previousDays)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{/if}
+
+{#each report.comparisons as comparison (comparison.currency)}
+  {@const currency = comparison.currency}
+  {@const headingId = 'cost-change-' + currency}
+  <section class="panel" aria-labelledby={headingId}>
+    <header class="panel-heading">
+      <h2 id={headingId}>{currency}</h2>
+    </header>
+    <dl class="data-facts">
+      <div>
+        <dt>{t(locale, 'costChanges.current')}</dt>
+        <dd class="numeric-value">{amount(comparison.current, currency)}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'costChanges.previous')}</dt>
+        <dd class="numeric-value">{amount(comparison.previous, currency)}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'metric.delta')}</dt>
+        <dd class="numeric-value">{amount(comparison.delta, currency)}</dd>
+      </div>
+    </dl>
+    {#if comparison.projects}
+      {@render breakdown(comparison.projects, currency, 'projects')}
+    {/if}
+    {#if comparison.services?.items.length}
+      {@render breakdown(comparison.services, currency, 'services')}
+    {/if}
+    {#if comparison.resources?.items.length}
+      {@render breakdown(comparison.resources, currency, 'resources')}
+    {/if}
+  </section>
+{/each}
+
+<style>
+  .comparison-breakdown {
+    border-block-start: 1px solid var(--border);
+  }
+
+  .comparison-breakdown h3 {
+    padding: 1rem;
+  }
+
+  .comparison-table thead th:not(:first-child) {
+    text-align: end;
+  }
+
+  .data-facts dd {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+</style>

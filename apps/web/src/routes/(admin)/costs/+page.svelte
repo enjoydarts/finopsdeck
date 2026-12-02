@@ -4,6 +4,7 @@
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
   import CostAnomalyIncidents from '$lib/ui/CostAnomalyIncidents.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
+  import { t } from '$lib/i18n';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -11,6 +12,9 @@
 
 <MeasurementPage section="costs" locale={data.locale} timeZone={data.settings.timeZone}
   rows={data.rows} invalidRange={data.invalidRange} currentPage={data.currentPage} hasNext={data.hasNext} sort={data.sort} total={data.total} pageSize={data.pageSize}>
+  <div>
+    <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
+  </div>
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />
   {/if}

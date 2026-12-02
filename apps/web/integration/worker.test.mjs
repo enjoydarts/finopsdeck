@@ -521,6 +521,14 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(costs.includes(formatAlertValue('ja','12','USD','money')));
     assert.match(costs, /\/dashboards\/anthropic\?connection=anthropic-fixture/);
     assert.match(costs, /id="anomaly-incidents-title"/);
+    assert.match(costs, /href="\/costs\/changes"/);
+    const changes = await request('/costs/changes?provider=anthropic&period=day');
+    assert.equal(changes.status,200);
+    const changeHtml = await changes.text();
+    for (const amount of ['12','2','10']) assert.ok(changeHtml.includes(formatAlertValue('ja',amount,'USD','money')));
+    assert.match(changeHtml, /<time datetime="\d{4}-\d{2}-\d{2}"/);
+    const invalidComparisonService = await request('/costs/changes?provider=anthropic&period=none');
+    assert.equal(invalidComparisonService.status,200);
     assert.match(costs, /確認済みにする/);
     const acknowledged = await request('/costs?/acknowledgeAnomaly', {data:{id:incidentId}});
     assert.equal(acknowledged.status,200);
@@ -558,6 +566,22 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(readToken, /^[A-Za-z0-9_-]{43}$/);
 
     const bearer = { authorization: 'Bearer ' + readToken };
+    const changesPath = '/api/v1/cost-changes?provider=anthropic&period=day';
+    const comparisonApi = await request(changesPath,{authenticated:false,headers:bearer});
+    assert.equal(comparisonApi.status,200);
+    const comparisonData = (await comparisonApi.json()).data;
+    assert.equal(comparisonData.state,'ready');
+    assert.deepEqual(comparisonData.comparisons.map(({currency,current,previous,delta}) => ({currency,current,previous,delta})),
+      [{currency:'USD',current:'12',previous:'2',delta:'10'}]);
+    assert.equal((await request(changesPath,{authenticated:false})).status,401);
+    assert.equal((await request('/api/v1/cost-changes?provider=cloudflare',{authenticated:false,headers:bearer})).status,400);
+    const comparisonMcp = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:14,method:'tools/call',
+        params:{name:'get_cost_changes',arguments:{provider:'anthropic',period:'day'}}})
+    });
+    assert.equal(comparisonMcp.status,200);
+    assert.deepEqual((await comparisonMcp.json()).result.structuredContent.data,comparisonData);
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });

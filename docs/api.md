@@ -12,6 +12,7 @@ The [OpenAPI 3.1 contract](openapi.json) describes the deployed REST reads and t
 - `GET /api/v1/usage`
 - `GET /api/v1/quotas`
 - `GET /api/v1/costs`
+- `GET /api/v1/cost-changes`
 - `GET /api/v1/balances`
 - `GET /api/v1/forecast`
 - `GET /api/v1/alerts`
@@ -27,10 +28,14 @@ The forecast endpoint reports the current UTC calendar month and accepts `connec
 
 Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
 
+`GET /api/v1/cost-changes` compares one saved provider account. It accepts `provider=oci` (default) or `provider=anthropic`, and `period=day` (default), `week`, `monthToDate`, or `month`. Both returned UTC windows include their `start` date and exclude their `end` date. `monthToDate` compares an equal number of elapsed days, capped by the shorter month. `month` compares the last two fully closed calendar months. OCI windows account for the provider's 48-hour reporting delay.
+
+The response returns the entire report in `data` with its evaluation time in `meta.asOf`. Each currency has exact decimal totals for both windows and their difference when every day has an eligible recorded amount. Gaps show counts of observed days. Project, service, and resource breakdowns each reconcile independently to the currency total through their residual. Source amounts can be revised after publication. The report has no pagination or currency conversion.
+
 `GET /api/v1/health` reports this instance's UTC Queue reservation limit, reserves, reset time, and aggregate collection state.
 
 ## MCP
 
-Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Tools read stored observations. Starting collections and changing account state require the authenticated application UI.
+Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_cost_changes`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Call `get_cost_changes` with the same optional `provider` and `period` as the REST endpoint. Its structured result contains the same report in `data` and its evaluation time in `asOf`. Tools read stored data. Starting collections and changing account state require the authenticated application UI.
 
 Instances with a dedicated Workers KV binding also support OAuth through a preregistered public client. Follow the [MCP OAuth guide](mcp-oauth.md) to register a callback, request `mcp:read`, and approve the connection. The OAuth token grants access to MCP. A Settings access token grants read access to both REST and MCP.

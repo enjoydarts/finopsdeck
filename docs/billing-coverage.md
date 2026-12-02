@@ -18,6 +18,16 @@ An eligible scheduled collection can open an incident once per UTC day. The inci
 
 Custom thresholds and further provider coverage are tracked in the [development roadmap](roadmap/finops-next.md).
 
+### Cost changes
+
+Open **Costs → Compare cost changes** to compare two reporting windows in UTC. Choose adjacent days, adjacent seven-day spans, equal elapsed days from the start of the current and previous months, or two closed calendar months. The dates on screen are inclusive. The closed months can have different lengths. For OCI, eligible dates end at least 48 hours before the analysis, in line with the Cost Analysis publication schedule. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)
+
+The first supported sources are a single OCI reporting tenancy and a single Anthropic connection using the primary Cost Analytics report. A currency needs one eligible reported amount for every date in both windows. A missing or ambiguous day leaves the difference unavailable. The comparison uses the latest stored revisions, in the original currency. The underlying costs can change when the provider updates its reports. [Claude Analytics data freshness](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api#data-freshness)
+
+Each day's charge uses the project weights in effect just before the period ends. For OCI, the latest receipt supplies the day's currency partition. Service and resource contributions use observations with that same receipt, exact day and currency. A date without matching detail withholds that breakdown for the currency. Large detail reports fall back to account totals and project shares. Each breakdown reconciles to the total difference including its remainder. Compare one breakdown at a time, since each describes the same underlying charge.
+
+Rate, usage volume and exchange rate contributions require input evidence on the same periods and scope. Cloudflare's PayGo daily archive has unknown completeness. Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Both remain available through their existing provider dashboards.
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |

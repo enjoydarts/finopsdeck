@@ -567,6 +567,62 @@
         }
       }
     },
+    "/api/v1/cost-changes": {
+      "get": {
+        "operationId": "getCostChanges",
+        "summary": "Compare provider-reported costs",
+        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Amounts remain in their original currencies. A currency needs an eligible amount for every day in both windows to produce totals. OCI uses a 48-hour reporting delay.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CostChangeProvider"
+          },
+          {
+            "$ref": "#/components/parameters/CostChangePeriod"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cost comparison with windows, amounts and coverage gaps.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CostChangeReport"
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/balances": {
       "get": {
         "operationId": "listBalances",
@@ -1017,6 +1073,34 @@
           "pattern": "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"
         },
         "description": "Select historical allocations for this project. Requires from and to."
+      },
+      "CostChangeProvider": {
+        "name": "provider",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "oci",
+            "anthropic"
+          ],
+          "default": "oci"
+        },
+        "description": "Provider whose single saved account is compared."
+      },
+      "CostChangePeriod": {
+        "name": "period",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week",
+            "monthToDate",
+            "month"
+          ],
+          "default": "day"
+        },
+        "description": "Compare consecutive UTC days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two closed calendar months."
       },
       "ExportFormat": {
         "name": "format",
@@ -1987,6 +2071,263 @@
               }
             },
             "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CostChangeWindow": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive UTC start date."
+          },
+          "end": {
+            "type": "string",
+            "format": "date",
+            "description": "Exclusive UTC end date."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CostChangeBreakdown": {
+        "type": "object",
+        "required": [
+          "items",
+          "residual"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "current",
+                "previous",
+                "delta"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "current": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "previous": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "delta": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Current amount minus previous amount."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "residual": {
+            "type": "object",
+            "required": [
+              "current",
+              "previous",
+              "delta"
+            ],
+            "properties": {
+              "current": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              "previous": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Exact decimal string without exponent notation."
+              },
+              "delta": {
+                "type": "string",
+                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                "description": "Current amount minus previous amount."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Remainder after subtracting the listed contributions."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CostChangeReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "period",
+          "windows",
+          "state",
+          "connection",
+          "comparisons",
+          "gaps"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "oci",
+              "anthropic"
+            ]
+          },
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "monthToDate",
+              "month"
+            ]
+          },
+          "windows": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "current",
+                  "previous"
+                ],
+                "properties": {
+                  "current": {
+                    "$ref": "#/components/schemas/CostChangeWindow"
+                  },
+                  "previous": {
+                    "$ref": "#/components/schemas/CostChangeWindow"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "unavailable",
+              "ready",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparisons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "current",
+                "previous",
+                "delta",
+                "projects",
+                "services",
+                "resources"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "ISO currency code in which the amount was reported."
+                },
+                "current": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "previous": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "delta": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Current amount minus previous amount."
+                },
+                "projects": {
+                  "$ref": "#/components/schemas/CostChangeBreakdown"
+                },
+                "services": {
+                  "$ref": "#/components/schemas/CostChangeBreakdown"
+                },
+                "resources": {
+                  "$ref": "#/components/schemas/CostChangeBreakdown"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "currentObservedDays",
+                "previousObservedDays"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "ISO currency code in which the amount was reported."
+                },
+                "currentObservedDays": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 31
+                },
+                "previousObservedDays": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 31
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

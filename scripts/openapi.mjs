@@ -5,7 +5,9 @@ import ts from 'typescript';
 import { parseWindow, readPage } from '../apps/web/src/lib/server/api-format.ts';
 import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
+import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
+import { costChangePeriods } from '../packages/pricing/src/cost-changes.ts';
 
 const root = new URL('../', import.meta.url);
 const target = new URL('docs/openapi.json', root);
@@ -148,6 +150,30 @@ const forecastRow = object({
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
   method: literal('utc_daily_usage_run_rate')
 });
+const costChangeProvider = choices(...costChangeProviders);
+const costChangePeriod = choices(...costChangePeriods);
+const costChangeWindow = object({
+  start: { ...date, description: 'Inclusive UTC start date.' },
+  end: { ...date, description: 'Exclusive UTC end date.' }
+});
+const costChangeAmounts = {
+  current: decimal, previous: decimal,
+  delta: { ...decimal, description: 'Current amount minus previous amount.' }
+};
+const costChangeBreakdown = object({
+  items: array(object({ id: text, label: text, ...costChangeAmounts })),
+  residual: { ...object(costChangeAmounts), description: 'Remainder after subtracting the listed contributions.' }
+});
+const costChangeReport = object({
+  provider: costChangeProvider,
+  period: costChangePeriod,
+  windows: nullable(object({ current: ref('CostChangeWindow'), previous: ref('CostChangeWindow') })),
+  state: choices('no_connection', 'ambiguous_scope', 'unavailable', 'ready', 'too_many'),
+  connection: nullable(object({ id: text, label: text })),
+  comparisons: array(object({ currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
+    services: ref('CostChangeBreakdown'), resources: ref('CostChangeBreakdown') })),
+  gaps: array(object({ currency, currentObservedDays: integers(0, 31), previousObservedDays: integers(0, 31) }))
+});
 const health = object({
   data: object({
     queue: object({
@@ -175,6 +201,9 @@ const schema = {
   Alert: alert,
   Money: refine(dtoSchemas.Money, { amount: decimal, currency }),
   ProjectCost: object({ projectId: text, projectName: text, weightBps: integers(1, 10_000), amount: decimal, currency, point: costPoint }),
+  CostChangeWindow: costChangeWindow,
+  CostChangeBreakdown: costChangeBreakdown,
+  CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
   Health: health
 };
@@ -226,6 +255,11 @@ const document = {
       jsonResponse('A page of cost observations, or a page of allocations when projectId is supplied.', {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
+    '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Amounts remain in their original currencies. A currency needs an eligible amount for every day in both windows to produce totals. OCI uses a 48-hour reporting delay.',
+      [parameter('CostChangeProvider'), parameter('CostChangePeriod')],
+      jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
+        object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current UTC month',
       'Forecasts use complete daily costs for eligible usage series. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
@@ -280,6 +314,14 @@ const document = {
       ProjectId: {
         name: 'projectId', in: 'query', schema: { ...text, pattern: '^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$' },
         description: 'Select historical allocations for this project. Requires from and to.'
+      },
+      CostChangeProvider: {
+        name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },
+        description: 'Provider whose single saved account is compared.'
+      },
+      CostChangePeriod: {
+        name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },
+        description: 'Compare consecutive UTC days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two closed calendar months.'
       },
       ExportFormat: { name: 'format', in: 'query', schema: { ...choices('json', 'csv'), default: 'json' } }
     },

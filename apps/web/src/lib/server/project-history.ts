@@ -29,6 +29,15 @@ const dailyAccountReports = JSON.stringify([...accountUsageDays]);
 const cutoff = `CASE WHEN period_end <= observed_at THEN strftime('%Y-%m-%dT%H:%M:%fZ', period_end, '-0.001 seconds')
   ELSE observed_at END`;
 
+// Expressions are internal SQL column references for the candidate charge and its cutoff.
+export function projectRulesAt(connection: string, cutoff: string, limit?: number) {
+  return `(SELECT json_group_array(json_object('projectId', project_id, 'projectName', project_name, 'weightBps', weight_bps))
+    FROM (SELECT project_id, project_name, weight_bps FROM project_allocation_history h
+      WHERE h.connection_id = ${connection} AND h.effective_from <= ${cutoff}
+        AND (h.effective_until IS NULL OR h.effective_until > ${cutoff})
+      ORDER BY project_name, project_id ${limit === undefined ? '' : 'LIMIT ' + limit}))`;
+}
+
 function attribute({ rules, ...point }: SnapshotWithRules) {
   const weights: (Weight & { projectName: string })[] = JSON.parse(rules);
   const { projects, unallocated } = allocateMoney({ amount: point.value, currency: point.currency }, weights);
@@ -115,11 +124,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       metric_id AS metricId, kind, value, unit, currency, source, quality,
       observed_at AS observedAt, coverage, completeness, period_start AS periodStart, period_end AS periodEnd,
       provider_updated_at AS providerUpdatedAt, reset_at AS resetAt, cutoff,
-      (SELECT json_group_array(json_object('projectId', project_id, 'projectName', project_name, 'weightBps', weight_bps))
-       FROM (SELECT project_id, project_name, weight_bps FROM project_allocation_history h
-         WHERE h.connection_id = page.connection_id AND h.effective_from <= page.cutoff
-           AND (h.effective_until IS NULL OR h.effective_until > page.cutoff)
-         ORDER BY project_name, project_id)) AS rules
+      ${projectRulesAt('page.connection_id','page.cutoff')} AS rules
     FROM page ORDER BY cutoff DESC, connection_id, resource_id, metric_id, currency, period_start, period_end`)
     .bind(monthlyAccountReports, dailyAccountReports, window.from, window.to, liveProviders,
       nonAllocatableCosts, ...(page.connectionId ? [page.connectionId] : []),
