@@ -2,7 +2,7 @@
 
 Open **Costs → Invoice imports** to import issued invoice totals from a FinOpsDeck invoice template. Imported invoices are listed and totaled separately in their original currencies. Provider costs, forecasts, and contract reconciliation use the existing datasets until account identity and overlap with these invoices can be verified.
 
-Use the same screen to archive a native invoice-detail file or an Azure cost export. [FOCUS Invoice Detail](focus-invoice-detail.md) · [Azure Cost Management exports](azure-focus-imports.md)
+Use the same screen to archive a native invoice-detail file, an Azure cost export, or a Google Cloud BigQuery standard billing result. [FOCUS Invoice Detail](focus-invoice-detail.md) · [Azure Cost Management exports](azure-focus-imports.md) · [Google Cloud Billing imports](google-cloud-billing-imports.md)
 
 ## Prepare a file
 

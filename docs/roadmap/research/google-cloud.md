@@ -1,6 +1,6 @@
 # Google Cloud Billing
 
-**Planned · Public documentation reviewed 2026-12-02.** Start with the billing account owner's Cost table CSV. It covers closed invoices and needs no FinOpsDeck access to Google. A separate, opt-in BigQuery reader could provide more frequent usage and resource detail. Live verification, file ingestion and automated collection are pending.
+**Experimental · Manual BigQuery standard billing import.** The archive reads one complete BigQuery result for a billing account and invoice month, using source-shaped fixtures and no Google credentials. The Cost table CSV, detailed resource exports, and an opt-in automated BigQuery reader remain Planned. Authorized live reconciliation against an issued invoice remains open. [Standard billing file import](../../google-cloud-billing-imports.md)
 
 ## Sources and access
 

@@ -35,6 +35,8 @@ export const messageParamNames = {
   "forecast.rangeAmounts": ["high","low"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
+  "gcpBilling.capturedAtHelp": ["format"],
+  "gcpBilling.limits": ["parts","rows","size"],
   "invoiceImport.issueRow": ["row"],
   "invoiceImport.limits": ["rows","size"],
   "invoiceImport.undoneAt": ["date"],

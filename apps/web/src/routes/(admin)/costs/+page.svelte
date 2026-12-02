@@ -39,6 +39,7 @@
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
     <a class="button button-secondary" href="/costs/imports/azure">{t(data.locale, 'azureFocus.title')}</a>
+    <a class="button button-secondary" href="/costs/imports/google-cloud">{t(data.locale, 'gcpBilling.title')}</a>
   </div>
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />

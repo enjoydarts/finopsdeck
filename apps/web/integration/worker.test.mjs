@@ -966,6 +966,93 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(azureExport)).status,404);
     assert.equal((await request(azureImportPath+'?/confirm',{data:{preview:azureToken}})).status,409);
 
+    const googleImportPath = importPath + '/google-cloud';
+    const googleImportPage = await request(googleImportPath);
+    assert.equal(googleImportPage.status,200);
+    assert.match(await googleImportPage.text(),/id="gcp-billing-upload"/);
+    assert.equal((await request(googleImportPath,{authenticated:false})).status,303);
+    assert.match(await (await request(importPath)).text(),/href="\/costs\/imports\/google-cloud"/);
+    const googleRow = {
+      billing_account_id:'123456-ABCDEF-123456',invoice:{month:'202610'},currency:'USD',cost_type:'regular',
+      usage_start_time:'2026-09-30 23:00:00.000001 UTC',usage_end_time:'2026-10-01T00:00:00Z',
+      export_time:'2026-10-08T01:02:03.123456Z',service:{id:'SYNTHETIC',description:'Synthetic Compute'},sku:{id:'SYNTHETIC-SKU'},
+      project:{id:'synthetic-project'},cost:19.5001,credits:[{amount:-4.25}]
+    };
+    const googleParts = [
+      {name:'cost-000000000000.json',text:'\uFEFF'+JSON.stringify(googleRow)+'\r\n'},
+      {name:'cost-000000000001.json',text:JSON.stringify({...googleRow,cost_type:'tax',cost:0,credits:[],project:null})+'\n'},
+      {name:'cost-000000000002.json',text:''}
+    ];
+    const googleUpload = (parts = googleParts,account = googleRow.billing_account_id,expectedRows = '2') => {
+      const upload = new FormData();
+      upload.append('accountId',account);
+      upload.append('invoiceMonth','2026-10');
+      upload.append('expectedRows',expectedRows);
+      upload.append('capturedAt','2026-11-05T00:00:00Z');
+      upload.append('complete','on');
+      for (const part of parts) upload.append('files',new File([part.text],part.name));
+      return upload;
+    };
+    assert.equal((await request(googleImportPath+'?/preview',{body:googleUpload(googleParts.slice(0,1))})).status,422);
+    assert.equal((await request(googleImportPath+'?/preview',{body:googleUpload(googleParts,'123456-ABCDEF-123457')})).status,422);
+    assert.equal((await request(googleImportPath+'?/preview',{body:googleUpload([{name:'oversize.json',text:'x'.repeat(393217)}])})).status,413);
+    assert.equal((await request(googleImportPath+'?/preview',{body:googleUpload(),headers:{origin:'https://unrelated.example'}})).status,403);
+    const googlePreview = await request(googleImportPath+'?/preview',{body:googleUpload(),headers:{accept:'text/html'}});
+    assert.equal(googlePreview.status,200);
+    const googlePreviewHtml = await googlePreview.text();
+    assert.match(googlePreviewHtml,/data-gcp-billing-preview/);
+    assert.match(googlePreviewHtml,/data-gcp-billing-currency="USD"/);
+    assert.ok(googlePreviewHtml.includes(formatAlertValue('ja','15.2501','USD','money')));
+    const googleToken = googlePreviewHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(googleToken);
+    const googleConfirmation = await request(googleImportPath+'?/confirm',{data:{preview:googleToken}});
+    assert.equal(googleConfirmation.status,303);
+    const googleLocation = new URL(googleConfirmation.headers.get('location'),base);
+    const googleBatchId = googleLocation.searchParams.get('batch');
+    assert.match(googleBatchId,/^[a-f0-9-]{36}$/);
+    assert.match(await (await request(googleLocation.pathname + googleLocation.search)).text(),/id="gcp-billing-batch"/);
+    const googleExport = googleImportPath + '/' + googleBatchId + '/export?part=' + googleParts[0].name;
+    assert.equal((await request(googleExport,{authenticated:false})).status,303);
+    assert.equal((await request(googleExport+'&part=another.json')).status,400);
+    const googleArchivedPart = await request(googleExport);
+    assert.equal(googleArchivedPart.status,200);
+    assert.match(googleArchivedPart.headers.get('content-disposition'),/attachment;.*cost-000000000000\.json/);
+    assert.equal(googleArchivedPart.headers.get('x-content-type-options'),'nosniff');
+    assert.deepEqual(Buffer.from(await googleArchivedPart.arrayBuffer()),Buffer.from(googleParts[0].text));
+    const emptyGooglePart = await request(googleExport.replace(googleParts[0].name,googleParts[2].name));
+    assert.equal(emptyGooglePart.status,200);
+    assert.equal((await emptyGooglePart.arrayBuffer()).byteLength,0);
+    assert.equal((await request(googleExport+'-absent.json')).status,404);
+    assert.equal((await request(googleImportPath+'?/preview',{body:googleUpload(googleParts.toReversed())})).status,409);
+    assert.equal((await request(googleImportPath+'?/undo',{data:{batchId:googleBatchId}})).status,303);
+    assert.equal((await request(googleExport)).status,404);
+
+    const boundaryAccount = '123456-ABCDEF-123458';
+    const boundaryRows = Array.from({length:1000},(_,index) => {
+      const row = {...googleRow,billing_account_id:boundaryAccount,service:undefined,sku:undefined,
+        project:{id:'synthetic-project-'+index},cost:index+0.25,credits:[{amount:-0.25}],labels:[{key:'fixture',value:''}]};
+      row.labels[0].value = 'x'.repeat(392-JSON.stringify(row).length);
+      return JSON.stringify(row);
+    }).join('\n')+'\n';
+    assert.equal(Buffer.byteLength(boundaryRows),393000);
+    const boundaryPreview = await request(googleImportPath+'?/preview',{
+      body:googleUpload([{name:'limit.ndjson',text:boundaryRows}],boundaryAccount,'1000'),headers:{accept:'text/html'}
+    });
+    assert.equal(boundaryPreview.status,200);
+    const boundaryHtml = await boundaryPreview.text();
+    assert.ok(boundaryHtml.includes(formatAlertValue('ja','499500','USD','money')));
+    const boundaryToken = boundaryHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(boundaryToken);
+    const boundaryConfirmation = await request(googleImportPath+'?/confirm',{data:{preview:boundaryToken}});
+    assert.equal(boundaryConfirmation.status,303);
+    const boundaryBatch = new URL(boundaryConfirmation.headers.get('location'),base);
+    boundaryBatch.searchParams.set('page','20');
+    const finalGooglePage = await request(boundaryBatch.pathname + boundaryBatch.search);
+    assert.equal(finalGooglePage.status,200);
+    const finalGoogleHtml = await finalGooglePage.text();
+    assert.match(finalGoogleHtml,/synthetic-project-999/);
+    assert.doesNotMatch(finalGoogleHtml,/synthetic-project-949/);
+
     const issued = await request('/settings?/createToken', {
       data: { label: 'Worker integration', days: '1' },
       headers: { 'x-sveltekit-action': 'true', accept: 'application/json' }
