@@ -136,7 +136,8 @@ export function parseFocusInvoiceCsv(text: string): Result {
   const sortedColumns = [...headers].sort();
   const semanticRows: string[][] = [];
   const invoiceHeaders = new Map<string, Record<string, string>>();
-  const details = new Map<string, {row: number; invoice: string; id: string; reference?: string; paymentCost?: string}>();
+  const details = new Map<string, {row: number; invoice: string; id: string; billedCost: string;
+    sameCurrency: boolean; reference?: string; paymentCost?: string}>();
   let scope: FocusInvoiceDataset['scope'] | undefined;
   let csvSafe = true;
   for (const {row, cells} of records) {
@@ -172,7 +173,8 @@ export function parseFocusInvoiceCsv(text: string): Result {
     const id = fields.InvoiceDetailId!;
     const key = JSON.stringify([invoice, id]);
     if (details.has(key)) issue('InvoiceDetailId', 'duplicate');
-    details.set(key, {row, invoice, id, reference: fields.PaymentCurrencyInvoiceDetailId, paymentCost: fields.PaymentCurrencyBilledCost});
+    details.set(key, {row, invoice, id, billedCost: fields.BilledCost!, sameCurrency: fields.BillingCurrency === fields.PaymentCurrency,
+      reference: fields.PaymentCurrencyInvoiceDetailId, paymentCost: fields.PaymentCurrencyBilledCost});
 
     const group = invoiceHeaders.get(invoice) ?? {};
     for (const column of ['BillingCurrency','PaymentCurrency','InvoiceIssueStatus','InvoiceIssueDate','PaymentDueDate','PaymentTerms']) {
@@ -193,12 +195,29 @@ export function parseFocusInvoiceCsv(text: string): Result {
     semanticRows.push(sortedColumns.map(name => fields[name]!));
   }
 
-  for (const {row, invoice, id, reference, paymentCost} of details.values()) {
+  const sameCurrencyGroups = new Map<string, string>();
+  for (const {row, invoice, id, billedCost, sameCurrency, reference, paymentCost} of details.values()) {
     if (issues.length >= maxIssues) break;
-    if (reference === undefined) continue;
-    const target = details.get(JSON.stringify([invoice, reference]));
+    if (reference === undefined) {
+      if (sameCurrency && paymentCost !== billedCost) issues.push({row, code: 'value', column: 'PaymentCurrencyBilledCost'});
+      continue;
+    }
+    const targetKey = JSON.stringify([invoice, reference]);
+    const target = details.get(targetKey);
     if (!target || target.reference !== reference || (paymentCost !== '0' && reference !== id)) {
       issues.push({row, code: 'value', column: 'PaymentCurrencyInvoiceDetailId'});
+    } else if (sameCurrency) {
+      sameCurrencyGroups.set(targetKey, combineDecimals(sameCurrencyGroups.get(targetKey) ?? '0', billedCost, 'add'));
+    }
+  }
+  if (!issues.length) {
+    for (const [key, billedTotal] of sameCurrencyGroups) {
+      const target = details.get(key)!;
+      const difference = combineDecimals(billedTotal, target.paymentCost!, 'subtract');
+      if (!/^0(?:\.0+)?$/.test(difference)) {
+        issues.push({row: target.row, code: 'value', column: 'PaymentCurrencyBilledCost'});
+        if (issues.length >= maxIssues) break;
+      }
     }
   }
   if (issues.length) return {state: 'invalid', issues: issues.slice(0, maxIssues)};

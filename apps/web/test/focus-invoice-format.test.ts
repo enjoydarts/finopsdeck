@@ -110,6 +110,19 @@ test('settlement aggregation points to the owning detail within its invoice and 
   assert.equal(issues(csv([{...target, PaymentCurrency:'eur'}]))[0]?.column, 'PaymentCurrency');
 });
 
+test('same-currency settlements reconcile to exact billed amounts at the source settlement grain', () => {
+  const payment = {...base,PaymentCurrency:'USD',PaymentCurrencyBilledCost:'12.34000'};
+  ready(csv([payment]));
+  assert.equal(issues(csv([{...payment,PaymentCurrencyBilledCost:'12000'}]))[0]?.column,'PaymentCurrencyBilledCost');
+  const detail = {...payment,PaymentCurrencyInvoiceDetailId:'summary',PaymentCurrencyBilledCost:'0'};
+  const credit = {...detail,InvoiceDetailId:'credit',BilledCost:'-2.0001',ChargeCategory:'Credit'};
+  const target = {...detail,InvoiceDetailId:'summary',BilledCost:'0.01',PaymentCurrencyBilledCost:'10.3499'};
+  assert.deepEqual(ready(csv([detail,credit,target])).totals,[{currency:'USD',amount:'10.3499'}]);
+  assert.equal(issues(csv([detail,credit,{...target,PaymentCurrencyBilledCost:'10.35'}]))[0]?.column,'PaymentCurrencyBilledCost');
+  const largeAmount = '7'.repeat(90) + 'E50';
+  ready(csv([{...detail,BilledCost:largeAmount},{...target,BilledCost:'0',PaymentCurrencyBilledCost:largeAmount}]));
+});
+
 test('native CSV availability inspects all textual fields including extensions after whitespace and controls', () => {
   assert.ok(ready(csv([{...base,BilledCost:'-12.2E-8'}])).csvSafe);
   for (const [column, value] of [['InvoiceId',' -11'], ['InvoiceDetailDescription','\t\n＋x'],
