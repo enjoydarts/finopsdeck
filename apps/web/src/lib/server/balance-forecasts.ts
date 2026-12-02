@@ -151,16 +151,20 @@ function forecast(samples: Sample[], now: Date): BalanceForecastRow {
   return row;
 }
 
-export async function loadBalanceForecasts(db: D1Database, options: { now?: Date; connectionId?: string } = {}) {
+export async function loadBalanceForecasts(db: D1Database, options: {
+  now?: Date; connectionId?: string; preview?: { connectionIds: readonly string[]; limit: number };
+} = {}) {
   const now = options.now ?? new Date();
   const filter = options.connectionId === undefined ? '' : 'AND c.id = ?';
+  const previewFilter = options.preview ? "AND c.status <> 'paused' AND c.id IN (SELECT value FROM json_each(?))" : '';
+  const limit = options.preview?.limit ?? walletLimit;
   // One indexed ledger lookup for each canonical [metric, account, posted UTC date] key.
   // MatMul supplies neither service intervals nor an organization ID shared across credentials.
   const result = await db.prepare(`
     WITH connections_in_scope AS MATERIALIZED (
       SELECT c.id, c.label, c.status, c.last_collected_at, c.last_attempt_at,
         CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END AS sources
-      FROM connections c WHERE c.provider_id = 'matmul_cloud' ${filter} ORDER BY c.id LIMIT ?
+      FROM connections c WHERE c.provider_id = 'matmul_cloud' ${filter} ${previewFilter} ORDER BY c.id LIMIT ?
     ), wallets AS MATERIALIZED (
       SELECT c.id AS connectionId, c.label AS connectionLabel, c.status, c.last_collected_at AS lastCollectedAt, c.last_attempt_at AS lastAttemptAt,
         EXISTS (SELECT 1 FROM json_each(c.sources) WHERE type = 'object' AND value ->> '$.id' = 'matmul-billing' AND value ->> '$.status' = 'available') AS billingReady,
@@ -193,9 +197,10 @@ export async function loadBalanceForecasts(db: D1Database, options: { now?: Date
       AND m.source_revision IS NULL AND m.focus_input_version IS NULL AND m.billed_cost IS NULL AND m.effective_cost IS NULL
       AND m.list_cost IS NULL AND m.contracted_cost IS NULL AND m.estimated_cost IS NULL AND m.manual_cost IS NULL
     ORDER BY d.connectionId, d.n`)
-    .bind(...(options.connectionId === undefined ? [] : [options.connectionId]), walletLimit + 1, now.toISOString(), debitMetric, debitMetric, sourceRef)
+    .bind(...(options.connectionId === undefined ? [] : [options.connectionId]),
+      ...(options.preview ? [JSON.stringify(options.preview.connectionIds)] : []), limit + 1, now.toISOString(), debitMetric, debitMetric, sourceRef)
     .all<Sample>();
   const groups = Map.groupBy(result.results, row => row.connectionId);
-  if (groups.size > walletLimit) return { rows: [] as BalanceForecastRow[], truncated: true };
-  return { rows: [...groups.values()].map(group => forecast(group, now)), truncated: false };
+  const truncated = groups.size > limit;
+  return { rows: truncated && !options.preview ? [] : [...groups.values()].slice(0, limit).map(group => forecast(group, now)), truncated };
 }

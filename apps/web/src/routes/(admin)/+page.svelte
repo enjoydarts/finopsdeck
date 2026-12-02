@@ -6,13 +6,16 @@
   import ConnectionStatus from '$lib/ui/ConnectionStatus.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import { billingCyclePeriod } from '$lib/ui/ProviderSpendSummary.svelte';
-  import { metricName, metricValue, providerName } from '$lib/ui/measurements';
+  import { exactReading, measurementQuality, measurementReading, metricName, metricValue, providerName } from '$lib/ui/measurements';
   import DashboardAttention from './DashboardAttention.svelte';
+  import DashboardBudget from './DashboardBudget.svelte';
   import DashboardMonth from './DashboardMonth.svelte';
+  import DashboardResources from './DashboardResources.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
   const billingTimeZone = 'UTC';
+  const balancePreviewLimit = 6;
 
   let locale = $derived(data.locale);
   let timeZone = $derived(data.settings.timeZone);
@@ -34,12 +37,14 @@
   let coverage = $derived(data.monthlyCosts.coverage);
   const componentLabels = { billed: 'providerDashboard.billed', reported: 'providerDashboard.reported' } as const;
 
-  let headlines = $derived([
-    { label: 'dashboard.estimated', rows: realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'),
-      empty:'dashboard.noEstimates' },
-    { label: 'dashboard.balance', rows: realMetrics.filter((row) => row.kind === 'balance'),
-      empty:data.balanceSupported ? 'dashboard.noBalances' : 'dashboard.balanceUnsupported' }
-  ] as const);
+  let balances = $derived(realMetrics.filter((row) => row.kind === 'balance'));
+  let balanceGauges = $derived(balances.filter(row => !data.resourceOutlook.balances?.rows.some(wallet =>
+    wallet.balance && row.providerId === wallet.providerId && row.connectionId === wallet.connectionId &&
+    row.resourceId === wallet.resourceId && row.metricId === wallet.metricId && row.currency === wallet.currency)));
+  let coveredWallets = $derived(balanceGauges.length < balances.length);
+  let showBalanceHeadline = $derived(!coveredWallets || balanceGauges.length > 0);
+  let estimates = $derived(realMetrics.filter((row) => row.kind === 'cost' && row.quality === 'estimated'));
+  let estimate = $derived(estimates.length === 1 ? estimates[0] : undefined);
 </script>
 
 <svelte:head>
@@ -57,7 +62,7 @@
 <DashboardAttention {locale} {timeZone} attention={data.attention} expanded={data.attentionExpanded}
   hasLiveConnections={data.monthlyCosts.connections > 0} />
 
-<section aria-label={t(locale, 'dashboard.qualityBreakdown')} class="headline-grid">
+<section aria-label={t(locale, 'dashboard.qualityBreakdown')} class={['headline-grid', { 'balance-headline-hidden': !showBalanceHeadline }]}>
   <article class="panel headline" data-calendar-month-costs>
     <h2>{t(locale, 'dashboard.collectedCosts')}</h2>
     <p class="headline-period">{calendarMonth} · {billingTimeZone}</p>
@@ -114,33 +119,72 @@
       <p class="headline-caption">{t(locale, 'dashboard.collectedCostsPartial')}</p>
     {/if}
   </article>
-  {#each headlines as item (item.label)}
-    {@const row = item.rows.length === 1 ? item.rows[0] : undefined}
-    <article class="panel headline">
-      <h2>{t(locale, item.label)}</h2>
-      {#if row}
-        <p class="headline-value">{metricValue(locale,row)}</p>
-      {:else if item.rows.length > 1}
-        <p class="headline-value">{t(locale,'dashboard.seriesCount',{count:formatNumber(locale,item.rows.length)})}</p>
+  <article class="panel headline">
+    <h2>{t(locale, 'dashboard.estimated')}</h2>
+    {#if estimate}
+      <p class="headline-value">{metricValue(locale, estimate)}</p>
+    {:else if estimates.length > 1}
+      <p class="headline-value">{t(locale, 'dashboard.seriesCount', {count:formatNumber(locale, estimates.length)})}</p>
+    {:else}
+      <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
+      <p class="headline-caption">{t(locale, data.monthlyCosts.connections ? 'dashboard.noEstimates' : 'connections.empty')}</p>
+    {/if}
+    {#if estimate?.periodStart && estimate.periodEnd}
+      <p class="headline-period">
+        <time datetime={estimate.periodStart}>{formatDateTime(locale, timeZone, estimate.periodStart)}</time>
+        <span aria-hidden="true"> – </span>
+        <time datetime={estimate.periodEnd}>{formatDateTime(locale, timeZone, estimate.periodEnd)}</time>
+      </p>
+    {/if}
+    <a href="/costs" class="headline-caption">
+      {formatNumber(locale, estimates.length)} · {t(locale, 'dashboard.observations')}
+    </a>
+  </article>
+  {#if showBalanceHeadline}
+    <article class="panel headline" data-overview-balances>
+      <h2>{t(locale, coveredWallets ? 'dashboard.otherBalances' : 'dashboard.balance')}</h2>
+      {#if balanceGauges.length}
+        <ul class="balance-readings">
+          {#each balanceGauges.slice(0, balancePreviewLimit) as row (JSON.stringify([row.connectionId, row.metricId, row.resourceId, row.currency, row.observedAt]))}
+            {@const exact = exactReading(locale, row)}
+            <li data-overview-balance-connection={row.connectionId} data-overview-balance-currency={row.currency ?? undefined}
+              data-overview-balance-resource={row.resourceId} data-overview-balance-amount={exact === undefined ? undefined : row.value}>
+              <h3>{metricName(locale, row)}</h3>
+              <p class="table-secondary">
+                {providerName(locale, row.providerId)} ·
+                <a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a> ·
+                <span title={row.resourceName ? row.resourceId : undefined}>
+                  {row.resourceName || (row.resourceId === 'account' ? t(locale, 'metric.account') : row.resourceId)}
+                </span>
+              </p>
+              <p class="balance-reading" title={row.currency ? undefined : exact}>
+                {row.currency && exact !== undefined ? formatAlertValue(locale, row.value, row.currency, 'money') : measurementReading(locale, row)}
+              </p>
+              <p class="table-secondary">
+                {measurementQuality(locale, row.quality)} · {t(locale, 'metric.observed')} ·
+                <time datetime={row.observedAt}>{formatDateTime(locale, timeZone, row.observedAt)}</time>
+              </p>
+            </li>
+          {/each}
+        </ul>
+        {#if balanceGauges.length > balancePreviewLimit}
+          <p class="table-secondary">{t(locale, 'dashboard.moreInReport')}</p>
+        {/if}
       {:else}
-        <p class="headline-value">{t(locale,'common.emptyValue')}</p>
-        <p class="headline-caption">{t(locale,data.monthlyCosts.connections ? item.empty : 'connections.empty')}</p>
+        <p class="headline-value">{t(locale, 'common.emptyValue')}</p>
+        <p class="headline-caption">{t(locale, !data.monthlyCosts.connections ? 'connections.empty'
+          : data.balanceSupported ? 'dashboard.noBalances' : 'dashboard.balanceUnsupported')}</p>
       {/if}
-      {#if row?.periodStart && row.periodEnd}
-        <p class="headline-period">
-          <time datetime={row.periodStart}>{formatDateTime(locale, timeZone, row.periodStart)}</time>
-          <span aria-hidden="true"> – </span>
-          <time datetime={row.periodEnd}>{formatDateTime(locale, timeZone, row.periodEnd)}</time>
-        </p>
-      {/if}
-      <a href={item.label === 'dashboard.balance' ? '/usage' : '/costs'} class="headline-caption">
-        {formatNumber(locale, item.rows.length)} · {t(locale, 'dashboard.observations')}
+      <a href="/usage" class="headline-caption">
+        {formatNumber(locale, balanceGauges.length)} · {t(locale, 'dashboard.observations')}
       </a>
     </article>
-  {/each}
+  {/if}
 </section>
 
 <DashboardMonth {locale} comparison={data.costComparison} forecast={data.monthEndForecast} />
+<DashboardBudget {locale} {timeZone} budgetProgress={data.budgetProgress} />
+<DashboardResources {locale} {timeZone} resourceOutlook={data.resourceOutlook} />
 
 {#if data.monthlyCosts.billingCycles.length}
   <section class="panel" aria-labelledby="billing-cycles-title">
@@ -306,15 +350,20 @@
 <style>
   @media (min-width: 1091px) {
     .headline-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .headline-grid.balance-headline-hidden { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (min-width: 621px) and (max-width: 1090px) {
-    [data-calendar-month-costs] { grid-row: span 2; }
+    .headline-grid:not(.balance-headline-hidden) [data-calendar-month-costs] { grid-row: span 2; }
   }
   .calendar-breakdown { border-block-start: 1px solid var(--border); padding-block-start: 0.5rem; }
   .calendar-breakdown div { margin-block-end: 0.5rem; }
   .calendar-breakdown dt { font-weight: 600; }
   .calendar-breakdown ul { list-style: none; padding: 0; font-variant-numeric: tabular-nums; }
   .calendar-coverage { display: grid; gap: 0.25rem; margin-block: 0.5rem; }
+  .balance-readings { margin-block: .35rem .5rem; padding: 0; list-style: none; }
+  .balance-readings li { padding-block: .45rem; overflow-wrap: anywhere; }
+  .balance-readings li + li { border-block-start: 1px solid var(--border); }
+  .balance-reading { font-size: 1.05rem; font-weight: 650; font-variant-numeric: tabular-nums; }
   .billing-cycles > li { flex-wrap: wrap; }
   .cycle-totals { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
   .cycle-totals strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }

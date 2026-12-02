@@ -208,6 +208,7 @@ export async function removeBudgetRule(db: D1Database, target: BudgetTarget, rev
 
 interface ThresholdSample {
   kind: 'quota_threshold' | 'budget_threshold';
+  measurement?: BudgetRule['measurement'];
   point: ProviderObservation;
   limitMetricId: string | null;
   amount: string;
@@ -289,7 +290,8 @@ async function monthToDateCost(db: D1Database, rule: BudgetRule, point: Provider
 
 async function budgetSamples(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[]): Promise<ThresholdSample[]> {
   const costs = points.filter((point): point is ProviderObservation & { currency: string } =>
-    point.kind === 'cost' && point.unit === 'money' && typeof point.currency === 'string' && currencies.has(point.currency));
+    point.kind === 'cost' && point.unit === 'money' && point.metricId !== 'vercel.daily_billed_cost' &&
+    typeof point.currency === 'string' && currencies.has(point.currency));
   if (!costs.length) return [];
   const { results } = await db.prepare(`SELECT ${ruleColumns} FROM budget_rules WHERE connection_id = ?`)
     .bind(job.connectionId).all<BudgetRule>();
@@ -304,7 +306,7 @@ async function budgetSamples(db: D1Database, job: CollectionJob, points: readonl
     const recovery = subtractDecimal(amount, multiplyDecimal(rule.threshold, '0.95'));
     return {
       kind: 'budget_threshold', point, limitMetricId: null, amount, limit: rule.threshold, revision: rule.revision,
-      start: window.start, end: window.end,
+      measurement: window.measurement, start: window.start, end: window.end,
       crossed: crossed ? [{ id: crypto.randomUUID(), threshold: rule.threshold }] : [],
       recovered: recovery === '0' || recovery.startsWith('-') ? [rule.threshold] : []
     };
@@ -327,13 +329,15 @@ export async function thresholdAlertWrites(
   const samples = [...quotas, ...budgets];
   if (!samples.length) return [];
 
-  // Both statements run after the metric writes, within the guarded collection batch.
+  // All candidates are revalidated after metric writes in the same collection batch.
   const candidates = `WITH candidates AS (
     SELECT j.value ->> '$.kind' AS kind, j.value ->> '$.point.resourceId' AS resource,
       j.value ->> '$.point.metricId' AS metric, m.currency, m.unit,
       j.value ->> '$.amount' AS amount, j.value ->> '$.limit' AS limit_value,
       j.value ->> '$.start' AS period_start, j.value ->> '$.end' AS period_end,
-      j.value -> '$.crossed' AS crossed, j.value -> '$.recovered' AS recovered
+      j.value -> '$.crossed' AS crossed, j.value -> '$.recovered' AS recovered,
+      j.value ->> '$.measurement' AS measurement, m.coverage, m.value AS point_value,
+      m.period_start AS point_period_start, m.period_end AS point_period_end, m.provider_updated_at AS point_provider_updated_at
     FROM connections c CROSS JOIN json_each(?1) j
     JOIN metric_current m ON m.connection_id = c.id AND m.resource_id = j.value ->> '$.point.resourceId'
       AND m.metric_id = j.value ->> '$.point.metricId' AND m.currency = COALESCE(j.value ->> '$.point.currency', '')
@@ -352,12 +356,16 @@ export async function thresholdAlertWrites(
             AND cap.reset_at = m.reset_at AND cap.period_start IS m.period_start AND cap.period_end IS m.period_end
             AND cap.reset_at = j.value ->> '$.end'))
         OR (j.value ->> '$.kind' = 'budget_threshold' AND m.kind = 'cost' AND m.unit = 'money'
+          AND m.coverage = j.value ->> '$.point.coverage'
+          AND m.period_start = j.value ->> '$.point.periodStart' AND m.period_end = j.value ->> '$.point.periodEnd'
+          AND m.provider_updated_at IS (j.value ->> '$.point.providerUpdatedAt')
           AND EXISTS (SELECT 1 FROM budget_rules r WHERE r.connection_id = c.id AND r.resource_id = m.resource_id
-          AND r.metric_id = m.metric_id AND r.currency = m.currency AND r.coverage = m.coverage AND r.revision = j.value ->> '$.revision'))
+          AND r.metric_id = m.metric_id AND r.currency = m.currency AND r.coverage = m.coverage
+          AND r.measurement = j.value ->> '$.measurement' AND r.revision = j.value ->> '$.revision'))
       )
   )`;
   const args = [JSON.stringify(samples), job.connectionId, job.generation, job.leaseToken, job.observedAt, providerId];
-  return [
+  const writes = [
     db.prepare(`${candidates}
       UPDATE threshold_alerts AS a SET resolved_at = ?5 WHERE a.connection_id = ?2 AND a.resolved_at IS NULL
       AND EXISTS (SELECT 1 FROM candidates v
@@ -374,4 +382,19 @@ export async function thresholdAlertWrites(
       ON CONFLICT(connection_id, kind, resource_id, metric_id, currency, period_end, threshold) DO NOTHING
     `).bind(...args)
   ];
+  if (budgets.length) {
+    writes.push(db.prepare(`${candidates}
+      INSERT INTO budget_observations (connection_id, resource_id, metric_id, currency, generation, coverage, measurement,
+        period_start, period_end, amount, observed_at, point_value, point_period_start, point_period_end, point_provider_updated_at)
+      SELECT ?2, resource, metric, currency, ?3, coverage, measurement, period_start, period_end, amount, ?5,
+        point_value, point_period_start, point_period_end, point_provider_updated_at FROM candidates WHERE kind = 'budget_threshold'
+      ON CONFLICT(connection_id,resource_id,metric_id,currency) DO UPDATE SET
+        generation = excluded.generation, coverage = excluded.coverage, measurement = excluded.measurement,
+        period_start = excluded.period_start, period_end = excluded.period_end, amount = excluded.amount,
+        observed_at = excluded.observed_at, point_value = excluded.point_value, point_period_start = excluded.point_period_start,
+        point_period_end = excluded.point_period_end, point_provider_updated_at = excluded.point_provider_updated_at
+      WHERE excluded.generation <> budget_observations.generation OR excluded.observed_at >= budget_observations.observed_at
+    `).bind(...args));
+  }
+  return writes;
 }

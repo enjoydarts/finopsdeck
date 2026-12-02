@@ -1,0 +1,253 @@
+<script lang="ts">
+  import { formatDateTime, formatNumber, formatQuantity, t, type Locale } from '$lib/i18n';
+  import { formatAlertValue } from '$lib/alert-values';
+  import { metricName, metricUnit, providerName } from '$lib/ui/measurements';
+  import type { DashboardResourceOutlook } from '$lib/server/dashboard-resource-outlook';
+
+  let { locale, timeZone, resourceOutlook }: {
+    locale: Locale;
+    timeZone: string;
+    resourceOutlook: DashboardResourceOutlook;
+  } = $props();
+
+  let balances = $derived(resourceOutlook.balances);
+  let allowances = $derived(resourceOutlook.allowances);
+  let freeQuotas = $derived(resourceOutlook.freeQuotas);
+  const balanceReasons = {
+    projected: 'metric.unavailable',
+    connection_unavailable: 'dashboard.balanceConnectionUnavailable',
+    missing_balance: 'dashboard.noBalances',
+    stale_balance: 'dashboard.stale',
+    freeze_unknown: 'dashboard.balanceFreezeUnknown',
+    frozen: 'forecast.balanceFrozen',
+    nonpositive_balance: 'forecast.balanceDepleted',
+    incomplete_history: 'forecast.incomplete',
+    no_drain: 'forecast.noRecentUsage',
+    beyond_horizon: 'forecast.beyondHorizon'
+  } as const;
+  const allowanceReasons = {
+    projected: 'metric.unavailable',
+    at_limit: 'forecast.atLimit',
+    below_limit: 'forecast.belowLimit',
+    no_usage: 'forecast.noRecentUsage',
+    stale: 'forecast.noProjectedDate',
+    insufficient_history: 'dashboard.allowanceHistory'
+  } as const;
+
+  function quantity(value: string | null, unit: string, currency: string | null) {
+    if (value === null) return t(locale, 'common.unavailable');
+    if (currency) return formatAlertValue(locale, value, currency, unit);
+    if (unit === 'bytes' || unit === 'ms') return formatQuantity(locale, value, unit);
+    const fractionDigits = value.split('.')[1]?.length ?? 0;
+    const amount = fractionDigits > 100 ? value : formatNumber(locale, value, { maximumFractionDigits: fractionDigits });
+    return amount + ' ' + metricUnit(locale, { unit, currency });
+  }
+
+  function exactQuantity(value: string | null, unit: string, currency: string | null) {
+    return value !== null && !currency && (unit === 'bytes' || unit === 'ms')
+      ? value + ' ' + metricUnit(locale, { unit, currency }) : undefined;
+  }
+</script>
+
+{#snippet scope(providerId: string, connectionId: string, connectionLabel: string, scopeName: string)}
+  <p class="table-secondary">
+    {providerName(locale, providerId)} · <a href={'/connections/' + encodeURIComponent(connectionId)}>{connectionLabel}</a> ·
+    {scopeName === 'account' ? t(locale, 'metric.account') : scopeName}
+  </p>
+{/snippet}
+
+{#snippet instant(value: string)}
+  <time datetime={value}>{formatDateTime(locale, timeZone, value)}</time>
+{/snippet}
+
+{#snippet allowanceValues(used: string | null, limit: string | null, percent: string | null, unit: string, currency: string | null, progressLabel?: string)}
+  <dl class="resource-values">
+    <div>
+      <dt>{t(locale, 'providers.capabilityUsage')}</dt>
+      <dd title={exactQuantity(used, unit, currency)}>{quantity(used, unit, currency)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'metric.limit')}</dt>
+      <dd title={exactQuantity(limit, unit, currency)}>{quantity(limit, unit, currency)}</dd>
+    </div>
+    {#if percent !== null}
+      <div>
+        <dt>{t(locale, 'usage.utilization')}</dt>
+        <dd title={percent + '%'}>
+          {formatNumber(locale, percent, { maximumSignificantDigits: 4, roundingMode: 'trunc' })}%
+          {#if progressLabel}
+            <progress class={{ 'over-limit': Number(percent) >= 100 }} max="100" value={Math.min(100, Number(percent))}
+              aria-label={progressLabel + ' · ' + t(locale, 'usage.utilization')}></progress>
+          {/if}
+        </dd>
+      </div>
+    {/if}
+  </dl>
+{/snippet}
+
+<section class="panel" id="dashboard-resource-outlook" aria-labelledby="dashboard-resource-outlook-title">
+  <header class="panel-heading">
+    <h2 id="dashboard-resource-outlook-title">{t(locale, 'dashboard.resourceOutlook')}</h2>
+  </header>
+  <div class="resource-grid">
+    <section data-resource-kind="balance" data-resource-report={balances ? balances.truncated ? 'truncated' : 'ready' : 'unavailable'}
+      aria-labelledby="dashboard-wallet-title">
+      <header class="resource-heading">
+        <h3 id="dashboard-wallet-title">{t(locale, 'forecast.balanceTitle')}</h3>
+        <a href={balances?.rows.length || balances?.truncated ? '/costs#balance-forecast-title' : '/costs'}>{t(locale, 'nav.costs')}</a>
+      </header>
+      {#if !balances}
+        <p class="resource-note">{t(locale, 'dashboard.resourceUnavailable')}</p>
+      {:else if balances.rows.length}
+        <ul class="resource-list">
+          {#each balances.rows as row (JSON.stringify([row.connectionId, row.resourceId, row.metricId, row.currency]))}
+            <li data-resource-state={row.reason} data-resource-connection={row.connectionId}>
+              <h4>{metricName(locale, row)}</h4>
+              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.resourceId)}
+              <dl class="resource-values">
+                <div>
+                  <dt>{t(locale, 'balanceRules.observed')}</dt>
+                  <dd>{row.balance ? formatAlertValue(locale, row.balance.amount, row.balance.currency, 'money') : t(locale, 'common.unavailable')}</dd>
+                </div>
+                <div>
+                  <dt>{t(locale, 'forecast.exhaustionAt')}</dt>
+                  <dd>
+                    {#if row.exhaustionAt}
+                      <time datetime={row.exhaustionAt} data-resource-projection>{formatDateTime(locale, timeZone, row.exhaustionAt)}</time>
+                    {:else}
+                      {t(locale, balanceReasons[row.reason])}
+                    {/if}
+                  </dd>
+                </div>
+              </dl>
+              {#if row.observedAt}
+                <p class="table-secondary">{t(locale, 'metric.observed')} · {@render instant(row.observedAt)}</p>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if balances.rows.some(row => row.exhaustionAt)}
+          <p class="resource-note">{t(locale, 'forecast.balanceDescription')}</p>
+        {/if}
+        {#if balances.more || balances.truncated}<p class="resource-note">{t(locale, 'dashboard.moreInReport')}</p>{/if}
+      {:else if balances.truncated}
+        <p class="resource-note">{t(locale, 'forecast.tooManyResourceSeries')}</p>
+      {:else}
+        <p class="resource-note">{t(locale, 'dashboard.balanceOutlookEmpty')}</p>
+      {/if}
+    </section>
+
+    <section data-resource-kind="allowance" data-resource-report={allowances ? allowances.truncated ? 'truncated' : 'ready' : 'unavailable'}
+      aria-labelledby="dashboard-allowance-title">
+      <header class="resource-heading">
+        <h3 id="dashboard-allowance-title">{t(locale, 'forecast.allowanceTitle')}</h3>
+        <a href={allowances?.rows.length || allowances?.truncated ? '/usage#allowance-forecast-title' : '/usage'}>{t(locale, 'nav.usage')}</a>
+      </header>
+      {#if !allowances}
+        <p class="resource-note">{t(locale, 'dashboard.resourceUnavailable')}</p>
+      {:else if allowances.rows.length}
+        <ul class="resource-list">
+          {#each allowances.rows as row (JSON.stringify([row.connectionId, row.scopeId, row.metricId]))}
+            {@const metric = metricName(locale, row)}
+            <li data-resource-state={row.reason} data-resource-connection={row.connectionId}>
+              <h4>{metric}</h4>
+              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.scopeId)}
+              <p class="table-secondary">{t(locale, 'providerDashboard.quotaIncluded')}</p>
+              {#if row.reason === 'stale'}
+                <p class="table-secondary">{t(locale, 'dashboard.allowanceStaleReading')}</p>
+              {/if}
+              {@render allowanceValues(row.used, row.limit, row.utilizationPercent, row.unit, null,
+                row.reason === 'stale' ? undefined : metric)}
+              <dl class="resource-values">
+                <div>
+                  <dt>{t(locale, 'forecast.limitAt')}</dt>
+                  <dd>
+                    {#if row.projectedLimitAt}
+                      <time datetime={row.projectedLimitAt} data-resource-projection>{formatDateTime(locale, timeZone, row.projectedLimitAt)}</time>
+                    {:else}
+                      {t(locale, allowanceReasons[row.reason])}
+                    {/if}
+                  </dd>
+                </div>
+              </dl>
+              <p class="table-secondary">{t(locale, 'metric.resetAt')} · {@render instant(row.resetAt)}</p>
+              <p class="table-secondary">{t(locale, 'metric.observed')} · {@render instant(row.observedAt)}</p>
+            </li>
+          {/each}
+        </ul>
+        {#if allowances.more || allowances.truncated}<p class="resource-note">{t(locale, 'dashboard.moreInReport')}</p>{/if}
+      {:else if allowances.truncated}
+        <p class="resource-note">{t(locale, 'forecast.tooManyResourceSeries')}</p>
+      {:else}
+        <p class="resource-note">{t(locale, 'dashboard.allowanceOutlookEmpty')}</p>
+      {/if}
+    </section>
+
+    <section data-resource-kind="quota" aria-labelledby="dashboard-free-quotas-title">
+      <header class="resource-heading">
+        <h3 id="dashboard-free-quotas-title">{t(locale, 'dashboard.otherFreeQuotas')}</h3>
+        <a href="/usage#quotas">{t(locale, 'providers.capabilityQuota')}</a>
+      </header>
+      {#if freeQuotas.rows.length}
+        <ul class="resource-list">
+          {#each freeQuotas.rows as row (JSON.stringify([row.connectionId, row.providerId, row.metricKey, row.scope, row.scopeId,
+            row.kind, row.unit, row.currency, row.windowType, row.windowCadence, row.windowId, row.windowStart, row.windowEnd,
+            row.resetAt, row.timezone, row.sourceRef]))}
+            {@const metric = metricName(locale, { providerId: row.providerId, metricId: row.metricKey })}
+            <li data-resource-state={row.availability} data-resource-connection={row.connectionId}>
+              <h4>{metric}</h4>
+              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.resourceName ?? row.scopeId)}
+              <p class="table-secondary">{t(locale, row.kind === 'free_tier' ? 'providerDashboard.quotaFree' : 'providerDashboard.quotaIncluded')}</p>
+              {@render allowanceValues(row.used, row.limit, row.utilizationPercent, row.unit, row.currency, metric)}
+              {#if row.resetAt}
+                <p class="table-secondary">{t(locale, 'metric.resetAt')} · {@render instant(row.resetAt)}</p>
+              {:else if row.windowEnd}
+                <p class="table-secondary">{t(locale, 'metric.periodEnd')} · {@render instant(row.windowEnd)}</p>
+              {/if}
+              <p class="table-secondary">{t(locale, 'metric.observed')} · {@render instant(row.observedAt)}</p>
+            </li>
+          {/each}
+        </ul>
+        {#if freeQuotas.more}<p class="resource-note">{t(locale, 'dashboard.moreInReport')}</p>{/if}
+      {:else}
+        <p class="resource-note">{t(locale, 'dashboard.freeQuotasEmpty')}</p>
+      {/if}
+    </section>
+  </div>
+</section>
+
+<style>
+  .resource-grid { display: grid; }
+  .resource-grid > section { min-inline-size: 0; overflow-wrap: anywhere; }
+  .resource-grid > section + section { border-block-start: 1px solid var(--border); }
+  .resource-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: .3rem .7rem;
+    padding: .85rem 1rem .5rem;
+  }
+  .resource-heading h3 { font-size: .95rem; }
+  .resource-heading a { font-size: .85rem; }
+  .resource-list { margin: 0; padding: 0; list-style: none; }
+  .resource-list > li { display: grid; gap: .22rem; padding: .65rem 1rem; }
+  .resource-list > li + li { border-block-start: 1px solid var(--border); }
+  .resource-list h4 { margin: 0; font-size: .92rem; font-weight: 600; }
+  .resource-values {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem .8rem;
+    margin-block: .15rem;
+    font-size: .85rem;
+  }
+  .resource-values dt, .resource-note { color: var(--muted); }
+  .resource-values dd { font-weight: 630; font-variant-numeric: tabular-nums; }
+  progress { display: block; inline-size: 6rem; max-inline-size: 100%; block-size: .45rem; margin-block-start: .2rem; accent-color: var(--primary); }
+  progress.over-limit { accent-color: var(--warning); }
+  .resource-note { margin: 0 1rem .75rem; font-size: .85rem; }
+  @media (min-width: 950px) {
+    .resource-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .resource-grid > section + section { border-block-start: 0; border-inline-start: 1px solid var(--border); }
+  }
+</style>

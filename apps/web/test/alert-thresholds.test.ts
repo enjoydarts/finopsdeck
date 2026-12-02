@@ -13,7 +13,9 @@ import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
 import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
-import { budgetRuleSettings, quotaAlertSettings, saveBudgetRule, saveQuotaAlertSettings } from '../src/lib/server/alert-thresholds.ts';
+import { loadDashboardBudget } from '../src/lib/server/dashboard-budget.ts';
+import { budgetRuleSettings, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings,
+  thresholdAlertWrites } from '../src/lib/server/alert-thresholds.ts';
 import { drainNotificationOutbox, queueNotificationTest, saveNotificationChannel } from '../src/lib/server/notifications.ts';
 
 const slack = 'https://hooks.slack.com/services/T12345678/B12345678/' + 'x'.repeat(24);
@@ -59,7 +61,8 @@ async function fixture(provider: string, credentials: Record<string, string> = {
   async function collect(observedAt: string, response: unknown, newLease?: () => void,
     receivedAt: string | (() => string) = observedAt, historyDate?: string) {
     const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt, historyDate };
-    sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
+    sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL, last_attempt_at=?')
+      .run(job.leaseToken, Date.now() + 60_000, Date.parse(observedAt));
     const fetcher = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
       if (typeof response === 'function') return response(input, init);
@@ -702,6 +705,167 @@ function openaiCost(date: string, value: string, currency = 'usd') {
     ]
   };
 }
+
+test('dashboard budget uses the collector assessment as of its receipt and keeps zero distinct from unavailable', async () => {
+  const {sqlite, db, collect, all} = await fixture('openai');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const dayOne = '2026-11-02T10:00:00.000Z', zeroAt = '2026-11-02T11:00:00.000Z';
+  await collect(dayOne,openaiCost('2026-11-01','12'));
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db,target,'','1.000000000000000001',false),'saved');
+  await collect(zeroAt,openaiCost('2026-11-01','0'));
+  assert.deepEqual(all('SELECT amount,observed_at FROM budget_observations'),[{amount:'0',observed_at:zeroAt}]);
+  const row = async (at: string) => (await loadDashboardBudget(db,{now:new Date(at)})).rows[0];
+  assert.deepEqual(await row(zeroAt),{connectionId:'c',connectionLabel:'Private account',providerId:'openai',resourceId:target.resourceId,
+    metricId:target.metricId,currency:'USD',threshold:'1.000000000000000001',amount:'0',difference:'1.000000000000000001',
+    state:'ready',periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z',observedAt:zeroAt});
+  const reading = async (at: string) => {
+    const {state,amount,difference,observedAt} = await row(at);
+    return [state,amount,difference,observedAt];
+  };
+  assert.deepEqual(await reading(dayOne),['waiting',null,null,null]);
+  assert.deepEqual(await reading('2026-11-02T13:00:00.000Z'),['stale',null,null,zeroAt]);
+  const next = '2026-11-03T10:00:00.000Z';
+  await collect(next,openaiCost('2026-11-02','7.000000000000000002'));
+  assert.deepEqual(await reading(next),['ready','7.000000000000000002','-6.000000000000000001',next]);
+  const [{revision}] = all('SELECT revision FROM budget_rules');
+  assert.equal(await saveBudgetRule(db,target,String(revision),'20',false),'saved');
+  assert.deepEqual(await reading(next),['ready','7.000000000000000002','12.999999999999999998',next]);
+  // An independent historical correction arrives after this assessment.
+  const correction = '2026-11-03T10:05:00.000Z', refreshed = '2026-11-03T10:10:00.000Z';
+  sqlite.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,currency,kind,value,unit,source,quality,
+    coverage,completeness,observed_at,period_start,period_end)
+    SELECT connection_id,resource_id,metric_id,currency,kind,'2',unit,source,quality,coverage,completeness,?,period_start,period_end
+    FROM observations WHERE kind='cost' AND observed_at=?`).run(correction,zeroAt);
+  assert.deepEqual(await reading(correction),['ready','7.000000000000000002','12.999999999999999998',next]);
+  await collect(refreshed,openaiCost('2026-11-02','7.000000000000000002'));
+  assert.deepEqual(await reading(refreshed),['ready','9.000000000000000002','10.999999999999999998',refreshed]);
+  assert.deepEqual(await reading('2026-12-01T00:00:00.000Z'),['waiting',null,null,null]);
+  sqlite.exec("UPDATE connections SET status='paused'");
+  assert.deepEqual(await reading(next),['paused',null,null,null]);
+  sqlite.exec("UPDATE connections SET status='connected',generation=1");
+  assert.deepEqual(await reading(next),['waiting',null,null,null]);
+  sqlite.exec("UPDATE connections SET generation=0");
+  const late = '2026-11-05T10:00:00.000Z';
+  await collect(late,openaiCost('2026-11-04','100'));
+  assert.deepEqual(await reading(late),['waiting',null,null,null]);
+  const [{revision:updated}] = all('SELECT revision FROM budget_rules');
+  assert.equal(await removeBudgetRule(db,target,String(updated)),true);
+  assert.equal(await saveBudgetRule(db,target,'','20',false),'saved');
+  assert.deepEqual(all('SELECT amount FROM budget_observations'),[]);
+  assert.deepEqual(await reading(late),['waiting',null,null,null]);
+});
+
+test('budget assessment writes recheck the rule, lease, generation and current cost evidence inside the collector batch', async () => {
+  const {sqlite,db,all,collect} = await fixture('digitalocean');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const initial = '2026-11-29T09:00:00.000Z', observedAt = '2026-11-29T10:00:00.000Z';
+  await collect(initial,{month_to_date_usage:'10',generated_at:initial});
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db,target,'','5',false),'saved');
+  const job = {connectionId:'c',generation:0,leaseToken:'lease',observedAt};
+  const point = {resourceId:target.resourceId,metricId:target.metricId,currency:'USD',kind:'cost',unit:'money',
+    source:'api',quality:'actual',completeness:'complete',coverage:'account',observedAt,providerUpdatedAt:initial,
+    value:'3.000000000000000001',periodStart:'2026-11-01T00:00:00.000Z',periodEnd:'2026-12-01T00:00:00.000Z'} as const;
+  sqlite.exec("UPDATE connections SET lease_token='lease',status='connected',last_error=NULL");
+  sqlite.prepare("UPDATE metric_current SET value=?,observed_at=? WHERE kind='cost'").run(point.value,observedAt);
+  const writes = await thresholdAlertWrites(db,job,'digitalocean',[point]);
+  const changes = [
+    "UPDATE connections SET lease_token='other'", 'UPDATE connections SET generation=1', "UPDATE connections SET status='paused'",
+    "UPDATE budget_rules SET revision='edited'", "UPDATE budget_rules SET measurement='daily'",
+    "UPDATE metric_current SET value='3'", "UPDATE metric_current SET source='fixture'", "UPDATE metric_current SET quality='estimated'",
+    "UPDATE metric_current SET coverage='resource'", "UPDATE metric_current SET currency='EUR'",
+    "UPDATE metric_current SET period_end='2026-12-02'", "UPDATE metric_current SET provider_updated_at=NULL",
+    "UPDATE metric_current SET observed_at='2026-11-29T11:00:00.000Z'"
+  ];
+  for (const change of changes) {
+    sqlite.exec('SAVEPOINT state');
+    sqlite.exec(change);
+    // The production batch executes SQL prepared before a concurrent rules/lease change.
+    for (const write of writes) await write.run();
+    assert.deepEqual(all('SELECT amount FROM budget_observations'),[],change);
+    sqlite.exec('ROLLBACK TO state');
+    sqlite.exec('RELEASE state');
+  }
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'),[{amount:point.value}]);
+  for (const change of changes.slice(4)) {
+    sqlite.exec('SAVEPOINT state');
+    sqlite.exec(change);
+    const {rows:[row]} = await loadDashboardBudget(db,{now:new Date(observedAt)});
+    assert.deepEqual([row.state,row.amount,row.observedAt],['waiting',null,null],change);
+    sqlite.exec('ROLLBACK TO state');
+    sqlite.exec('RELEASE state');
+  }
+});
+
+test('an entire previous UTC month received on day one cannot supply a current-month budget', async () => {
+  const {sqlite,db,all,collect} = await fixture('openai');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  await collect('2026-11-02T10:00:00.000Z',openaiCost('2026-11-01','1'));
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db,target,'','100',false),'saved');
+  const history = sqlite.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,currency,kind,value,unit,source,
+    quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES ('c',?,?,'USD','cost','1','money','api','actual','account','complete',?,?,?)`);
+  for (let day = 2; day < 30; day++) {
+    const start = new Date(Date.UTC(2026,10,day)).toISOString();
+    const end = new Date(Date.UTC(2026,10,day + 1)).toISOString();
+    history.run(target.resourceId,target.metricId,end,start,end);
+  }
+  const received = '2026-12-01T09:00:00.000Z';
+  await collect(received,openaiCost('2026-11-30','1'));
+  assert.deepEqual(all('SELECT period_start,observed_at,amount FROM budget_observations'),[
+    {period_start:'2026-11-01T00:00:00.000Z',observed_at:received,amount:'30'}]);
+  const {rows:[rule]} = await loadDashboardBudget(db,{now:new Date(received)});
+  assert.deepEqual([rule.state,rule.amount,rule.observedAt,rule.periodStart],['waiting',null,null,'2026-12-01T00:00:00.000Z']);
+});
+
+test('a failed collection suppresses prior budget evidence and a partial collection can restore it',async () => {
+  const {db,sqlite,collect} = await fixture('digitalocean');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const prior = '2026-11-29T10:00:00.000Z', receipt = '2026-11-29T10:10:01.000Z';
+  const failed = '2026-11-29T10:20:00.000Z', recovered = '2026-11-29T10:30:01.000Z';
+  await collect(prior,{month_to_date_usage:'1',generated_at:prior});
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db,target,'','2',false),'saved');
+  const state = async (at: string) => {
+    const {rows:[{state,amount,difference,observedAt}]} = await loadDashboardBudget(db,{now:new Date(at)});
+    return [state,amount,difference,observedAt];
+  };
+  await collect(receipt,{month_to_date_usage:'1',generated_at:receipt});
+  assert.deepEqual(await state(receipt),['ready','1','1',receipt]);
+  await collect(failed,() => new Response(null,{status:503}));
+  assert.deepEqual(await state(failed),['collection_error',null,null,receipt]);
+  sqlite.exec('UPDATE connections SET last_attempt_at=NULL');
+  assert.deepEqual(await state(failed),['collection_error',null,null,receipt]);
+  sqlite.exec('DELETE FROM budget_observations');
+  assert.deepEqual(await state(failed),['collection_error',null,null,null]);
+  await collect('2026-11-29T10:30:00.000Z',{month_to_date_usage:'0',generated_at:recovered},undefined,recovered);
+  // An independent endpoint can fail even though the current snapshot measured this cost.
+  sqlite.exec("UPDATE connections SET status='partial',last_error='upstream_error'");
+  assert.deepEqual(await state(recovered),['ready','0','2',recovered]);
+});
+
+test('dashboard budget preview picks exceeded bills within its bounded rule sample and omits synthetic sources', async () => {
+  const {sqlite,db,collect} = await fixture('digitalocean');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const at = '2026-11-29T10:00:00.000Z';
+  await collect('2026-11-29T09:00:00.000Z',{month_to_date_usage:'1',generated_at:'2026-11-29T09:00:00.000Z'});
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db,target,'','1',false),'saved');
+  await collect(at,{month_to_date_usage:'1.000000000000000001',generated_at:at});
+  const insert = sqlite.prepare("INSERT INTO budget_rules VALUES (?,?,'example.cost','JPY','resource','daily','10',0,'initial')");
+  for (let i = 0; i < 8; i++) insert.run('c','a' + i);
+  sqlite.exec("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('a','fixture','Demo','connected','2026-01-01',0)");
+  insert.run('a','a');
+  const {rows,more} = await loadDashboardBudget(db,{now:new Date(at)});
+  assert.equal(more,true);
+  assert.equal(rows.length,8);
+  assert.deepEqual(rows.map(row => row.resourceId),[target.resourceId,'a0','a1','a2','a3','a4','a5','a6']);
+  assert.equal(rows[0].difference,'-0.000000000000000001');
+  assert.ok(rows.every(row => row.providerId === 'digitalocean'));
+});
 
 test('daily billing replaces repeat samples and stops at a missing day, independently per currency', async () => {
   const { sqlite, db, all, collect } = await fixture('openai');

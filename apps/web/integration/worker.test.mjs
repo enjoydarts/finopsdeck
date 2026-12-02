@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { formatMoney } from '../../../packages/i18n/src/index.ts';
+import { formatMoney, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
@@ -1220,6 +1220,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const comparisonNow = new Date();
     const comparisonReceived = comparisonNow.toISOString();
     const comparisonToday = comparisonReceived.slice(0,10);
+    const {periodStart: budgetMonthStart, periodEnd: budgetMonthEnd} = utcCalendarMonth(comparisonReceived);
     const monthComparison = getCostChangeWindows('monthToDate',comparisonNow);
     const monthlyEvidence = [];
     for (const amountSide of ['previous','current']) {
@@ -1241,7 +1242,33 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await writeFile(monthlyFixture,`${snapshotRows}
       INSERT INTO fixed_contracts(id,name,billing_mode,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
         VALUES ('d0000000-0000-4000-8000-000000000023','Independent EUR fixed fee','manual','monthly',
-          '${comparisonToday}','${comparisonToday}','29.123456','EUR','included');`);
+          '${comparisonToday}','${comparisonToday}','29.123456','EUR','included');
+      UPDATE connections SET status='connected',last_collected_at='${comparisonReceived}' WHERE id='redis-fixture';
+      UPDATE connections SET status='partial',last_attempt_at=${comparisonNow.getTime()} WHERE id='d1-fixture';
+      INSERT INTO budget_rules(connection_id,resource_id,metric_id,currency,coverage,measurement,threshold,notify,revision)
+        VALUES ('redis-fixture','redis/example','upstash.monthly_cost','USD','resource','monthly','10',0,'fixture'),
+          ('paused-fixture','account','cloudflare.daily_billed_usage_cost','USD','account','daily','20',0,'fixture'),
+          ('d1-fixture','account','cloudflare.daily_billed_usage_cost','USD','account','daily','30',0,'fixture');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,
+        completeness,observed_at,period_start,period_end,provider_updated_at)
+        VALUES ('redis-fixture','redis/example','upstash.monthly_cost','cost','13.005','money','USD','api','actual','resource',
+          'complete','${comparisonReceived}','${budgetMonthStart}','${budgetMonthEnd}','${comparisonReceived}');
+      INSERT INTO budget_observations(connection_id,resource_id,metric_id,currency,generation,coverage,measurement,
+        period_start,period_end,amount,observed_at,point_value,point_period_start,point_period_end,point_provider_updated_at)
+        VALUES ('redis-fixture','redis/example','upstash.monthly_cost','USD',0,'resource','monthly',
+          '${budgetMonthStart}','${budgetMonthEnd}','13.005','${comparisonReceived}','13.005','${budgetMonthStart}',
+          '${budgetMonthEnd}','${comparisonReceived}');
+      INSERT INTO quota_windows(connection_id,scope,scope_id,metric_key,kind,unit,window_type,origin,window_id,
+        used,quota_limit,limit_kind,window_start,observed_at,quality,coverage,source_ref)
+        VALUES ('d1-fixture','account','account/billing-period/${currentCycle}','cloudflare.workers_standard_metered_cpu_ms',
+          'included','ms','billing','provider','start:${currentCycle}','1024','8000','finite','${currentCycle}',
+          '${comparisonReceived}','actual','complete','cloudflare.billable-usage.workers-standard-cpu_ms');
+      INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at)
+        VALUES ('twilio-balance-usd','twilio','USD wallet fixture','connected','${comparisonReceived}',${comparisonNow.getTime()+3600_000},'${comparisonReceived}'),
+          ('twilio-balance-eur','twilio','EUR wallet fixture','connected','${comparisonReceived}',${comparisonNow.getTime()+3600_000},'${comparisonReceived}');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+        VALUES ('twilio-balance-usd','account','twilio.account_balance','balance','0','money','USD','api','actual','account','complete','${comparisonReceived}'),
+          ('twilio-balance-eur','account','twilio.account_balance','balance','987654321012345.0123456789','money','EUR','api','actual','account','complete','${comparisonReceived}');`);
     execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',monthlyFixture],
       {env,timeout:25000,stdio:['ignore','pipe','pipe']});
     const monthlyOverview = await request('/');
@@ -1249,6 +1276,36 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const monthlyHtml = await monthlyOverview.text();
     assert.match(monthlyHtml,/id="dashboard-month-comparison"/);
     assert.match(monthlyHtml,/id="dashboard-month-forecast"/);
+    const budgetPanel = monthlyHtml.match(/<section\b[^>]*id="dashboard-budget-progress"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.ok(budgetPanel);
+    const readyBudget = budgetPanel.match(/<li\b(?=[^>]*data-budget-connection="redis-fixture")[^>]*>[\s\S]*?<\/li>/)?.[0] ?? '';
+    assert.match(readyBudget,/data-budget-state="ready"/);
+    assert.match(readyBudget,/data-budget-currency="USD"/);
+    assert.match(readyBudget,/data-budget-amount="13\.005"/);
+    assert.match(readyBudget,/data-budget-difference="-3\.005"/);
+    assert.ok(readyBudget.includes(formatAlertValue('ja','3.005','USD','money')));
+    const pausedBudget = budgetPanel.match(/<li\b(?=[^>]*data-budget-connection="paused-fixture")[^>]*>[\s\S]*?<\/li>/)?.[0] ?? '';
+    assert.match(pausedBudget,/data-budget-state="paused"/);
+    assert.doesNotMatch(pausedBudget,/data-budget-(amount|difference)=/);
+    const failedBudget = budgetPanel.match(/<li\b(?=[^>]*data-budget-connection="d1-fixture")[^>]*>[\s\S]*?<\/li>/)?.[0] ?? '';
+    assert.match(failedBudget,/data-budget-state="collection_error"/);
+    assert.doesNotMatch(failedBudget,/data-budget-(amount|difference)=/);
+    assert.match(budgetPanel,/href="\/alerts\/rules#budget-rules"/);
+    assert.match(monthlyHtml,/id="dashboard-resource-outlook"/);
+    assert.match(monthlyHtml,/<li\b(?=[^>]*data-resource-connection="matmul-fixture")(?=[^>]*data-resource-state="projected")[^>]*>/);
+    assert.match(monthlyHtml,/<li\b(?=[^>]*data-resource-connection="turso-fixture")(?=[^>]*data-resource-state="at_limit")[^>]*>/);
+    assert.equal([...monthlyHtml.matchAll(/data-resource-connection="turso-fixture"/g)].length,1);
+    const includedQuota = monthlyHtml.match(/<li\b(?=[^>]*data-resource-connection="d1-fixture")(?=[^>]*data-resource-state="available")[^>]*>[\s\S]*?<\/li>/)?.[0] ?? '';
+    assert.ok(includedQuota.includes(formatQuantity('ja','1024','ms')));
+    for (const [currency, amount] of [['USD','0'],['EUR','987654321012345.0123456789']]) {
+      const connection = 'twilio-balance-' + currency.toLowerCase();
+      const balance = monthlyHtml.match(new RegExp(`<li\\b(?=[^>]*data-overview-balance-connection="${connection}")[^>]*>[\\s\\S]*?<\\/li>`))?.[0] ?? '';
+      assert.ok(balance.includes(`data-overview-balance-currency="${currency}"`));
+      assert.ok(balance.includes(`data-overview-balance-amount="${amount}"`));
+      assert.ok(balance.includes(formatAlertValue('ja',amount,currency,'money')));
+      assert.ok(balance.includes(`href="/connections/${connection}"`));
+    }
+    assert.doesNotMatch(monthlyHtml,/data-overview-balance-connection="matmul-fixture"/);
     assert.match(monthlyHtml,/data-forecast-fixed-currency="EUR"/);
     assert.ok(monthlyHtml.includes(formatAlertValue('ja','29.123456','EUR','money')));
     if (monthComparison) {
@@ -1274,11 +1331,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
     assert.equal(firstConnections.meta.nextCursor,'100');
     const secondConnections = await (await request('/api/v1/connections?limit=100&cursor=100')).json();
-    // The two OCI connections join the 105 preexisting fixtures in this pagination check.
-    assert.equal(secondConnections.data.length,7);
+    // The two OCI connections and two balance connections join the other 105 fixtures.
+    assert.equal(secondConnections.data.length,9);
     assert.equal(secondConnections.meta.nextCursor,null);
     const listedIds = new Set([...firstConnections.data,...secondConnections.data].map(({id}) => id));
-    assert.equal(listedIds.size,107);
+    assert.equal(listedIds.size,109);
     assert.ok(listedIds.has(ociConnection) && listedIds.has(relatedOciConnection));
     const connectionsList = await (await request('/connections')).text();
     assert.match(connectionsList,/Beyond 100 connections/);
