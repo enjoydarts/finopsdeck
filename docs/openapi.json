@@ -2004,7 +2004,11 @@
           "forecast",
           "quality",
           "reason",
+          "observedDays",
+          "scenarioRange",
+          "backtest",
           "observedThrough",
+          "lastObservedAt",
           "method"
         ],
         "properties": {
@@ -2063,10 +2067,71 @@
               "stale_history"
             ]
           },
+          "observedDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31,
+            "description": "Distinct comparable UTC days with a recorded reading."
+          },
+          "scenarioRange": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "low",
+                  "high"
+                ],
+                "properties": {
+                  "low": {
+                    "$ref": "#/components/schemas/Money"
+                  },
+                  "high": {
+                    "$ref": "#/components/schemas/Money"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monthly totals at the observed minimum and maximum daily usage rates for the remaining days."
+          },
+          "backtest": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "scoredDays",
+                  "meanAbsoluteError"
+                ],
+                "properties": {
+                  "scoredDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 28
+                  },
+                  "meanAbsoluteError": {
+                    "$ref": "#/components/schemas/Money"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Retrospective mean absolute error of one-day variable usage forecasts on the latest observed revisions."
+          },
           "observedThrough": {
             "type": "string",
             "format": "date",
             "description": "End-exclusive UTC date of the observed interval."
+          },
+          "lastObservedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Latest observation time among the selected readings."
           },
           "method": {
             "const": "utc_daily_usage_run_rate"

@@ -15,6 +15,8 @@ export const messageParamNames = {
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "dashboard.seriesCount": ["count"],
+  "forecast.backtestDays": ["count"],
+  "forecast.rangeAmounts": ["high","low"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],
   "providerDashboard.billingCycleRange": ["end","start"],

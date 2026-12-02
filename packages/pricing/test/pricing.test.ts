@@ -51,7 +51,10 @@ const february: ForecastInput = {
   days:[{date:'2024-02-01',variable:usd('0')},{date:'2024-02-02',variable:usd('2')},{date:'2024-02-03',variable:usd('1')}]
 };
 test('leap-month forecast uses complete UTC days and charges a period fee once', () => {
-  assert.deepEqual(forecastCost(february),{forecast:usd('39'),quality:'forecast',reason:'projected'});
+  assert.deepEqual(forecastCost(february), {
+    forecast:usd('39'), quality:'forecast', reason:'projected', observedDays:3,
+    scenarioRange:{low:usd('13'), high:usd('65')}, backtest:null
+  });
   const days = february.days.map(row=>({...row,variable:usd('0')}));
   assert.deepEqual(forecastCost({...february,days}).forecast,usd('10'));
   assert.deepEqual(forecastCost({...february,observedThrough:'2024-02-03',days:days.slice(0,2)}).reason,'insufficient_days');
@@ -65,4 +68,61 @@ test('forecast precision includes repeating ratios, high-scale inputs and negati
   assert.equal(forecastCost({...february,fixed:usd('0'),days:firstCharge('-1')}).forecast?.amount,'-9.666666666666666667');
   const days = firstCharge('0.00000000000000000003');
   assert.equal(forecastCost({...february,days,fixed:usd('0')}).forecast?.amount,'0.00000000000000000029');
+});
+
+test('scenario endpoints use only the remaining days at the observed extremes and include the fixed fee once', () => {
+  const input = {
+    ...february, periodEnd:'2024-02-06', fixed:usd('5.01'),
+    days: ['-2.5','0','3.75'].map((amount,i) => ({date:february.days[i]!.date, variable:usd(amount)}))
+  };
+  const result = forecastCost(input);
+  // Actual variable cost is 1.25. The remaining two days can each contribute -2.5 or 3.75.
+  assert.deepEqual(result.scenarioRange,{low:usd('1.26'), high:usd('13.76')});
+  assert.equal(result.observedDays, 3);
+  assert.equal(result.backtest, null);
+  const closed = forecastCost({...input,periodEnd:input.observedThrough});
+  assert.deepEqual(closed.scenarioRange, {low:usd('6.26'),high:usd('6.26')});
+  assert.deepEqual(closed.scenarioRange.low, closed.forecast);
+});
+
+test('backtest predicts each next day using earlier observations, independent of input order or the fixed fee', () => {
+  const days = ['2','2','2','10','-2'].map((amount,i) => ({
+    date:'2024-02-0' + (i + 1), variable:usd(amount)
+  }));
+  const four = forecastCost({...february,days:days.slice(0,4).reverse(), observedThrough:'2024-02-05'});
+  assert.deepEqual(four.backtest, {scoredDays:1,meanAbsoluteError:usd('8')});
+  const five = forecastCost({...february,days:days.toReversed(), observedThrough:'2024-02-06', fixed:usd('9876')});
+  // First prediction 2 vs 10; second prediction 4 vs -2. A fit using future data would differ.
+  assert.deepEqual(five.backtest, {scoredDays:2,meanAbsoluteError:usd('7')});
+  assert.equal(five.observedDays,5);
+});
+
+test('diagnostics count distinct valid same-currency observations and withhold scenarios for unusable inputs', () => {
+  const [one,two,three] = february.days;
+  for (const [input, count, reason] of [
+    [{...february,observedThrough:'2024-02-03',days:[one,two]},2,'insufficient_days'],
+    [{...february,days:[one,three]},2,'incomplete_history'],
+    [{...february,days:[one,one,three]},1,'incomplete_history'],
+    [{...february,days:[one,two,{...three,variable:{currency:'JPY',amount:'1'}}]},2,'mixed_currencies'],
+    [{...february,days:[one,two,{...three,date:'2024-03-02'}]},2,'incomplete_history']
+  ] as const) {
+    const result = forecastCost(input);
+    assert.equal(result.observedDays,count);
+    assert.equal(result.reason,reason);
+    assert.deepEqual([result.forecast,result.scenarioRange,result.backtest],[null,null,null]);
+  }
+});
+
+test('scenario bounds and retrospective error preserve native high-scale amounts', () => {
+  const unit = '0.000000000000000000000001';
+  const days = ['0','0','0',unit].map((amount,i) => ({
+    date:'2024-02-0' + (i + 1), variable:{currency:'JPY',amount}
+  }));
+  const result = forecastCost({...february, fixed:{currency:'JPY',amount:'9007199254740993'},
+    observedThrough:'2024-02-05',periodEnd:'2024-02-06', days});
+  assert.deepEqual(result.scenarioRange,{
+    low:{currency:'JPY',amount:'9007199254740993.000000000000000000000001'},
+    high:{currency:'JPY',amount:'9007199254740993.000000000000000000000002'}
+  });
+  assert.deepEqual(result.backtest,{scoredDays:1,meanAbsoluteError:{currency:'JPY',amount:unit}});
 });

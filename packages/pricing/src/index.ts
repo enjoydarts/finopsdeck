@@ -82,6 +82,12 @@ export interface Forecast {
   forecast: Money | null;
   quality: 'forecast' | 'unavailable';
   reason: 'projected' | 'insufficient_days' | 'incomplete_history' | 'mixed_currencies';
+  /** Unique in-window dates with a single valid observation in the forecast currency. */
+  observedDays: number;
+  /** Period totals if every remaining day's variable cost equals the observed minimum or maximum. */
+  scenarioRange: { low: Money; high: Money } | null;
+  /** Retrospective one-day variable-cost error after at least three earlier complete days. */
+  backtest: { scoredDays: number; meanAbsoluteError: Money } | null;
 }
 
 export function forecastCost(input: ForecastInput): Forecast {
@@ -90,20 +96,61 @@ export function forecastCost(input: ForecastInput): Forecast {
   const through = dateDay(input.observedThrough);
   if (end <= start || through < start || through > end) throw new RangeError('invalid_period');
   const fixed = money(input.fixed);
-  const missing = (reason: Forecast['reason']): Forecast => ({forecast:null,quality:'unavailable',reason});
   const elapsed = through - start;
-  if (elapsed < 3) return missing('insufficient_days');
-  if (input.days.length !== elapsed) return missing('incomplete_history');
-  let variable = '0';
-  const dates = new Set<string>();
+  let reason: Forecast['reason'] | null = elapsed < 3 ? 'insufficient_days'
+    : input.days.length !== elapsed ? 'incomplete_history' : null;
+  const amounts = new Map<number, string | null>();
   for (const day of input.days) {
-    const dayIndex = dateDay(day.date);
-    if (dayIndex < start || dayIndex >= through || dates.has(day.date)) return missing('incomplete_history');
-    const charge = money(day.variable);
-    if (charge.currency !== fixed.currency) return missing('mixed_currencies');
-    dates.add(day.date);
-    variable = addDecimal(variable,charge.amount);
+    try {
+      const dayIndex = dateDay(day.date);
+      if (dayIndex < start || dayIndex >= through) {
+        reason ??= 'incomplete_history';
+        continue;
+      }
+      if (amounts.has(dayIndex)) {
+        amounts.set(dayIndex, null);
+        reason ??= 'incomplete_history';
+        continue;
+      }
+      amounts.set(dayIndex, null);
+      const charge = money(day.variable);
+      if (charge.currency === fixed.currency) amounts.set(dayIndex, charge.amount);
+      else reason ??= 'mixed_currencies';
+    } catch (error) {
+      // An already unavailable projection can still count the other valid days.
+      if (!reason || !(error instanceof RangeError)) throw error;
+    }
   }
-  const amount = addDecimal(forecastRatio(variable, end - start, elapsed), fixed.amount);
-  return {forecast:{amount,currency:fixed.currency}, quality:'forecast', reason:'projected'};
+  if (reason) {
+    const observedDays = [...amounts.values()].filter(amount => amount !== null).length;
+    return { forecast:null, quality:'unavailable', reason, observedDays, scenarioRange:null, backtest:null };
+  }
+
+  let variable = '0';
+  let min = amounts.get(start)!;
+  let max = min;
+  let totalError = '0';
+  for (let i = 0; i < elapsed; i++) {
+    const actual = amounts.get(start + i)!;
+    if (i >= 3) {
+      // Score the same rounded prediction that the model could have issued on the previous day.
+      const predicted = forecastRatio(variable, 1, i);
+      const error = subtractDecimal(actual, predicted);
+      totalError = addDecimal(totalError, error.startsWith('-') ? error.slice(1) : error);
+    }
+    variable = addDecimal(variable, actual);
+    if (subtractDecimal(actual, min).startsWith('-')) min = actual;
+    if (subtractDecimal(max, actual).startsWith('-')) max = actual;
+  }
+  const inCurrency = (amount: string): Money => ({ amount, currency:fixed.currency });
+  const subtotal = addDecimal(variable, fixed.amount);
+  const remaining = String(end - through);
+  const scenario = (daily: string) => inCurrency(addDecimal(subtotal, multiplyDecimal(daily, remaining)));
+  const scoredDays = elapsed - 3;
+  return {
+    forecast:inCurrency(addDecimal(forecastRatio(variable, end - start, elapsed), fixed.amount)),
+    quality:'forecast', reason:'projected', observedDays:elapsed,
+    scenarioRange:{ low:scenario(min), high:scenario(max) },
+    backtest:scoredDays ? { scoredDays, meanAbsoluteError:inCurrency(forecastRatio(totalError, 1, scoredDays)) } : null
+  };
 }

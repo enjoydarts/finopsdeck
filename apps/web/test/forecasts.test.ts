@@ -52,7 +52,9 @@ test('projects eligible usage only and replaces each revised day without assumin
   assert.equal(report.rows.length, 2);
   assert.deepEqual(report.rows.find(r => r.connectionId === 'a')?.forecast, { amount: '58', currency: 'USD' });
   assert.equal(report.rows.find(r => r.connectionId === 'a')?.observedThrough, '2024-02-04');
+  assert.equal(report.rows.find(r => r.connectionId === 'a')?.lastObservedAt, '2024-02-04T14:00:00.000Z');
   assert.equal(report.rows.find(r => r.connectionId === 'b')?.reason, 'incomplete_history');
+  assert.equal(report.rows.find(r => r.connectionId === 'b')?.observedDays, 2);
   assert.deepEqual((await load(db, undefined, 'b')).rows.map(r => r.connectionId), ['b']);
 });
 
@@ -66,4 +68,17 @@ test('withholds a forecast if its most recent revision is partial or its daily d
   const stale = await load(db, '2024-02-06T17:00:00.000Z');
   assert.equal(stale.rows[0]?.reason, 'stale_history');
   assert.equal(stale.rows[0]?.forecast, null);
+  assert.equal(stale.rows[0]?.observedDays, 2);
+  assert.equal(stale.rows[0]?.scenarioRange, null);
+  assert.equal(stale.rows[0]?.backtest, null);
+});
+
+test('monthly forecast exposes an original-currency scenario and preceding-days-only backtest', async () => {
+  using db = database();
+  for (const day of [5,3,1,4,2]) snapshot(db, 'a', 'anthropic.daily_cost', day, String(day));
+  const report = await load(db, '2024-02-06T17:00:00.000Z', 'a');
+  assert.equal(report.rows[0]?.observedDays, 5);
+  assert.deepEqual(report.rows[0]?.forecast, {amount:'87',currency:'USD'});
+  assert.deepEqual(report.rows[0]?.scenarioRange, {low:{amount:'39',currency:'USD'},high:{amount:'135',currency:'USD'}});
+  assert.deepEqual(report.rows[0]?.backtest, {scoredDays:2,meanAbsoluteError:{amount:'2.25',currency:'USD'}});
 });

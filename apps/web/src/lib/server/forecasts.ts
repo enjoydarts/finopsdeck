@@ -14,6 +14,7 @@ interface Series {
 interface DailyCost extends Series {
   periodStart: string;
   periodEnd: string;
+  observedAt: string;
   amount: string;
   completeness: string;
 }
@@ -21,6 +22,7 @@ interface DailyCost extends Series {
 type Projection = Series & Omit<Forecast, 'reason'> & {
   reason: Forecast['reason'] | 'stale_history';
   observedThrough: string;
+  lastObservedAt: string;
   method: 'utc_daily_usage_run_rate';
 };
 
@@ -52,7 +54,7 @@ export async function loadCurrentForecasts(db: D1Database, options: { now?: Date
     )
     SELECT connection_id AS connectionId, label AS connectionLabel, provider_id AS providerId,
       resource_id AS resourceId, metric_id AS metricId, currency, coverage, completeness,
-      period_start AS periodStart, period_end AS periodEnd, value AS amount
+      period_start AS periodStart, period_end AS periodEnd, observed_at AS observedAt, value AS amount
     FROM ranked WHERE revision = 1
     ORDER BY connection_id, resource_id, metric_id, currency, period_start LIMIT ?`)
     .bind(JSON.stringify(eligibleProviders), midnight(periodStart), now.toISOString(), JSON.stringify(utcDailyVariableCostMetrics),
@@ -66,15 +68,18 @@ export async function loadCurrentForecasts(db: D1Database, options: { now?: Date
     const last = group.at(-1)!;
     const { connectionId, connectionLabel, providerId, resourceId, metricId, currency, coverage } = last;
     const observedThrough = isoDate(last.periodEnd);
+    const lastObservedAt = group.reduce((latest,row) => row.observedAt > latest ? row.observedAt : latest, last.observedAt);
     const days = group.filter(row => row.completeness === 'complete' && row.coverage === coverage)
       .map(row => ({ date: isoDate(row.periodStart), variable: { amount: row.amount, currency } }));
     // Tolerate a day of upstream reporting lag and expose the last included UTC day.
+    const calculated = forecastCost({ periodStart, periodEnd, observedThrough, days, fixed: { amount: '0', currency } });
     const projection = Date.parse(today) - Date.parse(observedThrough) > day
-      ? { forecast: null, quality: 'unavailable' as const, reason: 'stale_history' as const }
-      : forecastCost({ periodStart, periodEnd, observedThrough, days, fixed: { amount: '0', currency } });
+      ? { ...calculated, forecast: null, quality: 'unavailable' as const, reason: 'stale_history' as const,
+          scenarioRange: null, backtest: null }
+      : calculated;
     report.rows.push({
       connectionId, connectionLabel, providerId, resourceId, metricId, currency, coverage,
-      observedThrough, method: 'utc_daily_usage_run_rate', ...projection
+      observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection
     });
   }
   return report;

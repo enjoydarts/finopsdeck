@@ -21,7 +21,9 @@ The [OpenAPI 3.1 contract](openapi.json) describes the deployed REST reads and t
 
 List requests accept a `limit` from 1 to 100 and the `meta.nextCursor` value from the previous response. Observation requests can select a connection with `connectionId` and a UTC date range with `from` and `to`. The end is exclusive. Exports contain up to 1,000 retained observations. JSON reports truncation in `meta.truncated`. CSV reports it in the `X-FinOpsDeck-Truncated` response header. Monetary values use decimal strings and ISO currency codes.
 
-The forecast endpoint reports the current UTC calendar month and accepts `connectionId`. Its metadata gives the month boundaries. Each series has a source metric, coverage, currency, method, and end-exclusive `observedThrough` date. Unavailable projections carry a reason and a null amount. If the forecast scan exceeds 100 series, query one connection at a time.
+The forecast endpoint reports the current UTC calendar month and accepts `connectionId`. Its metadata gives the month boundaries. Each series has a source metric, coverage, currency, method, end-exclusive `observedThrough` date, latest observation time `lastObservedAt` and count of comparable `observedDays`. The same fields appear in the MCP forecast. Unavailable projections carry a reason and a null amount.
+
+`scenarioRange` replaces the remaining daily usage with the observed minimum and maximum rates while keeping the actual observed charges. `backtest` shows the count of scored days and the mean absolute one-day forecast error in the original currency. It uses the latest stored revisions and trains each prediction on at least three earlier complete days. A range or backtest is null if the data cannot support it. If the forecast scan exceeds 100 series, query one connection at a time.
 
 Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
 

@@ -139,8 +139,13 @@ const forecastRow = object({
   connectionId: text, connectionLabel: text, providerId: text, resourceId: text, metricId: text, currency,
   coverage: metric.properties.coverage,
   ...forecast.properties,
+  observedDays: { ...integers(0, 31), description: 'Distinct comparable UTC days with a recorded reading.' },
+  scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily usage rates for the remaining days.' },
+  backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
+    description: 'Retrospective mean absolute error of one-day variable usage forecasts on the latest observed revisions.' },
   reason: choices(...forecast.properties.reason.enum, 'stale_history'),
   observedThrough: { ...date, description: 'End-exclusive UTC date of the observed interval.' },
+  lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
   method: literal('utc_daily_usage_run_rate')
 });
 const health = object({

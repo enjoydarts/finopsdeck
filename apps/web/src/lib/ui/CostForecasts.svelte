@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatMoney, t, type Locale } from '$lib/i18n';
+  import { formatDateTime, formatMoney, formatNumber, t, type Locale } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import type { loadCurrentForecasts } from '$lib/server/forecasts';
 
@@ -38,7 +38,10 @@
             <th scope="col">{t(locale, 'common.connection')}</th>
             <th scope="col">{t(locale, 'metric.metric')}</th>
             <th scope="col">{t(locale, 'forecast.observedThrough')}</th>
+            <th scope="col">{t(locale, 'metric.days')}</th>
             <th scope="col">{t(locale, 'metric.forecast')}</th>
+            <th scope="col">{t(locale, 'forecast.scenarioRange')}</th>
+            <th scope="col">{t(locale, 'forecast.backtestError')}</th>
           </tr>
         </thead>
         <tbody>
@@ -49,10 +52,25 @@
                 {providerText(locale, row.providerId, row.metricId)}
                 <span class="table-secondary">{row.resourceId}</span>
               </td>
-              <td>{dateFormat.format(lastIncludedDay(row.observedThrough))}</td>
+              <td>{dateFormat.format(lastIncludedDay(row.observedThrough))}
+                <span class="table-secondary">{t(locale,'common.updated')} ·
+                  <time datetime={row.lastObservedAt}>{formatDateTime(locale,'UTC',row.lastObservedAt)}</time>
+                </span>
+              </td>
+              <td>{formatNumber(locale,row.observedDays)}</td>
               <td>{row.forecast
                 ? formatMoney(locale, row.forecast.currency, row.forecast.amount)
                 : t(locale, row.reason === 'projected' ? 'metric.unavailable' : reasonKeys[row.reason])}</td>
+              <td>{row.scenarioRange
+                ? t(locale,'forecast.rangeAmounts',{
+                    low:formatMoney(locale,row.currency,row.scenarioRange.low.amount),
+                    high:formatMoney(locale,row.currency,row.scenarioRange.high.amount)
+                  })
+                : t(locale,'common.emptyValue')}</td>
+              <td>{#if row.backtest}
+                {formatMoney(locale,row.currency,row.backtest.meanAbsoluteError.amount)}
+                <span class="table-secondary">{t(locale,'forecast.backtestDays',{count:formatNumber(locale,row.backtest.scoredDays)})}</span>
+              {:else}{t(locale,'common.emptyValue')}{/if}</td>
             </tr>
           {/each}
         </tbody>
