@@ -2,6 +2,7 @@ import { subtractDecimal, type DailyCostAnomaly } from '../../../../../packages/
 
 import type { CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -33,6 +34,8 @@ export interface CostAnomalyIncident {
   provider: 'anthropic' | 'oci';
   baselineStart: string;
   delta: string | null;
+  minimumAbsoluteIncrease: string | null;
+  minimumRelativeIncreaseBps: number | null;
   id: string;
   connectionId: string;
   connectionLabel: string;
@@ -220,6 +223,8 @@ export function nextCostAnomalyPending(db: D1Database, now = new Date()) {
 }
 
 const incidentFields = `c.provider_id AS provider,COALESCE(i.opening_assessment ->> '$.baseline.start',i.opened_day) AS baselineStart,
+  i.opening_assessment ->> '$.thresholds.minimumAbsoluteIncrease' AS minimumAbsoluteIncrease,
+  i.opening_assessment ->> '$.thresholds.minimumRelativeIncreaseBps' AS minimumRelativeIncreaseBps,
   i.opening_assessment ->> '$.delta' AS delta,i.id, i.connection_id AS connectionId, c.label AS connectionLabel, i.metric_id AS metricId, i.currency,
   i.opened_day AS openedDay, i.opened_at AS openedAt, i.opening_assessment ->> '$.kind' AS kind,
   i.recovery_threshold AS expected, i.opening_assessment ->> '$.observed' AS observed,
@@ -270,6 +275,9 @@ const pendingMatch = `
         AND p.pending_reported_cost=?11 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
         AND ${oneOciTenancy('?7')} AND ${unchangedOciBaseline}) )
     AND (p.last_assessed_day IS NULL OR p.last_assessed_day < ?4)
+    AND COALESCE((SELECT t.minimum_absolute_increase=?12 AND t.minimum_relative_increase_bps=?13
+      FROM cost_anomaly_thresholds t WHERE t.currency=p.currency),
+      ?12='${defaultCostAnomalyThresholds.minimumAbsoluteIncrease}' AND ?13=${defaultCostAnomalyThresholds.minimumRelativeIncreaseBps})
 `;
 
 // Keep the evidence predicate separate from the write and its triggers in D1's query planner.
@@ -302,7 +310,8 @@ export async function applyCostAnomalyAssessment(
     return 'stale';
   }
   const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
-    pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed] as const;
+    pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
+    assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps] as const;
   const activeScope = pending.provider === 'oci'
     ? "i.billing_account_key = p.pending_billing_account_key AND i.metric_id = 'oci.daily_cost'"
     : "i.connection_id = p.connection_id AND i.metric_id = p.metric_id AND i.metric_id <> 'oci.daily_cost'";
@@ -333,11 +342,11 @@ export async function applyCostAnomalyAssessment(
     writes.push(db.prepare(`
       ${guardedPending}
       UPDATE cost_anomaly_incidents SET
-        healthy_days = ?12,
-        last_anomaly_day = CASE WHEN ?13 THEN ?4 ELSE last_anomaly_day END,
-        resolved_day = CASE WHEN ?12 = 2 THEN ?4 END,
-        resolved_at = CASE WHEN ?12 = 2 THEN ?7 END
-      WHERE id = ?14 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM pending)
+        healthy_days = ?14,
+        last_anomaly_day = CASE WHEN ?15 THEN ?4 ELSE last_anomaly_day END,
+        resolved_day = CASE WHEN ?14 = 2 THEN ?4 END,
+        resolved_at = CASE WHEN ?14 = 2 THEN ?7 END
+      WHERE id = ?16 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM pending)
     `).bind(...binding, healthyDays, Number(anomaly && !healthy), state.incidentId));
     if (resolves) result = 'resolved';
   } else if (anomaly) {
@@ -351,7 +360,7 @@ export async function applyCostAnomalyAssessment(
       INSERT INTO cost_anomaly_incidents (
         id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day,billing_account_key
       )
-      SELECT ?12, connection_id, metric_id, currency, ?4, ?7, ?13, ?14, ?4,pending_billing_account_key FROM pending
+      SELECT ?14, connection_id, metric_id, currency, ?4, ?7, ?15, ?16, ?4,pending_billing_account_key FROM pending
     `).bind(...binding, crypto.randomUUID(), JSON.stringify(assessment), assessment.expected));
     result = 'opened';
   }

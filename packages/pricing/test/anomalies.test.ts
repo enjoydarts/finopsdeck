@@ -18,6 +18,7 @@ test('uses the 28 UTC days preceding the target across a leap date and leaves ot
   ];
   assert.deepEqual(evaluate(samples.reverse()), {
     kind: 'spike', reason: 'thresholds_exceeded', date: target, currency: 'USD',
+    thresholds: { minimumAbsoluteIncrease: '5', minimumRelativeIncreaseBps: 5000 },
     observed: '15', expected: '10', delta: '5', mad: '0',
     baseline: { start: '2024-02-04', end: target, usableDays: 7 },
     evidence: [{ date: target, amount: '15' }]

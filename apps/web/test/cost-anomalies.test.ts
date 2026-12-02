@@ -36,8 +36,23 @@ function fixture() {
   function baseline(amount = '2.12') {
     for (let date = 20; date < 27; date++) reading({date:'2026-11-' + date,amount});
   }
-  return {db:db as unknown as D1Database,connect,reading,baseline,[Symbol.dispose]:() => sql.close()};
+  return {db:db as unknown as D1Database,sql,connect,reading,baseline,[Symbol.dispose]:() => sql.close()};
 }
+
+test('Anthropic uses the exact USD rule and discloses the thresholds used', async () => {
+  using f = fixture();
+  f.connect();
+  f.baseline('10');
+  f.reading({date:day,amount:'15.01'});
+  f.sql.prepare(`INSERT INTO cost_anomaly_thresholds
+    (currency,minimum_absolute_increase,minimum_relative_increase_bps,revision) VALUES (?,?,?,?)`)
+    .run('USD','1.123456',5011,'fixture-rule');
+  const report = await loadCurrentCostAnomalies(f.db,now);
+  assert.equal(report.state,'assessed');
+  if (report.state !== 'assessed') return;
+  assert.equal(report.assessment.kind,'normal');
+  assert.deepEqual(report.assessment.thresholds,{minimumAbsoluteIncrease:'1.123456',minimumRelativeIncreaseBps:5011});
+});
 
 test('recent recorded daily usage makes the anomaly comparable without invoice or exchange-rate values', async () => {
   using f = fixture();

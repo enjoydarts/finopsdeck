@@ -103,6 +103,40 @@ test('later account-only revisions hide stale details and removed currencies sta
   assert.equal(report.series[1]?.details.services.anomalous,0);
 });
 
+test('a native-currency rule applies to OCI account, service, resource and scheduled scoring without affecting other currencies', async () => {
+  using f = fixture();
+  f.connect();
+  f.baseline(day => {
+    f.record(day,'10');
+    f.detail(day,'service/Block','10');
+    f.detail(day,'resource/volume','10');
+    f.record(day,'0',{currency:'JPY'});
+  });
+  f.record(target,'19.99');
+  f.detail(target,'service/Block','19.99');
+  f.detail(target,'resource/volume','19.99');
+  f.record(target,'3',{currency:'JPY'});
+  f.sql.prepare(`INSERT INTO cost_anomaly_thresholds
+    (currency,minimum_absolute_increase,minimum_relative_increase_bps,revision) VALUES (?,?,?,?)`)
+    .run('USD','10',0,'fixture-rule');
+
+  const report = await loadOciCostAnomalies(f.db,now);
+  assert.deepEqual(report.series.map(({assessment}) => [assessment.currency,assessment.kind,assessment.thresholds]),[
+    ['JPY','new_spend',{minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000}],
+    ['USD','normal',{minimumAbsoluteIncrease:'10',minimumRelativeIncreaseBps:0}]
+  ]);
+  const usd = report.series[1]!;
+  assert.equal(usd.details.state,'ready');
+  assert.equal(usd.details.services.comparable,1);
+  assert.equal(usd.details.resources.comparable,1);
+  assert.equal(usd.details.services.anomalous,0);
+  assert.equal(usd.details.resources.anomalous,0);
+  const scheduled = await loadOciCostIncidentAssessment(f.db,{
+    connectionId:'one',date:target,currency:'USD',sourceRecordKey:target + '/USD',observedThrough:oldReceipt
+  });
+  assert.deepEqual(scheduled,usd.assessment);
+});
+
 test('a selected OCI connection is evaluated independently and unconfirmed account changes withhold evaluation', async () => {
   using f = fixture();
   assert.equal((await loadOciCostAnomalies(f.db,now)).state,'no_connection');

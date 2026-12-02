@@ -18,3 +18,10 @@ export function formatAlertValue(locale: Locale, value: string, currency: string
 export function formatQuotaThreshold(locale: Locale, threshold: string): string {
   return formatNumber(locale, Number(threshold) / 100, { style: 'percent' });
 }
+
+export function formatAnomalyThresholds(locale: Locale, currency: string, absolute: string, relativeBps: number): string {
+  return t(locale,'anomaly.appliedThresholds',{
+    amount: formatAlertValue(locale,absolute,currency,'money'),
+    percent: formatNumber(locale,relativeBps / 10000,{style:'percent',maximumFractionDigits:2})
+  });
+}

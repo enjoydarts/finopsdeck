@@ -1,6 +1,7 @@
-import { evaluateDailyCostAnomaly, minimumBaselineDays, type DailyCostAnomaly, type DailyCostSample } from '../../../../../packages/pricing/src/anomalies.ts';
+import { evaluateDailyCostAnomaly, minimumBaselineDays, type DailyCostAnomaly, type DailyCostAnomalyThresholds, type DailyCostSample } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { loadDailyCostEvidence, loadOciCostDetails, type DailyCostReading, type OciCostDetail } from './daily-cost-evidence.ts';
+import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 
 const dayMs = 86_400_000;
 const maxCurrencies = 16;
@@ -48,8 +49,9 @@ const emptyDimension = (): DimensionReport => ({present:0,comparable:0,anomalous
 const emptyDetails = (state: 'unavailable' | 'too_many'): Series['details'] =>
   ({state,services:emptyDimension(),resources:emptyDimension()});
 
-function evaluate(date: string, currency: string, samples: readonly DailyCostSample[]) {
-  return evaluateDailyCostAnomaly({date,currency,samples,minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000});
+function evaluate(date: string, currency: string, samples: readonly DailyCostSample[], thresholds: DailyCostAnomalyThresholds) {
+  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps} = thresholds;
+  return evaluateDailyCostAnomaly({date,currency,samples,minimumAbsoluteIncrease,minimumRelativeIncreaseBps});
 }
 
 function loadOciDailyHistory(db: D1Database, date: string, observedThrough: string, connectionId?: string) {
@@ -70,7 +72,8 @@ export async function loadOciCostIncidentAssessment(db: D1Database, marker: {
   if (!rows.some(row => row.date === date && row.sourceRecordKey === sourceRecordKey && row.observedAt === observedThrough)) {
     return null;
   }
-  return evaluate(date,currency,rows);
+  const [rule] = await loadCostAnomalyThresholds(db,[currency]);
+  return evaluate(date,currency,rows,rule ?? defaultCostAnomalyThresholds);
 }
 
 function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']): DimensionReport {
@@ -91,7 +94,7 @@ function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind
   const findings: Finding[] = [];
   let comparable = 0;
   for (const [id, rows] of byId) {
-    const assessment = evaluate(assessed.date,assessed.currency,history.get(id) ?? []);
+    const assessment = evaluate(assessed.date,assessed.currency,history.get(id) ?? [],assessed.thresholds);
     if (assessment.kind === 'unavailable') continue;
     comparable++;
     if (assessment.kind !== 'normal') findings.push({id,label:rows[0]!.label,assessment});
@@ -114,8 +117,10 @@ export async function loadOciCostAnomalies(db: D1Database, now = new Date(), con
   if (history.currencies.length > maxCurrencies) return empty('too_many');
 
   const byCurrency = Map.groupBy(history.rows,row => row.currency);
+  const overrides = history.currencies.length ? await loadCostAnomalyThresholds(db,history.currencies) : [];
   const series: Series[] = history.currencies.map(currency => ({
-    assessment:evaluate(date,currency,byCurrency.get(currency) ?? []),details:emptyDetails('unavailable')
+    assessment:evaluate(date,currency,byCurrency.get(currency) ?? [],
+      overrides.find(rule => rule.currency === currency) ?? defaultCostAnomalyThresholds),details:emptyDetails('unavailable')
   }));
   // A signed account total can still identify a complete receipt. Each detail
   // series applies its own eligibility checks to its own amounts.

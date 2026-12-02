@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
-  import { formatAlertValue } from '$lib/alert-values';
+  import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import type { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 
   type Report = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
@@ -143,6 +143,8 @@
           </span>
         </div>
         <p>{baseline(assessment)}</p>
+        <p>{formatAnomalyThresholds(locale,currency,assessment.thresholds.minimumAbsoluteIncrease,
+          assessment.thresholds.minimumRelativeIncreaseBps)}</p>
         <dl class="totals">
           <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{amount(assessment.expected,currency)}</dd></div>
           <div><dt>{t(locale,'anomaly.observed')}</dt><dd>{amount(assessment.observed,currency)}</dd></div>

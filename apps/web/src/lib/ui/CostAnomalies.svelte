@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
-  import { formatAlertValue } from '$lib/alert-values';
+  import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import type { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 
   let { locale, report }: {
@@ -50,6 +50,8 @@
       to: formatCalendarDate(locale,last),
       count: formatNumber(locale,result.baseline.usableDays)
     })}</p>
+    <p class="panel-note">{formatAnomalyThresholds(locale,result.currency,result.thresholds.minimumAbsoluteIncrease,
+      result.thresholds.minimumRelativeIncreaseBps)}</p>
     {#if result.expected !== null && result.observed !== null && result.delta !== null}
       <dl class="amounts">
         <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{formatAlertValue(locale,result.expected,result.currency,'money')}</dd></div>

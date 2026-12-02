@@ -6,14 +6,17 @@ export interface DailyCostSample {
   amount: string | null;
 }
 
-export interface DailyCostAnomalyInput {
+export interface DailyCostAnomalyThresholds {
+  minimumAbsoluteIncrease: string;
+  minimumRelativeIncreaseBps: number;
+}
+
+export interface DailyCostAnomalyInput extends DailyCostAnomalyThresholds {
   /** Closed UTC charge date in YYYY-MM-DD form. */
   date: string;
   currency: string;
   /** One comparable canonical revision per UTC date. The caller resolves currency, scope, and provenance. */
   samples: readonly DailyCostSample[];
-  minimumAbsoluteIncrease: string;
-  minimumRelativeIncreaseBps: number;
 }
 
 export interface DailyCostAnomaly {
@@ -22,6 +25,8 @@ export interface DailyCostAnomaly {
     | 'zero_baseline' | 'thresholds_exceeded' | 'consecutive_increases';
   date: string;
   currency: string;
+  /** Exact native amount and integer basis points used for this assessment. */
+  thresholds: DailyCostAnomalyThresholds;
   observed: string | null;
   /** Median of comparable baseline amounts. */
   expected: string | null;
@@ -113,7 +118,7 @@ export function evaluateDailyCostAnomaly(input: DailyCostAnomalyInput): DailyCos
   const observed = byDay.get(target) ?? null;
   const precedingAmounts = Array.from({ length: lookbackDays }, (_, offset) => byDay.get(start + offset));
   const baseline = precedingAmounts.filter(usable);
-  const base = { date, currency, observed };
+  const base = { date, currency, observed, thresholds: { minimumAbsoluteIncrease, minimumRelativeIncreaseBps } };
   const describedBaseline = (end: number, usableDays: number) => ({ start: utcDate(start), end: utcDate(end), usableDays });
   if (!usable(observed) || baseline.length < minimumBaselineDays) return {
     ...base, kind: 'unavailable',

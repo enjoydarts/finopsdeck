@@ -6,6 +6,10 @@
 
   let { data, form }: PageProps = $props();
   let locale = $derived(data.locale);
+  let availableThresholdCurrencies = $derived.by(() => {
+    const configured = new Set(data.anomalyThresholds.map(({ currency }) => currency));
+    return data.anomalyThresholdCurrencies.filter((currency) => !configured.has(currency));
+  });
 
   function targetValue(target: { resourceId: string; metricId: string; currency: string }) {
     return JSON.stringify([target.resourceId, target.metricId, target.currency]);
@@ -15,6 +19,19 @@
     return JSON.stringify([target.connectionId, target.resourceId, target.metricId, target.currency]);
   }
 </script>
+
+{#snippet anomalyThresholdInputs(absoluteIncrease: string, relativeIncreaseBps: number)}
+  <label class="field">
+    <span>{t(locale, 'alertRules.anomalyThresholdAbsolute')}</span>
+    <input type="text" name="absoluteIncrease" value={absoluteIncrease.replace('.', data.decimalMark)}
+      inputmode="decimal" maxlength="16" aria-describedby="anomaly-threshold-description" required />
+  </label>
+  <label class="field">
+    <span>{t(locale, 'alertRules.anomalyThresholdRelative')}</span>
+    <input type="text" name="relativeIncrease" value={String(relativeIncreaseBps / 100).replace('.', data.decimalMark)}
+      inputmode="decimal" maxlength="7" aria-describedby="anomaly-threshold-description" required />
+  </label>
+{/snippet}
 
 <svelte:head>
   <title>{t(locale, 'alertRules.title')} · {t(locale, 'brand.name')}</title>
@@ -48,6 +65,50 @@
     </label>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
+</section>
+
+<section class="panel form-panel" aria-labelledby="anomaly-thresholds">
+  <h2 id="anomaly-thresholds">{t(locale, 'alertRules.anomalyThresholds')}</h2>
+  <p class="page-description" id="anomaly-threshold-description">{t(locale, 'alertRules.anomalyThresholdDescription')}</p>
+  {#each data.anomalyThresholds as threshold (threshold.currency)}
+    <div class="mt-5">
+      <h3 id={'anomaly-threshold-' + threshold.currency}>{threshold.currency}</h3>
+      <form method="POST" action="?/saveAnomalyThreshold" class="stack-form"
+        aria-labelledby={'anomaly-threshold-' + threshold.currency}>
+        <input type="hidden" name="currency" value={threshold.currency} />
+        <input type="hidden" name="revision" value={threshold.revision} />
+        {@render anomalyThresholdInputs(threshold.minimumAbsoluteIncrease, threshold.minimumRelativeIncreaseBps)}
+        <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+      </form>
+      <form method="POST" action="?/removeAnomalyThreshold" class="mt-3"
+        aria-labelledby={'anomaly-threshold-' + threshold.currency}>
+        <input type="hidden" name="currency" value={threshold.currency} />
+        <input type="hidden" name="revision" value={threshold.revision} />
+        <button type="submit" class="button button-danger">{t(locale, 'alertRules.anomalyThresholdReset')}</button>
+      </form>
+    </div>
+  {/each}
+  {#if availableThresholdCurrencies.length}
+    <div class="mt-5">
+      <h3 id="new-anomaly-threshold">{t(locale, 'alertRules.anomalyThresholdAdd')}</h3>
+      <form method="POST" action="?/saveAnomalyThreshold" class="stack-form" aria-labelledby="new-anomaly-threshold">
+        <input type="hidden" name="revision" value="" />
+        <label class="field">
+          <span>{t(locale, 'common.currency')}</span>
+          <select name="currency" required>
+            <option value="" disabled selected={!availableThresholdCurrencies.includes('USD')}>
+              {t(locale, 'alertRules.anomalyThresholdSelectCurrency')}
+            </option>
+            {#each availableThresholdCurrencies as currency (currency)}
+              <option value={currency} selected={currency === 'USD'}>{currency}</option>
+            {/each}
+          </select>
+        </label>
+        {@render anomalyThresholdInputs(data.anomalyThresholdDefaults.minimumAbsoluteIncrease, data.anomalyThresholdDefaults.minimumRelativeIncreaseBps)}
+        <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+      </form>
+    </div>
+  {/if}
 </section>
 
 <section class="panel form-panel" aria-labelledby="quota-rules">

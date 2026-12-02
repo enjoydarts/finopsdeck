@@ -1,5 +1,6 @@
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/index.ts';
 import { anthropicAnalyticsCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 
 const dayMs = 86_400_000;
 
@@ -9,6 +10,8 @@ interface LedgerReading {
   connectionLabel: string | null;
   date: string | null;
   amount: string | null;
+  minimumAbsoluteIncrease: string | null;
+  minimumRelativeIncreaseBps: number | null;
 }
 
 type CostAnomalyReport =
@@ -41,9 +44,11 @@ export async function loadCurrentCostAnomalies(db: D1Database, now = new Date(),
         AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
         AND m.charge_period_end <= m.observed_at
     )
-    SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.date,r.amount
+    SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.date,r.amount,
+      t.minimum_absolute_increase AS minimumAbsoluteIncrease,t.minimum_relative_increase_bps AS minimumRelativeIncreaseBps
     FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1
       LEFT JOIN revisions r ON r.revision = 1
+      LEFT JOIN cost_anomaly_thresholds t ON t.currency = 'USD' AND s.count = 1
     ORDER BY r.date
   `).bind(anthropicAnalyticsCostRef,from,observedThrough,from,to).all<LedgerReading>();
   const account = results[0]!;
@@ -51,7 +56,9 @@ export async function loadCurrentCostAnomalies(db: D1Database, now = new Date(),
   if (account.accountCount !== 1) return {state:'ambiguous_scope',date};
 
   const assessment = evaluateDailyCostAnomaly({
-    date,currency:'USD',minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000,
+    date,currency:'USD',
+    minimumAbsoluteIncrease:account.minimumAbsoluteIncrease ?? defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
+    minimumRelativeIncreaseBps:account.minimumRelativeIncreaseBps ?? defaultCostAnomalyThresholds.minimumRelativeIncreaseBps,
     samples:results.flatMap(reading => reading.date === null ? [] : [{date:reading.date,amount:reading.amount}])
   });
   return {state:'assessed',date,connectionId:account.connectionId!,connectionLabel:account.connectionLabel!,assessment};

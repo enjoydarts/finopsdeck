@@ -2370,6 +2370,7 @@
           "reason",
           "date",
           "currency",
+          "thresholds",
           "observed",
           "expected",
           "delta",
@@ -2408,6 +2409,9 @@
             "type": "string",
             "pattern": "^[A-Z]{3}$",
             "description": "ISO currency code in which the amount was reported."
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/DailyCostAnomalyThresholds"
           },
           "observed": {
             "anyOf": [
@@ -2505,6 +2509,26 @@
               "additionalProperties": false
             },
             "maxItems": 3
+          }
+        },
+        "additionalProperties": false
+      },
+      "DailyCostAnomalyThresholds": {
+        "type": "object",
+        "required": [
+          "minimumAbsoluteIncrease",
+          "minimumRelativeIncreaseBps"
+        ],
+        "properties": {
+          "minimumAbsoluteIncrease": {
+            "type": "string",
+            "pattern": "^\\d{1,9}(?:\\.\\d{1,6})?$",
+            "description": "Minimum increase in the assessment currency."
+          },
+          "minimumRelativeIncreaseBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
           }
         },
         "additionalProperties": false

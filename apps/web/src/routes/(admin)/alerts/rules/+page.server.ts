@@ -4,6 +4,7 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '$lib/server/cost-anomaly-notification-settings';
+import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
 import { providerConnections } from '$lib/server/data';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -13,12 +14,13 @@ function decimalMark(locale: string) {
 
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
-  const [groups, quotas, budgets, anomalies, ociConnections] = await Promise.all([
+  const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
-    getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci')
+    getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB)
   ]);
   return {
-    groups, quotas, budgets, anomalies,
+    groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
+    anomalyThresholdDefaults: defaultCostAnomalyThresholds,
     ociChoices: ociConnections.map(({ id, label }) => ({ id, label })),
     decimalMark: decimalMark(locals.locale)
   };
@@ -41,6 +43,36 @@ export const actions: Actions = {
     }
     if (!await setCostAnomalyNotifications(locals.env.DB, notify === 'on', ociConnectionId)) {
       return fail(400, { error: 'alertRules.ociAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
+  },
+  saveAnomalyThreshold: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [currency,revision,absolute,relative] = ['currency','revision','absoluteIncrease','relativeIncrease']
+      .map(name => {
+        const values = form.getAll(name);
+        return values.length === 1 ? values[0] : null;
+      });
+    if (typeof currency !== 'string' || typeof revision !== 'string' || (revision && !z.uuid().safeParse(revision).success)
+      || typeof absolute !== 'string' || typeof relative !== 'string') {
+      return fail(400, { error: 'alertRules.anomalyThresholdInvalid' as const });
+    }
+    const mark = decimalMark(locals.locale);
+    const result = await saveCostAnomalyThreshold(locals.env.DB,currency,revision,absolute.replace(mark,'.'),relative.replace(mark,'.'));
+    if (result === 'invalid') return fail(400, { error: 'alertRules.anomalyThresholdInvalid' as const });
+    if (result === 'changed') return fail(409, { error: 'alertRules.changed' as const });
+    return { success: 'settings.saved' as const };
+  },
+  removeAnomalyThreshold: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [currency,...extraCurrencies] = form.getAll('currency');
+    const [revision,...extraRevisions] = form.getAll('revision');
+    if (extraCurrencies.length || extraRevisions.length || typeof currency !== 'string'
+      || !/^[A-Z]{3}$/.test(currency) || typeof revision !== 'string' || !z.uuid().safeParse(revision).success) {
+      return fail(400, { error: 'alertRules.anomalyThresholdInvalid' as const });
+    }
+    if (!await removeCostAnomalyThreshold(locals.env.DB,currency,revision)) {
+      return fail(409, { error: 'alertRules.changed' as const });
     }
     return { success: 'settings.saved' as const };
   },

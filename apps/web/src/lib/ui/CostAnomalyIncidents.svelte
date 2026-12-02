@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCalendarDate, t, type Locale } from '$lib/i18n';
-  import { formatAlertValue } from '$lib/alert-values';
+  import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
@@ -43,6 +43,10 @@
             <td>
               {t(locale,kindKeys[incident.kind])}
               <time class="table-secondary" datetime={date}>{formatCalendarDate(locale,date)}</time>
+              {#if incident.minimumAbsoluteIncrease !== null && incident.minimumRelativeIncreaseBps !== null}
+                <span class="table-secondary">{formatAnomalyThresholds(locale,incident.currency,incident.minimumAbsoluteIncrease,
+                  incident.minimumRelativeIncreaseBps)}</span>
+              {/if}
             </td>
             <td>{formatAlertValue(locale,incident.expected,incident.currency,'money')}</td>
             <td>{formatAlertValue(locale,incident.observed,incident.currency,'money')}</td>

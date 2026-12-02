@@ -16,9 +16,9 @@ const start = '2026-11-29';
 const stamp = (date: string, hour = 12) => new Date(Date.parse(date) + dayMs + hour * 3_600_000).toISOString();
 const dateAfter = (date: string, days: number) => new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
 
-function assessment(date: string, observed: string | null, baseline = '10') {
+function assessment(date: string, observed: string | null, baseline = '10', relativeBps = 5000) {
   return evaluateDailyCostAnomaly({
-    date, currency: 'USD', minimumAbsoluteIncrease: '1', minimumRelativeIncreaseBps: 5000,
+    date, currency: 'USD', minimumAbsoluteIncrease: '1', minimumRelativeIncreaseBps: relativeBps,
     samples: [{ date, amount: observed }, ...Array.from({ length: 7 }, (_, index) =>
       ({ date: dateAfter(date, -3 - index), amount: baseline }))]
   });
@@ -30,6 +30,7 @@ function fixture() {
   for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
+  sqlite.limits.exprDepth = 100;
   function prepare(query: string, args: SQLInputValue[] = []) {
     const statement = sqlite.prepare(query);
     return {
@@ -83,6 +84,28 @@ function fixture() {
     [Symbol.dispose]: () => sqlite.close()
   };
 }
+
+test('a settings change during a pending assessment defers it and preserves the applied thresholds after opening', async () => {
+  using f = fixture();
+  const pending = await f.mark(start);
+  assert.ok(pending);
+  const existingAssessment = assessment(start,'20');
+  f.beforeNextBatch(() => {
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_thresholds
+      (currency,minimum_absolute_increase,minimum_relative_increase_bps,revision) VALUES ('USD','1',7500,'fixture')`).run();
+  });
+  const options = {assessedAt: stamp(start)};
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,existingAssessment,options),'stale');
+  assert.equal(await activeCostAnomaly(f.db,connectionId),null);
+  assert.equal((await nextCostAnomalyPending(f.db,new Date(options.assessedAt)))?.token,pending.token);
+
+  const currentAssessment = assessment(start,'20','10',7500);
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,currentAssessment,options),'opened');
+  f.sqlite.exec("DELETE FROM cost_anomaly_thresholds WHERE currency='USD'");
+  const opened = await activeCostAnomaly(f.db,connectionId);
+  assert.equal(opened?.minimumAbsoluteIncrease,'1');
+  assert.equal(opened?.minimumRelativeIncreaseBps,7500);
+});
 
 test('concurrent consumers persist one immutable incident and reject replay of the assessed day', async () => {
   using f = fixture();

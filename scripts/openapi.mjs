@@ -48,7 +48,7 @@ const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
-  'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly'],
+  'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
   'packages/pricing/src/index.ts': ['Money', 'Forecast']
 };
 const dtoNames = Object.values(dtoFiles).flat();
@@ -192,6 +192,12 @@ const balanceForecastRow = object({
   backtest:nullable(object({date,absoluteError:ref('Money')}))
 });
 const dailyCostAnomaly = dtoSchemas.DailyCostAnomaly;
+const dailyCostAnomalyThresholds = refine(dtoSchemas.DailyCostAnomalyThresholds, {
+  minimumAbsoluteIncrease: {
+    ...decimal, pattern: '^\\d{1,9}(?:\\.\\d{1,6})?$', description: 'Minimum increase in the assessment currency.'
+  },
+  minimumRelativeIncreaseBps: integers(0,100000)
+});
 const dailyCostAnomalySchema = refine(dailyCostAnomaly, {
   date, currency, observed: nullable(decimal), expected: nullable(decimal), delta: nullable(decimal), mad: nullable(decimal),
   baseline: refine(dailyCostAnomaly.properties.baseline, {
@@ -283,6 +289,7 @@ const schema = {
   Money: refine(dtoSchemas.Money, { amount: decimal, currency }),
   ProjectCost: object({ projectId: text, projectName: text, weightBps: integers(1, 10_000), amount: decimal, currency, point: costPoint }),
   DailyCostAnomaly: dailyCostAnomalySchema,
+  DailyCostAnomalyThresholds: dailyCostAnomalyThresholds,
   OciCostAnomalyDimension: ociCostAnomalyDimension,
   OciCostAnomalyReport: ociCostAnomalyReport,
   AnthropicCostAnomalyReport: anthropicCostAnomalyReport,

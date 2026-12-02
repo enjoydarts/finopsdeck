@@ -14,7 +14,7 @@ import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
-import { formatAlertValue } from '../src/lib/alert-values.ts';
+import { formatAlertValue, formatAnomalyThresholds } from '../src/lib/alert-values.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
@@ -639,6 +639,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(monitorHtml,new RegExp('value="' + ociConnection + '"[^>]*selected'));
     assert.doesNotMatch(monitorHtml,/name="notify"[^>]*checked/);
 
+    const thresholdPath = '/alerts/rules?/saveAnomalyThreshold';
+    const thresholdForm = {currency:'USD',revision:'',absoluteIncrease:'9.999999',relativeIncrease:'50.25'};
+    assert.match(monitorHtml,/id="anomaly-thresholds"/);
+    assert.equal((await request(thresholdPath,{data:thresholdForm,headers:{origin:'https://example.test'}})).status,403);
+    assert.equal((await request(thresholdPath,{data:{...thresholdForm,relativeIncrease:'1000.01'}})).status,400);
+    const duplicateThreshold = new URLSearchParams(thresholdForm);
+    duplicateThreshold.append('relativeIncrease','25');
+    assert.equal((await request(thresholdPath,{data:duplicateThreshold})).status,400);
+    const savedThreshold = await request(thresholdPath,{data:thresholdForm});
+    assert.equal(savedThreshold.status,200);
+    const thresholdHtml = await savedThreshold.text();
+    const usdThresholdRevision = thresholdHtml.match(/id="anomaly-threshold-USD"[\s\S]*?name="revision" value="([0-9a-f-]{36})"/)?.[1];
+    assert.ok(usdThresholdRevision);
+    assert.equal((await request(thresholdPath,{data:thresholdForm})).status,409);
+
     // Make an exact synthetic live marker available to the local scheduled handler.
     // The future due date keeps the scheduler from asking the provider for a new reading.
     const liveOciMarker = join(directory,'oci-live-marker.sql');
@@ -678,6 +693,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(ociIncidentRow.includes('from=' + new Date(Date.parse(ociAnomalyDay) - 28 * 86_400_000).toISOString().slice(0,10)));
     assert.ok(ociIncidentRow.includes(formatAlertValue('ja','17','USD','money')));
     assert.ok(ociIncidentRow.includes(formatAlertValue('ja','10','USD','money')));
+    assert.ok(ociIncidentRow.includes(formatAnomalyThresholds('ja','USD','9.999999',5025)));
     await runLocalSchedule();
     assert.equal(ociIncidentRows(await (await request('/costs')).text()).length,1);
     const confirmedOci = await request('/costs?/acknowledgeAnomaly',{data:{id:ociIncidentId}});
@@ -808,12 +824,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(ociReport.connection.id,ociConnection);
     assert.equal(ociReport.series[0].assessment.observed,'17');
     assert.equal(ociReport.series[0].assessment.delta,'10');
+    const expectedThresholds = {minimumAbsoluteIncrease:'9.999999',minimumRelativeIncreaseBps:5025};
+    assert.deepEqual(ociReport.series[0].assessment.thresholds,expectedThresholds);
+    assert.deepEqual(ociReport.series[0].details.services.findings[0].assessment.thresholds,expectedThresholds);
     assert.deepEqual(ociReport.series[0].details.services.findings.map(({id,assessment})=>[id,assessment.delta]),
       [['service/Block%20Storage','10']]);
     assert.equal(ociReport.series[0].details.resources.comparable,1);
     const anthAnomaly = await request(anomalyPath + '?provider=anthropic',{authenticated:false,headers:bearer});
     assert.equal(anthAnomaly.status,200);
-    assert.equal((await anthAnomaly.json()).data.assessment.kind,'spike');
+    const anthropicAssessment = (await anthAnomaly.json()).data.assessment;
+    assert.equal(anthropicAssessment.kind,'spike');
+    assert.deepEqual(anthropicAssessment.thresholds,expectedThresholds);
     assert.equal((await request(anomalyPath+'?provider=anthropic&connectionId='+ociConnection,{authenticated:false,headers:bearer})).status,400);
     const ociMcp = await request('/mcp',{
       authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
@@ -822,6 +843,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(ociMcp.status,200);
     assert.deepEqual((await ociMcp.json()).result.structuredContent.data,ociReport);
+    const deletedThreshold = await request('/alerts/rules?/removeAnomalyThreshold',{
+      data:{currency:'USD',revision:usdThresholdRevision}
+    });
+    assert.equal(deletedThreshold.status,200);
+    const restoredThresholds = await request(anomalyPath+'?connectionId='+ociConnection,{authenticated:false,headers:bearer});
+    assert.equal(restoredThresholds.status,200);
+    assert.deepEqual((await restoredThresholds.json()).data.series[0].assessment.thresholds,
+      {minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000});
+    assert.ok(ociIncidentRows(await (await request('/costs')).text())[0][2].includes(formatAnomalyThresholds('ja','USD','9.999999',5025)));
     const api = await request('/api/v1/balances', { authenticated: false, headers: bearer });
     assert.equal(api.status, 200);
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });
