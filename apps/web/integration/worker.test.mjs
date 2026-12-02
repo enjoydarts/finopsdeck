@@ -145,7 +145,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
       { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
     const port = await unusedPort();
-    worker = spawn(wrangler, ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--config', configPath, '--persist-to', state],
+    worker = spawn(wrangler, ['dev', '--local', '--test-scheduled', '--ip', '127.0.0.1', '--port', String(port), '--config', configPath, '--persist-to', state],
       { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const capture = (chunk) => { diagnostics = (diagnostics + chunk).slice(-5000); };
     worker.stdout.on('data', capture);
@@ -530,6 +530,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request('/projects?from=2026-01-01&to=2026-12-31')).status, 200);
     const ociConnection = 'd0000000-0000-4000-8000-000000000003';
     const relatedOciConnection = 'd0000000-0000-4000-8000-000000000004';
+    const ociBillingAccount = 'b'.repeat(64);
     const ociAnomalyDay = dailyChargeDates[0].slice(0,10);
     const ociAnomalyRows = Array.from({length:8},(_,index) => {
       const start = new Date(Date.parse(ociAnomalyDay) - (7 - index) * 86_400_000);
@@ -543,7 +544,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
         billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
         VALUES ${ociAnomalyRows.map(({start,end,cost}) => `('${ociConnection}','${start}','oci/1','provider_api',
-          '${ociCostAnalysisRef}','fixture-tenancy','USD','${start}','${end}','${cost + 5}',
+          '${ociCostAnalysisRef}','${ociBillingAccount}','USD','${start}','${end}','${cost + 5}',
           'oci.daily_cost','daily','account','complete','${observedAt}')`).join(',')};
       INSERT INTO observations (connection_id,resource_id,metric_id,kind,unit,value,currency,source,quality,coverage,completeness,
         period_start,period_end,observed_at)
@@ -629,6 +630,61 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const disableAnomaly = await request('/alerts/rules?/saveAnomaly', {data:{}});
     assert.equal(disableAnomaly.status,200);
     assert.doesNotMatch(await disableAnomaly.text(), /name="notify"[^>]*checked/);
+    const nonOciAnomaly = await request('/alerts/rules?/saveAnomaly',{data:{ociConnection:costConnection}});
+    assert.equal(nonOciAnomaly.status,400);
+    const monitorOci = await request('/alerts/rules?/saveAnomaly',{data:{ociConnection:ociConnection.toUpperCase()}});
+    assert.equal(monitorOci.status,200);
+    const monitorHtml = await monitorOci.text();
+    assert.match(monitorHtml,/name="ociConnection"/);
+    assert.match(monitorHtml,new RegExp('value="' + ociConnection + '"[^>]*selected'));
+    assert.doesNotMatch(monitorHtml,/name="notify"[^>]*checked/);
+
+    // Make an exact synthetic live marker available to the local scheduled handler.
+    // The future due date keeps the scheduler from asking the provider for a new reading.
+    const liveOciMarker = join(directory,'oci-live-marker.sql');
+    await writeFile(liveOciMarker,`
+      UPDATE connections SET status='connected',due_at=${Date.now()+3600000} WHERE id='${ociConnection}';
+      INSERT INTO cost_anomaly_progress (connection_id,metric_id,currency,pending_day,pending_generation,pending_token,
+        pending_at,pending_source_record_key,pending_billing_account_key,pending_reported_cost)
+      VALUES ('${ociConnection}','oci.daily_cost','USD','${ociAnomalyDay}',0,'synthetic-oci-marker','${observedAt}',
+        '${ociAnomalyRows.at(-1).start}','${ociBillingAccount}','17');
+    `);
+    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',liveOciMarker],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    async function runLocalSchedule() {
+      const response = await fetch(base + '/cdn-cgi/local/scheduled?cron=*+*+*+*+*',{signal:AbortSignal.timeout(5000)});
+      const result = await response.text();
+      assert.equal(response.status,200);
+      assert.doesNotMatch(result,/exception|error/i);
+      return result;
+    }
+    function ociIncidentRows(html) {
+      return [...html.matchAll(/<tr id="cost-anomaly-([a-f0-9-]+)">((?:(?!<\/tr>)[\s\S])*)<\/tr>/g)]
+        .filter(([, ,row]) => row.includes('/dashboards/oci?connection=' + ociConnection));
+    }
+    const scheduledResult = await runLocalSchedule();
+    let emitted = [];
+    for (let attempt = 0; attempt < 10 && !emitted.length; attempt++) {
+      emitted = ociIncidentRows(await (await request('/costs')).text());
+      if (!emitted.length) await delay(100);
+    }
+    if (emitted.length !== 1) {
+      const stateResult = execFileSync(wrangler, ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--json',
+        '--command',"SELECT metric_id, pending_day, last_assessed_day FROM cost_anomaly_progress; SELECT metric_id, opened_day FROM cost_anomaly_incidents;"],
+      {env,encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']});
+      assert.fail('Scheduled OCI fixture did not render an incident. ' + scheduledResult + ' ' + stateResult);
+    }
+    const [,ociIncidentId,ociIncidentRow] = emitted[0];
+    assert.ok(ociIncidentRow.includes('from=' + new Date(Date.parse(ociAnomalyDay) - 28 * 86_400_000).toISOString().slice(0,10)));
+    assert.ok(ociIncidentRow.includes(formatAlertValue('ja','17','USD','money')));
+    assert.ok(ociIncidentRow.includes(formatAlertValue('ja','10','USD','money')));
+    await runLocalSchedule();
+    assert.equal(ociIncidentRows(await (await request('/costs')).text()).length,1);
+    const confirmedOci = await request('/costs?/acknowledgeAnomaly',{data:{id:ociIncidentId}});
+    assert.equal(confirmedOci.status,200);
+    assert.match(ociIncidentRows(await confirmedOci.text())[0][2],/確認済み<\/span>/);
+    const clearOciMonitor = await request('/alerts/rules?/saveAnomaly',{data:{ociConnection:''}});
+    assert.equal(clearOciMonitor.status,200);
 
     assert.match(await (await request('/')).text(), /European Central Bank \(ECB\)/);
     const fx = await request('/settings/fx?/save', { data: {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
@@ -31,7 +32,7 @@ async function fixture(provider: string, credentials: Record<string, string> = {
       run: () => ({ meta: stmt.run(...args) }),
       first: () => stmt.get(...args) ?? null,
       all: () => ({ results: stmt.all(...args) }),
-      batchResult: () => /^\s*SELECT\b/i.test(query) ? {results:stmt.all(...args)} : {meta:stmt.run(...args)}
+      batchResult: () => stmt.columns().length ? {results:stmt.all(...args)} : {meta:stmt.run(...args)}
     };
   }
   const db = {
@@ -55,8 +56,9 @@ async function fixture(provider: string, credentials: Record<string, string> = {
   const queued: unknown[] = [];
   const env = { DB: db, DATA_ENCRYPTION_KEY_V1: key, COLLECT_QUEUE: { send: async (job: unknown) => { queued.push(job); } } } as unknown as Env;
 
-  async function collect(observedAt: string, response: unknown, newLease?: () => void, receivedAt: string | (() => string) = observedAt) {
-    const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt };
+  async function collect(observedAt: string, response: unknown, newLease?: () => void,
+    receivedAt: string | (() => string) = observedAt, historyDate?: string) {
+    const job = { connectionId: 'c', generation: 0, leaseToken: crypto.randomUUID(), observedAt, historyDate };
     sqlite.prepare('UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL').run(job.leaseToken, Date.now() + 60_000);
     const fetcher = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
@@ -929,6 +931,76 @@ test('a live eligible Cost Analytics report opens only one durable daily inciden
   assert.deepEqual(all('SELECT pending_day,last_assessed_day FROM cost_anomaly_progress'),[
     {pending_day:null,last_assessed_day:'2026-12-01'}
   ]);
+});
+
+test('a successful empty OCI collection clears the earlier live anomaly marker', async t => {
+  let now = '2026-12-02T12:00:00.000Z';
+  t.mock.method(Date,'now',() => Date.parse(now));
+  const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048});
+  const {sqlite,collect,all} = await fixture('oci',{
+    tenancyOcid:'ocid1.tenancy.oc1..' + 'a'.repeat(60),
+    userOcid:'ocid1.user.oc1..' + 'b'.repeat(60),region:'ap-tokyo-1',
+    fingerprint:Array(16).fill('ab').join(':'),privateKey:privateKey.export({type:'pkcs8',format:'pem'}).toString()
+  });
+  using close = {[Symbol.dispose]:()=>sqlite.close()};
+  sqlite.exec("UPDATE cost_anomaly_notification_settings SET oci_connection_id='c'");
+  const groupBy = ['service','resourceId','currency'];
+  await collect(now,{groupBy,items:[{
+    timeUsageStarted:'2026-11-29T00:00:00.000Z',timeUsageEnded:'2026-11-30T00:00:00.000Z',
+    service:'Compute',resourceId:'fixture',currency:'USD',computedAmount:20
+  }]});
+  assert.deepEqual(all('SELECT pending_day,pending_reported_cost FROM cost_anomaly_progress'),[
+    {pending_day:'2026-11-29',pending_reported_cost:'20'}
+  ]);
+  now = '2026-12-02T13:00:00.000Z';
+  await collect(now,{groupBy,items:[]});
+  assert.deepEqual(all('SELECT pending_day,last_assessed_day FROM cost_anomaly_progress'),[
+    {pending_day:null,last_assessed_day:null}
+  ]);
+  assert.deepEqual(all('SELECT reported_cost FROM cost_records'),[{reported_cost:'20'}]);
+});
+
+test('an empty OCI currency fallback supersedes the live marker in both collection modes', async t => {
+  let now = '2026-12-02T12:00:00.000Z';
+  t.mock.method(Date,'now',() => Date.parse(now));
+  const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048});
+  const credentials = {
+    tenancyOcid:'ocid1.tenancy.oc1..' + 'a'.repeat(60),
+    userOcid:'ocid1.user.oc1..' + 'b'.repeat(60),region:'ap-tokyo-1',
+    fingerprint:Array(16).fill('ab').join(':'),privateKey:privateKey.export({type:'pkcs8',format:'pem'}).toString()
+  };
+  const day = '2026-11-29';
+  const groupBy = ['service','resourceId','currency'];
+  for (const mode of ['snapshot','history'] as const) {
+    const {sqlite,db,collect,all} = await fixture('oci',credentials);
+    using close = {[Symbol.dispose]:()=>sqlite.close()};
+    sqlite.exec("UPDATE cost_anomaly_notification_settings SET oci_connection_id='c'");
+    now = '2026-12-02T12:00:00.000Z';
+    await collect(now,{groupBy,items:[{
+      timeUsageStarted:day+'T00:00:00.000Z',timeUsageEnded:'2026-11-30T00:00:00.000Z',
+      service:'Compute',resourceId:'fixture',currency:'USD',computedAmount:20
+    }]});
+    assert.deepEqual(all('SELECT pending_day FROM cost_anomaly_progress'),[{pending_day:day}]);
+    if (mode === 'history') assert.equal(await queueBackfill(db,'c',{first:day,last:day}),true);
+    now = '2026-12-02T13:00:00.000Z';
+    let pages = 0;
+    let fallbacks = 0;
+    await collect(now,(_input: RequestInfo | URL,init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.groupBy.length === 1) {
+        assert.deepEqual(body.groupBy,['currency']);
+        fallbacks++;
+        return Response.json({groupBy:['currency'],items:[]});
+      }
+      assert.deepEqual(body.groupBy,groupBy);
+      return Response.json({groupBy,items:[]},{headers:{'opc-next-page':'detail-' + ++pages}});
+    },undefined,now,mode === 'history' ? day : undefined);
+    assert.equal(pages,8);
+    assert.equal(fallbacks,1);
+    assert.deepEqual(all('SELECT pending_day,last_assessed_day FROM cost_anomaly_progress'),[
+      {pending_day:null,last_assessed_day:null}
+    ],mode);
+  }
 });
 
 test('active cost readings retain distinct observation timestamps for project attribution', async () => {

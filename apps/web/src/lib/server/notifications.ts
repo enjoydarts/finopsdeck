@@ -102,6 +102,7 @@ interface ClaimedDelivery {
   limitValue: string | null;
   anomalyKind: keyof typeof anomalyLabels | null;
   anomalyDay: string | null;
+  anomalyId: string | null;
   contractReminderId: number | null;
 }
 
@@ -118,14 +119,15 @@ function deliveryMessage(job: ClaimedDelivery): string {
     details.push(providerText(job.locale, provider.id, metricId));
   }
   if (job.anomalyKind) {
-    if (!job.anomalyDay || !currency || amount === null || threshold === null) throw new Error('invalid_anomaly_delivery');
+    if (!job.anomalyDay || !job.anomalyId || !currency || amount === null || threshold === null) throw new Error('invalid_anomaly_delivery');
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
     return [
       t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
       service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
       t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
-      formatCalendarDate(job.locale, job.anomalyDay) + ' (UTC)', job.origin + '/costs'
+      formatCalendarDate(job.locale, job.anomalyDay) + ' (UTC)',
+      job.origin + '/costs?' + new URLSearchParams({incident:job.anomalyId}) + '#cost-anomaly-' + encodeURIComponent(job.anomalyId)
     ].join('\n');
   }
   if (low && currency && amount !== null && threshold !== null) {
@@ -183,7 +185,7 @@ export async function drainNotificationOutbox(
         COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
         COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
         v.unit AS thresholdUnit, v.limit_value AS limitValue,
-        i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay,
+        i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay, i.id AS anomalyId,
         COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
       FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
       JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id

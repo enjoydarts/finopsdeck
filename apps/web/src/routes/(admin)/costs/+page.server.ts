@@ -15,6 +15,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const historical = url.searchParams.has('from') || url.searchParams.has('to');
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
+  const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
   const [data, forecasts, anomalies, ociAnomalies, incidents, balanceForecasts] = await Promise.all([
@@ -22,7 +23,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     historical ? null : loadMonthlyForecastWithContracts(DB),
     historical ? null : loadCurrentCostAnomalies(DB,now),
     historical ? null : loadOciCostAnomalies(DB,now,ociConnection),
-    historical ? [] : loadCostAnomalyIncidents(DB,20),
+    historical ? [] : loadCostAnomalyIncidents(DB,20,linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined),
     historical ? null : loadBalanceForecasts(DB)
   ]);
   const ociChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope')

@@ -14,8 +14,12 @@ import { reserveQueueOperations, reservedQueueOperations } from './collection-op
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
-import { applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, type CostAnomalyPending } from './cost-anomaly-incidents.ts';
+import {
+  applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardOciCostAnomalyPending,
+  ociCostAnomalyPendingWrite, ociEmptyCostAnomalyWrite, type CostAnomalyPending
+} from './cost-anomaly-incidents.ts';
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
+import { loadOciCostIncidentAssessment } from './oci-cost-anomalies.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
 import { allowanceSampleWrites } from './allowance-forecasts.ts';
@@ -132,9 +136,16 @@ export async function runScheduler(env: Env): Promise<void> {
   if (pending) {
     try {
       // Later manual imports can revise the same dates. They cannot trigger scheduled notifications.
-      const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
-      if (report.state === 'assessed' && report.connectionId === pending.connectionId) {
-        await applyCostAnomalyAssessment(env.DB,pending,report.assessment,{assessedAt:scheduledAt.toISOString()});
+      const assessedAt = scheduledAt.toISOString();
+      if (pending.provider === 'oci') {
+        const assessment = await loadOciCostIncidentAssessment(env.DB,pending);
+        if (assessment) await applyCostAnomalyAssessment(env.DB,pending,assessment,{assessedAt});
+        else await discardOciCostAnomalyPending(env.DB,pending);
+      } else {
+        const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
+        if (report.state === 'assessed' && report.connectionId === pending.connectionId) {
+          await applyCostAnomalyAssessment(env.DB,pending,report.assessment,{assessedAt});
+        }
       }
     } catch {
       console.warn('cost_anomaly_evaluation_failed');
@@ -296,6 +307,12 @@ function isJob(value: unknown): value is CollectionJob {
     Number.isFinite(Date.parse(job.observedAt)) && (job.historyDate === undefined || historyDate(job.historyDate));
 }
 
+function hasEmptyOciAccountReport(page: CollectionPage, error: string | null | undefined = page.error): boolean {
+  // A limited resource response can still carry a separately completed currency-only report.
+  return page.observations.length === 0 && (error == null ||
+    error === 'response_too_large' && page.refreshMetricIds?.includes('oci.daily_cost') === true);
+}
+
 async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget, receiptClock: () => string) {
   const { DB } = env;
   const history = await getBackfill(DB, job.connectionId);
@@ -393,7 +410,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
-    ...(target.providerId === 'oci' ? ociCostDetailReceiptWrites(DB,job,records,page.observations) : []),
+    ...(target.providerId === 'oci' ? [
+      ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
+      ...(hasEmptyOciAccountReport(page,error) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])
+    ] : []),
     ...(target.providerId === 'fal' ? await retireFalInvoiceCharges(DB,{...job,observedAt:receivedAt},page,
       utcCalendarMonth(job.historyDate+'T00:00:00.000Z')) : []),
     ...withdrawInvoiceCosts(DB,job,page),
@@ -583,7 +603,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'turso') writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),
-    ...(target.providerId === 'oci' ? ociCostDetailReceiptWrites(DB,job,records,costPoints) : []),
+    ...(target.providerId === 'oci' ? [
+      ...ociCostDetailReceiptWrites(DB,job,records,costPoints),
+      ...ociCostAnomalyPendingWrite(DB,job,records),
+      ...(hasEmptyOciAccountReport(page) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])
+    ] : []),
     ...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
     capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'anthropic' && records.length) {

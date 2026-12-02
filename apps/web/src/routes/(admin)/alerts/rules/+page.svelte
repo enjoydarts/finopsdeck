@@ -31,7 +31,17 @@
 
 <section class="panel form-panel" aria-labelledby="anomaly-rules">
   <h2 id="anomaly-rules">{t(locale, 'anomaly.title')}</h2>
+  <p class="page-description" id="oci-anomaly-explanation">{t(locale, 'alertRules.ociAnomalyDescription')}</p>
   <form method="POST" action="?/saveAnomaly" class="stack-form">
+    <label class="field">
+      <span>{t(locale, 'alertRules.ociAnomalyConnection')}</span>
+      <select name="ociConnection" aria-describedby="oci-anomaly-explanation">
+        <option value="" selected={data.anomalies.ociConnectionId === null}>{t(locale, 'alertRules.ociAnomalyNone')}</option>
+        {#each data.ociChoices as connection (connection.id)}
+          <option value={connection.id} selected={data.anomalies.ociConnectionId === connection.id}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
     <label class="flex items-center gap-2">
       <input type="checkbox" name="notify" checked={data.anomalies.enabled} />
       <span>{t(locale, 'alertRules.notify')}</span>

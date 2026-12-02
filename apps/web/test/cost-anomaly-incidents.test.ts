@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { costRecordWrites } from '../src/lib/server/cost-records.ts';
+import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
   acknowledgeCostAnomaly, activeCostAnomaly, applyCostAnomalyAssessment, costAnomalyPendingWrite,
-  loadCostAnomalyIncidents, nextCostAnomalyPending
+  loadCostAnomalyIncidents, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardOciCostAnomalyPending, ociEmptyCostAnomalyWrite
 } from '../src/lib/server/cost-anomaly-incidents.ts';
 
 const dayMs = 86_400_000;
@@ -106,6 +108,20 @@ test('concurrent consumers persist one immutable incident and reject replay of t
   assert.equal(await f.mark(start), null);
   assert.equal(await applyCostAnomalyAssessment(f.db, pending, reading, options), 'stale');
   assert.equal(await f.mark(dateAfter(start, -1)), null);
+});
+
+test('an older incident remains accessible from its notification when recent results fill the list', async () => {
+  using f = fixture();
+  assert.equal(await f.record(start,'25'),'opened');
+  const [first] = await loadCostAnomalyIncidents(f.db);
+  assert.ok(first);
+  await f.record(dateAfter(start,1),'10');
+  await f.record(dateAfter(start,2),'10');
+  assert.equal(await f.record(dateAfter(start,3),'30'),'opened');
+  const [recent] = await loadCostAnomalyIncidents(f.db,1);
+  assert.notEqual(recent?.id,first.id);
+  assert.deepEqual((await loadCostAnomalyIncidents(f.db,1,first.id)).map(item=>item.id),[recent?.id,first.id]);
+  assert.deepEqual((await loadCostAnomalyIncidents(f.db,1,recent?.id)).map(item=>item.id),[recent?.id]);
 });
 
 test('recovery is inclusive at the frozen amount and does not overwrite acknowledgment or opening evidence', async () => {
@@ -227,4 +243,241 @@ test('coalesced work invalidates stale tokens and a failed batch leaves the inci
   f.sqlite.exec('DROP TRIGGER simulate_failure');
   assert.equal(await applyCostAnomalyAssessment(f.db, pending, assessment(next, '20'), { assessedAt: stamp(next) }), 'opened');
   assert.equal(await nextCostAnomalyPending(f.db, new Date(stamp(next))), null);
+});
+
+function ociFixture(f: ReturnType<typeof fixture>) {
+  f.sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('oci-a','oci','A','connected','2026-11-01',0,'lease'),('oci-b','oci','B','connected','2026-11-01',0,'lease')`);
+  function select(id:string | null) {
+    f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET oci_connection_id=? WHERE id=1').run(id);
+  }
+  async function mark(day:string,amount:string,options:{
+    id?:string; account?:string; generation?:number; hour?:number; history?:boolean; currency?:string;
+  } = {}) {
+    const id = options.id ?? 'oci-a';
+    const observedAt = stamp(dateAfter(day,2),options.hour);
+    const records = await mapCostRecords('oci',id,[{
+      metricId:'oci.daily_cost',resourceId:'account',kind:'cost',unit:'money',currency:options.currency ?? 'USD',value:amount,
+      observedAt,periodStart:day+'T00:00:00.000Z',periodEnd:dateAfter(day,1)+'T00:00:00.000Z',source:'api',
+      quality:'actual',coverage:'account',completeness:'complete',costEvidence:{billingAccountId:options.account ?? 'tenant-1'}
+    }]);
+    const job = {connectionId:id,generation:options.generation ?? 0,leaseToken:'lease',observedAt};
+    await f.db.batch([...costRecordWrites(f.db,job,records),...ociCostAnomalyPendingWrite(f.db,
+      {...job,historyDate:options.history ? day : undefined},records)]);
+    return nextCostAnomalyPending(f.db,new Date(observedAt));
+  }
+  async function record(day:string,amount:string,options:Parameters<typeof mark>[2] = {}) {
+    const pending = await mark(day,amount,options);
+    assert.ok(pending);
+    return applyCostAnomalyAssessment(f.db,pending,assessment(day,amount),{assessedAt:pending.observedThrough});
+  }
+  return {mark,record,select};
+}
+
+test('OCI lifecycle requires a selected live receipt, transfers active tenancy across credentials and prevents resolved-day replay',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  assert.equal(await o.mark(start,'20'),null);
+  o.select('oci-a');
+  assert.equal(await o.mark(start,'20',{history:true}),null);
+  assert.equal(await o.record(start,'20'),'opened');
+  assert.equal(await o.record(dateAfter(start,1),'10'),'assessed');
+  o.select('oci-b');
+  assert.equal(await o.record(dateAfter(start,2),'10',{id:'oci-b'}),'assessed');
+  assert.equal(await o.record(dateAfter(start,3),'10',{id:'oci-b'}),'resolved');
+  o.select('oci-a');
+  assert.equal(await o.mark(dateAfter(start,3),'25'),null);
+  assert.equal((await loadCostAnomalyIncidents(f.db)).length,1);
+});
+
+test('OCI superseded receipts, stale consumer discards and scope changes cannot apply stale assessments',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const first = await o.mark(start,'20');
+  assert.equal(first?.provider,'oci');
+  assert.ok(first?.billingAccountKey && first.sourceRecordKey);
+  assert.equal(await o.mark(start,'30',{hour:13,history:true}),null);
+  assert.equal(await applyCostAnomalyAssessment(f.db,first,assessment(start,'20'),{assessedAt:first.observedThrough}),'stale');
+  const second = await o.mark(start,'21',{hour:14});
+  assert.ok(second);
+  await discardOciCostAnomalyPending(f.db,first);
+  assert.equal((await nextCostAnomalyPending(f.db,new Date(second.observedThrough)))?.token,second.token);
+  f.beforeNextBatch(() => o.select('oci-b'));
+  assert.equal(await applyCostAnomalyAssessment(f.db,second,assessment(start,'21'),{assessedAt:second.observedThrough}),'stale');
+  o.select('oci-a');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(second.observedThrough)),null);
+});
+
+test('OCI incident reports retain baseline, provider, delta and one opening delivery across credential changes',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  f.sqlite.exec(`INSERT INTO admin VALUES (1,'hash','https://example.com','en','UTC','USD','2026-01-01');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','one','cipher',1);
+    UPDATE cost_anomaly_notification_settings SET enabled=1`);
+  assert.equal(await o.record(start,'20'),'opened');
+  const [incident] = await loadCostAnomalyIncidents(f.db);
+  assert.equal(incident?.provider,'oci');
+  assert.equal(incident?.baselineStart,assessment(start,'20').baseline.start);
+  assert.equal(incident?.delta,'10');
+  const count = () => f.sqlite.prepare("SELECT count(*) AS n FROM notification_outbox WHERE state='pending' AND anomaly_incident_id IS NOT NULL").get()?.n;
+  assert.equal(count(),1);
+  assert.equal(await o.mark(start,'32'),null);
+  assert.equal(count(),1);
+  o.select('oci-b');
+  assert.equal(count(),0);
+  assert.equal(await o.record(dateAfter(start,1),'22',{id:'oci-b'}),'assessed');
+  assert.equal(count(),0);
+});
+
+test('OCI dequeue rejects mixed tenancies and atomic apply rechecks late history across the baseline',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const marker = await o.mark(start,'20');
+  assert.ok(marker);
+  const inject = () => f.sqlite.exec(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,metric_id,grain,scope,completeness,observed_at)
+    SELECT connection_id,'other','oci/1',source_type,source_ref,'other-tenant','EUR','2026-11-25T00:00:00.000Z',
+      '2026-11-26T00:00:00.000Z',metric_id,grain,scope,completeness,observed_at FROM cost_records WHERE metric_id='oci.daily_cost' LIMIT 1`);
+  f.beforeNextBatch(inject);
+  assert.equal(await applyCostAnomalyAssessment(f.db,marker,assessment(start,'20'),{assessedAt:marker.observedThrough}),'stale');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(marker.observedThrough)),null);
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+});
+
+test('cron alternates providers when both have eligible work that remains pending',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  await o.mark(start,'20');
+  await f.mark(dateAfter(start,2));
+  const minute = new Date(stamp(dateAfter(start,2))).getTime();
+  const choices = [];
+  for (const delta of [0,5]) choices.push((await nextCostAnomalyPending(f.db,new Date(minute+delta*60_000)))?.provider);
+  assert.deepEqual(new Set(choices),new Set(['anthropic','oci']));
+});
+
+test('a same-time live cost conflicting with a winning archive amount cannot arm the archive assessment',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  assert.equal(await o.mark(start,'5',{history:true}),null);
+  assert.equal(await o.mark(start,'30'),null);
+  const pending = await o.mark(start,'30',{hour:13});
+  assert.ok(pending);
+  f.beforeNextBatch(() => f.sqlite.exec("UPDATE cost_records SET reported_cost='35' WHERE metric_id='oci.daily_cost'"));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(start,'30'),{assessedAt:pending.observedThrough}),'stale');
+});
+
+test('OCI queues each live native currency separately and rejects excessive or future receipt batches',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const observedAt = stamp(dateAfter(start,2));
+  const job = {connectionId:'oci-a',generation:0,leaseToken:'lease',observedAt};
+  const currencies = ['USD','EUR','JPY','AUD','CAD','CHF','CNY','DKK','GBP','HKD','INR','KRW','MXN','NOK','NZD','SEK','SGD'];
+  const records = await mapCostRecords('oci','oci-a',currencies.map(currency => ({
+    metricId:'oci.daily_cost',resourceId:'account',kind:'cost',unit:'money',currency,value:'15',
+    observedAt,periodStart:start+'T00:00:00.000Z',periodEnd:dateAfter(start,1)+'T00:00:00.000Z',source:'api',
+    quality:'actual',coverage:'account',completeness:'complete',costEvidence:{billingAccountId:'tenant-1'}
+  })));
+  assert.equal(records.length,17);
+  assert.equal(ociCostAnomalyPendingWrite(f.db,job,records).length,0);
+  assert.equal(ociCostAnomalyPendingWrite(f.db,{...job,observedAt:stamp(dateAfter(start,2),11)},records.slice(0,1)).length,0);
+  const two = records.slice(0,2);
+  const writes = ociCostAnomalyPendingWrite(f.db,job,two);
+  assert.equal(writes.length,1);
+  await f.db.batch([...costRecordWrites(f.db,job,two),...writes]);
+  for (let i=0;i<2;i++) {
+    const p = await nextCostAnomalyPending(f.db,new Date(observedAt));
+    assert.ok(p);
+    assert.equal(await applyCostAnomalyAssessment(f.db,p,{...assessment(start,'15'),currency:p.currency},{assessedAt:observedAt}),'opened');
+  }
+  assert.deepEqual((await loadCostAnomalyIncidents(f.db)).map(i=>i.currency).sort(),['EUR','USD']);
+});
+
+test('confirmed empty OCI receipts cancel only pending currencies through that receipt and charge day',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const prior = dateAfter(start,-1);
+  assert.equal(await o.record(prior,'20'),'opened');
+  const pending = await o.mark(start,'15');
+  assert.ok(pending);
+  await o.mark(start,'16',{currency:'EUR'});
+  const count = () => f.sqlite.prepare("SELECT count(*) AS n FROM cost_anomaly_progress WHERE pending_token IS NOT NULL").get()?.n;
+  const job = {connectionId:'oci-a',generation:0,leaseToken:'lease',observedAt:pending.observedThrough};
+  assert.equal(count(),2);
+  for (const stale of [{leaseToken:'old'},{generation:1},{observedAt:stamp(dateAfter(start,2),11)},
+    {observedAt:stamp(dateAfter(start,3))},{historyDate:start}]) {
+    await f.db.batch([ociEmptyCostAnomalyWrite(f.db,{...job,...stale})]);
+    assert.equal(count(),2);
+  }
+  await f.db.batch([ociEmptyCostAnomalyWrite(f.db,job)]);
+  assert.equal(count(),0);
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(start,'15'),{assessedAt:job.observedAt}),'stale');
+  const live = await o.mark(start,'18',{hour:14});
+  assert.ok(live);
+  f.sqlite.prepare("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('oci-a',?,?,'pending')").run(start,start);
+  await f.db.batch([ociEmptyCostAnomalyWrite(f.db,{...job,historyDate:start})]);
+  assert.equal(count(),1);
+  await f.db.batch([ociEmptyCostAnomalyWrite(f.db,{...job,historyDate:start,observedAt:stamp(dateAfter(start,4))})]);
+  assert.equal(count(),0);
+  assert.deepEqual((await loadCostAnomalyIncidents(f.db)).map(i=>[i.openedDay,i.healthyDays]),[[prior,0]]);
+  assert.equal(f.sqlite.prepare('SELECT last_assessed_day FROM oci_cost_anomaly_assessed_days').get()?.last_assessed_day,prior);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM cost_records').get()?.n,3);
+});
+
+test('a recollected OCI baseline amount invalidates a pending assessment until a later live receipt',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const previous = dateAfter(start,-1);
+  await o.mark(previous,'100',{history:true});
+  const pending = await o.mark(start,'60');
+  assert.ok(pending);
+  const later = stamp(dateAfter(start,2),13);
+  // The unchanged 100 on the old receipt disappears from an as-of median when its ledger row is updated.
+  f.beforeNextBatch(() => f.sqlite.prepare(`UPDATE cost_records SET observed_at=?
+    WHERE charge_period_start=? AND reported_cost='100'`).run(later,previous+'T00:00:00.000Z'));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(start,'60'),{assessedAt:later}),'stale');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(later)),null);
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  const refreshed = await o.mark(start,'60',{hour:14});
+  assert.ok(refreshed);
+  assert.notEqual(refreshed.token,pending.token);
+});
+
+test('empty OCI receipts are retained off selection and an equal-time live replay cannot revive the old amount',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  const job = {connectionId:'oci-a',generation:0,leaseToken:'lease',observedAt:stamp(dateAfter(start,2))};
+  await f.db.batch([ociEmptyCostAnomalyWrite(f.db,job)]);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM oci_cost_empty_receipts').get()?.n,0);
+  await o.mark(start,'20',{history:true});
+  await f.db.batch([ociEmptyCostAnomalyWrite(f.db,job)]);
+  o.select('oci-a');
+  assert.equal(await o.mark(start,'20'),null);
+  assert.deepEqual({...f.sqlite.prepare('SELECT * FROM oci_cost_empty_receipts').get()},
+    {connection_id:'oci-a',charge_day:start,observed_at:job.observedAt});
+  assert.ok(await o.mark(start,'25',{hour:14}));
+});
+
+test('a later empty baseline receipt blocks an in-flight OCI assessment and the next live day can be reassessed',async () => {
+  using f = fixture();
+  const o = ociFixture(f);
+  o.select('oci-a');
+  const prior = dateAfter(start,-1);
+  await o.mark(prior,'100',{history:true});
+  const pending = await o.mark(start,'60');
+  assert.ok(pending);
+  const observedAt = stamp(dateAfter(start,2),13);
+  f.sqlite.prepare("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('oci-a',?,?,'pending')").run(prior,prior);
+  const empty = ociEmptyCostAnomalyWrite(f.db,{connectionId:'oci-a',generation:0,leaseToken:'lease',observedAt,historyDate:prior});
+  f.beforeNextBatch(() => { void empty.run(); });
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(start,'60'),{assessedAt:observedAt}),'stale');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(observedAt)),null);
+  assert.ok(await o.mark(start,'60',{hour:14}));
 });

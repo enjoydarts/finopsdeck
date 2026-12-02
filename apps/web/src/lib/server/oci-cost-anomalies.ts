@@ -52,6 +52,27 @@ function evaluate(date: string, currency: string, samples: readonly DailyCostSam
   return evaluateDailyCostAnomaly({date,currency,samples,minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000});
 }
 
+function loadOciDailyHistory(db: D1Database, date: string, observedThrough: string, connectionId?: string) {
+  const candidate = Date.parse(date);
+  return loadDailyCostEvidence(db,{
+    provider:'oci',start:dayOf(candidate - 28 * dayMs),end:dayOf(candidate + dayMs),observedThrough,connectionId
+  });
+}
+
+/** Scheduled account scoring uses the causal cutoff and the single live receipt behind the marker. */
+export async function loadOciCostIncidentAssessment(db: D1Database, marker: {
+  connectionId: string; date: string; currency: string; sourceRecordKey: string | null; observedThrough: string;
+}): Promise<DailyCostAnomaly | null> {
+  const {connectionId,date,currency,sourceRecordKey,observedThrough} = marker;
+  const history = await loadOciDailyHistory(db,date,observedThrough,connectionId);
+  if (history.state !== 'ready') return null;
+  const rows = history.rows.filter(row => row.currency === currency);
+  if (!rows.some(row => row.date === date && row.sourceRecordKey === sourceRecordKey && row.observedAt === observedThrough)) {
+    return null;
+  }
+  return evaluate(date,currency,rows);
+}
+
 function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind: OciCostDetail['kind']): DimensionReport {
   const candidates = days.find(day => day.date === assessed.date)?.rows.filter(row => row.kind === kind) ?? [];
   const byId = Map.groupBy(candidates,row => row.id);
@@ -85,9 +106,7 @@ function dimensionReport(assessed: DailyCostAnomaly, days: DetailReading[], kind
 export async function loadOciCostAnomalies(db: D1Database, now = new Date(), connectionId?: string): Promise<OciCostAnomalyReport> {
   const cutoff = Math.floor(now.getTime() / dayMs) * dayMs - 2 * dayMs;
   const date = dayOf(cutoff - dayMs);
-  const history = await loadDailyCostEvidence(db,{
-    provider:'oci',start:dayOf(cutoff - 29 * dayMs),end:dayOf(cutoff),observedThrough:now.toISOString(),connectionId
-  });
+  const history = await loadOciDailyHistory(db,date,now.toISOString(),connectionId);
   const empty = (state: OciCostAnomalyReport['state']): OciCostAnomalyReport =>
     ({provider:'oci',date,state,connection:history.connection,series:[]});
   if (history.state !== 'ready') return empty(history.state);

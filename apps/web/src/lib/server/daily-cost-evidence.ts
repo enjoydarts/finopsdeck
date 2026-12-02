@@ -52,7 +52,10 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const reportGate = oci
     ? `m.billing_account_key IS NOT NULL
       AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
-      AND m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)`
+      AND m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
+      AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts empty
+        WHERE empty.connection_id = m.connection_id AND empty.charge_day = substr(m.charge_period_start,1,10)
+          AND empty.observed_at BETWEEN m.observed_at AND ?6)`
     : "m.source_revision BETWEEN m.charge_period_end AND m.observed_at";
   const revisionOrder = oci ? 'm.observed_at DESC' : 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC';
 

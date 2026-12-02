@@ -1,5 +1,9 @@
 import { subtractDecimal, type DailyCostAnomaly } from '../../../../../packages/pricing/src/index.ts';
 
+import type { CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+
+const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
 const currency = 'USD';
 const dayMilliseconds = 86_400_000;
@@ -13,6 +17,11 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
+  provider: 'anthropic' | 'oci';
+  metricId: string;
+  currency: string;
+  sourceRecordKey: string | null;
+  billingAccountKey: string | null;
   connectionId: string;
   generation: number;
   date: string;
@@ -21,6 +30,9 @@ export interface CostAnomalyPending {
 }
 
 export interface CostAnomalyIncident {
+  provider: 'anthropic' | 'oci';
+  baselineStart: string;
+  delta: string | null;
   id: string;
   connectionId: string;
   connectionLabel: string;
@@ -79,22 +91,136 @@ export function costAnomalyPendingWrite(db: D1Database, job: CollectionIdentity,
     job.connectionId, job.generation, job.leaseToken, Number(job.historyDate !== undefined));
 }
 
-/** Read at most one marker. Old days wait for the next live marker to replace them. */
+const selectedOci = `c.provider_id = 'oci' AND c.status <> 'paused' AND c.id = (
+  SELECT oci_connection_id FROM cost_anomaly_notification_settings WHERE id = 1)`;
+
+// A newer account receipt replaces the entire set of currencies for that day.
+// An equal-time second record for the same currency makes its amount ambiguous.
+const ociAnchor = `EXISTS (SELECT 1 FROM cost_records m
+  WHERE m.connection_id = p.connection_id AND m.source_record_key = p.pending_source_record_key
+    AND m.source_revision IS p.pending_source_revision AND m.reported_cost = p.pending_reported_cost
+    AND m.billing_account_key = p.pending_billing_account_key AND m.observed_at = p.pending_at
+    AND m.metric_id = 'oci.daily_cost' AND m.mapping_version = 'oci/1' AND m.source_ref = '${ociCostAnalysisRef}'
+    AND m.source_type = 'provider_api' AND m.resource_id IS NULL AND m.grain = 'daily' AND m.scope = 'account'
+    AND m.completeness = 'complete' AND m.reported_cost IS NOT NULL AND m.billed_cost IS NULL
+    AND m.billing_currency = p.currency AND m.charge_period_start = p.pending_day || 'T00:00:00.000Z'
+    AND m.charge_period_end = strftime('%Y-%m-%dT00:00:00.000Z',p.pending_day,'+1 day')
+    AND m.observed_at >= strftime('%Y-%m-%dT00:00:00.000Z',p.pending_day,'+3 days')
+    AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts e WHERE e.connection_id=p.connection_id
+      AND e.charge_day=p.pending_day AND e.observed_at>=p.pending_at)
+    AND NOT EXISTS (SELECT 1 FROM cost_records newer WHERE newer.connection_id = m.connection_id
+      AND newer.charge_period_start = m.charge_period_start AND newer.charge_period_end = m.charge_period_end
+      AND newer.metric_id = m.metric_id AND newer.source_type = 'provider_api' AND newer.resource_id IS NULL
+      AND newer.grain = 'daily' AND newer.scope = 'account' AND newer.billing_currency GLOB '[A-Z][A-Z][A-Z]'
+      AND newer.observed_at >= m.observed_at AND (newer.observed_at > m.observed_at OR
+        (newer.billing_currency = m.billing_currency AND newer.source_record_key <> m.source_record_key))))`;
+
+const oneOciTenancy = (nowBinding: '?3' | '?7') => `NOT EXISTS (SELECT 1 FROM cost_records h WHERE h.connection_id=p.connection_id AND h.resource_id IS NULL
+          AND h.metric_id='oci.daily_cost' AND h.source_type='provider_api' AND h.scope='account' AND h.grain='daily'
+          AND h.billing_account_key <> p.pending_billing_account_key AND h.observed_at <= ${nowBinding}
+          AND h.charge_period_start BETWEEN strftime('%Y-%m-%dT00:00:00.000Z',p.pending_day,'-28 days')
+            AND p.pending_day || 'T00:00:00.000Z')`;
+
+// The ledger retains the winning row. A newer baseline receipt can remove a day
+// from the as-of history even when its amount is identical to the earlier one.
+const unchangedOciBaseline = `NOT EXISTS (
+  SELECT 1 FROM cost_records h INDEXED BY oci_cost_anomaly_scope_by_day
+  WHERE h.connection_id=p.connection_id AND h.metric_id='oci.daily_cost' AND h.resource_id IS NULL
+    AND h.source_type='provider_api' AND h.scope='account' AND h.grain='daily' AND h.billing_currency=p.currency
+    AND h.charge_period_start >= strftime('%Y-%m-%dT00:00:00.000Z',p.pending_day,'-28 days')
+    AND h.charge_period_start < p.pending_day || 'T00:00:00.000Z'
+    AND substr(h.charge_period_start,11)='T00:00:00.000Z'
+    AND h.charge_period_end=strftime('%Y-%m-%dT00:00:00.000Z',h.charge_period_start,'+1 day')
+    AND h.observed_at > p.pending_at AND h.charge_period_end <= h.observed_at)
+  AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts e WHERE e.connection_id=p.connection_id
+    AND e.charge_day>=date(p.pending_day,'-28 days') AND e.charge_day<p.pending_day AND e.observed_at>=p.pending_at)`;
+
+const unassessedOci = `NOT EXISTS (SELECT 1 FROM oci_cost_anomaly_assessed_days w
+  WHERE w.billing_account_key = p.pending_billing_account_key AND w.currency = p.currency AND w.last_assessed_day >= p.pending_day)`;
+
+export function ociCostAnomalyPendingWrite(db: D1Database, job: CollectionIdentity, records: readonly CostRecord[]): D1PreparedStatement[] {
+  if (job.historyDate !== undefined) return [];
+  const day = previousDay(instant(job.observedAt) - 2 * dayMilliseconds);
+  const start = day + 'T00:00:00.000Z';
+  const end = new Date(Date.parse(start) + dayMilliseconds).toISOString();
+  const candidates = records.filter(row => row.connectionId === job.connectionId && row.metricId === ociMetric
+    && row.mappingVersion === 'oci/1' && row.sourceRef === ociCostAnalysisRef && row.sourceType === 'provider_api'
+    && row.billingAccountKey && row.reportedCost !== null && row.billedCost === null && row.resourceId === null
+    && row.scope === 'account' && row.grain === 'daily' && row.completeness === 'complete' && /^[A-Z]{3}$/.test(row.billingCurrency)
+    && row.chargePeriodStart === start && row.chargePeriodEnd === end
+    && row.observedAt <= job.observedAt && row.observedAt.slice(0,10) === job.observedAt.slice(0,10));
+  if (!candidates.length || candidates.length > 16) return [];
+  const rows = candidates.map(row => [row.billingCurrency,row.sourceRecordKey,row.billingAccountKey,row.observedAt,row.sourceRevision,row.reportedCost]);
+  return [db.prepare(`WITH candidates AS (
+      SELECT ?2 AS connection_id,?5 AS pending_day,value ->> '$[0]' AS currency,value ->> '$[1]' AS pending_source_record_key,
+        value ->> '$[2]' AS pending_billing_account_key,value ->> '$[3]' AS pending_at,
+        value ->> '$[4]' AS pending_source_revision,value ->> '$[5]' AS pending_reported_cost FROM json_each(?1)
+    )
+    INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,pending_token,pending_at,
+      pending_source_record_key,pending_billing_account_key,pending_source_revision,pending_reported_cost)
+    SELECT c.id,'oci.daily_cost',p.currency,p.pending_day,c.generation,hex(randomblob(16)),p.pending_at,p.pending_source_record_key,
+      p.pending_billing_account_key,p.pending_source_revision,p.pending_reported_cost
+    FROM candidates p JOIN connections c ON c.id = p.connection_id
+    WHERE c.generation = ?3 AND c.lease_token = ?4 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
+    ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET pending_day=excluded.pending_day,
+      pending_generation=excluded.pending_generation,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
+      pending_source_record_key=excluded.pending_source_record_key,pending_billing_account_key=excluded.pending_billing_account_key,
+      pending_source_revision=excluded.pending_source_revision,pending_reported_cost=excluded.pending_reported_cost
+    WHERE (last_assessed_day IS NULL OR excluded.pending_day > last_assessed_day)
+      AND (pending_day IS NULL OR excluded.pending_day > pending_day OR (excluded.pending_day = pending_day
+        AND (excluded.pending_generation <> pending_generation OR excluded.pending_at >= pending_at)))`)
+    .bind(JSON.stringify(rows),job.connectionId,job.generation,job.leaseToken,day)];
+}
+
+const clearOciPending = `pending_day=NULL,pending_generation=NULL,pending_token=NULL,pending_at=NULL,
+    pending_source_record_key=NULL,pending_source_revision=NULL,pending_reported_cost=NULL,pending_billing_account_key=NULL`;
+
+export function ociEmptyCostAnomalyWrite(db: D1Database,job: CollectionIdentity): D1PreparedStatement {
+  const epoch = instant(job.observedAt);
+  const day = job.historyDate ?? previousDay(epoch - 2 * dayMilliseconds);
+  const historyGuard = job.historyDate === undefined ? '' : `AND EXISTS (
+    SELECT 1 FROM connection_backfills h WHERE h.connection_id=c.id AND h.status='pending' AND h.next_date=?2)`;
+  return db.prepare(`INSERT INTO oci_cost_empty_receipts(connection_id,charge_day,observed_at)
+    SELECT c.id,?2,?3 FROM connections c WHERE c.id=?1 AND c.generation=?4 AND c.lease_token=?5
+      AND c.status<>'paused' AND c.provider_id='oci' ${historyGuard}
+      AND EXISTS (SELECT 1 FROM cost_records m INDEXED BY oci_cost_anomaly_scope_by_day
+        WHERE m.connection_id=c.id AND m.metric_id='oci.daily_cost' AND m.resource_id IS NULL AND m.source_type='provider_api'
+          AND m.scope='account' AND m.grain='daily' AND m.charge_period_start=?2 || 'T00:00:00.000Z'
+          AND m.charge_period_end=strftime('%Y-%m-%dT00:00:00.000Z',?2,'+1 day') AND m.observed_at<=?3)
+    ON CONFLICT(connection_id,charge_day) DO UPDATE SET observed_at=excluded.observed_at
+      WHERE excluded.observed_at>=oci_cost_empty_receipts.observed_at`)
+    .bind(job.connectionId,day,job.observedAt,job.generation,job.leaseToken);
+}
+
+export async function discardOciCostAnomalyPending(db: D1Database,pending: CostAnomalyPending): Promise<void> {
+  if (pending.provider !== 'oci') return;
+  await db.prepare(`UPDATE cost_anomaly_progress SET ${clearOciPending}
+    WHERE connection_id=? AND metric_id='oci.daily_cost' AND currency=? AND pending_day=? AND pending_generation=? AND pending_token=?`)
+    .bind(pending.connectionId,pending.currency,pending.date,pending.generation,pending.token).run();
+}
+
+/** Rotate eligible markers on the five-minute Cron schedule so one stalled assessment cannot starve another. */
 export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1PreparedStatement {
   return db.prepare(`
-    SELECT p.connection_id AS connectionId, p.pending_generation AS generation, p.pending_day AS date, p.pending_token AS token,
-      p.pending_at AS observedThrough
+    WITH eligible AS MATERIALIZED (SELECT p.connection_id AS connectionId, p.pending_generation AS generation, p.pending_day AS date, p.pending_token AS token,
+      p.pending_at AS observedThrough,c.provider_id AS provider,p.currency,p.metric_id AS metricId,
+      p.pending_source_record_key AS sourceRecordKey,p.pending_billing_account_key AS billingAccountKey
     FROM cost_anomaly_progress p JOIN connections c ON c.id = p.connection_id AND c.generation = p.pending_generation
-    WHERE p.metric_id = ? AND p.currency = ? AND p.pending_day = ? AND p.pending_token IS NOT NULL AND ${eligibleConnection}
-    ORDER BY p.connection_id LIMIT 1
-  `).bind(metricId, currency, previousDay(now.getTime()));
+    WHERE p.pending_day IN (?1,?2) AND p.pending_token IS NOT NULL AND (
+      (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND p.pending_day=?1 AND ${eligibleConnection})
+      OR (p.metric_id='oci.daily_cost' AND p.pending_day=?2 AND p.pending_at<=?3 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
+        AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})))
+    SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
+    OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
+  `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),now.toISOString(),Math.floor(now.getTime()/300_000));
 }
 
 export function nextCostAnomalyPending(db: D1Database, now = new Date()) {
   return costAnomalyPendingQuery(db, now).first<CostAnomalyPending>();
 }
 
-const incidentFields = `i.id, i.connection_id AS connectionId, c.label AS connectionLabel, i.metric_id AS metricId, i.currency,
+const incidentFields = `c.provider_id AS provider,COALESCE(i.opening_assessment ->> '$.baseline.start',i.opened_day) AS baselineStart,
+  i.opening_assessment ->> '$.delta' AS delta,i.id, i.connection_id AS connectionId, c.label AS connectionLabel, i.metric_id AS metricId, i.currency,
   i.opened_day AS openedDay, i.opened_at AS openedAt, i.opening_assessment ->> '$.kind' AS kind,
   i.recovery_threshold AS expected, i.opening_assessment ->> '$.observed' AS observed,
   i.recovery_threshold AS recoveryThreshold, i.last_anomaly_day AS lastAnomalyDay,
@@ -107,12 +233,19 @@ export function activeCostAnomaly(db: D1Database, connectionId: string): Promise
   `).bind(connectionId, metricId, currency).first<CostAnomalyIncident>();
 }
 
-export async function loadCostAnomalyIncidents(db: D1Database, limit = 50): Promise<CostAnomalyIncident[]> {
+export async function loadCostAnomalyIncidents(db: D1Database, limit = 50, linkedId?: string): Promise<CostAnomalyIncident[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError('invalid_anomaly_limit');
   const { results } = await db.prepare(`
     SELECT ${incidentFields} FROM cost_anomaly_incidents i JOIN connections c ON c.id = i.connection_id
     ORDER BY i.resolved_at IS NOT NULL, i.opened_at DESC, i.id LIMIT ?
   `).bind(limit).all<CostAnomalyIncident>();
+  if (linkedId && !results.some(item => item.id === linkedId)) {
+    const linked = await db.prepare(`
+      SELECT ${incidentFields} FROM cost_anomaly_incidents i JOIN connections c ON c.id = i.connection_id
+      WHERE i.id = ?
+    `).bind(linkedId).first<CostAnomalyIncident>();
+    if (linked) return [...results,linked];
+  }
   return results;
 }
 
@@ -126,17 +259,26 @@ export async function acknowledgeCostAnomaly(db: D1Database, id: string, acknowl
 }
 
 const pendingMatch = `
-  SELECT p.connection_id, p.metric_id, p.currency, p.last_assessed_day, p.last_assessed_generation
+  SELECT p.connection_id, p.metric_id, p.currency, p.last_assessed_day, p.last_assessed_generation,
+    p.pending_billing_account_key,p.last_assessed_billing_account_key
   FROM cost_anomaly_progress p
   JOIN connections c ON c.id = p.connection_id AND c.generation = p.pending_generation
   WHERE p.connection_id = ?1 AND p.metric_id = ?2 AND p.currency = ?3 AND p.pending_day = ?4
-    AND p.pending_generation = ?5 AND p.pending_token = ?6 AND p.pending_at <= ?7 AND ${eligibleConnection}
+    AND p.pending_generation = ?5 AND p.pending_token = ?6 AND p.pending_at <= ?7 AND p.pending_at = ?8 AND (
+      (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND ${eligibleConnection}) OR
+      (p.metric_id='oci.daily_cost' AND p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
+        AND p.pending_reported_cost=?11 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
+        AND ${oneOciTenancy('?7')} AND ${unchangedOciBaseline}) )
     AND (p.last_assessed_day IS NULL OR p.last_assessed_day < ?4)
 `;
+
+// Keep the evidence predicate separate from the write and its triggers in D1's query planner.
+const guardedPending = `WITH pending AS MATERIALIZED (${pendingMatch})`;
 
 interface IncidentState {
   lastAssessedDay: string | null;
   lastAssessedGeneration: number | null;
+  lastAssessedAccount: string | null;
   incidentId: string | null;
   recoveryThreshold: string | null;
   healthyDays: number | null;
@@ -155,17 +297,22 @@ export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly, { assessedAt }: { assessedAt: string }
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
-  if (assessment.date !== pending.date || assessment.currency !== currency || pending.date !== previousDay(assessedEpoch)) {
+  if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== pending.provider + '.daily_cost' ||
+      pending.date !== previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0))) {
     return 'stale';
   }
-  const binding = [pending.connectionId, metricId, currency, pending.date, pending.generation, pending.token, assessedAt] as const;
+  const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
+    pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed] as const;
+  const activeScope = pending.provider === 'oci'
+    ? "i.billing_account_key = p.pending_billing_account_key AND i.metric_id = 'oci.daily_cost'"
+    : "i.connection_id = p.connection_id AND i.metric_id = p.metric_id AND i.metric_id <> 'oci.daily_cost'";
   const state = await db.prepare(`
-    WITH pending AS (${pendingMatch})
+    ${guardedPending}
     SELECT p.last_assessed_day AS lastAssessedDay, p.last_assessed_generation AS lastAssessedGeneration,
-      i.id AS incidentId, i.recovery_threshold AS recoveryThreshold,
+      p.last_assessed_billing_account_key AS lastAssessedAccount,i.id AS incidentId, i.recovery_threshold AS recoveryThreshold,
       i.healthy_days AS healthyDays
-    FROM pending p LEFT JOIN cost_anomaly_incidents i ON i.connection_id = p.connection_id
-      AND i.metric_id = p.metric_id AND i.currency = p.currency AND i.resolved_at IS NULL
+    FROM pending p LEFT JOIN cost_anomaly_incidents i ON ${activeScope}
+      AND i.currency = p.currency AND i.resolved_at IS NULL
   `).bind(...binding).first<IncidentState>();
   if (!state) return 'stale';
 
@@ -178,17 +325,19 @@ export async function applyCostAnomalyAssessment(
       ? subtractDecimal(observed, state.recoveryThreshold!) : null;
     const healthy = difference === '0' || (difference?.startsWith('-') ?? false);
     const previous = previousDay(Date.parse(pending.date));
-    const consecutive = state.lastAssessedDay === previous && state.lastAssessedGeneration === pending.generation;
+    const consecutive = state.lastAssessedDay === previous && state.lastAssessedGeneration === pending.generation
+      && state.lastAssessedAccount === pending.billingAccountKey;
     const healthyDays = healthy ? (consecutive ? state.healthyDays! : 0) + 1 : 0;
     const resolves = healthyDays === 2;
 
     writes.push(db.prepare(`
+      ${guardedPending}
       UPDATE cost_anomaly_incidents SET
-        healthy_days = ?8,
-        last_anomaly_day = CASE WHEN ?9 THEN ?4 ELSE last_anomaly_day END,
-        resolved_day = CASE WHEN ?8 = 2 THEN ?4 END,
-        resolved_at = CASE WHEN ?8 = 2 THEN ?7 END
-      WHERE id = ?10 AND resolved_at IS NULL AND EXISTS (${pendingMatch})
+        healthy_days = ?12,
+        last_anomaly_day = CASE WHEN ?13 THEN ?4 ELSE last_anomaly_day END,
+        resolved_day = CASE WHEN ?12 = 2 THEN ?4 END,
+        resolved_at = CASE WHEN ?12 = 2 THEN ?7 END
+      WHERE id = ?14 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM pending)
     `).bind(...binding, healthyDays, Number(anomaly && !healthy), state.incidentId));
     if (resolves) result = 'resolved';
   } else if (anomaly) {
@@ -198,18 +347,21 @@ export async function applyCostAnomalyAssessment(
     const delta = subtractDecimal(assessment.observed, assessment.expected);
     if (delta === '0' || delta.startsWith('-')) throw new RangeError('invalid_anomaly_opening');
     writes.push(db.prepare(`
+      ${guardedPending}
       INSERT INTO cost_anomaly_incidents (
-        id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day
+        id, connection_id, metric_id, currency, opened_day, opened_at, opening_assessment, recovery_threshold, last_anomaly_day,billing_account_key
       )
-      SELECT ?8, connection_id, metric_id, currency, ?4, ?7, ?9, ?10, ?4 FROM (${pendingMatch})
+      SELECT ?12, connection_id, metric_id, currency, ?4, ?7, ?13, ?14, ?4,pending_billing_account_key FROM pending
     `).bind(...binding, crypto.randomUUID(), JSON.stringify(assessment), assessment.expected));
     result = 'opened';
   }
 
   writes.push(db.prepare(`
+    ${guardedPending}
     UPDATE cost_anomaly_progress SET last_assessed_day = ?4, last_assessed_generation = ?5, pending_day = NULL, pending_generation = NULL,
-      pending_token = NULL, pending_at = NULL
-    WHERE connection_id = ?1 AND metric_id = ?2 AND currency = ?3 AND EXISTS (${pendingMatch})
+      pending_token = NULL, pending_at = NULL,last_assessed_billing_account_key = pending_billing_account_key,
+      pending_billing_account_key = NULL,pending_source_record_key = NULL,pending_source_revision = NULL,pending_reported_cost = NULL
+    WHERE connection_id = ?1 AND metric_id = ?2 AND currency = ?3 AND EXISTS (SELECT 1 FROM pending)
   `).bind(...binding));
   const applied = (await db.batch(writes)).at(-1);
   return applied?.meta.changes ? result : 'stale';

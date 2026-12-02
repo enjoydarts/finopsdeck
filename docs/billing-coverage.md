@@ -22,7 +22,11 @@ The OCI assessment can highlight a service or resource increase even when the te
 
 New OCI collections keep the latest verified detail from each daily currency receipt together. This preserves unchanged details when hourly rereads compact identical observations. Existing history uses available exact receipt matches. Missing historical detail leaves gaps in the baseline. The source charts use UTC charge dates even when the application uses another timezone.
 
-OCI incident delivery, configurable thresholds and further provider coverage remain in the [development roadmap](roadmap/finops-next.md).
+In **Alerts → Alert rules → Daily cost anomalies**, select the OCI connection to monitor. The default leaves OCI monitoring unselected. Each eligible live collection can request a single account assessment per reporting day, tenancy and original currency. An open incident keeps its starting comparison and resolves after two consecutive comparable days at or below its original expected amount. Acknowledging it records review status. Missing days, negative amounts and changes in monitoring scope interrupt recovery. Choosing another connection for the same tenancy preserves the assessed-day history.
+
+The existing notification switch enables delivery of newly opened Anthropic or selected OCI account incidents to enabled Slack and Discord destinations. Each incident can enqueue one notification per channel. A pending delivery is canceled when its incident resolves. Changing the selected OCI connection clears its previous pending OCI work and unsent notifications. Historical imports inform eligible baseline readings and provide investigation evidence. An OCI incident requires a live candidate. A newer receipt affecting its baseline invalidates the pending comparison. A confirmed empty report supersedes older amounts for that day and leaves a gap in the baseline until another usable reading arrives. A subsequent live collection can provide a fresh candidate.
+
+Configurable thresholds, independent service and resource incident delivery, and further provider coverage remain in the [development roadmap](roadmap/finops-next.md).
 
 ### Cost changes
 

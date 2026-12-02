@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, t, type Locale } from '$lib/i18n';
   import { formatAlertValue } from '$lib/alert-values';
+  import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
   let { locale, incidents }: { locale: Locale; incidents: readonly CostAnomalyIncident[] } = $props();
@@ -23,6 +24,7 @@
           <th scope="col">{t(locale,'alerts.detected')}</th>
           <th scope="col">{t(locale,'anomaly.expected')}</th>
           <th scope="col">{t(locale,'anomaly.observed')}</th>
+          <th scope="col">{t(locale,'metric.delta')}</th>
           <th scope="col">{t(locale,'common.status')}</th>
           <th scope="col">{t(locale,'common.actions')}</th>
         </tr>
@@ -30,17 +32,21 @@
       <tbody>
         {#each incidents as incident (incident.id)}
           {@const date = incident.openedDay}
-          {@const sourceLink = '/dashboards/anthropic?' + new URLSearchParams({
-            connection:incident.connectionId,from:date,to:incident.lastAnomalyDay
+          {@const sourceLink = '/dashboards/' + incident.provider + '?' + new URLSearchParams({
+            connection:incident.connectionId,from:incident.baselineStart,to:incident.resolvedDay ?? incident.lastAnomalyDay
           })}
-          <tr>
-            <td><a href={sourceLink}>{incident.connectionLabel}</a></td>
+          <tr id={'cost-anomaly-' + incident.id}>
+            <td>
+              <a href={sourceLink}>{incident.connectionLabel}</a>
+              <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
+            </td>
             <td>
               {t(locale,kindKeys[incident.kind])}
               <time class="table-secondary" datetime={date}>{formatCalendarDate(locale,date)}</time>
             </td>
             <td>{formatAlertValue(locale,incident.expected,incident.currency,'money')}</td>
             <td>{formatAlertValue(locale,incident.observed,incident.currency,'money')}</td>
+            <td>{incident.delta === null ? t(locale,'common.unknown') : formatAlertValue(locale,incident.delta,incident.currency,'money')}</td>
             <td>
               {#if incident.resolvedDay}
                 <span class="tag tag-neutral">{t(locale,'alerts.resolved')}</span>

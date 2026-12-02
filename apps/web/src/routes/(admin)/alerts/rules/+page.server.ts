@@ -1,8 +1,10 @@
 import { fail } from '@sveltejs/kit';
+import { z } from 'zod';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getCostAnomalyNotificationSettings, setCostAnomalyNotifications } from '$lib/server/cost-anomaly-notification-settings';
+import { providerConnections } from '$lib/server/data';
 import type { Actions, PageServerLoad } from './$types';
 
 function decimalMark(locale: string) {
@@ -11,19 +13,36 @@ function decimalMark(locale: string) {
 
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
-  const [groups, quotas, budgets, anomalies] = await Promise.all([
-    balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB), getCostAnomalyNotificationSettings(DB)
+  const [groups, quotas, budgets, anomalies, ociConnections] = await Promise.all([
+    balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
+    getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci')
   ]);
-  return { groups, quotas, budgets, anomalies, decimalMark: decimalMark(locals.locale) };
+  return {
+    groups, quotas, budgets, anomalies,
+    ociChoices: ociConnections.map(({ id, label }) => ({ id, label })),
+    decimalMark: decimalMark(locals.locale)
+  };
 };
 
 export const actions: Actions = {
   saveAnomaly: async ({ locals, request }) => {
-    const form = await readForm(request,locals.locale);
+    const form = await readForm(request, locals.locale);
     const notify = form.get('notify');
-    if (notify !== null && notify !== 'on') return fail(400,{error:'error.invalidForm' as const});
-    await setCostAnomalyNotifications(locals.env.DB,notify === 'on');
-    return {success:'settings.saved' as const};
+    const [ociConnection, ...otherSelections] = form.getAll('ociConnection');
+    if ((notify !== null && notify !== 'on') || otherSelections.length) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    let ociConnectionId: string | null | undefined;
+    if (ociConnection === '') ociConnectionId = null;
+    else if (ociConnection !== undefined) {
+      const parsed = z.uuid().safeParse(ociConnection);
+      if (!parsed.success) return fail(400, { error: 'alertRules.ociAnomalyInvalid' as const });
+      ociConnectionId = parsed.data.toLowerCase();
+    }
+    if (!await setCostAnomalyNotifications(locals.env.DB, notify === 'on', ociConnectionId)) {
+      return fail(400, { error: 'alertRules.ociAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
   },
   save: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
