@@ -1,0 +1,52 @@
+import type { ProviderAccessRequirement } from '../../plugin-sdk/src/metric-definitions.ts'
+
+export const providerAccessRequirements: Readonly<Record<string,readonly ProviderAccessRequirement[]>> = {
+  anthropic:[{
+    capabilities:['billing','usage','historicalUsage'],
+    descriptionKey:'connectionPreview.anthropicAnalytics',
+    docsUrl:'https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['billing'],
+    descriptionKey:'connectionPreview.anthropicEnterprise',
+    docsUrl:'https://platform.claude.com/docs/en/manage-claude/analytics-api#get-access-to-the-claude-enterprise-analytics-api',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['billing','usage','historicalUsage'],
+    descriptionKey:'connectionPreview.anthropicBeta',
+    docsUrl:'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list',
+    reviewedOn:'2026-12-03'
+  }],
+  cloudflare:[{
+    capabilities:['billing'],
+    descriptionKey:'connectionPreview.cloudflareBilling',
+    docsUrl:'https://developers.cloudflare.com/billing/manage/billable-usage/',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['usage','historicalUsage'],
+    descriptionKey:'connectionPreview.cloudflareAnalytics',
+    docsUrl:'https://developers.cloudflare.com/analytics/graphql-api/limits/#node-limits-and-availability',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['resources'],
+    descriptionKey:'connectionPreview.cloudflareD1',
+    docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['quotas'],
+    descriptionKey:'connectionPreview.cloudflareWorkers',
+    docsUrl:'https://developers.cloudflare.com/workers/platform/pricing/',
+    reviewedOn:'2026-12-03'
+  },{
+    capabilities:['quotas'],
+    descriptionKey:'connectionPreview.cloudflareR2',
+    docsUrl:'https://developers.cloudflare.com/r2/pricing/#free-tier',
+    reviewedOn:'2026-12-03'
+  }],
+  vercel:[{
+    capabilities:['billing','usage','resources','historicalUsage','nativeFocus'],
+    descriptionKey:'connectionPreview.vercelOrganization',
+    docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+    reviewedOn:'2026-12-03'
+  }]
+}

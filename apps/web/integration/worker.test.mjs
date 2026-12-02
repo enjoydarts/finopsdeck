@@ -297,6 +297,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         assert.ok(labels.length,id + ' default connection name');
         assert.ok(labels.every(match=>match[1]===expected),id);
         assert.match(form,/id="credential-steps"/,id);
+        assert.equal([...form.matchAll(/data-provider-capability=/g)].length,8,id);
+        assert.match(form,/id="permissions-heading"/,id);
         for (const field of fields) assert.ok(form.includes('name="' + field.id + '"'),id+' '+field.id);
         assert.equal((await request('/dashboards/'+id)).status,200,id);
       }));
@@ -314,6 +316,24 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.doesNotMatch(cloudflareForm, /name="databaseId"/);
     assert.match(cloudflareForm, /id="credential-steps"/);
     assert.match(cloudflareForm, /Manage Account → API Tokens/);
+    assert.match(cloudflareForm,/data-provider-capability="billing" data-capability-state="supported" data-verification-level="beta"/);
+    assert.match(cloudflareForm,/data-provider-capability="quotas" data-capability-state="supported" data-verification-level="experimental"/);
+    assert.match(cloudflareForm,/data-provider-access="billing"[\s\S]*?Pay-as-you-go[\s\S]*?Billing Read/);
+    assert.match(cloudflareForm,/data-existing-connection="d1-fixture"/);
+    assert.match(cloudflareForm,/data-existing-connection="paused-fixture"/);
+    assert.doesNotMatch(cloudflareForm,/Redis billing fixture|Scope verification fixture|Cost analytics fixture/);
+    const cloudflareAnonymous = await request('/connections/new/cloudflare',{authenticated:false});
+    assert.equal(cloudflareAnonymous.status,303);
+    assert.doesNotMatch(await cloudflareAnonymous.text(),/D1 inventory fixture/);
+    const vercelForm = await (await request('/connections/new/vercel')).text();
+    assert.match(vercelForm,/America\/Los_Angeles/);
+    assert.match(vercelForm,/data-provider-capability="nativeFocus" data-capability-state="supported" data-verification-level="experimental"/);
+    assert.match(vercelForm,/data-provider-access="billing usage resources historicalUsage nativeFocus"/);
+    const anthropicSetup = await (await request('/connections/new/anthropic')).text();
+    assert.match(anthropicSetup,/data-provider-capability="billing" data-capability-state="supported" data-verification-level="experimental"/);
+    assert.match(anthropicSetup,/data-provider-access="billing usage historicalUsage"[\s\S]*?Claude Console[\s\S]*?Claude Enterprise/);
+    const syntheticSetup = await (await request('/connections/new/fixture')).text();
+    assert.doesNotMatch(syntheticSetup,/data-provider-capability=|data-existing-connection=/);
     const ociWizard = await request('/connections/new/oci');
     assert.equal(ociWizard.status,200);
     const ociForm = await ociWizard.text();
@@ -362,7 +382,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(digitalOceanForm, /action="\?\/oauth"[\s\S]*action="\?\/connect"/);
     const birdForm = await (await request('/connections/new/bird')).text();
     assert.match(birdForm, /action="\/oauth\/connect\/bird"[\s\S]*org:billing:read[\s\S]*action="\?\/connect"/);
+    assert.match(birdForm,/id="permissions-heading"[\s\S]*?id="credential-permissions-heading"[\s\S]*?org:billing:read[\s\S]*?id="connect-provider-heading"/);
     assert.doesNotMatch(birdForm, /name="(?:accessToken|refreshToken)"/);
+    const searchApiSetup = await (await request('/connections/new/searchapi')).text();
+    assert.match(searchApiSetup,/id="permissions-heading"[\s\S]*?検索分析にはScale以上のプランが必要です/);
+    assert.doesNotMatch(searchApiSetup,/Account API key\. The Search Analytics API requires the Scale plan or above\./);
     const invalidBird = await request('/oauth/connect/bird', {data: {label: 'x'.repeat(81)}});
     assert.equal(invalidBird.headers.get('location'), '/connections/new/bird?oauth=failed');
     const badBirdCallback = await request('/oauth/callback/bird?error=access_denied');
@@ -1426,6 +1450,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     `);
     execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',attentionFixture],
       {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    const failedSetup = await (await request('/connections/new/cloudflare')).text();
+    const savedResult = failedSetup.match(/<li data-existing-connection="d1-fixture">([\s\S]*?)<\/li>/)?.[1];
+    assert.ok(savedResult);
+    assert.ok(savedResult.includes('datetime="'+staleSince+'"'));
+    assert.match(savedResult,/data-collection-error/);
+    assert.doesNotMatch(savedResult,/invalid_credentials/);
     assert.equal((await request('/',{authenticated:false})).status,303);
     const attentionDashboard = await request('/');
     assert.equal(attentionDashboard.status,200);

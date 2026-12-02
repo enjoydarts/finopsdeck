@@ -1,7 +1,7 @@
 {
   "name": "Vercel",
-  "description": "Abgerechnete Kosten der gesamten Organisation für den vorherigen UTC-Tag, einschließlich nicht zugeordneter Kosten.",
-  "permissions": "Verwenden Sie ein Token mit der Rolle OrgViewer für eine Organisation mit Enterprise-Teams.",
+  "description": "Abgerechnete Kosten der Organisation für den Vortag nach pazifischer Zeit (America/Los_Angeles), einschließlich der Kosten aller Teams und der keinem Team zugeordneten Beträge.",
+  "permissions": "Verwenden Sie ein Token für eine Organisation mit Enterprise-Teams. Die Rolle OrgViewer reicht aus. OrgAdmin hat ebenfalls Zugriff.",
   "apiKey": "Zugriffstoken",
   "organizationId": "Organisations-ID",
   "daily_billed_cost": "Täglich abgerechnete Kosten",

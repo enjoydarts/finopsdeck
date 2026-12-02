@@ -3,6 +3,7 @@ import {capabilityKeys,validateMetricDefinition,type CapabilityKey,type Capabili
   type MetricDefinition,type ProviderContract,type VerificationLevel} from '../../plugin-sdk/src/metric-definitions.ts'
 import type {CollectionPage,Manifest} from '../../plugin-sdk/src/types.ts'
 import {findProvider,isPrimaryMetric} from './catalog.ts'
+import {providerAccessRequirements} from './provider-access.ts'
 import {utcDailyVariableCostMetrics} from './forecast-sources.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
@@ -436,6 +437,10 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   const expansion = expansionById.get(provider.id)
   if (expansion) return {...fallback,scope:'account',grain:'instant',...expansion.metadata?.[key]}
+  if (provider.id === 'anthropic') {
+    return {...fallback,grain:'daily',scope:'account',history:true,sourceDocsUrl:provider.docsUrl,
+      aggregation:metric.kind === 'cost' ? 'sum' : fallback.aggregation}
+  }
   if (provider.id === 'oci') {
     return {...fallback,grain:'daily',scope:key === 'daily_cost' ? 'account' : 'resource',aggregation:'sum',history:true}
   }
@@ -767,6 +772,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
     authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
+    ...(providerAccessRequirements[id] ? {accessRequirements:providerAccessRequirements[id]} : {}),
     verificationByCapability,verificationEvidence,metrics:provider.metrics.map(metric => definition(provider,metric))}
   contracts.set(id,contract)
   return contract

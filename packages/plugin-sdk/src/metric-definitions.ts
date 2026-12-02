@@ -7,6 +7,13 @@ export type CapabilityState = 'supported' | 'unsupported' | 'unknown' | 'permiss
 export type CapabilityReport = Readonly<Record<CapabilityKey,CapabilityState>>
 export type VerificationLevel = 'verified' | 'beta' | 'experimental' | 'planned'
 
+export interface ProviderAccessRequirement {
+  readonly capabilities: readonly CapabilityKey[]
+  readonly descriptionKey: string
+  readonly docsUrl: string
+  readonly reviewedOn: string
+}
+
 export interface MetricDefinition {
   readonly key: string
   readonly labelKey: string
@@ -31,6 +38,8 @@ export interface ProviderContract {
   readonly docsUrl: string
   readonly verification: VerificationLevel
   readonly verificationByCapability: Readonly<Partial<Record<CapabilityKey, VerificationLevel>>>
+  /** Published plan, account or permission requirements, independent of live verification. */
+  readonly accessRequirements?: readonly ProviderAccessRequirement[]
   readonly verificationEvidence: readonly {
     feature: CapabilityKey
     source: string

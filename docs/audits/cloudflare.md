@@ -14,6 +14,8 @@ Reviewed on 2026-11-30. The connection covers one Cloudflare account.
 
 The dashboard groups billing by service and puts Workers and D1 operational counters alongside their usage. A zero count represents a returned value. An empty group supplies no measurement. The earlier live record is summarized in the [provider matrix](../provider-matrix.md#cloudflare-account-collection).
 
+The pre-connection disclosures were checked on 2026-12-03. Metered overage charges use the Pay-as-you-go billing feed and require Billing Read. Analytics access and history depend on dataset entitlements, with Account Analytics Read on the selected account. D1 inventory uses D1 Metadata Read. Workers Paid Standard and R2 Standard allowances require identifiable subscription and meter evidence. The plan of the account used in the prior live checks remains unrecorded. [Metered billing coverage](https://developers.cloudflare.com/billing/manage/billable-usage/) · [GraphQL availability](https://developers.cloudflare.com/analytics/graphql-api/limits/#node-limits-and-availability) · [D1 list permission](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/) · [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [R2 allowances](https://developers.cloudflare.com/r2/pricing/#free-tier)
+
 ## API contract
 
 | Account-scoped endpoint | Request and response |

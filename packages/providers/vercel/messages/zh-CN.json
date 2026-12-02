@@ -1,7 +1,7 @@
 {
   "name": "Vercel",
-  "description": "组织在上一个 UTC 自然日的计费金额，包含未分配到团队的费用。",
-  "permissions": "使用在含 Enterprise 团队的组织中具有 OrgViewer 角色的令牌。",
+  "description": "按美国太平洋时间（America/Los_Angeles）统计组织前一天的账单费用，包括所有团队的费用和未分配给任何团队的费用。",
+  "permissions": "请使用含有 Enterprise 团队的组织的令牌。OrgViewer 角色即可读取，OrgAdmin 角色也可访问。",
   "apiKey": "访问令牌",
   "organizationId": "组织 ID",
   "daily_billed_cost": "每日计费金额",

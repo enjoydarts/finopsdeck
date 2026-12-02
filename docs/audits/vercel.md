@@ -1,6 +1,6 @@
 # Vercel provider audit
 
-Reviewed on 2026-12-02. A connection reads daily FOCUS charges for one Vercel organization with Enterprise teams. The audit compared public API and FOCUS specifications with synthetic reports. Authenticated collection and reconciliation against an organization's billing export remain unverified. [Vercel billing charges](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges)
+Reviewed on 2026-12-03. A connection reads daily FOCUS charges for one Vercel organization with Enterprise teams. The audit compared public API and FOCUS specifications with synthetic reports. Authenticated collection and reconciliation against an organization's billing export remain unverified. [Vercel billing charges](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges)
 
 ## Status and evidence
 
@@ -8,11 +8,11 @@ Reviewed on 2026-12-02. A connection reads daily FOCUS charges for one Vercel or
 | --- | --- | --- |
 | Daily billed and effective costs | Experimental | Fixtures sum team and unallocated charges, including credits, explicit zero and fractional USD. A missing effective amount suppresses that day's effective total. |
 | Consumption and pricing quantities | Experimental | Fixtures exercise different native units, exact decimal arithmetic, an explicit zero and paired nulls. Each SKU and unit has its own series. |
-| Daily history and native FOCUS cost mapping | Experimental | Historical reads verify the requested UTC day. Mapping tests produce one organization cost record with distinct billed and effective amounts. |
+| Daily history and native FOCUS cost mapping | Experimental | Historical reads verify the requested Pacific reporting day. Mapping tests produce one organization cost record with distinct billed and effective amounts. |
 
 ## API contract
 
-The collector sends one `GET https://api.vercel.com/v1/billing/charges` with a Vercel access token in the Authorization Bearer header. The organization query takes `orgId` and requires OrgViewer or OrgAdmin. Vercel also offers `teamId` and `slug` for team-scoped requests. FinOpsDeck uses only the organization route so charges for every team and unallocated spend are included. Its credential form accepts an organization ID and token. [Endpoint and permissions](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) · [Access tokens](https://vercel.com/docs/rest-api)
+The collector sends one `GET https://api.vercel.com/v1/billing/charges` with a Vercel access token in the Authorization Bearer header. For an organization with Enterprise teams, the organization query takes `orgId`. OrgViewer is sufficient to read the report. OrgAdmin also grants access. Vercel also offers `teamId` and `slug` for team-scoped requests. FinOpsDeck uses only the organization route so charges for every team and unallocated spend are included. Its credential form accepts an organization ID and token. [Endpoint and permissions](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) · [Access tokens](https://vercel.com/docs/rest-api)
 
 The snapshot requests the previous completed day in America/Los_Angeles. Backfill takes a selected completed date in the same reporting timezone. Each local midnight becomes a UTC instant for the inclusive `from` and exclusive `to`. The decoder checks both bounds for every row, including 23- and 25-hour daylight-saving transition days. Vercel supports daily granularity and a maximum one-year interval per request. The reference gives no separate retention guarantee. [Billing charge periods](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) · [Collector and history tests](../../packages/providers/test/platform-reports.test.ts)
 

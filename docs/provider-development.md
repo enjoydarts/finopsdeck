@@ -10,4 +10,12 @@ Each Provider defines its authentication fields, read endpoint, interval, metric
 
 A Provider's visible name, authorisation fields, and metrics use its own translation namespace. Use synthetic fixtures for public test data.
 
+## Connection setup disclosures
+
+The connection wizard shows which capabilities the integration declares and the verification level of each one. The metric list uses the same SDK definitions as the dashboards. It includes the reporting interval, scope, and documented metric sources where available. The wizard shows the available authentication methods and localized credential instructions. Each browser authorization flow has its own instructions.
+
+Declare documented plan, account and permission requirements in `ProviderContract.accessRequirements`. Each rule lists the affected capabilities, a translation key, an official HTTPS source and the review date. These conditions describe eligibility. Keep `verificationByCapability` and `verificationEvidence` based on actual fixture and live test evidence, and record the tested plan only when the live account establishes it. [Verification criteria](audits/README.md#verification-levels)
+
+On an existing provider, the wizard shows each saved connection's current status, last observation, and any saved collection error. A previous observation can remain available after a later failure. The wizard reads this information from the database when opened. [Connected dashboards](provider-dashboards.md#connected-dashboards)
+
 Add the Provider's logo to `apps/web/static/provider-logos/` using its manifest ID as the filename and record its source in the [provider logo attribution](provider-logo-sources.md).

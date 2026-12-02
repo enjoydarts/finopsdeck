@@ -1,7 +1,7 @@
 {
   "name": "Vercel",
-  "description": "Importe facturado a toda la organización el día anterior en UTC, incluidos los cargos sin asignar.",
-  "permissions": "Usa un token con el rol OrgViewer en una organización con equipos Enterprise.",
+  "description": "Importe facturado a la organización por el día anterior según la hora del Pacífico (America/Los_Angeles), incluidos los cargos de todos los equipos y los que no se asignaron a ningún equipo.",
+  "permissions": "Usa un token de una organización con equipos Enterprise. Basta con el rol OrgViewer. OrgAdmin también tiene acceso.",
   "apiKey": "Token de acceso",
   "organizationId": "ID de la organización",
   "daily_billed_cost": "Coste diario facturado",

@@ -1,7 +1,7 @@
 {
   "name": "Vercel",
-  "description": "Valor faturado à organização no dia anterior em UTC, incluindo cobranças não atribuídas.",
-  "permissions": "Use um token com a função OrgViewer em uma organização com equipes Enterprise.",
+  "description": "Valor faturado à organização no dia anterior, pelo horário do Pacífico (America/Los_Angeles), incluindo as cobranças de todas as equipes e as que não foram atribuídas a nenhuma equipe.",
+  "permissions": "Use um token de uma organização com equipes Enterprise. A função OrgViewer é suficiente. A função OrgAdmin também permite o acesso.",
   "apiKey": "Token de acesso",
   "organizationId": "ID da organização",
   "daily_billed_cost": "Custo diário faturado",

@@ -2,6 +2,7 @@
   import { t } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
+  import ProviderConnectionDisclosure from '$lib/ui/ProviderConnectionDisclosure.svelte';
   import ProviderLogo from '$lib/ui/ProviderLogo.svelte';
   import type { PageProps } from './$types';
 
@@ -26,6 +27,7 @@
       </div>
     </div>
   </div>
+  <a class="button button-secondary" href="#connect-provider-heading">{t(locale, 'providers.openConnection')}</a>
 </header>
 
 <FormFeedback {locale} feedback={form} />
@@ -34,20 +36,25 @@
 {/if}
 
 <div class="split-grid">
-  <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
-    <h2 id="provider-metrics-heading">{t(locale, 'connectionGuide.collectedData')}</h2>
-    <ul class="list-disc space-y-1 pl-5">
-      {#each provider.metrics as metric (metric.id)}
-        <li>{providerText(locale, provider.id, metric.id)}</li>
-      {/each}
-    </ul>
-    {#if provider.synthetic}
-      <p>{t(locale, 'connections.syntheticDescription')}</p>
-    {/if}
-  </section>
+  {#if data.preview}
+    <ProviderConnectionDisclosure preview={data.preview} {provider} {locale}
+      timeZone={data.settings.timeZone} browserAuthorization={Boolean(data.browserAuthorization)} />
+  {:else}
+    <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
+      <h2 id="provider-metrics-heading">{t(locale, 'connectionGuide.collectedData')}</h2>
+      <ul class="list-disc space-y-1 pl-5">
+        {#each provider.metrics as metric (metric.id)}
+          <li>{providerText(locale, provider.id, metric.id)}</li>
+        {/each}
+      </ul>
+      {#if provider.synthetic}
+        <p>{t(locale, 'connections.syntheticDescription')}</p>
+      {/if}
+    </section>
+  {/if}
 
   <section class="panel form-panel" aria-labelledby="connect-provider-heading">
-    <h2 id="connect-provider-heading">{t(locale, 'providers.openConnection')}</h2>
+    <h2 id="connect-provider-heading" class="scroll-mt-20" tabindex="-1">{t(locale, 'providers.openConnection')}</h2>
 
     {#if data.browserAuthorization}
       <form method="POST" action={data.browserAuthorization.action} class="stack-form">
@@ -80,7 +87,6 @@
 
     {#snippet credentials()}
       {#if provider.fields.length}
-        <p>{providerText(locale, provider.id, 'permissions')}</p>
         <ol class="list-decimal space-y-2 pl-5" id="credential-steps">
           {#each data.steps as entry (entry)}
             {@const [step, code] = entry}

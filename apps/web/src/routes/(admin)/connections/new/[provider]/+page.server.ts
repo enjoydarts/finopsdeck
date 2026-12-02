@@ -3,9 +3,10 @@ import { t } from '$lib/i18n';
 import { connectionGuides, findProvider, providerText } from '$lib/providers';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
+import { loadProviderConnectionPreview } from '$lib/server/provider-connection-preview';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url }) => {
   const provider = findProvider(params.provider);
   if (!provider) error(404, t(locals.locale, 'error.providerUnavailable'));
   const guide = connectionGuides.get(provider.id);
@@ -48,7 +49,12 @@ export const load: PageServerLoad = ({ locals, params, url }) => {
     : outbound && oauth === 'canceled' ? { status: 'status', message: t(locals.locale, outbound.canceledKey) }
       : provider.id === 'firecrawl' && oauth === 'previous-grant-active'
         ? { status: 'alert', message: t(locals.locale, 'connections.firecrawlPreviousGrantActive') } : null;
-  return { provider, steps, guide: guide?.url ?? null, browserAuthorization, feedback };
+  const preview = await loadProviderConnectionPreview(locals.env.DB,provider.id);
+  const {id,fields,synthetic,metrics,connections} = provider;
+  return {
+    provider: {id,fields,synthetic,metrics,connections:connections.map(({id,kind,docsUrl})=>({id,kind,docsUrl}))},
+    steps, guide: guide?.url ?? null, browserAuthorization, feedback, preview
+  };
 };
 
 export const actions: Actions = {
