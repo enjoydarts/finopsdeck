@@ -2340,6 +2340,7 @@
           "providerId",
           "resourceId",
           "metricId",
+          "sourceRef",
           "currency",
           "coverage",
           "forecast",
@@ -2367,6 +2368,11 @@
           },
           "metricId": {
             "type": "string"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri",
+            "description": "Documented upstream report required by this forecast series."
           },
           "currency": {
             "type": "string",

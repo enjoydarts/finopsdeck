@@ -587,8 +587,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const forecast = await request('/api/v1/forecast', { authenticated: false, headers: bearer });
     assert.equal(forecast.status, 200);
     const forecastResult = await forecast.json();
-    assert.deepEqual(forecastResult.data, []);
-    assert.match(forecastResult.meta.periodStart, /^\d{4}-\d{2}-01$/);
+    const monthReadings = analyticsReadings.filter(row => row.start >= monthStart);
+    assert.equal(forecastResult.meta.periodStart, monthStart.slice(0,10));
+    assert.equal(forecastResult.data.length, monthReadings.length ? 1 : 0);
+    if (monthReadings.length) {
+      const [row] = forecastResult.data;
+      assert.equal(row.connectionId,'anthropic-fixture');
+      assert.equal(row.sourceRef,anthropicAnalyticsCostRef);
+      assert.equal(row.observedDays,monthReadings.length);
+      assert.equal(row.observedThrough,fxDate);
+      assert.equal(row.lastObservedAt,observedAt);
+    }
     const mcp = await request('/mcp', {
       authenticated: false,
       headers: { ...bearer, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },

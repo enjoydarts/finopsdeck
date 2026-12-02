@@ -138,7 +138,8 @@ const costPoint = object({
 });
 const forecast = dtoSchemas.Forecast;
 const forecastRow = object({
-  connectionId: text, connectionLabel: text, providerId: text, resourceId: text, metricId: text, currency,
+  connectionId: text, connectionLabel: text, providerId: text, resourceId: text, metricId: text,
+  sourceRef: { ...text, format: 'uri', description: 'Documented upstream report required by this forecast series.' }, currency,
   coverage: metric.properties.coverage,
   ...forecast.properties,
   observedDays: { ...integers(0, 31), description: 'Distinct comparable UTC days with a recorded reading.' },
