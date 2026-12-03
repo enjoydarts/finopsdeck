@@ -147,6 +147,9 @@ test('a sibling GitHub organization absence withholds a previously matched produ
     FROM cost_records WHERE source_record_key=?`).run(githubOrganizationAbsenceVersion,githubOrganizationAbsenceVersion,
       organizationPayer,second,organization.sourceRecordKey);
   assert.equal(await f.read(organization),null);
+  assert.deepEqual(await loadGitHubCostProducts(f.db,'one',[organization],first),
+    [[{id:'product/actions',label:'Actions',amount:'2'}]]);
+  assert.equal(await loadGitHubCostProducts(f.db,'one',[organization],second),null);
   const restored = await f.save(account('2026-11-24T06:00:01.000Z','0',organizationPayer),[net('Actions','linux','0',organizationPayer)]);
   assert.deepEqual(await f.read(restored),[[{id:'product/actions',label:'Actions',amount:'0'}]]);
 });

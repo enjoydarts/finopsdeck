@@ -566,6 +566,7 @@
   "costChanges.cloudflareZonesUntagged": "対象の日付にゾーンが割り当てられた料金は、Cloudflare から報告されていません。",
   "costChanges.openaiBreakdownsUnavailable": "この組織のコスト合計では、サービス別やリソース別の内訳は利用できません。",
   "costChanges.openaiReporting": "OpenAI が組織のコストを UTC の日付ごとに報告します。直近の金額は修正されることがあります。",
+  "costChanges.githubManualReporting": "GitHub の個人アカウント、または GitHub App で接続した組織のうち、1 つの請求主体について、確認済みの日次従量料金を米ドルで比較します。プロジェクト別の金額には、選択した接続に保存されている配賦を適用します。Copilot AI クレジットのレポートは別に扱います。",
   "costChanges.githubReporting": "GitHubの個人アカウント1件について、確認済みの日次従量料金を米ドルで比較します。組織への請求とCopilot AIクレジットのレポートは別に扱います。プロジェクト別の金額には保存済みの配分を使用します。",
   "costChanges.githubProductsUnavailable": "比較するすべての日について、保存された製品別料金の合計がアカウント合計と一致する場合に、製品別の明細を表示できます。過去のレポートにはアカウント合計しか含まれていないことがあります。",
   "costChanges.moonshotReporting": "1 つの組織について、報告された日次利用費用を元の通貨で比較します。現金とクーポンからの差し引き額は、合計に 1 回ずつ含まれます。プロジェクト別の金額には保存済みの配賦を適用します。",

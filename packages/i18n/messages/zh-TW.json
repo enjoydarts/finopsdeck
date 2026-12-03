@@ -566,6 +566,7 @@
   "costChanges.cloudflareZonesUntagged": "Cloudflare 未回報這些日期內關聯至區域的費用。",
   "costChanges.openaiBreakdownsUnavailable": "這些組織費用總額不提供按服務或資源劃分的明細。",
   "costChanges.openaiReporting": "OpenAI 按 UTC 日期回報組織費用。近期金額可能會調整。",
+  "costChanges.githubManualReporting": "比較 GitHub 個人帳戶或透過 GitHub App 連線的組織已驗證的每日按量費用，以美元計價。每次比較僅涵蓋一個計費範圍，專案金額依所選連線已儲存的分攤規則計算。Copilot AI 點數報表另行追蹤。",
   "costChanges.githubReporting": "比較一個 GitHub 個人帳戶已驗證的每日按量費用，以美元計價。組織費用和 Copilot AI 點數報表另外追蹤。專案金額依已儲存的分攤計算。",
   "costChanges.githubProductsUnavailable": "每個比較日期的已儲存產品費用都與帳戶總額相符時，才會顯示產品明細。較早的報表可能只包含帳戶總額。",
   "costChanges.moonshotReporting": "以原始幣別比較單一組織回報的每日用量費用。現金餘額與折抵券的扣款各計入總額一次。專案金額依已儲存的分攤規則計算。",

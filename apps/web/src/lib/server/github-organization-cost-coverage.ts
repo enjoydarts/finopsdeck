@@ -1,5 +1,5 @@
 import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { githubAccountIdPattern, githubOrganizationSummarySource, githubOrganizationSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
+import { githubOrganizationSummarySource, githubOrganizationSummaryUrl, isGitHubOrganizationId } from '../../../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import type { CollectionJob } from './collector.ts';
 import { activeGitHubPersonalDay, canonicalGitHubLedgerAmount, githubPersonalMeteredMetric as metric,
@@ -16,12 +16,13 @@ export function githubOrganizationMarkerKey(alias:string,conflict=false) {
 }
 
 function organizationId(resource:string) {
-  return `(${resource} GLOB 'organization-id/[1-9]*' AND length(${resource}) BETWEEN 17 AND 36
-    AND substr(${resource},17) NOT GLOB '*[^0-9]*')`;
+  return `((${resource} GLOB 'organization-id/[1-9]*' AND length(${resource}) BETWEEN 17 AND 32)
+    AND (instr(${resource},char(0))=0 AND substr(${resource},17) NOT GLOB '*[^0-9]*'
+      AND CAST(substr(${resource},17) AS INTEGER)<=${Number.MAX_SAFE_INTEGER}))`;
 }
 
 // Keep the shared predicates explicit so SQLite can use the same partial index for money and absences.
-function organizationEvidence(alias:string) {
+export function organizationEvidence(alias:string) {
   return `((${alias}.metric_id='${metric}' AND ${alias}.source_type='provider_api' AND ${alias}.source_ref='${githubOrganizationSummaryUrl}')
     AND (${alias}.billing_account_key IS NOT NULL AND ${alias}.scope='account' AND ${alias}.grain='daily'))`;
 }
@@ -43,7 +44,7 @@ function amountPayload(alias:string) {
     AND CASE WHEN length(${alias}.source_record_key)<=256 AND json_valid(${alias}.source_record_key) THEN
       ${alias}.source_record_key=json_array('${metric}',${resource},'USD',${alias}.charge_period_start,${alias}.charge_period_end)
       AND (${organizationId(resource)} OR (${resource} GLOB 'organization/[a-z0-9]*'
-        AND length(${resource}) BETWEEN 14 AND 52 AND substr(${resource},14) NOT GLOB '*[^a-z0-9-]*')) END)`;
+        AND length(${resource}) BETWEEN 14 AND 52 AND (instr(${resource},char(0))=0 AND substr(${resource},14) NOT GLOB '*[^a-z0-9-]*'))) END)`;
 }
 
 export function verifiedGitHubOrganizationAmount(alias='m') {
@@ -103,7 +104,7 @@ export async function githubOrganizationCoverageWrites(db:D1Database,job:Collect
       (job.historyDate !== undefined ? window.start!==job.historyDate : window.end!==job.observedAt.slice(0,10))) return [];
   const {billingAccountId,observedAt,completeness} = receipt;
   const prefix = 'organization-id/';
-  if (!billingAccountId.startsWith(prefix) || !githubAccountIdPattern.test(billingAccountId.slice(prefix.length))) return [];
+  if (!billingAccountId.startsWith(prefix) || !isGitHubOrganizationId(billingAccountId.slice(prefix.length))) return [];
   const at = Date.parse(observedAt);
   if (!Number.isFinite(at) || new Date(at).toISOString()!==observedAt || at<Date.parse(window.end)) return [];
   const status = page.sources?.find(source=>source.id===githubOrganizationSummarySource)?.status;

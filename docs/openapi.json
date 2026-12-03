@@ -630,7 +630,7 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares daily net metered charges in USD from a single billing scope, either a verified personal account or an organization verified through a GitHub App. It includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
@@ -1421,7 +1421,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select a saved Cloudflare, OpenAI, or OpenRouter connection, a GitHub connection with personal billing evidence, or a Moonshot connection with organization billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope."
+        "description": "Provide the UUID of one saved Cloudflare, OpenAI, or OpenRouter connection, one GitHub connection with verified personal or GitHub App organization billing evidence, or one Moonshot connection with organization billing evidence. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope."
       },
       "CostChangePeriod": {
         "name": "period",

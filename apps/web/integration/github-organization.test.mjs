@@ -224,6 +224,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const history = id => getJson('/api/v1/costs',{connectionId:id,...observedRange}).then(values);
     const raw = id => getJson('/api/v1/exports',{connectionId:id,...observedRange}).then(values);
     const current = id => getJson('/api/v1/costs',{connectionId:id}).then(values);
+    const report = connectionId => getJson('/api/v1/cost-changes',{provider:'github',period:'day',
+      ...(connectionId ? {connectionId} : {})});
     const requests = async () => (await all('SELECT method,path FROM fixture_requests ORDER BY rowid')).map(row=>row.method+' '+row.path);
 
     await writeSummary('fixture-original',day,amountRows('7655.321000000000000003','-1'));
@@ -288,14 +290,35 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual(await history(primary),[[organization,exactAmount,renamedReceipt]]);
     assert.deepEqual(await raw(primary),[[organization,exactAmount,renamedReceipt],[organization,exactAmount,initialReceipt]]);
     assert.equal((await charge(primary,day)).payer,payer);
+    assert.equal((await report(primary)).state,'unavailable','comparison cutoff precedes the retained receipt');
+    await setClock(renamedReceipt);
+    const organizationReport = await report(primary);
+    assert.equal(organizationReport.state,'ready');
+    assert.deepEqual(await report(),organizationReport,'sole verified organization is eligible without a connection ID');
+    assert.deepEqual(organizationReport.comparisons.map(({currency,previous,current,delta})=>[currency,previous,current,delta]),
+      [['USD','2.25',exactAmount,'7652.071000000000000003']]);
+    assert.deepEqual(organizationReport.comparisons[0].services.items.map(({label,previous,current})=>[label,previous,current]),
+      [['Actions','2','7655.321000000000000003'],['Packages','0.25','-1']]);
+    const comparisonTool = await request('/mcp',{method:'POST',headers:{cookie,origin,'content-type':'application/json',
+      accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+        params:{name:'get_cost_changes',arguments:{provider:'github',period:'day',connectionId:primary}}})});
+    assert.equal(comparisonTool.status,200);
+    assert.deepEqual((await comparisonTool.json()).result.structuredContent.data,organizationReport);
+    const comparisonPage = '/costs/changes?provider=github&period=day&connectionId='+primary;
+    const comparisonHtml = await browser(comparisonPage);
+    assert.ok(comparisonHtml.includes('value="'+primary+'"'));
+    assert.match(comparisonHtml,/7,654\.32/);
 
     const peerAt = renamedAt;
     await setClock(peerAt,renamedReceipt);
     await writeSummary('fixture-peer',day,amountRows('1007'));
     const peer = await connect('fixture-peer',303,peerAt);
+    await setClock(renamedReceipt);
     assert.equal((await charge(peer,day)).payer,payer);
     assert.deepEqual(await history(primary),[],'equal-time disagreement between verified apps');
     assert.deepEqual(await current(primary),[]);
+    assert.equal((await report()).state,'ambiguous_scope');
+    assert.equal((await report(primary)).state,'unavailable');
     assert.equal((await raw(primary)).length,2);
     assert.doesNotMatch(await browser(dashboard),/7,654\.32/);
     assert.doesNotMatch(await browser(billing),/7,654\.32/);
@@ -337,8 +360,9 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual(await history(primary),[]);
     assert.deepEqual(await history(individual),[['user/123','16.75',individualAt]]);
     assert.deepEqual(await markerReceipts(),[conflict,{conflict:null,completeness:'unknown',observedAt:'2026-12-03T14:35:00.000Z'}]);
-    const report = id => getJson('/api/v1/cost-changes',{provider:'github',period:'day',connectionId:id});
-    assert.equal((await report(primary)).state,'no_connection');
+    const withdrawn = await report(primary);
+    assert.equal(withdrawn.state,'unavailable');
+    assert.deepEqual(withdrawn.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
     const personalReport = await report(individual);
     assert.equal(personalReport.state,'ready');
     assert.deepEqual(personalReport.comparisons.map(({currency,previous,current})=>[currency,previous,current]),[['USD','1.25','16.75']]);
@@ -354,6 +378,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual(JSON.parse((await details(primary,key)).details),[
       ['product/actions','Actions','0'],['product/packages','Packages','0']
     ]);
+    assert.deepEqual((await report(primary)).comparisons.map(({currency,previous,current,delta})=>[currency,previous,current,delta]),
+      [['USD','2.25','0','-2.25']]);
     assert.deepEqual(await history(individual),[['user/123','16.75',individualAt]]);
   } finally {
     await server.close();

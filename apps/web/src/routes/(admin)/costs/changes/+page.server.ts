@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PageServerLoad } from './$types';
 import { costChangeConnectionProviders, costChangePeriods, costChangeProviders, loadCostChanges, loadFocusedCostChanges } from '$lib/server/cost-changes';
 import { providerConnections } from '$lib/server/data';
-import { githubPersonalCostConnections } from '$lib/server/github-cost-comparison';
+import { githubCostComparisonConnections } from '$lib/server/github-manual-cost-comparison';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const requestedProvider = url.searchParams.get('provider');
@@ -22,7 +22,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const connectionId = selectableConnection && requestedConnection.success && !invalidConnectionParameter
     ? requestedConnection.data.toLowerCase() : null;
   const now = new Date();
-  const accounts = provider === 'github' ? githubPersonalCostConnections(locals.env.DB,now.toISOString())
+  const accounts = provider === 'github' ? githubCostComparisonConnections(locals.env.DB,now.toISOString()).then(result=>result.accounts)
     : selectableConnection ? providerConnections(locals.env.DB,provider) : Promise.resolve([]);
   const invalidConnection = invalidConnectionParameter ||
     ((openRouter || moonshot) && connectionId !== null && !(await accounts).some(account => account.id === connectionId));

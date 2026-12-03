@@ -566,6 +566,7 @@
   "costChanges.cloudflareZonesUntagged": "Cloudflare 未报告这些日期内关联到区域的费用。",
   "costChanges.openaiBreakdownsUnavailable": "这些组织费用总额不提供按服务或资源划分的明细。",
   "costChanges.openaiReporting": "OpenAI 按 UTC 日期报告组织费用。近期金额可能会调整。",
+  "costChanges.githubManualReporting": "比较 GitHub 个人账户或通过 GitHub App 连接的组织已验证的每日按量费用，以美元计价。每次比较仅涵盖一个计费范围，项目金额按所选连接中已保存的分摊规则计算。Copilot AI 积分报告单独跟踪。",
   "costChanges.githubReporting": "比较一个 GitHub 个人账户已验证的每日按量费用，以美元计价。组织费用和 Copilot AI 积分报告单独跟踪。项目金额按已保存的分配计算。",
   "costChanges.githubProductsUnavailable": "只有每个对比日期的已保存产品费用都与账户总额相符时，才能显示产品明细。较早的报告可能只包含账户总额。",
   "costChanges.moonshotReporting": "按原始币种比较一个组织报告的每日用量费用。现金余额和代金券的扣费各计入总额一次。项目金额采用已保存的分摊规则。",

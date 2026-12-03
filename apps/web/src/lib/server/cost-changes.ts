@@ -6,6 +6,7 @@ import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type 
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubPersonalCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
+import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
@@ -81,11 +82,15 @@ function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date
 }
 
 async function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
-  options: {includeProjects?:boolean;includeServices?:boolean;includeResources?:boolean;connectionId?:string} = {}): Promise<DailyCostEvidenceReport> {
-  const {includeProjects,includeServices,includeResources,connectionId} = options;
+  options: {includeProjects?:boolean;includeServices?:boolean;includeResources?:boolean;connectionId?:string;manualGitHubScope?:boolean} = {}):
+  Promise<DailyCostEvidenceReport> {
+  const {includeProjects,includeServices,includeResources,connectionId,manualGitHubScope} = options;
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
-  if (provider === 'github') return loadGitHubPersonalCostEvidence(db,{...range,includeProjects,connectionId});
+  if (provider === 'github') {
+    const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubPersonalCostEvidence;
+    return loadGitHub(db,{...range,includeProjects,connectionId});
+  }
   if (provider !== 'cloudflare' && provider !== 'moonshot') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
 
@@ -206,8 +211,8 @@ async function serviceDimension(db: D1Database, connectionId: string, windows: C
 }
 
 async function githubProductDimension(db: D1Database, connectionId: string, windows: CostChangeWindows,
-  receipts: DailyCostReading[]): Promise<LoadedDimension> {
-  const products = await loadGitHubCostProducts(db,connectionId,receipts);
+  receipts: DailyCostReading[], observedThrough?:string): Promise<LoadedDimension> {
+  const products = await loadGitHubCostProducts(db,connectionId,receipts,observedThrough);
   if (!products) return {state:'unavailable'};
   const readings = receipts.map((row,index) => ({...row,services:products[index]}));
   const comparison = compareCostChanges(windows,readings).comparisons[0];
@@ -221,11 +226,11 @@ function cloudflareServiceDimension(windows: CostChangeWindows, receipts: DailyC
 }
 
 async function loadServiceDimension(db: D1Database, provider: Provider, connectionId: string,
-  windows: CostChangeWindows, receipts: DailyCostReading[]): Promise<LoadedDimension> {
+  windows: CostChangeWindows, receipts: DailyCostReading[], observedThrough?:string): Promise<LoadedDimension> {
   const unavailable = () => ({state:'unavailable' as const});
   switch (provider) {
     case 'oci': return serviceDimension(db,connectionId,windows,receipts).catch(unavailable);
-    case 'github': return githubProductDimension(db,connectionId,windows,receipts).catch(unavailable);
+    case 'github': return githubProductDimension(db,connectionId,windows,receipts,observedThrough).catch(unavailable);
     case 'cloudflare': return cloudflareServiceDimension(windows,receipts);
     case 'openrouter': {
       const activity = await loadOpenRouterActivityBreakdowns(db,connectionId,receipts).catch(()=>null);
@@ -297,7 +302,7 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
     detailState:(state === 'too_many' ? 'too_many' : 'unavailable') as DetailState
   });
   if (!windows) return empty('unavailable');
-  const evidence = await loadComparisonEvidence(db,provider,windows,now,{connectionId,includeServices:dimension === 'services'});
+  const evidence = await loadComparisonEvidence(db,provider,windows,now,{connectionId,includeServices:dimension === 'services',manualGitHubScope:true});
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const receipts = evidence.rows.filter(row => row.currency === currency);
   const {comparisons,gaps} = compareCostChanges(windows,receipts.map(row=>({...row,services:undefined})));
@@ -308,7 +313,7 @@ export async function loadFocusedCostChanges(db: D1Database, {provider,period,cu
   if (!reportFits(report)) return empty('too_many',evidence.connection);
   const detail = dimension === 'projects'
     ? (await projectDimensions(db,evidence.connection.id,windows,[receipts]))[0]!
-    : await loadServiceDimension(db,provider,evidence.connection.id,windows,receipts);
+    : await loadServiceDimension(db,provider,evidence.connection.id,windows,receipts,now.toISOString());
   if (detail.state === 'ready') {
     const comparison = {...comparisons[0]!,[dimension]:detail.dimension};
     const detailed = {...report,detailState:'ready' as const,comparisons:[comparison]};
@@ -335,7 +340,7 @@ export async function loadCostChanges(db: D1Database, options: {
   const cloudflare = provider === 'cloudflare';
   const openrouter = provider === 'openrouter';
   const evidence = await loadComparisonEvidence(db,provider,windows,now,{
-    connectionId,includeProjects:!openrouter,includeServices:true,includeResources:cloudflare
+    connectionId,includeProjects:!openrouter,includeServices:true,includeResources:cloudflare,manualGitHubScope:true
   });
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const {rows,connection} = evidence;
@@ -360,7 +365,7 @@ export async function loadCostChanges(db: D1Database, options: {
   if (byCurrency) {
     for (const [index,comparison] of comparisons.entries()) {
       const receipts = byCurrency.get(comparison.currency)!;
-      const detail = await loadServiceDimension(db,provider,connection.id,windows,receipts);
+      const detail = await loadServiceDimension(db,provider,connection.id,windows,receipts,now.toISOString());
       if (detail.state === 'ready') {
         const withProducts = report.comparisons.with(index,{...report.comparisons[index]!,services:detail.dimension});
         if (reportFits({...report,comparisons:withProducts})) report = {...report,comparisons:withProducts};

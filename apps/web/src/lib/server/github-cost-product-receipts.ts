@@ -149,7 +149,7 @@ function readProducts(details:string,expectedAmount:string): Product[] | null {
 }
 
 export async function loadGitHubCostProducts(db:D1Database,connectionId:string,
-  receipts:readonly DailyCostReading[]): Promise<Product[][]|null> {
+  receipts:readonly DailyCostReading[], observedThrough?:string): Promise<Product[][]|null> {
   if (!receipts.length) return [];
   if (receipts.length > maxComparisonDays || new Set(receipts.map(row => row.sourceRecordKey)).size !== receipts.length ||
       receipts.some(row => row.sourceRecordKey.length > 512 || row.currency !== 'USD' || !validGitHubCostAmount(row.amount) ||
@@ -161,7 +161,9 @@ export async function loadGitHubCostProducts(db:D1Database,connectionId:string,
     const resourceId = sourceKey[1];
     const payer = summaryPayer(resourceId);
     if (!payer || receipts.some(row => row.sourceRecordKey !== recordKey(resourceId,row.chargeStart,row.chargeEnd))) return null;
-    const activeDay = payer.sourceRef === githubOrganizationSummaryUrl ? 'AND '+activeGitHubOrganizationLedgerDay(undefined,'m') : '';
+    const organization = payer.sourceRef === githubOrganizationSummaryUrl;
+    const bounded = organization && observedThrough !== undefined;
+    const activeDay = organization ? 'AND '+activeGitHubOrganizationLedgerDay(bounded ? '?7' : undefined,'m') : '';
     const query = `WITH requested AS (
         SELECT CAST(key AS INTEGER) AS position,value ->> 0 AS source_key,value ->> 1 AS observed_at,
           value ->> 2 AS starts,value ->> 3 AS ends,value ->> 4 AS amount FROM json_each(?1)
@@ -178,7 +180,8 @@ export async function loadGitHubCostProducts(db:D1Database,connectionId:string,
         WHERE size.rows = ?3 AND size.bytes <= ?4 ORDER BY position`;
     const {results} = await db.prepare(query)
       .bind(JSON.stringify(receipts.map(row => [row.sourceRecordKey,row.observedAt,row.chargeStart,row.chargeEnd,row.amount])),
-        connectionId,receipts.length,maxReadBytes,payer.sourceRef,await accountKey('github',payer.billingAccountId))
+        connectionId,receipts.length,maxReadBytes,payer.sourceRef,await accountKey('github',payer.billingAccountId),
+        ...(bounded ? [observedThrough] : []))
       .all<{position:number;details:string}>();
     if (results.length !== receipts.length) return null;
 

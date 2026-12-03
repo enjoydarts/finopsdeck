@@ -224,7 +224,7 @@
       {#if report.connection}<p>{report.connection.label}</p>{/if}
       {#if cloudflare}<p>{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
       {#if openai}<p>{t(locale, 'costChanges.openaiReporting')}</p>{/if}
-      {#if github}<p>{t(locale, 'costChanges.githubReporting')}</p>{/if}
+      {#if github}<p>{t(locale, 'costChanges.githubManualReporting')}</p>{/if}
       {#if openRouter}<p>{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
       {#if moonshot}<p>{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
     </div>
@@ -253,7 +253,7 @@
         </a>
       {:else if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection) &&
         (!moonshot || !data.connections.length)}
-        <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider) + (github ? '?scope=personal' : '')}>
+        <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
           {t(locale, 'connections.add')}
         </a>
       {/if}
