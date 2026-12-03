@@ -39,6 +39,11 @@
     params.delete('moonshotForecastConnection');
     return [...params];
   });
+  let githubForecastScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    params.delete('githubForecastConnection');
+    return [...params];
+  });
   let cloudflareScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
     for (const field of ['cloudflareAnomaly','cloudflareConnection','cloudflareDate']) params.delete(field);
@@ -154,7 +159,8 @@
       openaiScope={{...data.openaiForecastScope, choices: data.openaiForecastChoices, params: openaiForecastScopeParams}}
       cloudflareScope={{...data.cloudflareForecastScope, choices: data.cloudflareForecastChoices,
         params: cloudflareForecastScopeParams, historyHref: data.cloudflareForecastHistoryHref}}
-      moonshotScope={{...data.moonshotForecastScope, choices: data.moonshotForecastChoices, params: moonshotForecastScopeParams}} />
+      moonshotScope={{...data.moonshotForecastScope, choices: data.moonshotForecastChoices, params: moonshotForecastScopeParams}}
+      githubScope={{...data.githubForecastScope, choices: data.githubForecastChoices, params: githubForecastScopeParams}} />
   {/if}
   {#if data.balanceForecasts}
     <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />

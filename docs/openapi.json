@@ -788,7 +788,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current reporting month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, and Moonshot organization daily bills. OCI, OpenAI and Cloudflare each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare and GitHub each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -829,7 +829,8 @@
                         "ociCoverage",
                         "openaiCoverage",
                         "cloudflareCoverage",
-                        "moonshotCoverage"
+                        "moonshotCoverage",
+                        "githubCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -871,6 +872,9 @@
                         },
                         "moonshotCoverage": {
                           "$ref": "#/components/schemas/MoonshotForecastCoverage"
+                        },
+                        "githubCoverage": {
+                          "$ref": "#/components/schemas/GitHubForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1321,7 +1325,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection. Moonshot requires one eligible organization scope."
+        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection. GitHub requires one verified personal or App organization connection. Moonshot requires one eligible organization scope."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -4325,7 +4329,7 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI and Moonshot reported cost forecasts keep contract totals separate."
+            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI, GitHub and Moonshot reported cost forecasts keep contract totals separate."
           },
           "reportingPeriod": {
             "$ref": "#/components/schemas/MoonshotForecastPeriod",
@@ -4638,6 +4642,71 @@
               "description": "ISO currency code in which the amount was reported."
             },
             "description": "Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitHubForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. The expected range includes every completed UTC date, through yesterday. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "const": "USD"
+            },
+            "maxItems": 1
           }
         },
         "additionalProperties": false

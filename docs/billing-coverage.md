@@ -106,6 +106,8 @@ Cloudflare's Experimental forecast estimates Pay-as-you-go metered usage for the
 
 Moonshot estimates usage charges for the current Asia/Shanghai month from one saved connection's verified organization bills in USD or CNY. An eligible amount is required for every ready date since the Shanghai month began, with at least three dates. The provider makes the previous day available at 07:00 local time. Explicit zeros qualify. Missing dates, withdrawals, or same-payer conflicts leave gaps, and different billing accounts cannot be combined. The forecast shows the reporting period and describes usage charges separately from wallet balances, invoices, and UTC contract schedules. [Moonshot forecast evidence](audits/moonshot.md#month-end-organization-cost-forecast)
 
+GitHub estimates net metered USD for the current UTC month from one verified personal or App organization connection. At least three days and one eligible signed amount for every completed UTC day are required. A recorded zero is eligible and a withdrawn day leaves a gap. The projection uses the selected scope's usage summary receipts. The estimate and its observed-rate scenarios cover metered usage, with invoices and contracts shown separately. [GitHub forecast evidence](audits/github.md#month-end-net-metered-forecast)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |

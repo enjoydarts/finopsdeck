@@ -51,6 +51,12 @@
     unavailable: 'forecast.moonshotUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const githubForecastStates = {
+    ambiguous_scope: 'forecast.githubAmbiguous',
+    waiting_for_period: 'forecast.githubWaiting',
+    unavailable: 'forecast.githubUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const forecastMethodKeys = {
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
@@ -79,7 +85,8 @@
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
   let currencyList = $derived(new Intl.ListFormat(locale));
   let showUtcForecastPeriod = $derived(forecast && (forecast.moonshotCoverage.state === 'no_connection' ||
-    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage].some(coverage => coverage.state !== 'no_connection') ||
+    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage, forecast.githubCoverage]
+      .some(coverage => coverage.state !== 'no_connection') ||
     forecast.rows.some(row => !row.reportingPeriod)));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
   type Dimension = (typeof breakdownDimensions)[number];
@@ -390,7 +397,7 @@
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
     data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
-    data-moonshot-forecast-state={forecast?.moonshotCoverage.state}>
+    data-moonshot-forecast-state={forecast?.moonshotCoverage.state} data-github-forecast-state={forecast?.githubCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -408,6 +415,7 @@
       {@const openaiCoverage = forecast.openaiCoverage}
       {@const cloudflareCoverage = forecast.cloudflareCoverage}
       {@const moonshotCoverage = forecast.moonshotCoverage}
+      {@const githubCoverage = forecast.githubCoverage}
       {@const cloudflareUnavailable = cloudflareCoverage.unavailableCurrencies.filter(currency =>
         !cloudflareCoverage.misalignedCurrencies.includes(currency))}
       <div class="month-group">
@@ -523,13 +531,37 @@
             </p>
           {/if}
         {/if}
+        {#if !forecast.truncated && githubCoverage.state !== 'no_connection'}
+          {#if githubCoverage.state !== 'ready'}
+            <p class="secondary" role="status" data-github-unavailable-currencies={githubCoverage.unavailableCurrencies.join(',') || undefined}>
+              {t(locale, githubForecastStates[githubCoverage.state])}
+            </p>
+          {/if}
+          {#if githubCoverage.state === 'ambiguous_scope'}
+            <p class="secondary"><a href="/costs#github-forecast-scope">{t(locale, 'forecast.githubConnection')}</a></p>
+          {:else if githubCoverage.connection}
+            <p class="secondary">{t(locale, 'forecast.githubPolicy')}</p>
+            {#if githubCoverage.expectedThrough}
+              {@const expectedDay = inclusiveEnd(githubCoverage.expectedThrough)}
+              <p class="secondary">{t(locale, 'forecast.githubExpectedDay')} ·
+                <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+              </p>
+            {/if}
+            {#if githubCoverage.state !== 'ready'}
+              <p class="secondary">
+                <a href={'/connections/' + encodeURIComponent(githubCoverage.connection.id)}>{githubCoverage.connection.label}</a>
+              </p>
+            {/if}
+          {/if}
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
           {#if (ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection') &&
             (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection') &&
             (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection') &&
-            (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection')}
+            (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection') &&
+            (githubCoverage.state === 'ready' || githubCoverage.state === 'no_connection')}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}
@@ -553,7 +585,7 @@
                 </div>
                 <dl class="fact-grid figures">
                   <div>
-                    <dt>{t(locale, forecastMethodKeys[row.method])}</dt>
+                    <dt>{t(locale, row.providerId === 'github' ? 'forecast.githubNetUsageEstimate' : forecastMethodKeys[row.method])}</dt>
                     <dd>
                       {row.forecast ? amount(row.forecast.amount, row.forecast.currency) : t(locale, forecastReasons[row.reason])}
                       {#if row.scenarioRange}{@render range(row.scenarioRange)}{/if}

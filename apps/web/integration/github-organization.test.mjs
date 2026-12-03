@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 
@@ -497,6 +498,41 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       assert.equal(incident.healthyDays,healthyDays);
       assert.equal(incident.resolvedDay,healthyDays===2 ? reportedDate : null);
     }
+    await writeSummary('fixture-renamed',day,amountRows('4.25'));
+    await backfill(primary,day,'2026-12-05T00:10:00.000Z');
+    const beforeForecast = await requests();
+    const forecastResponse = await request('/api/v1/forecast?connectionId='+primary,{headers:{cookie,accept:'application/json'}});
+    assert.equal(forecastResponse.status,200);
+    const forecast = await forecastResponse.json();
+    const projected = forecast.data.find(row=>row.providerId==='github');
+    assert.ok(projected,'GitHub organization daily receipts yield a forecast');
+    const openapi = JSON.parse(await readFile(new URL('../../../docs/openapi.json',import.meta.url),'utf8'));
+    const forecastSchema = openapi.paths['/api/v1/forecast'].get.responses['200'].content['application/json'].schema;
+    const checkedForecast = new AjvJsonSchemaValidator().getValidator({...forecastSchema,components:openapi.components})(forecast);
+    assert.ok(checkedForecast.valid,checkedForecast.errorMessage);
+    assert.deepEqual(projected.forecast,{currency:'USD',amount:'81.375'});
+    assert.equal(projected.observedDays,4);
+    assert.equal(projected.observedThrough,'2026-12-05');
+    assert.equal(projected.fixedCosts,null);
+    assert.equal(projected.backtest,null,'late revisions cannot score a previous prediction');
+    assert.deepEqual(forecast.meta.githubCoverage,{state:'ready',connection:organizationReport.connection,
+      expectedThrough:'2026-12-05',unavailableCurrencies:[]});
+    const forecastTool = await request('/mcp',{method:'POST',headers:{cookie,origin,'content-type':'application/json',
+      accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:5,method:'tools/call',
+        params:{name:'get_forecast',arguments:{connectionId:primary}}})});
+    assert.equal(forecastTool.status,200);
+    const forecastData = (await forecastTool.json()).result.structuredContent.data;
+    assert.deepEqual(forecastData.rows,forecast.data);
+    assert.deepEqual(forecastData.githubCoverage,forecast.meta.githubCoverage);
+    const forecastHtml = await browser('/costs?githubForecastConnection='+primary);
+    assert.match(forecastHtml,/data-github-forecast-state="ready"/);
+    assert.match(forecastHtml,/data-forecast-amount="81\.375"/);
+    const invalidForecast = await browser('/costs?githubForecastConnection=invalid&githubForecastConnection='+primary);
+    assert.match(invalidForecast,/data-github-forecast-invalid-selection/);
+    const forecastOverview = await browser('/');
+    assert.match(forecastOverview,/data-github-forecast-state="ambiguous_scope"/);
+    assert.ok(forecastOverview.includes('/costs#github-forecast-scope'));
+    assert.deepEqual(await requests(),beforeForecast);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

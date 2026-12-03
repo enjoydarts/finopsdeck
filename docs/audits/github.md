@@ -83,6 +83,12 @@ The existing scheduled evaluator checks the pending generation, token, payer, am
 
 The fixture verification covers ordinary collection, replay, late corrections, a synthetic notification, and recovery. This capability remains **Experimental** pending reconciliation against a live organization and authorized delivery verification. [Organization Worker fixture](../../apps/web/integration/github-organization.test.mjs)
 
+## Month-end net metered forecast
+
+Costs, Overview, REST and MCP estimate this UTC month's net metered USD for one verified personal or App organization. Select a connection in Costs when more than one GitHub connection is eligible. The estimate requires an active receipt on every completed day since the first of the month and at least three days. Recorded zero and signed net adjustments are retained. A missing day or unresolved revision leaves the forecast unavailable. The evidence and original USD values follow the same eligibility rules as the cost comparison. [GitHub billing usage](https://docs.github.com/en/rest/billing/usage) · [Forecast contract](../api.md)
+
+The estimate extends the observed daily average to the remaining UTC days. The scenario uses the minimum and maximum daily amounts. A retrospective score needs proof that the retained training receipts were already available before each scored day ended. The projection covers net metered usage. AI credits, invoices and manual contract charges have separate evidence. This **Experimental** report adds no provider calls, data writes, schedules or Queue operations. Forecast accuracy against a live account remains open.
+
 ## Personal billing scope
 
 Reviewed on 2026-12-03 against the `2026-03-10` REST contract. Personal daily metered usage, AI charges and history are **Experimental**. GitHub's user endpoints cover Copilot use billed directly to the individual. An organization or enterprise that supplies the Copilot license is the billing scope for that use. The generic summaries also show examples of metered products such as Actions. The full product and plan coverage still needs comparison with authorized personal accounts. [Billing scope and report examples](https://docs.github.com/en/rest/billing/usage) · [Individual Copilot billing](https://docs.github.com/en/copilot/concepts/billing-and-usage/individuals/billing)
