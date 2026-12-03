@@ -76,6 +76,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       globalThis.fetch = (input, init) => {
         upstreamRequestCount++;
         const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin === 'https://openrouter.ai' && url.pathname === '/api/v1/model/synthetic/catalog-model') {
+          if (init?.method !== 'GET' || init.redirect !== 'manual' || url.search || new Headers(init.headers).has('authorization')) {
+            throw new Error('Unexpected catalog price request');
+          }
+          return Promise.resolve(Response.json({data:{id:'synthetic/catalog-model',canonical_slug:'synthetic/catalog-model-20261110',
+            pricing:{prompt:'0.0000000123456789012345',completion:'0'}}}));
+        }
         if (url.origin === 'https://api.upstash.com') {
           if (init?.method !== 'GET' || new Headers(init.headers).get('authorization') !==
               ${JSON.stringify('Basic ' + btoa(upstashFixture.email + ':' + upstashFixture.apiKey))}) {
@@ -729,6 +736,25 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const invalidQuote = await request(whatIfPath,{data:{...whatIfInputs,baseline_nextPrice0:''}});
     assert.equal(invalidQuote.status,400);
     assert.doesNotMatch(await invalidQuote.text(),/data-what-if-delta/);
+
+    const catalogPath = '/costs/openrouter-prices';
+    assert.equal((await request(catalogPath,{authenticated:false})).status,303);
+    assert.match(await (await request('/costs')).text(),/href="\/costs\/openrouter-prices"/);
+    assert.match(await (await request(catalogPath)).text(),/data-catalog-empty/);
+    const invalidModel = await request(catalogPath,{data:{model:'openrouter.ai/../credits'}});
+    assert.equal(invalidModel.status,400);
+    const catalogForm = {model:'synthetic/catalog-model'};
+    const fetchedPrice = await request(catalogPath,{data:catalogForm});
+    assert.equal(fetchedPrice.status,200);
+    const catalogHtml = await fetchedPrice.text();
+    assert.match(catalogHtml,/data-catalog-model="synthetic\/catalog-model"/);
+    assert.match(catalogHtml,/data-catalog-rate="prompt" data-amount="0\.0123456789012345"/);
+    assert.match(catalogHtml,/data-catalog-rate="completion" data-amount="0"/);
+    assert.doesNotMatch(catalogHtml,/data-catalog-change=/);
+    assert.equal((await request(catalogPath,{data:catalogForm})).status,429);
+    assert.match(await (await request(catalogPath)).text(),/data-catalog-model="synthetic\/catalog-model"/);
+    await DB.batch([DB.prepare('DELETE FROM openrouter_catalog_prices'),
+      DB.prepare('UPDATE openrouter_catalog_refresh SET next_at=0,lease=NULL WHERE id=1')]);
 
     const upstashAccount = 'e9000000-0000-4000-8000-000000000008';
     await DB.batch([

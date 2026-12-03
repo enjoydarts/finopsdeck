@@ -12,7 +12,8 @@ Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account
 | Credit spend anomaly incidents | Experimental | Opt-in account monitoring of the previous completed UTC day on one selected connection, with acknowledgment, recovery and optional notification delivery. |
 | Monthly budget progress and alerts | Experimental | Saved account Activity credit spend in USD, using the same daily ledger evidence as cost comparison. |
 | History | Experimental | Activity import for a selected date in the latest 30 completed UTC days. |
-| Invoice reconciliation, allowances, pricing and native FOCUS | Planned | The two collected reports supply neither payable invoice lines nor configured allowance quantities. |
+| Public catalog price changes | Experimental | On-demand public USD rates for input and output tokens, with the previous observed rates for the same model version where available. |
+| Invoice reconciliation, allowances and native FOCUS | Planned | The collected reports supply neither payable invoice lines nor configured allowance quantities. |
 
 ## Access and API contract
 
@@ -86,6 +87,14 @@ The calculation uses exact decimal amounts and projects from the balance observa
 Costs can show OpenRouter credit spend per request and per 1,000 reported prompt and completion tokens. Choose a single OpenRouter connection and up to 31 completed UTC dates. Every day needs an active matching USD receipt. The query joins each denominator to the same connection, date and observed timestamp and never reuses quantities from superseded receipts. A missing charge withholds the period. A missing or zero denominator withholds its own ratio. A reported zero charge is still valid. [Activity API](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint)
 
 The amount is the sum of the selected Activity credit spend. Divide that sum by the corresponding total requests or multiply it by 1,000 and divide it by total prompt and completion tokens. The amounts exclude external provider charges. Exact decimal division rounds half to even at 18 fractional places. Costs, REST and MCP read the same stored receipts and observations. They add no provider requests, database writes or scheduled work. Project attribution, manual denominators and real-account billing reconciliation remain open. [Read interfaces](../api.md#openrouter-unit-costs) · [Unit cost tests](../../apps/web/test/openrouter-unit-costs.test.ts) · [Receipt tests](../../apps/web/test/openrouter-activity-evidence.test.ts)
+
+## Public catalog prices
+
+In Costs, open **OpenRouter public prices** and enter one model ID. The authenticated FinOpsDeck action requests the official `GET /api/v1/model/{author}/{slug}` endpoint using public access. It requests no credentials, query parameters or pagination. A valid JSON response supplies the requested `data.id`, the version identifier `data.canonical_slug` and the USD-per-token decimal strings `pricing.prompt` and `pricing.completion`. The panel shows exact rates per million tokens and retains the previous distinct pair only when the canonical version matches. Zero is a valid public rate. Invalid or unavailable evidence preserves the last saved price. [Model details API](https://openrouter.ai/docs/api/api-reference/models/get-model) · [Public pricing](https://openrouter.ai/pricing)
+
+The model and its canonical version identify the displayed rate. The model response supplies neither a region nor an effective date for these fields. FinOpsDeck displays the observation time and keeps these public rates outside account charges, contract rates and FOCUS exports. Migration `0092` stores two observations per selected model, with a maximum of 40 models. Each page view reads at most 40 rows. Only an explicit refresh can issue a GET, limited globally to one per minute with an eight-second deadline, a 128 KiB response cap and respect for `Retry-After` on HTTP 429. The request uses a fixed origin and rejects redirects and partial responses. The feature uses no recurring jobs or additional configuration.
+
+An unauthenticated read of the public OpenRouter model endpoint confirmed the presence of the expected fields. Source decoding and storage are exercised with synthetic responses, including valid zero, missing rates, explicit rate limits, and version changes. Actual price-change history, scheduled monitoring and contract reconciliation remain open. [Public example response](https://openrouter.ai/api/v1/model/openai/gpt-4) · [Catalog price tests](../../apps/web/test/openrouter-catalog-prices.test.ts)
 
 ## Verification
 
