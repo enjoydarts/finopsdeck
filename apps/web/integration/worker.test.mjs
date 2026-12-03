@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
+import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler';
 import { formatMoney, formatNumber, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
@@ -43,6 +44,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
   const configPath = join(directory, 'wrangler.json');
   const env = { ...process.env, WRANGLER_LOG_PATH: join(directory, 'wrangler.log'), WRANGLER_SEND_METRICS: 'false' };
   let worker;
+  let fixturePlatform;
   let diagnostics = '';
   try {
     const config = JSON.parse(await readFile(built, 'utf8'));
@@ -79,8 +81,20 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await writeFile(join(directory, '.dev.vars'), `SETUP_TOKEN="${setupToken}"\nDATA_ENCRYPTION_KEY_V1="${encryptionKey}"\n`, { mode: 0o600 });
 
     const state = join(directory, 'state');
-    execFileSync(wrangler, ['d1', 'migrations', 'apply', 'DB', '--local', '--config', configPath, '--persist-to', state],
-      { env, timeout: 25_000, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const [database] = config.d1_databases;
+    assert.equal(database.database_id,'00000000-0000-4000-8000-000000000001');
+    const fixtureConfigPath = join(directory,'fixture-bindings.json');
+    await writeFile(fixtureConfigPath,JSON.stringify({name:'finopsdeck-worker-fixtures',
+      compatibility_date:config.compatibility_date,d1_databases:[database]}));
+    // Wrangler dev uses the v3 directory beneath --persist-to. Reuse its local D1 from
+    // a single binding proxy throughout the test instead of starting a CLI for each fixture.
+    fixturePlatform = await getPlatformProxy({configPath:fixtureConfigPath,remoteBindings:false,persist:{path:join(state,'v3')}});
+    const {DB} = fixturePlatform.env;
+    const executeSql = (sql) => DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
+    const executeFixtureSql = async (file) => executeSql(await readFile(file,'utf8'));
+    const migrations = (await readdir(database.migrations_dir)).filter(name=>name.endsWith('.sql')).sort();
+    assert.ok(migrations.length > 0);
+    for (const migration of migrations) await executeFixtureSql(join(database.migrations_dir,migration));
     const fxDate = new Date().toISOString().slice(0, 10);
     const observedAt = new Date().toISOString();
     const {periodStart: monthStart, periodEnd: monthEnd} = utcCalendarMonth(observedAt);
@@ -173,8 +187,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
       VALUES ('${incidentId}','${costConnection}','anthropic.daily_cost','USD','${anomalyDate}','${observedAt}',
         '${JSON.stringify(openingAssessment)}','2','${anomalyDate}');`);
-    execFileSync(wrangler, ['d1', 'execute', 'DB', '--local', '--config', configPath, '--persist-to', state, '--file', fxFixture],
-      { env, timeout: 25_000, stdio: ['ignore', 'pipe', 'pipe'] });
+    await executeFixtureSql(fxFixture);
     const port = await unusedPort();
     worker = spawn(wrangler, ['dev', '--local', '--test-scheduled', '--ip', '127.0.0.1', '--port', String(port), '--config', configPath, '--persist-to', state],
       { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -413,8 +426,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
       VALUES ('${openaiCostConnection}','openai','OpenAI costs integration fixture','connected','${fxDate}',${Date.now()+60*60_000});
       INSERT INTO credentials (connection_id,encrypted) VALUES ('${openaiCostConnection}','${openaiCostEncrypted}');`);
-    const localDb = ['d1','execute','DB','--local','--config',configPath,'--persist-to',state];
-    execFileSync(wrangler,[...localDb,'--file',openaiCostFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(openaiCostFixture);
     const openaiCostsPath = '/connections/' + openaiCostConnection + '/openai-costs';
     assert.equal((await request(openaiCostsPath,{authenticated:false})).status,303);
     const openaiCostScreen = await request(openaiCostsPath);
@@ -448,8 +460,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const openaiLedger = await request('/api/v1/costs?connectionId='+openaiCostConnection);
     assert.equal(openaiLedger.status,200);
     assert.deepEqual((await openaiLedger.json()).data,[]);
-    execFileSync(wrangler,[...localDb,'--command',`DELETE FROM connections WHERE id = '${openaiCostConnection}'`],
-      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeSql(`DELETE FROM connections WHERE id = '${openaiCostConnection}'`);
     assert.equal(inventory.status, 200);
     const connectionMarkup = await inventory.text();
     assert.match(connectionMarkup, /action="\?\/history"/);
@@ -655,8 +666,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         VALUES ${ociAnomalyRows.flatMap(({start,end,cost}) => ['service/Block%20Storage','resource/volume-fixture',longOciResource]
           .map(resource => `('${ociConnection}','${resource}','oci.daily_${resource.split('/')[0]}_cost','cost','money',
             '${cost}','USD','api','actual','resource','complete','${start}','${end}','${observedAt}')`)).join(',')};`);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',ociAnomalyFixture],
-      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(ociAnomalyFixture);
     const costs = await (await request('/costs')).text();
     const quotaPage = await (await request('/usage')).text();
     assert.match(quotaPage,/id="allowance-forecast-title"/);
@@ -777,8 +787,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('${ociConnection}','oci.daily_cost','USD','${ociAnomalyDay}',0,'synthetic-oci-marker','${observedAt}',
         '${ociAnomalyRows.at(-1).start}','${ociBillingAccount}','17');
     `);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',liveOciMarker],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(liveOciMarker);
     async function runLocalSchedule() {
       const response = await fetch(base + '/cdn-cgi/local/scheduled?cron=*+*+*+*+*',{signal:AbortSignal.timeout(5000)});
       const result = await response.text();
@@ -799,9 +808,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       if (emitted.length < 4) await delay(100);
     }
     if (emitted.length !== 4) {
-      const stateResult = execFileSync(wrangler, ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--json',
-        '--command',"SELECT metric_id, pending_day, last_assessed_day FROM cost_anomaly_progress; SELECT scope_kind, opened_day FROM cost_anomaly_incident_items;"],
-      {env,encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']});
+      const stateResult = JSON.stringify(await executeSql(
+        "SELECT metric_id, pending_day, last_assessed_day FROM cost_anomaly_progress; SELECT scope_kind, opened_day FROM cost_anomaly_incident_items;"));
       const rendered = incidentHtml.match(/id="anomaly-incidents-title"[\s\S]*?<\/section>/)?.[0] ?? '';
       const tags = rendered.match(/<tr\b[^>]*>|<a\b[^>]*href="\/dashboards\/[^>]*>/g) ?? [];
       assert.fail('Expected four OCI incident rows. Found ' + emitted.length + ' after ' + scheduledResult + '. ' +
@@ -844,8 +852,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         return `('${id}','${costConnection}','anthropic.daily_cost','USD','${date}','${date}T12:00:00.000Z',
           '{"kind":"spike","expected":"2","observed":"10"}','2','${date}',2,'${ociAnomalyDay}','${observedAt}')`;
       }).join(',')};`);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',moreIncidents],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(moreIncidents);
     const firstIncidentPage = await (await request('/costs?ociConnection='+ociConnection)).text();
     const firstNextHref = firstIncidentPage.match(/<a [^>]*href="([^"]+)" rel="next"/)?.[1];
     assert.ok(firstNextHref);
@@ -1260,8 +1267,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('${costConnection}','fixture-renewal','anthropic/1','provider_api','fixture','USD','${monthStart}','${monthEnd}',
         '13.75','anthropic.contract_invoice','billing_cycle','account','complete','${observedAt}');
     `);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',contractFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(contractFixture);
     const contractPath = '/costs/contracts';
     assert.equal((await request(contractPath,{authenticated:false})).status,303);
     assert.match(await (await request(contractPath)).text(),/id="create-contract"/);
@@ -1338,10 +1344,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         .map(([date,charges]) => `('${cfComparisonId}','${date}','${observedAt}',
         'fixture-counting-account','${JSON.stringify(charges)}')`).join(',')};
     `);
-    const executeFixtureSql = (file) => execFileSync(wrangler,
-      ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',file],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
-    executeFixtureSql(cfComparisonFixture);
+    await executeFixtureSql(cfComparisonFixture);
     const cfScopedPath = cloudflarePath + '&connectionId=' + cfComparisonId;
     const cfResponse = await request(cfScopedPath,{authenticated:false,headers:bearer});
     assert.equal(cfResponse.status,200);
@@ -1424,18 +1427,18 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await writeFile(cfComparisonFixture,`UPDATE cloudflare_daily_billing_receipts
       SET charges = '[["USD","${cfWorker}","15.125","${currentCycle}"]]'
       WHERE connection_id = '${cfComparisonId}' AND charge_date = '${cfAnomalyDate}';`);
-    executeFixtureSql(cfComparisonFixture);
+    await executeFixtureSql(cfComparisonFixture);
     const legacyCf = (await (await configuredAnomaly(cfAnomalyScope+'&date='+cfAnomalyDate)).json()).data.series[0];
     assert.equal(legacyCf.receiptState,'unverified');
     assert.equal(legacyCf.assessment.kind,'unavailable');
     assert.equal(legacyCf.assessment.observed,'15.125');
     await writeFile(cfComparisonFixture,`UPDATE cloudflare_daily_billing_receipts SET charges = '[]', billing_account_key = NULL
       WHERE connection_id = '${cfComparisonId}' AND charge_date = '${cfAnomalyDate}';`);
-    executeFixtureSql(cfComparisonFixture);
+    await executeFixtureSql(cfComparisonFixture);
     const removedCfCandidate = await configuredAnomaly(cfAnomalyScope+'&date='+cfAnomalyDate);
     assert.equal((await removedCfCandidate.json()).data.series[0].assessment.reason,'missing_candidate');
     await writeFile(cfComparisonFixture,`DELETE FROM connections WHERE id = '${cfComparisonId}';`);
-    executeFixtureSql(cfComparisonFixture);
+    await executeFixtureSql(cfComparisonFixture);
     const comparisonMcp = await request('/mcp',{
       authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
       body:JSON.stringify({jsonrpc:'2.0',id:14,method:'tools/call',
@@ -1562,7 +1565,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
         VALUES ${entries.join(',')};` : ''}
     `);
-    executeFixtureSql(ociForecastFixture);
+    await executeFixtureSql(ociForecastFixture);
     const forecastPath = '/api/v1/forecast?connectionId=' + ociForecastId;
     assert.equal((await request(forecastPath,{authenticated:false})).status,401);
     const ociForecastResponse = await request(forecastPath,{authenticated:false,headers:bearer});
@@ -1603,7 +1606,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       '&forecastConnection='+ociConnection)).text();
     assert.match(conflictingForecastHtml,/data-oci-forecast-state="no_connection"/);
     await writeFile(ociForecastFixture,`DELETE FROM connections WHERE id = '${ociForecastId}';`);
-    executeFixtureSql(ociForecastFixture);
+    await executeFixtureSql(ociForecastFixture);
 
     const walletFixture = join(directory,'wallet.sql');
     const walletSources = JSON.stringify([
@@ -1623,8 +1626,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         'https://matmul.cloud/docs/api#billing','USD','${start.slice(0,10)}','2','matmul_cloud.daily_posted_usage_cost',
         'daily','account','complete','${observedAt}')`).join(',')};
     `);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',walletFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(walletFixture);
     assert.match(await (await request('/costs')).text(),/id="balance-forecast-title"/);
     for (const [collection, tool] of [
       ['allowance-forecasts','get_allowance_forecasts'], ['balance-forecasts','get_balance_forecasts']
@@ -1692,21 +1694,18 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO notification_channels(kind,revision,encrypted,enabled)
         VALUES ('slack','local-fixture','invalid-local-fixture-ciphertext',1);
     `);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',reportFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
-    const readReportState = () => JSON.parse(execFileSync(wrangler,
-      ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--json','--command',
-        "SELECT o.attempts, o.state, o.scheduled_report_payload AS payload, s.revision, s.last_period_end AS periodEnd, n.last_test_at AS lastTest FROM scheduled_report_settings s CROSS JOIN notification_channels n LEFT JOIN notification_outbox o ON o.channel=n.kind AND o.scheduled_report_cadence=s.cadence WHERE s.cadence='daily'"],
-      {env,encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}))[0].results[0];
+    await executeFixtureSql(reportFixture);
+    const readReportState = () => DB.prepare(
+      "SELECT o.attempts, o.state, o.scheduled_report_payload AS payload, s.revision, s.last_period_end AS periodEnd, n.last_test_at AS lastTest FROM scheduled_report_settings s CROSS JOIN notification_channels n LEFT JOIN notification_outbox o ON o.channel=n.kind AND o.scheduled_report_cadence=s.cadence WHERE s.cadence='daily'").first();
     await runLocalSchedule();
-    const reportJob = readReportState();
+    const reportJob = await readReportState();
     assert.equal(reportJob.state,'pending');
     assert.equal(reportJob.attempts,0);
     assert.equal(reportJob.lastTest,null);
     assert.equal(reportJob.periodEnd,new Date(reportEnd).toISOString().slice(0,10));
     assert.ok(JSON.parse(reportJob.payload).counts.failures.count >= 1);
     assert.equal((await request(saveScheduledReportPath,{data:{...dailyReport,revision:reportJob.revision,mode:'muted'}})).status,200);
-    assert.equal(readReportState().payload,null);
+    assert.equal((await readReportState()).payload,null);
 
     const budgetEventId = 'd0000000-0000-4000-8000-000000000021';
     const upcomingRenewalId = 'd0000000-0000-4000-8000-000000000022';
@@ -1726,8 +1725,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         SELECT printf('d1000000-0000-4000-8000-%012d',i),'Renewal preview fixture ' || i,'manual','monthly',
           '${fxDate}','${nextDay}','1','USD','included' FROM x;
     `);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',attentionFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(attentionFixture);
     const failedSetup = await (await request('/connections/new/cloudflare')).text();
     const savedResult = failedSetup.match(/<li data-existing-connection="d1-fixture">([\s\S]*?)<\/li>/)?.[1];
     assert.ok(savedResult);
@@ -1811,8 +1809,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
         VALUES ('twilio-balance-usd','account','twilio.account_balance','balance','0','money','USD','api','actual','account','complete','${comparisonReceived}'),
           ('twilio-balance-eur','account','twilio.account_balance','balance','987654321012345.0123456789','money','EUR','api','actual','account','complete','${comparisonReceived}');`);
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',monthlyFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(monthlyFixture);
     const monthlyOverview = await request('/');
     assert.equal(monthlyOverview.status,200);
     const monthlyHtml = await monthlyOverview.text();
@@ -1944,7 +1941,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ('d1-fixture','${focusedResourceId}','Layout evidence fixture','${observedAt}');
       INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at)
       VALUES ('d1-fixture','${focusedResourceId}','cloudflare.d1_storage','gauge','1024','bytes','api','actual','resource','complete','${observedAt}');`);
-    execFileSync(wrangler,[...localDb,'--file',focusedResourceFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(focusedResourceFixture);
     const resourceScope = providerScope+'&'+new URLSearchParams({resource:focusedResourceId});
     const unchangedDetail = await request(providerDashboardPath+'?'+resourceScope);
     assert.equal(unchangedDetail.status,200);
@@ -1978,7 +1975,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         ${Array.from({length:25},(_,index)=>
           `('layout-runpod','pod/${String(index+1).padStart(2,'0')}','runpod.daily_pod_gpu_cost','gauge','2','money','USD','api','actual','resource','complete','${observedAt}')`
         ).join(',')};`);
-    execFileSync(wrangler,[...localDb,'--file',pagerFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(pagerFixture);
     const runpod = '/dashboards/runpod';
     assert.equal((await request(runpod+'?/saveLayout',{
       data:widgetsForm(0,providerDefaults,['resourceSpend'])
@@ -1996,8 +1993,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const secondResources = await (await request(resourcePage.pathname+resourcePage.search)).text();
     assert.equal([...secondResources.matchAll(/data-resource-spend=/g)].length,1);
     assert.match(secondResources,/data-resource-spend="pod\/25"/);
-    execFileSync(wrangler,[...localDb,'--command',"DELETE FROM connections WHERE id='layout-runpod'"],
-      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeSql("DELETE FROM connections WHERE id='layout-runpod'");
 
     const emptyLayout = await request(overviewAction,{data:widgetsForm(1,overviewDefaults,[])});
     assert.equal(emptyLayout.status,303);
@@ -2029,7 +2025,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         source_type,source_ref,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
         VALUES ('${scopeConnection}','scoped-receipt','${observedAt}','anthropic/1','provider_api','${anthropicAnalyticsCostRef}',
           'USD','${scopeStart}','${scopeEnd}','42.123456','anthropic.daily_cost','daily','account','complete','${observedAt}');`);
-    execFileSync(wrangler,[...localDb,'--file',scopeFixture],{env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(scopeFixture);
     const filters = new URLSearchParams({from:scopeStart.slice(0,10),to:scopeEnd.slice(0,10),connection:scopeConnection,section:'billing',currency:'USD'});
     const scopedOverview = await request('/?'+filters);
     assert.equal(scopedOverview.status,200);
@@ -2070,8 +2066,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const invalidScope = await (await request('/?'+filters+'&currency=EUR')).text();
     assert.match(invalidScope,/data-dashboard-filters/);
     assert.doesNotMatch(invalidScope,/data-calendar-month-costs|data-filtered-observations|id="dashboard-project-costs"/);
-    execFileSync(wrangler,[...localDb,'--command',`DELETE FROM connections WHERE id='${scopeConnection}'; DELETE FROM projects WHERE id='${scopeProject}'`],
-      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+    await executeSql(`DELETE FROM connections WHERE id='${scopeConnection}'; DELETE FROM projects WHERE id='${scopeProject}'`);
 
     // Keep the demonstration record and reserve a target for one additional account.
     const capacityFixture = join(directory,'connection-capacity.sql');
@@ -2080,8 +2075,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
       VALUES ('capacity-${id}','${id}','Capacity fixture','paused','${observedAt}',${Date.now()+3600000});
     `).join('\n'));
-    execFileSync(wrangler,['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',capacityFixture],
-      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    await executeFixtureSql(capacityFixture);
     const additional = await request('/connections/new/fixture?/connect',{data:{label:'Beyond 100 connections'}});
     assert.equal(additional.status,200);
     const firstConnections = await (await request('/api/v1/connections?limit=100')).json();
@@ -2107,6 +2101,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       worker.kill();
       await Promise.race([exited, delay(2000)]);
     }
+    await fixturePlatform?.dispose();
     await rm(directory, { recursive: true, force: true });
   }
 });
