@@ -21,9 +21,11 @@ import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-c
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
+import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
-  applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardOciCostAnomalyPending,
+  applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardCostAnomalyPending, discardOciCostAnomalyPending,
   ociCostAnomalyPendingWrite, ociEmptyCostAnomalyWrite, type CostAnomalyPending
 } from './cost-anomaly-incidents.ts';
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
@@ -144,7 +146,7 @@ export async function runScheduler(env: Env): Promise<void> {
   const pending = anomaly && 'provider' in anomaly ? anomaly : undefined;
   const digest = housekeeping[4]?.results?.[0];
   const scheduledReport = digest && 'cadence' in digest && results.length < 9 && !pending ? digest : undefined;
-  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' || scheduledReport ? 1 : 3);
+  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' || pending?.provider === 'cloudflare' || scheduledReport ? 1 : 3);
   if (scheduledReport) {
     try {
       const window = buildScheduledReportWindow(scheduledReport, now);
@@ -162,12 +164,16 @@ export async function runScheduler(env: Env): Promise<void> {
   }
   if (pending) {
     try {
-      // Later manual imports can revise the same dates. They cannot trigger scheduled notifications.
+      // Each provider's pending proof identifies the precise eligible charge date and receipt.
       const assessedAt = scheduledAt.toISOString();
       if (pending.provider === 'oci') {
         const result = await loadOciCostIncidentAssessment(env.DB,pending);
         if (result) await applyCostAnomalyAssessment(env.DB,pending,result.account,{assessedAt,dimensions:result.dimensions});
         else await discardOciCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'cloudflare') {
+        const assessment = await loadCloudflareCostIncidentAssessment(env.DB,pending);
+        if (assessment) await applyCostAnomalyAssessment(env.DB,pending,assessment,{assessedAt});
+        else await discardCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
         if (report.state === 'assessed' && report.connectionId === pending.connectionId) {
@@ -437,6 +443,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
+  const cloudflareReceipts = target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : [];
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
@@ -444,7 +451,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
-    ...(target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : []),
+    ...cloudflareReceipts,
+    ...(cloudflareReceipts.length ? cloudflareCostAnomalyPendingWrites(DB,job,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
       ...(hasEmptyOciAccountReport(page,error) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])

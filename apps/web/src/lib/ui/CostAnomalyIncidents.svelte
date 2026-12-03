@@ -21,6 +21,12 @@
   } as const;
 
   function evidenceLink(incident: CostAnomalyIncident) {
+    if (incident.provider === 'cloudflare') {
+      const query = new URLSearchParams({
+        cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay
+      });
+      return '/costs?' + query + '#cloudflare-cost-anomaly-title';
+    }
     const query = new URLSearchParams({
       connection:incident.connectionId,from:incident.baselineStart,to:incident.resolvedDay ?? incident.lastAnomalyDay
     });

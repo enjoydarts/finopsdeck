@@ -2,6 +2,8 @@ import { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyT
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { cloudflareBillingSourceRef, loadCloudflareCostEvidence, type CloudflareCostReading } from './cloudflare-cost-evidence.ts';
 import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
+import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
+import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 
 const dayMs = 86_400_000;
 const dayAt = (time: number) => new Date(time).toISOString().slice(0,10);
@@ -114,4 +116,20 @@ export async function loadCloudflareCostAnomalies(db: D1Database, now = new Date
     if (!fits(report)) return {...report,state:'too_many',series:[]};
   }
   return report;
+}
+
+export async function loadCloudflareCostIncidentAssessment(db:D1Database, pending:CostAnomalyPending):Promise<DailyCostAnomaly|null> {
+  const {connectionId,date,currency,observedThrough,sourceRecordKey,billingAccountKey} = pending;
+  const cutoff = new Date(observedThrough);
+  if (pending.provider !== 'cloudflare' || pending.metricId !== cloudflareAnomalyMetric || !billingAccountKey ||
+      !Number.isFinite(cutoff.getTime()) || cutoff.toISOString() !== observedThrough ||
+      cloudflareCostAnomalyDate(undefined,cutoff) !== date || sourceRecordKey !== JSON.stringify([date,currency,observedThrough])) return null;
+  const time = Date.parse(date);
+  const history = await loadCloudflareCostEvidence(db,{start:dayAt(time-28*dayMs),end:dayAt(time+dayMs),connectionId,observedThrough});
+  if (history.state !== 'ready' || history.billingAccountKey !== billingAccountKey || history.currencies.length > maxCurrencies) return null;
+  const rows = history.rows.filter(row=>row.currency === currency);
+  if (!rows.some(row=>row.date === date && row.observedAt === observedThrough && row.sourceRecordKey === sourceRecordKey)) return null;
+  const [rule] = await loadCostAnomalyThresholds(db,[currency]);
+  const {assessment} = assessCurrency(date,currency,rows,rule ?? defaultCostAnomalyThresholds,false);
+  return assessment.kind === 'unavailable' ? null : assessment;
 }

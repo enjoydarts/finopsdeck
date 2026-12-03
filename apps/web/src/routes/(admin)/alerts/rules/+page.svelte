@@ -74,6 +74,20 @@
     </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
+  <form method="POST" action="?/saveCloudflareAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.cloudflareAnomalyConnection')}>
+    <p class="page-description" id="cloudflare-anomaly-explanation">{t(locale, 'alertRules.cloudflareAnomalyDescription')}</p>
+    <label class="field">
+      <span>{t(locale, 'alertRules.cloudflareAnomalyConnection')}</span>
+      <select name="cloudflareConnection" aria-describedby="cloudflare-anomaly-explanation">
+        <option value="" selected={data.cloudflareConnectionId === null}>{t(locale, 'alertRules.cloudflareAnomalyNone')}</option>
+        {#each data.cloudflareChoices as connection (connection.id)}
+          <option value={connection.id} selected={data.cloudflareConnectionId === connection.id}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
+    <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
 </section>
 
 <section class="panel form-panel" aria-labelledby="anomaly-thresholds">

@@ -23,3 +23,19 @@ export async function setCostAnomalyNotifications(
     ociDimensionDigestEnabled === undefined ? null : Number(ociDimensionDigestEnabled)).first<{ id: number }>();
   return saved !== null;
 }
+
+export async function getCloudflareCostAnomalyConnection(db: D1Database): Promise<string | null> {
+  const row = await db.prepare(`
+    SELECT cloudflare_connection_id AS connectionId FROM cost_anomaly_notification_settings WHERE id = 1
+  `).first<{ connectionId: string | null }>();
+  return row?.connectionId ?? null;
+}
+
+export async function setCloudflareCostAnomalyConnection(db: D1Database, id: string | null): Promise<boolean> {
+  const saved = await db.prepare(`
+    UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id = ?1
+    WHERE id = 1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'cloudflare'))
+    RETURNING id
+  `).bind(id).first<{ id: number }>();
+  return saved !== null;
+}

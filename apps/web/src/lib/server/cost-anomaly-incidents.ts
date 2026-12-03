@@ -6,6 +6,7 @@ import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import type { OciScheduledDimensions } from './oci-cost-anomalies.ts';
 import { ociDimensionIncidentWrites } from './oci-cost-dimension-incidents.ts';
 import { ociDimensionDigestWrite } from './notifications.ts';
+import { cloudflareAnomalyEligible, cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -21,7 +22,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci';
+  provider: 'anthropic' | 'oci' | 'cloudflare';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -34,7 +35,7 @@ export interface CostAnomalyPending {
 }
 
 export interface CostAnomalyIncident {
-  provider: 'anthropic' | 'oci';
+  provider: CostAnomalyPending['provider'];
   scopeKind: 'account' | 'service' | 'resource';
   resourceId: string | null;
   resourceLabel: string | null;
@@ -181,7 +182,7 @@ export function ociCostAnomalyPendingWrite(db: D1Database, job: CollectionIdenti
     .bind(JSON.stringify(rows),job.connectionId,job.generation,job.leaseToken,day)];
 }
 
-const clearOciPending = `pending_day=NULL,pending_generation=NULL,pending_token=NULL,pending_at=NULL,
+const clearPending = `pending_day=NULL,pending_generation=NULL,pending_token=NULL,pending_at=NULL,
     pending_source_record_key=NULL,pending_source_revision=NULL,pending_reported_cost=NULL,pending_billing_account_key=NULL`;
 
 export function ociEmptyCostAnomalyWrite(db: D1Database,job: CollectionIdentity): D1PreparedStatement {
@@ -203,9 +204,13 @@ export function ociEmptyCostAnomalyWrite(db: D1Database,job: CollectionIdentity)
 
 export async function discardOciCostAnomalyPending(db: D1Database,pending: CostAnomalyPending): Promise<void> {
   if (pending.provider !== 'oci') return;
-  await db.prepare(`UPDATE cost_anomaly_progress SET ${clearOciPending}
-    WHERE connection_id=? AND metric_id='oci.daily_cost' AND currency=? AND pending_day=? AND pending_generation=? AND pending_token=?`)
-    .bind(pending.connectionId,pending.currency,pending.date,pending.generation,pending.token).run();
+  await discardCostAnomalyPending(db,pending);
+}
+
+export async function discardCostAnomalyPending(db: D1Database,pending: CostAnomalyPending): Promise<void> {
+  await db.prepare(`UPDATE cost_anomaly_progress SET ${clearPending}
+    WHERE connection_id=? AND metric_id=? AND currency=? AND pending_day=? AND pending_generation=? AND pending_token=?`)
+    .bind(pending.connectionId,pending.metricId,pending.currency,pending.date,pending.generation,pending.token).run();
 }
 
 /** Rotate eligible markers on the five-minute Cron schedule so one stalled assessment cannot starve another. */
@@ -218,7 +223,8 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
     WHERE p.pending_day IN (?1,?2) AND p.pending_token IS NOT NULL AND (
       (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND p.pending_day=?1 AND ${eligibleConnection})
       OR (p.metric_id='oci.daily_cost' AND p.pending_day=?2 AND p.pending_at<=?3 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
-        AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})))
+        AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})
+      OR (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${cloudflareAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),now.toISOString(),Math.floor(now.getTime()/300_000));
@@ -307,7 +313,9 @@ const pendingMatch = `
       (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND ${eligibleConnection}) OR
       (p.metric_id='oci.daily_cost' AND p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
         AND p.pending_reported_cost=?11 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
-        AND ${oneOciTenancy('?7')} AND ${unchangedOciBaseline}) )
+        AND ${oneOciTenancy('?7')} AND ${unchangedOciBaseline}) OR
+      (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
+        AND ${cloudflareAnomalyEligible}) )
     AND (p.last_assessed_day IS NULL OR p.last_assessed_day < ?4)
     AND COALESCE((SELECT t.minimum_absolute_increase=?12 AND t.minimum_relative_increase_bps=?13
       FROM cost_anomaly_thresholds t WHERE t.currency=p.currency),
@@ -346,7 +354,9 @@ export async function applyCostAnomalyAssessment(
   {assessedAt,dimensions}: {assessedAt:string;dimensions?:OciScheduledDimensions | null}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
-  if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== pending.provider + '.daily_cost' ||
+  const expectedMetric = pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
+  if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
+      (pending.provider === 'cloudflare' && assessment.kind === 'unavailable') ||
       pending.date !== previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0))) {
     return 'stale';
   }
@@ -354,9 +364,9 @@ export async function applyCostAnomalyAssessment(
     pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
     assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
     pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
-  const activeScope = pending.provider === 'oci'
-    ? "i.billing_account_key = p.pending_billing_account_key AND i.metric_id = 'oci.daily_cost'"
-    : "i.connection_id = p.connection_id AND i.metric_id = p.metric_id AND i.metric_id <> 'oci.daily_cost'";
+  const activeScope = pending.provider === 'anthropic'
+    ? "i.connection_id = p.connection_id AND i.metric_id = 'anthropic.daily_cost'"
+    : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const state = await db.prepare(`
     ${guardedPending}
     SELECT p.last_assessed_day AS lastAssessedDay, p.last_assessed_generation AS lastAssessedGeneration,

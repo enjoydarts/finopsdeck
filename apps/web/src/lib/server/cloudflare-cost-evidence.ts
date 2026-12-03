@@ -145,7 +145,8 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope' as const};
   const connection = {id:scope.id,label:scope.label};
   if (results.length > dateLimit || results.some(row => row.date && row.charges === null)) return {...empty,connection,state:'too_many' as const};
-  if (new Set(results.flatMap(row => row.account ? [row.account] : [])).size > 1) return {...empty,state:'ambiguous_scope' as const};
+  const accounts = new Set(results.flatMap(row => row.account ? [row.account] : []));
+  if (accounts.size > 1) return {...empty,state:'ambiguous_scope' as const};
 
   const currencies = new Set<string>();
   const rows:CloudflareCostReading[] = [];
@@ -162,5 +163,5 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     }
   }
   rows.sort((a,b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
-  return {state:'ready' as const,connection,rows,currencies:[...currencies].sort()};
+  return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,currencies:[...currencies].sort()};
 }

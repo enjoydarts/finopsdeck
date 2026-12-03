@@ -7,7 +7,8 @@ import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts'
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
   acknowledgeCostAnomaly, activeCostAnomaly, applyCostAnomalyAssessment, costAnomalyPendingWrite,
-  loadCostAnomalyIncidentPage, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardOciCostAnomalyPending, ociEmptyCostAnomalyWrite,
+  loadCostAnomalyIncidentPage, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardCostAnomalyPending,
+  discardOciCostAnomalyPending, ociEmptyCostAnomalyWrite,
   readIncidentCursor
 } from '../src/lib/server/cost-anomaly-incidents.ts';
 
@@ -134,6 +135,110 @@ test('concurrent consumers persist one immutable incident and reject replay of t
   assert.equal(await f.mark(start), null);
   assert.equal(await applyCostAnomalyAssessment(f.db, pending, reading, options), 'stale');
   assert.equal(await f.mark(dateAfter(start, -1)), null);
+});
+
+const cloudflarePayer = 'a'.repeat(64);
+const cloudflareMetric = 'cloudflare.daily_billed_usage_cost';
+const cloudflareDay = '2026-11-20';
+
+function cloudflareFixture() {
+  const f = fixture();
+  f.sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES
+      ('cf-one','cloudflare','Cloudflare usage','connected','2026-11-01',0),
+      ('cf-replacement','cloudflare','Replacement credentials','connected','2026-11-01',0);
+    UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id='cf-one',enabled=1;
+    INSERT INTO admin VALUES (1,'hash','https://example.test','en','UTC','USD','2026-01-01');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','one','cipher',1);`);
+
+  function receipt(id: string,date: string,amount: string,observedAt = stamp(date),adjustment = false) {
+    f.sqlite.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
+      (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)`)
+      .run(id,date,observedAt,cloudflarePayer,JSON.stringify([['USD',cloudflareMetric,amount,'2026-11-01T00:00:00.000Z',adjustment]]));
+  }
+
+  function mark(date: string,amount: string,id = 'cf-one',adjustment = false,observedAt = stamp(date)) {
+    receipt(id,date,amount,observedAt,adjustment);
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_progress
+      (connection_id,metric_id,currency,pending_day,pending_generation,pending_token,pending_at,pending_source_record_key,pending_billing_account_key)
+      VALUES (?,?,'USD',?,0,?,?,?,?)
+      ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET pending_day=excluded.pending_day,pending_generation=0,
+        pending_token=excluded.pending_token,pending_at=excluded.pending_at,pending_source_record_key=excluded.pending_source_record_key,
+        pending_billing_account_key=excluded.pending_billing_account_key`).run(id,cloudflareMetric,date,'token-'+id+'-'+date,
+      observedAt,JSON.stringify([date,'USD',observedAt]),cloudflarePayer);
+    return nextCostAnomalyPending(f.db,new Date(observedAt));
+  }
+  const outbox = () => f.sqlite.prepare("SELECT anomaly_incident_id FROM notification_outbox WHERE state='pending'").all();
+  return {...f,mark,receipt,outbox};
+}
+
+test('Cloudflare opens and acknowledges once, then requires two consecutive healthy receipt days', async () => {
+  using f = cloudflareFixture();
+  const opening = await f.mark(cloudflareDay,'40');
+  assert.equal(opening?.provider,'cloudflare');
+  const reading = assessment(cloudflareDay,'40');
+  const time = {assessedAt:stamp(cloudflareDay)};
+  assert.deepEqual((await Promise.all([
+    applyCostAnomalyAssessment(f.db,opening,reading,time),
+    applyCostAnomalyAssessment(f.db,opening,reading,time)
+  ])).sort(),['opened','stale']);
+  const [incident] = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual([incident?.provider,incident?.observed,incident?.expected],['cloudflare','40','10']);
+  assert.equal(f.outbox().length,1);
+  assert.equal(await acknowledgeCostAnomaly(f.db,incident!.id,time.assessedAt),true);
+
+  const days = [1,2,3,4].map(offset=>dateAfter(cloudflareDay,offset));
+  for (const [index,date] of days.entries()) {
+    const adjustment = index === 1;
+    const pending = await f.mark(date,adjustment ? '5' : '10','cf-one',adjustment);
+    assert.ok(pending);
+    const result = await applyCostAnomalyAssessment(f.db,pending,assessment(date,adjustment ? null : '10'),{assessedAt:stamp(date)});
+    assert.equal(result,adjustment ? 'stale' : index === 3 ? 'resolved' : 'assessed');
+    if (adjustment) await discardCostAnomalyPending(f.db,pending);
+  }
+  const [resolved] = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual([resolved?.id,resolved?.acknowledgedAt,resolved?.resolvedDay,resolved?.healthyDays],
+    [incident!.id,time.assessedAt,days[3],2]);
+  assert.equal(f.outbox().length,0);
+});
+
+test('a noncomparable Cloudflare candidate does not consume its payer day before a valid correction', async () => {
+  using f = cloudflareFixture();
+  const original = await f.mark(cloudflareDay,'40','cf-one',true);
+  assert.ok(original);
+  assert.equal(await applyCostAnomalyAssessment(f.db,original,assessment(cloudflareDay,null),
+    {assessedAt:stamp(cloudflareDay)}),'stale');
+  await discardCostAnomalyPending(f.db,original);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM cloudflare_cost_anomaly_assessed_days').get()!.count,0);
+
+  const revisedAt = stamp(cloudflareDay,13);
+  const revised = await f.mark(cloudflareDay,'40','cf-one',false,revisedAt);
+  assert.ok(revised);
+  assert.equal(await applyCostAnomalyAssessment(f.db,revised,assessment(cloudflareDay,'40'),{assessedAt:revisedAt}),'opened');
+  assert.equal(f.outbox().length,1);
+});
+
+test('Cloudflare rechecks the captured candidate and shares the consumed day across credential changes', async () => {
+  using f = cloudflareFixture();
+  const pending = await f.mark(cloudflareDay,'40');
+  assert.ok(pending);
+  const earlierDay = dateAfter(cloudflareDay,-1);
+  f.beforeNextBatch(()=>f.receipt('cf-one',earlierDay,'10',stamp(cloudflareDay,13)));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(cloudflareDay,'40'),
+    {assessedAt:stamp(cloudflareDay,14)}),'stale');
+  assert.equal(f.outbox().length,0);
+  f.receipt('cf-one',earlierDay,'10',stamp(earlierDay));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment(cloudflareDay,'40'),
+    {assessedAt:stamp(cloudflareDay,14)}),'opened');
+
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id='cf-replacement'");
+  assert.equal(f.outbox().length,0);
+  assert.equal(await f.mark(cloudflareDay,'40','cf-replacement'),null);
+  const nextDay = dateAfter(cloudflareDay,1);
+  const replacement = await f.mark(nextDay,'42','cf-replacement');
+  assert.ok(replacement);
+  assert.equal(await applyCostAnomalyAssessment(f.db,replacement,assessment(nextDay,'42'),{assessedAt:stamp(nextDay)}),'assessed');
+  assert.equal((await loadCostAnomalyIncidents(f.db)).length,1);
+  assert.equal(f.outbox().length,0);
 });
 
 test('an older incident remains accessible from its notification when recent results fill the list', async () => {
