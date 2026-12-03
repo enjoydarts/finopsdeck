@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync,type SQLInputValue} from 'node:sqlite';
 import {test} from 'node:test';
-import {createToken} from '../../../packages/core/src/security.ts';
+import {createToken,decryptCredentials} from '../../../packages/core/src/security.ts';
 import {
   confirmGcpBillingImport,createGcpBillingPreview,gcpBillingPreviewFormLimit,listGcpBillingImports,
-  loadGcpBillingImport,loadGcpBillingSource,undoGcpBillingImport
+  loadGcpBillingImport,loadGcpBillingSource,undoGcpBillingImport,gcpFocusArchive
 } from '../src/lib/server/gcp-billing-imports.ts';
 
 const now = '2026-12-02T12:00:00.000Z';
@@ -61,8 +61,104 @@ function fixture(observeRead?:(result:unknown)=>void) {
     if (result.state !== 'saved') assert.fail(JSON.stringify(result));
     return result.id;
   }
-  return {db,key,tryPreview,confirm,preview,save,[Symbol.dispose]:() => sql.close()};
+  function migrateFocus() {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/0084_gcp_focus_imports.sql',import.meta.url),'utf8'));
+  }
+  return {db,key,tryPreview,confirm,preview,save,migrateFocus,[Symbol.dispose]:() => sql.close()};
 }
+
+function focusSnapshot(n:number,service = 'Compute') {
+  const row = {BillingAccountId:account,BillingAccountType:null,BillingCurrency:'USD',
+    BillingPeriodStart:'2026-11-01T00:00:00Z',BillingPeriodEnd:'2026-12-01T00:00:00Z',
+    ChargePeriodStart:'2026-11-03T00:00:00Z',ChargePeriodEnd:'2026-11-03T01:00:00Z',ChargeCategory:'Usage',
+    ChargeClass:null,ServiceName:service,BilledCost:'1.000000001',EffectiveCost:'0',ContractedCost:null,ListCost:'3.5',
+    x_ExportTime:'2026-12-01T00:00:00Z',Tags:[{key:'tag',value:'=元の値'}]};
+  return {parts:[{name:'focus.ndjson',text:'\uFEFF'+JSON.stringify(row)+'\r\n'}],
+    accountId:account,invoiceMonth:'202611',capturedAt:tick(n),expectedRows:1};
+}
+
+async function focusDraft(f:ReturnType<typeof fixture>,source:ReturnType<typeof focusSnapshot>) {
+  const draft = await gcpFocusArchive.preview(f.db,f.key,origin,source,now);
+  if (draft.state !== 'ready') assert.fail(JSON.stringify(draft));
+  return draft.preview;
+}
+
+test('adding FOCUS preserves existing Standard rows, outstanding drafts and independent files and undo',async () => {
+  using f = fixture();
+  const standard = snapshot(1);
+  const prior = await f.save(standard);
+  const pending = await f.preview(snapshot(2));
+  f.migrateFocus();
+  assert.deepEqual((await gcpFocusArchive.list(f.db)).items,[]);
+  const source = focusSnapshot(1);
+  const draft = await focusDraft(f,source);
+  assert.equal(draft.previous,null);
+  const standardContext = 'gcp-billing:standard:replacement:v1:' + origin;
+  assert.deepEqual(JSON.parse((await decryptCredentials(f.key,standardContext,pending.token)).source!),snapshot(2));
+  await assert.rejects(decryptCredentials(f.key,standardContext,draft.token));
+  const confirm = (token:string) => gcpFocusArchive.confirm(f.db,f.key,origin,token,now);
+  assert.deepEqual(await confirm(pending.token),{state:'expired'});
+  assert.deepEqual(await f.confirm(draft.token),{state:'expired'});
+  const [saved,replayed] = await Promise.all([confirm(draft.token),confirm(draft.token)]);
+  if (saved.state !== 'saved') assert.fail(JSON.stringify(saved));
+  assert.deepEqual(replayed,saved);
+  const id = saved.id;
+  assert.deepEqual((await gcpFocusArchive.list(f.db)).items.map(item=>item.id),[id]);
+  assert.deepEqual(await gcpFocusArchive.loadSource(f.db,id,'focus.ndjson'),{source:source.parts[0]!.text});
+  assert.deepEqual((await gcpFocusArchive.load(f.db,id))?.totals,
+    [{currency:'USD',billed:'1.000000001',effective:'0',contracted:null,list:'3.5'}]);
+  assert.equal(await gcpFocusArchive.load(f.db,prior),null);
+  assert.equal(await loadGcpBillingImport(f.db,id),null);
+  assert.equal(await gcpFocusArchive.undo(f.db,prior,now),false);
+  assert.equal(await undoGcpBillingImport(f.db,id,now),false);
+  assert.equal(await gcpFocusArchive.undo(f.db,id,now),true);
+  assert.equal(await gcpFocusArchive.loadSource(f.db,id,'focus.ndjson'),null);
+  assert.deepEqual(await loadGcpBillingSource(f.db,prior,'part0.jsonl'),{source:standard.parts[0]!.text});
+  assert.equal((await f.confirm(pending.token)).state,'saved');
+  assert.deepEqual(await confirm(draft.token),{state:'undone'});
+});
+
+test('FOCUS serializes competing captures, rejects stale drafts after undo and retains immutable capture identity',async () => {
+  using f = fixture();
+  f.migrateFocus();
+  const confirm = (token:string) => gcpFocusArchive.confirm(f.db,f.key,origin,token,now);
+  const initial = focusSnapshot(1);
+  const earlier = await confirm((await focusDraft(f,initial)).token);
+  if (earlier.state !== 'saved') assert.fail(JSON.stringify(earlier));
+  const sources = [focusSnapshot(2,'Service A'),focusSnapshot(2,'Service B')];
+  const drafts = await Promise.all(sources.map(source=>focusDraft(f,source)));
+  const results = await Promise.all(drafts.map(draft=>confirm(draft.token)));
+  assert.deepEqual(results.map(result=>result.state).sort(),['conflict','saved']);
+  const i = results.findIndex(result=>result.state === 'saved');
+  const winner = results[i]!;
+  if (winner.state !== 'saved') assert.fail();
+  const retry = (source:ReturnType<typeof focusSnapshot>) => gcpFocusArchive.preview(f.db,f.key,origin,source,now);
+  assert.deepEqual(await retry(sources[i]!),{state:'unchanged'});
+  const future = await focusDraft(f,focusSnapshot(3));
+  assert.equal(future.previous?.id,winner.id);
+  assert.equal(await gcpFocusArchive.undo(f.db,winner.id,now),true);
+  assert.deepEqual(await confirm(future.token),{state:'conflict'});
+  assert.deepEqual(await retry(sources[1-i]!),{state:'older'});
+  assert.equal((await gcpFocusArchive.load(f.db,earlier.id))?.batch.active,true);
+  assert.deepEqual(await gcpFocusArchive.loadSource(f.db,earlier.id,'focus.ndjson'),{source:initial.parts[0]!.text});
+  assert.equal((await confirm((await focusDraft(f,sources[i]!)).token)).state,'saved');
+});
+
+test('a FOCUS confirmation rechecks the capture identity if database restore reuses a revision',async () => {
+  using before = fixture();
+  using restored = fixture();
+  // Both databases have one insert and one undo. Only the restored database has seen capture 2.
+  for (const [f,n] of [[before,1],[restored,2]] as const) {
+    f.migrateFocus();
+    const draft = await focusDraft(f,focusSnapshot(n,'Original'));
+    const result = await gcpFocusArchive.confirm(f.db,f.key,origin,draft.token,now);
+    if (result.state !== 'saved') assert.fail(JSON.stringify(result));
+    await gcpFocusArchive.undo(f.db,result.id,now);
+  }
+  const pending = await focusDraft(before,focusSnapshot(2,'Different contents'));
+  assert.deepEqual(await gcpFocusArchive.confirm(restored.db,before.key,origin,pending.token,now),{state:'conflict'});
+  assert.deepEqual((await gcpFocusArchive.list(restored.db)).items.map(item=>item.active),[false]);
+});
 
 test('concurrent retries save one snapshot with exact files, paged detail, and decimal totals',async () => {
   using f = fixture();

@@ -52,6 +52,8 @@ The Azure Cost Management archive reads a native FOCUS 1.0r2 export with its man
 
 The Google Cloud Billing archive reads a BigQuery standard export result for one account and invoice month. It shows the original-currency totals before credits, signed credit offsets, and the resulting net. Charge dates and invoice month remain independent. The selected export has its own totals while live invoice reconciliation remains open. [Google Cloud Billing imports](google-cloud-billing-imports.md)
 
+The Google Cloud FOCUS archive reads the native Preview export for one directly billed account and UTC billing month. Each saved capture keeps its original files and four independent cost totals in the original currencies. A missing axis stays unavailable. Standard and FOCUS captures have independent revisions and their totals are reported separately. [Google Cloud FOCUS imports](google-cloud-focus-imports.md)
+
 The AWS Data Exports archive reads a FOCUS 1.2 manifest and all GZIP CSV parts for one billing month and execution. It reports four exact native FOCUS cost axes per payer, billing period and currency and preserves the original delivery. Individual executions remain available for review independently of posted invoice totals. Actual AWS exports and invoice reconciliation remain unverified. [AWS Data Exports billing files](aws-focus-imports.md)
 
 ### Cost changes

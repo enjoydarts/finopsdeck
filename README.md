@@ -62,7 +62,7 @@ Projects let you split a connection’s cost by percentage and see the amount as
 
 Record recurring contracts for subscriptions and domains. See monthly equivalents and payment dates in their original currencies, match verified bills, and opt in to renewal reminders. [Contracts and renewals](docs/fixed-costs.md)
 
-Archive issued invoice totals and review native FOCUS, Azure, and Google Cloud billing exports in their original currencies. The native import history retains the source files for each confirmed batch. [Invoice imports](docs/invoice-imports.md) · [Azure exports](docs/azure-focus-imports.md) · [Google Cloud Billing](docs/google-cloud-billing-imports.md)
+Archive issued invoice totals and review native FOCUS, Azure, and Google Cloud billing exports in their original currencies. The native import history retains the source files for each confirmed batch. [Invoice imports](docs/invoice-imports.md) · [Azure exports](docs/azure-focus-imports.md) · [Google Cloud Standard](docs/google-cloud-billing-imports.md) · [Google Cloud FOCUS](docs/google-cloud-focus-imports.md)
 
 | Usage and quotas | Project allocations |
 | --- | --- |

@@ -45,6 +45,8 @@ export const messageParamNames = {
   "fx.missing": ["currency"],
   "gcpBilling.capturedAtHelp": ["format"],
   "gcpBilling.limits": ["parts","rows","size"],
+  "gcpFocus.capturedAtHelp": ["format"],
+  "gcpFocus.prepareScope": ["table"],
   "invoiceImport.issueRow": ["row"],
   "invoiceImport.limits": ["rows","size"],
   "invoiceImport.undoneAt": ["date"],

@@ -2,6 +2,8 @@
 
 **Experimental · Manual BigQuery standard billing import.** The archive reads one complete BigQuery result for a billing account and invoice month, using source-shaped fixtures and no Google credentials. The Cost table CSV, detailed resource exports, and an opt-in automated BigQuery reader remain Planned. Authorized live reconciliation against an issued invoice remains open. [Standard billing file import](../../google-cloud-billing-imports.md)
 
+The bounded BigQuery import is available for [Standard billing files](../../google-cloud-billing-imports.md) and [Google’s native FOCUS usage cost files](../../google-cloud-focus-imports.md). This research record also covers the remaining access and automation questions.
+
 ## Sources and access
 
 | Source | Boundary and permission | Available evidence |

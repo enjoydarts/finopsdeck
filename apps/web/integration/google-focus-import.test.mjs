@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {cp,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {basename,dirname,join,resolve} from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
+
+const workspace = fileURLToPath(new URL('..',import.meta.url));
+const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+const focus = '/costs/imports/google-cloud/focus';
+const standard = '/costs/imports/google-cloud';
+const account = '123456-ABCDEF-123456';
+const instant = '2026-11-03T12:00:00.000001Z';
+const nextInstant = '2026-11-04T12:00:00.000001Z';
+const filename = 'google-billing.ndjson';
+const token = () => randomBytes(32).toString('base64url');
+const line = {
+  BillingAccountId:account,BillingAccountType:null,BillingCurrency:'USD',BillingPeriodStart:'2026-10-01T00:00:00Z',
+  BillingPeriodEnd:'2026-11-01T00:00:00Z',ChargePeriodStart:'2026-09-30T22:00:00.000001Z',
+  ChargePeriodEnd:'2026-09-30T23:00:00.000001Z',ChargeCategory:'Usage',ChargeClass:null,ChargeDescription:'Synthetic compute',
+  BilledCost:'9007199254740993.000000001',EffectiveCost:'1.25',ContractedCost:'3',ListCost:'4',x_ExportTime:'2026-11-02T00:00:00Z',
+  ServiceName:'Synthetic compute',SkuId:'test-sku',SubAccountId:'test-project',ResourceId:'=label',x_Credits:[]
+};
+const correction = {...line,ChargeCategory:'Adjustment',ChargeClass:'Correction',ChargePeriodStart:null,
+  BilledCost:-9007199254740992,EffectiveCost:null,ContractedCost:'-3',ListCost:'-2'};
+const free = {...line,BillingCurrency:'JPY',BilledCost:0,EffectiveCost:0,ContractedCost:0,ListCost:0};
+const content = rows => '\uFEFF' + rows.map(row => JSON.stringify(row)).join('\r\n') + '\r\n';
+const original = content([line,correction,free]);
+
+function upload(data,at,count) {
+  const form = new FormData();
+  for (const [name,value] of Object.entries({accountId:account,invoiceMonth:'2026-10',expectedRows:String(count),capturedAt:at,complete:'on'})) {
+    form.append(name,value);
+  }
+  form.append('files',new File([data],filename,{type:'application/x-ndjson'}));
+  return form;
+}
+
+test('Google Cloud FOCUS archives native usage, isolates Standard, and restores the prior batch on undo', {timeout:90_000},async () => {
+  const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
+  const config = JSON.parse(await readFile(built,'utf8'));
+  const root = await mkdtemp(join(tmpdir(),'finopsdeck-gcp-focus-'));
+  const bundle = join(root,'worker');
+  const configPath = join(root,'wrangler.json');
+  await cp(dirname(built),bundle,{recursive:true,filter:path=>!basename(path).startsWith('.dev.vars')});
+  config.main = join(bundle,basename(config.main));
+  config.assets.directory = resolve(dirname(built),config.assets.directory);
+  const setupToken = token();
+  await writeFile(configPath,JSON.stringify(config));
+  const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:token()}}]});
+  try {
+    const base = (await server.listen()).url.origin;
+    const {DB} = await server.getWorker().getEnv();
+    for (const file of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(file,migrations),'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
+    }
+    const setup = await server.fetch(base+'/setup',{method:'POST',redirect:'manual',headers:{origin:base,accept:'text/html'},
+      body:new URLSearchParams({setupToken,password:token(),locale:'en',timeZone:'UTC',displayCurrency:'USD'})});
+    assert.equal(setup.status,303);
+    const cookie = setup.headers.getSetCookie().map(line=>line.split(';',1)[0]).join('; ');
+    const request = (path,headers={cookie,accept:'text/html'}) => server.fetch(base+path,{redirect:'manual',headers});
+    const post = async (path,body,origin=base) => {
+      const headers = {origin,cookie,accept:'text/html'};
+      if (body instanceof FormData) {
+        const encoded = new Response(body);
+        headers['content-type'] = encoded.headers.get('content-type');
+        body = await encoded.arrayBuffer();
+      }
+      return server.fetch(base+path,{method:'POST',redirect:'manual',headers,body});
+    };
+    const preview = async (text,at,count) => {
+      const response = await post(focus+'?/preview',upload(text,at,count));
+      assert.equal(response.status,200);
+      const html = await response.text();
+      assert.match(html,/data-gcp-focus-preview/);
+      const confirmation = html.match(/name="preview"\s+value="([^"]+)"/)?.[1];
+      assert.ok(confirmation,'the preview contains a confirmation token');
+      return confirmation;
+    };
+    const readConfirmation = response => {
+      assert.equal(response.status,303);
+      const destination = new URL(response.headers.get('location'),base);
+      assert.equal(destination.pathname,focus);
+      const id = destination.searchParams.get('batch');
+      assert.match(id,/^[a-f0-9-]{36}$/);
+      return id;
+    };
+    const submit = confirmation => post(focus+'?/confirm',new URLSearchParams({preview:confirmation}));
+    const confirm = async confirmation => readConfirmation(await submit(confirmation));
+    const download = id => focus+'/'+id+'/export?'+new URLSearchParams({part:filename});
+
+    assert.equal((await request(focus,{})).status,303);
+    assert.equal((await request(focus)).status,200);
+    assert.equal((await request(standard)).status,200);
+    assert.equal((await post(focus+'?/preview',upload(original,instant,3),'https://other.example')).status,403);
+    assert.equal((await post(focus+'?/preview',upload(original,instant,4))).status,422);
+    const firstPreview = await preview(original,instant,3);
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_focus_batches').first('n'),0);
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_focus_scopes').first('n'),0);
+    assert.equal((await post(standard+'?/confirm',new URLSearchParams({preview:firstPreview}))).status,409);
+    const first = await confirm(firstPreview);
+    assert.equal(await confirm(firstPreview),first);
+    const detail = await request(focus+'?batch='+first);
+    assert.equal(detail.status,200);
+    const html = await detail.text();
+    assert.match(html,/id="gcp-focus-batch"/);
+    assert.match(html,/data-gcp-focus-currency="USD"/);
+    assert.match(html,/1\.000000001/);
+    assert.match(html,/Period end/);
+    const {report} = await DB.prepare('SELECT report FROM gcp_focus_batches WHERE id=?').bind(first).first();
+    assert.deepEqual(JSON.parse(report).totals,[
+      {currency:'JPY',billed:'0',effective:'0',contracted:'0',list:'0'},
+      {currency:'USD',billed:'1.000000001',effective:null,contracted:'0',list:'2'}
+    ]);
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_billing_batches').first('n'),0);
+    const source = await request(download(first));
+    assert.equal(source.status,200);
+    assert.equal(source.headers.get('content-type'),'application/x-ndjson; charset=utf-8');
+    assert.equal(source.headers.get('cache-control'),'private, no-store');
+    assert.deepEqual(Buffer.from(await source.arrayBuffer()),Buffer.from(original));
+    assert.equal((await request(download(first),{})).status,303);
+    assert.equal((await request(standard+'/'+first+'/export?part='+filename)).status,404);
+    assert.equal((await post(focus+'?/preview',upload(content([free,correction,line]),instant,3))).status,409);
+
+    const candidates = await Promise.all([
+      preview(content([{...line,BilledCost:'0'}]),nextInstant,1),
+      preview(content([{...line,BilledCost:'1'}]),nextInstant,1)
+    ]);
+    const confirmations = await Promise.all(candidates.map(submit));
+    assert.deepEqual(confirmations.map(response=>response.status).sort(),[303,409]);
+    const replacement = readConfirmation(confirmations.find(response=>response.status===303));
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM gcp_focus_batches WHERE captured_at=? AND undone_at IS NULL')
+      .bind(nextInstant).first('n'),1);
+    const undone = await post(focus+'?/undo',new URLSearchParams({batchId:replacement}));
+    assert.equal(undone.status,303);
+    assert.equal((await request(download(replacement))).status,404);
+    assert.equal((await request(download(first))).status,200);
+    const restored = await request(focus+'?batch='+first);
+    assert.match(await restored.text(),/data-gcp-focus-batch-state="active"/);
+  } finally {
+    await server.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});
