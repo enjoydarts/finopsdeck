@@ -350,15 +350,16 @@ const githubPersonalCostAnomalySeries = refine(githubSeries, {
   observedAt: { ...nullable(utc), description: 'Time of the saved candidate evidence, when available.' },
   assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } },
   readings: { ...githubSeries.properties.readings, maxItems: 29,
-    description: 'Verified personal net metered amounts, including explicit zero and signed adjustments, in chronological UTC date order. Gaps are omitted.',
+    description: 'Verified net metered amounts for the selected connection, including explicit zero and signed adjustments, in chronological UTC date order. Gaps are omitted.',
     items: refine(githubSeries.properties.readings.items,{date,amount:{ ...decimal, maxLength:228 },observedAt:utc})
   }
 });
 const githubPersonalCostAnomaly = dtoSchemas.GitHubPersonalCostAnomalyReport;
 const githubPersonalCostAnomalyReport = refine(githubPersonalCostAnomaly, {
-  date, sourceRef: { ...text, format: 'uri' },
+  date,
+  sourceRef: { ...text, format: 'uri', description: 'GitHub usage summary documentation for the personal or organization billing scope when selected.' },
   series: { ...githubPersonalCostAnomaly.properties.series, maxItems: 1,
-    description: 'One USD net metered series for the eligible personal billing scope. Product findings require saved matching receipts.' }
+    description: 'One USD net metered series for the selected verified personal account or GitHub App organization. Product findings require saved matching receipts from that connection.' }
 });
 const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
   ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport'), ref('GitHubPersonalCostAnomalyReport')] };
@@ -541,7 +542,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
@@ -625,11 +626,11 @@ const document = {
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection, or a GitHub connection with verified personal billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. For GitHub, multiple eligible connections without a selection return ambiguous_scope. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and GitHub accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
+        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

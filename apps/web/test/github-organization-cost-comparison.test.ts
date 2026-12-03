@@ -19,6 +19,7 @@ function fixture() {
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
+  sql.limits.sqlLength=100_000;
   const plans:string[] = [];
   const db = {prepare(query:string) {
     return {bind:(...args:SQLInputValue[]) => ({all:() => {
@@ -167,4 +168,75 @@ test('an organization ID that GitHub App attestation cannot represent supplies n
   f.receipt('2026-11-10','1',{resource,account:matchingHash});
   f.receipt('2026-11-11',null,{resource,account:matchingHash});
   assert.equal((await f.read()).state,'no_connection');
+});
+
+test('a requested candidate uses only eligible local money, including zero and adjustments',async () => {
+  using f=fixture();
+  f.receipt('2026-11-08','0');
+  f.receipt('2026-11-09','-0.00000000000000001');
+  f.receipt('2026-11-10','99',{id:'peer'});
+  f.receipt('2026-11-08',null,{id:'person',resource:'user/123',source:githubPersonalSummaryUrl});
+  for (const [date,receiptState,observedAt] of [
+    ['2026-11-08','comparable',receiptAt],['2026-11-09','adjustment',receiptAt],['2026-11-10','missing',null],
+  ] as const) {
+    assert.deepEqual((await f.read({candidateDate:date})).candidate,{receiptState,observedAt});
+  }
+  assert.equal((await f.read()).candidate,undefined);
+});
+
+test('candidate blockers use the latest eligible payer instant and resolve ties by conflict, partial, then empty',async () => {
+  using f=fixture();
+  const newer='2026-12-01T01:00:00.000Z';
+  for (const day of ['08','09','10','11','12','13','14']) f.receipt('2026-11-'+day,'8');
+  f.receipt('2026-11-08',null,{id:'peer',at:newer});
+  f.receipt('2026-11-09',null,{id:'peer',at:newer});
+  f.receipt('2026-11-09',null,{at:newer});
+  f.receipt('2026-11-10',null,{id:'peer',at:newer,conflict:true});
+  f.receipt('2026-11-10',null,{at:newer});
+  f.sql.exec("UPDATE cost_records SET completeness='partial' WHERE connection_id='app' AND reported_cost IS NULL");
+  f.receipt('2026-11-11','8.00000000000000001',{id:'peer'});
+  f.receipt('2026-11-11',null,{id:'peer'});
+  f.receipt('2026-11-12','8',{id:'peer',at:newer});
+  f.receipt('2026-11-13','9',{id:'peer',at:newer});
+  f.receipt('2026-11-14','8',{id:'peer'});
+  f.receipt('2026-11-14',null,{id:'peer',at:'2026-12-03T00:00:00.000Z'});
+  for (const [day,receiptState,observedAt] of [
+    ['08','empty',newer],['09','partial',newer],['10','conflicting',newer],['11','conflicting',receiptAt],
+    ['12','unverified',newer],['13','unverified',newer],['14','comparable',receiptAt],
+  ] as const) {
+    const date='2026-11-'+day;
+    const report=await f.read({candidateDate:date});
+    assert.deepEqual(report.candidate,{receiptState,observedAt},date);
+    assert.equal(report.rows.some(row=>row.date===date),receiptState==='comparable',date);
+  }
+  const cutoff=await f.read({candidateDate:'2026-11-12',observedThrough:receiptAt});
+  assert.deepEqual(cutoff.candidate,{receiptState:'comparable',observedAt:receiptAt});
+});
+
+test('damaged local candidate receipts only expose a trustworthy timestamp',async () => {
+  using f=fixture();
+  f.receipt('2026-11-07','5');
+  for (const [day,at,observedAt] of [
+    ['08',receiptAt,receiptAt],['09','2026-12-01',null],['10','2026-11-10T22:00:00.000Z',null],
+  ] as const) {
+    const date='2026-11-'+day;
+    f.receipt(date,'1.00',{at});
+    assert.deepEqual((await f.read({candidateDate:date})).candidate,{receiptState:'unverified',observedAt});
+  }
+});
+
+test('candidate tie evidence is bounded and uses an additional indexed payer/day observation-time range',async () => {
+  using f=fixture();
+  const candidateDate='2026-11-10';
+  f.receipt(candidateDate,'5');
+  for(let n=0;n<511;n++) f.receipt(candidateDate,'5',{id:'peer',resource:'organization/team-'+n});
+  const report=await f.read({candidateDate});
+  assert.deepEqual(report.candidate,{receiptState:'comparable',observedAt:receiptAt});
+  const seeks=f.plans.filter(p=>/cost_records_github_organization_payer_day \(billing_account_key=\? AND charge_period_start=\? AND observed_at>\? AND observed_at<\?/.test(p));
+  assert.ok(seeks.length>=2,JSON.stringify(f.plans));
+  f.receipt(candidateDate,'6',{id:'peer',resource:'organization/overflow'});
+  assert.equal((await f.read({candidateDate})).state,'too_many');
+  assert.equal((await f.read()).state,'ready');
+  f.receipt('2026-11-11','5',{resource:'organization-id/456',account:payer});
+  assert.equal((await f.read({candidateDate})).state,'ambiguous_scope');
 });

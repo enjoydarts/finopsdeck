@@ -10,8 +10,8 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
-import { githubPersonalCostAnomalyDate, loadGitHubPersonalCostAnomalies } from '$lib/server/github-personal-cost-anomalies';
-import { githubPersonalCostConnections } from '$lib/server/github-cost-comparison';
+import { githubPersonalCostAnomalyDate, loadGitHubCostAnomalies } from '$lib/server/github-personal-cost-anomalies';
+import { githubCostComparisonConnections } from '$lib/server/github-manual-cost-comparison';
 import { moonshotCostAnomalyDate, loadMoonshotCostAnomalies } from '$lib/server/moonshot-cost-anomalies';
 import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { connection, providerConnections } from '$lib/server/data';
@@ -128,9 +128,9 @@ async function loadGitHubPanel(db: D1Database, params: URLSearchParams, now: Dat
   const date = dateValues.length <= 1 ? githubPersonalCostAnomalyDate(dateValues[0],now) : null;
   const latestDate = githubPersonalCostAnomalyDate(undefined,now)!;
   const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
-  const [accounts,report] = await Promise.all([
-    githubPersonalCostConnections(db,now.toISOString()),
-    !invalid && date !== null ? loadGitHubPersonalCostAnomalies(db,now,{connectionId:selected,date}) : null
+  const [{accounts},report] = await Promise.all([
+    githubCostComparisonConnections(db,now.toISOString()),
+    !invalid && date !== null ? loadGitHubCostAnomalies(db,now,{connectionId:selected,date}) : null
   ]);
   const choices = accounts.map(({id,label}) => ({id,label}));
   const account = report?.connection;

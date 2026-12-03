@@ -21,15 +21,20 @@ export async function githubCostComparisonConnections(db:D1Database, observedThr
   return {tooMany:(results[0]?.candidates ?? 0)>connectionLimit,accounts:results.flatMap(row=>row.id === null ? [] : [row])};
 }
 
-export async function loadGitHubManualCostEvidence(db:D1Database,options:EvidenceOptions):Promise<DailyCostEvidenceReport> {
-  const {observedThrough,connectionId} = options;
+export async function githubCostAnalysisScope(db:D1Database,observedThrough:string,connectionId?:string):Promise<
+  {state:'selected';connection:Account} | {state:'no_connection'|'ambiguous_scope'|'too_many';connection:null}
+> {
   const {tooMany,accounts} = await githubCostComparisonConnections(db,observedThrough,connectionId);
-  const unavailable = (state:'too_many'|'no_connection'|'ambiguous_scope'):DailyCostEvidenceReport =>
-    ({state,connection:null,rows:[],currencies:[]});
-  if (tooMany) return unavailable('too_many');
+  if (tooMany) return {state:'too_many',connection:null};
   const [selected] = accounts;
-  if (!selected) return unavailable('no_connection');
-  if (accounts.length > 1 || (selected.personal && selected.organization)) return unavailable('ambiguous_scope');
-  const selectedOptions = {...options,connectionId:selected.id};
-  return selected.organization ? loadGitHubOrganizationCostEvidence(db,selectedOptions) : loadGitHubPersonalCostEvidence(db,selectedOptions);
+  if (!selected) return {state:'no_connection',connection:null};
+  if (accounts.length > 1 || (selected.personal && selected.organization)) return {state:'ambiguous_scope',connection:null};
+  return {state:'selected',connection:selected};
+}
+
+export async function loadGitHubManualCostEvidence(db:D1Database,options:EvidenceOptions):Promise<DailyCostEvidenceReport> {
+  const scope = await githubCostAnalysisScope(db,options.observedThrough,options.connectionId);
+  if (scope.state !== 'selected') return {...scope,rows:[],currencies:[]};
+  const selectedOptions = {...options,connectionId:scope.connection.id};
+  return scope.connection.organization ? loadGitHubOrganizationCostEvidence(db,selectedOptions) : loadGitHubPersonalCostEvidence(db,selectedOptions);
 }

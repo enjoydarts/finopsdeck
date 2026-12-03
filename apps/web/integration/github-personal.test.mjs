@@ -569,14 +569,14 @@ async function assertCostAnomalies(db, request, cookie, origin) {
     AND metric_id='github.daily_ai_credit_cost'`).bind(connectionId,start).first('value'),'1000');
   await db.batch([
     db.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
-      VALUES (?,'github','Synthetic organization','connected',?,?)`)
+      VALUES (?,'github','Synthetic organization token','connected',?,?)`)
       .bind(organizationId,fixtureNow,Date.parse(fixtureNow)+86_400_000),
     db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
       billing_account_key,billing_currency,charge_period_start,charge_period_end,metric_id,grain,scope,reported_cost,completeness,observed_at)
       VALUES (?,?,'github/1','provider_api',?,?,'USD',?,?,?,'daily','account','2000','complete',?)`)
       .bind(organizationId,JSON.stringify([organizationMetric,organizationResource,'USD',start,end]),
         'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
-        await accountKey('github',organizationResource),start,end,organizationMetric,fixtureNow)
+        null,start,end,organizationMetric,fixtureNow)
   ]);
 
   const args = {provider:'github',connectionId,date:candidate};

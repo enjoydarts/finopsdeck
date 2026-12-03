@@ -226,6 +226,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const current = id => getJson('/api/v1/costs',{connectionId:id}).then(values);
     const report = connectionId => getJson('/api/v1/cost-changes',{provider:'github',period:'day',
       ...(connectionId ? {connectionId} : {})});
+    const anomaly = (connectionId,date=day) => getJson('/api/v1/cost-anomalies',{provider:'github',date,
+      ...(connectionId ? {connectionId} : {})});
     const requests = async () => (await all('SELECT method,path FROM fixture_requests ORDER BY rowid')).map(row=>row.method+' '+row.path);
 
     await writeSummary('fixture-original',day,amountRows('7655.321000000000000003','-1'));
@@ -281,6 +283,11 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual(JSON.parse((await details(primary,previous.sourceKey)).details),[
       ['product/actions','Actions','2'],['product/packages','Packages','0.25']
     ]);
+    for (let offset=0;offset<6;offset++) {
+      const date = '2026-11-'+(25+offset);
+      await writeSummary('fixture-original',date,amountRows('2','0.25'));
+      await backfill(primary,date,'2026-12-03T14:'+String(6+offset).padStart(2,'0')+':00.000Z');
+    }
 
     const renamedAt = '2026-12-03T14:15:00.000Z';
     const renamedReceipt = '2026-12-03T14:15:02.300Z';
@@ -308,6 +315,27 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const comparisonHtml = await browser(comparisonPage);
     assert.ok(comparisonHtml.includes('value="'+primary+'"'));
     assert.match(comparisonHtml,/7,654\.32/);
+    const beforeAnalysis = await requests();
+    const reviewed = await anomaly(primary);
+    assert.equal(reviewed.state,'assessed');
+    assert.equal(reviewed.sourceRef,'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization');
+    const [assessment] = reviewed.series;
+    assert.equal(assessment.receiptState,'comparable');
+    assert.equal(assessment.observedAt,renamedReceipt);
+    assert.deepEqual([assessment.assessment.kind,assessment.assessment.observed,assessment.assessment.expected,assessment.assessment.delta],
+      ['spike',exactAmount,'2.25','7652.071000000000000003']);
+    assert.deepEqual(assessment.details.products?.findings.map(({id})=>id),['product/actions']);
+    assert.deepEqual(await anomaly(),reviewed);
+    const anomalyTool = await request('/mcp',{method:'POST',headers:{cookie,origin,'content-type':'application/json',
+      accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:3,method:'tools/call',
+        params:{name:'get_cost_anomalies',arguments:{provider:'github',date:day,connectionId:primary}}})});
+    assert.equal(anomalyTool.status,200);
+    assert.deepEqual((await anomalyTool.json()).result.structuredContent.data,reviewed);
+    const anomalyHtml = await browser('/costs?'+new URLSearchParams({githubAnomaly:'1',githubConnection:primary,githubDate:day}));
+    assert.match(anomalyHtml,/data-github-anomaly-reason="thresholds_exceeded"/);
+    assert.ok(anomalyHtml.includes('href="'+reviewed.sourceRef+'"'));
+    assert.ok(anomalyHtml.includes('value="'+primary+'"'));
+    assert.deepEqual(await requests(),beforeAnalysis);
 
     const peerAt = renamedAt;
     await setClock(peerAt,renamedReceipt);
@@ -319,6 +347,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual(await current(primary),[]);
     assert.equal((await report()).state,'ambiguous_scope');
     assert.equal((await report(primary)).state,'unavailable');
+    assert.equal((await anomaly()).state,'ambiguous_scope');
+    assert.equal((await anomaly(primary)).series[0].receiptState,'conflicting');
     assert.equal((await raw(primary)).length,2);
     assert.doesNotMatch(await browser(dashboard),/7,654\.32/);
     assert.doesNotMatch(await browser(billing),/7,654\.32/);
@@ -363,6 +393,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const withdrawn = await report(primary);
     assert.equal(withdrawn.state,'unavailable');
     assert.deepEqual(withdrawn.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
+    assert.equal((await anomaly(primary)).series[0].receiptState,'empty');
     const personalReport = await report(individual);
     assert.equal(personalReport.state,'ready');
     assert.deepEqual(personalReport.comparisons.map(({currency,previous,current})=>[currency,previous,current]),[['USD','1.25','16.75']]);
@@ -370,6 +401,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     await backfill(peer,day,'2026-12-03T14:40:00.000Z');
     assert.deepEqual(await history(primary),[]);
     assert.deepEqual(await markerReceipts(),[conflict,{conflict:null,completeness:'partial',observedAt:'2026-12-03T14:40:00.000Z'}]);
+    assert.equal((await anomaly(primary)).series[0].receiptState,'partial');
 
     const zeroAt = '2026-12-03T14:45:00.000Z';
     await writeSummary('fixture-renamed',day,amountRows('0'));
@@ -380,6 +412,9 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     ]);
     assert.deepEqual((await report(primary)).comparisons.map(({currency,previous,current,delta})=>[currency,previous,current,delta]),
       [['USD','2.25','0','-2.25']]);
+    const [restored] = (await anomaly(primary)).series;
+    assert.deepEqual([restored.receiptState,restored.assessment.observed],['comparable','0']);
+    assert.deepEqual(await all('SELECT id FROM cost_anomaly_incidents'),[]);
     assert.deepEqual(await history(individual),[['user/123','16.75',individualAt]]);
   } finally {
     await server.close();

@@ -268,7 +268,9 @@
     {#if github}
       <p class="panel-note">
         {t(locale,'anomaly.githubEvidenceHelp')}
-        {#if report?.provider === 'github'}<a href={report.sourceRef}>{t(locale,'anomaly.githubSource')}</a>{/if}
+        {#if report?.provider === 'github' && report.connection}
+          <a href={report.sourceRef}>{t(locale,'anomaly.githubSource')}</a>
+        {/if}
       </p>
     {:else if moonshot}
       <p class="panel-note">
@@ -307,6 +309,7 @@
     {:else if report?.state === 'no_connection'}
       <p class="panel-empty" role="status">
         {t(locale,choices.length ? 'anomaly.githubChooseConnection' : 'anomaly.githubNoConnection')}
+        {#if !choices.length}<a href="/connections/new/github">{t(locale,'connections.add')}</a>{/if}
       </p>
     {:else if report?.state === 'ambiguous_scope'}
       <p class="panel-empty" role="status">{t(locale,selected
