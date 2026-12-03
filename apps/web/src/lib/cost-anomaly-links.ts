@@ -11,3 +11,10 @@ export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: str
   });
   return '/costs?' + query + '#moonshot-cost-anomaly-title';
 }
+
+export function githubAnomalyEvidenceHref(connectionId: string, openedDay: string): string {
+  const query = new URLSearchParams({
+    githubAnomaly: '1', githubConnection: connectionId, githubDate: openedDay
+  });
+  return '/costs?' + query + '#github-cost-anomaly-title';
+}

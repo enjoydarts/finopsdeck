@@ -145,7 +145,8 @@
             {/if}
           </div>
           <a class="button button-secondary button-compact" href={item.href}
-            data-sveltekit-preload-data={item.category === 'anomaly' && (item.providerId === 'openrouter' || item.providerId === 'moonshot') ? 'false' : undefined}
+            data-sveltekit-preload-data={item.category === 'anomaly' &&
+              (item.providerId === 'openrouter' || item.providerId === 'moonshot' || item.providerId === 'github') ? 'false' : undefined}
             id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
             aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>
             {t(locale, actions[item.category])}

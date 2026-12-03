@@ -14,6 +14,7 @@ const payer456 = await accountKey('github','user/456');
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
+  sql.limits.exprDepth = 100;
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(file => file.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
@@ -22,7 +23,7 @@ function fixture() {
   let plan:string[] = [];
   const db = {prepare(query:string) {
     queries.push(query);
-    return {bind:(...args:SQLInputValue[]) => ({all:() => {
+    return {bind:(...args:SQLInputValue[]) => ({first:() => sql.prepare(query).get(...args) ?? null,all:() => {
       plan = sql.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(row=>String(row.detail));
       return {results:sql.prepare(query).all(...args)};
     }})};
@@ -239,4 +240,52 @@ test('GitHub gives peer conflicts their actual observation time and a later empt
   const newer = '2026-11-14T00:00:00.000Z';
   f.receipt('peer',null,{observedAt:newer});
   assert.deepEqual(await candidate(),{receiptState:'empty',observedAt:newer});
+});
+
+test('GitHub incident assessment rechecks exact payer, anchor and signed prior day without loading products',async () => {
+  const {loadGitHubPersonalCostIncidentAssessment} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  const {applyCostAnomalyAssessment} = await import('../src/lib/server/cost-anomaly-incidents.ts');
+  using f = fixture();
+  f.connect('one');
+  const observedAt = '2026-11-19T01:00:00.000Z', now = new Date('2026-11-19T12:00:00.000Z');
+  const date = '2026-11-18', start = date+'T00:00:00.000Z', end = '2026-11-19T00:00:00.000Z';
+  const sourceRecordKey = JSON.stringify([metric,'user/123','USD',start,end]);
+  const pending = {provider:'github' as const,connectionId:'one',generation:0,metricId:metric,currency:'USD',
+    sourceRecordKey,billingAccountKey:payer123,date,token:'test-token',observedThrough:observedAt,reportedCost:'100'};
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='one'");
+  f.sql.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_token,pending_generation,
+    pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost) VALUES ('one',?,'USD',?,'test-token',0,?,?,?,'100')`)
+    .run(metric,date,observedAt,payer123,sourceRecordKey);
+  for (let d=9;d<=18;d++) f.receipt('one',d===18?'100':d===17?'-1':'4',
+    {date:'2026-11-'+String(d).padStart(2,'0'),observedAt});
+  const load = () => loadGitHubPersonalCostIncidentAssessment(f.db,pending,now);
+  const assessment = await load();
+  assert.equal(assessment?.account.kind,'spike');
+  assert.equal(assessment?.account.expected,'4');
+  assert.equal(assessment?.previousComparableAmount,null);
+  assert.ok(assessment?.proof);
+  assert.ok(f.queries.every(q=>!q.includes('github_cost_product_receipts')));
+  const rewriteKey = f.sql.prepare(`UPDATE cost_records SET source_record_key=json_array(metric_id,?,billing_currency,
+    charge_period_start,charge_period_end) WHERE charge_period_start='2026-11-09T00:00:00.000Z'`);
+  rewriteKey.run(null);
+  assert.equal((await load())?.account.baseline.usableDays,7,'a key with a null user never identifies a personal charge');
+  rewriteKey.run('user/123');
+  // History corrects the previous day while the normal candidate is still pending.
+  const correction = new Date(now.getTime()+1);
+  f.sql.prepare("UPDATE cost_records SET reported_cost='0',observed_at=? WHERE reported_cost='-1'").run(correction.toISOString());
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,assessment.account,
+    {assessedAt:now.toISOString(),githubEvidence:assessment}),'stale');
+  const revised = await loadGitHubPersonalCostIncidentAssessment(f.db,pending,correction);
+  assert.equal(revised?.previousComparableAmount,'0');
+  assert.notEqual(revised?.proof,assessment.proof);
+  f.receipt('one',null,{date:'2026-11-15',resource:'user/456',payer:payer456,observedAt});
+  assert.equal(await load(),null);
+  f.sql.prepare("DELETE FROM cost_records WHERE reported_cost IS NULL").run();
+  f.sql.prepare('UPDATE cost_records SET billing_account_key=?').run(payer456);
+  f.sql.prepare('UPDATE cost_anomaly_progress SET pending_billing_account_key=?').run(payer456);
+  assert.equal(await loadGitHubPersonalCostIncidentAssessment(f.db,{...pending,billingAccountKey:payer456},correction),null);
+  f.sql.prepare('UPDATE cost_records SET billing_account_key=?').run(payer123);
+  f.sql.prepare('UPDATE cost_anomaly_progress SET pending_billing_account_key=?').run(payer123);
+  f.sql.prepare("UPDATE cost_records SET observed_at='2026-11-19T02:00:00.000Z' WHERE reported_cost='100'").run();
+  assert.equal(await load(),null);
 });

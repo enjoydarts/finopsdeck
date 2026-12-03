@@ -1,3 +1,5 @@
+import { githubPersonalAccountEvidence } from './github-cost-comparison.ts';
+
 export async function getCostAnomalyNotificationSettings(db: D1Database) {
   const row = await db.prepare(`
     SELECT enabled, oci_connection_id AS ociConnectionId, oci_dimension_digest_enabled AS ociDimensionDigestEnabled
@@ -53,6 +55,27 @@ export async function setMoonshotCostAnomalyConnection(db: D1Database, id: strin
     WHERE id = 1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'moonshot'))
     RETURNING id
   `).bind(id).first<{ id: number }>();
+  return saved !== null;
+}
+
+export async function getGitHubCostAnomalyConnection(db: D1Database): Promise<string | null> {
+  const row = await db.prepare(`
+    SELECT github_connection_id AS connectionId FROM cost_anomaly_notification_settings WHERE id = 1
+  `).first<{ connectionId: string | null }>();
+  return row?.connectionId ?? null;
+}
+
+export async function setGitHubCostAnomalyConnection(
+  db: D1Database, id: string | null, observedThrough = new Date().toISOString()
+): Promise<boolean> {
+  const saved = await db.prepare(`
+    UPDATE cost_anomaly_notification_settings SET github_connection_id = ?1
+    WHERE id = 1 AND (?1 IS NULL OR EXISTS (
+      SELECT 1 FROM connections c WHERE c.id = ?1 AND c.provider_id = 'github' AND c.status <> 'paused'
+        AND ${githubPersonalAccountEvidence('c','?2')}
+    ))
+    RETURNING id
+  `).bind(id,observedThrough).first<{ id: number }>();
   return saved !== null;
 }
 

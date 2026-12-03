@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import * as settings from '../src/lib/server/cost-anomaly-notification-settings.ts';
 
 function fixture() {
@@ -172,6 +173,89 @@ test('changing notification settings leaves the Cloudflare monitor selected unti
   assert.deepEqual(await settings.getCostAnomalyNotificationSettings(f.db), {
     enabled: false, ociConnectionId: 'oci', ociDimensionDigestEnabled: true
   });
+});
+
+test('GitHub monitoring accepts only an unpaused connection with saved personal billing evidence', async () => {
+  using f = fixture();
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('personal','github','Personal','connected','2026-11-01',0),
+    ('paused','github','Paused','paused','2026-11-01',0),
+    ('organization','github','Organization','connected','2026-11-01',0),
+    ('unverified','github','Unverified','connected','2026-11-01',0)`);
+  const from = '2026-11-01T00:00:00.000Z';
+  const to = '2026-11-02T00:00:00.000Z';
+  const receipt = f.sqlite.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,
+    source_type,source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
+    metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'github/1','provider_api',?,?,'USD',?,?,'0','github.daily_metered_cost','daily','account','complete',?)`);
+  const add = async (id: string, scope: string, endpoint: string) => receipt.run(id,
+    JSON.stringify(['github.daily_metered_cost',scope,'USD',from,to]),
+    'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-' + endpoint,
+    await accountKey('github',scope),from,to,to);
+  await add('personal','user/7','a-user');
+  await add('paused','user/8','a-user');
+  await add('organization','organization/example','an-organization');
+  await add('oci','user/7','a-user');
+  const read = () => settings.getGitHubCostAnomalyConnection(f.db);
+  const select = (id: string | null) => settings.setGitHubCostAnomalyConnection(f.db,id,to);
+  assert.equal(await read(),null);
+  assert.equal(await select('personal'),true);
+  for (const id of ['missing','oci','organization','unverified','paused']) {
+    assert.equal(await select(id),false,id);
+    assert.equal(await read(),'personal');
+  }
+  assert.equal(await select(null),true);
+  assert.equal(await read(),null);
+});
+
+test('switching GitHub monitors preserves history while resetting queued work and recovery continuity', async () => {
+  using f = fixture();
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('github-a','github','Primary','connected','2026-11-01',0),
+    ('github-b','github','Peer','connected','2026-11-01',0);
+    UPDATE cost_anomaly_notification_settings SET github_connection_id='github-a'`);
+  const metric = 'github.daily_metered_cost';
+  const addProgress = f.sqlite.prepare(`INSERT INTO cost_anomaly_progress
+    (connection_id,metric_id,currency,pending_day,pending_generation,pending_token,pending_at,
+      pending_source_record_key,pending_source_revision,pending_reported_cost,pending_billing_account_key)
+    VALUES (?,?,?,'2026-11-04',1,?,'2026-11-05','source','2026-11-05','2.05','payer-a')`);
+  addProgress.run('github-a',metric,'USD','primary');
+  addProgress.run('github-b',metric,'USD','peer');
+  addProgress.run('github-a',metric,'CNY','wrong-currency');
+  const consume = f.sqlite.prepare(`UPDATE cost_anomaly_progress SET last_assessed_day=?,last_assessed_generation=1,
+    last_assessed_billing_account_key=? WHERE connection_id=? AND metric_id=? AND currency=?`);
+  consume.run('2026-11-03','payer-a','github-a',metric,'USD');
+  consume.run('2026-11-02','payer-a','github-b',metric,'USD');
+  consume.run('2026-11-03','wrong-currency','github-a',metric,'CNY');
+  const addIncident = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,
+    billing_account_key,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,acknowledged_at,healthy_days)
+    VALUES (?,?,?,'USD',?,?,'2026-11-04','{"kind":"spike","expected":"1","observed":"3"}','1',?,'2026-11-05',1)`);
+  addIncident.run('first','github-a',metric,'payer-a','2026-11-01','2026-11-01');
+  assert.throws(() => addIncident.run('duplicate','github-b',metric,'payer-a','2026-11-02','2026-11-02'),/UNIQUE constraint failed/);
+  addIncident.run('new-payer','github-a',metric,'payer-b','2026-11-02','2026-11-02');
+  addIncident.run('other','oci','oci.daily_cost','payer-a','2026-11-02','2026-11-02');
+  f.sqlite.exec(`INSERT INTO notification_channels (kind,revision,encrypted) VALUES ('slack','1',''),('discord','1','');
+    INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at,state) VALUES
+      ('slack','first','en','UTC',0,'pending'),('discord','first','en','UTC',0,'sent'),
+      ('slack','other','en','UTC',0,'pending')`);
+  const pending = f.sqlite.prepare(`SELECT last_assessed_day,last_assessed_generation,last_assessed_billing_account_key,
+    pending_day,pending_generation,pending_token,pending_at,pending_source_record_key,pending_source_revision,pending_reported_cost,
+    pending_billing_account_key FROM cost_anomaly_progress WHERE currency='USD' ORDER BY connection_id`);
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='github-a'");
+  assert.deepEqual(pending.all().map(row => row.pending_token),['primary','peer']);
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='github-b'");
+  assert.deepEqual(pending.all().map(row => Object.values(row)),[
+    ['2026-11-03',1,null,null,null,null,null,null,null,null,null],
+    ['2026-11-02',1,null,null,null,null,null,null,null,null,null]
+  ]);
+  const watermark = f.sqlite.prepare('SELECT * FROM github_personal_cost_anomaly_assessed_days');
+  assert.deepEqual(watermark.all().map(row => Object.values(row)),[['payer-a','2026-11-03']]);
+  assert.deepEqual(f.sqlite.prepare('SELECT anomaly_incident_id,channel,state FROM notification_outbox ORDER BY id')
+    .all().map(row => Object.values(row)),[['first','discord','sent'],['other','slack','pending']]);
+  assert.equal(f.sqlite.prepare("SELECT acknowledged_at FROM cost_anomaly_incidents WHERE id='first'").get()?.acknowledged_at,'2026-11-05');
+  f.sqlite.exec("DELETE FROM connections WHERE id='github-b'");
+  assert.equal(await settings.getGitHubCostAnomalyConnection(f.db),null);
+  assert.deepEqual(watermark.all().map(row => Object.values(row)),[['payer-a','2026-11-03']]);
 });
 
 test('automatic Cloudflare Billing is opt-in and a legacy form preserves it only for the same connection', async () => {

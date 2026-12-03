@@ -11,6 +11,8 @@ import { cloudflareAnomalyEligible, cloudflareAnomalyMetric } from './cloudflare
 import type { CloudflareProductAssessment, CloudflareScheduledZones } from './cloudflare-cost-anomalies.ts';
 import { cloudflareProductIncidentWrites } from './cloudflare-product-incidents.ts';
 import { cloudflareZoneIncidentWrites } from './cloudflare-zone-incidents.ts';
+import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { githubPersonalAnomalyEligible, githubPersonalAnomalyProof, githubPersonalAnomalyProofCtes } from './github-personal-cost-anomaly-tracking.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
@@ -29,7 +31,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot';
+  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -236,7 +238,8 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
         AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})
       OR (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${cloudflareAnomalyEligible})
       OR (p.metric_id='${openRouterActivityMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${openRouterAnomalyEligible})
-      OR (p.metric_id='${moonshotDailyCharge}' AND p.pending_day=?5 AND p.pending_at<=?3 AND ${moonshotAnomalyEligible})))
+      OR (p.metric_id='${moonshotDailyCharge}' AND p.pending_day=?5 AND p.pending_at<=?3 AND ${moonshotAnomalyEligible})
+      OR (p.metric_id='${githubPersonalMeteredMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${githubPersonalAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),checkedAt,Math.floor(now.getTime()/300_000),
@@ -335,10 +338,13 @@ const accountPendingEvidence = `(
 const moonshotPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${moonshotAnomalyEligible} AND ${moonshotAnomalyProof}`;
 
-// Materialize the evidence check separately from the write and its triggers. Moonshot's
-// receipt proof stays out of the existing OCI and Cloudflare dimension query plans.
-function guardPending(evidence: string): string {
-  return `WITH pending AS MATERIALIZED (
+const githubPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
+  AND p.pending_reported_cost=?11 AND ${githubPersonalAnomalyEligible} AND ${githubPersonalAnomalyProof}`;
+
+// Materialize the evidence separately from the write and its triggers. Provider-specific
+// receipt proofs stay out of the existing OCI and Cloudflare dimension query plans.
+function guardPending(evidence: string, extraCtes = ''): string {
+  return `WITH ${extraCtes}pending AS MATERIALIZED (
   SELECT p.connection_id, p.metric_id, p.currency, p.last_assessed_day, p.last_assessed_generation,
     p.pending_billing_account_key,p.last_assessed_billing_account_key
   FROM cost_anomaly_progress p
@@ -372,6 +378,8 @@ function atOrBelowOpeningBaseline(amount:string|null,threshold:string):boolean {
   return difference === '0' || difference.startsWith('-');
 }
 
+type AccountReceiptProof = {proof:string;previousComparableAmount:string|null};
+
 /**
  * Applies one durable assessment for each increasing native reporting date. Replays and
  * corrections can still change the read-only assessment, but never reopen an
@@ -379,20 +387,22 @@ function atOrBelowOpeningBaseline(amount:string|null,threshold:string):boolean {
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence}: {assessedAt:string;
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
-    openRouterEvidence?:{proof:string;previousComparableAmount:string|null};moonshotEvidence?:{proof:string;previousComparableAmount:string|null}}
+    openRouterEvidence?:AccountReceiptProof;moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
   const moonshot = pending.provider === 'moonshot';
+  const github = pending.provider === 'github';
   const expectedMetric = openrouter ? openRouterActivityMetric
-    : moonshot ? moonshotDailyCharge : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
+    : moonshot ? moonshotDailyCharge : github ? githubPersonalMeteredMetric
+      : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
   const eligibleDate = moonshot ? moonshotDailyPeriod(assessedAt).reportedDate
     : previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0));
-  const recheckPrevious = openrouter || moonshot;
-  const accountEvidence = openrouter ? openRouterEvidence : moonshotEvidence;
+  const recheckPrevious = openrouter || moonshot || github;
+  const accountEvidence = openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
       (recheckPrevious && (!accountEvidence || assessment.observed !== pending.reportedCost)) ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
@@ -407,7 +417,8 @@ export async function applyCostAnomalyAssessment(
   const activeScope = pending.provider === 'anthropic' || openrouter
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
-  const guardedPending = guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
+  const guardedPending = github ? guardPending(githubPendingEvidence,githubPersonalAnomalyProofCtes + ', ')
+    : guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
   const state = await db.prepare(`
     ${guardedPending}
     SELECT p.last_assessed_day AS lastAssessedDay, p.last_assessed_generation AS lastAssessedGeneration,
@@ -474,13 +485,18 @@ export async function applyCostAnomalyAssessment(
     }));
   }
 
-  writes.push(db.prepare(`
+  // A GitHub incident can belong to an earlier credential for this payer. If that
+  // connection was deleted after the state read, leave the date available to retry.
+  const previousGitHubIncident = github ? state.incidentId : null;
+  const progress = db.prepare(`
     ${guardedPending}
     UPDATE cost_anomaly_progress SET last_assessed_day = ?4, last_assessed_generation = ?5, pending_day = NULL, pending_generation = NULL,
       pending_token = NULL, pending_at = NULL,last_assessed_billing_account_key = pending_billing_account_key,
       pending_billing_account_key = NULL,pending_source_record_key = NULL,pending_source_revision = NULL,pending_reported_cost = NULL
     WHERE connection_id = ?1 AND metric_id = ?2 AND currency = ?3 AND EXISTS (SELECT 1 FROM pending)
-  `).bind(...binding));
+      ${previousGitHubIncident === null ? '' : 'AND EXISTS (SELECT 1 FROM cost_anomaly_incidents WHERE id=?15)'}
+  `);
+  writes.push(previousGitHubIncident === null ? progress.bind(...binding) : progress.bind(...binding,previousGitHubIncident));
   const applied = (await db.batch(writes)).at(-1);
   return applied?.meta.changes ? result : 'stale';
 }

@@ -7,6 +7,7 @@
   let { data, form }: PageProps = $props();
   let locale = $derived(data.locale);
   let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
+  let githubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
   const billingTimeZone = 'UTC';
   const cloudflareBillingStates = {
     running: 'history.pending',
@@ -151,6 +152,24 @@
       </select>
     </label>
     <p class="page-description" id="moonshot-anomaly-explanation">{t(locale, 'alertRules.moonshotAnomalyDescription')}</p>
+    <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
+  <form method="POST" action="?/saveGitHubAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.githubAnomalyConnection')}>
+    <label class="field">
+      <span>{t(locale, 'alertRules.githubAnomalyConnection')}</span>
+      <select name="githubConnection" value={githubConnection?.id ?? ''}
+        aria-describedby={githubConnection?.status === 'paused' ? 'github-anomaly-explanation github-anomaly-paused' : 'github-anomaly-explanation'}>
+        <option value="">{t(locale, 'alertRules.githubAnomalyNone')}</option>
+        {#each data.githubChoices as connection (connection.id)}
+          <option value={connection.id} disabled={connection.status === 'paused'}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="github-anomaly-explanation">{t(locale, 'alertRules.githubAnomalyDescription')}</p>
+    {#if githubConnection?.status === 'paused'}
+      <p class="panel-note" id="github-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
+    {/if}
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
 </section>

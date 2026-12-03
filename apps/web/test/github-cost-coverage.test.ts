@@ -16,6 +16,7 @@ const receive = (hour: number) => `2026-11-24T${String(hour).padStart(2,'0')}:00
 const metricId = 'github.daily_metered_cost';
 
 function d1(sql: DatabaseSync) {
+  sql.limits.exprDepth = 100;
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
@@ -67,12 +68,12 @@ async function billingFixture(t: TestContext, sql: DatabaseSync) {
       report.amount === undefined ? [] : [{product:'Actions',sku:'linux',unitType:'minutes',netAmount:report.amount}]
       : [{unitType:'ai-credits',netAmount:'2'}]});
   });
-  async function collect(id: string, hour: number, historyDate?: string) {
+  async function collect(id: string, hour: number | string, historyDate?: string) {
     const lease = crypto.randomUUID();
     sql.prepare(`UPDATE connections SET status='connected',lease_token=?,lease_until=?,processing_until=NULL,retry_count=0 WHERE id=?`)
       .run(lease,Date.now()+60_000,id);
     if (historyDate) assert.ok(await queueBackfill(DB,id,{first:historyDate,last:historyDate}));
-    await runCollection(env,{connectionId:id,generation:0,leaseToken:lease,observedAt:jobTime,historyDate},() => receive(hour));
+    await runCollection(env,{connectionId:id,generation:0,leaseToken:lease,observedAt:jobTime,historyDate},() => typeof hour === 'number' ? receive(hour) : hour);
   }
   const scoped = async (ids: string[], time = receive(23)) => {
     const data = await monthlyCostQuery(DB,'2026-11-01T00:00:00.000Z',time,'reportedCost',{providerId:'github',connectionIds:ids});
@@ -235,4 +236,47 @@ test('GitHub moves a newer conflict to a sibling with absence-only evidence for 
   await collect('first',2);
   await DB.batch([preserveBillingDayMarkers(DB,'first'),DB.prepare('DELETE FROM connections WHERE id=?').bind('first')]);
   assert.deepEqual(markers().map(row=>[row[0],row[3]]).sort(),[['peer',receive(1)],['peer',receive(2)]]);
+});
+
+test('selected normal GitHub collections reserve the exact previous-day receipt, including observed zero', async t => {
+  using sql = new DatabaseSync(':memory:');
+  const f = await billingFixture(t,sql);
+  sql.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='first'");
+  const pending = () => sql.prepare('SELECT pending_day,pending_at,pending_reported_cost FROM cost_anomaly_progress WHERE pending_token IS NOT NULL').all().map(Object.values);
+  f.report.amount = '0';
+  await f.collect('first',1,day);
+  assert.deepEqual(pending(),[]);
+  await f.collect('peer',2);
+  assert.deepEqual(pending(),[]);
+  await f.collect('first',3);
+  assert.deepEqual(pending(),[[day,receive(3),'0']]);
+  sql.exec('DELETE FROM cost_anomaly_progress');
+  f.report.amount = '3';
+  await f.collect('first',3);
+  assert.deepEqual(pending(),[]);
+  await f.collect('first',4);
+  assert.deepEqual(pending(),[[day,receive(4),'3']]);
+  sql.exec('DELETE FROM cost_anomaly_progress');
+  f.report.amount = '-1';
+  await f.collect('first',5);
+  assert.deepEqual(pending(),[]);
+  f.report.amount = undefined;
+  await f.collect('first',6);
+  assert.deepEqual(pending(),[]);
+});
+
+test('GitHub keeps a delayed normal receipt as evidence and rejects generation or lease changes before recording work',async t => {
+  using sql = new DatabaseSync(':memory:');
+  const f = await billingFixture(t,sql);
+  sql.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='first'");
+  await f.collect('first','2026-11-25T00:00:00.000Z');
+  assert.deepEqual(f.sourceRows(),[['first','5']]);
+  const markers = () => sql.prepare("SELECT pending_day FROM cost_anomaly_progress WHERE connection_id='first'").all();
+  assert.deepEqual(markers(),[]);
+  for (const update of ["status='paused'","lease_token='replacement'","generation=generation+1"]) {
+    sql.exec('DELETE FROM cost_records');
+    f.report.onSummary = () => sql.exec("UPDATE connections SET "+update+" WHERE id='first'");
+    await f.collect('first',6);
+    assert.deepEqual(markers(),[],update);
+  }
 });

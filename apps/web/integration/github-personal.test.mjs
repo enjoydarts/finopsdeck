@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
-import { decryptCredentials } from '../../../packages/core/src/security.ts';
+import { decryptCredentials, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 
@@ -16,38 +16,50 @@ const workspace = fileURLToPath(new URL('..', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const token = () => randomBytes(32).toString('base64url');
 const fixtureNow = '2026-12-03T14:58:00.000Z';
+const slack = 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/github-personal-cost';
+const organizationId = 'e1000000-0000-4000-8000-000000000003';
 
-test('GitHub personal wizard and saved cost evidence isolate verified accounts', { timeout: 45_000 }, async t => {
+test('GitHub personal wizard and saved cost evidence isolate verified accounts', { timeout: 90_000 }, async t => {
   const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-github-personal-'));
   const configPath = join(root, 'wrangler.json');
   const bundle = join(root, 'worker');
-  await cp(dirname(built), bundle, { recursive: true });
+  await cp(dirname(built), bundle, { recursive: true, filter: path => !basename(path).startsWith('.dev.vars') });
   const fixture = join(bundle, 'upstream-fixture.mjs');
   await writeFile(fixture, `
     import worker from ${JSON.stringify('./' + basename(config.main))};
     import { AsyncLocalStorage } from 'node:async_hooks';
-    const database = new AsyncLocalStorage();
-    const withDatabase = name => (event, env, ctx) => database.run(env.DB, () => worker[name](event, env, ctx));
-    export default { ...worker, fetch: withDatabase('fetch'), queue: withDatabase('queue') };
+    const context = new AsyncLocalStorage();
     const ActualDate = Date;
-    const now = ActualDate.parse(${JSON.stringify(fixtureNow)});
     globalThis.Date = class extends ActualDate {
-      constructor(...args) { super(...(args.length ? args : [now])); }
-      static now() { return now; }
+      constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+      static now() { return context.getStore()?.now ?? ActualDate.now(); }
     };
+    const clocked = name => async (event, env, ctx) => {
+      const now = await env.DB.prepare('SELECT at_ms FROM fixture_github_clock').first('at_ms');
+      return context.run({db:env.DB,now}, () => worker[name](event, env, ctx));
+    };
+    export default { ...worker, fetch: clocked('fetch'), queue: clocked('queue'), scheduled: clocked('scheduled') };
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
-      await database.getStore().prepare('INSERT INTO fixture_github_requests (path) VALUES (?)').bind(url.pathname + url.search).run();
+      const { db } = context.getStore();
+      if (request.method === 'POST' && url.href === ${JSON.stringify(slack)}) {
+        const { text } = await request.json();
+        await db.prepare('INSERT INTO fixture_github_deliveries (message) VALUES (?)').bind(text).run();
+        return new Response('ok');
+      }
+      await db.prepare('INSERT INTO fixture_github_requests (path) VALUES (?)').bind(url.pathname + url.search).run();
       const apiKey = request.headers.get('authorization')?.replace(/^Bearer /, '');
       const profiles = {
         'fixture-plan-denied': {login:'fixture-user', id:123},
         'fixture-initial-token': {login:'fixture-user', id:123},
         'fixture-other-account': {login:'fixture-user', id:345},
         'fixture-replacement-token': {login:'fixture-renamed', id:123},
-        'fixture-comparison-token': {login:'fixture-comparison', id:678}
+        'fixture-comparison-token': {login:'fixture-comparison', id:678},
+        'fixture-tracked-token': {login:'fixture-tracked', id:789},
+        'fixture-tracked-peer-token': {login:'fixture-tracked-renamed', id:789}
       };
       if (url.origin !== 'https://api.github.com' || request.method !== 'GET' || !Object.hasOwn(profiles, apiKey)) {
         throw new Error('Unexpected upstream fetch in GitHub wizard test');
@@ -65,7 +77,12 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
         day:Number(url.searchParams.get('day'))
       };
       let usageItems = [];
-      if (apiKey === 'fixture-comparison-token') {
+      if (id === 789 && url.pathname.endsWith('/usage/summary')) {
+        const {year,month,day} = timePeriod;
+        const date = [year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
+        const amount = await db.prepare('SELECT amount FROM fixture_github_daily_costs WHERE date=?').bind(date).first('amount');
+        if (amount !== null) usageItems = [{product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:amount}];
+      } else if (apiKey === 'fixture-comparison-token') {
         if (url.pathname.endsWith('/ai_credit/usage')) {
           usageItems = [{product:'Copilot',sku:'AI Credit',unitType:'ai-credits',netAmount:1000}];
         } else if (timePeriod.month === 11) {
@@ -102,13 +119,20 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
 
   try {
     const base = (await server.listen()).url.origin;
-    const { DB } = await server.getWorker().getEnv();
+    const worker = server.getWorker();
+    const { DB } = await worker.getEnv();
     const files = (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort();
     for (const file of files) {
       const sql = await readFile(new URL(file, migrations), 'utf8');
       await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
     }
-    await DB.prepare('CREATE TABLE fixture_github_requests (path TEXT NOT NULL)').run();
+    await DB.batch([
+      DB.prepare('CREATE TABLE fixture_github_requests (path TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_github_deliveries (message TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_github_daily_costs (date TEXT PRIMARY KEY, amount TEXT)'),
+      DB.prepare('CREATE TABLE fixture_github_clock (at_ms INTEGER NOT NULL)'),
+      DB.prepare('INSERT INTO fixture_github_clock VALUES (?)').bind(Date.parse(fixtureNow))
+    ]);
     const request = (path, init) => server.fetch(new URL(path, base).href, { redirect: 'manual', ...init });
     const setup = await request('/setup', {
       method: 'POST', headers: { origin: base, accept: 'text/html' },
@@ -193,11 +217,232 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
     await assertCostChanges(DB, request, cookie, base);
     await t.test('saved GitHub personal reports support daily anomalies across REST, MCP and Costs',
       () => assertCostAnomalies(DB, request, cookie, base));
+    await t.test('selected GitHub personal snapshots open one USD incident per payer day and recover from two verified days',
+      () => assertAutomaticCostIncidents(DB, worker, request, submit, cookie, base, encryptionKey));
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function assertAutomaticCostIncidents(db, worker, request, submit, cookie, origin, encryptionKey) {
+  const metric = 'github.daily_metered_cost';
+  const openingDay = '2026-12-03';
+  const spike = '12.000000000000000003';
+  const baseline = ['2026-11-26','2026-11-27','2026-11-28','2026-11-29','2026-11-30','2026-12-01','2026-12-02'];
+  const future = Date.parse('2027-01-01T00:00:00Z');
+  const setCost = db.prepare('INSERT OR REPLACE INTO fixture_github_daily_costs VALUES (?,?)');
+  await db.batch([
+    ...baseline.map(date => setCost.bind(date,'2')),
+    setCost.bind(openingDay,spike),
+    setCost.bind('2026-12-04','0'),
+    setCost.bind('2026-12-05','1.5'),
+    setCost.bind('2026-12-06','2'),
+    setCost.bind('2026-12-07',spike),
+    db.prepare('UPDATE connections SET due_at=?').bind(future),
+    db.prepare('INSERT INTO fx_ecb_refresh (id,next_at) VALUES (1,?)').bind(future),
+    db.prepare('INSERT INTO credentials (connection_id,encrypted) VALUES (?,?)').bind(organizationId,
+      await encryptCredentials(encryptionKey,organizationId,{organization:'fixture-org',apiKey:'fixture-org-token'}))
+  ]);
+
+  const action = async (path, fields, status = 200) => {
+    const response = await request(path,{method:'POST',
+      headers:{cookie,origin,accept:'application/json','x-sveltekit-action':'true'},body:new URLSearchParams(fields)});
+    const body = await response.text();
+    assert.equal(response.status,status,path+' '+body);
+    assert.equal(JSON.parse(body).type,status === 200 ? 'success' : 'failure',path+' '+body);
+  };
+  const browser = async path => {
+    const response = await request(path,{headers:{cookie,accept:'text/html'}});
+    assert.equal(response.status,200,path);
+    return (await response.text()).replaceAll(/<!--[\s\S]*?-->/g,'');
+  };
+  const select = (id, status) => action('/alerts/rules?/saveGitHubAnomaly',{githubConnection:id},status);
+  const setClock = at => db.prepare('UPDATE fixture_github_clock SET at_ms=?').bind(Date.parse(at)).run();
+  const runCron = async at => {
+    await setClock(at);
+    const result = await worker.scheduled({cron:'*/5 * * * *',scheduledTime:new Date(at)});
+    assert.equal(result.outcome,'ok');
+  };
+  const waitForCollection = async (id, at) => {
+    const state = db.prepare('SELECT status,last_error,last_collected_at FROM connections WHERE id=?').bind(id);
+    let last;
+    for (let attempt=0;attempt<80;attempt++) {
+      last = await state.first();
+      if (last?.last_collected_at === at && last.status === 'connected') break;
+      await delay(100);
+    }
+    assert.deepEqual(last,{status:'connected',last_error:null,last_collected_at:at},'Routine collection at '+at);
+    await db.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(future,id).run();
+  };
+  const connect = async (label, username, apiKey) => {
+    assert.equal((await submit({label,githubScope:'personal',username,apiKey})).status,200);
+    const id = await db.prepare('SELECT id FROM connections WHERE label=?').bind(label).first('id');
+    assert.ok(id);
+    await waitForCollection(id,fixtureNow);
+    return id;
+  };
+  const collect = async (id, at, manual = false) => {
+    if (manual) {
+      await setClock(at);
+      await action('/connections?/collect',{connectionId:id});
+    } else {
+      await db.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(Date.parse(at),id).run();
+      await runCron(at);
+    }
+    await waitForCollection(id,at);
+  };
+  const importDay = async (id, at, date) => {
+    await setClock(at);
+    await action('/connections/'+id+'?/history',{from:date,to:date});
+    const progress = db.prepare('SELECT status,last_error FROM connection_backfills WHERE connection_id=?').bind(id);
+    let latest;
+    for (let attempt=0;attempt<80;attempt++) {
+      latest = await progress.first();
+      if (latest?.status !== 'pending') break;
+      await delay(100);
+    }
+    assert.deepEqual(latest,{status:'completed',last_error:null},date);
+  };
+  const rows = async (sql,...args) => (await db.prepare(sql).bind(...args).all()).results;
+  const pending = () => rows(`SELECT connection_id,currency,pending_day FROM cost_anomaly_progress
+    WHERE metric_id=? AND pending_token IS NOT NULL ORDER BY connection_id`,metric);
+  const incidents = () => rows(`SELECT id,connection_id,currency,opening_assessment,recovery_threshold,opened_day,
+    acknowledged_at,healthy_days,resolved_day FROM cost_anomaly_incidents WHERE metric_id=? ORDER BY opened_day`,metric);
+  const assessed = () => rows('SELECT billing_account_key,last_assessed_day FROM github_personal_cost_anomaly_assessed_days');
+  const notices = () => rows('SELECT anomaly_incident_id AS incident,state FROM notification_outbox WHERE anomaly_incident_id IS NOT NULL ORDER BY id');
+  const deliveries = () => rows('SELECT message FROM fixture_github_deliveries ORDER BY rowid');
+  const charges = (id,date) => db.prepare(`SELECT reported_cost AS amount,billing_currency AS currency,observed_at AS observedAt
+    FROM cost_records WHERE connection_id=? AND metric_id=? AND charge_period_start=? ORDER BY observed_at DESC LIMIT 1`)
+    .bind(id,metric,date+'T00:00:00.000Z').first();
+  const readCount = () => db.prepare('SELECT count(*) AS count FROM fixture_github_requests').first('count');
+  const primary = await connect('Synthetic monitored GitHub personal','fixture-tracked','fixture-tracked-token');
+  const peer = await connect('Second credential for monitored GitHub personal','fixture-tracked-renamed','fixture-tracked-peer-token');
+  const payer = await accountKey('github','user/789');
+
+  assert.deepEqual(await charges(primary,'2026-12-02'),{amount:'2',currency:'USD',observedAt:fixtureNow});
+  await runCron('2026-12-03T15:00:00.000Z');
+  assert.deepEqual(await pending(),[],'routine collection starts with monitoring disabled');
+  assert.deepEqual(await incidents(),[]);
+  await select(organizationId,400);
+  await action('/connections?/pause',{connectionId:primary});
+  await select(primary,400);
+  await action('/connections?/resume',{connectionId:primary});
+  await waitForCollection(primary,'2026-12-03T15:00:00.000Z');
+  await action('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:slack,enabled:'on'});
+  await action('/alerts/rules?/saveAnomaly',{notify:'on'});
+  for (const day of baseline) await importDay(primary,'2026-12-03T15:10:00.000Z',day);
+  await collect(primary,'2026-12-04T00:00:00.000Z');
+  assert.equal((await charges(primary,openingDay)).amount,spike);
+  assert.deepEqual(await pending(),[],'the global notification switch does not select GitHub monitoring');
+  await runCron('2026-12-04T00:01:00.000Z');
+  assert.deepEqual(await incidents(),[]);
+  assert.deepEqual(await notices(),[]);
+
+  await select(primary);
+  await action('/alerts/rules?/saveGitHubAnomaly',[['githubConnection',primary],['githubConnection',peer]],400);
+  assert.match(await browser('/alerts/rules'),/name="githubConnection"/);
+  const historyAt = '2026-12-04T00:02:00.000Z';
+  await importDay(primary,historyAt,openingDay);
+  assert.deepEqual(await charges(primary,openingDay),{amount:spike,currency:'USD',observedAt:historyAt});
+  await runCron('2026-12-04T00:05:00.000Z');
+  assert.deepEqual(await pending(),[],'history import cannot arm evaluation for yesterday');
+  assert.deepEqual(await assessed(),[]);
+  assert.deepEqual(await incidents(),[]);
+
+  const beforeCollection = await readCount();
+  await collect(primary,'2026-12-04T00:10:00.000Z');
+  assert.deepEqual(await charges(primary,openingDay),{amount:spike,currency:'USD',observedAt:'2026-12-04T00:10:00.000Z'});
+  assert.deepEqual(await pending(),[{connection_id:primary,currency:'USD',pending_day:openingDay}]);
+  const afterCollection = await readCount();
+  assert.equal(afterCollection-beforeCollection,3,'routine collection still uses the profile and both billing endpoints');
+  await runCron('2026-12-04T00:15:00.000Z');
+  const [incident,...unexpected] = await incidents();
+  assert.ok(incident,'the normal snapshot opened an incident for the previous UTC day');
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual([incident.connection_id,incident.currency,incident.opened_day,incident.recovery_threshold],
+    [primary,'USD',openingDay,'2']);
+  const assessment = JSON.parse(incident.opening_assessment);
+  assert.deepEqual([assessment.kind,assessment.observed,assessment.expected,assessment.delta,assessment.baseline.usableDays],
+    ['spike',spike,'2','10.000000000000000003',7]);
+  assert.deepEqual(await assessed(),[{billing_account_key:payer,last_assessed_day:openingDay}]);
+  assert.deepEqual(await notices(),[{incident:incident.id,state:'pending'}]);
+
+  const incidentHref = '/costs?incident='+incident.id+'#cost-anomaly-'+incident.id;
+  const attentionId = 'data-attention-id="anomaly:'+incident.id+'"';
+  const assertEvidenceLink = section => {
+    const anchor = section.match(/<a\b[^>]*href="([^"]*githubAnomaly=1[^"]*)"[^>]*>/);
+    assert.ok(anchor,'the incident links to the dated GitHub evidence');
+    assert.match(anchor[0],/data-sveltekit-preload-data="false"/);
+    const href = new URL(anchor[1].replaceAll('&amp;','&'),origin);
+    assert.equal(href.pathname,'/costs');
+    assert.equal(href.hash,'#github-cost-anomaly-title');
+    assert.equal(href.searchParams.get('githubConnection'),primary);
+    assert.equal(href.searchParams.get('githubDate'),openingDay);
+    return href;
+  };
+  const costsHtml = await browser(incidentHref);
+  const incidentRow = costsHtml.match(new RegExp('<tr\\b[^>]*id="cost-anomaly-'+incident.id+'"[^>]*>[\\s\\S]*?</tr>'))?.[0] ?? '';
+  const evidence = await browser(assertEvidenceLink(incidentRow));
+  assert.match(evidence,/data-github-cost-anomaly="assessed"/);
+  assert.match(evidence,/data-github-anomaly-receipt="comparable"/);
+  assert.ok(evidence.includes(spike),'the dated report preserves the original USD decimal');
+  const attention = (await browser('/')).split(attentionId)[1]?.split('</li>')[0] ?? '';
+  assertEvidenceLink(attention);
+
+  await runCron('2026-12-04T00:20:00.000Z');
+  assert.equal(await readCount(),afterCollection,'evaluation, evidence and notification use the saved ledger');
+  assert.deepEqual(await notices(),[{incident:incident.id,state:'sent'}]);
+  const [{message},...additional] = await deliveries();
+  assert.deepEqual(additional,[]);
+  assert.match(message,/GitHub/);
+  assert.match(message,/\(UTC\)/);
+  assert.ok(message.includes('USD') && message.includes(spike));
+  assert.ok(message.includes(origin+incidentHref));
+
+  const acknowledge = () => action('/costs?/acknowledgeAnomaly&incident='+incident.id,{id:incident.id});
+  await acknowledge();
+  assert.equal((await incidents())[0].acknowledged_at,'2026-12-04T00:20:00.000Z');
+  assert.ok(!(await browser('/')).includes(attentionId));
+
+  for (const day of baseline) await importDay(peer,'2026-12-04T00:21:00.000Z',day);
+  await select(peer);
+  await collect(peer,'2026-12-04T00:26:00.000Z',true);
+  assert.equal((await charges(peer,openingDay)).amount,spike);
+  assert.deepEqual(await pending(),[],'a second credential for the payer cannot arm an assessed day');
+  await runCron('2026-12-04T00:30:00.000Z');
+  assert.deepEqual(await assessed(),[{billing_account_key:payer,last_assessed_day:openingDay}]);
+  assert.deepEqual((await incidents()).map(row=>[row.id,row.acknowledged_at]),[[incident.id,'2026-12-04T00:20:00.000Z']]);
+  assert.equal((await deliveries()).length,1);
+
+  const recovery = async (nextDay, expected) => {
+    await collect(peer,nextDay+'T00:05:00.000Z');
+    await runCron(nextDay+'T00:10:00.000Z');
+    const current = (await incidents())[0];
+    assert.deepEqual([current.id,current.healthy_days,current.resolved_day],[incident.id,...expected],nextDay);
+  };
+  await recovery('2026-12-05',[1,null]);
+  assert.equal((await charges(peer,'2026-12-04')).amount,'0');
+  await runCron('2026-12-05T00:15:00.000Z');
+  assert.equal((await incidents())[0].healthy_days,1,'a retried Cron cannot count the same healthy day again');
+  await setCost.bind('2026-12-04',null).run();
+  await importDay(peer,'2026-12-05T00:20:00.000Z','2026-12-04');
+  assert.equal((await charges(peer,'2026-12-04')).amount,null);
+  await recovery('2026-12-06',[1,null]);
+  await recovery('2026-12-07',[2,'2026-12-06']);
+  assert.equal((await deliveries()).length,1);
+
+  await collect(peer,'2026-12-08T00:05:00.000Z');
+  assert.deepEqual(await pending(),[{connection_id:peer,currency:'USD',pending_day:'2026-12-07'}]);
+  await setCost.bind('2026-12-07','12.000000000000000004').run();
+  await importDay(peer,'2026-12-08T00:07:00.000Z','2026-12-07');
+  assert.equal((await charges(peer,'2026-12-07')).amount,'12.000000000000000004');
+  await runCron('2026-12-08T00:10:00.000Z');
+  assert.deepEqual(await pending(),[]);
+  assert.deepEqual(await assessed(),[{billing_account_key:payer,last_assessed_day:'2026-12-06'}]);
+  assert.deepEqual((await incidents()).map(row=>row.id),[incident.id],'a history correction invalidates the pending snapshot');
+  assert.equal((await deliveries()).length,1);
+}
 
 async function assertBillingCoverage(db, request, cookie, connectionId, origin) {
   const payer = 'user/123';
@@ -316,7 +561,6 @@ async function assertCostAnomalies(db, request, cookie, origin) {
     assert.deepEqual(latest,{status:'completed',last_error:null},date);
   }
 
-  const organizationId = 'e1000000-0000-4000-8000-000000000003';
   const organizationResource = 'organization/fixture-org';
   const organizationMetric = 'github.daily_metered_cost';
   const start = candidate+'T00:00:00.000Z';

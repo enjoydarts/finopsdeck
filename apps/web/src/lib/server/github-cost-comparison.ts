@@ -46,19 +46,23 @@ function absenceState(alias:'absent'|'missing') {
 
 // The saved ledger keys distinguish personal scopes even on accounts with no recent charges.
 // Prefix seeks avoid walking years of organization charges just to populate the connection selector.
-function personalAccounts(explicit:boolean) {
-  return `candidates AS MATERIALIZED (SELECT id,label,status FROM connections WHERE provider_id='github'
-    ${explicit ? 'AND id = ?2' : ''} LIMIT ${connectionLimit+1}),
-  accounts AS MATERIALIZED (SELECT c.* FROM candidates c WHERE (SELECT COUNT(*) FROM candidates) <= ${connectionLimit} AND (
-    EXISTS (SELECT 1 FROM cost_records m WHERE m.connection_id = c.id
+export function githubPersonalAccountEvidence(connection:string,observedThrough:string) {
+  return `(EXISTS (SELECT 1 FROM cost_records m WHERE m.connection_id = ${connection}.id
       AND m.source_record_key >= '["github.daily_metered_cost","user/'
       AND m.source_record_key < '["github.daily_metered_cost","user/' || char(127)
       AND ${personalCharge('m')} AND ${hashedPayer('m')} AND ${closedDay('m')}
-      AND m.completeness = 'complete' AND m.reported_cost IS NOT NULL AND m.observed_at <= ?1)
-    OR EXISTS (SELECT 1 FROM cost_records absent WHERE absent.connection_id = c.id
+      AND m.completeness = 'complete' AND m.reported_cost IS NOT NULL AND m.observed_at <= ${observedThrough})
+    OR EXISTS (SELECT 1 FROM cost_records absent WHERE absent.connection_id = ${connection}.id
       AND absent.source_record_key >= '["github/personal-absence",'
       AND absent.source_record_key < '["github/personal-absence",' || char(127)
-      AND ${personalAbsence('absent')} AND absent.observed_at <= ?1)))`;
+      AND ${personalAbsence('absent')} AND absent.observed_at <= ${observedThrough}))`;
+}
+
+function personalAccounts(explicit:boolean) {
+  return `candidates AS MATERIALIZED (SELECT id,label,status FROM connections WHERE provider_id='github'
+    ${explicit ? 'AND id = ?2' : ''} LIMIT ${connectionLimit+1}),
+  accounts AS MATERIALIZED (SELECT c.* FROM candidates c WHERE (SELECT COUNT(*) FROM candidates) <= ${connectionLimit}
+    AND ${githubPersonalAccountEvidence('c','?1')})`;
 }
 
 export async function githubPersonalCostConnections(db:D1Database, now = new Date().toISOString()): Promise<PersonalConnection[]> {
@@ -77,20 +81,19 @@ interface Receipt {
   candidates:number; accounts:number; payerCount:number; userCount:number; total:number; id:string|null; label:string|null;
   accountKey:string|null; accountUser:string|null;
   date:string|null; amount:string|null; sourceRecordKey:string; chargeStart:string; chargeEnd:string; observedAt:string; rules:string;
-  payerResource:string|null; absence:AbsenceState|null; otherAbsence:string|null; peerConflictAt:string|null; tied:number;
+  verifiedKey:number; absence:AbsenceState|null; otherAbsence:string|null; peerConflictAt:string|null; tied:number;
 }
 
-function verifiedPersonalKey(row:Receipt) {
-  return row.payerResource !== null && row.sourceRecordKey === JSON.stringify([
-    githubPersonalMeteredMetric,row.payerResource,'USD',row.chargeStart,row.chargeEnd
-  ]);
+export async function verifiedGitHubPersonalPayer(user:unknown,payer:string|null):Promise<boolean> {
+  return typeof user==='string' && user.startsWith('user/') && githubAccountIdPattern.test(user.slice(5)) &&
+    payer===await accountKey('github',user);
 }
 
 const refusalPriority = {unverified:0,empty:1,partial:2,conflicting:3} as const;
 
 function refusal(row:Receipt):GitHubCandidate|null {
   const {absence,otherAbsence,peerConflictAt,tied,observedAt,amount} = row;
-  const localState = absence ?? (tied>1 ? 'conflicting' : !validGitHubCostAmount(amount) || !verifiedPersonalKey(row) ? 'unverified' : null);
+  const localState = absence ?? (tied>1 ? 'conflicting' : !validGitHubCostAmount(amount) || !row.verifiedKey ? 'unverified' : null);
   const blockers: Array<{state:keyof typeof refusalPriority;at:string}> =
     localState ? [{state:localState,at:observedAt}] : [];
   if (otherAbsence) {
@@ -102,16 +105,11 @@ function refusal(row:Receipt):GitHubCandidate|null {
   return blockers[0] ? {receiptState:blockers[0].state,observedAt:blockers[0].at} : null;
 }
 
-export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean;
-  connectionId?:string; candidateDate?:string;
-}):Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
-  const {connectionId,observedThrough,includeProjects,start,end,exclude,candidateDate} = options;
-  const rules = includeProjects ? projectRulesAt('r.connection_id',"strftime('%Y-%m-%dT%H:%M:%fZ',r.charge_period_end,'-0.001 seconds')",projectLimit+1) : "'[]'";
-  const {results} = await db.prepare(`WITH ${personalAccounts(connectionId !== undefined)},
-    scope AS (SELECT (SELECT count(*) FROM candidates) AS candidates,count(*) AS accounts,
-      CASE WHEN count(*)=1 THEN min(id) END AS id FROM accounts),
-    amounts AS MATERIALIZED (
+// Scope supplies one selected connection. Both the daily report and the incident transaction
+// use these indexed reads to choose a revision and find contrary evidence from the same payer.
+export function githubPersonalReceiptCtes(start:string,end:string,observedThrough:string,excludeRange=false) {
+  const exclude = (alias:string) => excludeRange ? `AND (${alias}.charge_period_start < ?5 OR ${alias}.charge_period_start >= ?6)` : '';
+  return `amounts AS MATERIALIZED (
       SELECT m.connection_id,m.billing_account_key,m.source_record_key,m.observed_at,m.charge_period_start,m.charge_period_end,
         CASE WHEN m.completeness='complete' AND m.source_revision IS NULL AND ${canonicalGitHubLedgerAmount('m')}
           THEN m.reported_cost END AS reported_cost,
@@ -120,16 +118,16 @@ export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
         NULL AS absence
       FROM scope s CROSS JOIN cost_records m INDEXED BY cost_records_github_personal_charge_days
       WHERE m.connection_id = s.id AND ${personalCharge('m')} AND ${hashedPayer('m')}
-        AND m.charge_period_start >= ?3 AND m.charge_period_start < ?4 AND m.observed_at <= ?1
-        AND (m.charge_period_start < ?5 OR m.charge_period_start >= ?6) AND ${closedDay('m')}
+        AND m.charge_period_start >= ${start} AND m.charge_period_start < ${end} AND m.observed_at <= ${observedThrough}
+        ${exclude('m')} AND ${closedDay('m')}
       LIMIT ${reportLimit+1}
     ), absences AS MATERIALIZED (
       SELECT missing.connection_id,missing.billing_account_key,missing.source_record_key,missing.observed_at,
         missing.charge_period_start,missing.charge_period_end,NULL AS reported_cost,missing.resource_id AS payer_resource,
         ${absenceState('missing')} AS absence
       FROM scope s CROSS JOIN cost_records missing INDEXED BY cost_records_github_personal_absence_days
-      WHERE missing.connection_id=s.id AND missing.charge_period_start >= ?3 AND missing.charge_period_start < ?4
-        AND (missing.charge_period_start < ?5 OR missing.charge_period_start >= ?6) AND missing.observed_at <= ?1
+      WHERE missing.connection_id=s.id AND missing.charge_period_start >= ${start} AND missing.charge_period_start < ${end}
+        ${exclude('missing')} AND missing.observed_at <= ${observedThrough}
         AND ${personalAbsence('missing')}
       LIMIT ${reportLimit+1}
     ), inputs AS MATERIALIZED (
@@ -142,13 +140,15 @@ export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
         count(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) AS tied
       FROM inputs m,stats WHERE stats.total <= ${reportLimit} AND stats.payerCount=1 AND stats.userCount<=1
     ), receipts AS MATERIALIZED (
-      SELECT m.*,CASE WHEN m.payer_resource IS NOT NULL THEN (
+      SELECT m.*,m.payer_resource IS NOT NULL AND m.source_record_key=
+        json_array('${githubPersonalMeteredMetric}',m.payer_resource,'USD',m.charge_period_start,m.charge_period_end) AS verified_key,
+      CASE WHEN m.payer_resource IS NOT NULL THEN (
         SELECT json_array(${absenceState('absent')},absent.observed_at)
         FROM cost_records absent INDEXED BY cost_records_github_personal_absence_payer
         JOIN connections owner ON owner.id=absent.connection_id AND owner.provider_id='github'
         WHERE absent.billing_account_key=m.billing_account_key AND absent.resource_id=m.payer_resource
           AND absent.charge_period_start=m.charge_period_start
-          AND absent.charge_period_end=m.charge_period_end AND absent.observed_at BETWEEN m.observed_at AND ?1
+          AND absent.charge_period_end=m.charge_period_end AND absent.observed_at BETWEEN m.observed_at AND ${observedThrough}
           AND ${personalAbsence('absent')}
         ORDER BY absent.observed_at DESC,(${absenceState('absent')}='conflicting') DESC,
           (${absenceState('absent')}='partial') DESC LIMIT 1
@@ -159,17 +159,29 @@ export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
           WHERE ${personalCharge('peer')} AND peer.billing_account_key=m.billing_account_key
             AND peer.source_record_key=m.source_record_key
             AND peer.charge_period_start=m.charge_period_start AND peer.charge_period_end=m.charge_period_end
-            AND peer.observed_at BETWEEN m.observed_at AND ?1 AND peer.connection_id <> m.connection_id
+            AND peer.observed_at BETWEEN m.observed_at AND ${observedThrough} AND peer.connection_id <> m.connection_id
             AND ${closedDay('peer')} AND peer.completeness='complete' AND peer.source_revision IS NULL
             AND ${canonicalGitHubLedgerAmount('peer')} AND peer.reported_cost<>m.reported_cost
           ORDER BY peer.observed_at DESC LIMIT 1
         ) END AS peer_conflict_at
       FROM ranked m WHERE m.revision=1
-    )
+    )`;
+}
+
+export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean;
+  connectionId?:string; candidateDate?:string;
+}):Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
+  const {connectionId,observedThrough,includeProjects,start,end,exclude,candidateDate} = options;
+  const rules = includeProjects ? projectRulesAt('r.connection_id',"strftime('%Y-%m-%dT%H:%M:%fZ',r.charge_period_end,'-0.001 seconds')",projectLimit+1) : "'[]'";
+  const {results} = await db.prepare(`WITH ${personalAccounts(connectionId !== undefined)},
+    scope AS (SELECT (SELECT count(*) FROM candidates) AS candidates,count(*) AS accounts,
+      CASE WHEN count(*)=1 THEN min(id) END AS id FROM accounts),
+    ${githubPersonalReceiptCtes('?3','?4','?1',true)}
     SELECT s.candidates,s.accounts,s.id,a.label,stats.total,stats.payerCount,stats.userCount,stats.accountKey,stats.accountUser,
       substr(r.charge_period_start,1,10) AS date,r.source_record_key AS sourceRecordKey,r.reported_cost AS amount,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,r.observed_at AS observedAt,
-      r.payer_resource AS payerResource,r.absence,r.other_absence AS otherAbsence,r.peer_conflict_at AS peerConflictAt,r.tied,
+      r.verified_key AS verifiedKey,r.absence,r.other_absence AS otherAbsence,r.peer_conflict_at AS peerConflictAt,r.tied,
       CASE WHEN r.reported_cost IS NOT NULL AND r.tied=1 AND r.peer_conflict_at IS NULL AND r.other_absence IS NULL
         THEN ${rules} ELSE '[]' END AS rules
     FROM scope s CROSS JOIN stats LEFT JOIN accounts a ON a.id=s.id LEFT JOIN receipts r ON 1 ORDER BY r.charge_period_start`)
@@ -183,8 +195,7 @@ export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
   if (scope.accounts === 0) return empty('no_connection');
   if (!connection || scope.payerCount > 1 || scope.userCount > 1) return empty('ambiguous_scope');
   const user = scope.accountUser;
-  if (user !== null && (typeof user !== 'string' || !user.startsWith('user/') || !githubAccountIdPattern.test(user.slice(5)) ||
-      scope.accountKey !== await accountKey('github',user))) return empty('ambiguous_scope');
+  if (user !== null && !await verifiedGitHubPersonalPayer(user,scope.accountKey)) return empty('ambiguous_scope');
   const rows:DailyCostReading[] = [];
   let candidate: GitHubCandidate | undefined;
   for (const row of results) {

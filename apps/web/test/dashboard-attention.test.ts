@@ -208,6 +208,26 @@ test('Moonshot account anomalies link to reported charges for the opening day', 
   assert.deepEqual((await f.load()).items,[]);
 });
 
+test('GitHub personal metered incidents link to the opening UTC day after later anomalies', async () => {
+  using f = fixture();
+  const id = '225a0000-0000-4000-8000-000000000001';
+  f.connect(id,{providerId:'github'});
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES (?,?,?,'USD','2026-01-24',?,'{"kind":"spike","expected":"1","observed":"3"}','1','2026-01-26','payer')`);
+  insert.run('personal',id,'github.daily_metered_cost',observedAt);
+  insert.run('ai',id,'github.daily_ai_credit_cost',observedAt);
+  const {items} = await f.load();
+  assert.deepEqual(items,[{
+    id:'anomaly:personal',category:'anomaly',severity:'warning',label:id,providerId:'github',
+    href:'/costs?githubAnomaly=1&githubConnection=225a0000-0000-4000-8000-000000000001&githubDate=2026-01-24#github-cost-anomaly-title',
+    at:'2026-01-24',atKind:'date',metricId:'github.daily_metered_cost',
+    amount:{value:'3',currency:'USD',unit:'money'},limit:{value:'1',currency:'USD',unit:'money'}
+  }]);
+  f.sqlite.prepare('UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id=?').run(observedAt,'personal');
+  assert.deepEqual((await f.load()).items,[]);
+});
+
 test('Cloudflare account anomalies link only open unacknowledged incidents of eligible connections', async () => {
   using f = fixture();
   f.connect('cloudflare',{providerId:'cloudflare'});

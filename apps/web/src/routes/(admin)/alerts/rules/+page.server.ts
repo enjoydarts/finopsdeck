@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
-import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getMoonshotCostAnomalyConnection,
-  getOpenRouterCostAnomalyConnection, setCloudflareCostAnomalyConnection, setCostAnomalyNotifications,
-  setMoonshotCostAnomalyConnection, setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
+import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalyConnection,
+  getMoonshotCostAnomalyConnection, getOpenRouterCostAnomalyConnection, setCloudflareCostAnomalyConnection,
+  setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
+  setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
 import { providerConnections } from '$lib/server/data';
+import { githubPersonalCostConnections } from '$lib/server/github-cost-comparison';
 import type { Actions, PageServerLoad } from './$types';
 
 function decimalMark(locale: string) {
@@ -17,12 +19,14 @@ function decimalMark(locale: string) {
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
-    openrouterConnectionId, openrouterConnections, moonshotConnectionId, moonshotConnections] = await Promise.all([
+    openrouterConnectionId, openrouterConnections, moonshotConnectionId, moonshotConnections,
+    githubConnectionId, githubConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalyConnection(DB), providerConnections(DB, 'openrouter'),
-    getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot')
+    getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
+    getGitHubCostAnomalyConnection(DB), githubPersonalCostConnections(DB)
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
@@ -34,11 +38,23 @@ export const load: PageServerLoad = async ({ locals }) => {
     openrouterChoices: openrouterConnections.map(({ id, label }) => ({ id, label })),
     moonshotConnectionId,
     moonshotChoices: moonshotConnections.map(({ id, label }) => ({ id, label })),
+    githubConnectionId,
+    githubChoices: githubConnections.filter(({ id, status }) => status !== 'paused' || id === githubConnectionId),
     decimalMark: decimalMark(locals.locale)
   };
 };
 
 export const actions: Actions = {
+  saveGitHubAnomaly: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [submitted, ...duplicates] = form.getAll('githubConnection');
+    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    if (duplicates.length || !selection.success ||
+      !await setGitHubCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      return fail(400, { error: 'alertRules.githubAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
+  },
   saveMoonshotAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('moonshotConnection');

@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrouter-cost-anomalies.ts';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
-import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
   acknowledgeCostAnomaly, activeCostAnomaly, applyCostAnomalyAssessment, costAnomalyPendingWrite,
@@ -371,6 +372,146 @@ test('Moonshot rejects an in-flight incident when a current-generation wallet pr
     .run('f'.repeat(64),now.toISOString(),start));
   assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),moonshotEvidence:evidence}),'stale');
   assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+});
+
+const githubMetric = 'github.daily_metered_cost';
+const githubUser = 'user/123';
+const githubPayer = await accountKey('github',githubUser);
+const githubAt = (date:string) => stamp(date,0);
+
+function githubIncidentFixture() {
+  const f = fixture();
+  for (const id of ['gh-first','gh-second']) {
+    f.connect(id);
+    f.sqlite.prepare("UPDATE connections SET provider_id='github' WHERE id=?").run(id);
+  }
+  const select = (id:string) => f.sqlite.prepare(`UPDATE cost_anomaly_notification_settings SET github_connection_id=?
+    WHERE id=1`).run(id);
+  function receipt(id:string,date:string,amount:string|null,observedAt = githubAt(date)) {
+    const begins = date+'T00:00:00.000Z', ends = githubAt(date);
+    const key = JSON.stringify(amount === null ? ['github/personal-absence',githubPayer,begins]
+      : [githubMetric,githubUser,'USD',begins,ends]);
+    f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+      source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
+      resource_id,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,?,'daily','account',?,?)
+      ON CONFLICT(connection_id,source_record_key) DO UPDATE SET reported_cost=excluded.reported_cost,
+        observed_at=excluded.observed_at`)
+      .run(id,key,amount===null ? 'github/personal-absence' : 'github/1',githubPersonalSummaryUrl,githubPayer,
+        begins,ends,amount,amount===null ? githubUser : null,githubMetric,amount===null ? 'unknown' : 'complete',observedAt);
+    return key;
+  }
+  function marker(id:string,date:string,amount:string) {
+    const key = receipt(id,date,amount);
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,
+      pending_token,pending_at,pending_source_record_key,pending_reported_cost,pending_billing_account_key)
+      VALUES (?,?,'USD',?,0,?,?,?,?,?)
+      ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET pending_day=excluded.pending_day,
+        pending_generation=excluded.pending_generation,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
+        pending_source_record_key=excluded.pending_source_record_key,pending_reported_cost=excluded.pending_reported_cost,
+        pending_billing_account_key=excluded.pending_billing_account_key`)
+      .run(id,githubMetric,date,`token-${id}-${date}`,githubAt(date),key,amount,githubPayer);
+  }
+  return {...f,select,receipt,marker};
+}
+
+test('GitHub Cron selects the opted-in personal previous UTC day and skips a consumed payer day',async () => {
+  using f = githubIncidentFixture();
+  f.marker('gh-first',start,'30');
+  const at = githubAt(start);
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(at)),null);
+  f.select('gh-first');
+  f.marker('gh-first',start,'30');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(Date.parse(at)-1)),null);
+  assert.equal((await nextCostAnomalyPending(f.db,new Date(at)))?.provider,'github');
+  f.sqlite.prepare(`INSERT INTO github_personal_cost_anomaly_assessed_days(billing_account_key,last_assessed_day)
+    VALUES (?,?)`).run(githubPayer,start);
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(at)),null);
+});
+
+test('GitHub rechecks late peer evidence even when it committed after the assessment clock',async () => {
+  using f = githubIncidentFixture();
+  const {loadGitHubPersonalCostIncidentAssessment} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  f.select('gh-first');
+  for (let days=-7;days<0;days++) f.receipt('gh-first',dateAfter(start,days),'10');
+  f.marker('gh-first',start,'42.00001');
+  const now = new Date(Date.parse(githubAt(start)) + 60_000);
+  const pending = await nextCostAnomalyPending(f.db,now);
+  assert.ok(pending);
+  const evidence = await loadGitHubPersonalCostIncidentAssessment(f.db,pending,now);
+  assert.ok(evidence);
+  assert.equal(evidence.account.observed,'42.00001');
+  const late = new Date(now.getTime()+1).toISOString();
+  f.beforeNextBatch(()=>f.receipt('gh-second',start,null,late));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),githubEvidence:evidence}),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM github_personal_cost_anomaly_assessed_days').get()?.count,0);
+});
+
+test('GitHub recovery stays payer-scoped and ignores a first healthy day that was later corrected',async () => {
+  using f = githubIncidentFixture();
+  const {loadGitHubPersonalCostIncidentAssessment} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  for (const id of ['gh-first','gh-second']) {
+    for (let days=-7;days<0;days++) f.receipt(id,dateAfter(start,days),'10');
+  }
+  async function score(id:string,date:string,amount:string) {
+    f.marker(id,date,amount);
+    const now = new Date(githubAt(date));
+    const pending = await nextCostAnomalyPending(f.db,now);
+    assert.ok(pending);
+    const evidence = await loadGitHubPersonalCostIncidentAssessment(f.db,pending,now);
+    assert.ok(evidence);
+    return applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),githubEvidence:evidence});
+  }
+  f.select('gh-first');
+  assert.equal(await score('gh-first',start,'45.00001'),'opened');
+  const [opened] = await loadCostAnomalyIncidents(f.db);
+  assert.ok(opened);
+  assert.equal(opened.delta,'35.00001');
+  assert.equal(await acknowledgeCostAnomaly(f.db,opened.id,githubAt(start)),true);
+  f.select('gh-second');
+  f.marker('gh-second',start,'45.00001');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(githubAt(start))),null);
+  const firstHealthy = dateAfter(start,1);
+  const secondHealthy = dateAfter(start,2);
+  assert.equal(await score('gh-second',firstHealthy,'0'),'assessed');
+  f.receipt('gh-second',firstHealthy,'28',githubAt(secondHealthy));
+  assert.equal(await score('gh-second',secondHealthy,'0'),'assessed');
+  assert.equal((await loadCostAnomalyIncidents(f.db))[0]?.resolvedDay,null);
+  const resolves = dateAfter(start,3);
+  assert.equal(await score('gh-second',resolves,'0'),'resolved');
+  const [resolved] = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual([resolved?.id,resolved?.resolvedDay,resolved?.acknowledgedAt],[opened.id,resolves,githubAt(start)]);
+});
+
+test('GitHub keeps a newer spike pending if deletion removes the opening credential during evaluation',async () => {
+  using f = githubIncidentFixture();
+  const {loadGitHubPersonalCostIncidentAssessment} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  for (const id of ['gh-first','gh-second']) {
+    for (let days=-7;days<0;days++) f.receipt(id,dateAfter(start,days),'10');
+  }
+  async function score(date:string,afterRead?:()=>void) {
+    const now = new Date(githubAt(date));
+    const pending = await nextCostAnomalyPending(f.db,now);
+    assert.ok(pending);
+    const evidence = await loadGitHubPersonalCostIncidentAssessment(f.db,pending,now);
+    assert.ok(evidence);
+    if (afterRead) f.beforeNextBatch(afterRead);
+    return applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),githubEvidence:evidence});
+  }
+  f.select('gh-first');
+  f.marker('gh-first',start,'40');
+  assert.equal(await score(start),'opened');
+  f.select('gh-second');
+  const next = dateAfter(start,1);
+  f.marker('gh-second',next,'45');
+  assert.equal(await score(next,()=>f.sqlite.exec("DELETE FROM connections WHERE id='gh-first'")),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  assert.equal(f.sqlite.prepare(`SELECT last_assessed_day AS day
+    FROM github_personal_cost_anomaly_assessed_days WHERE billing_account_key=?`).get(githubPayer)?.day,start);
+  assert.equal(await score(next),'opened');
+  const [incident] = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual([incident?.connectionId,incident?.openedDay],['gh-second',next]);
 });
 
 const cloudflarePayer = 'a'.repeat(64);

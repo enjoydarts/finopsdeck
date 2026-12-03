@@ -7,11 +7,12 @@ import { contractAmounts, isContractDate, nextContractRenewal, type ContractSche
 import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { moonshotAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
+import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 
@@ -112,10 +113,11 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         WHERE i.connection_id = c.id AND i.metric_id = CASE c.provider_id WHEN 'cloudflare' THEN '${cloudflareAnomalyMetric}'
           WHEN 'openrouter' THEN '${openRouterActivityMetric}'
           WHEN 'moonshot' THEN '${moonshotDailyCharge}'
+          WHEN 'github' THEN '${githubPersonalMeteredMetric}'
           ELSE c.provider_id || '.daily_cost' END
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2 AND i.cloudflare_product_label IS NULL
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
-      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot')
+      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot','github')
       ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
     db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
@@ -168,6 +170,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     let href = `/costs?incident=${linkedId}#cost-anomaly-${linkedId}`;
     if (row.metricId === openRouterActivityMetric) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === moonshotDailyCharge) href = moonshotAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (row.metricId === githubPersonalMeteredMetric) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     return {...connectionEvidence(row.connectionId),id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};
