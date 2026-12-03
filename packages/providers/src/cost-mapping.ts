@@ -160,7 +160,7 @@ function grainOf(providerId: string, key: string): CostRecord['grain'] | undefin
   return recordedGrains.get(providerId + '.' + key)
 }
 
-async function accountKey(providerId: string, accountId: string) {
+export async function accountKey(providerId: string, accountId: string) {
   const input = new TextEncoder().encode(providerId + ':' + accountId)
   const hash = await crypto.subtle.digest('SHA-256',input)
   return Array.from(new Uint8Array(hash), part => part.toString(16).padStart(2,'0')).join('')

@@ -272,7 +272,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   }
   if (id === 'github') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot')
+    return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot',receivedAt)
   }
   if (id === 'twilio' && credentials.billingGroupId) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -505,8 +505,11 @@ export async function collectProviderHistory(
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
   if (id === 'anthropic') return collectAnthropicHistory(declared,credentials,end,now,fetcher,receivedAt)
   if (id === 'github') {
-    const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage')
-    return {...result,observations:result.observations.map(point => ({...point,observedAt:now}))}
+    const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage',receivedAt ?? (() => now))
+    const receipt = result.completedDailyCostWindow?.accountReceipt
+    return {...result,observations:result.observations.map(point =>
+      point.metricId === 'github.daily_metered_cost' && point.resourceId === receipt?.billingAccountId
+        ? point : {...point,observedAt:now})}
   }
   if (id === 'oci') return collectOciUsage(declared,credentials,now,end,fetcher,'history')
   if (id === 'leaseweb') {

@@ -1,3 +1,4 @@
+import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { activeLeasewebAmounts, auditedCostObservations, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, currentNovitaInvoiceRows,
@@ -21,7 +22,7 @@ const costReadings = `SELECT c.provider_id AS providerId,m.connection_id AS conn
     AND m.unit = 'money' AND m.source = 'api'
     AND m.quality = 'actual' AND length(m.currency) = 3 AND trim(m.value) <> ''
     AND m.metric_id NOT IN ('leaseweb.invoice_total','mistral.current_spend_against_limit') AND NOT (${novitaInvoiceMetrics})
-    AND ${activeLeasewebAmounts} AND ${auditedCostObservations} AND ${currentNorthflankDailyCurrency}
+    AND ${activeLeasewebAmounts} AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()} AND ${currentNorthflankDailyCurrency}
     AND (c.provider_id NOT IN ('apify','dnsimple','ionos_cloud','leaseweb','upcloud')
       OR m.metric_id NOT IN (SELECT value FROM json_each('${JSON.stringify(nonAdditiveSpendMetrics)}')))
   UNION ALL

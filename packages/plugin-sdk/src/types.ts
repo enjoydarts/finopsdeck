@@ -130,7 +130,16 @@ export interface CollectionPage {
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
   /** UTC dates covered by a completed daily cost report, inclusive start and exclusive end (YYYY-MM-DD). */
-  readonly completedDailyCostWindow?: {readonly start:string; readonly end:string}
+  readonly completedDailyCostWindow?: {
+    readonly start: string
+    readonly end: string
+    /** A validated account report receipt, including when the account total is unknown. */
+    readonly accountReceipt?: {
+      readonly billingAccountId: string
+      readonly observedAt: string
+      readonly completeness: 'complete' | 'partial' | 'unknown'
+    }
+  }
   /** Explicit provider withdrawals of previously issued cost documents. */
   readonly withdrawnCosts?: readonly WithdrawnCost[]
   readonly resources?: readonly CollectionResource[]

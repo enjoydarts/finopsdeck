@@ -13,6 +13,7 @@ import { loadAlertHistory } from '../src/lib/server/alert-history.ts';
 import { alerts, queryMetrics, resolveAlert } from '../src/lib/server/data.ts';
 import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/history.ts';
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
+import { loadRecentCostSamples, loadProviderSpend } from '../src/lib/server/provider-spend.ts';
 import { loadDashboardBudget } from '../src/lib/server/dashboard-budget.ts';
 import { budgetRuleSettings, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings,
   thresholdAlertWrites } from '../src/lib/server/alert-thresholds.ts';
@@ -705,6 +706,73 @@ function openaiCost(date: string, value: string, currency = 'usd') {
     ]
   };
 }
+
+test('a missing personal GitHub day on another connection withdraws active readings and cached monthly budgets', async () => {
+  const {db,sqlite,collect} = await fixture('github',{username:'reader',githubUserId:'55',apiKey:'synthetic-token'});
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const metricId = 'github.daily_metered_cost';
+  const cost = (amount:number) => (input:RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/user') return Response.json({login:'reader',id:55,type:'User'});
+    const timePeriod = Object.fromEntries(url.searchParams);
+    const usageItems = url.pathname.endsWith('/summary')
+      ? [{product:'Actions',sku:'linux',unitType:'minutes',netAmount:amount}]
+      : [{unitType:'ai-credits',netAmount:1}];
+    return Response.json({user:'reader',timePeriod,usageItems});
+  };
+  await collect('2026-11-02T10:00:00.000Z',cost(12));
+  const target = (await budgetRuleSettings(db)).find(row => row.metricId === metricId)!;
+  assert.equal(await saveBudgetRule(db,target,'','20',false),'saved');
+  await collect('2026-11-03T10:00:00.000Z',cost(5));
+  const readBudget = async (at:string) => (await loadDashboardBudget(db,{now:new Date(at)})).rows[0]!.amount;
+  assert.equal(await readBudget('2026-11-03T10:01:00.000Z'),'17');
+  sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES ('peer','github','Peer','connected','2026-11-03',0)`);
+  const absent = sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('peer',?,'github/personal-absence','provider_api','https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-a-user',
+      (SELECT billing_account_key FROM cost_records WHERE connection_id='c' LIMIT 1),'USD',?,?,'user/55',?,'daily','account','unknown',?)`);
+  const pendingReceipt = '2026-11-03T10:01:30.000Z';
+  const point = {metricId,resourceId:'user/55',kind:'cost',unit:'money',currency:'USD',source:'api',quality:'actual',
+    coverage:'account',completeness:'complete',observedAt:pendingReceipt,value:'50',
+    periodStart:'2026-11-02T00:00:00.000Z',periodEnd:'2026-11-03T00:00:00.000Z'} as const;
+  const pending = await thresholdAlertWrites(db,{connectionId:'c',generation:0,leaseToken:'pending',observedAt:pendingReceipt},'github',[point]);
+  assert.ok(pending.length > 0);
+  // An earlier receipt can commit after the cache was computed.
+  absent.run('missing-first','2026-11-01T00:00:00.000Z','2026-11-02T00:00:00.000Z',metricId,'2026-11-02T10:02:00.000Z');
+  // The peer marker arrived between computing this assessment and committing the candidate.
+  sqlite.exec("SAVEPOINT candidate");
+  sqlite.exec("UPDATE connections SET lease_token='pending' WHERE id='c'");
+  sqlite.prepare("UPDATE metric_current SET value='50',observed_at=? WHERE connection_id='c' AND metric_id=?").run(pendingReceipt,metricId);
+  for (const write of pending) await write.run();
+  assert.equal(sqlite.prepare("SELECT amount FROM budget_observations WHERE metric_id=?").get(metricId)?.amount,'17');
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM threshold_alerts WHERE metric_id=?").get(metricId)?.n,0);
+  sqlite.exec("ROLLBACK TO candidate");
+  sqlite.exec("RELEASE candidate");
+  assert.equal(await readBudget('2026-11-03T10:03:00.000Z'),null);
+  await collect('2026-11-03T10:04:00.000Z',cost(6));
+  assert.equal(await readBudget('2026-11-03T10:05:00.000Z'),null);
+  absent.run('missing-second','2026-11-02T00:00:00.000Z','2026-11-03T00:00:00.000Z',metricId,'2026-11-03T10:06:00.000Z');
+  assert.equal((await budgetRuleSettings(db)).find(row => row.metricId === metricId)?.available,false);
+  const query = {connectionId:'c',metricId,limit:10};
+  assert.deepEqual(await queryMetrics(db,query),[]);
+  assert.deepEqual(await queryMetrics(db,{...query,history:true}),[]);
+  assert.ok((await queryMetrics(db,{...query,history:true,includeSupersededGitHubPersonal:true})).length);
+  assert.equal((await loadRecentCostSamples(db)).results.some(row => row.metricId === metricId),false);
+  const spend = await loadProviderSpend(db,'github',['c'],{now:new Date('2026-11-03T10:07:00Z')});
+  assert.equal(spend.reported.some(row => row.metricId === metricId),false);
+  const interval = {from:'2026-11-01T00:00:00.000Z',to:'2026-11-04T00:00:00.000Z',fromDate:'2026-11-01',toDate:'2026-11-03'};
+  const chart = await loadDashboardSeries(db,{connectionId:'c',sections:[],interval,page:1});
+  assert.ok(chart.series.some(row => row.metricId === 'github.daily_ai_credit_cost'));
+  assert.equal(chart.series.some(row => row.metricId === metricId),false);
+  // Restoring the previous day and fetching today's explicit zero rebuilds the budget at zero.
+  sqlite.exec(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,
+      completeness,observed_at,period_start,period_end)
+    SELECT connection_id,resource_id,metric_id,kind,'0',unit,currency,source,quality,coverage,completeness,
+      '2026-11-03T10:08:00.000Z',period_start,period_end FROM observations WHERE metric_id='github.daily_metered_cost'
+      AND period_start='2026-11-01T00:00:00.000Z' LIMIT 1`);
+  await collect('2026-11-03T10:09:00.000Z',cost(0));
+  assert.equal(await readBudget('2026-11-03T10:10:00.000Z'),'0');
+});
 
 test('dashboard budget uses the collector assessment as of its receipt and keeps zero distinct from unavailable', async () => {
   const {sqlite, db, collect, all} = await fixture('openai');

@@ -1,3 +1,4 @@
+import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { accountUsageDays, aimlapiWalletCharge, calendarMonthSnapshotMetrics, datedCostMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
@@ -116,7 +117,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
           WHERE q.provider_id = c.provider_id AND q.id <> m.connection_id
             AND other.metric_id = m.metric_id AND other.period_start = m.period_start
             AND (q.provider_id = 'qdrant' OR other.resource_id = m.resource_id)
-            AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account')`;
+            AND other.source = 'api' AND other.quality = 'actual' AND other.coverage = 'account' AND ${activeGitHubPersonalDay('other')})`;
   const result = await db.prepare(`
     WITH account_reports(metric_id) AS (SELECT value FROM json_each(?)), daily_reports(metric_id) AS (SELECT value FROM json_each(?)), ${sources} ranked AS (
       SELECT m.*, c.label, c.provider_id, ${cutoff} AS cutoff,
@@ -129,7 +130,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       WHERE ${eligible}
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
-        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations}
+        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id <> '${aimlapiWalletCharge}' OR NOT EXISTS (
           SELECT 1 FROM cost_records own JOIN cost_records duplicate

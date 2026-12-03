@@ -3,6 +3,7 @@ import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../..
 import { githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
+import { activeGitHubPersonalLedgerDay, githubPersonalAbsenceVersion } from './github-cost-coverage.ts';
 
 const fields = {
   source_record_key:'sourceRecordKey',source_revision:'sourceRevision',mapping_version:'mappingVersion',
@@ -188,8 +189,8 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
     WHERE m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
-      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded')
-      AND ${activeNovitaInvoice('m')}
+      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded','${githubPersonalAbsenceVersion}')
+      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()}
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.reported_date,
       CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,
@@ -199,7 +200,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   return response.results.map(({billingAccountKey: _account, sourceRecordKey: _key, ...record}) => record);
 }
 
-export interface MonthlyRow extends CostRecord {providerId:string}
+export interface MonthlyRow extends CostRecord {providerId:string;possibleGitHubOrganizations?:number|null}
 interface ConnectedScope {id:string;providerId:string}
 type Totals = {currency:string; amount:string}[];
 type CostAxis = 'billedCost' | 'reportedCost';
@@ -251,7 +252,7 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
     const possibleAccounts = row.providerId === 'github' && row.metricId === 'github.daily_metered_cost' &&
       row.sourceRef === 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization'
-      ? possibleGitHubOrganizations : providers.get(row.providerId)?.length ?? 0;
+      ? row.possibleGitHubOrganizations ?? possibleGitHubOrganizations : providers.get(row.providerId)?.length ?? 0;
     if (!identity && possibleAccounts > 1) {
       ambiguous = true;
       continue;
@@ -408,11 +409,28 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
   const commonScope = `${filters} ${byResource ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}`;
   const scopeArgs = [...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : []),
     ...(byResource ? [scope!.resourceId!] : [])];
-  const projection = `SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select} FROM cost_records m
+  // Scope outlives an individual charge. Seek personal amount and absence receipts by their
+  // primary-key prefixes, even when that day has since been withdrawn or belongs to an earlier month.
+  const github = reported && !byResource && (!scope || scope.providerId === 'github');
+  const githubScopes = github ? `WITH github_organizations AS (
+    SELECT COUNT(*) AS possible FROM connections g WHERE g.provider_id = 'github'
+      ${scope ? 'AND g.id IN (SELECT value FROM json_each(?))' : ''} AND NOT EXISTS (
+        SELECT 1 FROM (SELECT '["github.daily_metered_cost","user/' AS prefix
+          UNION ALL SELECT '["github/personal-absence",') keys CROSS JOIN cost_records proof
+        WHERE proof.connection_id = g.id AND proof.source_record_key >= keys.prefix AND proof.source_record_key < keys.prefix || char(127)
+          AND proof.observed_at <= ? AND proof.metric_id = 'github.daily_metered_cost' AND proof.source_type = 'provider_api'
+          AND proof.scope = 'account' AND proof.grain = 'daily' AND proof.source_ref = '${githubPersonalSummaryUrl}'
+          AND length(proof.billing_account_key) = 64 AND proof.billing_account_key NOT GLOB '*[^a-f0-9]*'
+          AND ((proof.mapping_version = 'github/1' AND proof.reported_cost IS NOT NULL)
+            OR (proof.mapping_version = '${githubPersonalAbsenceVersion}' AND proof.reported_cost IS NULL)))
+  )` : '';
+  const githubPeers = github ? `, CASE WHEN c.provider_id = 'github' AND m.billing_account_key IS NULL
+    THEN (SELECT possible FROM github_organizations) END AS possibleGitHubOrganizations` : '';
+  const projection = `SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select}${githubPeers} FROM cost_records m
     JOIN connections c ON c.id = m.connection_id`;
   // The date expression matches the reported-cost window index and skips past months and billing cycles.
   const reportedWindow = reported ? `AND m.metric_id <> '${moonshotDailyCharge}' AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
-    WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ?` : '';
+    WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ? AND ${activeGitHubPersonalLedgerDay('?')}` : '';
   const dated = reported ? `UNION ALL ${projection}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.charge_period_start IS NULL AND m.reported_date >= ? AND m.reported_date < ? AND m.observed_at <= ?
@@ -421,7 +439,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.metric_id = '${moonshotDailyCharge}' AND c.provider_id = 'moonshot'
       AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ? ${commonScope}` : '';
-  return db.prepare(`${projection}
+  return db.prepare(`${githubScopes} ${projection}
     WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
@@ -430,7 +448,8 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
       (((m.grain = 'daily' OR m.metric_id = '${falInvoiceCharge}') AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)
-    .bind(asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf] : []),...scopeArgs,
+    .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),
+      asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
         periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : []));
 }

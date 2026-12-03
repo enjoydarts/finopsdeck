@@ -110,6 +110,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const exported = params.collection === 'exports';
       const points = await queryMetrics(db, {
         connectionId, window: window ?? undefined, history: Boolean(window) || exported, kinds,
+        ...(exported ? { includeSupersededGitHubPersonal: true } : {}),
         offset: exported ? 0 : page.offset, limit: exported ? 1001 : page.limit + 1
       });
       if (!exported) return queryPage(points, page, asOf);

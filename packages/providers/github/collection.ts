@@ -1,4 +1,4 @@
-import { createProviderHttp, decimal, object, ProviderError, validateCredentials,
+import { createProviderHttp, decimal, object, previousUtcDay, ProviderError, validateCredentials,
   type CollectionPage, type CollectionSource, type Manifest } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from '../src/collectors.ts'
 import { githubAccountIdPattern, githubAiMetricIds, githubAiUsageAdapter, githubBudgetMetricIds, githubBudgetPage, githubBudgetsAdapter,
@@ -11,6 +11,7 @@ const organizationReports: readonly Report[] = [
   {id:'usage_summary',adapter:githubUsageSummaryAdapter,metricIds:githubSummaryMetricIds}
 ]
 const budgetReport = {id:'budgets',adapter:githubBudgetsAdapter,metricIds:githubBudgetMetricIds}
+const dailyCostMetricId = 'github.daily_metered_cost'
 
 async function readPersonalAccount(manifest: Manifest, stored: Record<string,string>, fetcher: typeof fetch) {
   const {githubUserId, ...credentials} = stored
@@ -57,28 +58,46 @@ function reportError(cause: unknown, personal: boolean) {
 }
 
 async function collectReports(manifest: Manifest, credentials: Record<string,string>, asOf: string,
-  fetcher: typeof fetch, resourceId: string, reports: readonly Report[], personal: boolean): Promise<CollectionPage> {
+  fetcher: typeof fetch, resourceId: string, reports: readonly Report[], personal: boolean,
+  receivedAt?: () => string): Promise<CollectionPage> {
   const ctx = {manifest,asOf,resourceId}
-  const results = await Promise.allSettled(reports.map(async ({adapter}) => {
+  const results = await Promise.allSettled(reports.map(async ({id,adapter}) => {
     const http = createProviderHttp(manifest,adapter,credentials,fetcher,undefined,asOf)
-    const payload = adapter === githubBudgetsAdapter ? await readBudgets(http) : object(await http.get())
+    const payload: Record<string,unknown> = adapter === githubBudgetsAdapter ? await readBudgets(http) : object(await http.get())
     const raw = adapter.decode(payload,ctx)
     const points = raw.length ? observations(ctx,raw) : []
-    return personal ? points.map(point => point.resourceId !== resourceId ? point : {
+    let window: CollectionPage['completedDailyCostWindow']
+    if (personal && id === githubPersonalSummarySource && Array.isArray(payload.usageItems)) {
+      const {periodStart,periodEnd} = previousUtcDay(asOf)
+      const hasTotal = points.some(point => point.metricId === dailyCostMetricId && point.resourceId === resourceId)
+      window = {
+        start:periodStart.slice(0,10),end:periodEnd.slice(0,10),
+        accountReceipt:{
+          billingAccountId:resourceId,observedAt:receivedAt?.() ?? asOf,
+          completeness:hasTotal ? 'complete' : payload.usageItems.length ? 'partial' : 'unknown'
+        }
+      }
+    }
+    const observedAt = window?.accountReceipt?.observedAt
+    return {window,points:personal ? points.map(point => point.resourceId !== resourceId ? point : {
       ...point,coverage:'account' as const,
-      ...(point.metricId === 'github.daily_metered_cost' ? {costEvidence:{billingAccountId:resourceId}} : {})
-    }) : points
+      ...(point.metricId === dailyCostMetricId && observedAt !== undefined
+        ? {observedAt,costEvidence:{billingAccountId:resourceId}} : {})
+    }) : points}
   }))
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
   const refreshMetricIds: string[] = []
+  let completedDailyCostWindow: CollectionPage['completedDailyCostWindow']
   let failure: ProviderError | undefined
   let retryAt = 0
   for (const [index,result] of results.entries()) {
     const {id,metricIds} = reports[index]!
     if (result.status === 'fulfilled') {
-      points.push(...result.value)
-      sources.push({id,status:result.value.length ? 'available' : 'no_data'})
+      const report = result.value
+      points.push(...report.points)
+      completedDailyCostWindow ??= report.window
+      sources.push({id,status:report.points.length ? 'available' : 'no_data'})
       refreshMetricIds.push(...metricIds.map(metric => manifest.id + '.' + metric))
     } else {
       const error = reportError(result.reason,personal)
@@ -88,19 +107,20 @@ async function collectReports(manifest: Manifest, credentials: Record<string,str
     }
   }
   if (!refreshMetricIds.length) throw new ProviderError(failure!.code,retryAt || undefined,failure!.httpStatus,sources)
-  return {observations:points,sources,refreshMetricIds,...(failure ? {error:failure.code} : {}),...(retryAt ? {retryAt} : {})}
+  return {observations:points,sources,refreshMetricIds,...(completedDailyCostWindow ? {completedDailyCostWindow} : {}),
+    ...(failure ? {error:failure.code} : {}),...(retryAt ? {retryAt} : {})}
 }
 
 /** Both historical reads and organization connection validation omit the current budget list. */
 export async function collectGitHubBilling(manifest: Manifest, credentials: Record<string,string>, asOf: string,
-  fetcher: typeof fetch, kind: 'snapshot' | 'usage'): Promise<CollectionPage> {
+  fetcher: typeof fetch, kind: 'snapshot' | 'usage', receivedAt?: () => string): Promise<CollectionPage> {
   if (credentials.username !== undefined || credentials.githubUserId !== undefined) {
     const account = await readPersonalAccount(manifest,credentials,fetcher).catch(cause => {
       const error = reportError(cause,true)
       const sources = [githubPersonalCreditsSource,githubPersonalSummarySource].map(id => ({id,status:'unavailable' as const,error:error.code}))
       throw new ProviderError(error.code,error.retryAt,error.httpStatus,sources)
     })
-    return collectReports(manifest,account.credentials,asOf,fetcher,'user/' + account.id,githubPersonalReports(account.login),true)
+    return collectReports(manifest,account.credentials,asOf,fetcher,'user/' + account.id,githubPersonalReports(account.login),true,receivedAt)
   }
   validateCredentials(manifest,credentials)
   if (!githubLoginPattern.test(credentials.organization ?? '')) throw new ProviderError('invalid_credentials')

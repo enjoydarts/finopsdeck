@@ -7,12 +7,14 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { decryptCredentials } from '../../../packages/core/src/security.ts';
+import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const token = () => randomBytes(32).toString('base64url');
 
-test('GitHub personal wizard isolates scope and only rotates tokens for the verified account', { timeout: 30_000 }, async () => {
+test('GitHub personal wizard and billing readers isolate verified accounts', { timeout: 30_000 }, async () => {
   const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-github-personal-'));
@@ -143,8 +145,99 @@ test('GitHub personal wizard isolates scope and only rotates tokens for the veri
     assert.equal(replacement.status, 200);
     assert.doesNotMatch(await replacement.text(), /fixture-replacement-token/);
     assert.deepEqual(await readCredentials(), { apiKey: 'fixture-replacement-token', username: 'fixture-renamed', githubUserId: '123' });
+
+    await assertBillingCoverage(DB, request, cookie, connectionId, base);
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });
   }
 });
+
+async function assertBillingCoverage(db, request, cookie, connectionId, origin) {
+  const payer = 'user/123';
+  const otherPayer = 'user/345';
+  const receiptConnection = 'e1000000-0000-4000-8000-000000000001';
+  const otherConnection = 'e1000000-0000-4000-8000-000000000002';
+  const metric = 'github.daily_metered_cost';
+  const start = '2026-11-29T00:00:00.000Z';
+  const end = '2026-11-30T00:00:00.000Z';
+  const firstRead = '2026-11-30T01:00:00.000Z';
+  const emptyRead = '2026-11-30T02:00:00.000Z';
+  const zeroRead = '2026-11-30T03:00:00.000Z';
+  const firstAmount = '9.00000000000000001';
+  const otherAmount = '7.25';
+
+  const newConnection = db.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'github',?,'connected',?,?)`);
+  await db.batch([
+    newConnection.bind(receiptConnection, 'Second connection for the same GitHub payer', start, Date.now() + 3600000),
+    newConnection.bind(otherConnection, 'Different GitHub payer', start, Date.now() + 3600000)
+  ]);
+  const record = db.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,reported_cost,
+      completeness,observed_at)
+    VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account',?,?,?)
+    ON CONFLICT (connection_id,source_record_key) DO UPDATE
+      SET reported_cost=excluded.reported_cost,observed_at=excluded.observed_at`);
+  const recordFor = async (id, resource, value, observedAt) => {
+    const billingAccountKey = await accountKey('github',resource);
+    const version = value === null ? 'github/personal-absence' : 'github/1';
+    const sourceKey = JSON.stringify(value === null
+      ? [version,billingAccountKey,start] : [metric,resource,'USD',start,end]);
+    return record.bind(id, sourceKey, version, githubPersonalSummaryUrl, billingAccountKey,
+      start, end, value === null ? resource : null, metric, value, value === null ? 'unknown' : 'complete', observedAt);
+  };
+  const reading = (table, current = '') => db.prepare(`INSERT INTO ${table} (connection_id,resource_id,metric_id,kind,value,unit,
+      currency,source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?,?,'cost',?,'money','USD','api','actual','account','complete',?,?,?) ${current}`);
+  const observation = reading('observations');
+  const current = reading('metric_current', `ON CONFLICT (connection_id,resource_id,metric_id,currency)
+    DO UPDATE SET value=excluded.value,observed_at=excluded.observed_at,period_start=excluded.period_start,period_end=excluded.period_end`);
+  const writeTotal = async (id, resource, value, observedAt) => {
+    const fields = [id, resource, metric, value, observedAt, start, end];
+    await db.batch([observation.bind(...fields), current.bind(...fields), await recordFor(id,resource,value,observedAt)]);
+  };
+  await writeTotal(connectionId,payer,firstAmount,firstRead);
+  await writeTotal(otherConnection,otherPayer,otherAmount,firstRead);
+
+  const from = '2026-11-30';
+  const to = '2026-12-01';
+  const json = async (path, args) => {
+    const response = await request(path + '?' + new URLSearchParams(args), { headers: { cookie, accept: 'application/json' } });
+    assert.equal(response.status,200);
+    return (await response.json()).data;
+  };
+  const totals = rows => rows.filter(row => row.metricId === metric).map(row => [row.resourceId,row.value,row.observedAt]);
+  const readCurrent = id => json('/api/v1/costs',{ connectionId:id }).then(totals);
+  const readHistory = () => json('/api/v1/costs',{ connectionId, from, to }).then(totals);
+  const readRaw = () => json('/api/v1/exports',{ connectionId, from, to }).then(totals);
+  const readMcpHistory = async () => {
+    const response = await request('/mcp', {
+      method: 'POST',
+      headers: { cookie, origin, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+        params:{name:'get_cost_history',arguments:{connectionId,metricId:metric,from,to}}})
+    });
+    assert.equal(response.status,200);
+    return totals((await response.json()).result.structuredContent.data);
+  };
+
+  const original = [payer,firstAmount,firstRead];
+  assert.deepEqual(await readCurrent(connectionId),[original]);
+  assert.deepEqual(await readHistory(),[original]);
+
+  // A receipt from another connection for the same payer leaves only the raw evidence.
+  await (await recordFor(receiptConnection,payer,null,emptyRead)).run();
+  assert.deepEqual(await readCurrent(connectionId),[]);
+  assert.deepEqual(await readHistory(),[]);
+  assert.deepEqual(await readMcpHistory(),[]);
+  assert.deepEqual(await readRaw(),[original]);
+  assert.deepEqual(await readCurrent(otherConnection),[[otherPayer,otherAmount,firstRead]]);
+
+  await writeTotal(connectionId,payer,'0',zeroRead);
+  const zero = [payer,'0',zeroRead];
+  assert.deepEqual(await readCurrent(connectionId),[zero]);
+  assert.deepEqual(await readHistory(),[zero]);
+  assert.deepEqual(await readMcpHistory(),[zero]);
+  assert.deepEqual(await readRaw(),[zero,original]);
+}

@@ -100,6 +100,16 @@ test('GitHub personal account duplicates are withheld from project attribution w
   }
   const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
   assert.deepEqual((await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10})).map(({point}) => point.connectionId),['c-person','d-org']);
+  db.exec(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('b-person','absent','github/personal-absence','provider_api',
+      'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-a-user',
+      lower(hex(zeroblob(32))),'USD','2026-02-05T00:00:00.000Z','2026-02-06T00:00:00.000Z','user/55',
+      'github.daily_metered_cost','daily','account','unknown','2026-02-08T00:00:00.000Z');
+    UPDATE observations SET observed_at='2026-02-09T00:00:00.000Z',value='0' WHERE connection_id='a-person'`);
+  const restored = await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10});
+  assert.deepEqual(restored.map(({point}) => [point.connectionId,point.value]).sort(),
+    [['a-person','0'],['c-person','5'],['d-org','5']]);
 });
 
 test('UpCloud history withholds unverified combined account scope while keeping a selected connection readable', async () => {

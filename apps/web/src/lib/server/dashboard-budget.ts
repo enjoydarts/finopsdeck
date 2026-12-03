@@ -1,3 +1,4 @@
+import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
@@ -31,7 +32,8 @@ type BudgetReading = Omit<DashboardBudgetRow,'difference'|'state'|'periodStart'|
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
-  // Read in the rule primary-key order. Both evidence lookups are point seeks.
+  // The cached daily budget includes all earlier days in its month. A peer can withdraw a constituent day
+  // after assessment, including when an older receipt commits late.
   const {results} = await db.prepare(`
     SELECT r.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId, c.status,
       r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold,
@@ -46,6 +48,17 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       AND a.generation = c.generation AND a.period_start = ?1 AND a.period_end = ?2 AND a.observed_at BETWEEN ?1 AND ?3
       AND m.observed_at = a.observed_at AND m.value = a.point_value AND m.period_start = a.point_period_start
       AND m.period_end = a.point_period_end AND m.provider_updated_at IS a.point_provider_updated_at
+      AND (m.metric_id <> '${githubPersonalMeteredMetric}' OR m.resource_id NOT GLOB 'user/*' OR m.coverage <> 'account' OR m.currency <> 'USD' OR NOT EXISTS (
+        SELECT 1 FROM cost_records absent WHERE ${githubPersonalAbsence('absent')}
+          AND absent.resource_id = m.resource_id AND absent.charge_period_start BETWEEN a.period_start AND a.point_period_start
+          AND absent.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',absent.charge_period_start,'+1 day')
+          AND absent.observed_at <= ?3 AND (absent.observed_at >= a.observed_at OR
+            (absent.charge_period_start < a.point_period_start AND NOT EXISTS (
+              SELECT 1 FROM observations day WHERE day.connection_id = m.connection_id AND day.resource_id = m.resource_id
+                AND day.metric_id = m.metric_id AND day.currency = m.currency AND day.coverage = m.coverage
+                AND day.period_start = absent.charge_period_start AND day.period_end = absent.charge_period_end
+                AND day.kind = 'cost' AND day.unit = 'money' AND day.source = 'api' AND day.quality = 'actual'
+                AND day.completeness = 'complete' AND day.observed_at > absent.observed_at AND day.observed_at < a.observed_at)))))
     WHERE c.provider_id IN (SELECT value FROM json_each(?4))
     ORDER BY r.connection_id, r.resource_id, r.metric_id, r.currency LIMIT ?5
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();

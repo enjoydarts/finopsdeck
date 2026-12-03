@@ -4,6 +4,7 @@ import { collectProviderHistory, collectProviderPage, discoverConnectionCapabili
 import { mapCostRecords } from '../src/cost-mapping.ts'
 
 const asOf = '2026-12-01T02:00:00.000Z'
+const received = '2026-12-01T02:00:01.432Z'
 const stamp = '2026-11-30T00:00:00.000Z'
 const credentials = {username:'octocat',apiKey:'fixture-personal-token'}
 const profile = {login:'Octocat',id:1234,type:'User'}
@@ -71,6 +72,53 @@ test('billing history follows the verified account through a handle change and k
   assert.equal(before?.reportedCost,'0')
   assert.equal(after?.sourceRecordKey,before?.sourceRecordKey)
   assert.equal(after?.billingAccountKey,before?.billingAccountKey)
+  assert.deepEqual(renamed.completedDailyCostWindow,{
+    start:'2026-11-30',end:'2026-12-01',accountReceipt:{billingAccountId:'user/1234',observedAt:asOf,completeness:'complete'}
+  })
+  assert.ok(renamed.observations.every(point => point.observedAt === asOf))
+})
+
+test('personal daily summary classifies its receipt from the normalized account total', async () => {
+  for (const [usageItems,completeness,value] of [
+    [[line],'complete','0'],
+    [[{...line,netAmount:-2.125}],'complete','-2.125'],
+    [[{product:line.product,sku:line.sku,unitType:line.unitType}],'partial',undefined],
+    [[],'unknown',undefined]
+  ] as const) {
+    const page = await collectProviderPage('github',credentials,asOf,undefined,github({
+      summary:Response.json(personalReport([...usageItems]))
+    }),() => received)
+    assert.deepEqual(page.completedDailyCostWindow,{
+      start:'2026-11-30',end:'2026-12-01',accountReceipt:{billingAccountId:'user/1234',observedAt:received,completeness}
+    })
+    const total = page.observations.find(point => point.metricId === 'github.daily_metered_cost')
+    assert.equal(total?.value,value)
+    assert.equal(total?.observedAt,value === undefined ? undefined : received)
+  }
+})
+
+test('personal history stamps the daily aggregate while the independent AI response is pending', async () => {
+  const fixture = github()
+  const ai = Promise.withResolvers<void>()
+  const timestamps: string[] = []
+  const read = collectProviderHistory('github',credentials,'2026-11-30',asOf,async (input,init) => {
+    if (String(input).includes('/ai_credit/usage')) await ai.promise
+    return fixture(input,init)
+  },undefined,() => {
+    timestamps.push(received)
+    return received
+  })
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve))
+    assert.deepEqual(timestamps,[received])
+  } finally {
+    ai.resolve()
+  }
+  const page = await read
+  assert.equal(page.completedDailyCostWindow?.accountReceipt?.observedAt,received)
+  for (const point of page.observations) {
+    assert.equal(point.observedAt,point.metricId === 'github.daily_metered_cost' ? received : asOf)
+  }
 })
 
 test('invalid and cross-account personal credentials never request a billing report', async () => {
@@ -88,15 +136,25 @@ test('personal collection retains clean credit rows independently of summary fai
   for (const summary of [
     Response.json(personalReport([line],{user:'foreign'})),
     Response.json(personalReport([line],{organization:'org'})),
+    Response.json(personalReport([line],{timePeriod:{...date,day:29}})),
     Response.json(personalReport([line],{currency:'EUR'})),
     Response.json(personalReport([line]),{headers:{link:'<https://api.github.com>; rel="next"'}}),
+    new Response(null,{status:403}),
     new Response(null,{status:429,headers:{'retry-after':'60'}}),
     Response.json(personalReport([{...line,netAmount:null}])),
     Response.json(personalReport([]))
   ]) {
-    const page = await collectProviderPage('github',credentials,asOf,undefined,github({summary}))
+    let receipts = 0
+    const page = await collectProviderPage('github',credentials,asOf,undefined,github({summary}),() => {
+      receipts++
+      return received
+    })
     assert.equal(page.observations.find(o => o.metricId === 'github.daily_metered_cost'),undefined)
     assert.equal(page.observations.find(o => o.metricId === 'github.daily_ai_credit_cost')?.value,'1')
+    if (page.sources?.find(source => source.id === 'personal_usage_summary')?.status === 'unavailable') {
+      assert.equal(page.completedDailyCostWindow,undefined)
+      assert.equal(receipts,0)
+    }
     if (summary.status === 429) {
       assert.equal(page.error,'rate_limited')
       assert.ok(page.retryAt)
@@ -124,6 +182,7 @@ test('a rejected date shape is distinct from a transient personal report outage'
     assert.equal(page.error,error)
     assert.deepEqual(page.sources?.find(source => source.id === 'personal_usage_summary'),
       {id:'personal_usage_summary',status:'unavailable',error})
+    assert.equal(page.completedDailyCostWindow,undefined)
     assert.ok(page.observations.some(point => point.metricId === 'github.daily_ai_credit_cost'))
   }
 })
@@ -145,5 +204,6 @@ test('a personal report timeout preserves observations from the other source', a
   t.mock.timers.tick(8_000)
   const page = await read
   assert.equal(page.error,'timeout')
+  assert.equal(page.completedDailyCostWindow,undefined)
   assert.ok(page.observations.some(point => point.metricId === 'github.daily_ai_credit_cost'))
 })

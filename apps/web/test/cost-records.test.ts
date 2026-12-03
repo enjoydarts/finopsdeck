@@ -829,6 +829,49 @@ test('a legacy GitHub organization can only overlap connections without verified
   assert.deepEqual(twoOrganizations.billable.map(row => row.connectionId),['personal']);
 });
 
+test('withdrawing the only personal GitHub day preserves independent legacy organization spend in both monthly views', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  const reads = {standalone:0,batchSizes:[] as number[]};
+  const db = monthlyCostTestDatabase(sql,reads);
+  const add = sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'github',?,'connected',?,0,'lease')`);
+  const metricId = 'github.daily_metered_cost';
+  for (const [id,personal,value] of [['org',false,'6'],['personal',true,'2']] as const) {
+    add.run(id,id,start);
+    const records = await mapCostRecords('github',id,[{...cloud,metricId,value,
+      resourceId:personal?'user/55':'organization/org',costEvidence:personal?{billingAccountId:'user/55'}:undefined}]);
+    for (const write of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'lease'},records)) await write.run();
+  }
+  sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,scope,grain,completeness,observed_at)
+    SELECT connection_id,json_array('github/personal-absence',billing_account_key,charge_period_start),'github/personal-absence',
+      source_type,source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,'user/55',
+      metric_id,scope,grain,'unknown',observed_at FROM cost_records WHERE connection_id='personal'`).run();
+  const now = new Date(observedAt);
+  const independent = [{currency:'USD',amount:'6'}];
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,independent);
+  assert.deepEqual(reads,{standalone:1,batchSizes:[3]});
+  const selected = ['org','personal'];
+  assert.deepEqual((await loadProviderSpend(db,'github',selected,{now})).reportedTotals,independent);
+  assert.deepEqual(reads,{standalone:4,batchSizes:[3]});
+  sql.exec("DELETE FROM cost_records WHERE connection_id='personal' AND mapping_version='github/1'");
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,independent,'a missing first day still proves personal scope');
+  add.run('unresolved','unresolved',start);
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,[]);
+  assert.deepEqual((await loadProviderSpend(db,'github',selected,{now})).reportedTotals,independent);
+  assert.deepEqual((await loadProviderSpend(db,'github',[...selected,'unresolved'],{now})).reportedTotals,[]);
+  const history = await mapCostRecords('github','unresolved',[{...cloud,metricId,resourceId:'user/99',value:'2',
+    costEvidence:{billingAccountId:'user/99'},periodStart:'2026-10-23T00:00:00.000Z',periodEnd:'2026-10-24T00:00:00.000Z',
+    observedAt:'2026-10-24T12:00:00.000Z'}]);
+  for (const write of costRecordWrites(db,{connectionId:'unresolved',generation:0,leaseToken:'lease'},history)) await write.run();
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,independent,'prior personal charges establish scope without entering this month');
+  sql.exec("UPDATE cost_records SET source_ref='unknown' WHERE connection_id='unresolved'");
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).collected.totals,[],'an unverified source cannot attest to personal scope');
+});
+
 test('OpenRouter migration retains legacy readings and excludes unconfirmed account scope from totals', async () => {
   using sql = new DatabaseSync(':memory:');
   const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));

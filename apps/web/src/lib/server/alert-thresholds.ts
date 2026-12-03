@@ -1,3 +1,4 @@
+import { activeGitHubPersonalDay, githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import type { ProviderObservation } from '../../../../../packages/plugin-sdk/src/types.ts';
@@ -111,7 +112,7 @@ export async function budgetRuleSettings(db: D1Database) {
   const [costs, rules] = await Promise.all([
     db.prepare(`
       SELECT costs.*, c.label, c.provider_id AS providerId
-      FROM (SELECT ${costColumns} FROM metric_current WHERE ${actualCost}) costs
+      FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${actualCost}) costs
       JOIN connections c ON c.id = costs.connectionId
       ORDER BY c.label, c.id, costs.metricId, costs.resourceId, costs.currency
     `).all<CurrentCost & LabeledConnection>(),
@@ -174,12 +175,12 @@ export async function saveBudgetRule(
   const key = [target.connectionId, target.resourceId, target.metricId, target.currency];
   const cost = await db.prepare(`
     SELECT costs.*, c.provider_id AS providerId
-    FROM (SELECT ${costColumns} FROM metric_current WHERE ${actualCost} AND connection_id = ? AND resource_id = ?
+    FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${actualCost} AND connection_id = ? AND resource_id = ?
       AND metric_id = ? AND currency = ?) costs JOIN connections c ON c.id = costs.connectionId
   `).bind(...key).first<CurrentCost & { providerId: string }>();
   const window = cost && budgetWindow(cost);
   if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
-  const costStillCurrent = `SELECT 1 FROM metric_current WHERE connection_id = ?1 AND resource_id = ?2
+  const costStillCurrent = `SELECT 1 FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND connection_id = ?1 AND resource_id = ?2
     AND metric_id = ?3 AND currency = ?4 AND observed_at = ?9 AND coverage = ?5 AND ${actualCost}`;
   const args = [...key, cost.coverage, window.measurement, threshold, Number(notify), cost.observedAt, crypto.randomUUID()];
   if (!revision) {
@@ -218,6 +219,7 @@ interface ThresholdSample {
   end: string;
   crossed: Array<{ id: string; threshold: string }>;
   recovered: string[];
+  personalDayReceipts?: [string,string][];
 }
 
 function quotaSamples(providerId: string, points: readonly ProviderObservation[], settings: QuotaSettings): ThresholdSample[] {
@@ -264,7 +266,9 @@ async function monthToDateCost(db: D1Database, rule: BudgetRule, point: Provider
     `).bind(...key, periodStart, periodEnd, observedAt).first<{ updatedAt: string }>();
     if (newest && newest.updatedAt > providerUpdatedAt) return null;
   }
-  if (window.measurement === 'monthly' || periodStart === window.start) return point.value;
+  if (window.measurement === 'monthly' || periodStart === window.start) return {amount:point.value};
+  const personal = point.metricId === githubPersonalMeteredMetric && point.resourceId.startsWith('user/') &&
+    point.coverage === 'account' && point.currency === 'USD';
 
   // Seek one indexed revision per completed bucket. A missing day or a missing currency keeps the monthly amount unknown.
   const days = (Date.parse(periodStart) - Date.parse(window.start)) / dayMilliseconds;
@@ -273,19 +277,25 @@ async function monthToDateCost(db: D1Database, rule: BudgetRule, point: Provider
       SELECT ?6, strftime('%Y-%m-%dT%H:%M:%fZ', ?6, '+1 day')
       UNION ALL SELECT end, strftime('%Y-%m-%dT%H:%M:%fZ', end, '+1 day') FROM days WHERE end < ?7
     )
-    SELECT (SELECT m.value FROM observations m WHERE m.connection_id = ?1 AND m.resource_id = ?2
+    SELECT days.start, (SELECT ${personal ? "json_array(m.value,m.observed_at)" : "m.value"} FROM observations m WHERE m.connection_id = ?1 AND m.resource_id = ?2
         AND m.metric_id = ?3 AND m.currency = ?4 AND m.coverage = ?5 AND m.period_start = days.start AND m.period_end = days.end
-        AND m.observed_at >= days.end AND m.observed_at < ?8 AND ${actualCost}
+        AND m.observed_at >= days.end AND m.observed_at < ?8 AND ${actualCost} ${personal ? 'AND ' + activeGitHubPersonalDay() : ''}
       ORDER BY ${providerRevision} DESC, m.observed_at DESC LIMIT 1) AS amount
     FROM days
-  `).bind(...key, window.start, periodStart, observedAt).all<{ amount: string | null }>();
+  `).bind(...key, window.start, periodStart, observedAt).all<{ start:string; amount:string|null }>();
   if (results.length !== days) return null;
   let total = point.value;
-  for (const { amount } of results) {
+  // Recheck these receipts in the alert write transaction if a peer withdraws a day during calculation.
+  const personalDayReceipts: [string,string][] = [];
+  for (const {start,amount} of results) {
     if (amount === null) return null;
-    total = addDecimal(total, amount);
+    if (personal) {
+      const [value,receipt] = JSON.parse(amount) as [string,string];
+      total = addDecimal(total,value);
+      personalDayReceipts.push([start,receipt]);
+    } else total = addDecimal(total,amount);
   }
-  return total;
+  return {amount:total,...(personal ? {personalDayReceipts} : {})};
 }
 
 async function budgetSamples(db: D1Database, job: CollectionJob, points: readonly ProviderObservation[]): Promise<ThresholdSample[]> {
@@ -300,12 +310,13 @@ async function budgetSamples(db: D1Database, job: CollectionJob, points: readonl
     const rule = rules.get(targetKey({ ...point, connectionId: job.connectionId }));
     const window = budgetWindow(point);
     if (!rule || !window || window.measurement !== rule.measurement || point.coverage !== rule.coverage) return null;
-    const amount = await monthToDateCost(db, rule, point, window);
-    if (amount === null) return null;
+    const assessment = await monthToDateCost(db, rule, point, window);
+    if (!assessment) return null;
+    const {amount} = assessment;
     const crossed = !subtractDecimal(amount, rule.threshold).startsWith('-');
     const recovery = subtractDecimal(amount, multiplyDecimal(rule.threshold, '0.95'));
     return {
-      kind: 'budget_threshold', point, limitMetricId: null, amount, limit: rule.threshold, revision: rule.revision,
+      kind: 'budget_threshold', point, limitMetricId: null, ...assessment, limit: rule.threshold, revision: rule.revision,
       measurement: window.measurement, start: window.start, end: window.end,
       crossed: crossed ? [{ id: crypto.randomUUID(), threshold: rule.threshold }] : [],
       recovered: recovery === '0' || recovery.startsWith('-') ? [rule.threshold] : []
@@ -345,6 +356,13 @@ export async function thresholdAlertWrites(
     WHERE c.id = ?2 AND c.generation = ?3 AND c.lease_token = ?4 AND c.provider_id = ?6 AND c.status <> 'paused'
       AND (c.last_collected_at IS NULL OR c.last_collected_at < ?5)
       AND m.source = 'api' AND m.quality = 'actual' AND m.completeness = 'complete'
+      AND ${activeGitHubPersonalDay()}
+      AND (j.value -> '$.personalDayReceipts' IS NULL OR NOT EXISTS (
+        SELECT 1 FROM json_each(j.value,'$.personalDayReceipts') day CROSS JOIN cost_records absent
+          ON ${githubPersonalAbsence('absent')} AND absent.resource_id = m.resource_id
+          AND absent.charge_period_start = day.value ->> '$[0]'
+          AND absent.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',absent.charge_period_start,'+1 day')
+          AND absent.observed_at >= day.value ->> '$[1]'))
       AND m.kind = j.value ->> '$.point.kind' AND m.unit = j.value ->> '$.point.unit'
       AND (
         (j.value ->> '$.kind' = 'quota_threshold'
