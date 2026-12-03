@@ -66,6 +66,7 @@
     <p class="page-description">{t(locale, 'invoiceImport.description')}</p>
   </div>
   <div class="action-row">
+    <a class="button button-secondary" href="/costs/imports/aws">{t(locale, 'awsFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/azure">{t(locale, 'azureFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/google-cloud">{t(locale, 'gcpBilling.title')}</a>
     <a class="button button-secondary" href="/costs/imports/focus">{t(locale, 'focusInvoice.title')}</a>

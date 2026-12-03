@@ -69,6 +69,7 @@
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
+    <a class="button button-secondary" href="/costs/imports/aws">{t(data.locale, 'awsFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/azure">{t(data.locale, 'azureFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/google-cloud">{t(data.locale, 'gcpBilling.title')}</a>
   </div>

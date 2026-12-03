@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync, type SQLInputValue} from 'node:sqlite';
+import {test} from 'node:test';
+import {gzipSync} from 'node:zlib';
+import {createToken} from '../../../packages/core/src/security.ts';
+import {
+  awsFocusPreviewFormLimit, confirmAwsFocusImport, createAwsFocusPreview, listAwsFocusImports,
+  loadAwsFocusImport, loadAwsFocusSource, undoAwsFocusImport
+} from '../src/lib/server/aws-focus-imports.ts';
+
+const origin = 'https://admin.example';
+const now = '2026-12-03T00:00:00.000Z';
+const arn = 'arn:aws:bcm-data-exports:us-east-1:111122223333:export/demo-12345678-1234-1234-1234-123456789012';
+const row = {
+  BillingAccountId:'444455556666', BillingAccountType:'Management Account', SubAccountId:'', BillingCurrency:'USD',
+  BillingPeriodStart:'2026-11-01T00:00:00Z', BillingPeriodEnd:'2026-12-01T00:00:00Z',
+  ChargePeriodStart:'2026-11-01T00:00:00Z', ChargePeriodEnd:'2026-11-02T00:00:00Z',
+  InvoiceId:'', ChargeCategory:'Usage', ChargeClass:'', ServiceName:'Amazon EC2', ResourceId:'',
+  CapacityReservationStatus:'', x_ServiceCode:'AmazonEC2', BilledCost:'-0.03', EffectiveCost:'0.02',
+  ContractedCost:'0.1', ListCost:'0.2'
+};
+
+function exportRun(executionId = 'run-1', groups = [['Amazon EC2']], exportArn = arn, month = '2026-11') {
+  const columns = Object.keys(row).map(name => ({
+    name,type:name.endsWith('Cost') ? 'double' : /(?:Start|End)$/.test(name) ? 'timestamp_milliseconds' : 'string'
+  }));
+  const parts = groups.map((group,index) => {
+    const name = 'demo-' + String(index+1).padStart(5,'0') + '.csv.gz';
+    const periodEnd = new Date(month+'-01T00:00:00Z');
+    periodEnd.setUTCMonth(periodEnd.getUTCMonth()+1);
+    const lines = group.map(ServiceName => Object.values({...row,ServiceName,
+      BillingPeriodStart:month+'-01T00:00:00Z',BillingPeriodEnd:periodEnd.toISOString().replace('.000Z','Z'),
+      ChargePeriodStart:month+'-01T00:00:00Z',ChargePeriodEnd:month+'-02T00:00:00Z'
+    }).join(','));
+    const csv = [columns.map(column => column.name).join(','),...lines].join('\r\n') + '\r\n';
+    return {name,gzip:gzipSync(csv).toString('base64')};
+  });
+  const manifest = JSON.stringify({
+    exportArn,executionId,columns,additionalInfo:{rowCount:groups.flat().length},
+    dataFiles:parts.map(({name}) => 's3://example-bucket/prefix/demo/data/BILLING_PERIOD='+month+'/' + name)
+  },null,2) + '\n';
+  return {manifest,parts};
+}
+
+function fixture() {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0071_aws_focus_imports.sql',import.meta.url),'utf8'));
+  function prepare(query:string, args:SQLInputValue[] = []) {
+    const statement = sql.prepare(query);
+    return {
+      bind:(...values:SQLInputValue[]) => prepare(query,values),
+      first:async () => statement.get(...args) ?? null,
+      all:async () => ({results:statement.all(...args)}),
+      run:async () => ({meta:statement.run(...args)})
+    };
+  }
+  const db = {prepare} as unknown as D1Database;
+  const key = createToken();
+  const tryPreview = (source:ReturnType<typeof exportRun>) => createAwsFocusPreview(db,key,origin,source,now);
+  async function preview(source:ReturnType<typeof exportRun>) {
+    const result = await tryPreview(source);
+    if (result.state !== 'ready') assert.fail(JSON.stringify(result));
+    return result.preview;
+  }
+  const confirm = (token:string, when = now) => confirmAwsFocusImport(db,key,origin,token,when);
+  async function save(source:ReturnType<typeof exportRun>) {
+    const result = await confirm((await preview(source)).token);
+    if (result.state !== 'saved') assert.fail(JSON.stringify(result));
+    return result.id;
+  }
+  return {db,key,sql,tryPreview,preview,confirm,save,[Symbol.dispose]:() => sql.close()};
+}
+
+test('preview is read-only and confirmation retains exact original files, costs, and paged rows',async () => {
+  using f = fixture();
+  const source = exportRun('run-1',[Array(50).fill('Amazon EC2'),['=formula','Amazon EC2']]);
+  const draft = await f.preview(source);
+  assert.deepEqual(draft.scope,{exportArn:arn,billingMonth:'2026-11'});
+  assert.equal(draft.rowCount,52);
+  assert.equal(draft.rows.length,50);
+  assert.deepEqual((await listAwsFocusImports(f.db)).items,[]);
+  const [saved,retry] = await Promise.all([f.confirm(draft.token),f.confirm(draft.token)]);
+  if (saved.state !== 'saved') assert.fail(JSON.stringify(saved));
+  assert.deepEqual(retry,saved);
+  const first = await loadAwsFocusImport(f.db,saved.id);
+  assert.deepEqual(first?.rows,draft.rows);
+  assert.deepEqual(first?.totals,draft.totals);
+  assert.deepEqual(draft.totals,[{billingAccountId:row.BillingAccountId,currency:'USD',
+    billingStart:row.BillingPeriodStart,billingEnd:row.BillingPeriodEnd,lines:52,
+    billed:'-1.56',effective:'1.04',contracted:'5.2',list:'10.4'}]);
+  assert.equal(first?.batch.rowCount,52);
+  const page = await loadAwsFocusImport(f.db,saved.id,999);
+  assert.equal(page?.page,2);
+  assert.equal(page.totalPages,2);
+  assert.equal(page.rows.length,2);
+  assert.deepEqual(await loadAwsFocusSource(f.db,saved.id),{source:source.manifest,csvSafe:true});
+  for (const [index,part] of source.parts.entries()) {
+    assert.deepEqual(await loadAwsFocusSource(f.db,saved.id,part.name),{source:part.gzip,csvSafe:index===0});
+  }
+  assert.equal(await loadAwsFocusSource(f.db,saved.id,'other.csv.gz'),null);
+  assert.equal(await loadAwsFocusSource(f.db,'unknown',source.parts[0]!.name),null);
+  assert.equal(await loadAwsFocusImport(f.db,'unknown'),null);
+  assert.deepEqual(await f.tryPreview({...source,parts:[...source.parts].reverse()}),{state:'unchanged'});
+});
+
+test('independent previews racing for an execution preserve the winning receipt and reject changed bytes',async () => {
+  using f = fixture();
+  const original = exportRun();
+  const changed = {...original,manifest:' ' + original.manifest};
+  const [a,b,c] = await Promise.all([f.preview(original),f.preview(original),f.preview(changed)]);
+  const [first,second] = await Promise.all([f.confirm(a.token),f.confirm(b.token)]);
+  assert.deepEqual([first.state,second.state].sort(),['saved','unchanged']);
+  assert.deepEqual(await f.confirm(c.token),{state:'conflict'});
+  assert.deepEqual(await f.tryPreview(changed),{state:'conflict'});
+  // Changing the GZIP modification time leaves every expanded CSV byte unchanged.
+  const gzip = Buffer.from(original.parts[0]!.gzip,'base64');
+  gzip.writeUInt32LE(1,4);
+  assert.deepEqual(await f.tryPreview({...original,parts:[{name:original.parts[0]!.name,gzip:gzip.toString('base64')}]}),
+    {state:'conflict'});
+  const invoice = await listAwsFocusImports(f.db);
+  assert.equal(invoice.items.length,1);
+  assert.equal((await loadAwsFocusSource(f.db,invoice.items[0]!.id))?.source,original.manifest);
+
+  const left = await f.preview(exportRun('run-2',[['first']]));
+  const right = await f.preview(exportRun('run-2',[['second']]));
+  assert.deepEqual((await Promise.all([f.confirm(left.token),f.confirm(right.token)])).map(r=>r.state).sort(),['conflict','saved']);
+});
+
+test('undo erases original artifacts and report and durably prevents confirmation for the same execution',async () => {
+  using f = fixture();
+  const source = exportRun();
+  const draft = await f.preview(source);
+  const result = await f.confirm(draft.token);
+  if (result.state !== 'saved') assert.fail(JSON.stringify(result));
+  const {id} = result;
+  assert.equal(await undoAwsFocusImport(f.db,id,'2026-12-02T23:59:00.000Z'),false);
+  assert.equal(await undoAwsFocusImport(f.db,id,now),true);
+  const writes = f.sql.prepare('SELECT total_changes() AS writes').get()!.writes;
+  assert.equal(await undoAwsFocusImport(f.db,id,'2026-12-03T00:01:00.000Z'),true);
+  assert.equal(f.sql.prepare('SELECT total_changes() AS writes').get()!.writes,writes);
+  assert.deepEqual(await f.confirm(draft.token),{state:'undone'});
+  assert.deepEqual(await f.tryPreview(source),{state:'undone'});
+  assert.equal(await loadAwsFocusSource(f.db,id),null);
+  assert.equal(await loadAwsFocusSource(f.db,id,source.parts[0]!.name),null);
+  const details = await loadAwsFocusImport(f.db,id);
+  assert.equal(details?.batch.undoneAt,now);
+  assert.equal(details.batch.rowCount,1);
+  assert.deepEqual([details.rows,details.parts,details.totals],[[],[],[]]);
+  assert.deepEqual({...f.sql.prepare('SELECT source_manifest,source_parts,report FROM aws_focus_batches WHERE id=?').get(id)},
+    {source_manifest:null,source_parts:null,report:null});
+  assert.equal(await undoAwsFocusImport(f.db,'unknown',now),false);
+  const otherArn = arn.replace('111122223333','777788889999');
+  const other = await f.save(exportRun('run-1',[['separate export']],otherArn));
+  assert.equal((await loadAwsFocusImport(f.db,other))?.batch.exportArn,otherArn);
+  const otherMonth = await f.save(exportRun('run-1',[['separate month']],arn,'2026-10'));
+  assert.equal((await loadAwsFocusImport(f.db,otherMonth))?.batch.billingMonth,'2026-10');
+});
+
+test('preview is bound to origin and expiry and snapshots caller-owned data before asynchronous decoding',async () => {
+  using f = fixture();
+  const upload = exportRun();
+  const {manifest,parts} = structuredClone(upload);
+  const pending = f.preview(upload);
+  upload.parts[0]!.gzip = 'not valid';
+  upload.manifest = '{}';
+  const draft = await pending;
+  assert.deepEqual(await f.confirm(draft.token,'2026-12-03T00:15:00.000Z'),{state:'expired'});
+  assert.deepEqual(await confirmAwsFocusImport(f.db,f.key,'https://other.example',draft.token,now),{state:'expired'});
+  assert.deepEqual(await f.confirm('a'.repeat(awsFocusPreviewFormLimit+1)),{state:'expired'});
+  assert.deepEqual(await f.confirm(draft.token.slice(0,-8)),{state:'expired'});
+  assert.deepEqual(await f.confirm(draft.token+'\n'),{state:'expired'});
+  assert.deepEqual((await listAwsFocusImports(f.db)).items,[]);
+  const saved = await f.confirm(draft.token);
+  if (saved.state !== 'saved') assert.fail(JSON.stringify(saved));
+  assert.deepEqual(await loadAwsFocusSource(f.db,saved.id),{source:manifest,csvSafe:true});
+  assert.deepEqual(await loadAwsFocusSource(f.db,saved.id,parts[0]!.name),{source:parts[0]!.gzip,csvSafe:true});
+});
+
+test('bad compressed files, oversized receipts and invalid manifests never create archive rows',async () => {
+  using f = fixture();
+  const source = exportRun();
+  assert.deepEqual(await f.tryPreview({...source,parts:[{name:source.parts[0]!.name,gzip:'broken'}]}),{state:'badFile'});
+  assert.deepEqual(await f.tryPreview({...source,manifest:' '.repeat(16*1024+1)}),{state:'limit'});
+  assert.equal((await f.tryPreview({...source,manifest:'{}'})).state,'invalid');
+  assert.deepEqual((await listAwsFocusImports(f.db)).items,[]);
+});
+
+test('history keyset pagination includes distinct executions created at the same instant',async () => {
+  using f = fixture();
+  const ids:string[] = [];
+  for (let i=0;i<21;i++) ids.push(await f.save(exportRun('run-'+i)));
+  const first = await listAwsFocusImports(f.db);
+  assert.equal(first.items.length,20);
+  assert.ok(first.next);
+  const last = await listAwsFocusImports(f.db,first.next);
+  assert.equal(last.before,first.next);
+  assert.equal(last.next,null);
+  assert.deepEqual([...first.items,...last.items].map(item=>item.id).sort(),ids.sort());
+});

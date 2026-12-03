@@ -3,14 +3,12 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+  return bytes.toBase64({ alphabet: 'base64url', omitPadding: true });
 }
 
 function unbase64url(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
-  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+  return Uint8Array.fromBase64(padded);
 }
 
 export function isToken(value: unknown): value is string {

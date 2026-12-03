@@ -5,6 +5,8 @@ export const messageParamNames = {
   "anomaly.ociDetailCoverage": ["count","total"],
   "anomaly.ociDimensionSummary": ["count"],
   "anomaly.ociMoreFindings": ["shown","total"],
+  "awsFocus.downloadTextFor": ["file"],
+  "awsFocus.limits": ["columns","compressed","groups","manifest","parts","rows","size"],
   "azureFocus.limits": ["columns","manifest","parts","rows","size"],
   "azureFocus.previewRows": ["shown","total"],
   "azureFocus.rowCount": ["rows"],

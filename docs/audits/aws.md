@@ -1,4 +1,4 @@
-# AWS Free Tier provider audit
+# AWS provider audit
 
 Reviewed on 2026-11-30. FinOpsDeck reads two account-scoped Free Tier operations. AWS documents these reads as free. Eligible offers are available independently of the active Free plan credit balance. [Free Tier usage API announcement](https://aws.amazon.com/about-aws/whats-new/2023/11/aws-free-tier-usage-getfreetierusage-api/) · [Free and paid plan monitoring](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/tracking-free-tier-usage.html)
 
@@ -6,7 +6,8 @@ Reviewed on 2026-11-30. FinOpsDeck reads two account-scoped Free Tier operations
 | --- | --- | --- |
 | Balance and time to plan expiration | Experimental | Signed synthetic reads cover an active Free plan, independent optional fields, explicit zero credits, and recognized inactive or paid plans. |
 | Usage, forecast, offer inventory and allowances | Experimental | Synthetic paginated reads preserve individual offers, native quantities and estimated quality. Tests exercise separate plan and usage permissions, missing data and expired offers disappearing from inventory. |
-| Actual cost and native FOCUS | Planned | The current API covers Free Tier credits and offers. AWS invoices and FOCUS data require a separate source. |
+| Manual native FOCUS 1.2 cost and usage | Experimental | The AWS Data Exports file archive shows exact billed, effective, contracted and list costs by payer and original currency. Live AWS and invoice reconciliation remain open. |
+| Automated actual cost and native FOCUS | Planned | The Free Tier API covers credits and offers. Cost Explorer and automatic Data Exports access require separate cost and permissions review. |
 | Historical import | Planned | The integration retains its own snapshots of current Free Tier usage. |
 
 An earlier anonymous response confirmed route reachability and a workerd fixture exercised temporary credentials. This review used synthetic credentials exclusively. Comparing an authorized account's offer list and amounts to the AWS console remains open. [Verification criteria](README.md) · [Provider evidence](../../packages/providers/aws/README.md)
@@ -30,9 +31,15 @@ For each offer, service and native unit identify the measurement together with t
 
 AWS estimates both accrued usage and month-end forecasts up to three times per day. Their quality and the derived headroom carry that uncertainty. AWS can stop reporting offers that reach their limits or expire. An offer's disappearance cannot establish zero usage, billable overage or a charge. FinOpsDeck uses UTC calendar month boundaries from the snapshot and labels observation time separately. The response supplies neither exact provider update time nor a selectable historical period. The application leaves the reset timestamp empty because a calendar reporting boundary cannot establish whether a short trial renews. [AWS usage cadence, dimensions and exhausted offers](https://aws.amazon.com/blogs/aws/check-your-aws-free-tier-usage-programmatically-with-a-new-api/)
 
-Credits are a balance. Limits and forecasts are native-unit quantities. The dashboard can display each separately, while AWS billed cost, effective cost and invoice reconciliation remain unavailable. Cost Explorer is a separate billable API and requires a different authorization and economic decision. [AWS Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/) · [Dashboard series selection](../../apps/web/src/lib/server/provider-dashboard.ts)
+Credits are a balance. Limits and forecasts are native-unit quantities. The provider dashboard displays the Free Tier measures. Billed and effective costs from supplied files are available through the separate Data Exports archive. Cost Explorer is a separate billable API and requires a different authorization and economic decision. [AWS Cost Explorer pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/) · [Dashboard series selection](../../apps/web/src/lib/server/provider-dashboard.ts)
 
 Existing usage and remaining readings keep their amounts and are reclassified as estimates by migration `0027`. A complete newer offer report marks older quota pairs stale when the corresponding current usage and limit are absent. The Worker uses UTC dispatch time for the month, retries a read that crosses month-end and bounds each persisted statement by its encoded size.
+
+## Data Exports billing evidence
+
+Reviewed on 2026-12-03. In **Costs → Invoice imports → AWS Data Exports**, an administrator supplies the delivery manifest and all GZIP CSV parts for one execution. This path is scoped by export ARN, billing month and execution. The export can cover the management account's eligible organization members or the eligible period of a member account. Payer, charge interval, billing interval, currency and signed cost axes come from rows. The archived report never sums multiple executions. A source's initial monthly data may be revised upstream. [Import workflow and limits](../aws-focus-imports.md) · [Billing scope](https://docs.aws.amazon.com/cur/latest/userguide/table-dictionary-focus-1-2-aws.html) · [Refresh behavior](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-export-delivery.html)
+
+The archive has no outbound requests, API pagination or upstream retry path. The AWS operator obtains files using the appropriate permissions. S3 storage and object operations can incur AWS charges. Automated Cost Explorer calls, S3 access, released-invoice reconciliation and live credential checks remain open. The manual capability is independent of the Free Tier provider adapter and its verification status. [Manifest and file positions](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-manifest.html) · [AWS permissions](https://docs.aws.amazon.com/cur/latest/userguide/bcm-data-exports-access.html) · [AWS S3 pricing](https://aws.amazon.com/s3/pricing/)
 
 ## Failure handling and boundaries
 

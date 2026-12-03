@@ -48,6 +48,8 @@ The Azure Cost Management archive reads a native FOCUS 1.0r2 export with its man
 
 The Google Cloud Billing archive reads a BigQuery standard export result for one account and invoice month. It shows the original-currency totals before credits, signed credit offsets, and the resulting net. Charge dates and invoice month remain independent. The selected export has its own totals while live invoice reconciliation remains open. [Google Cloud Billing imports](google-cloud-billing-imports.md)
 
+The AWS Data Exports archive reads a FOCUS 1.2 manifest and all GZIP CSV parts for one billing month and execution. It reports four exact native FOCUS cost axes per payer, billing period and currency and preserves the original delivery. Individual executions remain available for review independently of posted invoice totals. Actual AWS exports and invoice reconciliation remain unverified. [AWS Data Exports billing files](aws-focus-imports.md)
+
 ### Cost changes
 
 Open **Costs → Compare cost changes** to compare two reporting windows in UTC. Choose adjacent days, adjacent seven-day spans, equal elapsed days from the start of the current and previous months, or two closed calendar months. The dates on screen are inclusive. The closed months can have different lengths. For OCI, eligible dates end at least 48 hours before the analysis, in line with the Cost Analysis publication schedule. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

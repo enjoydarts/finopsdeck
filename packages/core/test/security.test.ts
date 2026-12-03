@@ -25,6 +25,13 @@ test('binds encrypted credentials to the connection and authenticates ciphertext
   await assert.rejects(decryptCredentials(createToken(), 'abc', first));
 });
 
+test('reads the existing v1 envelope wire format with native base64', async () => {
+  const key = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+  const legacy = 'v1.KissLS4vMDEyMzQ1.kI05uk2gxc983LpgeJawfIevCe6nm7Cxai98cpzKmZdkPbAPc6K0RrVworcYaw';
+  assert.equal(isToken(key), true);
+  assert.deepEqual(await decryptCredentials(key, 'fixture', legacy), { apiKey: 'test-only fixture' });
+});
+
 test('independently validates locale, time zone and display currency', () => {
   assert.deepEqual(validatePreferences('ja', 'America/New_York', 'EUR'), {
     locale: 'ja', timeZone: 'America/New_York', displayCurrency: 'EUR'

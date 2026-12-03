@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { formatMoney, formatQuantity } from '../../../packages/i18n/src/index.ts';
+import { formatMoney, formatNumber, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
@@ -1060,6 +1060,95 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(azureImportPath+'?/undo',{data:{batchId:azureId}})).status,303);
     assert.equal((await request(azureExport)).status,404);
     assert.equal((await request(azureImportPath+'?/confirm',{data:{preview:azureToken}})).status,409);
+
+    const awsImportPath = importPath + '/aws';
+    const awsExec = '0c030000-0000-4000-8000-000000000001';
+    const awsLine = {
+      BilledCost:'9847.00000075',EffectiveCost:'9820.0001',ContractedCost:'9850',ListCost:'9900',
+      BillingPeriodStart:'2026-10-01T00:00:00Z',BillingPeriodEnd:'2026-11-01T00:00:00Z',
+      ChargePeriodStart:'2026-10-01T00:00:00Z',ChargePeriodEnd:'2026-10-02T00:00:00Z',
+      BillingAccountId:'123456789012',BillingAccountType:'Management Account',SubAccountId:'123456789013',
+      BillingCurrency:'USD',InvoiceId:'synthetic-aws-invoice',ChargeCategory:'Usage',ChargeClass:'',
+      ServiceName:'Amazon EC2',ResourceId:'i-fixture',CapacityReservationStatus:'',x_ServiceCode:'AmazonEC2'
+    };
+    const awsCsv = (first,...lines) => focusCsv(first) + lines.map(line => focusCsv(line).split('\r\n').slice(1).join('\r\n')).join('');
+    const awsParts = [
+      {name:'billing-00001.csv.gz',text:awsCsv(awsLine,{...awsLine,BillingCurrency:'JPY',BilledCost:'0',EffectiveCost:'0',ContractedCost:'0',ListCost:'0'})},
+      {name:'billing-00002.csv.gz',text:awsCsv({...awsLine,BilledCost:'-4.25',EffectiveCost:'-4.11',ContractedCost:'0',ListCost:'0',
+        ChargeCategory:'Credit',ResourceId:'=1+1'})},
+      {name:'billing-00003.csv.gz',text:awsCsv({...awsLine,BillingCurrency:'EUR',BilledCost:'1.25'})}
+    ].map(part => ({...part,gzip:gzipSync(part.text)}));
+    const namedPart = awsParts[2];
+    const header = Buffer.from(namedPart.gzip.subarray(0,10));
+    header[3] = 8;
+    namedPart.gzip = Buffer.concat([header,Buffer.from('archived-notes.txt\0'),namedPart.gzip.subarray(10)]);
+    const awsManifest = '\uFEFF' + JSON.stringify({executionId:awsExec,
+      exportArn:'arn:aws:bcm-data-exports:us-east-1:111122223333:export/billing-12345678-1234-1234-1234-123456789012',
+      columns:Object.keys(awsLine).map(name => ({name,type:name.endsWith('Cost') ? 'double' : name.includes('Period') ? 'timestamp_milliseconds' : 'string'})),
+      dataFiles:awsParts.map(part => `s3://billing-fixture/prefix/billing/data/BILLING_PERIOD=2026-10/${part.name}`),
+      additionalOutputFiles:[],additionalInfo:{rowCount:4}
+    }) + '\r\n';
+    function awsUpload(parts = awsParts,complete = true) {
+      const upload = new FormData();
+      upload.append('manifest',new File([awsManifest],'billing-Manifest.json'));
+      for (const part of parts) upload.append('files',new File([part.gzip],part.name));
+      if (complete) upload.append('complete','yes');
+      return upload;
+    }
+    assert.equal((await request(awsImportPath,{authenticated:false})).status,303);
+    assert.match(await (await request(awsImportPath)).text(),/id="aws-focus-upload"/);
+    assert.match(await (await request(importPath)).text(),/href="\/costs\/imports\/aws"/);
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload(awsParts,false)})).status,400);
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload(),headers:{origin:'https://unrelated.example'}})).status,403);
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload(awsParts.slice(0,1))})).status,422);
+    const oversizedAws = {...awsParts[0],gzip:gzipSync('x'.repeat(256 * 1024 + 1))};
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload([oversizedAws,awsParts[1]])})).status,413);
+    const trailingMember = {...awsParts[0],gzip:Buffer.concat([gzipSync(''),awsParts[0].gzip])};
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload([trailingMember,...awsParts.slice(1)])})).status,422);
+    const awsPreview = await request(awsImportPath+'?/preview',{body:awsUpload(awsParts.toReversed()),headers:{accept:'text/html'}});
+    assert.equal(awsPreview.status,200);
+    assert.match(awsPreview.headers.get('cache-control'),/no-store/);
+    const awsPreviewHtml = await awsPreview.text();
+    assert.match(awsPreviewHtml,/data-aws-focus-preview/);
+    assert.match(awsPreviewHtml,/data-aws-focus-currency="USD"/);
+    assert.match(awsPreviewHtml,/data-aws-focus-currency="JPY"/);
+    assert.match(awsPreviewHtml,/data-aws-focus-billing-account="123456789012"/);
+    assert.ok(awsPreviewHtml.includes(formatNumber('ja','9842.75000075',{maximumFractionDigits:8})));
+    const awsToken = awsPreviewHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+    assert.ok(awsToken);
+    assert.doesNotMatch(await (await request(awsImportPath)).text(),/synthetic-aws-invoice/);
+    const awsConfirmation = await request(awsImportPath+'?/confirm',{data:{preview:awsToken}});
+    assert.equal(awsConfirmation.status,303);
+    const awsLocation = new URL(awsConfirmation.headers.get('location'),base);
+    const awsId = awsLocation.searchParams.get('batch');
+    assert.match(awsId,/^[a-f0-9-]{36}$/);
+    const awsDetailPath = awsLocation.pathname + awsLocation.search;
+    assert.match(await (await request(awsDetailPath)).text(),/data-aws-focus-batch/);
+    assert.doesNotMatch(await (await request('/costs')).text(),/synthetic-aws-invoice/);
+    const awsExport = awsImportPath + '/' + awsId + '/export';
+    assert.equal((await request(awsExport,{authenticated:false})).status,303);
+    const archivedAwsManifest = await request(awsExport);
+    assert.equal(archivedAwsManifest.status,200);
+    assert.deepEqual(Buffer.from(await archivedAwsManifest.arrayBuffer()),Buffer.from(awsManifest));
+    const archivedAwsGzip = await request(awsExport+'?part='+awsParts[0].name);
+    assert.equal(archivedAwsGzip.status,200);
+    assert.equal(archivedAwsGzip.headers.get('content-type'),'application/gzip');
+    assert.deepEqual(Buffer.from(await archivedAwsGzip.arrayBuffer()),awsParts[0].gzip);
+    assert.equal((await request(awsExport+'?part='+awsParts[1].name)).status,409);
+    assert.equal((await request(awsExport+'?part='+namedPart.name)).status,409);
+    const archivedAwsText = await request(awsExport+'?part='+awsParts[1].name+'&format=text');
+    assert.equal(archivedAwsText.status,200);
+    assert.match(archivedAwsText.headers.get('content-disposition'),/\.txt"/);
+    assert.deepEqual(Buffer.from(await archivedAwsText.arrayBuffer()),Buffer.from(awsParts[1].text));
+    assert.equal((await request(awsExport+'?part='+awsParts[0].name+'&part='+awsParts[1].name)).status,400);
+    assert.equal((await request(awsImportPath+'?/preview',{body:awsUpload()})).status,409);
+    const awsReplay = await request(awsImportPath+'?/confirm',{data:{preview:awsToken}});
+    assert.equal(awsReplay.status,303);
+    assert.equal(awsReplay.headers.get('location'),awsConfirmation.headers.get('location'));
+    assert.equal((await request(awsImportPath+'?/undo',{data:{batchId:awsId}})).status,303);
+    assert.equal((await request(awsExport)).status,404);
+    assert.doesNotMatch(await (await request(awsDetailPath)).text(),/synthetic-aws-invoice/);
+    assert.equal((await request(awsImportPath+'?/confirm',{data:{preview:awsToken}})).status,409);
 
     const googleImportPath = importPath + '/google-cloud';
     const googleImportPage = await request(googleImportPath);
