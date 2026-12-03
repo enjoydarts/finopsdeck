@@ -17,11 +17,18 @@
     connection_unavailable: 'metric.unavailable', missing_balance: 'metric.unavailable',
     stale_balance: 'dashboard.stale', freeze_unknown: 'metric.unavailable', frozen: 'forecast.balanceFrozen',
     nonpositive_balance: 'forecast.balanceDepleted', incomplete_history: 'forecast.incomplete',
+    inconsistent_credits: 'forecast.inconsistentCredits',
     no_drain: 'forecast.noRecentUsage', beyond_horizon: 'forecast.beyondHorizon'
   } as const;
+  const balanceDescriptions = [
+    ['matmul_cloud', 'forecast.balanceDescription'],
+    ['moonshot', 'forecast.moonshotBalanceDescription'],
+    ['openrouter', 'forecast.openrouterBalanceDescription']
+  ] as const;
   let titleId = $derived(kind + '-forecast-title');
-  let hasMatmul = $derived(kind === 'balance' && report.rows.some(row => row.providerId === 'matmul_cloud'));
-  let hasMoonshot = $derived(kind === 'balance' && report.rows.some(row => row.providerId === 'moonshot'));
+  let descriptions = $derived(kind === 'balance'
+    ? balanceDescriptions.filter(([providerId]) => report.rows.some(row => row.providerId === providerId))
+    : []);
   const quantity = (value: string, unit: AllowanceForecastRow['unit']) => unit === 'bytes'
     ? formatQuantity(locale, value, unit) : formatNumber(locale, value) + ' ' + metricUnit(locale, { unit, currency: null });
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
@@ -37,16 +44,11 @@
     {#if kind === 'allowance'}
       <p class="panel-note">{t(locale,'forecast.allowanceDescription')}</p>
     {:else}
-      {#if hasMatmul}
+      {#each descriptions as [providerId, message] (providerId)}
         <p class="panel-note">
-          {#if hasMoonshot}{providerName(locale, 'matmul_cloud')} · {/if}{t(locale,'forecast.balanceDescription')}
+          {#if descriptions.length > 1}{providerName(locale, providerId)} · {/if}{t(locale, message)}
         </p>
-      {/if}
-      {#if hasMoonshot}
-        <p class="panel-note">
-          {#if hasMatmul}{providerName(locale, 'moonshot')} · {/if}{t(locale,'forecast.moonshotBalanceDescription')}
-        </p>
-      {/if}
+      {/each}
     {/if}
     {#if report.truncated}
       <p class="panel-empty">{t(locale,'forecast.tooManyResourceSeries')}</p>

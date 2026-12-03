@@ -1,20 +1,24 @@
-import { divideDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { forecastRatio, formatDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import type { Money } from '../../../../../packages/pricing/src/index.ts';
 import type { CollectionPage } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { uncontradictedMoonshotBill } from './moonshot-bill-coverage.ts';
+import { activeOpenRouterLedgerDay, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
 const sourceRef = 'https://matmul.cloud/docs/api#billing';
 const debitMetric = 'matmul_cloud.daily_posted_usage_cost';
 const moonshotDebitMetric = 'moonshot.daily_billed_fee';
 const moonshotBillRef = (currency:'USD'|'CNY') => 'https://platform.kimi.' + (currency === 'CNY' ? 'com' : 'ai') + '/docs/admin-api/billing-daily-bills';
-export const balanceForecastProviders = ['matmul_cloud','moonshot'] as const;
+const openRouterBalanceMetric = 'openrouter.remaining_credits';
+export const balanceForecastProviders = ['matmul_cloud','moonshot','openrouter'] as const;
 const sampleDays = 7;
 const dayMs = 86_400_000;
 const horizonMs = 365n * BigInt(dayMs);
 const walletLimit = 100;
-// MatMul's collector refreshes hourly. Withhold the projection after two missed hours.
+// Withhold the projection after two missed hourly refreshes.
 const maxAgeMs = 2 * 60 * 60 * 1000;
+const walletAmountPattern = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const maxAmountLength = 256;
 
 /** A complete empty reread invalidates the one existing cost revision for its posting date. */
 export function matmulEmptyDayWrites(
@@ -45,7 +49,7 @@ export function matmulEmptyDayWrites(
 
 export const balanceForecastReasons = [
   'projected', 'connection_unavailable', 'missing_balance', 'stale_balance', 'freeze_unknown',
-  'frozen', 'nonpositive_balance', 'incomplete_history', 'no_drain', 'beyond_horizon'
+  'frozen', 'nonpositive_balance', 'incomplete_history', 'no_drain', 'beyond_horizon', 'inconsistent_credits'
 ] as const;
 
 export interface BalanceForecastRow {
@@ -53,10 +57,10 @@ export interface BalanceForecastRow {
   connectionLabel: string;
   providerId: typeof balanceForecastProviders[number];
   resourceId: 'account';
-  metricId: 'matmul_cloud.credit_balance' | 'moonshot.admin_available_balance';
+  metricId: 'matmul_cloud.credit_balance' | 'moonshot.admin_available_balance' | typeof openRouterBalanceMetric;
   currency: 'USD' | 'CNY';
   sourceRef: string;
-  method: 'posted_usage_no_funding' | 'daily_bill_usage_no_funding';
+  method: 'posted_usage_no_funding' | 'daily_bill_usage_no_funding' | 'daily_credit_usage_no_funding';
   reason: typeof balanceForecastReasons[number];
   balance: Money | null;
   observedAt: string | null;
@@ -83,6 +87,8 @@ interface Sample {
   unrelatedFailure: number;
   lastAttemptAt: number | null;
   balance: string | null;
+  purchased: string | null;
+  used: string | null;
   frozen: string | null;
   observedAt: string | null;
   postingDate: string | null;
@@ -92,8 +98,18 @@ interface Sample {
   ledgerObservedAt: string | null;
 }
 
+function validWalletAmount(value: string | null): value is string {
+  return value !== null && value.length <= maxAmountLength && walletAmountPattern.test(value);
+}
+
+function fractionDigits(value: string | null) {
+  if (!validWalletAmount(value)) return 0;
+  const decimal = value.indexOf('.');
+  return decimal < 0 ? 0 : value.length - decimal - 1;
+}
+
 function minorUnits(value: string | null, precision: number): bigint | null {
-  if (value === null || value.length > 256 || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return null;
+  if (!validWalletAmount(value)) return null;
   const [whole, fraction = ''] = value.split('.');
   return fraction.length <= precision ? BigInt(whole + fraction.padEnd(precision, '0')) : null;
 }
@@ -109,9 +125,13 @@ function depletion(observedMs: number, balance: bigint, debit: bigint, days = 1)
 function forecast(samples: Sample[], now: Date): BalanceForecastRow {
   const wallet = samples[0]!;
   const moonshot = wallet.providerId === 'moonshot';
-  const precision = moonshot ? 5 : 2;
+  const openRouter = wallet.providerId === 'openrouter';
+  const precision = openRouter
+    ? Math.max(...[wallet.balance,wallet.purchased,wallet.used,...samples.map(sample => sample.amount)].map(fractionDigits))
+    : moonshot ? 5 : 2;
   const balance = minorUnits(wallet.balance,precision);
-  const amount = (units:bigint,days=1):Money => ({amount:divideDecimal(units.toString(),String(10**precision * days)),
+  // Keep two extra digits for a recurring OpenRouter average so even the smallest debit stays visible.
+  const amount = (units:bigint,days=1):Money => ({amount:forecastRatio(formatDecimal(units,precision),1,days,openRouter ? 2 : 0),
     currency:wallet.currency});
   const observedMs = Date.parse(wallet.observedAt ?? '');
   const observedAt = Number.isFinite(observedMs) && observedMs <= now.getTime() &&
@@ -124,9 +144,9 @@ function forecast(samples: Sample[], now: Date): BalanceForecastRow {
   const week = data.slice(-sampleDays).filter(value => value !== null);
   const row: BalanceForecastRow = {
     connectionId: wallet.connectionId, connectionLabel: wallet.connectionLabel, providerId: wallet.providerId,
-    resourceId: 'account', metricId:moonshot ? 'moonshot.admin_available_balance' : 'matmul_cloud.credit_balance',
-    currency:wallet.currency,sourceRef:moonshot ? moonshotBillRef(wallet.currency) : sourceRef,
-    method:moonshot ? 'daily_bill_usage_no_funding' : 'posted_usage_no_funding',
+    resourceId: 'account', metricId:openRouter ? openRouterBalanceMetric : moonshot ? 'moonshot.admin_available_balance' : 'matmul_cloud.credit_balance',
+    currency:wallet.currency,sourceRef:openRouter ? openRouterActivitySourceRef : moonshot ? moonshotBillRef(wallet.currency) : sourceRef,
+    method:openRouter ? 'daily_credit_usage_no_funding' : moonshot ? 'daily_bill_usage_no_funding' : 'posted_usage_no_funding',
     balance: observedAt && balance !== null ? amount(balance) : null, observedAt,
     sampleStart: observedAt ? samples.at(-sampleDays)!.postingDate : null,
     sampleEnd:observedAt ? wallet.windowEnd : null,sampleTimeZone:moonshot ? 'Asia/Shanghai' : 'UTC',
@@ -135,20 +155,29 @@ function forecast(samples: Sample[], now: Date): BalanceForecastRow {
   };
   // A failed attempt can preserve older source diagnostics. Only accept a partial run if
   // the current receipt postdates that attempt and the failure belongs to an independent read.
-  const partialReady = wallet.status === 'partial' && (moonshot || wallet.ledgerReady && wallet.unrelatedFailure) &&
+  const partialReady = wallet.status === 'partial' && (moonshot || openRouter || wallet.ledgerReady && wallet.unrelatedFailure) &&
     wallet.lastAttemptAt !== null && wallet.lastCollectedAt !== null && wallet.lastAttemptAt <= Date.parse(wallet.lastCollectedAt);
   if ((!partialReady && wallet.status !== 'connected') || !wallet.billingReady) return { ...row, reason: 'connection_unavailable' };
   if (!observedAt || balance === null) return { ...row, reason: 'missing_balance' };
-  if (observedAt !== wallet.lastCollectedAt || now.getTime() - observedMs >= maxAgeMs) return { ...row, reason: 'stale_balance' };
-  if (!moonshot && wallet.frozen !== '0' && wallet.frozen !== '1') return { ...row, reason: 'freeze_unknown' };
+  if (observedAt !== wallet.lastCollectedAt || now.getTime() - observedMs >= maxAgeMs ||
+    openRouter && observedAt.slice(0,10) !== now.toISOString().slice(0,10)) return { ...row, reason: 'stale_balance' };
+  if (wallet.providerId === 'matmul_cloud' && wallet.frozen !== '0' && wallet.frozen !== '1') return { ...row, reason: 'freeze_unknown' };
   if (wallet.frozen === '1') return { ...row, reason: 'frozen' };
+  const used = openRouter ? minorUnits(wallet.used,precision) : null;
+  if (openRouter) {
+    const purchased = minorUnits(wallet.purchased,precision);
+    if (purchased === null || purchased < 0n || used === null || used < 0n || purchased - used !== balance) {
+      return { ...row, balance:null, reason: 'inconsistent_credits' };
+    }
+  }
+  const total = wallet.ledgerReady && week.length === sampleDays ? week.reduce((a, b) => a + b) : null;
+  if (used !== null && total !== null && total > used) return { ...row, reason: 'inconsistent_credits' };
   if (balance <= 0n) return { ...row, reason: 'nonpositive_balance' };
-  if (!wallet.ledgerReady || week.length !== sampleDays) return row;
+  if (total === null) return row;
   const heldOut = samples.at(-1)!;
   // A snapshot can complete after the source's reporting cutoff while holding the earlier day's request.
   if (moonshot && heldOut.postingDate !== moonshotDailyPeriod(observedAt).reportedDate) return row;
 
-  const total = week.reduce((a, b) => a + b);
   row.averageDailyDebit = amount(total,sampleDays);
   // At the close of the day before the holdout, that day was still in progress.
   // Use the seven closed dates available then, with only receipts known at that time.
@@ -171,6 +200,14 @@ function sourceAvailable(id:string) {
   return `EXISTS (SELECT 1 FROM json_each(c.sources) WHERE type='object' AND value ->> '$.id'='${id}' AND value ->> '$.status'='available')`;
 }
 
+function openRouterCreditCounter(alias:string, metric:string) {
+  return `LEFT JOIN metric_current ${alias} ON c.provider_id='openrouter' AND ${alias}.connection_id=c.id
+    AND ${alias}.resource_id='account' AND ${alias}.metric_id='${metric}' AND ${alias}.currency='USD'
+    AND ${alias}.kind='counter' AND ${alias}.unit='money' AND ${alias}.source='api' AND ${alias}.quality='actual'
+    AND ${alias}.coverage='account' AND ${alias}.completeness='complete' AND ${alias}.reported_date IS NULL
+    AND ${alias}.period_start IS NULL AND ${alias}.period_end IS NULL AND ${alias}.observed_at=b.observed_at`;
+}
+
 export async function loadBalanceForecasts(db: D1Database, options: {
   now?: Date; connectionId?: string; preview?: { connectionIds: readonly string[]; limit: number };
 } = {}) {
@@ -186,39 +223,56 @@ export async function loadBalanceForecasts(db: D1Database, options: {
         p.currency,p.billing_account_key,p.latest_bill_day,p.observed_at AS proofAt,
         CASE WHEN json_valid(c.collection_sources) THEN c.collection_sources ELSE '[]' END AS sources
       FROM connections c LEFT JOIN moonshot_wallet_receipts p ON c.provider_id='moonshot' AND p.connection_id=c.id AND p.generation=c.generation
-      WHERE (c.provider_id='matmul_cloud' OR p.connection_id IS NOT NULL) ${filter} ${previewFilter} ORDER BY c.id LIMIT ?
+      WHERE (c.provider_id IN ('matmul_cloud','openrouter') OR p.connection_id IS NOT NULL) ${filter} ${previewFilter} ORDER BY c.id LIMIT ?
     ), wallets AS MATERIALIZED (
       SELECT c.id AS connectionId,c.label AS connectionLabel,c.status,c.last_collected_at AS lastCollectedAt,c.last_attempt_at AS lastAttemptAt,
         c.provider_id AS providerId,COALESCE(c.currency,'USD') AS currency,c.billing_account_key AS accountKey,
-        CASE WHEN c.provider_id='moonshot' THEN ${sourceAvailable('moonshot-admin-account')} AND ${sourceAvailable('moonshot-admin-organization')}
+        CASE c.provider_id WHEN 'moonshot' THEN ${sourceAvailable('moonshot-admin-account')} AND ${sourceAvailable('moonshot-admin-organization')}
+          WHEN 'openrouter' THEN ${sourceAvailable('credits')} AND denied.connection_id IS NULL
           ELSE ${sourceAvailable('matmul-billing')} END AS billingReady,
-        CASE WHEN c.provider_id='moonshot' THEN ${sourceAvailable('moonshot-admin-daily-bills')}
+        CASE c.provider_id WHEN 'moonshot' THEN ${sourceAvailable('moonshot-admin-daily-bills')}
+          WHEN 'openrouter' THEN ${sourceAvailable('activity')}
           ELSE ${sourceAvailable('matmul-ledger')} END AS ledgerReady,
         EXISTS (SELECT 1 FROM json_each(c.sources) WHERE type = 'object' AND value ->> '$.id' IN ('matmul-instances', 'matmul-offers')
           AND value ->> '$.status' = 'unavailable') AS unrelatedFailure,
-        b.value AS balance,b.observed_at AS observedAt,f.value AS frozen,? AS evaluatedAt,
+        b.value AS balance,b.observed_at AS observedAt,f.value AS frozen,purchased.value AS purchased,used.value AS used,clock.evaluatedAt,
         CASE WHEN c.provider_id='moonshot' THEN c.latest_bill_day ELSE date(substr(b.observed_at,1,10),'-1 day') END AS lastDay
-      FROM connections_in_scope c
+      FROM connections_in_scope c CROSS JOIN (SELECT ? AS evaluatedAt) clock
       LEFT JOIN metric_current b ON b.connection_id=c.id AND b.resource_id='account' AND b.metric_id=CASE c.provider_id
-          WHEN 'moonshot' THEN 'moonshot.admin_available_balance' ELSE 'matmul_cloud.credit_balance' END
+          WHEN 'moonshot' THEN 'moonshot.admin_available_balance'
+          WHEN 'openrouter' THEN '${openRouterBalanceMetric}' ELSE 'matmul_cloud.credit_balance' END
         AND b.currency=COALESCE(c.currency,'USD') AND (c.provider_id<>'moonshot' OR b.observed_at=c.proofAt)
         AND b.kind = 'balance' AND b.unit = 'money' AND b.source = 'api' AND b.quality = 'actual'
         AND b.coverage = 'account' AND b.completeness = 'complete' AND b.reported_date IS NULL
-        AND b.period_start IS NULL AND b.period_end IS NULL AND b.observed_at <= ?
+        AND b.period_start IS NULL AND b.period_end IS NULL AND b.observed_at <= clock.evaluatedAt
       LEFT JOIN metric_current f ON c.provider_id='matmul_cloud' AND f.connection_id=c.id AND f.resource_id='account'
         AND f.metric_id='matmul_cloud.account_frozen'
         AND f.currency = '' AND f.kind = 'gauge' AND f.unit = 'count' AND f.source = 'api' AND f.quality = 'actual'
         AND f.coverage = 'account' AND f.completeness = 'complete' AND f.reported_date IS NULL
         AND f.period_start IS NULL AND f.period_end IS NULL AND f.observed_at = b.observed_at
+      ${openRouterCreditCounter('purchased','openrouter.credits_purchased')}
+      ${openRouterCreditCounter('used','openrouter.credits_used')}
+      -- A historical read can reveal a denied permission without changing the last snapshot's status.
+      LEFT JOIN connection_capabilities denied ON c.provider_id='openrouter' AND denied.connection_id=c.id
+        AND denied.checked_at>=b.observed_at AND denied.checked_at<=clock.evaluatedAt
+        AND (denied.report ->> '$.balance'='permission_required' OR denied.report ->> '$.billing'='permission_required')
     ), offsets(n) AS (VALUES (-8),(-7),(-6),(-5),(-4),(-3),(-2),(-1),(0)), dates AS (
       SELECT w.*,n,date(w.lastDay,n || ' days') AS postingDate,date(w.lastDay,'+1 day') AS windowEnd,
-        CASE WHEN w.providerId='moonshot' THEN '${moonshotDebitMetric}' ELSE '${debitMetric}' END AS ledgerMetric
+        CASE w.providerId WHEN 'moonshot' THEN '${moonshotDebitMetric}'
+          WHEN 'openrouter' THEN '${openRouterActivityMetric}' ELSE '${debitMetric}' END AS ledgerMetric
       FROM wallets w CROSS JOIN offsets
+    ), intervals AS (
+      SELECT d.*,d.postingDate || 'T00:00:00.000Z' AS utcStart,date(d.postingDate,'+1 day') || 'T00:00:00.000Z' AS utcEnd
+      FROM dates d
     )
     SELECT d.*,m.reported_cost AS amount,m.observed_at AS ledgerObservedAt,
       strftime('%Y-%m-%dT%H:%M:%fZ',d.postingDate,CASE WHEN d.providerId='moonshot' THEN '-8 hours' ELSE '+0 hours' END) AS backtestCutoff
-    FROM dates d LEFT JOIN cost_records m ON m.connection_id = d.connectionId
-      AND m.source_record_key=json_array(d.ledgerMetric,COALESCE(d.accountKey,'account'),d.postingDate)
+    FROM intervals d
+    LEFT JOIN openrouter_activity_receipts receipt ON d.providerId='openrouter' AND receipt.connection_id=d.connectionId
+      AND receipt.charge_date=d.postingDate
+    LEFT JOIN cost_records m ON m.connection_id = d.connectionId
+      AND m.source_record_key=CASE WHEN d.providerId='openrouter' THEN json_array(d.ledgerMetric,'account','USD',d.utcStart,d.utcEnd)
+        ELSE json_array(d.ledgerMetric,COALESCE(d.accountKey,'account'),d.postingDate) END
       AND m.metric_id=d.ledgerMetric AND m.source_type='provider_api' AND m.resource_id IS NULL AND m.scope='account'
       AND m.billing_account_key IS d.accountKey AND m.billing_currency=d.currency
       AND ((d.providerId='matmul_cloud' AND m.mapping_version='matmul_cloud/1' AND m.source_ref='${sourceRef}'
@@ -229,8 +283,13 @@ export async function loadBalanceForecasts(db: D1Database, options: {
         AND m.charge_period_start=strftime('%Y-%m-%dT%H:%M:%fZ',d.postingDate,'-8 hours')
         AND m.charge_period_end=strftime('%Y-%m-%dT%H:%M:%fZ',d.postingDate,'+16 hours')
         AND m.observed_at>=strftime('%Y-%m-%dT%H:%M:%fZ',d.postingDate,'+23 hours')
-        AND ${uncontradictedMoonshotBill('m','d.evaluatedAt')}))
-      AND m.grain = 'daily' AND m.reported_date = d.postingDate AND m.completeness = 'complete'
+        AND ${uncontradictedMoonshotBill('m','d.evaluatedAt')})
+      OR (d.providerId='openrouter' AND m.mapping_version='openrouter/2' AND m.source_ref='${openRouterActivitySourceRef}'
+        AND m.charge_period_start=d.utcStart AND m.charge_period_end=d.utcEnd AND m.observed_at>=d.utcEnd
+        AND m.observed_at=receipt.observed_at AND m.reported_cost=receipt.credit_amount
+        AND length(m.reported_cost)<=228 AND ${activeOpenRouterLedgerDay('d.evaluatedAt')}))
+      AND m.grain = 'daily' AND m.reported_date IS (CASE WHEN d.providerId<>'openrouter' THEN d.postingDate END)
+      AND m.completeness = 'complete'
       AND m.observed_at = strftime('%Y-%m-%dT%H:%M:%fZ', m.observed_at)
       AND m.observed_at<=d.observedAt AND (d.n<>0 OR (d.ledgerReady AND m.observed_at=d.observedAt))
       AND m.billing_period_start IS NULL AND m.billing_period_end IS NULL
@@ -238,7 +297,7 @@ export async function loadBalanceForecasts(db: D1Database, options: {
       AND m.list_cost IS NULL AND m.contracted_cost IS NULL AND m.estimated_cost IS NULL AND m.manual_cost IS NULL
     ORDER BY d.connectionId, d.n`)
     .bind(...(options.connectionId === undefined ? [] : [options.connectionId]),
-      ...(options.preview ? [JSON.stringify(options.preview.connectionIds)] : []), limit + 1, now.toISOString(),now.toISOString())
+      ...(options.preview ? [JSON.stringify(options.preview.connectionIds)] : []), limit + 1, now.toISOString())
     .all<Sample>();
   const groups = Map.groupBy(result.results, row => row.connectionId);
   const truncated = groups.size > limit;

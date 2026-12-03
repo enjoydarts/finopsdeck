@@ -4,8 +4,11 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { moonshotDailyPeriod, moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import { discoverConnectionCapabilities } from '../../../packages/providers/src/provider-contract.ts';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadBalanceForecasts, matmulEmptyDayWrites } from '../src/lib/server/balance-forecasts.ts';
+import { openRouterActivityMetric, openRouterActivitySourceRef, openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
+import { capabilityWrite } from '../src/lib/server/capabilities.ts';
 
 const observedAt = '2026-12-02T12:00:00.000Z';
 const date = (offset: number) => new Date(Date.parse('2026-12-02') + offset * 86_400_000).toISOString().slice(0, 10);
@@ -15,7 +18,8 @@ const metric = 'matmul_cloud.daily_posted_usage_cost';
 
 function database() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates', '0080_moonshot_wallet_receipts']) {
+  for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates',
+    '0080_moonshot_wallet_receipts', '0083_openrouter_activity_receipts']) {
     db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   return db;
@@ -58,6 +62,164 @@ async function load(db: DatabaseSync, now = observedAt, connectionId?: string) {
   try { return await loadBalanceForecasts(adapter(db), { now: new Date(now), connectionId }); }
   finally { db.exec('PRAGMA query_only=OFF'); }
 }
+
+function openRouterWallet(db: DatabaseSync, id = 'router', amounts = ['7.00000000000000000007', '17.00000000000000000007', '10']) {
+  const diagnostics = JSON.stringify(['credits', 'activity'].map(id => ({ id, status: 'available' })));
+  db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token,last_collected_at,collection_sources)
+    VALUES (?,'openrouter',?,'connected','2026-01-01',0,'test',?,?)`).run(id, id, observedAt, diagnostics);
+  const insert = db.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at)
+    VALUES (?,'account',?, ?, ?,'money','USD','api','actual','account','complete',?)`);
+  for (const [index, metric] of ['remaining_credits', 'credits_purchased', 'credits_used'].entries()) {
+    insert.run(id, 'openrouter.' + metric, index === 0 ? 'balance' : 'counter', amounts[index]!, observedAt);
+  }
+}
+
+async function openRouterActivity(db: DatabaseSync, offset: number, amount: string | null, connectionId = 'router',
+  receivedAt = offset === -1 ? observedAt : date(offset + 1) + 'T00:01:00.000Z') {
+  const observations = amount === null ? [] : [{
+    metricId: openRouterActivityMetric, resourceId: 'account', kind: 'cost' as const, unit: 'money' as const,
+    value: amount, currency: 'USD', source: 'api' as const, quality: 'actual' as const, coverage: 'account' as const,
+    completeness: 'complete' as const, observedAt: receivedAt,
+    periodStart: date(offset) + 'T00:00:00.000Z', periodEnd: date(offset + 1) + 'T00:00:00.000Z'
+  }];
+  const records = await mapCostRecords('openrouter', connectionId, observations);
+  assert.equal(records.length, observations.length);
+  const job = { connectionId, generation: 0, leaseToken: 'test', observedAt: receivedAt };
+  for (const statement of costRecordWrites(adapter(db), job, records)) await statement.run();
+  const statements = openRouterActivityWrites(adapter(db), job, {
+    observations, openRouterActivityDate: date(offset), sources: [
+      { id: 'credits', status: 'available' }, { id: 'activity', status: amount === null ? 'no_data' : 'available' }
+    ]
+  }, records);
+  assert.equal(statements.length, 2);
+  for (const statement of statements) await statement.run();
+}
+
+async function openRouterWeek(db: DatabaseSync, amount: string, days = 7) {
+  for (let offset = -days; offset < 0; offset++) await openRouterActivity(db, offset, amount);
+}
+
+test('forecasts OpenRouter USD depletion and error from validated activity at the original precision', async () => {
+  using db = database();
+  openRouterWallet(db);
+  await openRouterWeek(db, '1.00000000000000000001', 9);
+  const [row] = (await load(db)).rows;
+  assert.deepEqual(row, {
+    connectionId: 'router', connectionLabel: 'router', providerId: 'openrouter', resourceId: 'account',
+    metricId: 'openrouter.remaining_credits', currency: 'USD', sourceRef: openRouterActivitySourceRef,
+    method: 'daily_credit_usage_no_funding', reason: 'projected',
+    balance: money('7.00000000000000000007'), observedAt,
+    sampleStart: date(-7), sampleEnd: date(0), sampleTimeZone: 'UTC', observedDays: 7,
+    averageDailyDebit: money('1.00000000000000000001'), exhaustionAt: '2026-12-09T12:00:00.000Z',
+    scenarioRange: { earliestAt: '2026-12-09T12:00:00.000Z', latestAt: '2026-12-09T12:00:00.000Z' },
+    backtest: { date: date(-1), absoluteError: money('0') }
+  });
+});
+
+test('OpenRouter separates explicit zero, independent connections and withdrawn or revised dates', async () => {
+  using db = database();
+  openRouterWallet(db);
+  openRouterWallet(db, 'other');
+  await openRouterWeek(db, '0');
+  const read = async (now = observedAt) => (await load(db, now, 'router')).rows[0]!;
+  assert.deepEqual([(await read()).reason, (await read()).averageDailyDebit], ['no_drain', money('0')]);
+  await openRouterActivity(db, -4, '2', 'other');
+  await openRouterActivity(db, -4, null, 'router', '2026-12-01T06:00:00.000Z');
+  assert.deepEqual([(await read()).reason, (await read()).observedDays], ['incomplete_history', 6]);
+  await openRouterActivity(db, -4, '2', 'router', '2026-12-01T07:00:00.000Z');
+  assert.equal((await read()).reason, 'projected');
+  await openRouterActivity(db, -1, '0.01', 'router', '2026-12-02T12:01:00.000Z');
+  const revised = await read('2026-12-02T12:02:00.000Z');
+  assert.deepEqual([revised.reason, revised.observedDays, revised.averageDailyDebit], ['incomplete_history', 6, null]);
+});
+
+test('OpenRouter never rounds a positive recurring daily debit to zero', async () => {
+  using db = database();
+  openRouterWallet(db, 'router', ['0.00000000000000000001', '1.00000000000000000001', '1']);
+  await openRouterWeek(db, '0');
+  await openRouterActivity(db, -2, '0.00000000000000000001', 'router', '2026-12-01T06:00:00.000Z');
+  const [row] = (await load(db)).rows;
+  assert.equal(row?.reason, 'projected');
+  assert.deepEqual(row.averageDailyDebit, money('0.0000000000000000000014'));
+  assert.equal(row.exhaustionAt, '2026-12-09T12:00:00.000Z');
+});
+
+test('OpenRouter withholds projections without a fresh snapshot, matched credits and exact source evidence', async () => {
+  using db = database();
+  openRouterWallet(db);
+  await openRouterWeek(db, '1');
+  const read = async (now = observedAt) => (await load(db, now, 'router')).rows[0]!;
+  const cases = [
+    [`UPDATE connections SET status='partial',last_attempt_at=${Date.parse(observedAt) + 1}`, 'connection_unavailable'],
+    [`UPDATE connections SET collection_sources=json_set(collection_sources,'$[1].status','no_data')`, 'incomplete_history'],
+    [`UPDATE metric_current SET source='fixture' WHERE kind='balance'`, 'missing_balance'],
+    [`UPDATE metric_current SET observed_at='2026-12-02T11:00:00.000Z' WHERE metric_id='openrouter.credits_purchased'`, 'inconsistent_credits'],
+    [`UPDATE metric_current SET value='17.00000000000000000008' WHERE metric_id='openrouter.credits_purchased'`, 'inconsistent_credits'],
+    [`UPDATE metric_current SET value=CASE metric_id WHEN 'openrouter.credits_used' THEN '1' ELSE '8.00000000000000000007' END
+      WHERE kind='counter'`, 'inconsistent_credits'],
+    [`UPDATE metric_current SET value=CASE kind WHEN 'balance' THEN '0' ELSE '10' END`, 'nonpositive_balance'],
+    [`UPDATE metric_current SET value='0'`, 'inconsistent_credits'],
+    [`DELETE FROM openrouter_activity_receipts WHERE charge_date='${date(-4)}'`, 'incomplete_history'],
+    [`UPDATE openrouter_activity_receipts SET credit_amount='2' WHERE charge_date='${date(-4)}'`, 'incomplete_history'],
+    [`UPDATE cost_records SET billed_cost='1' WHERE charge_period_start='${date(-4)}T00:00:00.000Z'`, 'incomplete_history'],
+    [`UPDATE cost_records SET billing_currency='EUR' WHERE charge_period_start='${date(-4)}T00:00:00.000Z'`, 'incomplete_history'],
+    [`UPDATE cost_records SET reported_cost='-1'; UPDATE openrouter_activity_receipts SET credit_amount='-1'`, 'incomplete_history']
+  ];
+  for (const [sql, reason] of cases) {
+    db.exec('SAVEPOINT change');
+    db.exec(sql!);
+    const row = await read();
+    assert.equal(row.reason, reason, sql);
+    assert.equal(row.exhaustionAt, null);
+    db.exec('ROLLBACK TO change; RELEASE change');
+  }
+  assert.equal((await read('2026-12-02T13:59:59.999Z')).reason, 'projected');
+  assert.equal((await read('2026-12-02T14:00:00.000Z')).reason, 'stale_balance');
+  db.prepare("UPDATE connections SET last_collected_at='2026-12-02T23:59:59.999Z'").run();
+  db.prepare("UPDATE metric_current SET observed_at='2026-12-02T23:59:59.999Z'").run();
+  await openRouterActivity(db, -1, '1', 'router', '2026-12-02T23:59:59.999Z');
+  assert.equal((await read('2026-12-03T00:00:00.000Z')).reason, 'stale_balance');
+});
+
+test('OpenRouter cannot project from an Activity request for the old date that completed after midnight', async () => {
+  using db = database();
+  openRouterWallet(db);
+  await openRouterWeek(db, '1');
+  const nextDay = '2026-12-03T00:00:00.001Z';
+  db.prepare('UPDATE connections SET last_collected_at=?').run(nextDay);
+  db.prepare('UPDATE metric_current SET observed_at=?').run(nextDay);
+  await openRouterActivity(db, -1, '1', 'router', nextDay);
+  const [row] = (await load(db, nextDay)).rows;
+  assert.deepEqual([row?.reason, row?.observedDays, row?.sampleEnd, row?.exhaustionAt],
+    ['incomplete_history', 6, '2026-12-03', null]);
+  await openRouterActivity(db, 0, '1', 'router', nextDay);
+  assert.equal((await load(db, nextDay)).rows[0]?.reason, 'projected');
+});
+
+test('OpenRouter recognizes a newer history authorization denial without disabling the saved evidence', async () => {
+  using db = database();
+  openRouterWallet(db);
+  await openRouterWeek(db, '1');
+  const checkedAt = '2026-12-02T12:01:00.000Z';
+  const later = '2026-12-02T12:02:00.000Z';
+  const check = async (observedAt: string, status: 'available' | 'unavailable') => {
+    const sources = [
+      { id: 'credits', status: 'available' as const },
+      { id: 'activity', status, ...(status === 'unavailable' ? { error: 'unauthorized' as const } : {}) }
+    ];
+    const report = discoverConnectionCapabilities('openrouter', { observations: [], sources }, 'history');
+    await capabilityWrite(adapter(db), { connectionId: 'router', generation: 0, leaseToken: 'test', observedAt }, report).run();
+  };
+  await check('2026-12-02T11:59:59.000Z', 'unavailable');
+  assert.equal((await load(db)).rows[0]?.reason, 'projected');
+  await check(checkedAt, 'unavailable');
+  assert.equal((await load(db)).rows[0]?.reason, 'projected');
+  const [denied] = (await load(db, checkedAt)).rows;
+  assert.deepEqual([denied?.reason, denied?.exhaustionAt], ['connection_unavailable', null]);
+  await check(later, 'available');
+  assert.equal((await load(db, later)).rows[0]?.reason, 'projected');
+});
 
 async function moonshotWallet(db:DatabaseSync,id:string,currency:'USD'|'CNY',balance='7.00007',receivedAt=observedAt) {
   const account = (currency === 'USD' ? 'global' : 'china') + '/fixture-' + id;

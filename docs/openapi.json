@@ -1008,7 +1008,7 @@
       "get": {
         "operationId": "getBalanceForecasts",
         "summary": "Get wallet depletion forecasts",
-        "description": "Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). Forecasts assume no new funding.",
+        "description": "Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ForecastConnectionId"
@@ -4294,7 +4294,8 @@
             "type": "string",
             "enum": [
               "matmul_cloud.credit_balance",
-              "moonshot.admin_available_balance"
+              "moonshot.admin_available_balance",
+              "openrouter.remaining_credits"
             ]
           },
           "sourceRef": {
@@ -4349,7 +4350,8 @@
             "type": "string",
             "enum": [
               "matmul_cloud",
-              "moonshot"
+              "moonshot",
+              "openrouter"
             ]
           },
           "resourceId": {
@@ -4366,7 +4368,8 @@
             "type": "string",
             "enum": [
               "posted_usage_no_funding",
-              "daily_bill_usage_no_funding"
+              "daily_bill_usage_no_funding",
+              "daily_credit_usage_no_funding"
             ]
           },
           "reason": {
@@ -4381,7 +4384,8 @@
               "nonpositive_balance",
               "incomplete_history",
               "no_drain",
-              "beyond_horizon"
+              "beyond_horizon",
+              "inconsistent_credits"
             ]
           },
           "balance": {
@@ -4512,11 +4516,37 @@
               "metricId": {
                 "const": "moonshot.admin_available_balance"
               },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "CNY"
+                ]
+              },
               "method": {
                 "const": "daily_bill_usage_no_funding"
               },
               "sampleTimeZone": {
                 "const": "Asia/Shanghai"
+              }
+            }
+          },
+          {
+            "properties": {
+              "providerId": {
+                "const": "openrouter"
+              },
+              "metricId": {
+                "const": "openrouter.remaining_credits"
+              },
+              "currency": {
+                "const": "USD"
+              },
+              "method": {
+                "const": "daily_credit_usage_no_funding"
+              },
+              "sampleTimeZone": {
+                "const": "UTC"
               }
             }
           }

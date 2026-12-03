@@ -13,8 +13,13 @@
   let balances = $derived(resourceOutlook.balances);
   let allowances = $derived(resourceOutlook.allowances);
   let freeQuotas = $derived(resourceOutlook.freeQuotas);
-  let hasMatmulProjection = $derived(balances?.rows.some(row => row.providerId === 'matmul_cloud' && row.exhaustionAt));
-  let hasMoonshotProjection = $derived(balances?.rows.some(row => row.providerId === 'moonshot' && row.exhaustionAt));
+  const balanceDescriptions = [
+    ['matmul_cloud', 'forecast.balanceDescription'],
+    ['moonshot', 'forecast.moonshotBalanceDescription'],
+    ['openrouter', 'forecast.openrouterBalanceDescription']
+  ] as const;
+  let descriptions = $derived(balanceDescriptions.filter(([providerId]) =>
+    balances?.rows.some(row => row.providerId === providerId && row.exhaustionAt)));
   const balanceReasons = {
     projected: 'metric.unavailable',
     connection_unavailable: 'dashboard.balanceConnectionUnavailable',
@@ -24,6 +29,7 @@
     frozen: 'forecast.balanceFrozen',
     nonpositive_balance: 'forecast.balanceDepleted',
     incomplete_history: 'forecast.incomplete',
+    inconsistent_credits: 'forecast.inconsistentCredits',
     no_drain: 'forecast.noRecentUsage',
     beyond_horizon: 'forecast.beyondHorizon'
   } as const;
@@ -128,16 +134,11 @@
             </li>
           {/each}
         </ul>
-        {#if hasMatmulProjection}
+        {#each descriptions as [providerId, message] (providerId)}
           <p class="resource-note">
-            {#if hasMoonshotProjection}{providerName(locale, 'matmul_cloud')} · {/if}{t(locale, 'forecast.balanceDescription')}
+            {#if descriptions.length > 1}{providerName(locale, providerId)} · {/if}{t(locale, message)}
           </p>
-        {/if}
-        {#if hasMoonshotProjection}
-          <p class="resource-note">
-            {#if hasMatmulProjection}{providerName(locale, 'moonshot')} · {/if}{t(locale, 'forecast.moonshotBalanceDescription')}
-          </p>
-        {/if}
+        {/each}
         {#if balances.more || balances.truncated}<p class="resource-note">{t(locale, 'dashboard.moreInReport')}</p>{/if}
       {:else if balances.truncated}
         <p class="resource-note">{t(locale, 'forecast.tooManyResourceSeries')}</p>

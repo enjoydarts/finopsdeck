@@ -68,10 +68,12 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     const now = new Date();
     return toolResult(await loadFixedCostForecast(db,now), now.toISOString());
   });
-  for (const [name, load] of [
-    ['get_allowance_forecasts',loadAllowanceForecasts], ['get_balance_forecasts',loadBalanceForecasts]
+  for (const [name, load, description] of [
+    ['get_allowance_forecasts',loadAllowanceForecasts],
+    ['get_balance_forecasts',loadBalanceForecasts,
+      'Read conditional wallet depletion forecasts for MatMul Cloud, Moonshot and OpenRouter from saved balances and seven complete days of usage.']
   ] as const) {
-    server.registerTool(name, { inputSchema: z.strictObject({connectionId:z.uuid().optional()}), annotations },
+    server.registerTool(name, { description, inputSchema: z.strictObject({connectionId:z.uuid().optional()}), annotations },
       async ({connectionId}) => {
         const now = new Date();
         return toolResult(await load(db,{connectionId:connectionId?.toLowerCase(),now}),now.toISOString());

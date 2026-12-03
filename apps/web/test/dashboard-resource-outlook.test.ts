@@ -27,7 +27,8 @@ function quota(metricKey: string, fields: Partial<QuotaWindowView> = {}): QuotaW
 function database() {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0016_quota_windows',
-    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts']) {
+    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts',
+    '0083_openrouter_activity_receipts']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`, import.meta.url), 'utf8'));
   }
   const queries: { sql: string; count: number }[] = [];

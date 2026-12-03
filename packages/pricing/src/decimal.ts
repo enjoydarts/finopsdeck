@@ -61,7 +61,7 @@ export function shareBps(amount: string, weight: number): string {
 }
 
 /** Preserve exact terminating fractions; round only a recurring forecast ratio, half to even. */
-export function forecastRatio(amount: string, fullDays: number, elapsedDays: number): string {
+export function forecastRatio(amount: string, fullDays: number, elapsedDays: number, guardDigits = 0): string {
   const a = parse(amount);
   const product = a.coefficient * BigInt(fullDays);
   const denominator = BigInt(elapsedDays);
@@ -71,7 +71,7 @@ export function forecastRatio(amount: string, fullDays: number, elapsedDays: num
   let whole = numerator / denominator;
   let remainder = numerator % denominator;
   let scale = a.scale;
-  const targetScale = Math.max(18, scale);
+  const targetScale = Math.max(18, scale + guardDigits);
   // A small-integer day count can only add a bounded number of digits to a terminating decimal.
   let reduced = denominator;
   function gcd(x: bigint, y: bigint): bigint { return y === 0n ? x : gcd(y, x % y); }
