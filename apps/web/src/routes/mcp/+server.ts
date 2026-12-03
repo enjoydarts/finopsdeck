@@ -9,7 +9,7 @@ import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
-import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
+import { costChangeConnectionProviders, costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
@@ -107,7 +107,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     }),
     annotations
   }, async ({ provider, period, displayCurrency, connectionId }) => {
-    if (provider !== 'cloudflare' && connectionId !== undefined) return invalidToolInput(locals.locale);
+    if (connectionId !== undefined && !costChangeConnectionProviders.has(provider)) return invalidToolInput(locals.locale);
     const now = new Date();
     return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
       connectionId:connectionId?.toLowerCase() }), now.toISOString());

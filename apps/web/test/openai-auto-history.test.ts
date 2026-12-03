@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 import { enqueueConnection, runCollection, type CollectionJob } from '../src/lib/server/collector.ts';
+import { openaiCostAbsenceWrites } from '../src/lib/server/openai-cost-coverage.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { getBackfill, queueBackfill } from '../src/lib/server/history.ts';
 import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
@@ -24,6 +25,7 @@ function migratedD1(sql: DatabaseSync): D1Database {
     return {
       bind: (...values: SQLInputValue[]) => prepare(query,values),
       run: () => ({meta:stmt.run(...args)}),
+      explain: () => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map(row => row.detail),
       execute: () => stmt.columns().length ? {results:stmt.all(...args)} : {meta:stmt.run(...args)},
       first(column?: string) {
         const row = stmt.get(...args);
@@ -95,7 +97,7 @@ test('automatic OpenAI collection publishes closed-day history, latest readings 
     assert.equal(jobs.length,1);
     const job = jobs.shift()!;
     assert.equal(job.historyDate,undefined);
-    await runCollection(env,job);
+    await runCollection(env,job,() => new Date(now).toISOString());
   }
   await collect();
   assert.ok(reports.some(url => url.pathname.endsWith('/costs')));
@@ -143,7 +145,7 @@ test('automatic OpenAI collection publishes closed-day history, latest readings 
   assert.equal(await enqueueConnection(env,'c'),'queued');
   const manual = jobs.shift()!;
   assert.equal(manual.historyDate,'2026-11-01');
-  await runCollection(env,manual);
+  await runCollection(env,manual,() => new Date(now).toISOString());
   assert.equal((await getBackfill(db,'c'))?.status,'completed');
   const currentCost = await queryMetrics(db,{connectionId:'c',metricId:'openai.daily_cost',limit:1});
   assert.equal(currentCost[0]?.periodStart,midnight('2026-11-28'));
@@ -176,7 +178,7 @@ test('OpenAI throttling preserves earlier reports and resumes only the failed re
   const find=()=>sqlite.prepare("SELECT status,last_error,collection_cursor,retry_not_before,retry_count FROM connections WHERE id='c'").get()!;
   const initial=now;
   assert.equal(await enqueueConnection(env,'c'),'queued');
-  await runCollection(env,jobs.shift());
+  await runCollection(env,jobs.shift(),() => new Date(now).toISOString());
   assert.equal(find().last_error,'rate_limited');
   assert.equal(find().retry_not_before,initial+120_000);
   assert.ok(String(find().collection_cursor).startsWith('oa1:snapshot:'));
@@ -186,7 +188,7 @@ test('OpenAI throttling preserves earlier reports and resumes only the failed re
   now=initial+120_000;
   urls.length=0;denied=false;
   assert.equal(await enqueueConnection(env,'c'),'queued');
-  await runCollection(env,jobs.shift());
+  await runCollection(env,jobs.shift(),() => new Date(now).toISOString());
   assert.deepEqual(urls.map(url=>url.href),[cost]);
   assert.deepEqual(Object.values(find()),['connected',null,null,0,0]);
 });
@@ -217,7 +219,7 @@ test('repeated OpenAI cost throttles preserve the last successful receipt and le
   const run=async()=>{
     assert.equal(await enqueueConnection(env,'c'),'queued');
     const job=jobs.shift()!;
-    await runCollection(env,job);
+    await runCollection(env,job,() => new Date(now).toISOString());
     return job.historyDate;
   };
   for(let attempt=1;attempt<=4;attempt++){
@@ -241,4 +243,110 @@ test('repeated OpenAI cost throttles preserve the last successful receipt and le
   assert.equal(await run(),'2026-11-01');
   assert.deepEqual(reads.map(url=>url.href),[costUrl]);
   assert.equal((await getBackfill(db,'c'))?.status,'completed');
+});
+
+test('completed OpenAI cost receipts suppress only previously measured days and preserve the native ledger',async t => {
+  using sql = new DatabaseSync(':memory:');
+  const db = migratedD1(sql);
+  const key = createToken();
+  sql.exec("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES ('c','openai','Account','connected','2026-01-01',0)");
+  sql.prepare('INSERT INTO credentials VALUES (?,?)').run('c',await encryptCredentials(key,'c',{apiKey:'fixture'}));
+  const env = {DB:db,DATA_ENCRYPTION_KEY_V1:key} as Env;
+  const inputTime = '2026-11-30T23:59:00.000Z';
+  let amounts = new Map([['2026-10-30','3'],['2026-11-12','5'],['2026-11-13','2']]);
+  let currency = 'usd';
+  let failure = false;
+  let onCostRead: (() => void) | undefined;
+  t.mock.method(globalThis,'fetch',async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/spend_limit')) return new Response(null,{status:404});
+    if (url.pathname.endsWith('/spend_alerts')) return Response.json({object:'list',data:[],has_more:false});
+    const report = dailyReport(url);
+    if (url.pathname.endsWith('/costs')) {
+      onCostRead?.();
+      if (failure) return new Response(null,{status:429,headers:{'retry-after':'120'}});
+      for (const bucket of report.data) {
+        const value = amounts.get(new Date(bucket.start_time * 1000).toISOString().slice(0,10));
+        bucket.results = value === undefined ? [] : [{object:'organization.costs.result',amount:{currency,value}}];
+      }
+    }
+    return Response.json(report);
+  });
+  async function collect(receivedAt: string, historyDate?: string) {
+    const lease = crypto.randomUUID();
+    sql.prepare("UPDATE connections SET lease_token=?, lease_until=?, processing_until=NULL, collection_cursor=NULL, retry_count=0 WHERE id='c'")
+      .run(lease,Date.now()+60_000);
+    if (historyDate) await queueBackfill(db,'c',{first:historyDate,last:historyDate});
+    await runCollection(env,{connectionId:'c',generation:0,leaseToken:lease,observedAt:inputTime,historyDate},() => receivedAt);
+  }
+  const absences = () => sql.prepare('SELECT charge_day,observed_at FROM openai_daily_cost_absences ORDER BY charge_day')
+    .all().map(row => Object.values(row));
+  const read = () => sql.prepare(`SELECT substr(charge_period_start,1,10),billing_currency,reported_cost,observed_at FROM cost_records
+    WHERE connection_id='c' ORDER BY charge_period_start,billing_currency`).all().map(row => Object.values(row));
+
+  const first = '2026-12-01T00:01:00.000Z';
+  await collect(first);
+  assert.deepEqual(read(),[['2026-10-30','USD','3',first],['2026-11-12','USD','5',first],['2026-11-13','USD','2',first]]);
+  assert.deepEqual([...new Set(sql.prepare("SELECT observed_at FROM observations WHERE metric_id='openai.daily_cost'").all().map(r=>r.observed_at))],[first]);
+  assert.deepEqual(absences(),[]);
+
+  amounts = new Map([['2026-11-13','0']]);
+  currency = 'eur';
+  failure = true;
+  await collect('2026-12-01T01:00:00.000Z');
+  assert.deepEqual(absences(),[]);
+  failure = false;
+  const missing = '2026-12-01T02:00:00.000Z';
+  await collect(missing,'2026-11-12');
+  assert.deepEqual(absences(),[['2026-11-12',missing]],'a historical receipt covers just its requested day');
+  assert.deepEqual(read()[1],['2026-11-12','USD','5',first]);
+
+  const replaced = '2026-12-01T03:00:00.000Z';
+  await collect(replaced);
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',missing]],'repeated omissions do not rewrite an already absent day');
+  assert.deepEqual(read().slice(2),[['2026-11-13','EUR','0',replaced],['2026-11-13','USD','2',first]]);
+
+  const restored = '2026-12-01T04:00:00.000Z';
+  amounts.set('2026-11-12','-1.123456789012345678');
+  await collect(restored,'2026-11-12');
+  assert.deepEqual(read()[1],['2026-11-12','EUR','-1.123456789012345678',restored]);
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',missing]]);
+
+  // The same key and timestamp cannot store two amounts in the original ledger.
+  amounts.set('2026-11-12','6');
+  await collect(restored,'2026-11-12');
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',restored]]);
+
+  const later = '2026-12-01T05:00:00.000Z';
+  amounts.clear();
+  onCostRead = () => sql.exec("UPDATE connections SET lease_token='replacement' WHERE id='c'");
+  await collect(later);
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',restored]]);
+  onCostRead = () => sql.exec("UPDATE connection_backfills SET status='canceled' WHERE connection_id='c'");
+  await collect(later,'2026-11-13');
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',restored]]);
+  onCostRead = () => sql.exec("UPDATE connections SET status='paused' WHERE id='c'");
+  await collect(later);
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',restored]]);
+  onCostRead = () => sql.exec("UPDATE connections SET generation=generation+1 WHERE id='c'");
+  await collect(later);
+  assert.deepEqual(absences(),[['2026-10-30',replaced],['2026-11-12',restored]]);
+});
+
+test('absence lookup validates coverage bounds and uses per-day indexes for complete reports',() => {
+  using sql = new DatabaseSync(':memory:');
+  const db = migratedD1(sql);
+  const receivedAt = '2026-12-01T01:00:00.000Z';
+  const job = {connectionId:'c',generation:0,leaseToken:'lease',observedAt:receivedAt};
+  const writes = (start: string, end: string, historyDate?: string) => openaiCostAbsenceWrites(db,{...job,historyDate},
+    {observations:[],completedDailyCostWindow:{start,end}},[],receivedAt);
+  for (const [start,end,historyDate] of [
+    ['2026-10-30','2026-12-01'], ['2026-10-32','2026-11-10'], ['2026-11-01','2026-11-01'],
+    ['2026-11-01','2026-10-31'], ['2026-11-30','2026-12-02'], ['2026-11-01','2026-11-03','2026-11-01'],
+    ['2026-11-01','2026-11-02','2026-11-02']
+  ]) assert.equal(writes(start!,end!,historyDate).length,0);
+  const [lookup] = writes('2026-10-31','2026-12-01');
+  const plan = (lookup as unknown as {explain(): string[]}).explain().join('\n');
+  assert.match(plan,/SEARCH r(?: EXISTS)? USING INDEX cost_records_openai_charge_days \(connection_id=\? AND charge_period_start=\? AND observed_at>\? AND observed_at<\?\)/);
+  assert.match(plan,/SEARCH a USING PRIMARY KEY \(connection_id=\? AND charge_day=\?\)/);
 });

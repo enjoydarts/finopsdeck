@@ -1,6 +1,6 @@
 import { minimumBaselineDays } from '../../../../../packages/pricing/src/anomalies.ts';
 import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { projectRulesAt } from './project-history.ts';
 
 const reportLimit = 512;
@@ -13,6 +13,7 @@ const midnight = (date: string) => date + 'T00:00:00.000Z';
 
 interface LedgerRow {
   accountCount: number;
+  inputOverflow: number;
   connectionId: string | null;
   connectionLabel: string | null;
   billingAccountKey: string | null;
@@ -60,14 +61,15 @@ export type DailyCostEvidenceReport = {
 );
 
 export async function loadDailyCostEvidence(db: D1Database, options: {
-  provider: 'oci' | 'anthropic'; start: string; end: string; observedThrough: string;
+  provider: 'oci' | 'anthropic' | 'openai'; start: string; end: string; observedThrough: string;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId} = options;
   const oci = provider === 'oci';
+  const openai = provider === 'openai';
   const empty = (state: UnavailableState, connection: Connection | null = null) =>
     ({state,connection,rows:[],currencies:[]});
-  const sourceRef = oci ? ociCostAnalysisRef : anthropicAnalyticsCostRef;
+  const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : anthropicAnalyticsCostRef;
   const reportGate = oci
     ? `m.billing_account_key IS NOT NULL
       AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
@@ -75,8 +77,15 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts empty
         WHERE empty.connection_id = m.connection_id AND empty.charge_day = substr(m.charge_period_start,1,10)
           AND empty.observed_at BETWEEN m.observed_at AND ?6)`
-    : "m.source_revision BETWEEN m.charge_period_end AND m.observed_at";
-  const revisionOrder = oci ? 'm.observed_at DESC' : 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC';
+    : openai ? `m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
+      AND COUNT(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) = 1
+      AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
+        WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
+          AND absent.observed_at BETWEEN m.observed_at AND ?6)`
+    : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
+  const revisionOrder = provider === 'anthropic'
+    ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
+  const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
 
   const rules = includeProjects
     ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',projectRulesLimit + 1)} ELSE '[]' END`
@@ -88,24 +97,31 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     WITH accounts AS (SELECT id,label FROM connections WHERE provider_id = ?1
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
-    ranked AS (
-      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
-        strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
-        CASE WHEN m.mapping_version = ?2 AND m.source_ref = ?3 AND m.completeness = 'complete'
-          AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
-        DENSE_RANK() OVER (PARTITION BY m.billing_currency,m.charge_period_start ORDER BY ${revisionOrder}) AS revision
-      FROM scope s CROSS JOIN cost_records m INDEXED BY cost_records_scope
+    inputs AS ${openai ? 'MATERIALIZED' : ''} (
+      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,
+        m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
+      FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
       WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
         AND m.metric_id = ?4 AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
-        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${oci ? '' : "AND m.billing_currency = 'USD'"}
+        ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
+        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' ? "AND m.billing_currency = 'USD'" : ''}
         AND m.observed_at BETWEEN ?5 AND ?6
         AND m.charge_period_start >= ?5 AND m.charge_period_start < ?7
         AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)
         AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
         AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
         AND m.charge_period_end <= m.observed_at
+      ${openai ? `LIMIT ${reportLimit + 1}` : ''}
+    ), ranked AS (
+      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
+        strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
+        CASE WHEN m.mapping_version = ?2 AND m.source_ref = ?3 AND m.completeness = 'complete'
+          AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
+        DENSE_RANK() OVER (PARTITION BY m.billing_currency,m.charge_period_start ORDER BY ${revisionOrder}) AS revision
+      FROM inputs m
     )
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
+      ${openai ? `(SELECT COUNT(*) > ${reportLimit} FROM inputs)` : '0'} AS inputOverflow,
       r.source_record_key AS sourceRecordKey,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,r.amount,r.observed_at AS observedAt,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,
@@ -122,7 +138,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     return empty('ambiguous_scope');
   }
   const connection = {id:account.connectionId!,label:account.connectionLabel!};
-  if (results.length > reportLimit) return empty('too_many',connection);
+  if (account.inputOverflow || results.length > reportLimit) return empty('too_many',connection);
 
   const byDay = Map.groupBy(results,row => JSON.stringify([row.date,row.currency]));
   const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ? [] : [{

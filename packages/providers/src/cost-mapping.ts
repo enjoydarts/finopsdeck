@@ -4,6 +4,7 @@ import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-accoun
 
 export const anthropicAnalyticsCostRef = 'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list'
 export const ociCostAnalysisRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm'
+export const openaiOrganizationCostRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs'
 
 const sourceRefs: Readonly<Record<string,string>> = {
   aimlapi:'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions',
@@ -37,7 +38,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   northflank:'https://northflank.com/docs/v1/api/billing-api',
   novita:'https://docs.novita.ai/api-reference/basic-query-monthly-bill',
   oci:ociCostAnalysisRef,
-  openai:'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs',
+  openai:openaiOrganizationCostRef,
   openrouter:'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint',
   plivo:'https://www.plivo.com/docs/account/api/usage-summary',
   posthog:'https://posthog.com/docs/api/organizations',

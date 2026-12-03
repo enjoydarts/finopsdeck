@@ -47,7 +47,7 @@ async function dailySeries(read:Read,ctx:ReadContext,report:string,path:string,s
       if (values.length) points.push(...observations(ctx,values))
     }
     if (!page.has_more) {
-      if (page.next_page !== null || (days===1&&buckets.size!==1)) throw new ProviderError('invalid_response')
+      if (page.next_page !== null || (report !== 'costs' && days === 1 && buckets.size !== 1)) throw new ProviderError('invalid_response')
       return points
     }
     const cursor = page.next_page
@@ -92,11 +92,20 @@ export async function collectOpenAIPage(manifest:Manifest,credentials:Record<str
  validateCredentials(manifest,credentials)
  const now=instant(observedAt,true),window=reportingWindow(now,cursor,date,sources.length)
  const ctx={manifest,resourceId:'account',asOf:now},deadline=Date.now()+maxPassMilliseconds
+ const fetchCosts:typeof fetch=async (input,init)=>{
+  const response=await fetcher(input,init)
+  if(response.ok&&(response.status!==200||response.headers.has('content-range'))){
+   void response.body?.cancel().catch(()=>{})
+   throw new ProviderError('invalid_response')
+  }
+  return response
+ }
  let requests=0
  const read:Read=async path=>{
   if(requests>=budget||requests>0&&Date.now()>=deadline)throw new YieldSource()
   requests++
-  return object(await createProviderHttp(manifest,{auth:'bearer',path},credentials,fetcher,undefined,now).get())
+  const transport=path.startsWith(costPath+'?')?fetchCosts:fetcher
+  return object(await createProviderHttp(manifest,{auth:'bearer',path},credentials,transport,undefined,now).get())
  }
  const latest=new Map<string,ProviderObservation>()
  const historicalObservations:ProviderObservation[]=[],outcomes:CollectionSource[]=[],refreshMetricIds:string[]=[]
@@ -132,7 +141,10 @@ export async function collectOpenAIPage(manifest:Manifest,credentials:Record<str
  if(failure&&!nextCursor&&outcomes.every(s=>s.status==='unavailable')){
   throw new ProviderError(failure.code,failure.retryAt,failure.httpStatus,outcomes)
  }
+ const costsComplete=outcomes.some(source=>source.id===costPath&&source.status!=='unavailable')
  return {observations:[...latest.values()],historicalObservations,sources:outcomes,refreshMetricIds,
+  ...(costsComplete?{completedDailyCostWindow:{start:new Date(window.start*1000).toISOString().slice(0,10),
+   end:new Date(window.end*1000).toISOString().slice(0,10)}}:{}),
   ...(nextCursor?{nextCursor}:{}),...(failure?{error:failure.code}:{}),...(failure?.retryAt?{retryAt:failure.retryAt}:{})}
 }
 

@@ -65,8 +65,19 @@
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
-    if (report.provider === 'cloudflare' && report.connection) query.set('connectionId', report.connection.id);
+    if ((report.provider === 'cloudflare' || report.provider === 'openai') && report.connection) {
+      query.set('connectionId', report.connection.id);
+    }
     return '/costs/changes?' + query;
+  }
+
+  function openaiSourceHref(connectionId: string, windows: DashboardCostComparisonReport['windows']) {
+    const query = new URLSearchParams({ connection: connectionId });
+    if (windows) {
+      query.set('from', windows.previous.start.slice(0, 10));
+      query.set('to', inclusiveEnd(windows.current.end));
+    }
+    return '/dashboards/openai?' + query;
   }
 
   function inclusiveEnd(end: string) {
@@ -148,8 +159,9 @@
 {/snippet}
 
 {#snippet breakdown(report: DashboardCostComparisonReport, currency: string, dimension: Dimension)}
+  {@const openaiServices = report.provider === 'openai' && dimension === 'services'}
   {@const group = report.breakdowns?.[currency]?.[dimension] ??
-    (report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
+    (openaiServices || report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
   {@const productBreakdown = report.provider === 'cloudflare' && dimension === 'services'}
   {@const [heading, name, remainder] = productBreakdown
     ? ['providerDashboard.billingProducts', 'costChanges.product', 'costChanges.residual'] as const
@@ -203,7 +215,8 @@
       </table>
     {:else}
       <p class="secondary">{t(locale, productBreakdown && group.state === 'unavailable'
-        ? 'costChanges.cloudflareProductsUnavailable' : breakdownStates[group.state])}</p>
+        ? 'costChanges.cloudflareProductsUnavailable'
+        : openaiServices ? 'costChanges.openaiBreakdownsUnavailable' : breakdownStates[group.state])}</p>
     {/if}
   </section>
 {/snippet}
@@ -235,8 +248,10 @@
             <div>
               <h3>{name}</h3>
               {#if report.provider === 'cloudflare'}<p class="secondary">{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
+              {#if report.provider === 'openai'}<p class="secondary">{t(locale, 'costChanges.openaiReporting')}</p>{/if}
               {#if report.connection}
-                <a class="secondary" href={'/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
+                <a class="secondary" href={report.provider === 'openai' ? openaiSourceHref(report.connection.id, report.windows)
+                  : '/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
             </div>
             <a href={costsHref(report)} aria-label={t(locale, 'costChanges.title') + ' · ' + name}>
@@ -313,7 +328,8 @@
         </div>
       {:else}
         <p class="panel-empty">{t(locale, 'dashboard.comparisonNoSources', {
-          oci: providerName(locale, 'oci'), anthropic: providerName(locale, 'anthropic'), cloudflare: providerName(locale, 'cloudflare')
+          oci: providerName(locale, 'oci'), anthropic: providerName(locale, 'anthropic'),
+          cloudflare: providerName(locale, 'cloudflare'), openai: providerName(locale, 'openai')
         })}</p>
       {/each}
     {/if}

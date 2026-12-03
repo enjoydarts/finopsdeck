@@ -129,6 +129,8 @@ export interface CollectionPage {
   readonly historicalObservations?: readonly ProviderObservation[]
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
+  /** UTC dates covered by a completed daily cost report, inclusive start and exclusive end (YYYY-MM-DD). */
+  readonly completedDailyCostWindow?: {readonly start:string; readonly end:string}
   /** Explicit provider withdrawals of previously issued cost documents. */
   readonly withdrawnCosts?: readonly WithdrawnCost[]
   readonly resources?: readonly CollectionResource[]

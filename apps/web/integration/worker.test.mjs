@@ -12,7 +12,7 @@ import { gzipSync } from 'node:zlib';
 import { formatMoney, formatNumber, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
 import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
@@ -1369,6 +1369,81 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(cfHtml,/Cloudflare comparison fixture/);
     assert.match(cfHtml,/BilledCost/);
     assert.match(cfHtml,new RegExp('/dashboards/cloudflare\\?connection='+cfComparisonId));
+
+    const openaiComparison = '/api/v1/cost-changes?provider=openai&period=day';
+    const openaiOther = 'e9000000-0000-4000-8000-000000000008';
+    const openaiScope = '&connectionId='+openaiCostConnection;
+    const openaiComparisonFixture = join(directory,'openai-comparison.sql');
+    const recentReadings = new Map(analyticsDates.slice(0,-1).map(date => [date,'1']));
+    const openaiMonth = getCostChangeWindows('monthToDate',new Date(observedAt));
+    for (const window of openaiMonth ? [openaiMonth.current,openaiMonth.previous] : []) {
+      for (let day = Date.parse(window.start); day < Date.parse(window.end); day += 86_400_000) {
+        recentReadings.set(new Date(day).toISOString(),'1');
+      }
+    }
+    const openaiExact = '6.250000000000000001';
+    recentReadings.set(analyticsDates[6],'0');
+    recentReadings.set(analyticsDates[7],openaiExact);
+    const openaiReceipt = new Date(Math.max(Date.parse(observedAt),Date.parse(analyticsDates[8])+1)).toISOString();
+    const openaiSql = (connection,day,amount,receipt = openaiReceipt,key = 'openai:'+day,currency = 'USD') => {
+      const end = new Date(Date.parse(day)+86_400_000).toISOString();
+      return `('${connection}','${key}','openai/1','provider_api','${openaiOrganizationCostRef}',
+        '${currency}','${day}','${end}','${amount}','openai.daily_cost','daily','account','complete','${receipt}')`;
+    };
+    const readOpenaiComparison = async (params = '') => {
+      const response = await request(openaiComparison+params,{authenticated:false,headers:bearer});
+      assert.equal(response.status,200);
+      return (await response.json()).data;
+    };
+    const openaiOlder = analyticsDates[8];
+    await writeFile(openaiComparisonFixture,`
+      INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES
+        ('${openaiCostConnection}','openai','OpenAI saved report fixture','paused','${observedAt}',0);
+      INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+        charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ${[...recentReadings].map(([day,value])=>openaiSql(openaiCostConnection,day,value)).join(',')},
+        ${openaiSql(openaiCostConnection,analyticsDates[7],'9921',openaiOlder,'stale-currency','EUR')};
+    `);
+    executeFixtureSql(openaiComparisonFixture);
+    if (openaiMonth) {
+      const overviewOpenai = await (await request('/')).text();
+      assert.match(overviewOpenai,/data-comparison-provider="openai" data-comparison-state="ready"/);
+      assert.match(overviewOpenai,new RegExp('provider=openai&amp;period=monthToDate&amp;connectionId='+openaiCostConnection));
+    }
+    const staleOpenaiScope = await request('/costs/changes?provider=openai&period=day&connectionId='+openaiOther);
+    assert.equal(staleOpenaiScope.status,200);
+    assert.doesNotMatch(await staleOpenaiScope.text(),/name="connectionId"/);
+    execFileSync(wrangler,[...localDb,'--command',`INSERT INTO connections
+      (id,provider_id,label,status,created_at,due_at) VALUES
+      ('${openaiOther}','openai','Another OpenAI fixture','paused','${observedAt}',0)`],{env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    assert.equal((await request(openaiComparison,{authenticated:false})).status,401);
+    assert.equal((await readOpenaiComparison()).state,'ambiguous_scope');
+    assert.equal((await readOpenaiComparison('&connectionId='+openaiOther)).state,'unavailable');
+    const openaiChange = await readOpenaiComparison(openaiScope);
+    assert.deepEqual(openaiChange.comparisons.map(({currency,current,previous,delta})=>[currency,current,previous,delta]),
+      [['USD',openaiExact,'0',openaiExact]]);
+    assert.deepEqual(openaiChange.gaps,[{currency:'EUR',currentObservedDays:0,previousObservedDays:0}]);
+    assert.equal((await request(openaiComparison+'&connectionId=unknown',{authenticated:false,headers:bearer})).status,400);
+    const openaiChangesMcp = await request('/mcp',{authenticated:false,
+      headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:212,method:'tools/call',params:{name:'get_cost_changes',
+        arguments:{provider:'openai',period:'day',connectionId:openaiCostConnection.toUpperCase()}}})});
+    assert.equal(openaiChangesMcp.status,200);
+    assert.deepEqual((await openaiChangesMcp.json()).result.structuredContent.data,openaiChange);
+    const openaiChangesUi = await request('/costs/changes?provider=openai&period=day'+openaiScope);
+    assert.equal(openaiChangesUi.status,200);
+    const openaiChangesHtml = await openaiChangesUi.text();
+    assert.match(openaiChangesHtml,/name="connectionId"/);
+    assert.match(openaiChangesHtml,new RegExp('/dashboards/openai\\?connection='+openaiCostConnection));
+    assert.ok(openaiChangesHtml.includes(formatAlertValue('ja',openaiExact,'USD','money')));
+    const missingOpenai = join(directory,'openai-empty-comparison.sql');
+    await writeFile(missingOpenai,`INSERT INTO openai_daily_cost_absences VALUES
+      ('${openaiCostConnection}','${analyticsDates[7].slice(0,10)}','${openaiReceipt}');`);
+    executeFixtureSql(missingOpenai);
+    assert.deepEqual((await readOpenaiComparison(openaiScope)).comparisons,[]);
+    execFileSync(wrangler,[...localDb,'--command',`DELETE FROM connections WHERE id IN ('${openaiCostConnection}','${openaiOther}')`],
+      {env,timeout:25_000,stdio:['ignore','pipe','pipe']});
+
     const cfAnomalyPath = '/api/v1/cost-anomalies?provider=cloudflare';
     const configuredAnomaly = path => request(path,{authenticated:false,headers:bearer});
     assert.equal((await request(cfAnomalyPath,{authenticated:false})).status,401);

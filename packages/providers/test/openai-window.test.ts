@@ -52,6 +52,7 @@ test('OpenAI snapshot requests 31 completed UTC days across a month boundary and
   }
   assert.deepEqual(calls.filter(url => url.searchParams.has('page')).map(url => [url.pathname,url.searchParams.get('page')]),[[costs,opaque]])
   assert.equal(collected.error,undefined)
+  assert.deepEqual(collected.completedDailyCostWindow,{start:'2026-10-31',end:'2026-12-01'})
   const current = collected.observations
   assert.deepEqual(current.filter(p=>p.metricId==='openai.daily_cost').map(p=>[p.currency,p.value,p.periodStart]).sort(),[
     ['EUR','2.01','2026-11-02T00:00:00.000Z'],['USD','0','2026-11-30T00:00:00.000Z']])
@@ -78,6 +79,7 @@ test('a late invalid OpenAI page discards that entire source while preserving co
     })
     const collected = await result
     assert.equal(collected.error,'invalid_response')
+    assert.equal(collected.completedDailyCostWindow,undefined)
     assert.ok(collected.observations.some(p=>p.metricId.includes('embedding')))
     assert.ok(![...collected.observations,...(collected.historicalObservations ?? [])].some(p=>p.metricId==='openai.daily_cost'))
     assert.ok(!collected.refreshMetricIds?.includes('openai.daily_cost'))
@@ -102,6 +104,7 @@ test('OpenAI bounds continuation requests and propagates a later-page 429 withou
     assert.equal(calls.filter(url=>url.pathname===embeddings).length,1)
     assert.deepEqual(collected.observations.map(p=>p.value),['0','0'])
     assert.equal(collected.sources?.find(s=>s.id===costs)?.error,throttled ? 'rate_limited' : 'response_too_large')
+    assert.equal(collected.completedDailyCostWindow,undefined)
     assert.equal(collected.sources?.find(s=>s.id.endsWith('spend_limit'))?.status,'unavailable')
     assert.equal(collected.retryAt,throttled ? Date.parse(retryAfter) : undefined)
   }
@@ -120,7 +123,25 @@ test('OpenAI defers the unfinished source when paginated reports reach the per-p
   assert.equal(collected.sources?.filter(source=>source.status==='no_data').length,13)
   assert.equal(collected.error,undefined)
   assert.equal(collected.nextCursor,'oa1:snapshot:2026-11-30:13')
+  assert.equal(collected.completedDailyCostWindow,undefined)
   assert.ok(!collected.refreshMetricIds?.includes('openai.daily_cost'))
+})
+
+test('an empty completed OpenAI Costs report covers the entire requested snapshot',async () => {
+  const {result} = collect(() => undefined)
+  const collected = await result
+  assert.equal(collected.sources?.find(source => source.id === costs)?.status,'no_data')
+  assert.deepEqual(collected.completedDailyCostWindow,{start:'2026-10-31',end:'2026-12-01'})
+})
+
+test('OpenAI rejects a partial HTTP cost report even when the payload looks complete',async () => {
+  for (const init of [{status:206},{headers:{'content-range':'bytes 0-99/200'}}]) {
+    const {result} = collect(url => url.pathname === costs ? Response.json(page([bucket(first,[cost('7')])]),init) : undefined)
+    const collected = await result
+    assert.equal(collected.completedDailyCostWindow,undefined)
+    assert.deepEqual(collected.sources?.find(source => source.id === costs),{id:costs,status:'unavailable',error:'invalid_response'})
+    assert.ok(!collected.observations.some(point => point.metricId === 'openai.daily_cost'))
+  }
 })
 
 test('a full 31-bucket cost response needs one GET and keeps thirty distinct historical dates',async () => {

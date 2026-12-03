@@ -25,8 +25,10 @@ test('OpenAI preserves the first pass and retries only the throttled source acro
  assert.equal(first.error,'rate_limited');assert.ok(first.retryAt!>=start+123500);assert.ok(first.nextCursor)
  assert.ok(first.observations.some(p=>p.metricId==='openai.daily_completion_input_tokens'&&p.value==='42'))
  assert.ok(!first.refreshMetricIds?.includes('openai.daily_cost'))
+ assert.equal(first.completedDailyCostWindow,undefined)
  const next=await collectOpenAIPage(manifest,credentials,'2026-12-02T01:00:00Z',async input=>{const u=new URL(String(input));calls.push(u);return mockReport(u)},first.nextCursor)
  assert.equal(calls.length,15);assert.equal(calls.at(-1)?.href,calls.at(-2)?.href)
+ assert.deepEqual(next.completedDailyCostWindow,{start:'2026-10-31',end:'2026-12-01'})
  assert.equal(next.nextCursor,undefined);assert.deepEqual(next.observations.map(v=>[v.metricId,v.value]),[['openai.daily_cost','0.000000000000012345']])
 })
 test('OpenAI stops all other traffic immediately at a first read 429, retaining a durable day cursor',async()=>{

@@ -16,6 +16,7 @@ import { buildScheduledReportWindow, deferScheduledReportFailure, enqueueSchedul
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
+import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
@@ -394,7 +395,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
         afterResource = page.nextCursor ?? null;
         if (afterResource) status = 'pending';
       }
-      if (receiptStamped) {
+      if (target.providerId === 'openai' && page.completedDailyCostWindow) {
+        receivedAt = receiptClock();
+        page = stampOpenAICostReceipt(page,receivedAt);
+      } else if (receiptStamped) {
         receivedAt = receiptClock();
         if (!['firecrawl','searchapi','bitly','pdfshift','tavily','aimlapi','bulksms','convertapi','dynadot','mailtrap','namesilo','sendgrid'].includes(target.providerId)) page = observeAtReceipt(page,receivedAt);
       }
@@ -433,6 +437,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
+    ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
@@ -506,7 +511,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
         target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,receivedAt});
-    if (receivedAt) {
+    if (target.providerId === 'openai' && page.completedDailyCostWindow) {
+      job = {...job,observedAt:snapshotClock()};
+      page = stampOpenAICostReceipt(page,job.observedAt);
+    } else if (receivedAt) {
       // Source timestamps are validated at receipt. Store the completed snapshot as one observation for alerts and history.
       const observedAt = receivedAt();
       job = {...job,observedAt};
@@ -627,6 +635,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'turso') writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),
+    ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),
       ...ociCostAnomalyPendingWrite(DB,job,records),
@@ -647,7 +656,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (target.providerId === 'fal') {
     writes.push(...await retireFalInvoiceCharges(DB,job,page,previousUtcMonth(scanStartedAt)));
   }
-  const alertInputs = ['firecrawl','searchapi','serpapi','scraperapi','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
+  const alertInputs = ['openai','firecrawl','searchapi','serpapi','scraperapi','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','cloudconvert','convertapi','dynadot','namesilo','pdfco'].includes(target.providerId)
     ? [...Map.groupBy(points,point => point.observedAt)] : [[job.observedAt,points] as const];
   const alertWrites = await Promise.all(alertInputs.flatMap(([observedAt,measured]) => [
     balanceAlertWrites(DB,{...job,observedAt},measured),

@@ -8,15 +8,18 @@
   let { data }: PageProps = $props();
   let locale = $derived(data.locale);
   let report = $derived(data.report);
+  let selectedProvider = $derived(report.provider);
+  let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
   let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
     provider: report.provider, period: report.period, ...(data.connectionId ? { connectionId: data.connectionId } : {})
   }));
   let providerName = $derived(providerText(locale, report.provider, 'name'));
   let cloudflare = $derived(report.provider === 'cloudflare');
+  let openai = $derived(report.provider === 'openai');
   let sourceLink = $derived.by(() => {
     if (!report.connection) return null;
     const query = new URLSearchParams({ connection: report.connection.id });
-    if (cloudflare) {
+    if (data.selectableConnection) {
       if (data.focus) query.set('currency', data.focus.currency);
       if (report.windows) {
         query.set('from', report.windows.previous.start.slice(0, 10));
@@ -77,13 +80,13 @@
 <form class="panel filter-bar" action="/costs/changes" method="GET" aria-label={t(locale, 'common.filters')}>
   <label class="field">
     <span>{t(locale, 'common.provider')}</span>
-    <select name="provider" value={report.provider}>
+    <select name="provider" bind:value={selectedProvider}>
       {#each data.providers as provider (provider)}
         <option value={provider}>{providerText(locale, provider, 'name')}</option>
       {/each}
     </select>
   </label>
-  {#if cloudflare && data.connections.length > 1}
+  {#if showConnections && data.connections.length > 1}
     <label class="field">
       <span>{t(locale, 'common.connection')}</span>
       <select name="connectionId" value={data.connectionId ?? ''}>
@@ -93,7 +96,7 @@
         {/each}
       </select>
     </label>
-  {:else if cloudflare && data.connectionId}
+  {:else if showConnections && data.connections.some((connection) => connection.id === data.connectionId)}
     <input type="hidden" name="connectionId" value={data.connectionId} />
   {/if}
   <label class="field">
@@ -166,6 +169,7 @@
       <h2 id="cost-change-periods">{providerName}</h2>
       {#if report.connection}<p>{report.connection.label}</p>{/if}
       {#if cloudflare}<p>{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
+      {#if openai}<p>{t(locale, 'costChanges.openaiReporting')}</p>{/if}
     </div>
     {#if sourceLink}
       <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
@@ -336,6 +340,11 @@
       <section class="comparison-breakdown">
         <h3>{t(locale, 'providerDashboard.billingProducts')}</h3>
         <p class="panel-note">{t(locale, 'costChanges.cloudflareProductsUnavailable')}</p>
+      </section>
+    {:else if openai && !data.focus}
+      <section class="comparison-breakdown">
+        <h3>{t(locale, 'costChanges.services')}</h3>
+        <p class="panel-note">{t(locale, 'costChanges.openaiBreakdownsUnavailable')}</p>
       </section>
     {/if}
     {#if !data.focus && comparison.resources?.items.length}

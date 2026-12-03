@@ -13,7 +13,9 @@ const ociRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/cost
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
 
-function fixture(provider: 'oci'|'anthropic'|'cloudflare') {
+const openaiRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs';
+
+function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -35,8 +37,8 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare') {
       .run(id,provider,id);
   }
   function reading({date, amount, key = date, currency = 'USD', id = 'one', observedAt = now.toISOString(),
-    account = provider === 'oci' ? 'tenancy-one' : null, source = provider === 'oci' ? ociRef : anthropicAnalyticsCostRef,
-    revision = provider === 'oci' ? null : tomorrow(date), completeness = 'complete'}: {
+    account = provider === 'oci' ? 'tenancy-one' : null, source = provider === 'oci' ? ociRef : provider === 'openai' ? openaiRef : anthropicAnalyticsCostRef,
+    revision = provider === 'anthropic' ? tomorrow(date) : null, completeness = 'complete'}: {
       date:string; amount:string; key?:string; currency?:string; id?:string; account?:string|null; source?:string;
       revision?:string|null; observedAt?:string; completeness?:string;
     }) {
@@ -58,6 +60,102 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare') {
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+test('OpenAI daily comparison uses closure, original signed amounts and saved local allocation', async () => {
+  using f = fixture('openai');
+  f.connect();
+  f.reading({date:'2026-12-04',amount:'0',currency:'EUR'});
+  f.reading({date:'2026-12-05',amount:'-1.000000000000000005',currency:'EUR'});
+  f.reading({date:'2026-12-06',amount:'900',currency:'EUR'});
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Project',5000,'2026-12-05')`);
+
+  const report = await loadCostChanges(f.db,{provider:'openai',period:'day',now});
+  assert.equal(report.state,'ready');
+  assert.deepEqual(report.connection,{id:'one',label:'one'});
+  assert.deepEqual(report.comparisons.map(row=>[row.currency,row.previous,row.current,row.delta]),
+    [['EUR','0','-1.000000000000000005','-1.000000000000000005']]);
+  assert.equal(report.comparisons[0]!.projects.items[0]?.current,'-0.5000000000000000025');
+  assert.deepEqual(report.comparisons[0]!.services.items,[]);
+  assert.equal(f.queries.length,1);
+  assert.match(f.queries[0]!,/INDEXED BY cost_records_openai_charge_days/);
+
+  f.connect('another');
+  f.reading({id:'another',date:'2026-12-05',amount:'110',currency:'EUR'});
+  assert.equal((await loadCostChanges(f.db,{provider:'openai',period:'day',now})).state,'ambiguous_scope');
+  assert.deepEqual(await loadCostChanges(f.db,{provider:'openai',period:'day',now,connectionId:'one'}),report);
+  const missing = await loadCostChanges(f.db,{provider:'openai',period:'day',now,connectionId:'no-such-scope'});
+  assert.equal(missing.state,'no_connection');
+});
+
+test('OpenAI omits superseded currencies and withholds tied, incomplete or absent latest evidence', async () => {
+  using f = fixture('openai');
+  f.connect();
+  const options = {provider:'openai',period:'day',now} as const;
+  f.reading({date:'2026-12-04',amount:'0',currency:'EUR'});
+  f.reading({date:'2026-12-05',key:'early',amount:'500',currency:'USD',observedAt:'2026-12-06T02:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'latest',amount:'2.01',currency:'EUR',observedAt:'2026-12-06T03:00:00.000Z'});
+  f.reading({date:'2026-12-05',key:'future',amount:'600',currency:'EUR',observedAt:'2026-12-06T16:00:00.000Z'});
+  let report = await loadCostChanges(f.db,options);
+  assert.deepEqual(report.comparisons.map(row=>[row.currency,row.current]),[['EUR','2.01']]);
+  assert.deepEqual(report.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:0}]);
+
+  f.reading({date:'2026-12-05',key:'tie',amount:'2.01',currency:'USD',observedAt:'2026-12-06T03:00:00.000Z'});
+  assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
+  f.reading({date:'2026-12-05',key:'incomplete',amount:'4',currency:'EUR',completeness:'partial',observedAt:'2026-12-06T05:00:00.000Z'});
+  assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
+
+  const receipt = f.sql.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)');
+  receipt.run('one','2026-12-05','2026-12-06T06:00:00.000Z');
+  f.reading({date:'2026-12-05',key:'same-time',amount:'0',currency:'EUR',observedAt:'2026-12-06T06:00:00.000Z'});
+  assert.equal((await loadCostChanges(f.db,options)).state,'unavailable');
+  f.reading({date:'2026-12-05',key:'recovered',amount:'0',currency:'EUR',observedAt:'2026-12-06T07:00:00.000Z'});
+  report = await loadCostChanges(f.db,options);
+  assert.deepEqual(report.comparisons.map(row=>[row.currency,row.current]),[['EUR','0']]);
+});
+
+test('OpenAI previous-month comparisons use matching UTC dates and a single indexed overview read', async () => {
+  using f = fixture('openai');
+  f.connect();
+  const monthNow = new Date('2026-12-04T13:00:00.000Z');
+  const observedAt = monthNow.toISOString();
+  for (const day of ['01','02','03']) {
+    f.reading({date:'2026-11-'+day,amount:'0.1',observedAt});
+    f.reading({date:'2026-12-'+day,amount:'0.2',observedAt});
+  }
+  f.reading({date:'2026-11-04',amount:'100',observedAt});
+
+  const options = {provider:'openai',period:'monthToDate',now:monthNow} as const;
+  const [overview] = await loadDashboardCostComparison(f.db,{now:monthNow,connections:[{providerId:'openai'}]});
+  assert.equal(f.queries.length,1);
+  const direct = await loadCostChanges(f.db,options);
+  assert.equal(overview?.state,'ready');
+  assert.equal(direct.windows?.current.end,'2026-12-04');
+  assert.equal(direct.windows?.previous.end,'2026-11-04');
+  assert.equal(direct.comparisons[0]?.previous,'0.3');
+  assert.equal(direct.comparisons[0]?.current,'0.6');
+  assert.equal(overview.comparisons[0]?.delta,direct.comparisons[0]?.delta);
+  const focused = await loadFocusedCostChanges(f.db,{...options,currency:'USD',dimension:'projects',connectionId:'one'});
+  assert.equal(focused.detailState,'ready');
+  assert.equal(focused.comparisons[0]?.delta,'0.3');
+  assert.equal((await loadCostChanges(f.db,{...options,period:'month'})).state,'unavailable');
+});
+
+test('OpenAI stops on raw receipt overflow even when ranking would normally collapse the inputs', async () => {
+  using f = fixture('openai');
+  f.connect();
+  f.reading({date:'2026-12-04',amount:'0'});
+  for (let index = 0; index < 511; index++) {
+    f.reading({date:'2026-12-05',key:String(index),amount:'1',
+      observedAt:new Date(Date.parse(now)-1000+index).toISOString()});
+  }
+  const options = {provider:'openai',period:'day',now} as const;
+  assert.equal((await loadCostChanges(f.db,options)).state,'ready');
+  f.reading({date:'2026-12-05',key:'overflow',amount:'999'});
+  const exceeded = await loadCostChanges(f.db,options);
+  assert.equal(exceeded.state,'too_many');
+  assert.deepEqual(exceeded.comparisons,[]);
+});
 
 test('Cloudflare totals, product charges and historical shares reconcile across comparison views', async () => {
   using f = fixture('cloudflare');

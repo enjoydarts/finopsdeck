@@ -171,8 +171,7 @@ test('incomplete or mismatched reporting windows cannot become an authoritative 
     const readDay = (payload:unknown) => id === 'openai'
       ? collectProviderHistory(id,key,'2026-11-28',asOf,async()=>Response.json(payload))
       : collectProvider(id,key,asOf,async()=>Response.json(payload))
-    const malformedData = id === 'anthropic' ? [body.data[0],body.data[0]] : []
-    for (const changed of [{...body, has_more:true}, {...body,data:malformedData}, {...body,next_page:'cursor'}]) {
+    for (const changed of [{...body, has_more:true}, {...body,data:[body.data[0],body.data[0]]}, {...body,next_page:'cursor'}]) {
       await assert.rejects(readDay(changed),{code:'invalid_response'})
     }
     if (id === 'anthropic') {

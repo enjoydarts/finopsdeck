@@ -4,7 +4,8 @@ import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../pac
 import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
-export const costChangeProviders = ['oci','anthropic','cloudflare'] as const;
+export const costChangeProviders = ['oci','anthropic','cloudflare','openai'] as const;
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
@@ -60,7 +61,8 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
   const {includeProjects,includeServices,connectionId} = options;
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
-  if (provider !== 'cloudflare') return loadDailyCostEvidence(db,{provider,...range,includeProjects});
+  if (provider !== 'cloudflare') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
+    connectionId:provider === 'openai' ? connectionId : undefined});
 
   const evidence = await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices});
   if (!includeProjects || evidence.state !== 'ready' || !evidence.rows.length) return evidence;

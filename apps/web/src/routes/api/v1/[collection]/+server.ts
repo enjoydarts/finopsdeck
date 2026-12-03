@@ -7,7 +7,7 @@ import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
-import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
+import { costChangeConnectionProviders, costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
@@ -70,7 +70,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const provider = costChangeProviders.find(option => option === providerInput);
       const period = costChangePeriods.find(option => option === periodInput);
       if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency) ||
-        connectionId !== undefined && (provider !== 'cloudflare' || !z.uuid().safeParse(connectionId).success)) return invalid();
+        connectionId !== undefined && (!costChangeConnectionProviders.has(provider) || !z.uuid().safeParse(connectionId).success)) return invalid();
       return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency,
         connectionId:connectionId?.toLowerCase() }), meta: { asOf } });
     }

@@ -17,6 +17,7 @@ test('OpenAI treats a complete empty cost bucket as no data during validation an
   assert.deepEqual(await plugin.validate(contextFor(emptyReport)),{ok:true})
   const page = await collectProviderHistory('openai',{apiKey:'fixture'},day,asOf,async () => Response.json(emptyReport))
   assert.deepEqual(page.observations,[])
+  assert.deepEqual(page.completedDailyCostWindow,{start:'2026-11-29',end:'2026-11-30'})
   assert.equal(page.error,undefined)
 })
 
@@ -35,6 +36,21 @@ test('OpenAI preserves a reported zero cost and rejects ambiguous, incomplete an
     {...emptyReport,data:[{...bucket,results:[cost,cost]}]},
     {...emptyReport,data:[{...bucket,results:[{...cost,amount:{currency:'usd'}}]}]}
   ]) await assert.rejects(collect(payload),{code:'invalid_response'})
+})
+
+test('OpenAI manual history accepts a terminal Costs page with no day bucket and rejects an incomplete page',async () => {
+  for (const complete of [true,false]) {
+    const collected = await collectProviderHistory('openai',{apiKey:'fixture'},day,asOf,async input => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/costs')) return Response.json({...emptyReport,data:[],has_more:!complete,next_page:complete ? null : 'missing-page'})
+      return Response.json(emptyReport)
+    })
+    const source = collected.sources?.find(source => source.id.endsWith('/costs'))
+    assert.equal(source?.status,complete ? 'no_data' : 'unavailable')
+    assert.equal(collected.error,complete ? undefined : 'invalid_response')
+    assert.deepEqual(collected.observations,[])
+    assert.deepEqual(collected.completedDailyCostWindow,complete ? {start:'2026-11-29',end:'2026-11-30'} : undefined)
+  }
 })
 
 test('OpenAI dashboard definitions distinguish daily flows, daily storage and current spend settings',() => {
