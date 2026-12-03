@@ -16,6 +16,11 @@
   let providerName = $derived(providerText(locale, report.provider, 'name'));
   let cloudflare = $derived(report.provider === 'cloudflare');
   let openai = $derived(report.provider === 'openai');
+  let github = $derived(report.provider === 'github');
+  let productBreakdown = $derived(cloudflare || github);
+  let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === data.connectionId));
+  let chooseConnection = $derived(data.connections.length > 1 ||
+    (github && data.connections.length === 1 && (data.invalidGithubConnection || (data.connectionId !== null && !hasSelectedConnection))));
   let sourceLink = $derived.by(() => {
     if (!report.connection) return null;
     const query = new URLSearchParams({ connection: report.connection.id });
@@ -47,8 +52,8 @@
   } as const;
   const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
-    services: [cloudflare ? 'providerDashboard.billingProducts' : 'costChanges.services',
-      cloudflare ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
+    services: [productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
+      productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
     resources: ['costChanges.resources', 'metric.resource', 'costChanges.residual']
   } as const);
 
@@ -86,17 +91,17 @@
       {/each}
     </select>
   </label>
-  {#if showConnections && data.connections.length > 1}
+  {#if showConnections && chooseConnection}
     <label class="field">
       <span>{t(locale, 'common.connection')}</span>
-      <select name="connectionId" value={data.connectionId ?? ''}>
-        <option value="">{t(locale, 'costChanges.chooseConnection')}</option>
+      <select name="connectionId" value={github && !hasSelectedConnection ? '' : data.connectionId ?? ''} required={github}>
+        <option value="" disabled={github}>{t(locale, 'costChanges.chooseConnection')}</option>
         {#each data.connections as connection (connection.id)}
           <option value={connection.id}>{connection.label}</option>
         {/each}
       </select>
     </label>
-  {:else if showConnections && data.connections.some((connection) => connection.id === data.connectionId)}
+  {:else if showConnections && hasSelectedConnection}
     <input type="hidden" name="connectionId" value={data.connectionId} />
   {/if}
   <label class="field">
@@ -170,6 +175,7 @@
       {#if report.connection}<p>{report.connection.label}</p>{/if}
       {#if cloudflare}<p>{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
       {#if openai}<p>{t(locale, 'costChanges.openaiReporting')}</p>{/if}
+      {#if github}<p>{t(locale, 'costChanges.githubReporting')}</p>{/if}
     </div>
     {#if sourceLink}
       <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
@@ -189,9 +195,9 @@
   {/if}
   {#if report.state !== 'ready'}
     <div class="panel-empty">
-      <p role="status">{t(locale, statusKeys[report.state])}</p>
-      {#if report.state === 'no_connection'}
-        <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider)}>
+      <p role="status">{t(locale, data.invalidGithubConnection ? 'error.invalidForm' : statusKeys[report.state])}</p>
+      {#if report.state === 'no_connection' && !data.invalidGithubConnection}
+        <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider) + (github ? '?scope=personal' : '')}>
           {t(locale, 'connections.add')}
         </a>
       {/if}
@@ -336,10 +342,12 @@
     {/if}
     {#if comparison.services?.items.length && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready')}
       {@render breakdown(comparison.services, currency, 'services')}
-    {:else if cloudflare && !data.focus}
+    {:else if productBreakdown && !data.focus}
       <section class="comparison-breakdown">
         <h3>{t(locale, 'providerDashboard.billingProducts')}</h3>
-        <p class="panel-note">{t(locale, 'costChanges.cloudflareProductsUnavailable')}</p>
+        <p class="panel-note" role="status">
+          {t(locale, github ? 'costChanges.githubProductsUnavailable' : 'costChanges.cloudflareProductsUnavailable')}
+        </p>
       </section>
     {:else if openai && !data.focus}
       <section class="comparison-breakdown">
@@ -362,7 +370,8 @@
     </header>
     <p class="panel-empty" role="status">
       {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : cloudflare && data.focus.dimension === 'services'
-        ? 'costChanges.cloudflareProductsUnavailable' : 'dashboard.breakdownUnavailable')}
+        ? 'costChanges.cloudflareProductsUnavailable' : github && data.focus.dimension === 'services'
+          ? 'costChanges.githubProductsUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
   </section>
 {/if}

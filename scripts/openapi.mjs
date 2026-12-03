@@ -388,7 +388,7 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares only validated daily metered BilledCost from the same account. Fixed subscriptions and final invoices are outside its coverage. OpenAI compares organization-reported costs by UTC day for one saved connection. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
@@ -478,7 +478,7 @@ const document = {
       },
       CostChangeConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select a saved Cloudflare or OpenAI connection by UUID. Omit to use the sole saved connection for that provider. If multiple connections are saved without a selection, the report returns ambiguous_scope.'
+        description: 'Select a saved Cloudflare or OpenAI connection, or a GitHub connection with personal billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope.'
       },
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },

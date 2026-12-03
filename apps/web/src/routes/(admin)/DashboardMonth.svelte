@@ -71,7 +71,7 @@
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
-    if ((report.provider === 'cloudflare' || report.provider === 'openai') && report.connection) {
+    if ((report.provider === 'cloudflare' || report.provider === 'openai' || report.provider === 'github') && report.connection) {
       query.set('connectionId', report.connection.id);
     }
     return '/costs/changes?' + query;
@@ -168,7 +168,9 @@
   {@const openaiServices = report.provider === 'openai' && dimension === 'services'}
   {@const group = report.breakdowns?.[currency]?.[dimension] ??
     (openaiServices || report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
-  {@const productBreakdown = report.provider === 'cloudflare' && dimension === 'services'}
+  {@const cloudflareProducts = report.provider === 'cloudflare' && dimension === 'services'}
+  {@const githubProducts = report.provider === 'github' && dimension === 'services'}
+  {@const productBreakdown = cloudflareProducts || githubProducts}
   {@const [heading, name, remainder] = productBreakdown
     ? ['providerDashboard.billingProducts', 'costChanges.product', 'costChanges.residual'] as const
     : breakdownLabels[dimension]}
@@ -202,7 +204,7 @@
         <tbody>
           {#each group.items as item (item.id)}
             <tr data-overview-breakdown-item={item.id} data-overview-breakdown-delta={item.delta}>
-              <th scope="row">{productBreakdown
+              <th scope="row">{cloudflareProducts
                 ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}</th>
               {@render breakdownAmounts(item, currency)}
             </tr>
@@ -220,7 +222,8 @@
         </tbody>
       </table>
     {:else}
-      <p class="secondary">{t(locale, productBreakdown && group.state === 'unavailable'
+      <p class="secondary">{t(locale, githubProducts && group.state === 'unavailable'
+        ? 'costChanges.githubProductsUnavailable' : cloudflareProducts && group.state === 'unavailable'
         ? 'costChanges.cloudflareProductsUnavailable'
         : openaiServices ? 'costChanges.openaiBreakdownsUnavailable' : breakdownStates[group.state])}</p>
     {/if}
@@ -255,6 +258,7 @@
               <h3>{name}</h3>
               {#if report.provider === 'cloudflare'}<p class="secondary">{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
               {#if report.provider === 'openai'}<p class="secondary">{t(locale, 'costChanges.openaiReporting')}</p>{/if}
+              {#if report.provider === 'github'}<p class="secondary">{t(locale, 'costChanges.githubReporting')}</p>{/if}
               {#if report.connection}
                 <a class="secondary" href={report.provider === 'openai' ? openaiSourceHref(report.connection.id, report.windows)
                   : '/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { accountKey, anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
 import { loadDashboardProjectCosts } from '../src/lib/server/dashboard-project-costs.ts';
@@ -15,7 +16,7 @@ const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISO
 
 const openaiRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs';
 
-function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai') {
+function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -60,6 +61,54 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai') {
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+test('GitHub personal overview, full and focused comparisons agree without borrowing older product evidence', async () => {
+  using f = fixture('github');
+  f.connect();
+  const payer = await accountKey('github','user/567');
+  const asOf = new Date('2026-12-02T15:00:00.000Z');
+  const observed = asOf.toISOString();
+  const total = f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_type,mapping_version,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('one',?,'provider_api','github/1',?,?,'USD',?,?,?,'github.daily_metered_cost','daily','account','complete',?)`);
+  const details = f.sql.prepare("INSERT INTO github_cost_product_receipts VALUES ('one',?,?,?)");
+  for (const [date,amount,products] of [
+    ['2026-11-01','1',[['product/actions','Actions','1']]],
+    ['2026-12-01','2.000000000000000002',[
+      ['product/actions','Actions','3.000000000000000002'],['product/packages','Packages','-1']]]
+  ] as const) {
+    const key = JSON.stringify(['github.daily_metered_cost','user/567','USD',midnight(date),tomorrow(date)]);
+    total.run(key,githubPersonalSummaryUrl,payer,midnight(date),tomorrow(date),amount,observed);
+    details.run(key,observed,JSON.stringify(products));
+  }
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Project',5000,'2026-11-01')`);
+  const options = {provider:'github',period:'monthToDate',now:asOf} as const;
+  const [overview] = await loadDashboardCostComparison(f.db,{now:asOf,connections:[{providerId:'github'}]});
+  assert.equal(overview?.state,'ready');
+  assert.equal(overview.comparisons[0]?.delta,'1.000000000000000002');
+  assert.equal(f.queries.length,1);
+  assert.ok(f.queries.every(query=>!query.includes('github_cost_product_receipts')));
+
+  const report = await loadCostChanges(f.db,options);
+  assert.deepEqual(report.comparisons[0]?.services.items.map(({label,delta})=>[label,delta]),
+    [['Actions','2.000000000000000002'],['Packages','-1']]);
+  assert.equal(report.comparisons[0]?.services.residual.delta,'0');
+  assert.equal(report.comparisons[0]?.projects.items[0]?.delta,'0.500000000000000001');
+  const [expanded] = await loadDashboardCostComparison(f.db,{now:asOf,connections:[{providerId:'github'}],includeBreakdown:true});
+  assert.equal(expanded?.breakdowns?.USD?.services.state,'ready');
+  const focus = await loadFocusedCostChanges(f.db,{...options,connectionId:'one',currency:'USD',dimension:'services'});
+  assert.equal(focus.detailState,'ready');
+  assert.deepEqual(focus.comparisons[0]?.services,report.comparisons[0]?.services);
+
+  f.sql.exec("UPDATE github_cost_product_receipts SET observed_at='2026-12-02T14:55:00.000Z'");
+  const gap = await loadCostChanges(f.db,options);
+  assert.equal(gap.comparisons[0]?.delta,overview.comparisons[0]?.delta);
+  assert.deepEqual(gap.comparisons[0]?.services.items,[]);
+  assert.equal(gap.comparisons[0]?.projects.items[0]?.delta,'0.500000000000000001');
+  assert.equal((await loadFocusedCostChanges(f.db,{...options,connectionId:'one',currency:'USD',dimension:'services'})).detailState,
+    'unavailable');
+});
 
 test('OpenAI daily comparison uses closure, original signed amounts and saved local allocation', async () => {
   using f = fixture('openai');

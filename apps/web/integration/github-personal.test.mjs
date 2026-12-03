@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
@@ -14,7 +15,7 @@ const workspace = fileURLToPath(new URL('..', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const token = () => randomBytes(32).toString('base64url');
 
-test('GitHub personal wizard and billing readers isolate verified accounts', { timeout: 30_000 }, async () => {
+test('GitHub personal wizard and cost comparisons isolate verified accounts', { timeout: 30_000 }, async () => {
   const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-github-personal-'));
@@ -24,6 +25,12 @@ test('GitHub personal wizard and billing readers isolate verified accounts', { t
   const fixture = join(bundle, 'upstream-fixture.mjs');
   await writeFile(fixture, `
     export { default } from ${JSON.stringify('./' + basename(config.main))};
+    const ActualDate = Date;
+    const offset = ActualDate.parse('2026-12-03T14:58:00.000Z') - ${Date.now()};
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [ActualDate.now() + offset])); }
+      static now() { return ActualDate.now() + offset; }
+    };
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const url = new URL(request.url);
@@ -32,7 +39,8 @@ test('GitHub personal wizard and billing readers isolate verified accounts', { t
         'fixture-plan-denied': {login:'fixture-user', id:123},
         'fixture-initial-token': {login:'fixture-user', id:123},
         'fixture-other-account': {login:'fixture-user', id:345},
-        'fixture-replacement-token': {login:'fixture-renamed', id:123}
+        'fixture-replacement-token': {login:'fixture-renamed', id:123},
+        'fixture-comparison-token': {login:'fixture-comparison', id:678}
       };
       if (url.origin !== 'https://api.github.com' || request.method !== 'GET' || !Object.hasOwn(profiles, apiKey)) {
         throw new Error('Unexpected upstream fetch in GitHub wizard test');
@@ -44,11 +52,21 @@ test('GitHub personal wizard and billing readers isolate verified accounts', { t
         throw new Error('Unexpected GitHub billing scope');
       }
       if (apiKey === 'fixture-plan-denied') return new Response(null, {status:403});
-      return Response.json({user:login,timePeriod:{
+      const timePeriod = {
         year:Number(url.searchParams.get('year')),
         month:Number(url.searchParams.get('month')),
         day:Number(url.searchParams.get('day'))
-      },usageItems:[]});
+      };
+      let usageItems = [];
+      if (apiKey === 'fixture-comparison-token') {
+        usageItems = url.pathname.endsWith('/ai_credit/usage')
+          ? [{product:'Copilot',sku:'AI Credit',unitType:'ai-credits',netAmount:1000}]
+          : [
+            {product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:timePeriod.day === 1 ? 0 : 4},
+            {product:'Packages',sku:'packages_storage',unitType:'gb-hours',netAmount:timePeriod.day === 1 ? 1.25 : -0.5}
+          ];
+      }
+      return Response.json({user:login,timePeriod,usageItems});
     };
   `);
   config.main = fixture;
@@ -147,6 +165,10 @@ test('GitHub personal wizard and billing readers isolate verified accounts', { t
     assert.deepEqual(await readCredentials(), { apiKey: 'fixture-replacement-token', username: 'fixture-renamed', githubUserId: '123' });
 
     await assertBillingCoverage(DB, request, cookie, connectionId, base);
+    const comparable = await submit({label:'Personal product comparison',githubScope:'personal',
+      username:'fixture-comparison',apiKey:'fixture-comparison-token'});
+    assert.equal(comparable.status,200);
+    await assertCostChanges(DB, request, cookie, base);
   } finally {
     await server.close();
     await rm(root, { recursive: true, force: true });
@@ -240,4 +262,72 @@ async function assertBillingCoverage(db, request, cookie, connectionId, origin) 
   assert.deepEqual(await readHistory(),[zero]);
   assert.deepEqual(await readMcpHistory(),[zero]);
   assert.deepEqual(await readRaw(),[zero,original]);
+}
+
+async function assertCostChanges(db, request, cookie, origin) {
+  const connectionId = await db.prepare("SELECT id FROM connections WHERE label='Personal product comparison'").first('id');
+  assert.ok(connectionId);
+  const receipts = db.prepare(`SELECT m.reported_cost AS amount FROM cost_records m JOIN github_cost_product_receipts p
+    ON p.connection_id=m.connection_id AND p.source_record_key=m.source_record_key AND p.observed_at=m.observed_at
+    WHERE m.connection_id=? ORDER BY m.charge_period_start`).bind(connectionId);
+  async function waitForReceipts(count) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const {results} = await receipts.all();
+      if (results.length === count) return results.map(({amount})=>amount);
+      await delay(100);
+    }
+    assert.fail('GitHub personal products were not stored for ' + count + ' closed days');
+  }
+  assert.deepEqual(await waitForReceipts(1),['3.5']);
+  const history = await request('/connections/'+connectionId+'?/history',{
+    method:'POST',headers:{cookie,origin,accept:'text/html'},
+    body:new URLSearchParams({from:'2026-12-01',to:'2026-12-01'})
+  });
+  assert.equal(history.status,200);
+  assert.deepEqual(await waitForReceipts(2),['1.25','3.5']);
+
+  const api = '/api/v1/cost-changes?provider=github&period=day';
+  const scope = '&connectionId='+connectionId;
+  const jsonHeaders = {cookie,accept:'application/json'};
+  const unscoped = await request(api,{headers:jsonHeaders});
+  assert.equal(unscoped.status,200);
+  assert.equal((await unscoped.json()).data.state,'ambiguous_scope');
+  const read = async () => {
+    const response = await request(api+scope,{headers:jsonHeaders});
+    assert.equal(response.status,200);
+    return (await response.json()).data;
+  };
+  const data = await read();
+  assert.equal(data.state,'ready');
+  const [comparison] = data.comparisons;
+  assert.deepEqual([comparison.currency,comparison.previous,comparison.current,comparison.delta],['USD','1.25','3.5','2.25']);
+  assert.deepEqual(comparison.services.items.map(({label,previous,current,delta})=>[label,previous,current,delta]),
+    [['Actions','0','4','4'],['Packages','1.25','-0.5','-1.75']]);
+  assert.deepEqual(comparison.services.residual,{previous:'0',current:'0',delta:'0'});
+
+  const mcp = await request('/mcp',{method:'POST',
+    headers:{cookie,origin,'content-type':'application/json',accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',
+      params:{name:'get_cost_changes',arguments:{provider:'github',period:'day',connectionId}}})});
+  assert.equal(mcp.status,200);
+  assert.deepEqual((await mcp.json()).result.structuredContent.data,data);
+  const page = await request('/costs/changes?provider=github&period=day'+scope,{headers:{cookie,accept:'text/html'}});
+  assert.equal(page.status,200);
+  const html = await page.text();
+  assert.match(html,/name="connectionId"/);
+  assert.match(html,/Actions/);
+  assert.match(html,/Packages/);
+  const invalid = await request('/costs/changes?provider=github&period=day'+scope+'&connectionId=invalid',
+    {headers:{cookie,accept:'text/html'}});
+  assert.equal(invalid.status,200);
+  const invalidHtml = await invalid.text();
+  assert.match(invalidHtml,/Check the submitted values and try again/);
+  assert.doesNotMatch(invalidHtml,/data-cost-change-focus|<th scope="row">Actions/);
+
+  await db.prepare(`DELETE FROM github_cost_product_receipts WHERE connection_id=? AND source_record_key IN (
+    SELECT source_record_key FROM cost_records WHERE connection_id=? AND charge_period_start='2026-12-01T00:00:00.000Z')`)
+    .bind(connectionId,connectionId).run();
+  const [{delta,services}] = (await read()).comparisons;
+  assert.equal(delta,'2.25');
+  assert.deepEqual(services.items,[]);
 }

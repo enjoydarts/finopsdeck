@@ -18,6 +18,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
+import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
@@ -441,6 +442,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...costRecordWrites(DB,job,records),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
@@ -642,6 +644,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...costRecordWrites(DB,job,records),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),

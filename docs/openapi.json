@@ -630,7 +630,7 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares only validated daily metered BilledCost from the same account. Fixed subscriptions and final invoices are outside its coverage. OpenAI compares organization-reported costs by UTC day for one saved connection. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
@@ -1393,7 +1393,8 @@
             "oci",
             "anthropic",
             "cloudflare",
-            "openai"
+            "openai",
+            "github"
           ],
           "default": "oci"
         },
@@ -1406,7 +1407,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select a saved Cloudflare or OpenAI connection by UUID. Omit to use the sole saved connection for that provider. If multiple connections are saved without a selection, the report returns ambiguous_scope."
+        "description": "Select a saved Cloudflare or OpenAI connection, or a GitHub connection with personal billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope."
       },
       "CostChangePeriod": {
         "name": "period",
@@ -3098,7 +3099,8 @@
               "oci",
               "anthropic",
               "cloudflare",
-              "openai"
+              "openai",
+              "github"
             ]
           },
           "period": {
