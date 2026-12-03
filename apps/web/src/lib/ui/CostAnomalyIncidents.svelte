@@ -62,12 +62,14 @@
           {@const date = incident.openedDay}
           {@const scopeLabelId = 'cost-anomaly-scope-' + incident.id}
           {@const resourceLabel = incident.resourceLabel ?? incident.resourceId}
+          {@const scopeKey = incident.provider === 'cloudflare' && incident.scopeKind === 'resource'
+            ? 'costChanges.cloudflareZone' : scopeKeys[incident.scopeKind]}
           <tr id={'cost-anomaly-' + incident.id}>
             <td>
               <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
-                {t(locale,scopeKeys[incident.scopeKind])}{#if resourceLabel} · {resourceLabel}{/if}
+                {t(locale,scopeKey)}{#if resourceLabel} · {resourceLabel}{/if}
               </span>
             </td>
             <td>

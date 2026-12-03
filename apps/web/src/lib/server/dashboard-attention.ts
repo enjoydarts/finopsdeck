@@ -133,6 +133,17 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           AND i.cloudflare_product_label IS NOT NULL
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'cloudflare'
+      UNION ALL
+      SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        'cloudflare.daily_zone_billed_usage_cost' AS metricId,a.cloudflare_zone_label AS resourceLabel,
+        a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN cost_anomaly_incidents a ON a.id = (
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_cloudflare_zone
+        WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+          AND i.cloudflare_zone_id IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE c.provider_id = 'cloudflare'
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {

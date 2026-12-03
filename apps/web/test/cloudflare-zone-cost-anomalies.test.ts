@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { loadCloudflareCostAnomalies } from '../src/lib/server/cloudflare-cost-anomalies.ts';
+import { loadCloudflareCostAnomalies, loadCloudflareCostIncidentAssessment } from '../src/lib/server/cloudflare-cost-anomalies.ts';
+import * as cloudflareEvidence from '../src/lib/server/cloudflare-cost-evidence.ts';
+import type { CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
 
 const anchor = '2026-11-01T00:00:00.000Z';
 const candidate = '2026-11-15';
 const cutoff = '2026-11-16T12:00:00.000Z';
 const baseline = Array.from({length:7},(_,i) => `2026-11-${String(i+8).padStart(2,'0')}`);
 const workers = 'cloudflare.daily_workers_billed_usage_cost';
+const pending:CostAnomalyPending = {
+  connectionId:'selected',provider:'cloudflare',date:candidate,metricId:'cloudflare.daily_billed_usage_cost',currency:'USD',
+  generation:0,token:'test-marker',observedThrough:cutoff,billingAccountKey:'payer',
+  sourceRecordKey:JSON.stringify([candidate,'USD',cutoff])
+};
 type Zone = [id:string,label:string,amount:string];
 const id = (i:number) => i.toString(16).padStart(32,'0');
 const zone = (i:number,amount:string,label = `zone-${i}`):Zone => [id(i),label,amount];
@@ -37,7 +44,8 @@ function fixture() {
         JSON.stringify(partitions.map(p=>p.charge)),zones === null ? null : JSON.stringify(zones));
   }
   const report = () => loadCloudflareCostAnomalies(db,new Date(cutoff),{connectionId:'selected',date:candidate});
-  return {sql,connect,receipt,report,[Symbol.dispose]:()=>sql.close()};
+  const scheduled = () => loadCloudflareCostIncidentAssessment(db,pending);
+  return {sql,connect,receipt,report,scheduled,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('compares explicit amounts by zone ID, counts all findings and ranks five using numeric delta then ID', async () => {
@@ -137,4 +145,65 @@ test('serialized zone overflow drops zone detail before account or product findi
   assert.equal(report.series.length,10);
   for (const row of report.series) assert.deepEqual([row.zones?.state,row.assessment.kind,row.details.products.anomalous],['too_many','spike',1]);
   assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 64 * 1024);
+});
+
+test('scheduled review retains normal evidence for recovery, explicit zero and only the receipt days used', async () => {
+  using f = fixture();
+  f.receipt('2026-11-07',[partition([zone(9,'0')])]);
+  for (const date of baseline) f.receipt(date,[partition([zone(0,'4'),zone(1,'0')])]);
+  f.receipt(candidate,[partition([zone(0,'0'),zone(1,'40','renamed.example'),zone(9,'100')])]);
+  const reviewed = await f.scheduled();
+  assert.deepEqual(reviewed?.zones?.assessments.map(({id:zoneId,label,billingPeriodStart,assessment})=>
+    [zoneId,label,billingPeriodStart,assessment.kind,assessment.observed]),[
+    ['zone/'+id(0),'zone-0',anchor,'normal','0'],
+    ['zone/'+id(1),'renamed.example',anchor,'new_spend','40']
+  ]);
+  assert.deepEqual(reviewed?.zones?.receiptDays,[...baseline,candidate].map(date=>({date,observedAt:cutoff})));
+  assert.deepEqual(reviewed?.zones?.assessments.map(zone=>zone.previousObservedAt),[cutoff,cutoff]);
+  assert.deepEqual(reviewed?.zones?.assessments.map(zone=>zone.receiptDates),Array(2).fill([...baseline,candidate]));
+
+  f.receipt('2026-11-07',[partition([zone(0,'4'),zone(1,'0')])]);
+  f.receipt(baseline.at(-1)!,[partition([zone(1,'0')])]);
+  assert.deepEqual((await f.scheduled())?.zones?.assessments.map(zone=>zone.previousObservedAt),[null,cutoff]);
+
+  f.receipt(candidate,[partition([zone(0,'0'),zone(1,'40')],{adjustment:true})]);
+  assert.equal((await f.scheduled())?.zones,undefined);
+});
+
+test('scheduled review respects the shared candidate cap across currencies without discarding other evidence', async () => {
+  using f = fixture();
+  const series = (count:number,amount:string) => Array.from({length:count},(_,i)=>zone(i,amount));
+  for (const date of baseline) f.receipt(date,[partition(series(32,'0')),partition(series(33,'0'),{currency:'EUR'})]);
+  f.receipt(candidate,[partition(series(32,'2')),partition(series(33,'2'),{currency:'EUR'})]);
+  const scored = await f.scheduled();
+  assert.equal(scored?.account.kind,'new_spend');
+  assert.equal(scored?.products.length,1);
+  assert.equal(scored?.zones,undefined);
+});
+
+test('zone write guard rejects a withdrawn receipt or currency-specific peer conflict during an assessment', () => {
+  using f = fixture();
+  f.connect('peer');
+  const usd = partition([zone(0,'3')]);
+  const eur = partition([zone(1,'5')],{currency:'EUR'});
+  const revision = '2026-11-16T12:01:00.000Z';
+  f.receipt(candidate,[usd,eur]);
+  const proof = JSON.stringify([{date:candidate,observedAt:cutoff}]);
+  const valid = (currency = 'USD') => f.sql.prepare(`WITH pending AS (
+    SELECT 'selected' AS connection_id,'payer' AS pending_billing_account_key,?1 AS currency)
+    SELECT NOT EXISTS (${cloudflareEvidence.invalidCloudflareZoneReceiptDays('?2')}) AS valid`)
+    .get(currency,proof)?.valid;
+  assert.equal(valid(),1);
+  f.receipt(candidate,[partition([zone(0,'3','renamed.example')]),eur],{connection:'peer',at:revision});
+  assert.equal(valid(),1);
+  f.receipt(candidate,[partition([zone(0,'3')],{adjustment:true}),eur],{connection:'peer',at:revision});
+  assert.equal(valid(),0);
+  assert.equal(valid('EUR'),1);
+  f.receipt(candidate,[partition([zone(9,'3')]),eur],{connection:'peer',at:revision});
+  assert.equal(valid(),0);
+  f.receipt(candidate,[usd,eur],{connection:'peer',at:revision});
+  f.receipt(candidate,[usd,eur],{zoneProof:null});
+  assert.equal(valid(),0);
+  f.receipt(candidate,[usd,eur],{at:revision});
+  assert.equal(valid(),0);
 });

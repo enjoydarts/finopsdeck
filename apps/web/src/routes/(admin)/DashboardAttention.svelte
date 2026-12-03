@@ -85,6 +85,7 @@
         {@const error = item.errorCode ? collectionError(locale, item.errorCode) : null}
         {@const dateLabel = dates[item.category]}
         {@const limitLabel = limits[item.category]}
+        {@const zone = item.metricId === 'cloudflare.daily_zone_billed_usage_cost'}
         <li data-attention-id={item.id} data-attention-category={item.category} data-attention-severity={item.severity}>
           <div class="attention-evidence">
             <div class="attention-heading">
@@ -97,8 +98,12 @@
               {item.label}{#if provider && provider !== item.label} · {provider}{/if}
             </p>
             {#if item.detailLabel || (item.providerId && item.metricId)}
-              <p class="table-secondary">
-                {#if item.providerId && item.metricId}{metricName(locale, { providerId: item.providerId, metricId: item.metricId })}{/if}
+              <p class="table-secondary" id={'attention-detail-' + index}>
+                {#if zone}
+                  {t(locale, 'costChanges.cloudflareZone')}
+                {:else if item.providerId && item.metricId}
+                  {metricName(locale, { providerId: item.providerId, metricId: item.metricId })}
+                {/if}
                 {#if item.detailLabel}
                   {#if item.providerId && item.metricId} · {/if}{item.detailLabel}
                 {/if}
@@ -139,7 +144,8 @@
             {/if}
           </div>
           <a class="button button-secondary button-compact" href={item.href}
-            id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}>
+            id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
+            aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>
             {t(locale, actions[item.category])}
           </a>
         </li>

@@ -20,7 +20,8 @@ async function fixture() {
     '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql',
     '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql', '0058_oci_cost_anomaly_incidents.sql',
     '0060_oci_cost_dimension_incidents.sql', '0061_oci_cost_dimension_digest.sql', '0064_scheduled_reports.sql',
-    '0076_cloudflare_cost_anomaly_tracking.sql', '0077_cloudflare_daily_billing.sql']) {
+    '0076_cloudflare_cost_anomaly_tracking.sql', '0077_cloudflare_daily_billing.sql',
+    '0078_cloudflare_product_anomalies.sql', '0085_cloudflare_zone_anomaly_incidents.sql']) {
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {

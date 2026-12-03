@@ -199,9 +199,9 @@ test('Cloudflare account anomalies link only open unacknowledged incidents of el
   }]);
 });
 
-test('Cloudflare product anomalies retain one latest product alongside the account', async () => {
+test('Cloudflare account, product, and zone anomalies each retain the newest actionable incident', async () => {
   using f = fixture();
-  for (const id of ['cloudflare','outside']) f.connect(id,{providerId:'cloudflare'});
+  for (const id of ['cloudflare','other-cloudflare','outside']) f.connect(id,{providerId:'cloudflare'});
   f.connect('paused',{providerId:'cloudflare',status:'paused'});
   const product = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
     (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
@@ -225,16 +225,41 @@ test('Cloudflare product anomalies retain one latest product alongside the accou
   add('future','cloudflare','images','2026-01-29T11:30:00.000Z','Images');
   add('outside','outside','r2',observedAt,'R2');
   add('paused','paused','r2',observedAt,'R2');
+  const zone = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,acknowledged_at,healthy_days,resolved_day,resolved_at,cloudflare_zone_id,cloudflare_zone_label,
+      cloudflare_zone_last_day,cloudflare_zone_context,cloudflare_zone_receipt_at)
+    VALUES (?,?,?,'USD','2026-01-24',?,
+      '{"kind":"spike","expected":"8.75","observed":"90.0123456789"}','8.75','2026-01-24',
+      ?,?,?,?,?,?,?,'2026-01-24',?,'2026-01-25T07:00:00.000Z')`);
+  function addZone(id: string, connectionId: string, rawZone: string, label: string, openedAt = observedAt,
+    {acknowledged = false, resolved = false} = {}) {
+    const zoneId = rawZone.padStart(32,'0');
+    zone.run(id,connectionId,'cloudflare.daily_zone_billed_usage_cost/' + zoneId,openedAt,`private-payer-${connectionId}`,
+      acknowledged ? openedAt : null,resolved ? 2 : 0,resolved ? '2026-01-27' : null,resolved ? openedAt : null,
+      zoneId,label,JSON.stringify([connectionId,0,'2026-01-01T00:00:00.000Z']));
+  }
+  addZone('zone-z','cloudflare','1','z.example');
+  addZone('zone a','cloudflare','2','a.example');
+  addZone('older-zone','cloudflare','3','old.example','2026-01-28T10:30:00.000Z');
+  addZone('acknowledged-zone','cloudflare','4','done.example','2026-01-28T11:30:00.000Z',{acknowledged:true});
+  addZone('resolved-zone','cloudflare','5','resolved.example','2026-01-28T11:30:00.000Z',{resolved:true});
+  addZone('future-zone','cloudflare','6','future.example','2026-01-29T11:30:00.000Z');
+  addZone('outside-zone','outside','7','outside.example');
+  addZone('paused-zone','paused','8','paused.example');
+  addZone('other-zone','other-cloudflare','9','other.example');
 
   const {items,more} = await f.load({connections:(await connections(f.db)).filter(row => row.id !== 'outside')});
   assert.equal(more,false);
   assert.deepEqual(items.map(({id,metricId,detailLabel,href}) => [id,metricId,detailLabel,href]),[
     ['anomaly:account','cloudflare.daily_billed_usage_cost',undefined,'/costs?incident=account#cost-anomaly-account'],
-    ['anomaly:product-a','cloudflare.daily_r2_billed_usage_cost','R2','/costs?incident=product-a#cost-anomaly-product-a']
+    ['anomaly:other-zone','cloudflare.daily_zone_billed_usage_cost','other.example','/costs?incident=other-zone#cost-anomaly-other-zone'],
+    ['anomaly:product-a','cloudflare.daily_r2_billed_usage_cost','R2','/costs?incident=product-a#cost-anomaly-product-a'],
+    ['anomaly:zone a','cloudflare.daily_zone_billed_usage_cost','a.example','/costs?incident=zone%20a#cost-anomaly-zone%20a']
   ]);
   assert.deepEqual(items[1]?.amount,{value:'90.0123456789',currency:'USD',unit:'money'});
   assert.deepEqual(items[1]?.limit,{value:'8.75',currency:'USD',unit:'money'});
-  assert.doesNotMatch(JSON.stringify(items),/private-payer|2026-01-25T07/);
+  assert.doesNotMatch(JSON.stringify(items),/private-payer|2026-01-25T07|0{31}2/);
 });
 
 function quota(metricKey: string, options: Partial<QuotaWindowView> = {}): QuotaWindowView {

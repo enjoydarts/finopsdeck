@@ -179,14 +179,16 @@ function reading(partition:Charge[], date:string, observedAt:string, includeServ
 }
 
 // Keep duplicate lines while comparing the partition independently of provider order.
-function orderedCurrencyCharges(receipt:'p'|'r') {
+type ReceiptAlias = 'peer'|'r';
+
+function orderedCurrencyCharges(receipt:ReceiptAlias,currency:string) {
   return `(SELECT json_group_array(line) FROM (
     SELECT point.value AS line FROM json_each(${receipt}.charges) point
-    WHERE (CASE WHEN point.type='array' THEN point.value ->> '$[0]' END)=currency.code ORDER BY point.value
+    WHERE (CASE WHEN point.type='array' THEN point.value ->> '$[0]' END)=${currency} ORDER BY point.value
   ))`;
 }
 
-function comparableZoneCharges(receipt:'p'|'r') {
+function comparableZoneCharges(receipt:ReceiptAlias,currency:string) {
   const normalized = (value:string) => `CASE WHEN ${value} LIKE '%.%.%' OR ${value} LIKE '%.' OR ${value} GLOB '*[^0-9.-]*' THEN NULL
     WHEN instr(${value},'.')>0 THEN rtrim(rtrim(${value},'0'),'.') ELSE ${value} END`;
   return `(SELECT CASE WHEN count(*)=1 THEN min(signature) END FROM (
@@ -198,19 +200,36 @@ function comparableZoneCharges(receipt:'p'|'r') {
           THEN json_array(point.value ->> 0,${normalized('point.value ->> 2')}) END END AS line
         FROM json_each(partition.value,'$[2]') point ORDER BY CASE WHEN point.type='array' THEN point.value ->> 0 END
       ))) END AS signature FROM json_each(${receipt}.zone_charges) partition
-    WHERE (CASE WHEN partition.type='array' THEN partition.value ->> 0 END)=currency.code
+    WHERE (CASE WHEN partition.type='array' THEN partition.value ->> 0 END)=${currency}
   ))`;
 }
 
-function conflictingCurrencies(field:'charges'|'zone_charges', partition:(receipt:'p'|'r')=>string) {
+function conflictingPartition(field:'charges'|'zone_charges',currency:string) {
+  const partition = field === 'charges' ? orderedCurrencyCharges : comparableZoneCharges;
+  return `CASE WHEN peer.${field} IS r.${field} THEN 0 WHEN peer.${field} IS NULL THEN 1
+    ELSE ${partition('peer',currency)} IS NOT ${partition('r',currency)} END`;
+}
+
+const samePayerPeer = `peer.billing_account_key=r.billing_account_key AND peer.charge_date=r.charge_date
+  AND peer.connection_id<>r.connection_id AND peer.observed_at>=r.observed_at`;
+
+function conflictingCurrencies(field:'charges'|'zone_charges') {
   return `(SELECT json_group_array(currency.code) FROM (
-  SELECT DISTINCT value ->> '$[0]' AS code FROM json_each(r.charges) WHERE type='array'
-) currency WHERE EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts p
-  WHERE p.billing_account_key=r.billing_account_key AND p.charge_date=r.charge_date AND p.connection_id<>r.connection_id
-    AND p.observed_at BETWEEN r.observed_at AND ?6 AND CASE
-      WHEN p.${field} IS r.${field} THEN 0 WHEN p.${field} IS NULL THEN 1
-      ELSE ${partition('p')} IS NOT ${partition('r')}
-    END))`;
+    SELECT DISTINCT value ->> '$[0]' AS code FROM json_each(r.charges) WHERE type='array'
+  ) currency WHERE EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts peer
+    WHERE ${samePayerPeer} AND peer.observed_at<=?6 AND ${conflictingPartition(field,'currency.code')}))`;
+}
+
+export function invalidCloudflareZoneReceiptDays(daysBinding:string) {
+  // A same-timestamp conflicting replacement can only clear the selected receipt's zone breakdown.
+  // Find changed evidence for the pending currency once, before checking which zones used it.
+  return `SELECT proof.value ->> '$.date' AS date FROM pending p CROSS JOIN json_each(${daysBinding}) proof
+    LEFT JOIN cloudflare_daily_billing_receipts r ON r.connection_id=p.connection_id
+      AND r.charge_date=proof.value ->> '$.date'
+      AND r.observed_at=proof.value ->> '$.observedAt' AND r.billing_account_key=p.pending_billing_account_key
+    WHERE r.zone_charges IS NULL OR EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts peer
+      WHERE ${samePayerPeer} AND (${conflictingPartition('charges','p.currency')}
+        OR ${conflictingPartition('zone_charges','p.currency')}))`;
 }
 
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
@@ -222,10 +241,10 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     rejectConflictingPeers = false,ordinaryZoneResourcesOnly = false,expectedBillingAnchor} = options;
   // Zone diagnosis needs matching account adjustment evidence, even if peer zone amounts agree.
   const zoneAccountPeers = includeResources && ordinaryZoneResourcesOnly && !rejectConflictingPeers;
-  const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges',orderedCurrencyCharges) : "'[]'";
+  const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges') : "'[]'";
   const conflicted = zoneAccountPeers ? `CASE WHEN r.zone_charges IS NOT NULL THEN ${accountConflicts} ELSE '[]' END` : accountConflicts;
   const zoneFields = includeResources ? `r.zone_charges AS zoneCharges,CASE WHEN r.zone_charges IS NOT NULL
-    THEN ${conflictingCurrencies('zone_charges',comparableZoneCharges)} ELSE '[]' END`
+    THEN ${conflictingCurrencies('zone_charges')} ELSE '[]' END`
     : "NULL AS zoneCharges,'[]'";
   const {results} = await db.prepare(`
     WITH accounts AS (

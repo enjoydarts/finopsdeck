@@ -13,6 +13,7 @@ import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 const workspace = fileURLToPath(new URL('..',import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
 const token = () => randomBytes(32).toString('base64url');
+const scopeText = html => html.replaceAll(/<!--[\s\S]*?-->/g,'');
 const chargeDay = '2026-11-21';
 const automaticChargeDay = '2026-11-24';
 const failedAutomaticDay = '2026-11-25';
@@ -52,6 +53,36 @@ const zoneHistoryCharges = Object.fromEntries([
   [zoneAnomalyDay,[['Workers',zoneAnomalyAmount,cycleStart,false,{ZoneId:anomalyZone.toUpperCase(),ZoneName:'updated-zone.example'}],
     ['R2','24',cycleStart,false,shortHistoryZoneTag],['D1','30',cycleStart,false,invalidZoneTag]]]
 ]);
+const zoneMetric = 'cloudflare.daily_zone_billed_usage_cost';
+const trackedZone = {ZoneId:'e'.repeat(32),ZoneName:'tracked.example'};
+const peerZone = {ZoneId:'f'.repeat(32),ZoneName:'peer.example'};
+const thirdZone = {ZoneId:'a1'.repeat(16),ZoneName:'d1.example'};
+const trackedZoneCycle = '2026-12-01T00:00:00.000Z';
+const trackedZoneSpikeDay = '2026-12-09';
+const trackedZoneOnlyDay = '2026-12-14';
+const zoneAndProductDay = '2026-12-15';
+const trackedZoneSpike = '36.125000000000000001';
+const peerZoneSpike = '29.875000000000000001';
+const trackedCharges = (zoneAmount,workersResidual,peerAmount='16',r2Residual='14') => [
+  ...(zoneAmount === null ? [] : [['Workers',zoneAmount,trackedZoneCycle,false,trackedZone]]),
+  ['Workers',workersResidual,trackedZoneCycle],['R2',peerAmount,trackedZoneCycle,false,peerZone],
+  ['R2',r2Residual,trackedZoneCycle],['D1','2',trackedZoneCycle,false,thirdZone],['D1','38',trackedZoneCycle]
+];
+const trackedZoneCharges = {
+  [trackedZoneSpikeDay]:trackedCharges(trackedZoneSpike,'36'),
+  '2026-12-10':trackedCharges('3','7'),
+  '2026-12-11':trackedCharges(null,'10'),
+  '2026-12-12':trackedCharges('0','10'),
+  '2026-12-13':trackedCharges('4','6'),
+  // Both zones spike with no change in their product totals or the account total.
+  [trackedZoneOnlyDay]:trackedCharges('9','1',peerZoneSpike,'0.124999999999999999'),
+  // Workers and the D1-attributed zone spike while the account total stays at CAD 80.
+  [zoneAndProductDay]:[
+    ['Workers','4',trackedZoneCycle,false,trackedZone],['Workers','26',trackedZoneCycle],
+    ['R2','16',trackedZoneCycle,false,peerZone],['R2','4',trackedZoneCycle],
+    ['D1','8',trackedZoneCycle,false,thirdZone],['D1','22',trackedZoneCycle]
+  ]
+};
 const datedZoneTags = {
   '2026-11-20':[{ZoneId:renamedZone,ZoneName:'old.example'},{ZoneId:unnamedZone}],
   [chargeDay]:[{ZoneId:renamedZone,ZoneName:'billing.example'},
@@ -112,6 +143,7 @@ function workerFixture(entrypoint) {
     const dailyCharges = ${JSON.stringify(datedCharges)};
     const dailyZoneTags = ${JSON.stringify(datedZoneTags)};
     const zoneHistoryCharges = ${JSON.stringify(zoneHistoryCharges)};
+    const trackedZoneCharges = ${JSON.stringify(trackedZoneCharges)};
     const recordRequest = (accountId,kind) => fixtureBindings.getStore().prepare('INSERT INTO fixture_requests VALUES (?,?)')
       .bind(accountId,kind).run();
     globalThis.fetch = async (input,init) => {
@@ -149,7 +181,7 @@ function workerFixture(entrypoint) {
       const end = RealDate.parse(to + 'T00:00:00.000Z');
       const start = end - dayMs;
       const date = new RealDate(start).toISOString().slice(0,10);
-      const zoneHistory = accountId === ${JSON.stringify(other.accountId)} ? zoneHistoryCharges[date] : undefined;
+      const zoneHistory = accountId === ${JSON.stringify(other.accountId)} ? zoneHistoryCharges[date] : trackedZoneCharges[date];
       const charges = zoneHistory ?? dailyCharges[date];
       if ((!charges && date !== ${JSON.stringify(failedAutomaticDay)}) ||
           url.searchParams.get('from') !== new RealDate(start - 31*dayMs).toISOString().slice(0,10)) {
@@ -174,7 +206,7 @@ function workerFixture(entrypoint) {
   `;
 }
 
-test('Cloudflare history, automatic billing and Cron track account and product incidents for the selected connection', {timeout:60_000}, async t => {
+test('Cloudflare history, automatic billing and Cron track incidents for the selected connection', {timeout:60_000}, async t => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-cloudflare-anomaly-'));
@@ -270,7 +302,7 @@ test('Cloudflare history, automatic billing and Cron track account and product i
     const pending = () => DB.prepare(`SELECT connection_id,pending_day FROM cost_anomaly_progress
       WHERE pending_day IS NOT NULL ORDER BY connection_id`).all().then(result=>result.results);
     const incidentRows = () => DB.prepare(`SELECT id,connection_id,metric_id,currency,opened_day,opening_assessment,healthy_days,
-      acknowledged_at,resolved_day,resolved_at FROM cost_anomaly_incidents ORDER BY opened_day,metric_id`)
+      acknowledged_at,resolved_day,resolved_at FROM cost_anomaly_incident_items ORDER BY opened_day,metric_id`)
       .all().then(result=>result.results);
     const openings = async day => (await incidentRows()).filter(row=>row.opened_day===day);
     const notices = () => DB.prepare('SELECT anomaly_incident_id AS incident,state FROM notification_outbox ORDER BY id')
@@ -467,7 +499,7 @@ test('Cloudflare history, automatic billing and Cron track account and product i
     const productReview = '/costs?cloudflareAnomaly=1&cloudflareConnection='+selected.id+
       '&cloudflareDate='+automaticChargeDay+'#cloudflare-cost-anomaly-title';
     const productRow = await incidentRow(r2Incident.id);
-    assert.match(productRow.replaceAll(/<!--[\s\S]*?-->/g,''),/Service\s*· R2/);
+    assert.match(scopeText(productRow),/Service\s*· R2/);
     assert.ok(productRow.includes(productReview.replaceAll('&','&amp;')),'the product links to its dated evidence');
     await action('/costs?/acknowledgeAnomaly&incident='+r2Incident.id,{id:r2Incident.id});
     assert.match(await incidentRow(r2Incident.id),/>Acknowledged<\/span>/);
@@ -606,6 +638,132 @@ test('Cloudflare history, automatic billing and Cron track account and product i
       assert.deepEqual(await run(),automaticBilling);
       assert.deepEqual(await incidentRows(),existingIncidents);
       assert.deepEqual(await notices(),existingNotices);
+    });
+
+    await t.test('Cron tracks zone incidents, requires consecutive comparable recovery days, and sends one opening notice',async () => {
+      const seedZoneReceipt = DB.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+        (connection_id,charge_date,observed_at,billing_account_key,charges,zone_charges) VALUES (?,?,?,?,?,?)`);
+      const decemberBaseline = JSON.stringify([
+        ['CAD',workers,'10',trackedZoneCycle,false],['CAD',r2,'30',trackedZoneCycle,false],['CAD',d1,'40',trackedZoneCycle,false]
+      ]);
+      const baselineZones = JSON.stringify([['CAD','58',[[thirdZone.ZoneId,thirdZone.ZoneName,'2'],
+        [trackedZone.ZoneId,trackedZone.ZoneName,'4'],[peerZone.ZoneId,peerZone.ZoneName,'16']]]]);
+      await DB.batch(Array.from({length:7},(_,index)=>seedZoneReceipt.bind(selected.id,'2026-12-0'+(index+2),
+        '2026-12-09T13:00:00.000Z',payer,decemberBaseline,baselineZones)));
+      await action('/alerts/rules?/saveAnomaly',{notify:'on'});
+
+      const deliveries = async () => (await DB.prepare('SELECT message FROM fixture_deliveries ORDER BY rowid').all()).results;
+      const deliveredBefore = (await deliveries()).length;
+      const processDay = async date => {
+        const at = new Date(Date.parse(date)+86_400_000).toISOString().slice(0,10)+'T14:00:00.000Z';
+        const requestsBefore = (await requests())['dated-billing'];
+        await DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(at)).run();
+        await importHistoryDay(selected.id,date);
+        const saved = await readReceipt(selected.id,date);
+        assert.deepEqual([saved.payer,saved.observedAt],[payer,at]);
+        assert.deepEqual(await pending(),[{connection_id:selected.id,pending_day:date}]);
+        await runCron(at);
+        assert.deepEqual(await pending(),[]);
+        assert.equal((await requests())['dated-billing'],requestsBefore+1);
+        return at;
+      };
+      const noticeIds = async ids => (await notices()).filter(row=>ids.includes(row.incident));
+      const zoneEvidence = id => DB.prepare(`SELECT i.scope_kind AS scope,i.resource_id AS resourceId,i.resource_label AS label,
+        a.cloudflare_zone_id AS zoneId,a.cloudflare_zone_receipt_at AS observedAt
+        FROM cost_anomaly_incident_items i JOIN cost_anomaly_incidents a ON a.id=i.id WHERE i.id=?`).bind(id).first();
+      const overviewZone = async id => {
+        const page = await browser('/?attention=all');
+        assert.equal(page.status,200);
+        const html = await page.text();
+        assert.match(html,/data-attention-state="ready"/);
+        return html.match(new RegExp('<li\\b[^>]*data-attention-id="anomaly:'+id+'"[^>]*>[\\s\\S]*?<\\/li>'))?.[0] ?? null;
+      };
+
+      const openedAt = await processDay(trackedZoneSpikeDay);
+      const simultaneous = await openings(trackedZoneSpikeDay);
+      assert.deepEqual(simultaneous.map(row=>row.metric_id),[accountMetric,workers,zoneMetric],
+        'the selected account receipt opens its account, Workers, and zone incidents');
+      const [account,product,zone] = simultaneous;
+      const openedIds = [account.id,product.id,zone.id];
+      assert.deepEqual(await zoneEvidence(zone.id),{scope:'resource',resourceId:trackedZone.ZoneId,
+        label:trackedZone.ZoneName,zoneId:trackedZone.ZoneId,observedAt:openedAt});
+      assert.equal(zone.connection_id,selected.id);
+      assert.equal(zone.currency,'CAD');
+      const {expected,observed,delta} = JSON.parse(zone.opening_assessment);
+      assert.deepEqual({expected,observed,delta},{expected:'4',observed:trackedZoneSpike,delta:'32.125000000000000001'});
+      assert.deepEqual(await noticeIds(openedIds),[{incident:account.id,state:'pending'}]);
+
+      const costs = await incidentRow(zone.id);
+      assert.match(scopeText(costs),/Zone\s*· tracked\.example/);
+      assert.match(costs,/CAD\s+36\.125000000000000001/);
+      const review = '/costs?cloudflareAnomaly=1&amp;cloudflareConnection='+selected.id+
+        '&amp;cloudflareDate='+trackedZoneSpikeDay+'#cloudflare-cost-anomaly-title';
+      assert.ok(costs.includes(review),'the zone links to its dated evidence');
+
+      const initialAttention = await overviewZone(zone.id);
+      assert.ok(initialAttention,'Overview shows the unacknowledged zone incident');
+      assert.match(scopeText(initialAttention),/Zone\s*·\s*tracked\.example/);
+      assert.match(initialAttention,/CAD\s+36\.125000000000000001/);
+      assert.ok(initialAttention.includes('/costs?incident='+zone.id+'#cost-anomaly-'+zone.id));
+
+      await runCron(openedAt);
+      assert.deepEqual((await openings(trackedZoneSpikeDay)).map(row=>row.id),openedIds);
+      assert.deepEqual(await noticeIds(openedIds),[{incident:account.id,state:'sent'}]);
+      const accountDelivery = (await deliveries()).slice(deliveredBefore);
+      assert.equal(accountDelivery.length,1);
+      assert.ok(accountDelivery[0].message.includes('/costs?incident='+account.id));
+
+      await action('/costs?/acknowledgeAnomaly&incident='+zone.id,{id:zone.id});
+      assert.match(await incidentRow(zone.id),/>Acknowledged<\/span>/);
+      assert.equal(await overviewZone(zone.id),null);
+      const activeZoneState = async () => {
+        const row = (await openings(trackedZoneSpikeDay)).find(row=>row.id===zone.id);
+        return [row.healthy_days,row.acknowledged_at,row.resolved_day,row.resolved_at];
+      };
+      assert.deepEqual(await activeZoneState(),[0,openedAt,null,null]);
+      await processDay('2026-12-10');
+      assert.deepEqual(await activeZoneState(),[1,openedAt,null,null]);
+      await processDay('2026-12-11');
+      assert.equal((await activeZoneState())[2],null,'a missing zone amount leaves the incident open');
+      await processDay('2026-12-12');
+      assert.deepEqual(await activeZoneState(),[1,openedAt,null,null],'explicit zero starts a fresh recovery streak');
+      const resolvedAt = await processDay('2026-12-13');
+      assert.deepEqual(await activeZoneState(),[2,openedAt,'2026-12-13',resolvedAt]);
+      assert.match(await incidentRow(zone.id),/>Resolved<\/span>/);
+
+      const nextOpenedAt = await processDay(trackedZoneOnlyDay);
+      const zoneOnly = await openings(trackedZoneOnlyDay);
+      assert.deepEqual(zoneOnly.map(row=>row.metric_id),[zoneMetric,zoneMetric]);
+      const onlyIds = zoneOnly.map(row=>row.id).sort();
+      const evidence = await Promise.all(zoneOnly.map(row=>zoneEvidence(row.id)));
+      assert.deepEqual(evidence.map(row=>row.resourceId).sort(),[trackedZone.ZoneId,peerZone.ZoneId]);
+      const representative = zoneOnly[evidence.findIndex(row=>row.zoneId===peerZone.ZoneId)];
+      assert.deepEqual(await noticeIds(onlyIds),[{incident:representative.id,state:'pending'}]);
+
+      const incidentLink = '/costs?incident='+representative.id+'#cost-anomaly-'+representative.id;
+
+      await runCron(nextOpenedAt);
+      assert.deepEqual((await openings(trackedZoneOnlyDay)).map(row=>row.id).sort(),onlyIds);
+      assert.deepEqual(await noticeIds(onlyIds),[{incident:representative.id,state:'sent'}]);
+      const zoneDeliveries = (await deliveries()).slice(deliveredBefore+1);
+      assert.equal(zoneDeliveries.length,1);
+      assert.match(zoneDeliveries[0].message,/Zone · peer\.example/);
+      assert.match(zoneDeliveries[0].message,/CAD\s+29\.875000000000000001/);
+      assert.ok(zoneDeliveries[0].message.includes(incidentLink));
+
+      const productOpenedAt = await processDay(zoneAndProductDay);
+      const productAndZone = await openings(zoneAndProductDay);
+      assert.deepEqual(productAndZone.map(row=>row.metric_id),[workers,zoneMetric]);
+      const [workersOpening,thirdZoneIncident] = productAndZone;
+      assert.equal((await zoneEvidence(thirdZoneIncident.id)).zoneId,thirdZone.ZoneId);
+      const productAndZoneIds = productAndZone.map(row=>row.id);
+      assert.deepEqual(await noticeIds(productAndZoneIds),[{incident:workersOpening.id,state:'pending'}]);
+      await runCron(productOpenedAt);
+      assert.deepEqual((await openings(zoneAndProductDay)).map(row=>row.id),productAndZoneIds);
+      assert.deepEqual(await noticeIds(productAndZoneIds),[{incident:workersOpening.id,state:'sent'}]);
+      const productDeliveries = (await deliveries()).slice(deliveredBefore+2);
+      assert.equal(productDeliveries.length,1);
+      assert.ok(productDeliveries[0].message.includes('/costs?incident='+workersOpening.id));
     });
   } finally {
     await server.close();

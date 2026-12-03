@@ -346,6 +346,122 @@ test('anomaly opt-in sends fresh incidents once through both existing channels w
   await drainNotificationOutbox(env,3,()=>assert.fail('incident enqueued again'),()=>when);
 });
 
+test('Cloudflare zone anomaly delivery identifies the named zone and links to its incident', async () => {
+  const {env,sqlite} = fixture('cloudflare');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  await saveNotificationChannel(env,'slack','',slack,true);
+  await saveNotificationChannel(env,'discord','',discord,true);
+  const zoneId = 'f'.repeat(32);
+  const label = 'edge.example <!channel>';
+  const openedAt = '2026-11-30T10:00:00.000Z';
+  const when = Date.parse(openedAt);
+  const saveIncident = sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,cloudflare_zone_id,cloudflare_zone_label,cloudflare_zone_last_day,cloudflare_zone_context,
+      cloudflare_zone_receipt_at)
+    VALUES (?,'c',?,'USD','2026-11-29',?,?,?,'2026-11-29','private-payer',?,?,'2026-11-29',?,?)`);
+  const saveDelivery = sqlite.prepare(`INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at)
+    SELECT kind,?,'ja','Asia/Tokyo',? FROM notification_channels`);
+  const open = (id:string,resourceId:string,name:string) => {
+    saveIncident.run(id,'cloudflare.daily_zone_billed_usage_cost/' + resourceId,openedAt,JSON.stringify(anomalyAssessment),
+      anomalyAssessment.expected,resourceId,name,JSON.stringify(['c',0,'2026-01-01',openedAt]),openedAt);
+    saveDelivery.run(id,when);
+  };
+  open('zone-incident',zoneId,label);
+
+  const messages = new Map<string,string>();
+  const send:typeof fetch = async (url,init) => {
+    const payload = JSON.parse(String(init?.body));
+    messages.set(String(url),payload.text ?? payload.content);
+    return new Response(null,{status:204});
+  };
+  await drainNotificationOutbox(env,3,send,()=>when);
+  assert.equal(messages.size,2);
+  for (const [endpoint, expectedLabel] of [[slack,'edge.example &lt;!channel&gt;'],[discord + '?wait=true',label]] as const) {
+    const message = messages.get(endpoint);
+    assert.ok(message);
+    assert.ok(message.split('\n').includes(t('ja','costChanges.cloudflareZone') + ' · ' + expectedLabel));
+    assert.ok(message.includes('https://admin.example/costs?incident=zone-incident#cost-anomaly-zone-incident'));
+    assert.doesNotMatch(message,new RegExp(`private-payer|${zoneId}|cloudflare\\.daily_`));
+  }
+
+  messages.clear();
+  const unnamed = 'e'.repeat(32);
+  open('unnamed-zone',unnamed,unnamed);
+  await drainNotificationOutbox(env,3,send,()=>when);
+  assert.equal(messages.size,2);
+  for (const message of messages.values()) {
+    assert.ok(message.split('\n').includes(t('ja','costChanges.cloudflareZone')));
+    assert.ok(message.includes('https://admin.example/costs?incident=unnamed-zone#cost-anomaly-unnamed-zone'));
+    assert.ok(!message.includes(unnamed));
+  }
+});
+
+test('a transient database failure before sending an anomaly releases the lease for a safe retry', async () => {
+  for (const queryMarker of ['AS anomalyKind','JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id']) {
+    const {env,sqlite} = fixture('anthropic');
+    using close = {[Symbol.dispose]:() => sqlite.close()};
+    await saveNotificationChannel(env,'slack','',slack,true);
+    await setCostAnomalyNotifications(env.DB,true);
+    const openedAt = '2026-11-30T10:00:00.000Z';
+    const now = Date.parse(openedAt);
+    openAnomaly(sqlite,'retry-read','2026-11-29',openedAt);
+    const prepare = env.DB.prepare.bind(env.DB);
+    let blocked = false;
+    env.DB.prepare = sql => {
+      if (!blocked && sql.includes(queryMarker)) {
+        blocked = true;
+        throw new Error('temporary D1 read failure');
+      }
+      return prepare(sql);
+    };
+    let sends = 0;
+    const send:typeof fetch = async () => { sends++; return new Response(null,{status:204}); };
+    const state = () => sqlite.prepare('SELECT state,attempts,lease_token AS lease,due_at AS dueAt FROM notification_outbox').get();
+    await drainNotificationOutbox(env,3,send,()=>now);
+    assert.equal(blocked,true);
+    assert.equal(sends,0);
+    assert.deepEqual({...state()},{state:'pending',attempts:1,lease:null,dueAt:now+300_000});
+    await drainNotificationOutbox(env,3,send,()=>now+300_000);
+    assert.equal(sends,1);
+    assert.deepEqual({...state()},{state:'sent',attempts:2,lease:null,dueAt:0});
+  }
+});
+
+test('anomaly notifications preserve ambiguous deliveries and only retry explicit rate limits', async () => {
+  const {env,sqlite} = fixture('anthropic');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  await saveNotificationChannel(env,'slack','',slack,true);
+  await setCostAnomalyNotifications(env.DB,true);
+  const date = '2026-11-30T10:00:00.000Z';
+  const now = Date.parse(date);
+  openAnomaly(sqlite,'lost','2026-11-29',date,'USD');
+  const sent:string[] = [];
+  const send:typeof fetch = async (_url,init) => {
+    const body = String(JSON.parse(String(init?.body)).text);
+    const id = /incident=([a-z-]+)/.exec(body)?.[1];
+    sent.push(id ?? 'missing incident');
+    if (id === 'lost') throw new TypeError('response lost after submission');
+    return new Response(null,{status:429,headers:{'Retry-After':'900'}});
+  };
+  const state = () => sqlite.prepare(`SELECT anomaly_incident_id AS id,state,attempts,due_at AS dueAt
+    FROM notification_outbox o ORDER BY o.id`).all().map(row=>({...row}));
+  await drainNotificationOutbox(env,3,send,()=>now);
+  assert.deepEqual(state(),[{id:'lost',state:'unconfirmed',attempts:1,dueAt:0}]);
+
+  openAnomaly(sqlite,'stopped','2026-11-29',date,'EUR');
+  openAnomaly(sqlite,'rate-limited','2026-11-29',date,'CAD');
+  sqlite.exec("UPDATE notification_outbox SET attempts=1,lease_token='expired' WHERE anomaly_incident_id='stopped'");
+  await drainNotificationOutbox(env,3,send,()=>now);
+  assert.deepEqual(sent,['lost','rate-limited']);
+  assert.deepEqual(state(),[
+    {id:'stopped',state:'unconfirmed',attempts:1,dueAt:now},
+    {id:'rate-limited',state:'pending',attempts:1,dueAt:now+900_000}
+  ]);
+  await drainNotificationOutbox(env,3,async () => new Response(null,{status:204}),()=>now+900_000);
+  assert.deepEqual(state().map(row=>[row.state,row.attempts]),[['sent',2]]);
+});
+
 test('anomaly recovery and opt-out cancel only pending anomaly deliveries', async () => {
   const {env,open,sqlite,revision} = fixture('anthropic');
   using close = {[Symbol.dispose]:() => sqlite.close()};

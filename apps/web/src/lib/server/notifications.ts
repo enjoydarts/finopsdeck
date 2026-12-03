@@ -120,6 +120,8 @@ interface ClaimedDelivery {
   anomalyKind: keyof typeof anomalyLabels | null;
   anomalyDay: string | null;
   anomalyId: string | null;
+  cloudflareZone: number;
+  cloudflareZoneLabel: string | null;
   contractReminderId: number | null;
   ociDimensionIncidentId: string | null;
   scheduledReportCadence: ReportCadence | null;
@@ -128,6 +130,11 @@ interface ClaimedDelivery {
 
 function anomalyLink(origin: string, id: string) {
   return origin + '/costs?' + new URLSearchParams({ incident: id }) + '#cost-anomaly-' + encodeURIComponent(id);
+}
+
+function webhookLabel(kind: ChannelKind, label: string) {
+  // Slack interprets angle brackets as links and mentions.
+  return kind === 'slack' ? label.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : label;
 }
 
 function deliveryMessage(job: ClaimedDelivery): string {
@@ -144,6 +151,10 @@ function deliveryMessage(job: ClaimedDelivery): string {
   }
   if (job.anomalyKind) {
     if (!job.anomalyDay || !job.anomalyId || !currency || amount === null || threshold === null) throw new Error('invalid_anomaly_delivery');
+    if (job.cloudflareZone) {
+      const scope = t(job.locale, 'costChanges.cloudflareZone');
+      details.push(job.cloudflareZoneLabel ? scope + ' · ' + webhookLabel(job.kind, job.cloudflareZoneLabel) : scope);
+    }
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
     return [
       t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
@@ -184,12 +195,14 @@ export async function drainNotificationOutbox(
 ) {
   const db = env.DB;
   const { results } = await db.prepare(`
-    SELECT id, attempts, scheduled_report_cadence IS NOT NULL AS scheduled, lease_token IS NOT NULL AS leased
+    SELECT id, attempts, lease_token IS NOT NULL AS leased,
+      (scheduled_report_cadence IS NOT NULL OR anomaly_incident_id IS NOT NULL OR oci_dimension_incident_id IS NOT NULL)
+        AS requiresConfirmation
     FROM notification_outbox WHERE state = 'pending' AND due_at <= ? ORDER BY due_at, id LIMIT ?
-  `).bind(clock(), limit).all<{ id: number; attempts: number; scheduled: number; leased: number }>();
-  for (const { id, attempts, scheduled, leased } of results) {
-    if (attempts >= maxAttempts || (scheduled && leased)) {
-      // A stopped worker may already have sent this report before its lease expired.
+  `).bind(clock(), limit).all<{ id: number; attempts: number; requiresConfirmation: number; leased: number }>();
+  for (const { id, attempts, requiresConfirmation, leased } of results) {
+    if (attempts >= maxAttempts || (requiresConfirmation && leased)) {
+      // A stopped worker may already have sent this message before its lease expired.
       await db.prepare(`
         UPDATE notification_outbox SET state = 'unconfirmed', lease_token = NULL
         WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts = ?
@@ -203,29 +216,32 @@ export async function drainNotificationOutbox(
       WHERE id = ? AND state = 'pending' AND due_at <= ? AND attempts = ? RETURNING attempts
     `).bind(token, now + 60_000, id, now, attempts).first<{ attempts: number }>();
     if (!claim) continue;
-    const job = await db.prepare(`
-      SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
-        o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId,
-        o.scheduled_report_cadence AS scheduledReportCadence, o.scheduled_report_payload AS scheduledReportPayload,
-        COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
-        COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
-        COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
-        COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
-        v.unit AS thresholdUnit, v.limit_value AS limitValue,
-        i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay, i.id AS anomalyId,
-        COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
-      FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
-      JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
-      LEFT JOIN threshold_alerts v ON v.id = o.threshold_alert_id
-      LEFT JOIN cost_anomaly_incidents i ON i.id = o.anomaly_incident_id
-      LEFT JOIN connections c ON c.id = COALESCE(a.connection_id, v.connection_id, i.connection_id)
-      LEFT JOIN balance_alert_details d ON d.alert_id = a.id
-      WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
-    `).bind(id, token).first<ClaimedDelivery>();
-    if (!job) continue;
+    let job: ClaimedDelivery | null = null;
     let result: DeliveryResult | 'unconfirmed';
     let retryAfter = 0;
     try {
+      job = await db.prepare(`
+        SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
+          o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId,
+          o.scheduled_report_cadence AS scheduledReportCadence, o.scheduled_report_payload AS scheduledReportPayload,
+          COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
+          COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
+          COALESCE(d.amount, v.amount, i.opening_assessment ->> '$.observed') AS amount,
+          COALESCE(d.threshold, v.threshold, i.opening_assessment ->> '$.expected') AS threshold,
+          v.unit AS thresholdUnit, v.limit_value AS limitValue,
+          i.opening_assessment ->> '$.kind' AS anomalyKind, i.opened_day AS anomalyDay, i.id AS anomalyId,
+          i.cloudflare_zone_id IS NOT NULL AS cloudflareZone,
+          CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
+          COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
+        FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
+        JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
+        LEFT JOIN threshold_alerts v ON v.id = o.threshold_alert_id
+        LEFT JOIN cost_anomaly_incidents i ON i.id = o.anomaly_incident_id
+        LEFT JOIN connections c ON c.id = COALESCE(a.connection_id, v.connection_id, i.connection_id)
+        LEFT JOIN balance_alert_details d ON d.alert_id = a.id
+        WHERE o.id = ? AND o.lease_token = ? AND n.enabled = 1
+      `).bind(id, token).first<ClaimedDelivery>();
+      if (!job) continue;
       const { endpoint } = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, webhookContext(job.kind), job.encrypted);
       let message: string;
       if (job.scheduledReportCadence !== null) {
@@ -259,10 +275,8 @@ export async function drainNotificationOutbox(
             .bind(id, token).run();
           continue;
         }
-        // Slack interprets angle brackets as links and mentions.
-        const name = job.kind === 'slack' ? reminder.name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') : reminder.name;
         message = [
-          t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'contracts.renewalReminder'), name,
+          t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'contracts.renewalReminder'), webhookLabel(job.kind, reminder.name),
           formatCalendarDate(job.locale, reminder.renewalOn) + ' (UTC)',
           t(job.locale, 'contracts.cycleAmount') + ' · ' + formatAlertValue(job.locale, reminder.amount, reminder.currency, 'money'),
           job.origin + '/costs/contracts/' + encodeURIComponent(reminder.id)
@@ -278,6 +292,15 @@ export async function drainNotificationOutbox(
             AND n.enabled = 1 AND n.revision = ? AND s.mode = 'active'
         `).bind(id, token, job.revision).first();
         if (!deliverable) continue;
+      } else if (job.anomalyId !== null) {
+        const deliverable = await db.prepare(`SELECT 1 FROM notification_outbox o
+          JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?
+          JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.resolved_at IS NULL
+          WHERE o.id=? AND o.lease_token=? AND o.state='pending'
+        `).bind(job.revision,id,token).first();
+        if (!deliverable) continue;
+      }
+      if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);
         result = delivery.state === 'rate-limited' ? 'retry' : delivery.state;
         if (delivery.state === 'rate-limited') retryAfter = delivery.retryAfterMs;
@@ -285,10 +308,11 @@ export async function drainNotificationOutbox(
         result = await deliverWebhook(job.kind, endpoint, message, request);
       }
     } catch {
-      result = job.scheduledReportCadence === null ? 'retry' : 'failed';
+      // The transport handles ambiguous responses. Reads and preparation can retry before sending.
+      result = 'retry';
     }
 
-    if (result === 'rejected') {
+    if (result === 'rejected' && job) {
       // The revision change also cancels queued deliveries for this invalid credential.
       await db.prepare(`
         UPDATE notification_channels SET blocked = 1, enabled = 0, revision = ?

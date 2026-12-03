@@ -7,8 +7,9 @@ import type { OciScheduledDimensions } from './oci-cost-anomalies.ts';
 import { ociDimensionIncidentWrites } from './oci-cost-dimension-incidents.ts';
 import { ociDimensionDigestWrite } from './notifications.ts';
 import { cloudflareAnomalyEligible, cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
-import type { CloudflareProductAssessment } from './cloudflare-cost-anomalies.ts';
+import type { CloudflareProductAssessment, CloudflareScheduledZones } from './cloudflare-cost-anomalies.ts';
 import { cloudflareProductIncidentWrites } from './cloudflare-product-incidents.ts';
+import { cloudflareZoneIncidentWrites } from './cloudflare-zone-incidents.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -353,13 +354,13 @@ function isAnomaly(assessment: DailyCostAnomaly): boolean {
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts}: {assessedAt:string;dimensions?:OciScheduledDimensions | null;
-    cloudflareProducts?:CloudflareProductAssessment[]}
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones}: {assessedAt:string;dimensions?:OciScheduledDimensions | null;
+    cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const expectedMetric = pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
-      (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length) ||
+      (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
       pending.date !== previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0))) {
     return 'stale';
   }
@@ -429,6 +430,11 @@ export async function applyCostAnomalyAssessment(
   if (pending.provider === 'cloudflare' && cloudflareProducts?.length) {
     writes.push(...await cloudflareProductIncidentWrites(db,pending,cloudflareProducts,{
       guardedPending,binding,accountOpened:result === 'opened',continuingScope:state.lastAssessedAccount === pending.billingAccountKey
+    }));
+  }
+  if (pending.provider === 'cloudflare' && cloudflareZones?.assessments.length) {
+    writes.push(...await cloudflareZoneIncidentWrites(db,pending,cloudflareZones,{
+      guardedPending,binding,continuingScope:state.lastAssessedAccount === pending.billingAccountKey
     }));
   }
 
