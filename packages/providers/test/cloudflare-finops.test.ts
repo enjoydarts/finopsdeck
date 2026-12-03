@@ -397,3 +397,16 @@ test('historical Cloudflare product rows without a common amount axis leave othe
     ['cloudflare.daily_d1_billed_usage_cost','JPY','0','complete']
   ])
 })
+
+test('Cloudflare keeps billed amounts while identifying raw adjustments before product aggregation',async () => {
+  const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+    String(input).includes('/billable-usage?') ? billing([
+      {...billingRow,ServiceName:'Workers',BilledCost:8},
+      {...billingRow,ServiceName:'Workers',BilledCost:-3},
+      {...billingRow,ServiceName:'R2',BilledCost:1,ChargeClass:'Correction'},
+      {...billingRow,ServiceName:'Stream',BilledCost:2},
+      {...billingRow,BillingCurrency:'EUR',ServiceName:'D1',BilledCost:0,ChargeClass:null}
+    ]) : denied())
+  assert.deepEqual(page.observations.map(row=>[row.currency,row.value,row.completeness,row.costEvidence?.adjustment]),
+    [['USD','5','complete',true],['USD','1','complete',true],['USD','2','complete',false],['EUR','0','complete',false]])
+})

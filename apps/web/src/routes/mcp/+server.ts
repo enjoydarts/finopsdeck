@@ -8,6 +8,7 @@ import { alerts, connection, connections, queryMetrics } from '$lib/server/data'
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
+import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
@@ -78,13 +79,20 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   }
   server.registerTool('get_cost_anomalies', {
     inputSchema: z.strictObject({
-      provider: z.enum(['oci', 'anthropic']).default('oci'),
-      connectionId: z.uuid().optional()
+      provider: z.enum(['oci', 'anthropic', 'cloudflare']).default('oci'),
+      connectionId: z.uuid().optional(),
+      date: z.string().length(10).optional()
     }),
     annotations
-  }, async ({ provider, connectionId }) => {
-    if (provider === 'anthropic' && connectionId !== undefined) return invalidToolInput(locals.locale);
+  }, async ({ provider, connectionId, date:dateInput }) => {
+    if (provider === 'anthropic' && connectionId !== undefined ||
+      provider !== 'cloudflare' && dateInput !== undefined) return invalidToolInput(locals.locale);
     const now = new Date();
+    if (provider === 'cloudflare') {
+      const date = cloudflareCostAnomalyDate(dateInput,now);
+      if (!date) return invalidToolInput(locals.locale);
+      return toolResult(await loadCloudflareCostAnomalies(db,now,{connectionId:connectionId?.toLowerCase(),date}),now.toISOString());
+    }
     const data = provider === 'oci'
       ? await loadOciCostAnomalies(db, now, connectionId?.toLowerCase())
       : { provider, ...await loadCurrentCostAnomalies(db, now) };

@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import type { CollectionPage, CostRecord } from '../../../packages/plugin-sdk/src/index.ts';
 import { cloudflareBillingReceiptWrites, loadCloudflareCostEvidence } from '../src/lib/server/cloudflare-cost-evidence.ts';
 
+import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '../src/lib/server/cloudflare-cost-anomalies.ts';
+
 const sourceRef = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/';
 const date = '2026-12-01';
 const start = date + 'T00:00:00.000Z';
@@ -45,7 +47,7 @@ function fixture() {
   const connect = (id = 'one') => sql.prepare(`INSERT INTO connections
     (id,provider_id,label,status,created_at,due_at,generation,lease_token)
     VALUES (?,'cloudflare',?,'connected','2026-01-01',0,2,'fixture')`).run(id,id);
-  function receipt(charges: (string|null)[][] | null, options: {
+  function receipt(charges: (string|boolean|null)[][] | null, options: {
     id?:string; date?:string; at?:string; account?:string|null;
   } = {}) {
     sql.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
@@ -58,14 +60,16 @@ function fixture() {
       .run(date,date);
   }
   async function write(report: CollectionPage, records: CostRecord[], at: string, lease = job, emitted = records) {
-    const observations: CollectionPage['observations'] = emitted.map(record => ({
-      kind:'cost',metricId:record.metricId,resourceId:'account',value:record.billedCost ?? '0',unit:'money',
+    const observations: CollectionPage['observations'] = report.observations.length ? report.observations : emitted.map(record => ({
+      kind:'cost',metricId:record.metricId,resourceId:'account',value:record.billedCost ?? '0',unit:'money',currency:record.billingCurrency,
       source:'api',quality:'actual',coverage:'account',completeness:record.completeness,observedAt:record.observedAt
     }));
     for (const statement of cloudflareBillingReceiptWrites(db,lease,{...report,observations},records,at)) await statement.run();
   }
   const read = (options: Partial<Parameters<typeof loadCloudflareCostEvidence>[1]> = {}) => loadCloudflareCostEvidence(db,{...window,...options});
-  return {sql,connect,receipt,beginBackfill,write,read,[Symbol.dispose]:() => sql.close()};
+  const assess = (options?: Parameters<typeof loadCloudflareCostAnomalies>[2]) =>
+    loadCloudflareCostAnomalies(db,new Date(window.observedThrough),options);
+  return {sql,connect,receipt,beginBackfill,write,read,assess,[Symbol.dispose]:() => sql.close()};
 }
 
 test('only the guarded historical write accepts validated daily BilledCost; current-cycle ledger records do not prove coverage', async () => {
@@ -178,4 +182,226 @@ test('oversized daily receipts fail closed and are replaced by a later usable re
   assert.equal((await f.read()).state,'too_many');
   await f.write(page('available'),[bill({observedAt:secondReceipt})],secondReceipt);
   assert.equal((await f.read()).state,'ready');
+});
+
+const anchor = '2026-11-15T00:00:00.000Z';
+const product = (family: string, amount: string, currency = 'USD', adjustment: boolean|null = false) =>
+  [...charge(family,amount,currency,anchor),adjustment];
+const baseline = ['2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28','2026-11-29','2026-11-30'];
+
+test('anomaly selection requires a closed, real UTC day and room for the baseline', () => {
+  const clock = new Date('2024-03-01T00:00:00.000Z');
+  assert.equal(cloudflareCostAnomalyDate(undefined,clock),'2024-02-29');
+  assert.equal(cloudflareCostAnomalyDate('2020-02-29',clock),'2020-02-29');
+  for (const bad of ['2024-03-01','2024-03-02','2023-02-29','2024-02-30','2024-2-01','0000-01-01','',null,42]) {
+    assert.equal(cloudflareCostAnomalyDate(bad,clock),null);
+  }
+});
+
+test('anomalies use native currency thresholds and explicit product baselines, independent of a signed account', async () => {
+  using f = fixture();
+  f.connect();
+  for (const date of baseline) f.receipt([product('workers','0'),product('other','25'),product('','0','EUR')],{date});
+  f.receipt([product('workers','7'),product('other','-1'),product('r2','4'),product('','7','EUR')]);
+  f.sql.exec("INSERT INTO cost_anomaly_thresholds VALUES ('EUR','9',5000,'fixture')");
+  const report = await f.assess();
+  assert.equal(report.date,date);
+  assert.equal(report.sourceRef,sourceRef);
+  assert.equal(report.state,'assessed');
+  const [eur,usd] = report.series;
+  assert.equal(eur!.assessment.kind,'normal');
+  assert.equal(eur!.details.state,'unavailable');
+  assert.deepEqual([usd!.assessment.reason,usd!.assessment.observed,usd!.billingPeriodStart,usd!.observedAt],
+    ['excluded_adjustment','10',anchor,secondReceipt]);
+  const {present,comparable,anomalous,findings} = usd!.details.products;
+  assert.deepEqual([present,comparable,anomalous],[2,1,1]);
+  assert.deepEqual(findings.map(row=>[row.id,row.assessment.kind,row.assessment.delta]),[[metric('workers'),'new_spend','7']]);
+});
+
+test('anchor rollover, prior signed partitions, and a replacement empty candidate leave gaps', async () => {
+  using f = fixture();
+  f.connect();
+  for (const date of baseline) f.receipt([product('r2','2')],{date});
+  f.receipt([[...charge('r2','8'),false]]);
+  let item = (await f.assess()).series[0]!;
+  assert.deepEqual([item.assessment.reason,item.assessment.baseline.usableDays,item.details.products.comparable],
+    ['insufficient_baseline',0,0]);
+  f.receipt([product('r2','9'),product('other','-3')],{date:baseline[0]});
+  f.receipt([product('r2','8')]);
+  item = (await f.assess()).series[0]!;
+  assert.deepEqual([item.assessment.baseline.usableDays,item.details.products.comparable],[6,1]);
+  f.receipt([]);
+  assert.equal((await f.assess()).series[0]!.assessment.reason,'missing_candidate');
+  assert.equal((await f.assess({date:'2026-11-30'})).series[0]!.assessment.observed,'2');
+  f.receipt([product('r2','9')],{at:'2026-12-03T01:00:00.000Z'});
+  assert.equal((await f.assess()).series[0]!.assessment.reason,'missing_candidate');
+});
+
+test('anomaly reports withhold ambiguous scopes and excessive currencies', async () => {
+  using f = fixture();
+  assert.equal((await f.assess()).state,'no_connection');
+  f.connect(); f.connect('two');
+  f.receipt([product('r2','2')]);
+  assert.equal((await f.assess()).state,'ambiguous_scope');
+  assert.equal((await f.assess({connectionId:'one'})).series[0]?.assessment.observed,'2');
+  f.receipt([product('r2','2')],{date:baseline[0],account:'other'});
+  assert.equal((await f.assess({connectionId:'one'})).state,'ambiguous_scope');
+  f.receipt([],{date:baseline[0]});
+  f.receipt(Intl.supportedValuesOf('currency').slice(0,17).map(code=>product('r2','1',code)));
+  assert.equal((await f.assess({connectionId:'one'})).state,'too_many');
+});
+
+test('malformed anchors and amounts in dated receipts cannot crash or supply evidence', async () => {
+  using f = fixture();
+  f.connect();
+  const malformed = [charge('r2','0','USD','1'),charge('r2','0','USD','2026-02-31T00:00:00.000Z'),
+    product('r2','1'.repeat(514)),product('r2','1e4'),product('r2','+1'),charge('r2','1','USD',null),product('r2','')];
+  for (const [index,bad] of malformed.entries()) f.receipt([bad],{date:baseline[index]});
+  f.receipt([product('r2','8')]);
+  assert.equal((await f.assess()).series[0]?.assessment.baseline.usableDays,0);
+});
+
+test('reported products are numerically ranked and truncated while preserving coverage counts', async () => {
+  using f = fixture();
+  f.connect();
+  const names = ['workers','d1','r2','kv','workers_ai','vectorize','images','stream'];
+  for (const date of baseline) f.receipt(names.map(name=>product(name,'1')),{date});
+  f.receipt(names.map((name,i)=>product(name,['10','92','35','21','5','11','4','10'][i]!)));
+  const {products} = (await f.assess()).series[0]!.details;
+  assert.deepEqual([products.present,products.comparable,products.anomalous],[8,8,8]);
+  assert.deepEqual(products.findings.map(row=>row.label),['D1','R2','Workers KV','Vectorize','Stream']);
+});
+
+test('more than 64 candidate products keep each native account assessment', async () => {
+  using f = fixture();
+  f.connect();
+  const names = ['workers','d1','r2','kv','workers_ai','vectorize','images','stream'];
+  const currencies = Intl.supportedValuesOf('currency').slice(0,9);
+  for (const day of [...baseline,date]) f.receipt(currencies.flatMap(code =>
+    names.map(name => product(name,day === date ? '3' : '1',code))),{date:day});
+  const report = await f.assess();
+  assert.equal(report.series.length,9);
+  for (const series of report.series) {
+    assert.equal(series.assessment.kind,'spike');
+    assert.equal(series.details.state,'too_many');
+  }
+});
+
+test('a large serialized product report falls back to account-only output within 64 KiB', async () => {
+  using f = fixture();
+  f.connect();
+  const names = ['workers','d1','r2','kv','images'];
+  const currencies = Intl.supportedValuesOf('currency').slice(0,12);
+  for (const day of [...baseline,date]) f.receipt(currencies.flatMap(code => names.map(name =>
+    product(name,(day === date ? '3' : '1') + '1'.repeat(179),code))),{date:day});
+  const report = await f.assess();
+  assert.equal(report.series.length,12);
+  assert.ok(report.series.every(series => series.details.state === 'too_many' && series.assessment.kind === 'spike'));
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 64 * 1024);
+});
+
+test('an oversized saved connection cannot exceed the serialized account report bound', async () => {
+  using f = fixture();
+  f.connect();
+  f.receipt([product('r2','9')]);
+  f.sql.prepare("UPDATE connections SET label = ? WHERE id = 'one'").run('界'.repeat(22_000));
+  const report = await f.assess();
+  assert.equal(report.state,'too_many');
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) <= 64 * 1024);
+});
+
+test('legacy and unverified charges retain financial amounts and timestamps while a fresh import can prove comparability', async () => {
+  using f = fixture();
+  f.connect();
+  for (const date of baseline) f.receipt([charge('r2','0','USD',anchor)],{date});
+  f.receipt([charge('r2','8','USD',anchor)],{at:firstReceipt});
+  let item = (await f.assess()).series[0]!;
+  assert.deepEqual([item.receiptState,item.assessment.kind,item.assessment.observed,item.assessment.baseline.usableDays,
+    item.observedAt,item.billingPeriodStart,item.details.products.comparable],['unverified','unavailable','8',0,firstReceipt,anchor,0]);
+  assert.equal((await f.read()).rows.at(-1)?.amount,'8');
+  f.receipt([product('r2','8')]);
+  item = (await f.assess()).series[0]!;
+  assert.deepEqual([item.receiptState,item.assessment.reason,item.assessment.baseline.usableDays],['comparable','insufficient_baseline',0]);
+  f.receipt([charge('r2','-1','USD',anchor)]);
+  assert.equal((await f.assess()).series[0]?.receiptState,'adjustment');
+  f.receipt([]);
+  assert.equal((await f.assess()).series[0]?.receiptState,'missing');
+});
+
+test('a positive adjusted bucket withholds its account while an independently verified product can show new spend', async () => {
+  using f = fixture();
+  f.connect();
+  for (const date of baseline) f.receipt([product('r2','0'),product('workers','0'),product('d1','0')],{date});
+  f.receipt([product('workers','12','USD',true),product('r2','2'),product('d1','3','USD',null)]);
+  const item = (await f.assess()).series[0]!;
+  assert.deepEqual([item.receiptState,item.assessment.reason,item.assessment.observed],
+    ['adjustment','excluded_adjustment','17']);
+  assert.deepEqual(item.details.products.findings.map(row=>row.label),['R2']);
+  assert.equal(item.details.products.comparable,1);
+  f.receipt([product('workers','12','USD',null),product('r2','2')]);
+  const unverified = (await f.assess()).series[0]!;
+  assert.deepEqual([unverified.receiptState,unverified.assessment.observed,unverified.assessment.reason],['unverified','14','missing_candidate']);
+  assert.deepEqual(unverified.details.products.findings.map(row=>row.label),['R2']);
+});
+
+test('writes adjustment evidence by exact metric and currency, leaving missing, duplicate and malformed flags unknown', async () => {
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  function point(family: string, currency: string, adjustment?: boolean): CollectionPage['observations'][number] {
+    return {metricId:metric(family),currency,kind:'cost',resourceId:'account',value:'8',unit:'money',source:'api',
+      quality:'actual',coverage:'account',completeness:'complete',periodStart:start,periodEnd:end,observedAt:firstReceipt,costEvidence:{adjustment}};
+  }
+  const records = [bill(),bill({billingCurrency:'EUR'}),bill({metricId:metric('d1')}),bill({metricId:metric('kv')}),
+    bill({metricId:metric('images')}),bill({metricId:metric('r2')})];
+  const observations = [point('workers','EUR',false),point('workers','USD',true),point('d1','USD',false),
+    point('d1','USD',false),point('images','USD'),point('r2','USD','false' as unknown as boolean)];
+  await f.write({...page('available'),observations},records,firstReceipt);
+  const {rows} = await f.read();
+  assert.deepEqual(rows.map(row=>[row.currency,row.amount]),[['EUR','8'],['USD','40']]);
+  const raw = f.sql.prepare("SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id = 'one'").get()!;
+  assert.deepEqual(JSON.parse(String(raw.charges)).map((line: unknown[])=>line[4]),[true,false,null,null,null,null]);
+  const [eur,usd] = (await f.assess()).series;
+  assert.deepEqual([eur?.receiptState,usd?.receiptState],['comparable','adjustment']);
+});
+
+test('adjustment proof from a different day, receipt or incomplete account reading cannot qualify a dated charge', async () => {
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const point: CollectionPage['observations'][number] = {metricId:metric('workers'),currency:'USD',kind:'cost',resourceId:'account',
+    value:'8',unit:'money',source:'api',quality:'actual',coverage:'account',completeness:'complete',
+    periodStart:start,periodEnd:end,observedAt:firstReceipt,costEvidence:{adjustment:false}};
+  const different = [{periodStart:end},{periodEnd:start},{observedAt:secondReceipt},{completeness:'partial'},
+    {quality:'estimated'},{coverage:'resource'},{source:'fixture'},{resourceId:'wrong-account-resource'}] satisfies Partial<typeof point>[];
+  const currencies = ['EUR','USD','GBP','JPY','CAD','AUD','CHF','PLN'];
+  await f.write({...page('available'),observations:different.map((change,index)=>({...point,...change,currency:currencies[index]}))},
+    currencies.map((currency,i)=>bill({billingCurrency:currency,billedCost:i === 2 ? '-3' : '8'})),firstReceipt);
+  const series = (await f.assess()).series;
+  assert.equal(series.find(row=>row.assessment.currency === 'GBP')?.assessment.observed,'-3');
+  assert.equal(series.filter(row=>row.receiptState === 'unverified').length,7);
+  assert.equal(series.find(row=>row.assessment.currency === 'GBP')?.receiptState,'adjustment');
+  const raw = f.sql.prepare("SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id = 'one'").get()!;
+  assert.ok(JSON.parse(String(raw.charges)).every((tuple: unknown[])=>tuple[4] === null));
+});
+
+test('adjustment metadata cannot displace financial evidence that fitted the existing receipt limit', async () => {
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const currencies = Intl.supportedValuesOf('currency');
+  const records: CostRecord[] = [];
+  const legacy = [];
+  for (const code of currencies) {
+    const row = charge('workers','7'.repeat(105),code);
+    if (Buffer.byteLength(JSON.stringify([...legacy,row])) > 16384) break;
+    legacy.push(row);
+    records.push(bill({billingCurrency:code,billedCost:'7'.repeat(105)}));
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(legacy.map(row=>[...row,false]))) > 16384);
+  await f.write(page('available'),records,firstReceipt);
+  const evidence = await f.read();
+  assert.equal(evidence.state,'ready');
+  assert.equal(evidence.rows.length,records.length);
+  assert.ok(evidence.rows.every(row=>row.receiptState === 'unverified' && row.amount === '7'.repeat(105)));
 });

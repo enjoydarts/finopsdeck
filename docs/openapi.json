@@ -571,13 +571,16 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago and keeps each source currency separate. Anthropic evaluates the previous UTC day in USD. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
           },
           {
             "$ref": "#/components/parameters/CostAnomalyConnectionId"
+          },
+          {
+            "$ref": "#/components/parameters/CostAnomalyDate"
           }
         ],
         "responses": {
@@ -1352,7 +1355,8 @@
           "type": "string",
           "enum": [
             "oci",
-            "anthropic"
+            "anthropic",
+            "cloudflare"
           ],
           "default": "oci"
         },
@@ -1365,7 +1369,16 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI connection. Omit to evaluate the sole saved OCI connection. Anthropic requests must omit this parameter."
+        "description": "Select one saved OCI or Cloudflare connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter."
+      },
+      "CostAnomalyDate": {
+        "name": "date",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "date"
+        },
+        "description": "Cloudflare only. Select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -2768,6 +2781,193 @@
           }
         ]
       },
+      "CloudflareCostAnomalyProductReport": {
+        "type": "object",
+        "required": [
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloudflareCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "assessment",
+          "billingPeriodStart",
+          "observedAt",
+          "details"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "adjustment",
+              "unverified",
+              "missing"
+            ],
+            "description": "Anomaly eligibility of the candidate currency receipt. An unverified receipt lacks line-level adjustment evidence. Check assessment for the result and baseline availability."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly"
+          },
+          "billingPeriodStart": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start of the billing cycle for the candidate currency reading."
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When FinOpsDeck received the candidate reading."
+          },
+          "details": {
+            "type": "object",
+            "required": [
+              "state",
+              "products"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "unavailable",
+                  "too_many"
+                ]
+              },
+              "products": {
+                "$ref": "#/components/schemas/CloudflareCostAnomalyProductReport"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloudflareCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "cloudflare"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "too_many",
+              "unavailable",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CloudflareCostAnomalySeries"
+            },
+            "maxItems": 16
+          }
+        },
+        "additionalProperties": false
+      },
       "CostAnomalyReport": {
         "oneOf": [
           {
@@ -2775,6 +2975,9 @@
           },
           {
             "$ref": "#/components/schemas/AnthropicCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/CloudflareCostAnomalyReport"
           }
         ]
       },

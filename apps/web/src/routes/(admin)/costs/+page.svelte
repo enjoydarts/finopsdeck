@@ -5,7 +5,7 @@
   import DashboardProjectCosts from '$lib/ui/DashboardProjectCosts.svelte';
   import CostForecasts from '$lib/ui/CostForecasts.svelte';
   import CostAnomalies from '$lib/ui/CostAnomalies.svelte';
-  import OciCostAnomalies from '$lib/ui/OciCostAnomalies.svelte';
+  import AccountCostAnomalies from '$lib/ui/AccountCostAnomalies.svelte';
   import CostAnomalyIncidents from '$lib/ui/CostAnomalyIncidents.svelte';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import ResourceForecasts from '$lib/ui/ResourceForecasts.svelte';
@@ -24,6 +24,13 @@
     params.delete('forecastConnection');
     return [...params];
   });
+  let cloudflareScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    for (const field of ['cloudflareAnomaly','cloudflareConnection','cloudflareDate']) params.delete(field);
+    return [...params];
+  });
+  let cloudflareAnomalyHref = $derived('/costs?' +
+    new URLSearchParams([['cloudflareAnomaly','1'],...cloudflareScopeParams]) + '#cloudflare-cost-anomaly-title');
 
   function incidentPageHref(index: number, cursor?: string | null) {
     const query = new URLSearchParams(costsQuery);
@@ -57,17 +64,24 @@
     </DashboardScopeFilters>
   {/snippet}
   <div class="action-row">
+    <a class="button button-secondary" href={cloudflareAnomalyHref}
+      data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.cloudflareTitle')}</a>
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
     <a class="button button-secondary" href="/costs/imports/azure">{t(data.locale, 'azureFocus.title')}</a>
     <a class="button button-secondary" href="/costs/imports/google-cloud">{t(data.locale, 'gcpBilling.title')}</a>
   </div>
+  {#if data.cloudflarePanel}
+    {@const {report,choices,selected,...scope} = data.cloudflarePanel}
+    <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
+      cloudflare={{...scope,scopeParams:cloudflareScopeParams}} />
+  {/if}
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />
   {/if}
   {#if data.ociAnomalies && (data.ociAnomalies.state !== 'no_connection' || data.ociChoices.length)}
-    <OciCostAnomalies locale={data.locale} report={data.ociAnomalies} choices={data.ociChoices} selected={data.ociConnection} />
+    <AccountCostAnomalies locale={data.locale} report={data.ociAnomalies} choices={data.ociChoices} selected={data.ociConnection} />
   {/if}
   <FormFeedback locale={data.locale} feedback={form} />
   {#if data.incidents.length || data.incidentPage > 1 || data.incidentNextKey}

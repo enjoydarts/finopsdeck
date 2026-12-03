@@ -6,6 +6,7 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
+import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
 import { costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
@@ -41,9 +42,16 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     case 'alerts': return queryPage(await alerts(db, page.limit + 1, page.offset), page, asOf);
     case 'cost-anomalies': {
       const [provider = 'oci', ...extraProviders] = query.getAll('provider');
-      if (extraProviders.length || query.getAll('connectionId').length > 1 ||
-        [...query.keys()].some(key => key !== 'provider' && key !== 'connectionId') ||
+      const [dateInput,...extraDates] = query.getAll('date');
+      if (extraProviders.length || extraDates.length || query.getAll('connectionId').length > 1 ||
+        [...query.keys()].some(key => !['provider','connectionId','date'].includes(key)) ||
+        provider !== 'cloudflare' && dateInput !== undefined ||
         !z.uuid().optional().safeParse(connectionId).success) return invalid();
+      if (provider === 'cloudflare') {
+        const date = cloudflareCostAnomalyDate(dateInput,now);
+        if (!date) return invalid();
+        return json({ data: await loadCloudflareCostAnomalies(db,now,{connectionId:connectionId?.toLowerCase(),date}), meta: {asOf} });
+      }
       if (provider === 'oci') {
         return json({ data: await loadOciCostAnomalies(db, now, connectionId?.toLowerCase()), meta: { asOf } });
       }

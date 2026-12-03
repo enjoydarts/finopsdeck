@@ -47,6 +47,7 @@ function parse(path) {
 const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
+  'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries', 'CloudflareCostAnomalyProductReport'],
   'apps/web/src/lib/server/forecasts.ts': ['OciForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
@@ -83,7 +84,7 @@ function schemaForType(node) {
   if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) return schemaForType(node.type);
   if (ts.isTypeLiteralNode(node)) return objectFromMembers(node.members);
   if (ts.isArrayTypeNode(node)) return array(schemaForType(node.elementType));
-  if (ts.isTypeReferenceNode(node) && node.typeName.getText() === 'ReadonlyArray' && node.typeArguments?.length === 1) {
+  if (ts.isTypeReferenceNode(node) && ['Array', 'ReadonlyArray'].includes(node.typeName.getText()) && node.typeArguments?.length === 1) {
     return array(schemaForType(node.typeArguments[0]));
   }
   if (ts.isTypeReferenceNode(node) && !node.typeArguments && dtoNames.includes(node.typeName.getText())) return ref(node.typeName.getText());
@@ -230,7 +231,23 @@ const ociCostAnomalyReport = object({
       services: ref('OciCostAnomalyDimension'), resources: ref('OciCostAnomalyDimension') })
   })), maxItems: 16 }
 });
-const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport')] };
+const cloudflareCostAnomalyProducts = dtoSchemas.CloudflareCostAnomalyProductReport;
+const cloudflareCostAnomalyProductReport = refine(cloudflareCostAnomalyProducts, {
+  present: integers(0, 8), comparable: integers(0, 8), anomalous: integers(0, 8),
+  findings: { ...cloudflareCostAnomalyProducts.properties.findings, maxItems: 5 }
+});
+const cloudflareCostAnomaly = dtoSchemas.CloudflareCostAnomalyReport;
+const cloudflareCostAnomalySeries = refine(dtoSchemas.CloudflareCostAnomalySeries, {
+  receiptState: { ...dtoSchemas.CloudflareCostAnomalySeries.properties.receiptState,
+    description: 'Anomaly eligibility of the candidate currency receipt. An unverified receipt lacks line-level adjustment evidence. Check assessment for the result and baseline availability.' },
+  billingPeriodStart: { ...nullable(utc), description: 'Start of the billing cycle for the candidate currency reading.' },
+  observedAt: { ...nullable(utc), description: 'When FinOpsDeck received the candidate reading.' }
+});
+const cloudflareCostAnomalyReport = refine(cloudflareCostAnomaly, {
+  date, sourceRef: { ...text, format: 'uri' },
+  series: { ...cloudflareCostAnomaly.properties.series, maxItems: 16 }
+});
+const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'), ref('CloudflareCostAnomalyReport')] };
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -298,6 +315,9 @@ const schema = {
   OciCostAnomalyDimension: ociCostAnomalyDimension,
   OciCostAnomalyReport: ociCostAnomalyReport,
   AnthropicCostAnomalyReport: anthropicCostAnomalyReport,
+  CloudflareCostAnomalyProductReport: cloudflareCostAnomalyProductReport,
+  CloudflareCostAnomalySeries: cloudflareCostAnomalySeries,
+  CloudflareCostAnomalyReport: cloudflareCostAnomalyReport,
   CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
@@ -362,8 +382,8 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago and keeps each source currency separate. Anthropic evaluates the previous UTC day in USD. The report is unpaginated.',
-      [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId')],
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. The report is unpaginated.',
+      [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
@@ -439,12 +459,16 @@ const document = {
         description: 'Select historical allocations for this project. Requires from and to.'
       },
       CostAnomalyProvider: {
-        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic'), default: 'oci' },
+        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic', 'cloudflare'), default: 'oci' },
         description: 'Provider whose stored costs are evaluated.'
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI connection. Omit to evaluate the sole saved OCI connection. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI or Cloudflare connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter.'
+      },
+      CostAnomalyDate: {
+        name: 'date', in: 'query', schema: date,
+        description: 'Cloudflare only. Select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

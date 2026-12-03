@@ -95,6 +95,9 @@
   {#if data.connections.length}
     <div class="tag-group flex flex-wrap items-center gap-2">
       {#if data.providerId === 'cloudflare'}
+        <a class="button button-secondary" data-sveltekit-preload-data="false" href={'/costs?' + new URLSearchParams({
+          cloudflareAnomaly: '1', ...(selected ? { cloudflareConnection: selected.id } : {})
+        }) + '#cloudflare-cost-anomaly-title'}>{t(locale, 'anomaly.cloudflareTitle')}</a>
         <a class="button button-secondary" href={'/costs/changes?' + new URLSearchParams({
           provider: data.providerId, ...(selected ? { connectionId: selected.id } : {})
         })}>{t(locale, 'costChanges.title')}</a>

@@ -34,6 +34,7 @@ interface Charge {
   family: Family | undefined
   currency: string
   identifiedBilledUsage: boolean
+  adjustment: boolean
   billed?: string
   contracted?: string
   effective?: string
@@ -74,6 +75,7 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
     family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
     currency:currency(row.BillingCurrency), identifiedBilledUsage:typeof row.BillingAccountId === 'string' &&
       row.ChargeCategory === 'Usage' && billed !== undefined && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart)),
+    adjustment:row.ChargeClass != null || billed?.startsWith('-') === true,
     billed, contracted, effective, list, periodStart, reading,
     // Keep cycle charges whose original bounds cannot be stored losslessly out of the daily chart.
     chargeStart:/[1-9]/.test(submillisecondDigits(row.ChargePeriodStart)) ? undefined : chargeStart,
@@ -181,8 +183,9 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
     if (evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
     const completeness: ProviderObservation['completeness'] = uncertainCurrencies === undefined ? 'unknown'
       : complete.has(curr) ? 'complete' : 'partial'
+    const adjustment = completeness === 'complete' ? {adjustment:group.some(row=>row.adjustment)} : {}
     return observations(ctx,[[metric,chargeAmount(evidence),{currency:curr,...window}]]).map(point => ({
-      ...point,completeness,costEvidence:evidence
+      ...point,completeness,costEvidence:{...evidence,...adjustment}
     }))
   })
 }

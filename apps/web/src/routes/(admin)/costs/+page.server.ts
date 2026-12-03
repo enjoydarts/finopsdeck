@@ -9,9 +9,45 @@ import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecas
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
-import { providerConnections } from '$lib/server/data';
+import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
+import { connection, providerConnections } from '$lib/server/data';
+import { loadConnectionCapabilities } from '$lib/server/capabilities';
+import { historyRange } from '$lib/server/history';
 import { acknowledgeCostAnomaly, loadCostAnomalyIncidentPage, readIncidentCursor } from '$lib/server/cost-anomaly-incidents';
 import { readForm } from '$lib/server/forms';
+
+async function loadCloudflarePanel(db: D1Database, params: URLSearchParams, now: Date) {
+  const intent = params.getAll('cloudflareAnomaly');
+  if (!intent.includes('1')) return null;
+
+  const connectionValues = params.getAll('cloudflareConnection');
+  const scope = z.uuid().safeParse(connectionValues[0]);
+  const selected = connectionValues.length === 1 && scope.success ? scope.data.toLowerCase() : undefined;
+  const dateValues = params.getAll('cloudflareDate');
+  const date = dateValues.length <= 1 ? cloudflareCostAnomalyDate(dateValues[0],now) : null;
+  const latestDate = cloudflareCostAnomalyDate(undefined,now)!;
+  const invalid: 'scope' | 'date' | null = intent.length !== 1 || (connectionValues.length > 0 && !selected) ? 'scope'
+    : date === null ? 'date' : null;
+  const report = !invalid && date !== null
+    ? await loadCloudflareCostAnomalies(db,now,{connectionId:selected,date}) : null;
+  const accounts = invalid === 'scope' || selected || report?.state === 'ambiguous_scope'
+    ? await providerConnections(db,'cloudflare') : [];
+  const needsScope = invalid === 'scope' || (report?.state === 'no_connection' && Boolean(selected));
+  const choices = needsScope || accounts.length > 1 ? accounts.map(({id,label}) => ({id,label})) : [];
+  let historyHref: string | null = null;
+  if (report?.connection && historyRange(report.date,report.date,'cloudflare',now.getTime()) &&
+    (report.state === 'unavailable' || report.series.some(({receiptState,assessment}) =>
+      receiptState === 'unverified' || receiptState === 'missing' || assessment.reason === 'insufficient_baseline'))) {
+    const account = accounts.find(({id}) => id === report.connection?.id) ?? await connection(db,report.connection.id);
+    if (account && account.status !== 'paused') {
+      const capabilities = await loadConnectionCapabilities(db,account.id);
+      if (capabilities?.historicalUsage !== 'plan_required') {
+        historyHref = '/connections/' + encodeURIComponent(account.id) + '#history-import-title';
+      }
+    }
+  }
+  return {report,date,latestDate,invalid,choices,selected,historyHref};
+}
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
@@ -30,7 +66,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ? requestedIncidentPage : 1;
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
-  const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts] = await Promise.all([
+  const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts, cloudflarePanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
@@ -42,7 +78,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     showCurrent || (!historical && linkedIncident.success) ? loadCostAnomalyIncidentPage(DB,20,
       linkedIncident.success ? linkedIncident.data.toLowerCase() : undefined,incidentCursor)
       : {items:[],previousKey:null,nextKey:null},
-    showCurrent ? loadBalanceForecasts(DB) : null
+    showCurrent ? loadBalanceForecasts(DB) : null,
+    loadCloudflarePanel(DB,url.searchParams,now)
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
@@ -55,7 +92,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     forecastChoices: showForecastChoices ? ociChoices : [], anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
-    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts };
+    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel };
 };
 
 export const actions: Actions = {

@@ -1230,15 +1230,23 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const cfComparisonFixture = join(directory,'cloudflare-comparison.sql');
     const cfWorker = 'cloudflare.daily_workers_billed_usage_cost';
     const cfCharges = [
-      [['USD',cfWorker,'0',currentCycle]],
-      [['USD',cfWorker,'8.000000000000000001',currentCycle],
-        ['USD','cloudflare.daily_other_billed_usage_cost','-2',currentCycle]]
+      [['USD',cfWorker,'0',currentCycle,false]],
+      [['USD',cfWorker,'8.000000000000000001',currentCycle,false],
+        ['USD','cloudflare.daily_other_billed_usage_cost','-2',currentCycle,true]]
     ];
+    const cfAnomalyDate = analyticsDates[5].slice(0,10);
+    const cfAnomalyDays = Array.from({length:9},(_,index) => {
+      const chargeDate = new Date(Date.parse(cfAnomalyDate) - (8-index)*86_400_000).toISOString().slice(0,10);
+      const charges = [['USD',cfWorker,index===8 ? '15.125' : '0',currentCycle,false],
+        ['USD','cloudflare.daily_r2_billed_usage_cost','1',currentCycle,false]];
+      return [chargeDate,charges];
+    });
     await writeFile(cfComparisonFixture,`
       INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
       VALUES ('${cfComparisonId}','cloudflare','Cloudflare comparison fixture','paused','${observedAt}',0);
       INSERT INTO cloudflare_daily_billing_receipts (connection_id,charge_date,observed_at,billing_account_key,charges)
-      VALUES ${cfCharges.map((charges,i) => `('${cfComparisonId}','${analyticsDates[6+i].slice(0,10)}','${observedAt}',
+      VALUES ${[...cfAnomalyDays,...cfCharges.map((charges,i)=>[analyticsDates[6+i].slice(0,10),charges])]
+        .map(([date,charges]) => `('${cfComparisonId}','${date}','${observedAt}',
         'fixture-counting-account','${JSON.stringify(charges)}')`).join(',')};
     `);
     const executeFixtureSql = (file) => execFileSync(wrangler,
@@ -1272,6 +1280,71 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(cfHtml,/Cloudflare comparison fixture/);
     assert.match(cfHtml,/BilledCost/);
     assert.match(cfHtml,new RegExp('/dashboards/cloudflare\\?connection='+cfComparisonId));
+    const cfAnomalyPath = '/api/v1/cost-anomalies?provider=cloudflare';
+    const configuredAnomaly = path => request(path,{authenticated:false,headers:bearer});
+    assert.equal((await request(cfAnomalyPath,{authenticated:false})).status,401);
+    const cfAmbiguous = await configuredAnomaly(cfAnomalyPath);
+    assert.equal(cfAmbiguous.status,200);
+    assert.equal((await cfAmbiguous.json()).data.state,'ambiguous_scope');
+    const cfAnomalyScope = cfAnomalyPath+'&connectionId='+cfComparisonId.toUpperCase();
+    const defaultCfAnomaly = await configuredAnomaly(cfAnomalyScope);
+    assert.equal(defaultCfAnomaly.status,200);
+    const latestCf = (await defaultCfAnomaly.json()).data;
+    assert.equal(latestCf.date,analyticsDates[7].slice(0,10));
+    assert.equal(latestCf.series[0].assessment.reason,'excluded_adjustment');
+    assert.equal(latestCf.series[0].receiptState,'adjustment');
+    const cfAnomalyResponse = await configuredAnomaly(cfAnomalyScope+'&date='+cfAnomalyDate);
+    assert.equal(cfAnomalyResponse.status,200);
+    const cfAnomaly = (await cfAnomalyResponse.json()).data;
+    assert.equal(cfAnomaly.state,'assessed');
+    assert.equal(cfAnomaly.connection.id,cfComparisonId);
+    assert.equal(cfAnomaly.date,cfAnomalyDate);
+    assert.equal(cfAnomaly.sourceRef,'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/');
+    const [chargeAnomaly] = cfAnomaly.series;
+    assert.equal(chargeAnomaly.billingPeriodStart,currentCycle);
+    assert.equal(chargeAnomaly.observedAt,observedAt);
+    assert.equal(chargeAnomaly.receiptState,'comparable');
+    assert.deepEqual([chargeAnomaly.assessment.kind,chargeAnomaly.assessment.expected,
+      chargeAnomaly.assessment.observed,chargeAnomaly.assessment.delta],['spike','1','16.125','15.125']);
+    assert.deepEqual(chargeAnomaly.details.products.findings.map(({id,assessment})=>[id,assessment.kind,assessment.observed]),
+      [[cfWorker,'new_spend','15.125']]);
+    for (const path of [cfAnomalyScope+'&date='+fxDate,cfAnomalyScope+'&date=2026-02-30',
+      cfAnomalyScope+'&date='+cfAnomalyDate+'&date='+cfAnomalyDate,
+      '/api/v1/cost-anomalies?provider=oci&date='+cfAnomalyDate]) {
+      assert.equal((await configuredAnomaly(path)).status,400);
+    }
+    const cfAnomalyMcp = async date => request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:26,method:'tools/call',
+        params:{name:'get_cost_anomalies',arguments:{provider:'cloudflare',connectionId:cfComparisonId,date}}})
+    });
+    const historicalCfMcp = await cfAnomalyMcp(cfAnomalyDate);
+    assert.equal(historicalCfMcp.status,200);
+    assert.deepEqual((await historicalCfMcp.json()).result.structuredContent.data,cfAnomaly);
+    assert.equal((await (await cfAnomalyMcp(fxDate)).json()).result.isError,true);
+    const anomalyRoute = '/costs?cloudflareAnomaly=1&cloudflareConnection='+cfComparisonId+'&cloudflareDate=';
+    const anomalyPage = await request(anomalyRoute+cfAnomalyDate);
+    assert.equal(anomalyPage.status,200);
+    const anomalyHtml = await anomalyPage.text();
+    assert.match(anomalyHtml,/data-cloudflare-anomaly-state="assessed"/);
+    assert.match(anomalyHtml,/15\.125/);
+    assert.match(anomalyHtml,/name="cloudflareDate"/);
+    const invalidCfPage = await request(anomalyRoute+fxDate);
+    assert.equal(invalidCfPage.status,200);
+    assert.doesNotMatch(await invalidCfPage.text(),/data-cloudflare-anomaly-state="assessed"/);
+    await writeFile(cfComparisonFixture,`UPDATE cloudflare_daily_billing_receipts
+      SET charges = '[["USD","${cfWorker}","15.125","${currentCycle}"]]'
+      WHERE connection_id = '${cfComparisonId}' AND charge_date = '${cfAnomalyDate}';`);
+    executeFixtureSql(cfComparisonFixture);
+    const legacyCf = (await (await configuredAnomaly(cfAnomalyScope+'&date='+cfAnomalyDate)).json()).data.series[0];
+    assert.equal(legacyCf.receiptState,'unverified');
+    assert.equal(legacyCf.assessment.kind,'unavailable');
+    assert.equal(legacyCf.assessment.observed,'15.125');
+    await writeFile(cfComparisonFixture,`UPDATE cloudflare_daily_billing_receipts SET charges = '[]', billing_account_key = NULL
+      WHERE connection_id = '${cfComparisonId}' AND charge_date = '${cfAnomalyDate}';`);
+    executeFixtureSql(cfComparisonFixture);
+    const removedCfCandidate = await configuredAnomaly(cfAnomalyScope+'&date='+cfAnomalyDate);
+    assert.equal((await removedCfCandidate.json()).data.series[0].assessment.reason,'missing_candidate');
     await writeFile(cfComparisonFixture,`DELETE FROM connections WHERE id = '${cfComparisonId}';`);
     executeFixtureSql(cfComparisonFixture);
     const comparisonMcp = await request('/mcp',{

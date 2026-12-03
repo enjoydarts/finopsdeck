@@ -56,11 +56,25 @@ The allowance and balance forecast endpoints each accept an optional `connection
 
 Add a `projectId` and a UTC date range to `GET /api/v1/costs` to list allocations for that project. The result gives the allocated amount, source observation, and the share and project name effective at the billing cutoff. The `to` date is exclusive.
 
-`GET /api/v1/cost-anomalies` reads stored reported costs for `provider=oci` (default) or `provider=anthropic`. Supply an optional `connectionId` UUID to select one saved OCI connection. Without it, the OCI report requires a single saved OCI connection. Anthropic requests use the existing single-connection scope and omit `connectionId`. Unknown or repeated parameters return `400`.
+`GET /api/v1/cost-anomalies` reads stored reported costs for `provider=oci` (default), `anthropic`, or `cloudflare`. For OCI and Cloudflare, use the optional `connectionId` UUID to select one saved connection. Omitting it requires a single saved connection for that provider. Anthropic uses its existing single-connection scope and accepts only `provider`. The optional Cloudflare `date` must be a closed UTC date in `YYYY-MM-DD` form. It defaults to the previous UTC day. Unknown, repeated, or invalid parameters return `400`.
 
 The response contains an unpaginated report in `data` and the UTC evaluation time in `meta.asOf`. OCI evaluates the latest UTC day that ended at least 48 hours before evaluation. Each series stays in its original reported currency. Anthropic evaluates the previous UTC day in USD. Each assessment uses the preceding 28 UTC dates and requires at least seven comparable baseline days. It includes the result and reason, exact decimal amounts when available, the baseline bounds and usable day count, and any dated evidence for the finding. `thresholds.minimumAbsoluteIncrease` is an exact decimal string in the reported currency. `thresholds.minimumRelativeIncreaseBps` is an integer number of basis points, with `5000` representing 50%. These fields report the saved values or the defaults used for that assessment, including for an unavailable assessment when its scope and currency are known.
 
-OCI service and resource details are evaluated independently for each currency. Each dimension gives counts of present, comparable, and anomalous entries, with up to five findings. Check the report state for connection scope and account data availability, and each series' detail state for breakdown availability. The REST and MCP reads use stored data and leave existing Anthropic alerts unchanged.
+OCI service and resource details are evaluated independently for each currency. Each dimension gives counts of present, comparable, and anomalous entries, with up to five findings. Check the report state for connection scope and account data availability, and each series' detail state for breakdown availability.
+
+The Cloudflare report assesses metered `BilledCost` from saved dated history imports. Each baseline uses eligible days from the same billing account, period, and currency. An explicit zero can count as an observation. Each currency series exposes its `billingPeriodStart` and receipt `observedAt` when available. `sourceRef` points to the provider API. [Cloudflare anomaly coverage](billing-coverage.md#daily-cost-anomalies)
+
+| Cloudflare report state | Meaning |
+| --- | --- |
+| `no_connection` | No saved Cloudflare connection matches the request. |
+| `ambiguous_scope` | Select one saved Cloudflare connection, or the saved readings cannot establish a single billing account. |
+| `too_many` | The saved evidence exceeds the report limit. |
+| `unavailable` | The selected scope has no reported currency to assess in the requested window. |
+| `assessed` | The report contains per-currency results. Each assessment gives its own outcome, including gaps in the candidate or baseline. |
+
+Each series' `receiptState` describes its candidate day. A `comparable` receipt has eligible charge evidence. `adjustment` marks an account day excluded by a correction or negative charge. `unverified` indicates that the receipt lacks line-level evidence to check for adjustments. `missing` indicates that the requested date has no usable receipt for that currency. An adjusted or unverified series retains its confirmed signed amount in `assessment.observed`. The assessment reports whether the comparison has enough eligible readings. Reimport older candidate and baseline dates through **Import history** to capture adjustment evidence.
+
+Cloudflare product details have their own `ready`, `unavailable`, or `too_many` state and give counts of present, comparable, and anomalous products. Each currency includes up to five findings with a product ID, label, and assessment. The review is read-only and can change as stored receipts are revised.
 
 `GET /api/v1/cost-changes` compares one saved provider account. Choose `provider=oci` (default), `anthropic`, or `cloudflare`. The default `period=day` compares the two most recent closed reporting days. `week` compares consecutive seven-day windows. Both returned UTC windows include their `start` date and exclude their `end` date. `monthToDate` compares an equal number of elapsed days, capped by the shorter month. `month` compares the last two fully closed calendar months, which may have different lengths. OCI windows account for the provider's 48-hour reporting delay.
 
@@ -78,7 +92,7 @@ Set `displayCurrency` to a supported uppercase currency code to add `data.fx` fo
 
 Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_cost_changes`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Call `get_cost_changes` with the same optional `provider`, `period`, `displayCurrency` and Cloudflare-only `connectionId` as the REST endpoint. Its structured result contains the same report in `data` and its evaluation time in `asOf`. Tools read stored provider data. An exchange-rate comparison can refresh the shared public ECB cache. Starting collections and changing account state require the authenticated application UI.
 
-`get_cost_anomalies` mirrors the anomaly REST report. It accepts the same optional `provider` and OCI `connectionId` and returns `data` and `asOf` in the structured result.
+`get_cost_anomalies` mirrors the anomaly REST report. It accepts the same optional `provider`, `connectionId` for OCI or Cloudflare, and `date` for Cloudflare. It returns `data` and `asOf` in the structured result.
 
 `get_forecast` accepts an optional `connectionId` UUID. It returns the same monthly forecast series in `data.rows` and the report metadata in `data.periodStart`, `data.periodEnd`, `data.truncated`, and `data.ociCoverage`. `asOf` gives the UTC evaluation time.
 
