@@ -216,11 +216,14 @@ function conflictingCurrencies(field:'charges'|'zone_charges', partition:(receip
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
   start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
   includeServices?:boolean; includeResources?:boolean; includeIndependentProducts?:boolean;
-  rejectConflictingPeers?:boolean; expectedBillingAnchor?:string;
+  rejectConflictingPeers?:boolean; ordinaryZoneResourcesOnly?:boolean; expectedBillingAnchor?:string;
 }) {
   const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeResources = false,includeIndependentProducts = false,
-    rejectConflictingPeers = false,expectedBillingAnchor} = options;
-  const conflicted = rejectConflictingPeers ? conflictingCurrencies('charges',orderedCurrencyCharges) : "'[]'";
+    rejectConflictingPeers = false,ordinaryZoneResourcesOnly = false,expectedBillingAnchor} = options;
+  // Zone diagnosis needs matching account adjustment evidence, even if peer zone amounts agree.
+  const zoneAccountPeers = includeResources && ordinaryZoneResourcesOnly && !rejectConflictingPeers;
+  const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges',orderedCurrencyCharges) : "'[]'";
+  const conflicted = zoneAccountPeers ? `CASE WHEN r.zone_charges IS NOT NULL THEN ${accountConflicts} ELSE '[]' END` : accountConflicts;
   const zoneFields = includeResources ? `r.zone_charges AS zoneCharges,CASE WHEN r.zone_charges IS NOT NULL
     THEN ${conflictingCurrencies('zone_charges',comparableZoneCharges)} ELSE '[]' END`
     : "NULL AS zoneCharges,'[]'";
@@ -265,13 +268,14 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
       currencies.add(currency);
-      if (conflicts.has(currency) || !receipt.account) continue;
+      if ((rejectConflictingPeers && conflicts.has(currency)) || !receipt.account) continue;
       if (expectedBillingAnchor && partition.some(([,,,anchor]) => storedInstant(anchor) &&
         anchor <= midnight(receipt.date) && anchor !== expectedBillingAnchor)) misaligned.add(currency);
       const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
       if (result) {
-        if (receipt.zoneCharges && !zoneConflicts.has(currency)) {
-          result.resources = readCloudflareZoneCharges(receipt.zoneCharges,currency,result.amount);
+        const ordinary = result.receiptState === 'comparable' && !conflicts.has(currency);
+        if (receipt.zoneCharges && !zoneConflicts.has(currency) && (!ordinaryZoneResourcesOnly || ordinary)) {
+          result.resources = readCloudflareZoneCharges(receipt.zoneCharges,currency,result.amount,{ordinaryOnly:ordinaryZoneResourcesOnly});
         }
         rows.push(result);
       }

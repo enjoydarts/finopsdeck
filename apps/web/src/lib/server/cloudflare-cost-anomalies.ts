@@ -1,4 +1,4 @@
-import { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyThresholds } from '../../../../../packages/pricing/src/anomalies.ts';
+import { evaluateDailyCostAnomaly, type DailyCostAnomaly, type DailyCostAnomalyThresholds, type DailyCostSample } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { cloudflareBillingSourceRef, loadCloudflareCostEvidence, type CloudflareCostReading,
   type CloudflareProductReading } from './cloudflare-cost-evidence.ts';
@@ -10,6 +10,7 @@ const dayMs = 86_400_000;
 const dayAt = (time: number) => new Date(time).toISOString().slice(0,10);
 const maxCurrencies = 16;
 const maxCandidateProducts = 64;
+const maxCandidateZones = 64;
 const maxFindings = 5;
 const fits = (report: CloudflareCostAnomalyReport) => new TextEncoder().encode(JSON.stringify(report)).byteLength <= 64 * 1024;
 
@@ -29,11 +30,20 @@ export interface CloudflareCostAnomalyProductReport {
   findings: Array<{id:string;label:string;assessment:DailyCostAnomaly}>;
 }
 
+export interface CloudflareCostAnomalyZoneReport {
+  state: 'ready' | 'unavailable' | 'too_many';
+  present: number;
+  comparable: number;
+  anomalous: number;
+  findings: Array<{id:string;label:string;assessment:DailyCostAnomaly}>;
+}
+
 export interface CloudflareCostAnomalySeries {
   receiptState: 'comparable' | 'adjustment' | 'unverified' | 'missing';
   assessment: DailyCostAnomaly;
   billingPeriodStart: string | null;
   observedAt: string | null;
+  zones: CloudflareCostAnomalyZoneReport;
   details: {
     state: 'ready' | 'unavailable' | 'too_many';
     products: CloudflareCostAnomalyProductReport;
@@ -51,6 +61,9 @@ export interface CloudflareCostAnomalyReport {
 
 const emptyDetails = (state: 'unavailable' | 'too_many'): CloudflareCostAnomalySeries['details'] =>
   ({state,products:{present:0,comparable:0,anomalous:0,findings:[]}});
+
+const emptyZones = (state:'unavailable'|'too_many'):CloudflareCostAnomalyZoneReport =>
+  ({state,present:0,comparable:0,anomalous:0,findings:[]});
 
 export interface CloudflareProductAssessment {
   id:string;
@@ -71,21 +84,43 @@ function assessProducts(date:string,currency:string,rows:CloudflareProductReadin
   return {candidates,assessments};
 }
 
+function summarizeFindings(present:number,assessments:CloudflareCostAnomalyProductReport['findings']):CloudflareCostAnomalyProductReport {
+  const findings = assessments.filter(row=>row.assessment.kind !== 'normal').sort((a,b) => {
+    const difference = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
+    return difference === '0' ? a.id.localeCompare(b.id) : difference.startsWith('-') ? -1 : 1;
+  });
+  return {present,comparable:assessments.length,anomalous:findings.length,
+    findings:findings.slice(0,maxFindings).map(({id,label,assessment})=>({id,label,assessment}))};
+}
+
 function productDetails(date:string,currency:string,rows:CloudflareProductReading[],thresholds:DailyCostAnomalyThresholds,
   tooManyProducts:boolean):CloudflareCostAnomalySeries['details'] {
   if (tooManyProducts) return emptyDetails('too_many');
   const {candidates,assessments} = assessProducts(date,currency,rows,thresholds);
   if (!candidates.length) return emptyDetails('unavailable');
-  const findings = assessments.filter(row=>row.assessment.kind !== 'normal').sort((a,b) => {
-    const difference = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
-    return difference === '0' ? a.id.localeCompare(b.id) : difference.startsWith('-') ? -1 : 1;
-  });
-  return {state:'ready',products:{present:candidates.length,comparable:assessments.length,anomalous:findings.length,
-    findings:findings.slice(0,maxFindings).map(({id,label,assessment})=>({id,label,assessment}))}};
+  return {state:'ready',products:summarizeFindings(candidates.length,assessments)};
+}
+
+function zoneDetails(candidate:CloudflareCostReading|undefined,rows:CloudflareCostReading[],
+  thresholds:DailyCostAnomalyThresholds,tooManyZones:boolean):CloudflareCostAnomalyZoneReport {
+  if (candidate?.receiptState !== 'comparable' || !candidate.resources) return emptyZones('unavailable');
+  if (tooManyZones) return emptyZones('too_many');
+
+  const byId = new Map<string,DailyCostSample[]>(candidate.resources.map(zone=>[zone.id,[]]));
+  for (const row of rows) {
+    if (row.receiptState !== 'comparable' || row.billingPeriodStart !== candidate.billingPeriodStart) continue;
+    for (const zone of row.resources ?? []) byId.get(zone.id)?.push({date:row.date,amount:zone.amount});
+  }
+  const assessments:CloudflareCostAnomalyZoneReport['findings'] = [];
+  for (const {id,label} of candidate.resources) {
+    const assessment = evaluateDailyCostAnomaly({date:candidate.date,currency:candidate.currency,...thresholds,samples:byId.get(id)!});
+    if (assessment.kind !== 'unavailable') assessments.push({id,label,assessment});
+  }
+  return {state:'ready',...summarizeFindings(candidate.resources.length,assessments)};
 }
 
 function assessCurrency(date: string, currency: string, rows: CloudflareCostReading[],
-  thresholds: DailyCostAnomalyThresholds): Omit<CloudflareCostAnomalySeries,'details'> {
+  thresholds: DailyCostAnomalyThresholds): Omit<CloudflareCostAnomalySeries,'details'|'zones'> {
   const candidate = rows.find(row => row.date === date);
   const sameCycle = candidate ? rows.filter(row => row.billingPeriodStart === candidate.billingPeriodStart) : [];
   const receiptState = candidate?.receiptState ?? 'missing';
@@ -105,7 +140,7 @@ export async function loadCloudflareCostAnomalies(db: D1Database, now = new Date
   if (!date) throw new RangeError('invalid_date');
   const time = Date.parse(date);
   const history = await loadCloudflareCostEvidence(db,{start:dayAt(time - 28 * dayMs),end:dayAt(time + dayMs),
-    observedThrough:now.toISOString(),connectionId,includeIndependentProducts:true});
+    observedThrough:now.toISOString(),connectionId,includeIndependentProducts:true,includeResources:true,ordinaryZoneResourcesOnly:true});
   const report: CloudflareCostAnomalyReport = {provider:'cloudflare',sourceRef:cloudflareBillingSourceRef,
     date,connection:history.connection,state:history.state === 'ready' ? 'unavailable' : history.state,series:[]};
   if (!fits(report)) return {...report,connection:null,state:'too_many'};
@@ -115,15 +150,22 @@ export async function loadCloudflareCostAnomalies(db: D1Database, now = new Date
   const byCurrency = Map.groupBy(history.rows,row => row.currency);
   const productsByCurrency = Map.groupBy(history.products,row=>row.currency);
   const candidateCount = history.products.filter(row=>row.date === date).length;
+  const zoneCount = history.rows.reduce((sum,row)=>sum +
+    (row.date === date && row.receiptState === 'comparable' ? row.resources?.length ?? 0 : 0),0);
   report.state = 'assessed';
   report.series = history.currencies.map(currency => {
     const thresholds = rules.find(rule=>rule.currency === currency) ?? defaultCostAnomalyThresholds;
     const products = productsByCurrency.get(currency) ?? [];
-    const account = assessCurrency(date,currency,byCurrency.get(currency) ?? [],thresholds);
+    const rows = byCurrency.get(currency) ?? [];
+    const account = assessCurrency(date,currency,rows,thresholds);
     return {...account,observedAt:account.observedAt ?? products.find(row=>row.date === date)?.observedAt ?? null,
+      zones:zoneDetails(rows.find(row=>row.date === date),rows,thresholds,zoneCount > maxCandidateZones),
       details:productDetails(date,currency,products,thresholds,candidateCount > maxCandidateProducts)};
   });
 
+  if (!fits(report)) {
+    for (const series of report.series) if (series.zones.state === 'ready') series.zones = emptyZones('too_many');
+  }
   if (!fits(report)) {
     for (const series of report.series) if (series.details.state === 'ready') series.details = emptyDetails('too_many');
     if (!fits(report)) return {...report,state:'too_many',series:[]};

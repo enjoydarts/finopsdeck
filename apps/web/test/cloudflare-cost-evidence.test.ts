@@ -153,6 +153,54 @@ test('zone proof reconciles per billed bucket, preserves unattributed charges an
   assert.equal(tied?.resources,undefined);
 });
 
+test('a competing payer receipt can withhold only the eligible zone partition', async () => {
+  using f = fixture();
+  f.connect();
+  f.connect('peer');
+  const zone = 'a'.repeat(32);
+  const zones = JSON.stringify([['USD','2',[[zone,'edge.example','8']]]]);
+  const receipt = (id:string,at:string,adjustment:boolean,account = 'opaque-account') => {
+    f.receipt([[...charge('workers','10'),adjustment]],{id,at,account});
+    f.sql.prepare('UPDATE cloudflare_daily_billing_receipts SET zone_charges=? WHERE connection_id=? AND charge_date=?')
+      .run(zones,id,date);
+  };
+  const options = {connectionId:'one',includeResources:true,includeIndependentProducts:true,ordinaryZoneResourcesOnly:true};
+  receipt('one',firstReceipt,false);
+  receipt('peer',firstReceipt,false);
+  const normal = await f.read(options);
+  assert.deepEqual(normal.rows[0]?.resources,[{id:'zone/'+zone,label:'edge.example',amount:'8'}]);
+
+  receipt('peer',secondReceipt,true);
+  const conflicting = await f.read(options);
+  assert.equal(conflicting.rows[0]?.resources,undefined);
+  assert.equal(conflicting.rows[0]?.amount,'10');
+  assert.deepEqual(conflicting.products,normal.products);
+  assert.deepEqual((await f.read({...options,ordinaryZoneResourcesOnly:false})).rows[0]?.resources,normal.rows[0]?.resources);
+
+  receipt('peer',secondReceipt,true,'different-account');
+  assert.deepEqual((await f.read(options)).rows[0]?.resources,normal.rows[0]?.resources);
+  f.receipt([],{id:'peer',at:secondReceipt});
+  assert.equal((await f.read(options)).rows[0]?.resources,undefined);
+  receipt('one','2026-12-02T13:00:00.000Z',false);
+  assert.deepEqual((await f.read(options)).rows[0]?.resources,normal.rows[0]?.resources);
+});
+
+test('zone anomaly evidence excludes a negative breakdown even when it reconciles to an ordinary account total', async () => {
+  using f = fixture();
+  f.connect();
+  f.receipt([[...charge('workers','10'),false]]);
+  const zone = 'a'.repeat(32);
+  for (const [amount,unattributed] of [['12','-2'],['-1','11']]) {
+    const charges = JSON.stringify([['USD',unattributed,[[zone,'edge.example',amount]]]]);
+    f.sql.prepare('UPDATE cloudflare_daily_billing_receipts SET zone_charges=?').run(charges);
+    const signed = await f.read({includeResources:true});
+    assert.deepEqual(signed.rows[0]?.resources,[{id:'zone/'+zone,label:'edge.example',amount}]);
+    const ordinary = await f.read({includeResources:true,ordinaryZoneResourcesOnly:true});
+    assert.equal(ordinary.rows[0]?.amount,'10');
+    assert.equal(ordinary.rows[0]?.resources,undefined);
+  }
+});
+
 test('the latest receipt removes stale currencies and partial or contracted-only partitions remain gaps', async () => {
   using f = fixture();
   f.connect();

@@ -10,6 +10,7 @@ const validCurrency = /^[A-Z]{3}$/;
 const validId = /^[a-f0-9]{32}$/;
 const validName = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]{1,253}$/u;
 const validAmount = /^-?(?:0|[1-9]\d{0,239})(?:\.\d{1,240})?$/;
+const negativeAmount = /^-.*[1-9]/;
 
 function validZone(value:unknown):value is Zone {
   if (!Array.isArray(value) || value.length !== 3) return false;
@@ -59,7 +60,7 @@ export function encodeCloudflareZoneCharges(buckets:readonly Bucket[]):string|nu
   return new TextEncoder().encode(encoded).byteLength <= maximumBytes ? encoded : null;
 }
 
-export function readCloudflareZoneCharges(encoded:string|null,currency:string,expectedTotal:string) {
+export function readCloudflareZoneCharges(encoded:string|null,currency:string,expectedTotal:string,{ordinaryOnly = false} = {}) {
   if (encoded === null) return undefined;
   const partitions:unknown = JSON.parse(encoded);
   if (!Array.isArray(partitions)) return undefined;
@@ -67,7 +68,8 @@ export function readCloudflareZoneCharges(encoded:string|null,currency:string,ex
   if (matching.length !== 1 || !Array.isArray(matching[0]) || matching[0].length !== 3) return undefined;
   const [,unattributed,zones] = matching[0];
   if (typeof unattributed !== 'string' || !validAmount.test(unattributed) || !Array.isArray(zones) || zones.length > maximumZones ||
-    !zones.every(validZone) || new Set(zones.map(zone=>zone[0])).size !== zones.length ||
-    subtractDecimal(partitionTotal(zones,unattributed),expectedTotal) !== '0') return undefined;
+    !zones.every(validZone) || new Set(zones.map(zone=>zone[0])).size !== zones.length) return undefined;
+  if (ordinaryOnly && (negativeAmount.test(unattributed) || zones.some(zone=>negativeAmount.test(zone[2])))) return undefined;
+  if (subtractDecimal(partitionTotal(zones,unattributed),expectedTotal) !== '0') return undefined;
   return zones.map(([id,label,amount])=>({id:'zone/'+id,label,amount}));
 }

@@ -8,6 +8,7 @@
   type OciReport = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
   type Assessment = OciReport['series'][number]['assessment'];
   type Dimension = OciReport['series'][number]['details']['services'];
+  type CloudflareZones = CloudflareCostAnomalyReport['series'][number]['zones'];
   type CloudflareScope = {
     date: string | null;
     latestDate: string;
@@ -47,7 +48,8 @@
   const columnKeys = {
     'costChanges.services': 'costChanges.service',
     'costChanges.resources': 'metric.resource',
-    'providerDashboard.billingProducts': 'costChanges.product'
+    'providerDashboard.billingProducts': 'costChanges.product',
+    'costChanges.cloudflareZones': 'costChanges.cloudflareZone'
   } as const;
   const receiptKeys = {
     adjustment: 'anomaly.cloudflareAdjustment',
@@ -91,56 +93,73 @@
   {/if}
 {/snippet}
 
-{#snippet dimension(group: Dimension, key: keyof typeof columnKeys, currency: string)}
+{#snippet dimension(group: Dimension | CloudflareZones, key: keyof typeof columnKeys, currency: string)}
   {@const heading = report?.provider + '-anomaly-' + currency + '-' + key}
-  <section aria-labelledby={heading} class="dimension">
+  {@const zoneState = 'state' in group ? group.state : undefined}
+  <section aria-labelledby={heading} class="dimension" data-cloudflare-anomaly-zones={zoneState}>
     <h4 id={heading}>{t(locale,key)}</h4>
-    <p>{t(locale,'anomaly.ociDetailCoverage',{
-      count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
-    })}</p>
-    {#if group.findings.length}
-      {#if group.findings.length < group.anomalous}
-        <p>{t(locale,'anomaly.ociMoreFindings',{
-          shown:formatNumber(locale,group.findings.length),total:formatNumber(locale,group.anomalous)
-        })}</p>
-      {/if}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
-      <div class="table-scroll" role="region" aria-labelledby={heading} tabindex="0">
-        <table aria-labelledby={heading}>
-          <thead>
-            <tr>
-              <th scope="col">{t(locale,columnKeys[key])}</th>
-              <th scope="col">{t(locale,'common.status')}</th>
-              <th scope="col">{t(locale,'anomaly.expected')}</th>
-              <th scope="col">{t(locale,'anomaly.observed')}</th>
-              <th scope="col">{t(locale,'anomaly.ociReportedIncrease')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each group.findings as item (item.id)}
-              <tr data-cloudflare-anomaly-product={cloudflare ? item.id : undefined}>
-                <th scope="row">
-                  {#if cloudflare}
-                    {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
-                  {:else}
-                    <a href={source(item.assessment,item.id)}>{item.label}</a>
-                  {/if}
-                </th>
-                <td>
-                  {t(locale,reasonKeys[item.assessment.reason])}<span class="table-secondary">{baseline(item.assessment)}</span>
-                  {@render evidence(item.assessment)}
-                </td>
-                <td class="numeric-value">{amount(item.assessment.expected,currency)}</td>
-                <td class="numeric-value">{amount(item.assessment.observed,currency)}</td>
-                <td class="numeric-value">{amount(item.assessment.delta,currency)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+    {#if zoneState && zoneState !== 'ready'}
+      <p>{t(locale,zoneState === 'too_many' ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
+    {:else if zoneState && !group.present}
+      <p>{t(locale,'anomaly.cloudflareZonesUntagged')}</p>
     {:else}
-      <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings'
-        : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
+      <p>{t(locale,zoneState ? 'anomaly.cloudflareZoneCoverage' : 'anomaly.ociDetailCoverage',{
+        count:formatNumber(locale,group.comparable),total:formatNumber(locale,group.present)
+      })}</p>
+      {#if group.findings.length}
+        {#if group.findings.length < group.anomalous}
+          <p>{t(locale,'anomaly.ociMoreFindings',{
+            shown:formatNumber(locale,group.findings.length),total:formatNumber(locale,group.anomalous)
+          })}</p>
+        {/if}
+        {#if zoneState && group.findings[0]}
+          <p><a href={source(group.findings[0].assessment)}>{t(locale,'anomaly.cloudflareSavedBilling')}</a></p>
+        {/if}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+        <div class="table-scroll" role="region" aria-labelledby={heading} tabindex="0">
+          <table aria-labelledby={heading}>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale,columnKeys[key])}</th>
+                <th scope="col">{t(locale,'common.status')}</th>
+                <th scope="col">{t(locale,'anomaly.expected')}</th>
+                <th scope="col">{t(locale,'anomaly.observed')}</th>
+                <th scope="col">{t(locale,'anomaly.ociReportedIncrease')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each group.findings as item (item.id)}
+                <tr data-cloudflare-anomaly-zone={zoneState ? item.id : undefined}
+                  data-cloudflare-anomaly-product={key === 'providerDashboard.billingProducts' ? item.id : undefined}>
+                  <th scope="row">
+                    {#if zoneState}
+                      {@const zoneId = item.id.replace(/^zone\//,'')}
+                      <bdi>{item.label}</bdi>
+                      {#if zoneId !== item.label}
+                        <code class="table-secondary">{zoneId}</code>
+                      {/if}
+                    {:else if cloudflare}
+                      {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
+                    {:else}
+                      <a href={source(item.assessment,item.id)}>{item.label}</a>
+                    {/if}
+                  </th>
+                  <td>
+                    {t(locale,reasonKeys[item.assessment.reason])}<span class="table-secondary">{baseline(item.assessment)}</span>
+                    {@render evidence(item.assessment)}
+                  </td>
+                  <td class="numeric-value">{amount(item.assessment.expected,currency)}</td>
+                  <td class="numeric-value">{amount(item.assessment.observed,currency)}</td>
+                  <td class="numeric-value">{amount(item.assessment.delta,currency)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : zoneState ? 'anomaly.cloudflareZoneNoBaseline'
+          : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
+      {/if}
     {/if}
   </section>
 {/snippet}
@@ -283,6 +302,9 @@
             ? cloudflare ? 'anomaly.cloudflareDetailLimit' : 'anomaly.ociDetailLimit'
             : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
         {/if}
+        {#if 'zones' in series}
+          {@render dimension(series.zones,'costChanges.cloudflareZones',currency)}
+        {/if}
       </section>
     {/each}
   {/if}
@@ -298,4 +320,5 @@
   .totals dd { margin:0; font-variant-numeric:tabular-nums; }
   .evidence { display:flex; flex-wrap:wrap; gap:.35rem .75rem; list-style:none; padding:0; color:var(--text-muted); }
   .table-scroll { margin-inline:-1rem; }
+  [data-cloudflare-anomaly-zone] th { overflow-wrap:anywhere; }
 </style>

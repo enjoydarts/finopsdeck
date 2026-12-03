@@ -48,7 +48,8 @@ function parse(path) {
 const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
-  'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries', 'CloudflareCostAnomalyProductReport'],
+  'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
+    'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
   'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
@@ -283,12 +284,21 @@ const cloudflareCostAnomalyProductReport = refine(cloudflareCostAnomalyProducts,
   present: integers(0, 8), comparable: integers(0, 8), anomalous: integers(0, 8),
   findings: { ...cloudflareCostAnomalyProducts.properties.findings, maxItems: 5 }
 });
+const cloudflareCostAnomalyZones = dtoSchemas.CloudflareCostAnomalyZoneReport;
+const cloudflareCostAnomalyZoneReport = refine(cloudflareCostAnomalyZones, {
+  present: integers(0, 64), comparable: integers(0, 64), anomalous: integers(0, 64),
+  findings: { ...cloudflareCostAnomalyZones.properties.findings, maxItems: 5,
+    items:refine(cloudflareCostAnomalyZones.properties.findings.items, {
+      id: {...text, pattern:'^zone/[0-9a-f]{32}$'}, assessment:ref('DailyCostAnomaly')
+    }) }
+});
 const cloudflareCostAnomaly = dtoSchemas.CloudflareCostAnomalyReport;
 const cloudflareCostAnomalySeries = refine(dtoSchemas.CloudflareCostAnomalySeries, {
   receiptState: { ...dtoSchemas.CloudflareCostAnomalySeries.properties.receiptState,
     description: 'Anomaly eligibility of the candidate currency receipt. An unverified receipt lacks line-level adjustment evidence. Check assessment for the result and baseline availability.' },
   billingPeriodStart: { ...nullable(utc), description: 'Start of the billing cycle for the candidate currency reading.' },
-  observedAt: { ...nullable(utc), description: 'When FinOpsDeck received the candidate reading.' }
+  observedAt: { ...nullable(utc), description: 'When FinOpsDeck received the candidate reading.' },
+  zones: ref('CloudflareCostAnomalyZoneReport')
 });
 const cloudflareCostAnomalyReport = refine(cloudflareCostAnomaly, {
   date, sourceRef: { ...text, format: 'uri' },
@@ -395,6 +405,7 @@ const schema = {
   OciCostAnomalyReport: ociCostAnomalyReport,
   AnthropicCostAnomalyReport: anthropicCostAnomalyReport,
   CloudflareCostAnomalyProductReport: cloudflareCostAnomalyProductReport,
+  CloudflareCostAnomalyZoneReport: cloudflareCostAnomalyZoneReport,
   CloudflareCostAnomalySeries: cloudflareCostAnomalySeries,
   CloudflareCostAnomalyReport: cloudflareCostAnomalyReport,
   CostAnomalyReport: costAnomalyReport,
@@ -465,7 +476,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),

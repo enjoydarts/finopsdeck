@@ -571,7 +571,7 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
@@ -2849,6 +2849,67 @@
         },
         "additionalProperties": false
       },
+      "CloudflareCostAnomalyZoneReport": {
+        "type": "object",
+        "required": [
+          "state",
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 64
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^zone/[0-9a-f]{32}$"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
       "CloudflareCostAnomalySeries": {
         "type": "object",
         "required": [
@@ -2856,6 +2917,7 @@
           "assessment",
           "billingPeriodStart",
           "observedAt",
+          "zones",
           "details"
         ],
         "properties": {
@@ -2895,6 +2957,9 @@
               }
             ],
             "description": "When FinOpsDeck received the candidate reading."
+          },
+          "zones": {
+            "$ref": "#/components/schemas/CloudflareCostAnomalyZoneReport"
           },
           "details": {
             "type": "object",

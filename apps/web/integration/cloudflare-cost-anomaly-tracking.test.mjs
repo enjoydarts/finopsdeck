@@ -34,6 +34,24 @@ const disjointDay = '2026-12-01';
 const laterCycle = '2026-11-15T00:00:00.000Z';
 const renamedZone = '1'.repeat(32);
 const unnamedZone = '2'.repeat(32);
+const anomalyZone = 'c'.repeat(32);
+const shortHistoryZone = 'd'.repeat(32);
+const zoneAnomalyDay = '2026-11-19';
+const zoneAnomalyAmount = '24.125000000000000001';
+const anomalyBaselineZoneTag = {ZoneId:anomalyZone,ZoneName:'old-zone.example'};
+const shortHistoryZoneTag = {ZoneId:shortHistoryZone,ZoneName:'short-history.example'};
+const invalidZoneTag = {ZoneId:'invalid-zone',ZoneName:'invalid-zone.example'};
+const zoneHistoryCharges = Object.fromEntries([
+  ...['2026-11-11','2026-11-12','2026-11-13','2026-11-14','2026-11-15','2026-11-16'].map(date=>[date,[
+    ['Workers','4',cycleStart,false,anomalyBaselineZoneTag],['R2','4',cycleStart,false,shortHistoryZoneTag],
+    ['D1','2',cycleStart,false,invalidZoneTag]
+  ]]),
+  // The explicit zero makes seven samples for one zone. The next day has no attributed charges.
+  ['2026-11-17',[['Workers','0',cycleStart,false,anomalyBaselineZoneTag],['D1','2',cycleStart,false,invalidZoneTag]]],
+  ['2026-11-18',[['D1','2',cycleStart,false,invalidZoneTag]]],
+  [zoneAnomalyDay,[['Workers',zoneAnomalyAmount,cycleStart,false,{ZoneId:anomalyZone.toUpperCase(),ZoneName:'updated-zone.example'}],
+    ['R2','24',cycleStart,false,shortHistoryZoneTag],['D1','30',cycleStart,false,invalidZoneTag]]]
+]);
 const datedZoneTags = {
   '2026-11-20':[{ZoneId:renamedZone,ZoneName:'old.example'},{ZoneId:unnamedZone}],
   [chargeDay]:[{ZoneId:renamedZone,ZoneName:'billing.example'},
@@ -82,7 +100,8 @@ function workerFixture(entrypoint) {
       const outcome = await fixtureBindings.run(env.DB,()=>worker[handler](event,env,ctx));
       if (handler === 'queue') {
         for (const {body} of event.messages) {
-          await env.DB.prepare('INSERT INTO fixture_finished_jobs VALUES (?,?)').bind(body.connectionId,body.observedAt).run();
+          await env.DB.prepare('INSERT INTO fixture_finished_jobs VALUES (?,?,?)')
+            .bind(body.connectionId,body.observedAt,body.historyDate ?? null).run();
         }
       }
       return outcome;
@@ -92,6 +111,7 @@ function workerFixture(entrypoint) {
     const accounts = new Map(${JSON.stringify([selected,other].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
     const dailyCharges = ${JSON.stringify(datedCharges)};
     const dailyZoneTags = ${JSON.stringify(datedZoneTags)};
+    const zoneHistoryCharges = ${JSON.stringify(zoneHistoryCharges)};
     const recordRequest = (accountId,kind) => fixtureBindings.getStore().prepare('INSERT INTO fixture_requests VALUES (?,?)')
       .bind(accountId,kind).run();
     globalThis.fetch = async (input,init) => {
@@ -129,18 +149,20 @@ function workerFixture(entrypoint) {
       const end = RealDate.parse(to + 'T00:00:00.000Z');
       const start = end - dayMs;
       const date = new RealDate(start).toISOString().slice(0,10);
-      if ((!dailyCharges[date] && date !== ${JSON.stringify(failedAutomaticDay)}) ||
+      const zoneHistory = accountId === ${JSON.stringify(other.accountId)} ? zoneHistoryCharges[date] : undefined;
+      const charges = zoneHistory ?? dailyCharges[date];
+      if ((!charges && date !== ${JSON.stringify(failedAutomaticDay)}) ||
           url.searchParams.get('from') !== new RealDate(start - 31*dayMs).toISOString().slice(0,10)) {
         throw new Error('Unexpected Cloudflare history window');
       }
       await recordRequest(accountId,'dated-billing');
       if (date === ${JSON.stringify(failedAutomaticDay)}) return new Response(null,{status:503});
-      const rows = dailyCharges[date].map(([service,amount,anchor=${JSON.stringify(cycleStart)},adjustment],index) => {
+      const rows = charges.map(([service,amount,anchor=${JSON.stringify(cycleStart)},adjustment,zoneTag],index) => {
         const row = {
-          BillingAccountId:accountId, BillingCurrency:'USD', BillingPeriodStart:anchor,
+          BillingAccountId:accountId, BillingCurrency:zoneHistory ? 'CAD' : 'USD', BillingPeriodStart:anchor,
           ChargeCategory:'Usage', ServiceName:service,
           ChargePeriodStart:new RealDate(start).toISOString(), ChargePeriodEnd:new RealDate(end).toISOString(),
-          ...dailyZoneTags[date]?.[index]
+          ...(zoneTag ?? dailyZoneTags[date]?.[index])
         };
         if (adjustment) row.ChargeClass = 'Correction';
         // Emit JSON numbers without rounding the decimal fixture amounts.
@@ -159,7 +181,7 @@ test('Cloudflare history, automatic billing and Cron track account and product i
   const bundle = join(root,'worker');
   const configPath = join(root,'wrangler.json');
   const fixture = join(bundle,'upstream-fixture.mjs');
-  await cp(dirname(built),bundle,{recursive:true});
+  await cp(dirname(built),bundle,{recursive:true,filter:path=>!basename(path).startsWith('.dev.vars')});
   await writeFile(fixture,workerFixture(config.main));
   config.main = fixture;
   config.assets.directory = resolve(dirname(built),config.assets.directory);
@@ -181,7 +203,7 @@ test('Cloudflare history, automatic billing and Cron track account and product i
       DB.prepare('CREATE TABLE fixture_clock (at_ms INTEGER NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_requests (account_id TEXT NOT NULL,kind TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
-      DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL)')
+      DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL,history_date TEXT)')
     ]);
     await DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(fixtureNow)).run();
     const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
@@ -226,16 +248,21 @@ test('Cloudflare history, automatic billing and Cron track account and product i
 
     const readReceipt = (id,date) => DB.prepare(`SELECT billing_account_key AS payer,charges,observed_at AS observedAt
       FROM cloudflare_daily_billing_receipts WHERE connection_id=? AND charge_date=?`).bind(id,date).first();
-    const importDay = async (id,date) => {
+    const importHistoryDay = async (id,date) => {
       await action('/connections/'+id+'?/history',{from:date,to:date});
       const progress = DB.prepare('SELECT status,last_error FROM connection_backfills WHERE connection_id=?').bind(id);
+      const finished = DB.prepare('SELECT 1 FROM fixture_finished_jobs WHERE connection_id=? AND history_date=?').bind(id,date);
       let latest;
       for (let attempt=0;attempt<60;attempt++) {
         latest = await progress.first();
-        if (latest?.status !== 'pending') break;
+        if (latest?.status !== 'pending' && await finished.first()) break;
         await delay(100);
       }
       assert.deepEqual(latest,{status:'completed',last_error:null});
+      assert.ok(await finished.first(),'history queue job finished');
+    };
+    const importDay = async (id,date) => {
+      await importHistoryDay(id,date);
       const receipt = await readReceipt(id,date);
       assert.deepEqual(JSON.parse(receipt.charges),receiptCharges(datedCharges[date],date===disjointDay));
       return receipt;
@@ -495,6 +522,91 @@ test('Cloudflare history, automatic billing and Cron track account and product i
     await assessHistoryDay(disjointDay);
     assert.deepEqual((await openings(disjointDay)).map(row=>row.metric_id),[r2]);
     assert.deepEqual(await notices(),[{incident:automaticWorkersIncident.id,state:'sent'}]);
+
+    await t.test('saved zone anomaly evidence matches across Costs, REST and MCP',async () => {
+      for (const date of Object.keys(zoneHistoryCharges)) await importHistoryDay(other.id,date);
+      const zoneReceipt = date => DB.prepare(`SELECT zone_charges FROM cloudflare_daily_billing_receipts
+        WHERE connection_id=? AND charge_date=?`).bind(other.id,date).first('zone_charges');
+      assert.deepEqual(JSON.parse(await zoneReceipt('2026-11-17')),[['CAD','2',[[anomalyZone,'old-zone.example','0']]]]);
+      assert.deepEqual(JSON.parse(await zoneReceipt('2026-11-18')),[['CAD','2',[]]]);
+      const savedDetail = await zoneReceipt(zoneAnomalyDay);
+      assert.deepEqual(JSON.parse(savedDetail),[['CAD','30',[
+        [anomalyZone,'updated-zone.example',zoneAnomalyAmount],[shortHistoryZone,'short-history.example','24']
+      ]]]);
+      assert.deepEqual(await pending(),[]);
+
+      const args = {provider:'cloudflare',connectionId:other.id,date:zoneAnomalyDay};
+      const api = '/api/v1/cost-anomalies?' + new URLSearchParams(args);
+      const review = '/costs?' + new URLSearchParams({
+        cloudflareAnomaly:'1',cloudflareConnection:other.id,cloudflareDate:zoneAnomalyDay
+      });
+      const values = JSON.parse(await action('/settings?/createToken',{label:'Cloudflare zone anomaly test',days:'1'}));
+      const bearer = {authorization:'Bearer '+values[values[0].token]};
+      const readReport = async () => {
+        const rest = await request(api,{headers:bearer});
+        assert.equal(rest.status,200);
+        const {data} = await rest.json();
+        const mcp = await request('/mcp',{method:'POST',
+          headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+          body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'get_cost_anomalies',arguments:args}})});
+        assert.equal(mcp.status,200);
+        assert.deepEqual((await mcp.json()).result.structuredContent.data,data);
+        assert.equal(data.state,'assessed');
+        assert.equal(data.connection.id,other.id);
+        assert.equal(data.series.length,1);
+        const page = await browser(review);
+        assert.equal(page.status,200);
+        return {series:data.series[0],html:await page.text()};
+      };
+      const activity = () => DB.prepare(`SELECT (SELECT count(*) FROM fixture_requests) AS requests,
+        (SELECT count(*) FROM fixture_finished_jobs) AS jobs,
+        (SELECT sum(reserved_operations) FROM queue_budget) AS reserved`).first();
+      const baselineActivity = await activity();
+      const existingIncidents = await incidentRows();
+      const existingNotices = await notices();
+      const automaticBilling = await run();
+
+      const {series,html} = await readReport();
+      assert.equal(series.assessment.currency,'CAD');
+      assert.deepEqual(series.zones,{state:'ready',present:2,comparable:1,anomalous:1,findings:[{
+        id:'zone/'+anomalyZone,label:'updated-zone.example',assessment:{
+          date:zoneAnomalyDay,currency:'CAD',kind:'spike',reason:'thresholds_exceeded',
+          thresholds:{minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000},
+          observed:zoneAnomalyAmount,expected:'4',delta:'20.125000000000000001',mad:'0',
+          baseline:{start:'2026-10-22',end:zoneAnomalyDay,usableDays:7},
+          evidence:[{date:zoneAnomalyDay,amount:zoneAnomalyAmount}]
+        }
+      }]});
+      assert.deepEqual(series.details.products.findings.map(({id})=>id),[d1,workers]);
+      assert.match(html,/data-cloudflare-anomaly-currency="CAD"[\s\S]*data-cloudflare-anomaly-zones="ready"/);
+      const zoneRow = html.match(new RegExp('<tr\\b[^>]*data-cloudflare-anomaly-zone="zone/'+anomalyZone+'"[^>]*>[\\s\\S]*?<\\/tr>'))?.[0];
+      assert.ok(zoneRow,'the assessed billing zone renders in Costs');
+      assert.match(zoneRow,/updated-zone\.example/);
+      assert.match(zoneRow,/CAD.*24\.125000000000000001/);
+      assert.doesNotMatch(html,/old-zone\.example|short-history\.example|invalid-zone\.example/);
+      const source = '/dashboards/cloudflare?' + new URLSearchParams({
+        connection:other.id,from:'2026-10-22',to:zoneAnomalyDay,currency:'CAD'
+      });
+      assert.ok(html.includes('href="'+source.replaceAll('&','&amp;')+'">View saved Cloudflare billing data</a>'));
+
+      const replaceDetail = DB.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=?
+        WHERE connection_id=? AND charge_date=?`);
+      await replaceDetail.bind(null,other.id,zoneAnomalyDay).run();
+      try {
+        const legacy = await readReport();
+        assert.deepEqual(legacy.series,{...series,zones:{state:'unavailable',present:0,comparable:0,anomalous:0,findings:[]}});
+        assert.match(legacy.html,/data-cloudflare-anomaly-zones="unavailable"/);
+        assert.doesNotMatch(legacy.html,/data-cloudflare-anomaly-zone=/);
+        assert.ok(legacy.html.includes('data-cloudflare-anomaly-product="'+workers+'"'));
+      } finally {
+        await replaceDetail.bind(savedDetail,other.id,zoneAnomalyDay).run();
+      }
+      assert.deepEqual(await activity(),baselineActivity);
+      assert.deepEqual(await pending(),[]);
+      assert.deepEqual(await run(),automaticBilling);
+      assert.deepEqual(await incidentRows(),existingIncidents);
+      assert.deepEqual(await notices(),existingNotices);
+    });
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});
