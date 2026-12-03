@@ -1,0 +1,31 @@
+import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from './cloudflare-cost-anomalies.ts';
+import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
+import { loadMoonshotCostAnomalies, moonshotCostAnomalyDate } from './moonshot-cost-anomalies.ts';
+import { loadOciCostAnomalies } from './oci-cost-anomalies.ts';
+import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from './openrouter-cost-anomalies.ts';
+
+export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot'] as const;
+
+const datedReaders = [
+  { provider: 'cloudflare', parseDate: cloudflareCostAnomalyDate, load: loadCloudflareCostAnomalies },
+  { provider: 'openrouter', parseDate: openRouterCostAnomalyDate, load: loadOpenRouterCostAnomalies },
+  { provider: 'moonshot', parseDate: moonshotCostAnomalyDate, load: loadMoonshotCostAnomalies }
+] as const;
+
+export async function loadSelectedCostAnomalies(db: D1Database, now: Date, selection: {
+  provider: string; connectionId?: string; date?: string
+}) {
+  const { provider } = selection;
+  const connectionId = selection.connectionId?.toLowerCase();
+  const reader = datedReaders.find(reader => reader.provider === provider);
+  if (reader) {
+    const date = reader.parseDate(selection.date, now);
+    return date ? reader.load(db, now, { connectionId, date }) : null;
+  }
+  if (selection.date !== undefined) return null;
+  if (provider === 'oci') return loadOciCostAnomalies(db, now, connectionId);
+  if (provider === 'anthropic' && connectionId === undefined) {
+    return { provider, ...await loadCurrentCostAnomalies(db, now) };
+  }
+  return null;
+}

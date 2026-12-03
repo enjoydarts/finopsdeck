@@ -2,10 +2,11 @@
   import { formatCalendarDate, formatDateTime, t, type Locale } from '$lib/i18n';
   import type { MetricChartOptions } from './metric-chart';
 
-  let { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue, disclosureLabel }: MetricChartOptions & {
+  let { locale, timeZone, label, mode, grain, samples, formatValue, formatAxisValue, disclosureLabel, dateLabel }: MetricChartOptions & {
     locale: Locale;
     timeZone: string;
     disclosureLabel?: string;
+    dateLabel?: string;
   } = $props();
 
   let open = $state(false);
@@ -45,7 +46,7 @@
         <table aria-label={label}>
           <thead>
             <tr>
-              <th scope="col">{t(locale, 'dashboard.chartPeriod')}</th>
+              <th scope="col">{dateLabel ?? t(locale, 'dashboard.chartPeriod')}</th>
               <th scope="col">{t(locale, 'metric.value')}</th>
             </tr>
           </thead>

@@ -3,8 +3,10 @@
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import { metricName } from '$lib/ui/measurements';
   import type { CloudflareCostAnomalyReport } from '$lib/server/cloudflare-cost-anomalies';
+  import type { MoonshotCostAnomalyReport } from '$lib/server/moonshot-cost-anomalies';
   import type { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
   import type { OpenRouterAnomalyGroupReport, OpenRouterCostAnomalyReport } from '$lib/server/openrouter-cost-anomalies';
+  import MetricTimeSeries from './MetricTimeSeries.svelte';
 
   type OciReport = Awaited<ReturnType<typeof loadOciCostAnomalies>>;
   type Assessment = OciReport['series'][number]['assessment'];
@@ -18,19 +20,21 @@
     historyHref: string | null;
   };
 
-  let {locale,report,choices,selected,cloudflare,openrouter}: {
+  let {locale,report,choices,selected,cloudflare,openrouter,moonshot}: {
     locale: Locale;
-    report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | null;
+    report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | MoonshotCostAnomalyReport | null;
     choices: readonly {id:string;label:string}[];
     selected?: string;
     cloudflare?: ManualScope;
     openrouter?: ManualScope;
+    moonshot?: ManualScope;
   } = $props();
 
-  let manualScope = $derived(openrouter ?? cloudflare);
-  let scopeName = $derived(openrouter ? 'openrouter' : 'cloudflare');
+  let manualScope = $derived(moonshot ?? openrouter ?? cloudflare);
+  let scopeName = $derived(moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
   let titleId = $derived((manualScope ? scopeName : 'oci') + '-cost-anomaly-title');
   let date = $derived(report?.date ?? manualScope?.date);
+  let reportingTimeZone = $derived(report?.provider === 'moonshot' ? report.reportingTimeZone : moonshot ? 'Asia/Shanghai' : 'UTC');
   let panelState = $derived(manualScope?.invalid === 'scope' ? 'invalid_scope'
     : manualScope?.invalid === 'date' ? 'invalid_date' : report?.state);
   let needsReimport = $derived(report?.provider === 'cloudflare' &&
@@ -71,6 +75,20 @@
     unverified: 'anomaly.openRouterUnverified',
     withdrawn: 'anomaly.openRouterWithdrawn'
   } as const;
+  const moonshotReceiptKeys = {
+    missing: 'anomaly.moonshotMissing',
+    withdrawn: 'anomaly.moonshotWithdrawn',
+    conflicting: 'anomaly.moonshotConflicting'
+  } as const;
+
+  function receiptLabel(reason: Assessment['reason'],
+    receipt: keyof typeof receiptKeys | keyof typeof openRouterReceiptKeys | keyof typeof moonshotReceiptKeys | 'comparable' | undefined) {
+    if (!receipt || receipt === 'comparable') return reasonKeys[reason];
+    if (receipt === 'conflicting' || (moonshot && (receipt === 'missing' || receipt === 'withdrawn'))) {
+      return moonshotReceiptKeys[receipt];
+    }
+    return openrouter || receipt === 'withdrawn' ? openRouterReceiptKeys[receipt] : receiptKeys[receipt];
+  }
 
   function baseline(result: Assessment) {
     const lastDay = new Date(Date.parse(result.baseline.end) - 86_400_000).toISOString().slice(0,10);
@@ -187,14 +205,16 @@
 {/snippet}
 
 <section class="panel" aria-labelledby={titleId} data-cloudflare-anomaly-state={cloudflare ? panelState : undefined}
-  data-openrouter-cost-anomaly={openrouter ? panelState : undefined}>
+  data-openrouter-cost-anomaly={openrouter ? panelState : undefined}
+  data-moonshot-cost-anomaly={moonshot ? panelState : undefined}>
   <header class="panel-heading">
     <div>
-      <h2 id={titleId}>{t(locale,openrouter ? 'anomaly.openRouterTitle' : cloudflare ? 'anomaly.cloudflareTitle' : 'anomaly.ociTitle')}</h2>
-      <p>{t(locale,openrouter ? 'anomaly.openRouterDescription'
+      <h2 id={titleId}>{t(locale,moonshot ? 'anomaly.moonshotTitle'
+        : openrouter ? 'anomaly.openRouterTitle' : cloudflare ? 'anomaly.cloudflareTitle' : 'anomaly.ociTitle')}</h2>
+      <p>{t(locale,moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
         : cloudflare ? 'anomaly.cloudflareDescription' : 'anomaly.ociDescription')}</p>
     </div>
-    {#if date}<time datetime={date}>{formatCalendarDate(locale,date)} · <span>UTC</span></time>{/if}
+    {#if date}<time datetime={date}>{formatCalendarDate(locale,date)} · <span>{reportingTimeZone}</span></time>{/if}
   </header>
   {#if manualScope}
     <form method="GET" action={'/costs#' + titleId} class="scope-picker"
@@ -218,12 +238,19 @@
         <input type="hidden" name="cloudflareConnection" value={selected} />
       {/if}
       <label class="field">
-        <span>{t(locale,'anomaly.cloudflareDate')}</span>
+        <span>{t(locale,moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate')}</span>
         <input type="date" name={scopeName + 'Date'} value={manualScope.date ?? ''} max={manualScope.latestDate} required />
       </label>
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
-    {#if openrouter}
+    {#if moonshot}
+      <p class="panel-note">
+        {t(locale,'anomaly.moonshotEvidenceHelp')}
+        {#if report?.provider === 'moonshot' && report.sourceRef}
+          <a href={report.sourceRef}>{t(locale,'anomaly.moonshotSource')}</a>
+        {/if}
+      </p>
+    {:else if openrouter}
       <p class="panel-note">
         {t(locale,'anomaly.openRouterEvidenceHelp')}
         {#if report?.provider === 'openrouter'}<a href={report.sourceRef}>{t(locale,'anomaly.openRouterSource')}</a>{/if}
@@ -246,7 +273,29 @@
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
   {/if}
-  {#if openrouter}
+  {#if moonshot}
+    {#if moonshot.invalid}
+      <p class="panel-empty" role="alert">{t(locale,moonshot.invalid === 'scope'
+        ? 'anomaly.moonshotChooseConnection' : 'anomaly.moonshotInvalidDate')}</p>
+    {:else if report?.state === 'no_connection'}
+      <p class="panel-empty" role="status">
+        {t(locale,choices.length ? 'anomaly.moonshotChooseConnection' : 'anomaly.moonshotNoConnection')}
+        {#if !choices.length}<a href="/connections/new/moonshot">{t(locale,'connections.add')}</a>{/if}
+      </p>
+    {:else if report?.state === 'ambiguous_scope'}
+      <p class="panel-empty" role="status">{t(locale,selected
+        ? 'anomaly.moonshotChangedScope' : 'anomaly.moonshotChooseConnection')}</p>
+    {:else if report?.state === 'too_many'}
+      <p class="panel-empty" role="status">{t(locale,'anomaly.moonshotAccountLimit')}</p>
+    {:else if report?.state === 'unavailable'}
+      <p class="panel-empty" role="status">{t(locale,'anomaly.moonshotUnavailable')}</p>
+    {/if}
+    {#if moonshot.historyHref}
+      <p class="panel-note">{t(locale,'anomaly.moonshotHistoryHint')}
+        <a href={moonshot.historyHref}>{t(locale,'history.title')}</a>
+      </p>
+    {/if}
+  {:else if openrouter}
     {#if openrouter.invalid}
       <p class="panel-empty" role="alert">{t(locale,openrouter.invalid === 'scope'
         ? 'anomaly.openRouterChooseConnection' : 'anomaly.cloudflareInvalidDate')}</p>
@@ -293,7 +342,7 @@
 
   {#if report?.state === 'assessed' && report.connection}
     {#each report.series as series (series.assessment.currency)}
-      {@const {assessment,details} = series}
+      {@const {assessment} = series}
       {@const currency = assessment.currency}
       {@const id = report.provider + '-anomaly-' + currency}
       {@const receiptState = 'receiptState' in series ? series.receiptState : undefined}
@@ -302,15 +351,20 @@
         data-openrouter-anomaly-currency={openrouter ? currency : undefined}
         data-openrouter-anomaly-receipt={openrouter ? receiptState : undefined}
         data-openrouter-anomaly-reason={openrouter ? assessment.reason : undefined}
-        data-openrouter-anomaly-details={openrouter ? details.state : undefined}>
+        data-openrouter-anomaly-details={openrouter && 'details' in series ? series.details.state : undefined}
+        data-moonshot-anomaly-currency={moonshot ? currency : undefined}
+        data-moonshot-anomaly-receipt={moonshot ? receiptState : undefined}
+        data-moonshot-anomaly-reason={moonshot ? assessment.reason : undefined}>
         <h3 id={id}>{currency}</h3>
         <div class="summary">
-          <a href={source(assessment)}>{report.connection.label} · {t(locale,cloudflare
-            ? 'anomaly.cloudflareDashboard' : 'anomaly.evidence')}</a>
+          {#if moonshot}
+            <bdi>{report.connection.label}</bdi>
+          {:else}
+            <a href={source(assessment)}>{report.connection.label} · {t(locale,cloudflare
+              ? 'anomaly.cloudflareDashboard' : 'anomaly.evidence')}</a>
+          {/if}
           <span class={['tag',assessment.evidence.length ? 'tag-warning' : 'tag-neutral']}>
-            {t(locale,receiptState && receiptState !== 'comparable'
-              ? openrouter || receiptState === 'withdrawn' ? openRouterReceiptKeys[receiptState] : receiptKeys[receiptState]
-              : reasonKeys[assessment.reason])}
+            {t(locale,receiptLabel(assessment.reason,receiptState))}
           </span>
         </div>
         {#if 'billingPeriodStart' in series}
@@ -332,9 +386,10 @@
             </dl>
           {/if}
         {/if}
-        {#if openrouter && 'observedAt' in series && series.observedAt}
+        {#if (openrouter || moonshot) && 'observedAt' in series && series.observedAt}
           <p>{t(locale,'metric.observed')} ·
-            <time datetime={series.observedAt}>{formatDateTime(locale,'UTC',series.observedAt)}</time> · <span>UTC</span>
+            <time datetime={series.observedAt}>{formatDateTime(locale,reportingTimeZone,series.observedAt)}</time> ·
+            <span>{reportingTimeZone}</span>
           </p>
         {/if}
         <p>{baseline(assessment)}</p>
@@ -342,33 +397,47 @@
           assessment.thresholds.minimumRelativeIncreaseBps)}</p>
         <dl class="totals">
           <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{amount(assessment.expected,currency)}</dd></div>
-          <div><dt>{t(locale,openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed')}</dt>
+          <div><dt>{t(locale,moonshot ? 'anomaly.moonshotReportedUsage'
+            : openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed')}</dt>
             <dd>{amount(assessment.observed,currency)}</dd></div>
           <div><dt>{t(locale,'metric.delta')}</dt><dd>{amount(assessment.delta,currency)}</dd></div>
         </dl>
         {@render evidence(assessment)}
-        {#if 'providers' in details}
-          {#if details.state === 'ready'}
-            <p>{t(locale,'anomaly.openRouterDetailHelp')}</p>
-            {#each openRouterGroups as [kind,key] (kind)}
-              {@render dimension(details[kind],key,currency,kind)}
-            {/each}
-          {:else if details.state === 'unavailable'}
-            <p>{t(locale,'anomaly.openRouterDetailUnavailable')}</p>
+        {#if 'readings' in series && series.readings.length}
+          {@const chartLabel = [t(locale,'anomaly.moonshotReadings'),currency,reportingTimeZone].join(' · ')}
+          <div data-moonshot-anomaly-readings>
+            <MetricTimeSeries {locale} timeZone={reportingTimeZone} label={chartLabel} disclosureLabel={chartLabel}
+              dateLabel={t(locale,'anomaly.moonshotDate')} mode="bar" grain="daily"
+              samples={series.readings.map(({date,amount}) => ({at:date + 'T00:00:00.000Z',calendarDate:true,value:amount}))}
+              formatValue={(value) => amount(value,currency)}
+              formatAxisValue={(value) => formatNumber(locale,value,{style:'currency',currency,currencyDisplay:'code',maximumSignificantDigits:3})} />
+          </div>
+        {/if}
+        {#if 'details' in series}
+          {@const {details} = series}
+          {#if 'providers' in details}
+            {#if details.state === 'ready'}
+              <p>{t(locale,'anomaly.openRouterDetailHelp')}</p>
+              {#each openRouterGroups as [kind,key] (kind)}
+                {@render dimension(details[kind],key,currency,kind)}
+              {/each}
+            {:else if details.state === 'unavailable'}
+              <p>{t(locale,'anomaly.openRouterDetailUnavailable')}</p>
+            {/if}
+          {:else if details.state === 'ready'}
+            {#if 'products' in details}
+              {@render dimension(details.products,'providerDashboard.billingProducts',currency)}
+            {:else}
+              <p>{t(locale,'anomaly.ociEvidenceHelp')}</p>
+              {#each detailKinds as [kind,key] (kind)}
+                {@render dimension(details[kind],key,currency)}
+              {/each}
+            {/if}
+          {:else if receiptState !== 'unverified'}
+            <p>{t(locale,details.state === 'too_many'
+              ? cloudflare ? 'anomaly.cloudflareDetailLimit' : 'anomaly.ociDetailLimit'
+              : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
           {/if}
-        {:else if details.state === 'ready'}
-          {#if 'products' in details}
-            {@render dimension(details.products,'providerDashboard.billingProducts',currency)}
-          {:else}
-            <p>{t(locale,'anomaly.ociEvidenceHelp')}</p>
-            {#each detailKinds as [kind,key] (kind)}
-              {@render dimension(details[kind],key,currency)}
-            {/each}
-          {/if}
-        {:else if receiptState !== 'unverified'}
-          <p>{t(locale,details.state === 'too_many'
-            ? cloudflare ? 'anomaly.cloudflareDetailLimit' : 'anomaly.ociDetailLimit'
-            : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
         {/if}
         {#if 'zones' in series}
           {@render dimension(series.zones,'costChanges.cloudflareZones',currency)}

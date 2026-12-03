@@ -7,15 +7,12 @@ import { providerCatalog } from '$lib/providers';
 import { alerts, connection, connections, queryMetrics } from '$lib/server/data';
 import { parseWindow } from '$lib/server/api-format';
 import { readBoundedBody } from '$lib/server/request-body';
-import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
-import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
+import { costAnomalyProviders, loadSelectedCostAnomalies } from '$lib/server/cost-anomaly-providers';
 import { costChangeConnectionProviders, costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
-import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
-import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -85,26 +82,15 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   }
   server.registerTool('get_cost_anomalies', {
     inputSchema: z.strictObject({
-      provider: z.enum(['oci', 'anthropic', 'cloudflare', 'openrouter']).default('oci'),
+      provider: z.enum(costAnomalyProviders).default('oci'),
       connectionId: z.uuid().optional(),
       date: z.string().length(10).optional()
     }),
     annotations
-  }, async ({ provider, connectionId, date:dateInput }) => {
+  }, async (selection) => {
     const now = new Date();
-    if (provider === 'openrouter' || provider === 'cloudflare') {
-      const [parseDate, load] = provider === 'openrouter'
-        ? [openRouterCostAnomalyDate, loadOpenRouterCostAnomalies] as const
-        : [cloudflareCostAnomalyDate, loadCloudflareCostAnomalies] as const;
-      const date = parseDate(dateInput, now);
-      if (!date) return invalidToolInput(locals.locale);
-      return toolResult(await load(db, now, { connectionId: connectionId?.toLowerCase(), date }), now.toISOString());
-    }
-    if (dateInput !== undefined || provider === 'anthropic' && connectionId !== undefined) return invalidToolInput(locals.locale);
-    const data = provider === 'oci'
-      ? await loadOciCostAnomalies(db, now, connectionId?.toLowerCase())
-      : { provider, ...await loadCurrentCostAnomalies(db, now) };
-    return toolResult(data, now.toISOString());
+    const data = await loadSelectedCostAnomalies(db, now, selection);
+    return data ? toolResult(data, now.toISOString()) : invalidToolInput(locals.locale);
   });
   server.registerTool('get_cost_changes', {
     inputSchema: z.strictObject({

@@ -571,7 +571,7 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
@@ -1370,7 +1370,8 @@
             "oci",
             "anthropic",
             "cloudflare",
-            "openrouter"
+            "openrouter",
+            "moonshot"
           ],
           "default": "oci"
         },
@@ -1383,7 +1384,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI, Cloudflare, or OpenRouter connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter."
+        "description": "Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
       },
       "CostAnomalyDate": {
         "name": "date",
@@ -1392,7 +1393,7 @@
           "type": "string",
           "format": "date"
         },
-        "description": "For Cloudflare or OpenRouter, select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day."
+        "description": "Use YYYY-MM-DD. Cloudflare and OpenRouter accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -2530,12 +2531,12 @@
               "start": {
                 "type": "string",
                 "format": "date",
-                "description": "Inclusive UTC start date."
+                "description": "Inclusive start date in the provider reporting calendar."
               },
               "end": {
                 "type": "string",
                 "format": "date",
-                "description": "Exclusive UTC end date."
+                "description": "Exclusive end date in the provider reporting calendar."
               },
               "usableDays": {
                 "type": "integer",
@@ -3242,6 +3243,158 @@
         },
         "additionalProperties": false
       },
+      "MoonshotCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "observedAt",
+          "readings",
+          "assessment"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "withdrawn",
+              "conflicting",
+              "missing"
+            ]
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time of the saved candidate evidence, when available."
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "amount",
+                "observedAt"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^(?:0|[1-9]\\d*)(?:\\.\\d{1,5})?$",
+                  "description": "Exact decimal string without exponent notation."
+                },
+                "observedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 29,
+            "description": "Verified daily amounts in the assessment currency, ordered by ascending Shanghai billing date. Covers the preceding 28 days and the candidate when available. Gaps are omitted."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly",
+            "properties": {
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "USD",
+                  "CNY"
+                ]
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MoonshotCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "reportingTimeZone",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "moonshot"
+          },
+          "reportingTimeZone": {
+            "const": "Asia/Shanghai"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Regional daily bills documentation for the verified payer and currency."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "too_many",
+              "unavailable",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoonshotCostAnomalySeries"
+            },
+            "maxItems": 1,
+            "description": "One native-currency series for the selected organization connection when its scope and currency are verified."
+          }
+        },
+        "additionalProperties": false
+      },
       "CostAnomalyReport": {
         "oneOf": [
           {
@@ -3255,6 +3408,9 @@
           },
           {
             "$ref": "#/components/schemas/OpenRouterCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/MoonshotCostAnomalyReport"
           }
         ]
       },

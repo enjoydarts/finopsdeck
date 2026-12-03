@@ -4,12 +4,16 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { loadMoonshotCostEvidence } from '../src/lib/server/moonshot-cost-evidence.ts';
+import { loadMoonshotCostAnomalies, moonshotCostAnomalyDate } from '../src/lib/server/moonshot-cost-anomalies.ts';
 
 const range = {start:'2026-11-30',end:'2026-12-03',observedThrough:'2026-12-03T05:00:00.000Z'};
 const metric = 'moonshot.daily_billed_fee';
 const payer = 'b'.repeat(64);
 const bill = 'https://platform.kimi.ai/docs/admin-api/billing-daily-bills';
 const mainlandBill = 'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
+const anomalyDate = '2026-12-02';
+const anomalyReady = new Date('2026-12-02T23:00:00.000Z');
+const dayFrom = (date:string,offset:number) => new Date(Date.parse(date) + offset * 86_400_000).toISOString().slice(0,10);
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
@@ -38,6 +42,76 @@ function fixture() {
   }
   return {sql,db,plans,connect,receipt,[Symbol.dispose]:()=>sql.close()};
 }
+
+test('Moonshot anomaly cutoff uses the Shanghai publication boundary and permits older saved dates',() => {
+  const early = new Date(anomalyReady.getTime() - 1);
+  assert.equal(moonshotCostAnomalyDate(undefined,early),'2026-12-01');
+  assert.equal(moonshotCostAnomalyDate(anomalyDate,early),null);
+  assert.equal(moonshotCostAnomalyDate(undefined,anomalyReady),anomalyDate);
+  assert.equal(moonshotCostAnomalyDate(anomalyDate,anomalyReady),anomalyDate);
+  assert.equal(moonshotCostAnomalyDate('2026-02-29',anomalyReady),null);
+  assert.equal(moonshotCostAnomalyDate('2025-12-02',anomalyReady),'2025-12-02');
+  assert.equal(moonshotCostAnomalyDate('0000-01-28',anomalyReady),null);
+});
+
+test('Moonshot anomaly review scores one verified organization using exact native CNY and the configured threshold',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.connect('inference');
+  const native = {currency:'CNY'} as const;
+  f.receipt('one',dayFrom(anomalyDate,-29),'100',native);
+  for (let day=-7;day<0;day++) f.receipt('one',dayFrom(anomalyDate,day),'92233720368540.75806',native);
+  f.receipt('one',anomalyDate,'92233720368547.75807',native);
+  f.sql.prepare('INSERT INTO cost_anomaly_thresholds VALUES (?,?,?,?)').run('CNY','1',0,'fixture');
+  const before = f.sql.prepare('SELECT total_changes() AS count').get()?.count;
+  const report = await loadMoonshotCostAnomalies(f.db,anomalyReady);
+  assert.equal(f.sql.prepare('SELECT total_changes() AS count').get()?.count,before);
+  assert.deepEqual([report.provider,report.state,report.reportingTimeZone,report.date,report.sourceRef],
+    ['moonshot','assessed','Asia/Shanghai',anomalyDate,mainlandBill]);
+  assert.deepEqual(report.connection,{id:'one',label:'one'});
+  const result = report.series[0]!;
+  assert.deepEqual([result.receiptState,result.observedAt,result.assessment.currency,result.assessment.kind,
+    result.assessment.observed,result.assessment.expected,result.assessment.delta,result.assessment.baseline],
+  ['comparable',anomalyReady.toISOString(),'CNY','spike','92233720368547.75807','92233720368540.75806','7.00001',
+    {start:'2026-11-04',end:anomalyDate,usableDays:7}]);
+  assert.equal(result.readings.length,8);
+  assert.deepEqual(result.readings[0],{date:'2026-11-25',amount:'92233720368540.75806',observedAt:'2026-11-25T23:00:00.000Z'});
+  assert.deepEqual(result.readings.at(-1),{date:anomalyDate,amount:'92233720368547.75807',observedAt:anomalyReady.toISOString()});
+  assert.equal(f.plans.length,2);
+  assert.match(f.plans[0]!,/SEARCH m USING (?:COVERING )?INDEX moonshot_bill_observation/);
+  f.sql.exec("UPDATE cost_anomaly_thresholds SET minimum_absolute_increase='8' WHERE currency='CNY'");
+  assert.equal((await loadMoonshotCostAnomalies(f.db,anomalyReady)).series[0]?.assessment.kind,'normal');
+});
+
+test('Moonshot review distinguishes missing, contradicted, withdrawn and explicit zero without taking a peer amount',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.connect('peer');
+  for (let day=-7;day<0;day++) f.receipt('one',dayFrom(anomalyDate,day),'0');
+  const now = new Date('2026-12-03T05:00:00.000Z');
+  const read = async () => (await loadMoonshotCostAnomalies(f.db,now,{connectionId:'one'})).series[0]!;
+  f.receipt('peer',anomalyDate,'9');
+  assert.equal((await loadMoonshotCostAnomalies(f.db,now)).state,'ambiguous_scope');
+  assert.equal((await read()).receiptState,'missing');
+  assert.ok((await read()).readings.every(reading=>reading.date<anomalyDate));
+  f.receipt('one',anomalyDate,'2');
+  assert.equal((await read()).receiptState,'conflicting');
+  assert.equal((await read()).assessment.observed,null);
+  assert.ok((await read()).readings.every(reading=>reading.date<anomalyDate));
+  f.receipt('one',anomalyDate,'2',{observedAt:'2026-12-03T01:00:00.000Z'});
+  assert.deepEqual([(await read()).receiptState,(await read()).assessment.kind],['comparable','new_spend']);
+  f.receipt('one',anomalyDate,null,{observedAt:'2026-12-03T02:00:00.000Z'});
+  assert.deepEqual([(await read()).receiptState,(await read()).assessment.observed],['withdrawn',null]);
+  f.receipt('one',anomalyDate,'0',{observedAt:'2026-12-03T03:00:00.000Z'});
+  assert.deepEqual([(await read()).receiptState,(await read()).assessment.observed,(await read()).assessment.kind],
+    ['comparable','0','normal']);
+  f.receipt('one','2026-11-29','10',{payer:'f'.repeat(64)});
+  const mixed = await loadMoonshotCostAnomalies(f.db,now,{connectionId:'one'});
+  assert.equal(mixed.state,'ambiguous_scope');
+  assert.equal(mixed.sourceRef,null);
+  assert.deepEqual(mixed.series,[]);
+  assert.equal((await loadMoonshotCostAnomalies(f.db,now,{connectionId:'unknown'})).state,'no_connection');
+});
 
 test('Kimi uses Shanghai report dates, exact native totals, and indexed account-day and peer lookups',async () => {
   using f = fixture();

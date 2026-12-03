@@ -5,15 +5,12 @@ import { t } from '$lib/i18n';
 import { providerCatalog } from '$lib/providers';
 import { alerts, connections, queryMetrics } from '$lib/server/data';
 import { encodeCsvCell, parseWindow, readPage } from '$lib/server/api-format';
-import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
-import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
+import { loadSelectedCostAnomalies } from '$lib/server/cost-anomaly-providers';
 import { costChangeConnectionProviders, costChangeProviders, loadCostChanges } from '$lib/server/cost-changes';
 import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
-import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
-import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -47,22 +44,8 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       if (extraProviders.length || extraDates.length || query.getAll('connectionId').length > 1 ||
         [...query.keys()].some(key => !['provider','connectionId','date'].includes(key)) ||
         !z.uuid().optional().safeParse(connectionId).success) return invalid();
-      if (provider === 'openrouter' || provider === 'cloudflare') {
-        const [parseDate, load] = provider === 'openrouter'
-          ? [openRouterCostAnomalyDate, loadOpenRouterCostAnomalies] as const
-          : [cloudflareCostAnomalyDate, loadCloudflareCostAnomalies] as const;
-        const date = parseDate(dateInput, now);
-        if (!date) return invalid();
-        return json({ data: await load(db, now, { connectionId: connectionId?.toLowerCase(), date }), meta: { asOf } });
-      }
-      if (dateInput !== undefined) return invalid();
-      if (provider === 'oci') {
-        return json({ data: await loadOciCostAnomalies(db, now, connectionId?.toLowerCase()), meta: { asOf } });
-      }
-      if (provider === 'anthropic' && connectionId === undefined) {
-        return json({ data: { provider, ...await loadCurrentCostAnomalies(db, now) }, meta: { asOf } });
-      }
-      return invalid();
+      const data = await loadSelectedCostAnomalies(db, now, { provider, connectionId, date: dateInput });
+      return data ? json({ data, meta: { asOf } }) : invalid();
     }
     case 'cost-changes': {
       const [providerInput = 'oci', ...extraProviders] = query.getAll('provider');

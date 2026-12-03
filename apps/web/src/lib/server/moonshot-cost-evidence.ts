@@ -11,10 +11,15 @@ interface Receipt {
   sourceRecordKey:string; chargeStart:string; chargeEnd:string; observedAt:string;
 }
 
+interface CandidateEvidence {
+  receiptState:'comparable'|'withdrawn'|'conflicting'|'missing';
+  observedAt:string|null;
+}
+
 export async function loadMoonshotCostEvidence(db:D1Database,options:{
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
-}):Promise<DailyCostEvidenceReport> {
-  const {start,end,observedThrough,exclude,connectionId} = options;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; candidateDate?:string;
+}):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence}> {
+  const {start,end,observedThrough,exclude,connectionId,candidateDate} = options;
   // Seek each requested Shanghai date range separately. Bound the input before
   // validating receipts or probing other credentials for a contrary revision.
   const {results} = await db.prepare(`WITH accounts AS MATERIALIZED (
@@ -66,5 +71,9 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
     if (currencies.size>1 || payers.size>1) return empty('ambiguous_scope',connection);
     if (active && amount!==null) rows.push({date:date!,amount,currency:currency!,sourceRecordKey,chargeStart,chargeEnd,observedAt,projects:[]});
   }
-  return {state:'ready',connection,rows,currencies:[...currencies]};
+  const report = {state:'ready' as const,connection,rows,currencies:[...currencies]};
+  if (candidateDate === undefined) return report;
+  const bill = bills.find(row=>row.date===candidateDate);
+  const receiptState = !bill ? 'missing' : bill.amount === null ? 'withdrawn' : bill.active ? 'comparable' : 'conflicting';
+  return {...report,candidate:{receiptState,observedAt:bill?.observedAt ?? null}};
 }

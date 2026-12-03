@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { parseWindow, readPage } from '../apps/web/src/lib/server/api-format.ts';
 import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
+import { costAnomalyProviders } from '../apps/web/src/lib/server/cost-anomaly-providers.ts';
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
 import { allowanceForecastReasons } from '../apps/web/src/lib/server/allowance-forecasts.ts';
 import { allowanceForecastProviders, allowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecast-sources.ts';
@@ -52,6 +53,7 @@ const dtoFiles = {
     'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
   'apps/web/src/lib/server/openrouter-cost-anomalies.ts': ['OpenRouterCostAnomalyReport', 'OpenRouterCostAnomalySeries',
     'OpenRouterAnomalyGroupReport'],
+  'apps/web/src/lib/server/moonshot-cost-anomalies.ts': ['MoonshotCostAnomalyReport', 'MoonshotCostAnomalySeries'],
   'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
@@ -257,8 +259,8 @@ const dailyCostAnomalyThresholds = refine(dtoSchemas.DailyCostAnomalyThresholds,
 const dailyCostAnomalySchema = refine(dailyCostAnomaly, {
   date, currency, observed: nullable(decimal), expected: nullable(decimal), delta: nullable(decimal), mad: nullable(decimal),
   baseline: refine(dailyCostAnomaly.properties.baseline, {
-    start: { ...date, description: 'Inclusive UTC start date.' },
-    end: { ...date, description: 'Exclusive UTC end date.' }, usableDays: integers(0, 28)
+    start: { ...date, description: 'Inclusive start date in the provider reporting calendar.' },
+    end: { ...date, description: 'Exclusive end date in the provider reporting calendar.' }, usableDays: integers(0, 28)
   }),
   evidence: { ...dailyCostAnomaly.properties.evidence, maxItems: 3,
     items: refine(dailyCostAnomaly.properties.evidence.items, { date, amount: decimal }) }
@@ -319,8 +321,25 @@ const openRouterCostAnomalyReport = refine(openRouterCostAnomaly, {
   date, sourceRef: { ...text, format: 'uri' },
   series: { ...openRouterCostAnomaly.properties.series, maxItems: 1, description: 'One USD credit usage series for the selected connection.' }
 });
+const moonshotSeries = dtoSchemas.MoonshotCostAnomalySeries;
+const moonshotCostAnomalySeries = refine(moonshotSeries, {
+  observedAt: { ...nullable(utc), description: 'Time of the saved candidate evidence, when available.' },
+  assessment: { ...ref('DailyCostAnomaly'), properties: { currency: choices('USD', 'CNY') } },
+  readings: { ...moonshotSeries.properties.readings, maxItems: 29,
+    description: 'Verified daily amounts in the assessment currency, ordered by ascending Shanghai billing date. Covers the preceding 28 days and the candidate when available. Gaps are omitted.',
+    items: refine(moonshotSeries.properties.readings.items, {
+      date, amount: { ...decimal, pattern: '^(?:0|[1-9]\\d*)(?:\\.\\d{1,5})?$' }, observedAt: utc
+    })
+  }
+});
+const moonshotCostAnomaly = dtoSchemas.MoonshotCostAnomalyReport;
+const moonshotCostAnomalyReport = refine(moonshotCostAnomaly, {
+  date,
+  sourceRef: { ...nullable({ ...text, format: 'uri' }), description: 'Regional daily bills documentation for the verified payer and currency.' },
+  series: { ...moonshotCostAnomaly.properties.series, maxItems: 1, description: 'One native-currency series for the selected organization connection when its scope and currency are verified.' }
+});
 const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
-  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport')] };
+  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport')] };
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -427,6 +446,8 @@ const schema = {
   OpenRouterAnomalyGroupReport: openRouterAnomalyGroupReport,
   OpenRouterCostAnomalySeries: openRouterCostAnomalySeries,
   OpenRouterCostAnomalyReport: openRouterCostAnomalyReport,
+  MoonshotCostAnomalySeries: moonshotCostAnomalySeries,
+  MoonshotCostAnomalyReport: moonshotCostAnomalyReport,
   CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
@@ -495,7 +516,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
@@ -574,16 +595,16 @@ const document = {
         description: 'Select historical allocations for this project. Requires from and to.'
       },
       CostAnomalyProvider: {
-        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic', 'cloudflare', 'openrouter'), default: 'oci' },
+        name: 'provider', in: 'query', schema: { ...choices(...costAnomalyProviders), default: 'oci' },
         description: 'Provider whose stored costs are evaluated.'
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI, Cloudflare, or OpenRouter connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'For Cloudflare or OpenRouter, select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day.'
+        description: 'Use YYYY-MM-DD. Cloudflare and OpenRouter accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

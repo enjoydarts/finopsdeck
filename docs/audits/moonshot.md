@@ -44,6 +44,14 @@ Costs, Overview, REST and MCP compare the saved organization daily `total_fee` i
 
 FinOpsDeck project contributions use the weights effective immediately before each actual charge interval ends. Display-currency comparison reads saved rates and can report missing coverage. It does not trigger a refresh of the shared ECB cache. The account response includes usage funded by cash and vouchers once. Invoice totals, wallet funding and product amounts have their own sources. The separate product report lacks matching payer and receipt provenance for this comparison. No new provider requests, write path, schedule or Queue operation is required. The comparison remains Experimental pending authorized organization and invoice reconciliation. [Cost changes](../billing-coverage.md#cost-changes)
 
+## Organization usage cost anomaly review
+
+In **Costs**, open the Moonshot usage cost anomaly review and select a saved connection and a ready Asia/Shanghai billing date. The latest ready date advances at 07:00 Shanghai time the following day. Older saved dates remain reviewable. The baseline uses the preceding 28 Shanghai dates and requires at least seven eligible readings. The review applies the configured threshold for the original USD or CNY and uses the baseline median and median absolute deviation. Costs, REST and MCP return the same assessment. [Global daily bill](https://platform.kimi.ai/docs/admin-api/billing-daily-bills) · [China daily bill](https://platform.kimi.com/docs/admin-api/billing-daily-bills)
+
+The review uses the reported daily usage fee, including its cash and voucher portions once. A zero counts as an available reading. A missing, withdrawn or conflicting amount stays unavailable. Another key for the same payer can invalidate the selected connection's copy but its amount stays outside the calculation. Open the verified daily bills disclosure to see the same readings in a chart and table. The chart retains Shanghai calendar dates across display time zones.
+
+The review reads the existing indexed ledger for the chosen period and reads thresholds for the original currency. It adds no provider requests, data writes, migrations, schedules or Queue operations. The synthetic comparison is **Experimental**. Model and product attribution, automatic incidents and live reconciliation remain open. The separate model details can omit charges included in the organization total.
+
 ## Month-end organization cost forecast
 
 Costs, Overview, REST and MCP estimate usage charges through the end of the current Shanghai calendar month for one verified organization. The forecast uses the same strict organization, region, currency and revision checks as the daily cost comparison. It requires an eligible saved `total_fee` for every ready Shanghai date from the month start and at least three complete days. The previous day's bill becomes ready at 07:00 Shanghai time. Explicit zero counts, and a missing, empty, or conflicting receipt withholds the estimate. USD and CNY use their original decimal values. [Global daily bill](https://platform.kimi.ai/docs/admin-api/billing-daily-bills) · [China daily bill](https://platform.kimi.com/docs/admin-api/billing-daily-bills)
@@ -58,6 +66,7 @@ The canonical record preserves the source currency, native report date, exact UT
 | --- | --- | --- |
 | Balance | Experimental | Currency bound to regional origin, exact decimal balances, and signed cash or available funding. |
 | Billing | Experimental | Explicit zero, missing dates, inconsistent fee splits and account identity, reporting-time boundaries, duplicate keys and finance-axis isolation. Issued invoices remain Planned. |
+| Usage cost anomaly review | Experimental | Original USD or CNY amount, published Shanghai day selection, threshold assessment, scope isolation and missing, withdrawn and conflicting evidence. |
 | Usage and historical usage | Experimental | Closed regional days, independent permission failures, missing cache figures, repeated rows and bounded pagination. |
 | Resources and quotas | Experimental | Project and model usage scopes, account rate caps, project windows, and unlimited or finite limits without invented usage. |
 | Pricing and native FOCUS | Planned | No reviewed account-specific pricing or native FOCUS report. |

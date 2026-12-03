@@ -10,6 +10,7 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
+import { moonshotCostAnomalyDate, loadMoonshotCostAnomalies } from '$lib/server/moonshot-cost-anomalies';
 import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { connection, providerConnections } from '$lib/server/data';
 import { connectionLimit } from '$lib/server/connection-limit';
@@ -85,6 +86,37 @@ async function loadOpenRouterPanel(db: D1Database, params: URLSearchParams, now:
   return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
 }
 
+async function loadMoonshotPanel(db: D1Database, params: URLSearchParams, now: Date) {
+  const intent = params.getAll('moonshotAnomaly');
+  if (!intent.includes('1')) return null;
+
+  const {selected,invalid: invalidConnection} = readForecastScope(params,'moonshotConnection');
+  const dateValues = params.getAll('moonshotDate');
+  const date = dateValues.length <= 1 ? moonshotCostAnomalyDate(dateValues[0],now) : null;
+  const latestDate = moonshotCostAnomalyDate(undefined,now)!;
+  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const [accounts,report] = await Promise.all([
+    db.prepare(`SELECT id,label,status FROM connections WHERE provider_id='moonshot'
+      ORDER BY label COLLATE NOCASE,id LIMIT ?`).bind(connectionLimit)
+      .all<{id:string;label:string;status:string}>().then(result => result.results),
+    !invalid && date !== null ? loadMoonshotCostAnomalies(db,now,{connectionId:selected,date}) : null
+  ]);
+  const choices = accounts.map(({id,label}) => ({id,label}));
+  const account = accounts.find(({id}) => id === report?.connection?.id);
+  let historyHref: string | null = null;
+  if (report && account && account.status !== 'paused' &&
+    historyRange(report.date,report.date,'moonshot',now.getTime()) &&
+    (report.state === 'unavailable' || report.series.some(({receiptState,assessment}) =>
+      receiptState === 'missing' || receiptState === 'withdrawn' || assessment.reason === 'insufficient_baseline'))) {
+    const capabilities = await loadConnectionCapabilities(db,account.id);
+    if (capabilities?.historicalUsage === 'supported' ||
+      (report.sourceRef && (!capabilities || capabilities.historicalUsage === 'unknown'))) {
+      historyHref = '/connections/' + encodeURIComponent(account.id) + '#history-import-title';
+    }
+  }
+  return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
+}
+
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const filterState = await loadDashboardFilterState(DB, url.searchParams);
@@ -102,7 +134,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ? requestedIncidentPage : 1;
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
-  const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts, cloudflarePanel, openrouterPanel] = await Promise.all([
+  const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts,
+    cloudflarePanel, openrouterPanel, moonshotPanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
@@ -119,7 +152,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       : {items:[],previousKey:null,nextKey:null},
     showCurrent ? loadBalanceForecasts(DB) : null,
     loadCloudflarePanel(DB,url.searchParams,now),
-    loadOpenRouterPanel(DB,url.searchParams,now)
+    loadOpenRouterPanel(DB,url.searchParams,now),
+    loadMoonshotPanel(DB,url.searchParams,now)
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
@@ -172,7 +206,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     moonshotForecastScope, moonshotForecastChoices, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
-    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel };
+    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel };
 };
 
 export const actions: Actions = {
