@@ -567,7 +567,6 @@
   "costChanges.openaiBreakdownsUnavailable": "이 조직 비용 합계는 서비스별 또는 리소스별 내역을 제공하지 않습니다.",
   "costChanges.openaiReporting": "OpenAI는 조직 비용을 UTC 기준 일별로 보고합니다. 최근 금액은 수정될 수 있습니다.",
   "costChanges.githubManualReporting": "GitHub 개인 계정 또는 GitHub App으로 연결된 조직의 검증된 일별 종량제 요금을 미국 달러로 비교합니다. 비교마다 하나의 청구 범위만 사용하며, 프로젝트별 금액에는 선택한 연결에 저장된 배분을 적용합니다. Copilot AI 크레딧 보고서는 별도로 추적합니다.",
-  "costChanges.githubReporting": "GitHub 개인 계정 하나의 검증된 일별 종량제 요금을 미국 달러로 비교합니다. 조직 요금과 Copilot AI 크레딧 보고서는 별도로 추적합니다. 프로젝트 금액에는 저장된 할당을 적용합니다.",
   "costChanges.githubProductsUnavailable": "비교하는 모든 날짜에 저장된 제품별 요금의 합계가 계정 총액과 일치하면 제품별 세부 정보를 표시합니다. 이전 보고서에는 계정 총액만 포함되어 있을 수 있습니다.",
   "costChanges.moonshotReporting": "한 조직에 대해 보고된 일별 사용 요금을 원래 통화로 비교합니다. 현금 잔액과 바우처에서 차감된 금액은 각각 합계에 한 번씩 포함됩니다. 프로젝트별 금액에는 저장된 배분을 적용합니다.",
   "costChanges.moonshotNoBilling": "비용을 비교하려면 billing:read 및 org:read 권한이 있는 조직의 관리자 키로 가져온 검증된 일별 청구 내역이 필요합니다.",

@@ -65,7 +65,7 @@ Costs, REST `cost-changes` and MCP `get_cost_changes` compare closed UTC days fo
 
 The comparison reads exact, signed, provider-reported USD from the selected connection for both windows. It accepts legacy App rows with an eligible payer and canonical organization IDs independently of a login rename. A matching peer receipt can invalidate a stale amount, including with a partial or empty day, but each reported comparison day requires its own receipt on the selected connection. Missing days prevent a full currency comparison. An explicit amount of zero remains comparable. Project allocations are applied at the end of each charge day. Product contributions require receipts that match every day in both windows. The account comparison can remain available when detailed product evidence is missing.
 
-This read adds no provider calls, schedules or Queue operations. GitHub App organization cost comparison remains **Experimental** until checked against authorized live accounts. Overview automatic comparison still uses the personal daily summary.
+Overview includes the organization in its month-to-date comparison when there is one eligible GitHub connection. When more than one connection has saved evidence, the Costs link opens the connection chooser. Expanded product and project links keep the selected connection and use the same reporting windows as the card. The read adds no provider calls, schedules or Queue operations. GitHub App organization cost comparison remains **Experimental** until checked against authorized live accounts.
 
 ## Organization cost anomaly review
 

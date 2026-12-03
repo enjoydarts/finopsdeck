@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
-import { githubPersonalCostConnections, loadGitHubPersonalCostEvidence } from '../src/lib/server/github-cost-comparison.ts';
+import { githubPersonalCostConnections, loadGitHubOverviewCostEvidence, loadGitHubPersonalCostEvidence } from '../src/lib/server/github-cost-comparison.ts';
 
 const range = {start:'2026-11-01',end:'2026-12-01',observedThrough:'2026-12-02T12:00:00.000Z'};
 const metric = 'github.daily_metered_cost', absence = 'github/personal-absence';
 const amountAt = '2026-11-12T00:00:00.000Z', changedAt = '2026-11-13T00:00:00.000Z';
 const payer123 = await accountKey('github','user/123');
 const payer456 = await accountKey('github','user/456');
+const organization = {source:githubOrganizationSummaryUrl,payer:await accountKey('github','123'),resource:'organization-id/123'};
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
@@ -19,6 +20,7 @@ function fixture() {
   for (const file of readdirSync(migrations).filter(file => file.endsWith('.sql')).sort()) {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
+  sql.limits.sqlLength = 100_000;
   const queries:string[] = [];
   let plan:string[] = [];
   const db = {prepare(query:string) {
@@ -32,7 +34,7 @@ function fixture() {
     VALUES (?,'github',?,'connected','2026-01-01',0)`).run(id,id);
   function receipt(id:string, amount:string|null, {date='2026-11-10',observedAt=amountAt,payer=payer123,
     key,source=githubPersonalSummaryUrl,resource='user/123'}:
-    {date?:string;observedAt?:string;payer?:string;key?:string;source?:string;resource?:string} = {}) {
+    {date?:string;observedAt?:string;payer?:string|null;key?:string;source?:string;resource?:string} = {}) {
     const start = date+'T00:00:00.000Z', end = new Date(Date.parse(start)+86400000).toISOString();
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
       billing_currency,charge_period_start,charge_period_end,reported_cost,resource_id,metric_id,grain,scope,completeness,observed_at)
@@ -43,6 +45,52 @@ function fixture() {
   }
   return {sql,db,queries,get plan() {return plan;},connect,receipt,[Symbol.dispose]:() => sql.close()};
 }
+
+test('GitHub Overview selects the sole proven account and reads its own daily amounts within the query budget',async () => {
+  using f = fixture();
+  f.connect('pat'); f.connect('app'); f.connect('personal');
+  f.receipt('pat','999',{...organization,payer:null});
+  const check = async (state:string,selected:string|null,amounts:string[],queries:number) => {
+    const before=f.queries.length;
+    const report=await loadGitHubOverviewCostEvidence(f.db,range);
+    assert.equal(report.state,state);
+    assert.equal(report.connection?.id ?? null,selected);
+    assert.deepEqual(report.rows.map(row=>row.amount),amounts);
+    assert.equal(f.queries.length-before,queries);
+  };
+  await check('no_connection',null,[],1);
+  f.receipt('personal','3');
+  await check('ready','personal',['3'],1);
+  f.receipt('app','12.34',organization);
+  await check('ambiguous_scope',null,[],1);
+  f.sql.exec("DELETE FROM cost_records WHERE connection_id='personal'");
+  await check('ready','app',['12.34'],2);
+  assert.match(f.plan.join('\n'),/cost_records_github_organization_connection_day \(connection_id=\? AND charge_period_start>\? AND charge_period_start<\?/);
+  f.receipt('app','55');
+  await check('ambiguous_scope',null,[],1);
+  assert.deepEqual((await loadGitHubPersonalCostEvidence(f.db,range)).rows.map(row=>row.amount),['55']);
+});
+
+test('GitHub Overview rejects multiple Apps with shared or distinct payers and bounds connection discovery',async () => {
+  using f = fixture();
+  f.connect('one'); f.connect('two');
+  f.receipt('one','12',organization);
+  f.receipt('two','34',{...organization,date:'2026-11-11'});
+  const reject = async (state:string) => {
+    const before=f.queries.length;
+    const report=await loadGitHubOverviewCostEvidence(f.db,range);
+    assert.deepEqual(report,{state,connection:null,rows:[],currencies:[]});
+    assert.equal(f.queries.length-before,1);
+  };
+  await reject('ambiguous_scope');
+  const scoped=await loadGitHubOverviewCostEvidence(f.db,{...range,connectionId:'one'});
+  assert.deepEqual(scoped.rows.map(row=>row.amount),['12']);
+  f.sql.exec("DELETE FROM cost_records WHERE connection_id='two'");
+  f.receipt('two','56',{...organization,resource:'organization-id/456',payer:await accountKey('github','456')});
+  await reject('ambiguous_scope');
+  for (let i=0;i<199;i++) f.connect('extra-'+i);
+  await reject('too_many');
+});
 
 test('GitHub selects proven personal scope and compares only complete closed personal USD days', async () => {
   using f = fixture();

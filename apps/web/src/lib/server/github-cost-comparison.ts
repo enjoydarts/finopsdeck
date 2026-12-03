@@ -6,6 +6,7 @@ import type { Connection } from './data.ts';
 import { canonicalGitHubLedgerAmount, githubPersonalAbsence, githubPersonalMarkerKey,
   githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { validGitHubCostAmount } from './github-cost-product-receipts.ts';
+import { githubOrganizationAccountEvidence, loadGitHubOrganizationCostEvidence } from './github-organization-cost-comparison.ts';
 import { projectRulesAt } from './project-history.ts';
 
 const reportLimit = 512;
@@ -58,15 +59,18 @@ export function githubPersonalAccountEvidence(connection:string,observedThrough:
       AND ${personalAbsence('absent')} AND absent.observed_at <= ${observedThrough}))`;
 }
 
-function personalAccounts(explicit:boolean) {
+export function githubCostAccountCtes(explicit:boolean,includeOrganizations:boolean) {
   return `candidates AS MATERIALIZED (SELECT id,label,status FROM connections WHERE provider_id='github'
     ${explicit ? 'AND id = ?2' : ''} LIMIT ${connectionLimit+1}),
-  accounts AS MATERIALIZED (SELECT c.* FROM candidates c WHERE (SELECT COUNT(*) FROM candidates) <= ${connectionLimit}
-    AND ${githubPersonalAccountEvidence('c','?1')})`;
+  accounts AS MATERIALIZED (
+    SELECT c.*,${githubPersonalAccountEvidence('c','?1')} AS personal,
+      ${includeOrganizations ? githubOrganizationAccountEvidence('c','?1') : '0'} AS organization
+    FROM candidates c WHERE (SELECT count(*) FROM candidates)<=${connectionLimit}
+  )`;
 }
 
 export async function githubPersonalCostConnections(db:D1Database, now = new Date().toISOString()): Promise<PersonalConnection[]> {
-  const {results} = await db.prepare(`WITH ${personalAccounts(false)} SELECT id,label,status FROM accounts ORDER BY label,id`)
+  const {results} = await db.prepare(`WITH ${githubCostAccountCtes(false,false)} SELECT id,label,status FROM accounts WHERE personal ORDER BY label,id`)
     .bind(now).all<PersonalConnection>();
   return results;
 }
@@ -78,7 +82,7 @@ type GitHubCandidate = {
 };
 
 interface Receipt {
-  candidates:number; accounts:number; payerCount:number; userCount:number; total:number; id:string|null; label:string|null;
+  candidates:number; accounts:number; payerCount:number; userCount:number; total:number; id:string|null; label:string|null; organizationId:string|null;
   accountKey:string|null; accountUser:string|null;
   date:string|null; amount:string|null; sourceRecordKey:string; chargeStart:string; chargeEnd:string; observedAt:string; rules:string;
   verifiedKey:number; absence:AbsenceState|null; otherAbsence:string|null; peerConflictAt:string|null; tied:number;
@@ -168,23 +172,37 @@ export function githubPersonalReceiptCtes(start:string,end:string,observedThroug
     )`;
 }
 
-export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
+type EvidenceOptions = {
   start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; includeProjects?:boolean;
   connectionId?:string; candidateDate?:string;
-}):Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
+};
+
+export function loadGitHubPersonalCostEvidence(db:D1Database,options:EvidenceOptions) {
+  return loadGitHubCostEvidence(db,options,false);
+}
+
+export function loadGitHubOverviewCostEvidence(db:D1Database,options:EvidenceOptions):Promise<DailyCostEvidenceReport> {
+  return loadGitHubCostEvidence(db,options,true);
+}
+
+async function loadGitHubCostEvidence(db:D1Database,options:EvidenceOptions,includeOrganizations:boolean):
+Promise<DailyCostEvidenceReport & {candidate?:GitHubCandidate}> {
   const {connectionId,observedThrough,includeProjects,start,end,exclude,candidateDate} = options;
   const rules = includeProjects ? projectRulesAt('r.connection_id',"strftime('%Y-%m-%dT%H:%M:%fZ',r.charge_period_end,'-0.001 seconds')",projectLimit+1) : "'[]'";
-  const {results} = await db.prepare(`WITH ${personalAccounts(connectionId !== undefined)},
-    scope AS (SELECT (SELECT count(*) FROM candidates) AS candidates,count(*) AS accounts,
-      CASE WHEN count(*)=1 THEN min(id) END AS id FROM accounts),
+  // Only a sole personal account supplies scope.id to the personal receipt CTEs.
+  // A sole organization takes the indexed organization reader after this selection.
+  const {results} = await db.prepare(`WITH ${githubCostAccountCtes(connectionId !== undefined,includeOrganizations)},
+    scope AS (SELECT (SELECT count(*) FROM candidates) AS candidates,count(*) AS accounts,min(label) AS label,
+      CASE WHEN count(*)=1 AND min(organization)=0 THEN min(id) END AS id,
+      CASE WHEN count(*)=1 AND min(personal)=0 THEN min(id) END AS organizationId FROM accounts WHERE personal OR organization),
     ${githubPersonalReceiptCtes('?3','?4','?1',true)}
-    SELECT s.candidates,s.accounts,s.id,a.label,stats.total,stats.payerCount,stats.userCount,stats.accountKey,stats.accountUser,
+    SELECT s.candidates,s.accounts,s.id,s.organizationId,s.label,stats.total,stats.payerCount,stats.userCount,stats.accountKey,stats.accountUser,
       substr(r.charge_period_start,1,10) AS date,r.source_record_key AS sourceRecordKey,r.reported_cost AS amount,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,r.observed_at AS observedAt,
       r.verified_key AS verifiedKey,r.absence,r.other_absence AS otherAbsence,r.peer_conflict_at AS peerConflictAt,r.tied,
       CASE WHEN r.reported_cost IS NOT NULL AND r.tied=1 AND r.peer_conflict_at IS NULL AND r.other_absence IS NULL
         THEN ${rules} ELSE '[]' END AS rules
-    FROM scope s CROSS JOIN stats LEFT JOIN accounts a ON a.id=s.id LEFT JOIN receipts r ON 1 ORDER BY r.charge_period_start`)
+    FROM scope s CROSS JOIN stats LEFT JOIN receipts r ON 1 ORDER BY r.charge_period_start`)
     .bind(observedThrough,connectionId ?? null,...[start,end,exclude?.start ?? end,exclude?.end ?? end].map(date=>date+'T00:00:00.000Z'))
     .all<Receipt>();
   const scope = results[0]!;
@@ -193,6 +211,7 @@ export async function loadGitHubPersonalCostEvidence(db:D1Database, options:{
     ({state,connection,rows:[],currencies:[]});
   if (scope.candidates > connectionLimit || scope.total > reportLimit) return empty('too_many');
   if (scope.accounts === 0) return empty('no_connection');
+  if (scope.organizationId !== null) return loadGitHubOrganizationCostEvidence(db,{...options,connectionId:scope.organizationId});
   if (!connection || scope.payerCount > 1 || scope.userCount > 1) return empty('ambiguous_scope');
   const user = scope.accountUser;
   if (user !== null && !await verifiedGitHubPersonalPayer(user,scope.accountKey)) return empty('ambiguous_scope');

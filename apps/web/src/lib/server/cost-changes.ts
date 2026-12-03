@@ -4,7 +4,7 @@ import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, typ
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
-import { loadGitHubPersonalCostEvidence } from './github-cost-comparison.ts';
+import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
 import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
@@ -88,7 +88,7 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
   if (provider === 'github') {
-    const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubPersonalCostEvidence;
+    const loadGitHub = manualGitHubScope ? loadGitHubManualCostEvidence : loadGitHubOverviewCostEvidence;
     return loadGitHub(db,{...range,includeProjects,connectionId});
   }
   if (provider !== 'cloudflare' && provider !== 'moonshot') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
@@ -157,7 +157,7 @@ async function loadDashboardProviderComparison(db: D1Database, provider: Provide
     remainingBytes -= sampleBytes;
   }
   if (includeBreakdown && report.comparisons.length) {
-    await addDashboardBreakdowns(db,report,evidence.connection.id,windows,evidence.rows,bytesLimit);
+    await addDashboardBreakdowns(db,report,evidence.connection.id,windows,evidence.rows,bytesLimit,now.toISOString());
   }
   return report;
 }
@@ -244,12 +244,12 @@ async function loadServiceDimension(db: D1Database, provider: Provider, connecti
 }
 
 async function addDashboardBreakdowns(db: D1Database, report: DashboardCostComparisonReport, connectionId: string,
-  windows: CostChangeWindows, readings: DailyCostReading[], bytesLimit: number) {
+  windows: CostChangeWindows, readings: DailyCostReading[], bytesLimit: number, observedThrough:string) {
   const byCurrency = Map.groupBy(readings,row => row.currency);
   const groups = report.comparisons.map(({currency}) => byCurrency.get(currency)!);
   const [projects,services] = await Promise.all([
     projectDimensions(db,connectionId,windows,groups),
-    Promise.all(groups.map(receipts => loadServiceDimension(db,report.provider,connectionId,windows,receipts)))
+    Promise.all(groups.map(receipts => loadServiceDimension(db,report.provider,connectionId,windows,receipts,observedThrough)))
   ]);
   const preview = (result: LoadedDimension): DashboardCostDimension => {
     if (result.state !== 'ready') return result;

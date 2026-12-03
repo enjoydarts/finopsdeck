@@ -288,6 +288,10 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       await writeSummary('fixture-original',date,amountRows('2','0.25'));
       await backfill(primary,date,'2026-12-03T14:'+String(6+offset).padStart(2,'0')+':00.000Z');
     }
+    await writeSummary('fixture-original','2026-11-01',amountRows('1'));
+    await backfill(primary,'2026-11-01','2026-12-03T14:12:00.000Z');
+    await writeSummary('fixture-original','2026-11-02',amountRows('2'));
+    await backfill(primary,'2026-11-02','2026-12-03T14:13:00.000Z');
 
     const renamedAt = '2026-12-03T14:15:00.000Z';
     const renamedReceipt = '2026-12-03T14:15:02.300Z';
@@ -335,6 +339,18 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.match(anomalyHtml,/data-github-anomaly-reason="thresholds_exceeded"/);
     assert.ok(anomalyHtml.includes('href="'+reviewed.sourceRef+'"'));
     assert.ok(anomalyHtml.includes('value="'+primary+'"'));
+    const monthReport = await getJson('/api/v1/cost-changes',{provider:'github',period:'monthToDate',connectionId:primary});
+    const monthDelta = monthReport.comparisons[0].delta;
+    assert.equal(monthDelta,'7653.571000000000000003');
+    const overview = await browser('/');
+    assert.match(overview,/data-comparison-provider="github" data-comparison-state="ready"/);
+    assert.ok(overview.includes('data-comparison-delta="'+monthDelta+'"'));
+    const overviewDetail = await browser('/?breakdown=all');
+    const overviewLinks = [...overviewDetail.matchAll(/href="(\/costs\/changes\?[^"]+)"/g)]
+      .map(([,path])=>new URL(path.replaceAll('&amp;','&'),origin).searchParams)
+      .filter(params=>params.get('provider')==='github');
+    assert.ok(overviewLinks.some(params=>params.get('connectionId')===primary && params.get('dimension')==='services'));
+    assert.ok(overviewLinks.some(params=>params.get('connectionId')===primary && params.get('dimension')==='projects'));
     assert.deepEqual(await requests(),beforeAnalysis);
 
     const peerAt = renamedAt;
@@ -349,6 +365,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.equal((await report(primary)).state,'unavailable');
     assert.equal((await anomaly()).state,'ambiguous_scope');
     assert.equal((await anomaly(primary)).series[0].receiptState,'conflicting');
+    const ambiguousOverview = await browser('/');
+    assert.match(ambiguousOverview,/data-comparison-provider="github" data-comparison-state="ambiguous_scope"/);
     assert.equal((await raw(primary)).length,2);
     assert.doesNotMatch(await browser(dashboard),/7,654\.32/);
     assert.doesNotMatch(await browser(billing),/7,654\.32/);

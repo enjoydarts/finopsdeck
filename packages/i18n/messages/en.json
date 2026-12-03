@@ -567,7 +567,6 @@
   "costChanges.openaiBreakdownsUnavailable": "Service and resource breakdowns are unavailable for these organization totals.",
   "costChanges.openaiReporting": "OpenAI reports organization costs by UTC day. Recent amounts may be revised.",
   "costChanges.githubManualReporting": "Compares verified daily metered charges in USD for one GitHub personal account or one organization connected through a GitHub App. Each comparison uses a single billing scope and the selected connection’s saved project allocations. Copilot AI credit reports are tracked separately.",
-  "costChanges.githubReporting": "Compares verified daily metered charges in USD for one GitHub personal account. Organization charges and Copilot AI credit reports are tracked separately. Project figures use your saved allocations.",
   "costChanges.githubProductsUnavailable": "Product detail is available when saved product charges match the account total for every compared day. Older reports may contain only the account total.",
   "costChanges.moonshotReporting": "Compares one organization’s reported daily usage charges in the original currency. Cash and voucher deductions are included once in the total. Project amounts use saved allocations.",
   "costChanges.moonshotNoBilling": "Cost comparisons require verified daily bills from an organization Admin Key with billing:read and org:read.",

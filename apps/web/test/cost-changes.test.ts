@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey, anthropicAnalyticsCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCostChanges, loadDashboardCostComparison, loadFocusedCostChanges } from '../src/lib/server/cost-changes.ts';
 import { loadDailyCostEvidence } from '../src/lib/server/daily-cost-evidence.ts';
@@ -139,6 +139,59 @@ test('GitHub personal overview, full and focused comparisons agree without borro
   assert.equal(gap.comparisons[0]?.projects.items[0]?.delta,'0.500000000000000001');
   assert.equal((await loadFocusedCostChanges(f.db,{...options,connectionId:'one',currency:'USD',dimension:'services'})).detailState,
     'unavailable');
+});
+
+test('GitHub organization Overview uses the same bounded totals and breakdowns as manual Costs', async () => {
+  using f = fixture('github');
+  f.sql.limits.exprDepth = 100;
+  f.connect(); f.connect('peer'); f.connect('pat');
+  const payer = await accountKey('github','567');
+  const resource = 'organization-id/567';
+  const metered = 'github.daily_metered_cost';
+  const cutoff = '2026-12-02T15:00:00.000Z';
+  const amountAt = '2026-12-02T14:00:00.000Z';
+  const latest = '2026-12-02T16:00:00.000Z';
+  const total = f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_type,mapping_version,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'provider_api','github/1',?,?,'USD',?,?,?,?,'daily','account','complete',?)`);
+  const details = f.sql.prepare("INSERT INTO github_cost_product_receipts VALUES ('one',?,?,?)");
+  for (const [date,amount] of [['2026-11-01','2'],['2026-12-01','4.000000000000000002']] as const) {
+    const key = JSON.stringify([metered,resource,'USD',midnight(date),tomorrow(date)]);
+    total.run('one',key,githubOrganizationSummaryUrl,payer,midnight(date),tomorrow(date),amount,metered,amountAt);
+    const patKey = JSON.stringify([metered,'organization/pat','USD',midnight(date),tomorrow(date)]);
+    total.run('pat',patKey,githubOrganizationSummaryUrl,null,midnight(date),tomorrow(date),'100',metered,amountAt);
+    details.run(key,amountAt,JSON.stringify([['product/actions','Actions',amount]]));
+  }
+  f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_type,mapping_version,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('peer',?,'provider_api','github/organization-absence',?,?,'USD',?,?,?,?,'daily','account','partial',?)`)
+    .run(JSON.stringify(['github/organization-absence',payer,midnight('2026-12-01')]),githubOrganizationSummaryUrl,payer,
+      midnight('2026-12-01'),tomorrow('2026-12-01'),resource,metered,latest);
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Project',5000,'2026-12-01T00:00:00.000Z')`);
+  const options = {now:new Date(cutoff),connections:[{providerId:'github'}]};
+  const [overview] = await loadDashboardCostComparison(f.db,options);
+  assert.equal(overview?.state,'ready');
+  assert.deepEqual(overview.connection,{id:'one',label:'one'});
+  assert.equal(overview.comparisons[0]?.delta,'2.000000000000000002');
+  assert.equal(f.queries.length,2);
+  assert.ok(f.queries.every(query=>!(/github_cost_product_receipts|project_allocation_history|fx_ecb/.test(query))));
+  const [expanded] = await loadDashboardCostComparison(f.db,{...options,includeBreakdown:true});
+  const manual = await loadCostChanges(f.db,{now:options.now,provider:'github',period:'monthToDate',connectionId:'one'});
+  assert.equal(expanded?.comparisons[0]?.delta,manual.comparisons[0]?.delta);
+  const {services,projects} = expanded?.breakdowns?.USD ?? {};
+  assert.ok(services?.state === 'ready' && projects?.state === 'ready');
+  assert.deepEqual(services.items,manual.comparisons[0]?.services.items);
+  assert.deepEqual(projects.items,manual.comparisons[0]?.projects.items);
+
+  const before = f.queries.length;
+  const [ambiguous] = await loadDashboardCostComparison(f.db,{...options,now:new Date(latest)});
+  assert.equal(ambiguous?.state,'ambiguous_scope');
+  assert.deepEqual(ambiguous.comparisons,[]);
+  assert.equal(f.queries.length,before+1);
+  const [beforeClosedDay] = await loadDashboardCostComparison(f.db,{...options,now:new Date('2026-12-01T23:59:59.999Z')});
+  assert.equal(beforeClosedDay?.state,'waiting_for_period');
+  assert.equal(f.queries.length,before+1);
 });
 
 test('OpenAI daily comparison uses closure, original signed amounts and saved local allocation', async () => {

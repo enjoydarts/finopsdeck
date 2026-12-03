@@ -290,7 +290,7 @@
               <h3>{name}</h3>
               {#if report.provider === 'cloudflare'}<p class="secondary">{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
               {#if report.provider === 'openai'}<p class="secondary">{t(locale, 'costChanges.openaiReporting')}</p>{/if}
-              {#if report.provider === 'github'}<p class="secondary">{t(locale, 'costChanges.githubReporting')}</p>{/if}
+              {#if report.provider === 'github'}<p class="secondary">{t(locale, 'costChanges.githubManualReporting')}</p>{/if}
               {#if report.provider === 'openrouter'}<p class="secondary">{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
               {#if moonshot}<p class="secondary">{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
               {#if report.connection}
