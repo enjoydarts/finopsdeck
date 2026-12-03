@@ -361,8 +361,8 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Original amounts require an eligible cost per day. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
-      [parameter('CostChangeProvider'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares only validated daily metered BilledCost from the same account. Fixed subscriptions and final invoices are outside its coverage. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
@@ -438,7 +438,11 @@ const document = {
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },
-        description: 'Provider whose single saved account is compared.'
+        description: 'Provider whose saved account is compared.'
+      },
+      CostChangeConnectionId: {
+        name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
+        description: 'Select a saved Cloudflare connection by UUID. Only valid with provider=cloudflare. Without a selection, ambiguous account scope returns ambiguous_scope.'
       },
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },

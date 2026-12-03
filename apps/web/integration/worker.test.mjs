@@ -1222,7 +1222,58 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual(comparisonData.comparisons.map(({currency,current,previous,delta}) => ({currency,current,previous,delta})),
       [{currency:'USD',current:'12',previous:'2',delta:'10'}]);
     assert.equal((await request(changesPath,{authenticated:false})).status,401);
-    assert.equal((await request('/api/v1/cost-changes?provider=cloudflare',{authenticated:false,headers:bearer})).status,400);
+    const cloudflarePath = '/api/v1/cost-changes?provider=cloudflare&period=day';
+    const unselectedCloudflare = await request(cloudflarePath,{authenticated:false,headers:bearer});
+    assert.equal(unselectedCloudflare.status,200);
+    assert.equal((await unselectedCloudflare.json()).data.state,'ambiguous_scope');
+    const cfComparisonId = 'cf000000-0000-4000-8000-000000000007';
+    const cfComparisonFixture = join(directory,'cloudflare-comparison.sql');
+    const cfWorker = 'cloudflare.daily_workers_billed_usage_cost';
+    const cfCharges = [
+      [['USD',cfWorker,'0',currentCycle]],
+      [['USD',cfWorker,'8.000000000000000001',currentCycle],
+        ['USD','cloudflare.daily_other_billed_usage_cost','-2',currentCycle]]
+    ];
+    await writeFile(cfComparisonFixture,`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('${cfComparisonId}','cloudflare','Cloudflare comparison fixture','paused','${observedAt}',0);
+      INSERT INTO cloudflare_daily_billing_receipts (connection_id,charge_date,observed_at,billing_account_key,charges)
+      VALUES ${cfCharges.map((charges,i) => `('${cfComparisonId}','${analyticsDates[6+i].slice(0,10)}','${observedAt}',
+        'fixture-counting-account','${JSON.stringify(charges)}')`).join(',')};
+    `);
+    const comparisonSql = (file) => execFileSync(wrangler,
+      ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',file],
+      {env,timeout:25000,stdio:['ignore','pipe','pipe']});
+    comparisonSql(cfComparisonFixture);
+    const cfScopedPath = cloudflarePath + '&connectionId=' + cfComparisonId;
+    const cfResponse = await request(cfScopedPath,{authenticated:false,headers:bearer});
+    assert.equal(cfResponse.status,200);
+    const cfReport = (await cfResponse.json()).data;
+    assert.equal(cfReport.state,'ready');
+    assert.equal(cfReport.connection.id,cfComparisonId);
+    assert.deepEqual(cfReport.comparisons.map(({currency,current,previous,delta}) => ({currency,current,previous,delta})),
+      [{currency:'USD',current:'6.000000000000000001',previous:'0',delta:'6.000000000000000001'}]);
+    assert.equal(cfReport.comparisons[0].services.items[0].id,cfWorker);
+    assert.deepEqual(cfReport.comparisons[0].services.residual,{current:'-2',previous:'0',delta:'-2'});
+    for (const invalidPath of [cfScopedPath+'&connectionId='+cfComparisonId,cloudflarePath+'&connectionId=invalid',
+      changesPath+'&connectionId='+cfComparisonId]) {
+      assert.equal((await request(invalidPath,{authenticated:false,headers:bearer})).status,400);
+    }
+    const cfMcp = await request('/mcp',{authenticated:false,
+      headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:21,method:'tools/call',
+        params:{name:'get_cost_changes',arguments:{provider:'cloudflare',period:'day',connectionId:cfComparisonId.toUpperCase()}}})});
+    assert.equal(cfMcp.status,200);
+    assert.deepEqual((await cfMcp.json()).result.structuredContent.data,cfReport);
+    const cfPage = await request('/costs/changes?provider=cloudflare&period=day&connectionId='+cfComparisonId);
+    assert.equal(cfPage.status,200);
+    const cfHtml = await cfPage.text();
+    assert.match(cfHtml,/id="cost-change-USD-services"/);
+    assert.match(cfHtml,/Cloudflare comparison fixture/);
+    assert.match(cfHtml,/BilledCost/);
+    assert.match(cfHtml,new RegExp('/dashboards/cloudflare\\?connection='+cfComparisonId));
+    await writeFile(cfComparisonFixture,`DELETE FROM connections WHERE id = '${cfComparisonId}';`);
+    comparisonSql(cfComparisonFixture);
     const comparisonMcp = await request('/mcp',{
       authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
       body:JSON.stringify({jsonrpc:'2.0',id:14,method:'tools/call',

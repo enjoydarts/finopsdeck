@@ -92,18 +92,25 @@
       </div>
     </div>
   </div>
-  {#if selected}
+  {#if data.connections.length}
     <div class="tag-group flex flex-wrap items-center gap-2">
-      <ConnectionStatus {locale} providerId={data.providerId} status={selected.status} />
-      <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id)}>{t(locale,'common.connection')}</a>
-      {#if data.providerId === 'openai' && selected.status !== 'paused'}
-        <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id) + '/openai-costs'}>
-          {t(locale, 'openaiCost.title')}
-        </a>
+      {#if data.providerId === 'cloudflare'}
+        <a class="button button-secondary" href={'/costs/changes?' + new URLSearchParams({
+          provider: data.providerId, ...(selected ? { connectionId: selected.id } : {})
+        })}>{t(locale, 'costChanges.title')}</a>
+      {/if}
+      {#if selected}
+        <ConnectionStatus {locale} providerId={data.providerId} status={selected.status} />
+        <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id)}>{t(locale,'common.connection')}</a>
+        {#if data.providerId === 'openai' && selected.status !== 'paused'}
+          <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id) + '/openai-costs'}>
+            {t(locale, 'openaiCost.title')}
+          </a>
+        {/if}
+      {:else}
+        <a class="button button-secondary" href="/connections">{t(locale,'nav.connections')}</a>
       {/if}
     </div>
-  {:else if data.connections.length}
-    <a class="button button-secondary" href="/connections">{t(locale,'nav.connections')}</a>
   {:else}
     <a class="button button-primary" href={'/connections/new/' + encodeURIComponent(data.providerId)}>{t(locale,'providers.openConnection')}</a>
   {/if}

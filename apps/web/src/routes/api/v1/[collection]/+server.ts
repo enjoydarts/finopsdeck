@@ -57,11 +57,14 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const [periodInput = 'day', ...extraPeriods] = query.getAll('period');
       const [displayCurrency, ...extraCurrencies] = query.getAll('displayCurrency');
       if (extraProviders.length || extraPeriods.length || extraCurrencies.length ||
-        [...query.keys()].some(key => key !== 'provider' && key !== 'period' && key !== 'displayCurrency')) return invalid();
+        query.getAll('connectionId').length > 1 ||
+        [...query.keys()].some(key => !['provider','period','displayCurrency','connectionId'].includes(key))) return invalid();
       const provider = costChangeProviders.find(option => option === providerInput);
       const period = costChangePeriods.find(option => option === periodInput);
-      if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency)) return invalid();
-      return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency }), meta: { asOf } });
+      if (!provider || !period || displayCurrency !== undefined && !isDisplayCurrency(displayCurrency) ||
+        connectionId !== undefined && (provider !== 'cloudflare' || !z.uuid().safeParse(connectionId).success)) return invalid();
+      return json({ data: await loadCostChanges(db, { provider, period, now, displayCurrency,
+        connectionId:connectionId?.toLowerCase() }), meta: { asOf } });
     }
     case 'forecast': {
       if (window) return invalid();

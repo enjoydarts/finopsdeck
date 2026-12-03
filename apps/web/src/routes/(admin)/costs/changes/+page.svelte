@@ -2,16 +2,29 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { formatCalendarDate, formatNumber, t } from '$lib/i18n';
   import { providerText } from '$lib/providers';
+  import { metricName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
   let locale = $derived(data.locale);
   let report = $derived(data.report);
-  let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({ provider: report.provider, period: report.period }));
+  let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
+    provider: report.provider, period: report.period, ...(data.connectionId ? { connectionId: data.connectionId } : {})
+  }));
   let providerName = $derived(providerText(locale, report.provider, 'name'));
-  let sourceLink = $derived(report.connection
-    ? '/dashboards/' + encodeURIComponent(report.provider) + '?' + new URLSearchParams({ connection: report.connection.id })
-    : null);
+  let cloudflare = $derived(report.provider === 'cloudflare');
+  let sourceLink = $derived.by(() => {
+    if (!report.connection) return null;
+    const query = new URLSearchParams({ connection: report.connection.id });
+    if (cloudflare) {
+      if (data.focus) query.set('currency', data.focus.currency);
+      if (report.windows) {
+        query.set('from', report.windows.previous.start.slice(0, 10));
+        query.set('to', inclusiveEnd(report.windows.current));
+      }
+    }
+    return '/dashboards/' + encodeURIComponent(report.provider) + '?' + query;
+  });
 
   type Comparison = PageProps['data']['report']['comparisons'][number];
   type Breakdown = NonNullable<Comparison['projects']>;
@@ -29,11 +42,12 @@
     unavailable: 'costChanges.unavailable',
     too_many: 'costChanges.tooMany'
   } as const;
-  const breakdownKeys = {
+  const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
-    services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
+    services: [cloudflare ? 'providerDashboard.billingProducts' : 'costChanges.services',
+      cloudflare ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
     resources: ['costChanges.resources', 'metric.resource', 'costChanges.residual']
-  } as const;
+  } as const);
 
   const dayMilliseconds = 86_400_000;
   function inclusiveEnd(window: Window) {
@@ -69,6 +83,19 @@
       {/each}
     </select>
   </label>
+  {#if cloudflare && data.connections.length > 1}
+    <label class="field">
+      <span>{t(locale, 'common.connection')}</span>
+      <select name="connectionId" value={data.connectionId ?? ''}>
+        <option value="">{t(locale, 'costChanges.chooseConnection')}</option>
+        {#each data.connections as connection (connection.id)}
+          <option value={connection.id}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
+  {:else if cloudflare && data.connectionId}
+    <input type="hidden" name="connectionId" value={data.connectionId} />
+  {/if}
   <label class="field">
     <span>{t(locale, 'common.period')}</span>
     <select name="period" value={report.period}>
@@ -112,7 +139,8 @@
         <tbody>
           {#each group.items as item (item.id)}
             <tr>
-              <th scope="row">{item.label}</th>
+              <th scope="row">{cloudflare && dimension === 'services'
+                ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}</th>
               <td class="numeric-value">{amount(item.current, currency)}</td>
               <td class="numeric-value">{amount(item.previous, currency)}</td>
               <td class="numeric-value">{amount(item.delta, currency)}</td>
@@ -137,6 +165,7 @@
     <div>
       <h2 id="cost-change-periods">{providerName}</h2>
       {#if report.connection}<p>{report.connection.label}</p>{/if}
+      {#if cloudflare}<p>{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
     </div>
     {#if sourceLink}
       <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
@@ -163,6 +192,14 @@
         </a>
       {/if}
     </div>
+  {/if}
+  {#if cloudflare && report.connection && (report.state !== 'ready' || report.gaps.length)}
+    <p class="panel-note">
+      {t(locale, 'costChanges.cloudflareHistoryHint')}
+      {#if data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')}
+        <a href={'/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title'}>{t(locale, 'history.title')}</a>
+      {/if}
+    </p>
   {/if}
 </section>
 
@@ -207,7 +244,7 @@
   {@const displayCurrency = data.displayCurrency}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}>
     <header class="panel-heading">
-      <h2 id={headingId}>{currency}</h2>
+      <h2 id={headingId}>{#if cloudflare}{t(locale, 'costChanges.cloudflareMetered')} · {/if}{currency}</h2>
     </header>
     <dl class="data-facts">
       <div>
@@ -295,6 +332,11 @@
     {/if}
     {#if comparison.services?.items.length && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready')}
       {@render breakdown(comparison.services, currency, 'services')}
+    {:else if cloudflare && !data.focus}
+      <section class="comparison-breakdown">
+        <h3>{t(locale, 'providerDashboard.billingProducts')}</h3>
+        <p class="panel-note">{t(locale, 'costChanges.cloudflareProductsUnavailable')}</p>
+      </section>
     {/if}
     {#if !data.focus && comparison.resources?.items.length}
       {@render breakdown(comparison.resources, currency, 'resources')}
@@ -310,7 +352,8 @@
       <h2 id={headingId}>{t(locale, breakdownKeys[data.focus.dimension][0])} · {data.focus.currency}</h2>
     </header>
     <p class="panel-empty" role="status">
-      {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : 'dashboard.breakdownUnavailable')}
+      {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : cloudflare && data.focus.dimension === 'services'
+        ? 'costChanges.cloudflareProductsUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
   </section>
 {/if}

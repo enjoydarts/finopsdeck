@@ -153,7 +153,7 @@ test('Cloudflare historical billing reads an anchor window and only imports matc
   })
   assert.equal(page.error,'unauthorized')
   assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.currency,point.periodStart,point.periodEnd,point.completeness]),[
-    ['cloudflare.daily_r2_billed_usage_cost','0.15','USD',selectedStart,selectedEnd,'unknown']
+    ['cloudflare.daily_r2_billed_usage_cost','0.15','USD',selectedStart,selectedEnd,'partial']
   ])
 })
 
@@ -166,6 +166,7 @@ test('Cloudflare preserves every completed UTC charge day returned by its regula
     return billing([
       r2,{...r2,BillingPeriodStart:'2026-10-10T00:00:00Z',ChargePeriodStart:earlierStart,ChargePeriodEnd:earlierEnd,BilledCost:0.2},
       {...r2,ChargePeriodStart:earlierStart,ChargePeriodEnd:periodEnd,BilledCost:100},
+      {...r2,ChargePeriodStart:'2026-11-29T00:00:00.000001Z',BilledCost:7},
       {...r2,ChargePeriodStart:periodEnd,ChargePeriodEnd:'2026-12-01T00:00:00.000Z',BilledCost:9}
     ])
   })
@@ -173,6 +174,31 @@ test('Cloudflare preserves every completed UTC charge day returned by its regula
     ['cloudflare.daily_r2_billed_usage_cost',earlierStart,earlierEnd,'0.2'],
     ['cloudflare.daily_r2_billed_usage_cost',periodStart,periodEnd,'0.1']
   ])
+})
+
+test('Cloudflare marks a saved daily currency partition comparable only with explicit metered billed amounts and one known cycle', async () => {
+  const rows = [
+    {...billingRow,ServiceName:'R2',BilledCost:0},
+    {...billingRow,ServiceName:'Workers',BilledCost:-0.125},
+    {...billingRow,BillingCurrency:'EUR',ServiceName:'Workers',BilledCost:1},
+    {...billingRow,BillingCurrency:'EUR',ServiceName:'R2',BilledCost:undefined,ContractedCost:2},
+    {...billingRow,BillingCurrency:'GBP',BillingAccountId:undefined,BilledCost:3},
+    {...billingRow,BillingCurrency:'CAD',BillingPeriodStart:undefined,BilledCost:4},
+    {...billingRow,BillingCurrency:'JPY',ServiceName:'Workers',BilledCost:5},
+    {...billingRow,BillingCurrency:'JPY',ServiceName:'R2',BillingPeriodStart:'2026-11-15T00:00:00Z',BilledCost:6}
+  ]
+  const snapshot = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing(rows) : denied())
+  assert.deepEqual(snapshot.costObservations?.map(row => row.completeness),Array(8).fill('unknown'))
+  const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+    String(input).includes('/billable-usage?') ? billing(rows) : denied())
+  assert.deepEqual(page.observations.map(row=>[row.currency,row.value,row.completeness]),[
+    ['USD','0','complete'],['USD','-0.125','complete'],['EUR','1','partial'],['EUR','2','partial'],
+    ['GBP','3','partial'],['CAD','4','partial'],['JPY','5','partial'],['JPY','6','partial']
+  ])
+  const records = await mapCostRecords('cloudflare','cloudflare-fixture',page.observations)
+  assert.deepEqual(records.filter(row=>row.completeness === 'complete').map(row=>[row.billingCurrency,row.billedCost]),
+    [['USD','0'],['USD','-0.125']])
 })
 
 test('Cloudflare rejects missing and mismatched billing data without fabricating zero or erasing valid analytics', async () => {
@@ -295,5 +321,79 @@ test('Cloudflare labels recognized Standard R2 classes as analytics without trea
     [row.metricId,row.value,row.quality,row.periodStart,row.periodEnd]),[
     ['cloudflare.r2_standard_class_a_analytics','11','estimated',periodStart,periodEnd],
     ['cloudflare.r2_standard_class_b_analytics','2','estimated',periodStart,periodEnd]
+  ])
+})
+
+test('targeted Cloudflare days with partial, uncertain or submillisecond bounds only sum exact daily rows',async () => {
+  const cases = [
+    {ChargePeriodEnd:'2026-11-29T12:00:00Z'},
+    {ChargePeriodEnd:null},
+    {ChargePeriodStart:null},
+    {ChargePeriodEnd:'invalid'},
+    {ChargePeriodStart:'2026-11-28T00:00:00Z',ChargePeriodEnd:'2026-11-29T00:00:00.000001Z'},
+    {ChargePeriodStart:'2026-11-28T23:00:00.000001-01:00'},
+    {ChargePeriodEnd:'2026-11-30T00:00:00.000000001Z'},
+    {ChargePeriodStart:null,ChargePeriodEnd:null}
+  ]
+  for (const suspect of cases) {
+    const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+      String(input).includes('/billable-usage?') ? billing([
+        {...billingRow,BilledCost:0},{...billingRow,BillingCurrency:'EUR',BilledCost:3},
+        {...billingRow,BilledCost:80,...suspect}
+      ]) : denied())
+    assert.deepEqual(page.observations.map(row => [row.currency,row.value,row.completeness]),
+      [['USD','0','partial'],['EUR','3','complete']],JSON.stringify(suspect))
+  }
+})
+
+test('Cloudflare history distinguishes disjoint bounds and an unidentifiable currency on an overlapping charge',async () => {
+  const collect = (extra:object[]) => collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+    String(input).includes('/billable-usage?') ? billing([billingRow,...extra]) : denied())
+  const unrelated = [
+    {...billingRow,ChargePeriodStart:'bad',ChargePeriodEnd:periodStart},
+    {...billingRow,ChargePeriodStart:periodEnd,ChargePeriodEnd:null},
+    {...billingRow,ChargePeriodStart:null,ChargePeriodEnd:null,BillingPeriodStart:periodEnd}
+  ]
+  const safe = await collect(unrelated)
+  assert.deepEqual(safe.observations.map(row => [row.value,row.completeness]),[['0.1','complete']])
+  for (const BillingCurrency of [null,'?']) {
+    const unsafe = await collect([{...billingRow,BillingCurrency,ChargePeriodEnd:null}])
+    assert.deepEqual(unsafe.observations.map(row => [row.value,row.completeness]),[['0.1','partial']])
+  }
+})
+
+test('partial-day-only historical billing supplies no daily amount and preserves independent analytics',async () => {
+  async function sources(ChargePeriodEnd:string) {
+    return collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+      String(input).includes('/billable-usage?') ? billing([{...billingRow,ChargePeriodEnd}]) : Response.json({data:data()}))
+  }
+  const partial = await sources('2026-11-29T12:00:00Z')
+  assert.deepEqual(partial.sources?.find(s => s.id === 'billing'),{id:'billing',status:'no_data'})
+  assert.ok(partial.observations.length > 0 && partial.observations.every(row => row.kind !== 'cost'))
+  const malformed = await sources('invalid')
+  assert.deepEqual(malformed.sources?.find(s => s.id === 'billing'),{id:'billing',status:'unavailable',error:'invalid_response'})
+  assert.ok(malformed.observations.length > 0 && malformed.observations.every(row => row.kind !== 'cost'))
+})
+
+test('daily proofs accept an equivalent precise UTC midnight and require a lossless stored billing anchor',async () => {
+  const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+    String(input).includes('/billable-usage?') ? billing([
+      {...billingRow,BilledCost:0,ChargePeriodStart:'2026-11-29T09:00:00.000000000+09:00'},
+      {...billingRow,BillingCurrency:'EUR',BillingPeriodStart:'2026-11-10T00:00:00.000001Z'}
+    ]) : denied())
+  assert.deepEqual(page.observations.map(row => [row.currency,row.value,row.completeness]),
+    [['USD','0','complete'],['EUR','0.1','partial']])
+})
+
+test('historical Cloudflare product rows without a common amount axis leave other currencies intact',async () => {
+  const usd = {...billingRow,ServiceName:'Workers'}
+  const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,async input =>
+    String(input).includes('/billable-usage?') ? billing([
+      usd,{...usd,BilledCost:null,ContractedCost:7},{...billingRow,ServiceName:'R2',BilledCost:3},
+      {...billingRow,BillingCurrency:'JPY',ServiceName:'D1',BilledCost:0}
+    ]) : denied())
+  assert.deepEqual(page.observations.map(row => [row.metricId,row.currency,row.value,row.completeness]),[
+    ['cloudflare.daily_r2_billed_usage_cost','USD','3','partial'],
+    ['cloudflare.daily_d1_billed_usage_cost','JPY','0','complete']
   ])
 })

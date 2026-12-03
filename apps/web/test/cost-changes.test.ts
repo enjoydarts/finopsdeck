@@ -13,7 +13,7 @@ const ociRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/cost
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
 
-function fixture(provider: 'oci'|'anthropic') {
+function fixture(provider: 'oci'|'anthropic'|'cloudflare') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -58,6 +58,44 @@ function fixture(provider: 'oci'|'anthropic') {
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+test('Cloudflare totals, product charges and historical shares reconcile across comparison views', async () => {
+  using f = fixture('cloudflare');
+  f.connect();
+  const now = new Date('2026-12-02T12:00Z');
+  const insert = f.sql.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES ('one',?,?,'account',?)`);
+  const workers = 'cloudflare.daily_workers_billed_usage_cost';
+  const anchor = midnight('2026-10-15');
+  insert.run('2026-11-01',now.toISOString(),JSON.stringify([['USD',workers,'0',anchor]]));
+  insert.run('2026-12-01',now.toISOString(),JSON.stringify([
+    ['USD',workers,'6.000000000000000001',anchor],['USD','cloudflare.daily_other_billed_usage_cost','-1',anchor]
+  ]));
+  f.sql.exec(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one','p','Project',5000,'2026-12-01')`);
+
+  const options = {provider:'cloudflare',period:'monthToDate',now} as const;
+  const full = await loadCostChanges(f.db,options);
+  assert.equal(full.state,'ready');
+  const [first] = full.comparisons;
+  assert.equal(first?.previous,'0');
+  assert.equal(first.current,'5.000000000000000001');
+  assert.deepEqual(first.services.items,
+    [{id:workers,label:'Workers',previous:'0',current:'6.000000000000000001',delta:'6.000000000000000001'}]);
+  assert.deepEqual(first.services.residual,{previous:'0',current:'-1',delta:'-1'});
+  assert.equal(first.projects.items[0]?.current,'2.5000000000000000005');
+
+  const [overview] = await loadDashboardCostComparison(f.db,{now,connections:[{providerId:'cloudflare'}],includeBreakdown:true});
+  assert.equal(overview?.comparisons[0]?.current,first.current);
+  assert.deepEqual(overview?.breakdowns?.USD?.services,{state:'ready',other:null,...first.services});
+  const focused = await loadFocusedCostChanges(f.db,{...options,dimension:'services',currency:'USD',connectionId:'one'});
+  assert.equal(focused.detailState,'ready');
+  assert.deepEqual(focused.comparisons[0]?.services,first.services);
+
+  f.connect('two');
+  assert.equal((await loadCostChanges(f.db,options)).state,'ambiguous_scope');
+  assert.deepEqual(await loadCostChanges(f.db,{...options,connectionId:'one'}),full);
+});
 
 test('OCI detail and overview wait for eligible days in the current UTC month', async () => {
   using f = fixture('oci');

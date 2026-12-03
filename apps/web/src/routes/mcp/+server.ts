@@ -94,12 +94,15 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
     inputSchema: z.strictObject({
       provider: z.enum(costChangeProviders).default('oci'),
       period: z.enum(costChangePeriods).default('day'),
-      displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional()
+      displayCurrency: z.string().length(3).regex(/^[A-Z]{3}$/).refine(isDisplayCurrency).optional(),
+      connectionId: z.uuid().optional()
     }),
     annotations
-  }, async ({ provider, period, displayCurrency }) => {
+  }, async ({ provider, period, displayCurrency, connectionId }) => {
+    if (provider !== 'cloudflare' && connectionId !== undefined) return invalidToolInput(locals.locale);
     const now = new Date();
-    return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency }), now.toISOString());
+    return toolResult(await loadCostChanges(db, { provider, period, now, displayCurrency,
+      connectionId:connectionId?.toLowerCase() }), now.toISOString());
   });
   server.registerTool('get_project_costs', {
     inputSchema: {

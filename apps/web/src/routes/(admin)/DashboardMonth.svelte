@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
-  import { providerName } from '$lib/ui/measurements';
+  import { metricName, providerName } from '$lib/ui/measurements';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
@@ -56,8 +56,10 @@
   type ForecastRow = DashboardForecastReport['rows'][number];
   type ScenarioRange = NonNullable<ForecastRow['scenarioRange']>;
 
-  function costsHref(provider: DashboardCostComparisonReport['provider'], scope?: { dimension: Dimension; currency: string }) {
-    return '/costs/changes?' + new URLSearchParams({ provider, period: 'monthToDate', ...scope });
+  function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
+    const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
+    if (report.provider === 'cloudflare' && report.connection) query.set('connectionId', report.connection.id);
+    return '/costs/changes?' + query;
   }
 
   function inclusiveEnd(end: string) {
@@ -140,11 +142,14 @@
 
 {#snippet breakdown(report: DashboardCostComparisonReport, currency: string, dimension: Dimension)}
   {@const group = report.breakdowns?.[currency]?.[dimension] ??
-    (report.provider !== 'oci' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
-  {@const [heading, name, remainder] = breakdownLabels[dimension]}
+    (report.provider === 'anthropic' && dimension === 'services' ? unsupportedBreakdown : limitedBreakdown)}
+  {@const productBreakdown = report.provider === 'cloudflare' && dimension === 'services'}
+  {@const [heading, name, remainder] = productBreakdown
+    ? ['providerDashboard.billingProducts', 'costChanges.product', 'costChanges.residual'] as const
+    : breakdownLabels[dimension]}
   {@const headingId = 'overview-breakdown-' + report.provider + '-' + currency + '-' + dimension}
-  {@const costsTarget = group.state === 'unsupported' ? costsHref(report.provider)
-    : costsHref(report.provider, { dimension, currency }) + '#cost-change-' + currency + '-' + dimension}
+  {@const costsTarget = group.state === 'unsupported' ? costsHref(report)
+    : costsHref(report, { dimension, currency }) + '#cost-change-' + currency + '-' + dimension}
   <section class="breakdown" aria-labelledby={headingId}
     data-overview-breakdown={dimension} data-overview-breakdown-state={group.state}>
     <div class="group-heading">
@@ -172,7 +177,8 @@
         <tbody>
           {#each group.items as item (item.id)}
             <tr data-overview-breakdown-item={item.id} data-overview-breakdown-delta={item.delta}>
-              <th scope="row">{item.label}</th>
+              <th scope="row">{productBreakdown
+                ? metricName(locale, { providerId: report.provider, metricId: item.id }) : item.label}</th>
               {@render breakdownAmounts(item, currency)}
             </tr>
           {/each}
@@ -189,7 +195,8 @@
         </tbody>
       </table>
     {:else}
-      <p class="secondary">{t(locale, breakdownStates[group.state])}</p>
+      <p class="secondary">{t(locale, productBreakdown && group.state === 'unavailable'
+        ? 'costChanges.cloudflareProductsUnavailable' : breakdownStates[group.state])}</p>
     {/if}
   </section>
 {/snippet}
@@ -220,11 +227,12 @@
           <div class="group-heading">
             <div>
               <h3>{name}</h3>
+              {#if report.provider === 'cloudflare'}<p class="secondary">{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
               {#if report.connection}
                 <a class="secondary" href={'/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
             </div>
-            <a href={costsHref(report.provider)} aria-label={t(locale, 'costChanges.title') + ' · ' + name}>
+            <a href={costsHref(report)} aria-label={t(locale, 'costChanges.title') + ' · ' + name}>
               {t(locale, 'costChanges.title')}
             </a>
           </div>
@@ -248,7 +256,7 @@
               {#each report.comparisons as row (row.currency)}
                 {@const trendLabel = t(locale, 'dashboard.comparisonDailyTrend', { currency: row.currency })}
                 <li class="month-item" data-comparison-currency={row.currency} data-comparison-delta={row.delta}>
-                  <h4>{row.currency}</h4>
+                  <h4>{#if report.provider === 'cloudflare'}{t(locale, 'costChanges.cloudflareMetered')} · {/if}{row.currency}</h4>
                   <dl class="fact-grid figures">
                     <div><dt>{t(locale, 'costChanges.current')}</dt><dd>{amount(row.current, row.currency)}</dd></div>
                     <div><dt>{t(locale, 'costChanges.previous')}</dt><dd>{amount(row.previous, row.currency)}</dd></div>
@@ -298,7 +306,7 @@
         </div>
       {:else}
         <p class="panel-empty">{t(locale, 'dashboard.comparisonNoSources', {
-          oci: providerName(locale, 'oci'), anthropic: providerName(locale, 'anthropic')
+          oci: providerName(locale, 'oci'), anthropic: providerName(locale, 'anthropic'), cloudflare: providerName(locale, 'cloudflare')
         })}</p>
       {/each}
     {/if}

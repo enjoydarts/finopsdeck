@@ -627,10 +627,13 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Original amounts require an eligible cost per day. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares only validated daily metered BilledCost from the same account. Fixed subscriptions and final invoices are outside its coverage. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
+          },
+          {
+            "$ref": "#/components/parameters/CostChangeConnectionId"
           },
           {
             "$ref": "#/components/parameters/CostChangePeriod"
@@ -1359,11 +1362,21 @@
           "type": "string",
           "enum": [
             "oci",
-            "anthropic"
+            "anthropic",
+            "cloudflare"
           ],
           "default": "oci"
         },
-        "description": "Provider whose single saved account is compared."
+        "description": "Provider whose saved account is compared."
+      },
+      "CostChangeConnectionId": {
+        "name": "connectionId",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "Select a saved Cloudflare connection by UUID. Only valid with provider=cloudflare. Without a selection, ambiguous account scope returns ambiguous_scope."
       },
       "CostChangePeriod": {
         "name": "period",
@@ -1968,6 +1981,7 @@
             "type": "string",
             "enum": [
               "complete",
+              "partial",
               "unknown"
             ],
             "description": "Whether the collector can establish completeness for this observation and its scope."
@@ -2292,6 +2306,7 @@
                 "type": "string",
                 "enum": [
                   "complete",
+                  "partial",
                   "unknown"
                 ],
                 "description": "Whether the collector can establish completeness for this observation and its scope."
@@ -2861,7 +2876,8 @@
             "type": "string",
             "enum": [
               "oci",
-              "anthropic"
+              "anthropic",
+              "cloudflare"
             ]
           },
           "period": {

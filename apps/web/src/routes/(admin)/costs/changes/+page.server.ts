@@ -1,5 +1,7 @@
+import { z } from 'zod';
 import type { PageServerLoad } from './$types';
 import { costChangePeriods, costChangeProviders, loadCostChanges, loadFocusedCostChanges } from '$lib/server/cost-changes';
+import { providerConnections } from '$lib/server/data';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const requestedProvider = url.searchParams.get('provider');
@@ -9,12 +11,19 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const { displayCurrency } = locals.settings;
   const currency = url.searchParams.get('currency') ?? '';
   const dimension = url.searchParams.get('dimension');
-  const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods };
+  const requestedConnection = z.uuid().safeParse(url.searchParams.get('connectionId'));
+  const connectionId = provider === 'cloudflare' && requestedConnection.success ? requestedConnection.data.toLowerCase() : null;
+  const accounts = provider === 'cloudflare' ? providerConnections(locals.env.DB,'cloudflare') : Promise.resolve([]);
+  const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods, connectionId };
   if (period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&
-    (dimension === 'projects' || (provider === 'oci' && dimension === 'services'))) {
-    const { detailState, ...report } = await loadFocusedCostChanges(locals.env.DB, { provider, period, currency, dimension });
-    return { ...options, report, focus: { currency, dimension, state: detailState } as const };
+    (dimension === 'projects' || (provider !== 'anthropic' && dimension === 'services'))) {
+    const [{ detailState, ...report },connections] = await Promise.all([
+      loadFocusedCostChanges(locals.env.DB, { provider, period, currency, dimension, connectionId:connectionId ?? undefined }),accounts
+    ]);
+    return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus: { currency, dimension, state: detailState } as const };
   }
-  const report = await loadCostChanges(locals.env.DB, { provider, period, displayCurrency });
-  return { ...options, report, focus: null };
+  const [report,connections] = await Promise.all([
+    loadCostChanges(locals.env.DB, { provider, period, displayCurrency, connectionId:connectionId ?? undefined }),accounts
+  ]);
+  return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus: null };
 };

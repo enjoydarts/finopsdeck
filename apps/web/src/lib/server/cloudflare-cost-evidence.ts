@@ -1,0 +1,126 @@
+import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+
+const sourceRef = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/';
+const aggregateMetric = 'cloudflare.daily_billed_usage_cost';
+const unclassifiedMetric = 'cloudflare.daily_other_billed_usage_cost';
+const productLabels = new Map([
+  ['cloudflare.daily_workers_billed_usage_cost','Workers'],
+  ['cloudflare.daily_d1_billed_usage_cost','D1'],
+  ['cloudflare.daily_r2_billed_usage_cost','R2'],
+  ['cloudflare.daily_kv_billed_usage_cost','Workers KV'],
+  ['cloudflare.daily_workers_ai_billed_usage_cost','Workers AI'],
+  ['cloudflare.daily_vectorize_billed_usage_cost','Vectorize'],
+  ['cloudflare.daily_stream_billed_usage_cost','Stream'],
+  ['cloudflare.daily_images_billed_usage_cost','Images']
+]);
+const receiptBytesLimit = 16_384;
+const dateLimit = 62;
+const midnight = (date: string) => date + 'T00:00:00.000Z';
+const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
+
+type Charge = [currency:string, metric:string, amount:string|null, anchor:string|null];
+type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null };
+
+export function cloudflareBillingReceiptWrites(db: D1Database, job: {
+  connectionId:string; generation:number; leaseToken:string; historyDate:string;
+}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string) {
+  const billing = page.sources?.find(source => source.id === 'billing');
+  if (!billing || billing.error || billing.status === 'unavailable') return [];
+  const start = midnight(job.historyDate);
+  const end = dayAfter(job.historyDate);
+  if (end > receivedAt) return [];
+
+  const evidence = records.filter(record => record.connectionId === job.connectionId &&
+    record.sourceRef === sourceRef && record.sourceType === 'provider_api' && record.mappingVersion === 'cloudflare/1' &&
+    record.scope === 'account' && record.resourceId === null && record.grain === 'daily' &&
+    record.chargePeriodStart === start && record.chargePeriodEnd === end && record.observedAt === receivedAt);
+  const reportedCharges = page.observations.filter(point => point.kind === 'cost' &&
+    /^cloudflare\.daily_.*billed_usage_cost$/.test(point.metricId)).length;
+  const accounts = new Set(evidence.map(record => record.billingAccountKey));
+  const account = accounts.size === 1 ? evidence[0]?.billingAccountKey ?? null : null;
+  // If the ledger mapper drops a line, the remaining rows cannot establish a partition.
+  const charges = evidence.length === reportedCharges ? evidence.map((record): Charge => [
+    record.billingCurrency, record.metricId,
+    record.completeness === 'complete' ? record.billedCost : null, record.billingPeriodStart
+  ]) : [];
+  const encoded = JSON.stringify(charges);
+  return [db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+      (connection_id,charge_date,observed_at,billing_account_key,charges)
+    SELECT c.id,?,?,?,? FROM connections c JOIN connection_backfills h ON h.connection_id = c.id
+    WHERE c.id = ? AND c.provider_id = 'cloudflare' AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
+      AND h.status = 'pending' AND h.next_date = ?
+    ON CONFLICT (connection_id,charge_date) DO UPDATE SET observed_at = excluded.observed_at,
+      billing_account_key = excluded.billing_account_key, charges = excluded.charges
+    WHERE excluded.observed_at > cloudflare_daily_billing_receipts.observed_at`)
+    .bind(job.historyDate,receivedAt,account,
+      new TextEncoder().encode(encoded).byteLength <= receiptBytesLimit ? encoded : null,
+      job.connectionId,job.generation,job.leaseToken,job.historyDate)];
+}
+
+function reading(partition:Charge[], date:string, observedAt:string, includeServices:boolean): DailyCostReading | undefined {
+  const [currency,,,anchor] = partition[0]!;
+  const metrics = new Set(partition.map(([,metric]) => metric));
+  const chargeStart = midnight(date);
+  if (!anchor || anchor > chargeStart || metrics.size !== partition.length ||
+    metrics.has(aggregateMetric) && partition.length !== 1) return;
+  const services: NonNullable<DailyCostReading['services']>[number][] = [];
+  let amount = '0';
+  for (const [,metric,value,periodStart] of partition) {
+    const label = productLabels.get(metric);
+    if (!label && metric !== aggregateMetric && metric !== unclassifiedMetric ||
+      value === null || !/^-?\d+(?:\.\d+)?$/.test(value) || periodStart !== anchor) return;
+    amount = addDecimal(amount,value);
+    if (includeServices && label) services.push({id:metric,label,amount:value});
+  }
+  return {
+    date,currency,amount,projects:[],chargeStart,chargeEnd:dayAfter(date),observedAt,
+    sourceRecordKey:JSON.stringify([date,currency,observedAt]),
+    ...(includeServices && !metrics.has(aggregateMetric) ? {services:services.sort((a,b) => a.id.localeCompare(b.id))} : {})
+  };
+}
+
+export async function loadCloudflareCostEvidence(db: D1Database, options: {
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; includeServices?:boolean;
+}): Promise<DailyCostEvidenceReport> {
+  const {start,end,exclude,observedThrough,connectionId,includeServices = false} = options;
+  const {results} = await db.prepare(`
+    WITH accounts AS (
+      SELECT id,label FROM connections WHERE provider_id = 'cloudflare'
+        ${connectionId === undefined ? '' : 'AND id = ?1'} LIMIT 2
+    ), scope AS (
+      SELECT count(*) AS connectionCount,min(id) AS id,min(label) AS label FROM accounts
+    )
+    SELECT s.*,r.charge_date AS date,r.observed_at AS observedAt,r.billing_account_key AS account,r.charges
+    FROM scope s LEFT JOIN cloudflare_daily_billing_receipts r
+      ON s.connectionCount = 1 AND r.connection_id = s.id AND r.charge_date >= ?2 AND r.charge_date < ?3
+      AND (r.charge_date < ?4 OR r.charge_date >= ?5) AND r.observed_at <= ?6
+    LIMIT ${dateLimit + 1}
+  `).bind(connectionId ?? null,start,end,exclude?.start ?? end,exclude?.end ?? end,observedThrough)
+    .all<Receipt & {connectionCount:number;id:string;label:string}>();
+
+  const scope = results[0]!;
+  const empty = {connection:null,rows:[],currencies:[]};
+  if (!scope.connectionCount) return {...empty,state:'no_connection'};
+  if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope'};
+  const connection = {id:scope.id,label:scope.label};
+  if (results.length > dateLimit || results.some(row => row.date && row.charges === null)) return {...empty,connection,state:'too_many'};
+  if (new Set(results.flatMap(row => row.account ? [row.account] : [])).size > 1) return {...empty,state:'ambiguous_scope'};
+
+  const currencies = new Set<string>();
+  const rows:DailyCostReading[] = [];
+  for (const receipt of results) {
+    if (!receipt.date || !receipt.charges) continue;
+    const charges = JSON.parse(receipt.charges) as Charge[];
+    for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
+      if (!/^[A-Z]{3}$/.test(currency)) continue;
+      currencies.add(currency);
+      if (!receipt.account || dayAfter(receipt.date) > receipt.observedAt) continue;
+      const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
+      if (result) rows.push(result);
+    }
+  }
+  rows.sort((a,b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
+  return {state:'ready',connection,rows,currencies:[...currencies].sort()};
+}

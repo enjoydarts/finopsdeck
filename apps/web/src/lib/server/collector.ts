@@ -16,6 +16,7 @@ import { buildScheduledReportWindow, deferScheduledReportFailure, enqueueSchedul
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
+import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
   applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardOciCostAnomalyPending,
@@ -383,7 +384,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           retryAt:Math.max(page.retryAt ?? 0,accountReports.retryAt ?? 0) || undefined};
       }
     } else {
-      const receiptStamped = receiptStampedReports.has(target.providerId);
+      const receiptStamped = target.providerId === 'cloudflare' || receiptStampedReports.has(target.providerId);
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         cursor:['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
@@ -432,6 +433,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...costRecordWrites(DB,job,records),
+    ...(target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
       ...(hasEmptyOciAccountReport(page,error) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])

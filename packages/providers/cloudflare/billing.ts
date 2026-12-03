@@ -33,6 +33,7 @@ export const cloudflareBillingMetricKeys = [
 interface Charge {
   family: Family | undefined
   currency: string
+  identifiedBilledUsage: boolean
   billed?: string
   contracted?: string
   effective?: string
@@ -71,30 +72,35 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   const reading = cloudflareBillingMeter(row)
   return {
     family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
-    currency:currency(row.BillingCurrency), billed, contracted, effective, list, periodStart, chargeStart, chargeEnd, reading
+    currency:currency(row.BillingCurrency), identifiedBilledUsage:typeof row.BillingAccountId === 'string' &&
+      row.ChargeCategory === 'Usage' && billed !== undefined && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart)),
+    billed, contracted, effective, list, periodStart, reading,
+    // Keep cycle charges whose original bounds cannot be stored losslessly out of the daily chart.
+    chargeStart:/[1-9]/.test(submillisecondDigits(row.ChargePeriodStart)) ? undefined : chargeStart,
+    chargeEnd:/[1-9]/.test(submillisecondDigits(row.ChargePeriodEnd)) ? undefined : chargeEnd
   }
 }
 
-function billableCharges(value: unknown, accountId: string, asOf: string, window?: ReturnType<typeof previousUtcDay>): Charge[] {
+function billableRows(value: unknown) {
   const payload = object(value)
   if (payload.success !== true || !Array.isArray(payload.errors) || payload.errors.length || !Array.isArray(payload.result)) {
     throw new ProviderError('invalid_response')
   }
-  return payload.result.flatMap(entry => {
-    const row = object(entry)
-    if (window && (!matchingInstant(row.ChargePeriodStart,window.periodStart) ||
-      !matchingInstant(row.ChargePeriodEnd,window.periodEnd))) return []
-    const parsed = charge(row,accountId,asOf)
-    return parsed ? [parsed] : []
-  })
+  return payload.result.map(object)
 }
 
-function matchingInstant(value: unknown, expected: string): boolean {
-  if (typeof value !== 'string') return false
+function submillisecondDigits(value: unknown) {
+  return typeof value === 'string' ? (/\.(\d+)(?:Z|[+-])/.exec(value)?.[1] ?? '').slice(3) : ''
+}
+
+// The SDK's stored timestamps have millisecond resolution. Compare the original
+// nanoseconds so a fractionally open interval cannot become a full UTC day.
+function preciseInstant(value: unknown): string | undefined {
+  if (value == null) return
   try {
-    return instant(value) === expected
+    return instant(value).slice(0,-1) + submillisecondDigits(value).padEnd(6,'0') + 'Z'
   } catch (cause) {
-    if (cause instanceof ProviderError) return false
+    if (cause instanceof ProviderError) return
     throw cause
   }
 }
@@ -121,12 +127,48 @@ function chargeAmount(evidence: ReturnType<typeof costEvidence>) {
 
 export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
   const window = previousUtcDay(ctx.asOf)
-  return dailyBillingPoints(billableCharges(value,accountId,ctx.asOf,window),accountId,ctx,window)
+  const dayStart = window.periodStart.slice(0,-1) + '000000Z'
+  const dayEnd = window.periodEnd.slice(0,-1) + '000000Z'
+  const charges: Charge[] = []
+  // An unidentifiable currency means every represented currency may be incomplete.
+  const uncertainCurrencies = new Set<string | undefined>()
+  let malformed = false
+  for (const row of billableRows(value)) {
+    const start = preciseInstant(row.ChargePeriodStart)
+    const end = preciseInstant(row.ChargePeriodEnd)
+    if (start === dayStart && end === dayEnd) {
+      const parsed = charge(row,accountId,ctx.asOf)
+      if (parsed) charges.push(parsed)
+      continue
+    }
+    const inverted = start !== undefined && end !== undefined && start >= end
+    if (!inverted && ((start !== undefined && start >= dayEnd) || (end !== undefined && end <= dayStart))) continue
+    const anchor = preciseInstant(row.BillingPeriodStart)
+    if (!start && !end && anchor !== undefined && anchor >= dayEnd) continue
+    malformed ||= inverted || (row.ChargePeriodStart != null && !start) || (row.ChargePeriodEnd != null && !end)
+    try {
+      uncertainCurrencies.add(currency(row.BillingCurrency))
+    } catch (cause) {
+      if (!(cause instanceof ProviderError)) throw cause
+      uncertainCurrencies.add(undefined)
+      malformed = true
+    }
+  }
+  if (malformed && !charges.length) throw new ProviderError('invalid_response')
+  return dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies)
 }
 
 function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext,
-  window: ReturnType<typeof previousUtcDay>, strict = true) {
+  window: ReturnType<typeof previousUtcDay>, uncertainCurrencies?: ReadonlySet<string | undefined>) {
   if (!charges.length) return []
+  const complete = new Set<string>()
+  if (uncertainCurrencies && !uncertainCurrencies.has(undefined)) {
+    for (const [currency,rows] of Map.groupBy(charges,row => row.currency)) {
+      const anchor = rows[0]!.periodStart
+      if (!uncertainCurrencies.has(currency) && anchor && anchor <= window.periodStart && rows.every(row =>
+        row.identifiedBilledUsage && row.periodStart === anchor)) complete.add(currency)
+    }
+  }
   const partition = charges.some(entry => entry.family !== undefined)
   const rated = charges.map(charge => ({
     ...charge, metric:partition ? 'daily_' + costMetric(charge.family ?? 'other') : 'daily_billed_usage_cost'
@@ -135,16 +177,18 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
   return [...groups.values()].flatMap(group => {
     const {metric,currency:curr} = group[0]!
     const evidence = costEvidence(group,accountId)
-    // Snapshot cycle totals remain useful if unrelated cycles supply different amount axes.
-    if (!strict && evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
+    // A product with no shared amount axis has no sum. Its currency is already partial.
+    if (evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
+    const completeness: ProviderObservation['completeness'] = uncertainCurrencies === undefined ? 'unknown'
+      : complete.has(curr) ? 'complete' : 'partial'
     return observations(ctx,[[metric,chargeAmount(evidence),{currency:curr,...window}]]).map(point => ({
-      ...point,completeness:'unknown' as const,costEvidence:evidence
+      ...point,completeness,costEvidence:evidence
     }))
   })
 }
 
 export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext) {
-  const charges = billableCharges(value,accountId,ctx.asOf)
+  const charges = billableRows(value).flatMap(row => charge(row,accountId,ctx.asOf) ?? [])
   if (!charges.length) return {observations:[],daily:[]}
 
   // Publish a disjoint partition when product classification is available. The total is a fallback
@@ -171,7 +215,7 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   row => row.chargeStart!)
   const daily = [...byDay.keys()].sort().flatMap(periodStart => {
     const rows = byDay.get(periodStart)!
-    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!},false)
+    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!})
   })
   return {observations:[...costPoints,...meterPoints].map(point => ({...point,coverage:'account' as const,completeness:'unknown' as const})),daily}
 }
