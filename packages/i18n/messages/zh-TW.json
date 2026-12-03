@@ -436,6 +436,7 @@
   "connections.githubPersonalKeyUpdated": "已更新個人存取權杖。",
   "connections.githubRegisterExplanation": "組織擁有者需要註冊並安裝具有組織 Administration 唯讀權限的私人 GitHub App。FinOpsDeck 執行個體需要公開的 HTTPS 位址。",
   "connections.githubRegisterFailed": "無法連線到 GitHub App。請確認組織、安裝狀態與帳務存取權限後再試一次。",
+  "connections.githubRenamedOrganization": "新組織名稱（僅在更名時填寫）",
   "connections.githubRegisterTitle": "註冊 GitHub App",
   "connections.label": "連線名稱",
   "connections.lastError": "最近一次收集錯誤",

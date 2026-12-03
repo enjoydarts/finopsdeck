@@ -8,11 +8,17 @@ const money = {currency:'USD'} as const
 const kinds = ['gross','discount','net'] as const
 
 export const githubPersonalSummaryUrl = 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-a-user'
+export const githubOrganizationSummaryUrl = 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization'
+export const githubOrganizationSummarySource = 'usage_summary'
 export const githubPersonalCreditUrl = 'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user'
 export const githubPersonalSummarySource = 'personal_usage_summary'
 export const githubPersonalCreditsSource = 'personal_ai_credit_usage'
 export const githubLoginPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
 export const githubAccountIdPattern = /^[1-9]\d{0,19}$/
+
+export function isGitHubOrganizationId(value: unknown): value is string {
+  return typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) && Number.isSafeInteger(Number(value))
+}
 
 export const githubAiMetricIds = [
   'daily_ai_credit_cost','daily_ai_gross_amount','daily_ai_discount_amount',
@@ -58,14 +64,15 @@ function aiUsage(report: Record<string,unknown>, ctx: ReadContext, personalLogin
   })
 }
 
-function usageSummary(report: Record<string,unknown>, ctx: ReadContext, personalLogin?: string): RawMetric[] {
+function usageSummary(report: Record<string,unknown>, ctx: ReadContext & {summaryResourceId?:string}, personalLogin?: string): RawMetric[] {
   const {rows,window} = usageRows(report,ctx,personalLogin)
+  const account = ctx.summaryResourceId ?? ctx.resourceId
   const metrics: RawMetric[] = []
   const seen = new Set<string>()
   let total = '0'
   let completeNet = rows.length > 0
   for (const row of rows) {
-    const resourceId = dimensionId(ctx.resourceId,row.product,row.sku,row.unitType)
+    const resourceId = dimensionId(account,row.product,row.sku,row.unitType)
     const identity = resourceId.toLowerCase()
     if (seen.has(identity)) throw new ProviderError('invalid_response')
     seen.add(identity)
@@ -81,7 +88,7 @@ function usageSummary(report: Record<string,unknown>, ctx: ReadContext, personal
       if (quantity != null) metrics.push(['daily_' + kind + '_quantity',nonnegative(quantity),details])
     }
   }
-  if (completeNet) metrics.push(['daily_metered_cost',total,{...window,...money}])
+  if (completeNet) metrics.push(['daily_metered_cost',total,{...window,...money,resourceId:account,coverage:'account'}])
   return metrics
 }
 

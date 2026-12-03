@@ -436,6 +436,7 @@
   "connections.githubPersonalKeyUpdated": "個人アクセストークンを更新しました。",
   "connections.githubRegisterExplanation": "組織オーナーが、組織の Administration 読み取り権限を持つ非公開GitHub Appを登録してインストールします。FinOpsDeckには公開HTTPSアドレスが必要です。",
   "connections.githubRegisterFailed": "GitHub Appを接続できませんでした。対象の組織、インストール状態、請求へのアクセスを確認し、もう一度お試しください。",
+  "connections.githubRenamedOrganization": "組織名を変更した場合は新しい名前",
   "connections.githubRegisterTitle": "GitHub Appを登録",
   "connections.label": "接続名",
   "connections.lastError": "直近の収集エラー",

@@ -46,6 +46,8 @@ The same settings offer an opt-in for automatic previous-day billing. After an e
 
 The **GitHub personal cost anomalies** panel compares saved net metered USD for one selected personal account and completed UTC date. It distinguishes complete zero, adjustments, empty and partial reports, and contradictory receipts. Reconciled product readings can show what contributed to the increase. Organization charges and the independent AI credit report keep their own sources. [GitHub personal anomaly review](audits/github.md#personal-cost-anomaly-review)
 
+Verified GitHub App organization usage follows the immutable payer across login changes. A newer empty or partial report or a conflicting amount can withhold the affected day in the ledger, charts and budget assessment. The next eligible complete receipt restores the amount, including an explicit zero. [GitHub organization charge revisions](audits/github.md#verified-organization-charge-revisions)
+
 ### Uploaded invoices
 
 Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)

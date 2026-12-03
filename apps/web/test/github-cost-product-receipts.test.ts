@@ -7,18 +7,21 @@ import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts'
 import { dimensionId } from '../../../packages/providers/src/usage-quantities.ts';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { githubCostProductReceiptWrites, loadGitHubCostProducts } from '../src/lib/server/github-cost-product-receipts.ts';
+import { githubOrganizationAbsenceVersion } from '../src/lib/server/github-organization-cost-coverage.ts';
 
 const periodStart = '2026-11-20T00:00:00.000Z';
 const periodEnd = '2026-11-21T00:00:00.000Z';
 const first = '2026-11-24T03:00:01.000Z';
 const second = '2026-11-24T05:00:01.000Z';
 const payer = 'user/1234';
+const organizationPayer = 'organization-id/1234';
 const job = {connectionId:'one',generation:3,leaseToken:'lease'};
 
-function account(observedAt:string, amount:string, resourceId = payer): ProviderObservation {
+function account(observedAt:string, amount:string, resourceId = payer,
+  billingAccountId = resourceId === organizationPayer ? '1234' : resourceId): ProviderObservation {
   return {metricId:'github.daily_metered_cost',resourceId,kind:'cost',unit:'money',currency:'USD',value:amount,
     observedAt,periodStart,periodEnd,source:'api',quality:'actual',coverage:'account',completeness:'complete',
-    costEvidence:{billingAccountId:resourceId}};
+    costEvidence:{billingAccountId}};
 }
 
 function net(product:string, sku:string, amount:string, resourceId = payer): ProviderObservation {
@@ -93,6 +96,59 @@ test('GitHub product reads withhold stale and conflicting breakdowns after ledge
   patch.run(JSON.stringify([['product/packages','Packages','2']]));
   await f.save(account(second,'2'),[net('Codespaces','compute','2')]);
   assert.equal(await f.read(revised),null);
+});
+
+test('verified GitHub organization product receipts reconcile exact amounts to their own payer',async () => {
+  using f = fixture();
+  const organization = await f.save(account(first,'1.000000000000000003',organizationPayer),[
+    net('Actions','linux','2.000000000000000003',organizationPayer),net('Packages','storage','-1',organizationPayer)
+  ]);
+  assert.deepEqual(await f.read(organization),[[
+    {id:'product/actions',label:'Actions',amount:'2.000000000000000003'},
+    {id:'product/packages',label:'Packages',amount:'-1'}
+  ]]);
+  const individual = await f.save(account(first,'4'),[net('Codespaces','compute','4')]);
+  assert.deepEqual(await f.read(individual),[[{id:'product/codespaces',label:'Codespaces',amount:'4'}]]);
+  assert.equal(await f.read(organization,individual),null);
+
+  const amendLedger = f.sql.prepare('UPDATE cost_records SET billing_account_key=? WHERE source_record_key=?');
+  const personalKey = f.sql.prepare('SELECT billing_account_key FROM cost_records WHERE source_record_key=?').get(individual.sourceRecordKey);
+  assert.equal(typeof personalKey?.billing_account_key,'string');
+  amendLedger.run(personalKey.billing_account_key!,organization.sourceRecordKey);
+  assert.equal(await f.read(organization),null);
+});
+
+test('verified GitHub organization products require matching SKU scope, receipt time, and history lease',async () => {
+  using f = fixture();
+  const total = account(first,'0',organizationPayer);
+  const zero = net('Actions','linux','0',organizationPayer);
+  for (const products of [[],[net('Actions','linux','0')],[{...zero,observedAt:second}],[{...zero,completeness:'partial' as const}]]) {
+    assert.equal(await f.read(await f.save(total,products)),null);
+    assert.equal(f.count(),0);
+  }
+  for (const guard of [{...job,generation:2},{...job,leaseToken:'old'},{...job,historyDate:'2026-11-19'}]) {
+    await f.save(total,[zero],{guard,ledger:false});
+    assert.equal(f.count(),0);
+  }
+  const active = await f.save(total,[zero],{guard:{...job,historyDate:'2026-11-20'},ledger:false});
+  assert.deepEqual(await f.read(active),[[{id:'product/actions',label:'Actions',amount:'0'}]]);
+});
+
+test('a sibling GitHub organization absence withholds a previously matched product breakdown',async () => {
+  using f = fixture();
+  const organization = await f.save(account(first,'2',organizationPayer),[net('Actions','linux','2',organizationPayer)]);
+  assert.ok(await f.read(organization));
+  f.sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES ('sibling','github','sibling','connected','2026-01-01',0)`);
+  f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    SELECT 'sibling',json_array(?,billing_account_key,charge_period_start),?,source_type,source_ref,billing_account_key,
+      billing_currency,charge_period_start,charge_period_end,?,metric_id,grain,scope,'unknown',?
+    FROM cost_records WHERE source_record_key=?`).run(githubOrganizationAbsenceVersion,githubOrganizationAbsenceVersion,
+      organizationPayer,second,organization.sourceRecordKey);
+  assert.equal(await f.read(organization),null);
+  const restored = await f.save(account('2026-11-24T06:00:01.000Z','0',organizationPayer),[net('Actions','linux','0',organizationPayer)]);
+  assert.deepEqual(await f.read(restored),[[{id:'product/actions',label:'Actions',amount:'0'}]]);
 });
 
 test('GitHub withholds incomplete, foreign, oversized, or unanchored product receipts',async () => {

@@ -436,6 +436,7 @@
   "connections.githubPersonalKeyUpdated": "Personal access token updated.",
   "connections.githubRegisterExplanation": "An organization owner registers and installs a private GitHub App with organization Administration read access. Your FinOpsDeck instance needs a public HTTPS address.",
   "connections.githubRegisterFailed": "The GitHub App could not be connected. Check the organization, installation and billing access, then try again.",
+  "connections.githubRenamedOrganization": "New organization name (if renamed)",
   "connections.githubRegisterTitle": "Register a GitHub App",
   "connections.label": "Connection name",
   "connections.lastError": "Most recent collection error",

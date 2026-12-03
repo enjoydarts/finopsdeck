@@ -1,5 +1,7 @@
 import {openaiOrganizationCostRef} from '../../../../../packages/providers/src/cost-mapping.ts';
 import {activeOpenRouterLedgerDay, openRouterActivityMetric, openRouterActivitySourceRef} from './openrouter-activity-evidence.ts';
+import {canonicalGitHubLedgerAmount, githubPersonalMeteredMetric} from './github-cost-coverage.ts';
+import {activeGitHubOrganizationLedgerDay, verifiedGitHubOrganizationAmount} from './github-organization-cost-coverage.ts';
 
 const openaiDailyCostMetric = 'openai.daily_cost';
 export const budgetDailyLedgerMetrics = [openaiDailyCostMetric,openRouterActivityMetric] as const;
@@ -15,6 +17,45 @@ interface BudgetDayExpressions {
   start:string;
   end:string;
   asOf?:string;
+}
+
+function organizationDayReceipt(day:BudgetDayExpressions,payer:string):string {
+  return `FROM cost_records orgDay
+    WHERE orgDay.connection_id=${day.connectionId} AND orgDay.billing_account_key=${payer}
+      AND orgDay.metric_id=${day.metricId} AND orgDay.billing_currency=${day.currency}
+      AND orgDay.charge_period_start=${day.start} AND orgDay.charge_period_end=${day.end}
+      ${day.asOf ? 'AND orgDay.observed_at<='+day.asOf : ''}
+      AND ${verifiedGitHubOrganizationAmount('orgDay')} AND ${activeGitHubOrganizationLedgerDay(day.asOf,'orgDay')}
+    ORDER BY orgDay.observed_at DESC,orgDay.source_record_key LIMIT 1`;
+}
+
+export function githubOrganizationBudgetDailyAmount(day:BudgetDayExpressions,payer:string):string {
+  return `(SELECT orgDay.reported_cost ${organizationDayReceipt(day,payer)})`;
+}
+
+// SKU dimensions are URI-encoded individually. Only the account prefix can change on a rename.
+export function githubOrganizationSkuAccount(resource:string):string {
+  const prefixEnd = `instr(${resource},'/')`;
+  return `substr(${resource},1,${prefixEnd}+instr(substr(${resource},${prefixEnd}+1),'/')-1)`;
+}
+
+export function githubOrganizationSkuBudgetDailyAmount(day:BudgetDayExpressions,payer:string,resource:string):string {
+  const receipt = organizationDayReceipt({...day,metricId:`'${githubPersonalMeteredMetric}'`},payer);
+  return `(WITH sku_receipt AS MATERIALIZED (
+      SELECT orgDay.connection_id,orgDay.source_record_key ->> 1 AS account,orgDay.observed_at,
+        orgDay.charge_period_start,orgDay.charge_period_end ${receipt}
+    ), sku_target AS MATERIALIZED (
+      SELECT substr(${resource},length(${githubOrganizationSkuAccount(resource)})+1) AS suffix
+      WHERE ${day.metricId}='github.daily_net_cost' AND ${day.currency}='USD'
+        AND (${resource} GLOB 'organization-id/*/*' OR ${resource} GLOB 'organization/*/*')
+    )
+    SELECT CASE WHEN count(*)=1 THEN max(CASE WHEN s.source='api' AND s.kind='cost' AND s.unit='money'
+      AND s.coverage='resource' AND s.quality='actual' AND s.completeness='complete'
+      AND ${canonicalGitHubLedgerAmount('s','value')} THEN s.value END) END
+    FROM sku_receipt d CROSS JOIN sku_target t CROSS JOIN observations s INDEXED BY observations_snapshot_period
+    WHERE t.suffix GLOB '/?*/?*/?*' AND t.suffix NOT GLOB '*/*/*/*/*' AND instr(t.suffix,'//')=0
+      AND s.connection_id=d.connection_id AND s.resource_id=d.account || t.suffix AND s.metric_id='github.daily_net_cost'
+      AND s.currency='USD' AND s.observed_at=d.observed_at AND s.period_start=d.charge_period_start AND s.period_end=d.charge_period_end)`;
 }
 
 /** Trusted SQL expressions for one connection, original currency and completed UTC day. */

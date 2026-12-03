@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collectProviderHistory, collectProviderPage, discoverConnectionCapabilities, providerHistoryFloor } from '../src/index.ts'
+import { collectProviderHistory, collectProviderPage, discoverConnectionCapabilities, findProvider, providerHistoryFloor } from '../src/index.ts'
+import { collectGitHubBilling } from '../github/collection.ts'
+import { mapCostRecords } from '../src/cost-mapping.ts'
 
 const asOf = '2026-12-01T02:00:00.000Z'
 const credentials = {organization:'example-org',apiKey:'fixture-read-token'}
@@ -35,6 +37,71 @@ function value(points: Awaited<ReturnType<typeof collectProviderPage>>['observat
   return points.find(point => point.metricId === 'github.' + suffix)?.value
 }
 
+const received = '2026-12-01T02:00:17.381Z'
+const action = {product:'Actions',sku:'actions_linux',unitType:'minutes'}
+const appSummary = (summary: Response, id = '42') => collectGitHubBilling(findProvider('github')!,credentials,asOf,
+  gitHubFetch({summary,ai:Response.json(report([{unitType:'credits',netAmount:1}])),
+    budgetPage:() => Response.json({has_next_page:false,total_count:1,budgets:[budget('hard',2)]})}),'snapshot',() => received,id)
+
+test('verified organization summary distinguishes a measured zero, a missing SKU amount and an empty day', async () => {
+  for (const [rows,completeness,amount] of [
+    [[{...action,netAmount:0}],'complete','0'],[[{...action,grossQuantity:4}],'partial',undefined],[[],'unknown',undefined]
+  ] as const) {
+    const page = await appSummary(Response.json(report([...rows])))
+    assert.deepEqual(page.completedDailyCostWindow,{start:'2026-11-30',end:'2026-12-01',
+      accountReceipt:{billingAccountId:'organization-id/42',observedAt:received,completeness}})
+    assert.equal(value(page.observations,'daily_metered_cost'),amount)
+    assert.equal(page.observations.find(o => o.metricId === 'github.hard_budget')?.resourceId,'organization/example-org/budget/hard')
+    assert.equal(page.observations.find(o => o.metricId === 'github.daily_ai_credit_cost')?.resourceId,'organization/example-org')
+  }
+})
+
+test('verified organization total preserves precise reported USD and its legacy payer across source key changes', async () => {
+  const page = await appSummary(new Response('{"organization":"EXAMPLE-ORG","timePeriod":{"year":2026,"month":11,"day":30},"usageItems":[{"product":"Actions","sku":"linux","unitType":"minutes","netAmount":1.00000000000000001}]}',
+    {headers:{'content-type':'application/json'}}))
+  const total = page.observations.find(o => o.metricId === 'github.daily_metered_cost')!
+  const sku = page.observations.find(o => o.metricId === 'github.daily_net_cost')!
+  assert.deepEqual([total.resourceId,total.costEvidence?.billingAccountId,total.observedAt,sku.resourceId],
+    ['organization-id/42','42',received,'organization-id/42/Actions/linux/minutes'])
+  const [cost] = await mapCostRecords('github','app',page.observations)
+  const [legacy] = await mapCostRecords('github','old-app',[{...total,resourceId:'organization/previous-login'}])
+  assert.ok(legacy?.billingAccountKey)
+  assert.deepEqual([cost!.sourceRecordKey,cost!.mappingVersion,cost!.sourceRef,cost!.billingAccountKey,cost!.reportedCost,
+    cost!.billedCost,cost!.effectiveCost,cost!.listCost,cost!.contractedCost],
+    ['["github.daily_metered_cost","organization-id/42","USD","2026-11-30T00:00:00.000Z","2026-12-01T00:00:00.000Z"]',
+      'github/1','https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
+      legacy.billingAccountKey,'1.00000000000000001',null,null,null,null])
+  for (const invalid of [{costEvidence:{billingAccountId:'41'}},{costEvidence:{}},{currency:'EUR'},{coverage:'resource' as const},
+    {periodEnd:'2026-12-01T00:01:00.000Z'},{quality:'estimated' as const},{completeness:'partial' as const}]) {
+    assert.deepEqual(await mapCostRecords('github','app',[{...total,...invalid}]),[])
+  }
+})
+
+test('invalid installation identifiers and unverified organization tokens cannot mint organization receipts', async () => {
+  for (const id of ['', '0','01','user/42','9007199254740992']) {
+    const page = await appSummary(Response.json(report([{...action,netAmount:2}])),id)
+    assert.equal(page.completedDailyCostWindow,undefined)
+    const total = page.observations.find(o => o.metricId === 'github.daily_metered_cost')!
+    assert.equal(total.resourceId,'organization/example-org')
+    assert.equal(total.costEvidence?.billingAccountId,undefined)
+  }
+  await assert.rejects(collectProviderPage('github',{...credentials,accountId:'42'},asOf,undefined,gitHubFetch({})),
+    {code:'invalid_credentials'})
+})
+
+test('mismatched, foreign-currency and unavailable organization summaries have no receipt', async () => {
+  const payload = report([{...action,netAmount:1}])
+  for (const summary of [Response.json({...payload,organization:'foreign'}),Response.json({...payload,timePeriod:{...timePeriod,day:29}}),
+    Response.json({...payload,currency:'EUR'}),Response.json(report([{...action,netAmount:1,currency:'EUR'}])),
+    new Response(null,{status:403}),new Response(null,{status:503})]) {
+    const page = await appSummary(summary)
+    assert.equal(page.completedDailyCostWindow,undefined)
+    assert.equal(value(page.observations,'daily_metered_cost'),undefined)
+    assert.equal(page.sources?.find(s => s.id === 'usage_summary')?.status,'unavailable')
+    assert.equal(value(page.observations,'daily_ai_credit_cost'),'1')
+  }
+})
+
 test('organization metered spend sums exact distinct SKU net amounts independently of AI details', async () => {
   const ai = Response.json(report([{product:'Copilot',sku:'Copilot AI Credits',model:'Example',unitType:'credits',netAmount:1}]))
   const summary = new Response(`{"organization":"Example-Org","timePeriod":{"year":2026,"month":11,"day":30},"usageItems":[
@@ -54,6 +121,7 @@ test('organization metered spend sums exact distinct SKU net amounts independent
   assert.deepEqual([total.resourceId,total.coverage,total.currency,total.periodStart,total.periodEnd],
     ['organization/example-org','account','USD','2026-11-30T00:00:00.000Z','2026-12-01T00:00:00.000Z'])
   assert.equal(total.costEvidence?.billingAccountId,undefined)
+  assert.equal(page.completedDailyCostWindow,undefined)
   assert.equal(discoverConnectionCapabilities('github',page).resources,'unknown')
   for (const url of calls.filter(url => url.pathname !== reports.budgets)) {
     assert.deepEqual(Object.fromEntries(url.searchParams),{year:'2026',month:'11',day:'30'})
@@ -64,6 +132,7 @@ test('empty organization reports produce no measurements and explicit zero amoun
   const empty = await collectProviderPage('github',credentials,asOf,undefined,gitHubFetch({}))
   assert.deepEqual(empty.observations,[])
   assert.equal(empty.error,undefined)
+  assert.equal(empty.completedDailyCostWindow,undefined)
   assert.equal(empty.sources?.find(source => source.id === 'usage_summary')?.status,'no_data')
   const zero = await collectProviderPage('github',credentials,asOf,undefined,gitHubFetch({
     ai:Response.json(report([{unitType:'credits',discountAmount:0,netAmount:0}])),

@@ -7,6 +7,7 @@ import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceC
 import { cloudflareDailyMetric } from './dashboard-reporting-day.ts';
 import { providerResourceKey } from './provider-resource.ts';
 import { activeGitHubPersonalLedgerDay, githubPersonalAbsenceVersion } from './github-cost-coverage.ts';
+import { activeGitHubOrganizationLedgerDay, githubOrganizationAbsenceVersion } from './github-organization-cost-coverage.ts';
 import { uncontradictedMoonshotBill } from './moonshot-bill-coverage.ts';
 
 const fields = {
@@ -228,8 +229,10 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
     WHERE ${activeCloudflareLedger} AND m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
-      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded','${githubPersonalAbsenceVersion}')
-      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeVercelTeamLedgerDay()}
+      'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded',
+      '${githubPersonalAbsenceVersion}','${githubOrganizationAbsenceVersion}')
+      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeGitHubOrganizationLedgerDay()}
+      AND ${activeVercelTeamLedgerDay()}
       AND ${activeOpenRouterLedgerDay()}
       AND (m.metric_id<>'${moonshotDailyCharge}' OR (m.reported_cost IS NOT NULL AND ${uncontradictedMoonshotBill('m')}))
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
@@ -490,6 +493,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
   // The date expression matches the reported-cost window index and skips past months and billing cycles.
   const reportedWindow = reported ? `AND m.metric_id <> '${moonshotDailyCharge}' AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
     WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ? AND ${activeGitHubPersonalLedgerDay('?')}
+    ${github ? 'AND ' + activeGitHubOrganizationLedgerDay('?') : ''}
     AND ${activeOpenRouterLedgerDay('?')}` : '';
   const vercel = !reported && !byResource && (!scope || scope.providerId === 'vercel');
   const dated = reported ? `UNION ALL ${projection(false)}
@@ -511,7 +515,8 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${vercel ? 'AND '+activeVercelTeamLedgerDay('?') : ''} ${commonScope} ${dated} LIMIT 5001`)
     .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),...(cloudflare ? [asOf] : []),
-      asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf,asOf] : []),...(vercel ? [asOf] : []),...scopeArgs,
+      asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf,...(github ? [asOf] : []),asOf] : []),
+      ...(vercel ? [asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
         periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,asOf,...scopeArgs] : []));
 }

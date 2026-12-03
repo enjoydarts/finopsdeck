@@ -1,5 +1,6 @@
-import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics } from './budget-daily-evidence.ts';
+import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics, githubOrganizationBudgetDailyAmount, githubOrganizationSkuAccount, githubOrganizationSkuBudgetDailyAmount } from './budget-daily-evidence.ts';
 import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
@@ -26,8 +27,10 @@ const previewLimit = 8;
 const graceMs = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
   provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id,2_000 * job.intervalSeconds] as const)));
 const providers = JSON.stringify([...graceMs.keys()]);
-const ledgerMetric = `(r.metric_id IN (${budgetDailyLedgerMetrics.map(metric => `'${metric}'`).join(',')})
-  AND r.measurement = 'daily' AND r.resource_id = 'account' AND r.coverage = 'account')`;
+const numericSku = `(r.metric_id='github.daily_net_cost' AND r.coverage='resource' AND r.currency='USD'
+  AND r.resource_id GLOB 'organization-id/*/*')`;
+const ledgerMetric = `(r.measurement='daily' AND (orgProof.billing_account_key IS NOT NULL OR ${numericSku}
+  OR (r.coverage='account' AND r.resource_id='account' AND r.metric_id IN (${budgetDailyLedgerMetrics.map(metric => `'${metric}'`).join(',')}))))`;
 type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'periodStart'|'periodEnd'|'observedAt'> & {
   status: string;
   lastError: string | null;
@@ -38,6 +41,7 @@ type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'peri
   verifiedLedger: number;
   snapshotAt: string | null;
   dailyAmounts: string | null;
+  organizationPayer:string|null;
 };
 
 function totalDailyAmounts(days: string | null): string | null {
@@ -55,8 +59,10 @@ function totalDailyAmounts(days: string | null): string | null {
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
-  const dailyAmount = budgetDailyLedgerAmount({metricId:'p.metricId',connectionId:'p.connectionId',
-    currency:'p.currency',start:'d.start',end:'d.end',asOf:'?3'});
+  const day = {metricId:'p.metricId',connectionId:'p.connectionId',currency:'p.currency',start:'d.start',end:'d.end',asOf:'?3'};
+  const dailyAmount = budgetDailyLedgerAmount(day);
+  const organizationAmount = githubOrganizationBudgetDailyAmount(day,'p.organizationPayer');
+  const skuAmount = githubOrganizationSkuBudgetDailyAmount(day,'p.organizationPayer','p.resourceId');
   // The same-generation assessment establishes that the saved rule has been collected.
   // An OpenRouter backfill can move metric_current forward without refreshing the snapshot.
   // A GitHub peer can withdraw any constituent day, including when an older receipt commits late.
@@ -72,7 +78,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
         c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt,
         CASE WHEN NOT (${ledgerMetric}) OR m.observed_at = c.last_collected_at THEN m.observed_at END AS currentCostAt,
         a.amount AS cachedAmount, a.observed_at AS cachedAt, m.period_start AS pointStart, m.period_end AS pointEnd,
-        ${ledgerMetric} AS verifiedLedger,
+        ${ledgerMetric} AS verifiedLedger,orgProof.billing_account_key AS organizationPayer,
         CASE WHEN ${ledgerMetric} AND a.observed_at <= m.observed_at
           AND m.period_start >= ?1 AND m.period_start < ?2
           AND m.period_start = strftime('%Y-%m-%dT00:00:00.000Z',m.period_start,'+0 days')
@@ -83,7 +89,7 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
                 AND snapshot.resource_id = m.resource_id AND snapshot.metric_id = m.metric_id AND snapshot.currency = m.currency
                 AND snapshot.observed_at = c.last_collected_at AND snapshot.period_start = m.period_start AND snapshot.period_end = m.period_end
                 AND snapshot.source = 'api' AND snapshot.kind = 'cost' AND snapshot.unit = 'money'
-                AND snapshot.coverage = 'account' AND snapshot.quality = 'actual' AND snapshot.completeness = 'complete'
+                AND snapshot.coverage = r.coverage AND snapshot.quality = 'actual' AND snapshot.completeness = 'complete'
             )) THEN c.last_collected_at
             WHEN m.period_start = a.point_period_start AND m.period_end = a.point_period_end THEN a.observed_at END
           END AS snapshotAt
@@ -91,6 +97,13 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
       LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
         AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
         AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
+      LEFT JOIN cost_records orgProof ON orgProof.connection_id=m.connection_id
+        AND orgProof.source_record_key=json_array('${githubPersonalMeteredMetric}',CASE
+          WHEN m.metric_id='${githubPersonalMeteredMetric}' AND m.coverage='account' THEN m.resource_id
+          WHEN m.metric_id='github.daily_net_cost' AND m.coverage='resource'
+            AND (m.resource_id GLOB 'organization-id/*/*' OR m.resource_id GLOB 'organization/*/*') THEN ${githubOrganizationSkuAccount('m.resource_id')}
+          END,m.currency,m.period_start,m.period_end)
+        AND (${verifiedGitHubOrganizationAmount('orgProof')})
       LEFT JOIN budget_observations a ON a.connection_id = m.connection_id AND a.resource_id = m.resource_id
         AND a.metric_id = m.metric_id AND a.currency = m.currency AND a.coverage = m.coverage AND a.measurement = r.measurement
         AND a.generation = c.generation AND a.observed_at <= ?3
@@ -110,15 +123,24 @@ export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): P
                     AND day.completeness = 'complete' AND day.observed_at > absent.observed_at AND day.observed_at < a.observed_at)))))))
       WHERE c.provider_id IN (SELECT value FROM json_each(?4))
       ORDER BY r.connection_id, r.resource_id, r.metric_id, r.currency LIMIT ?5
+    ), organization_budgets AS MATERIALIZED (
+      SELECT p.connectionId,p.resourceId,d.start,CASE WHEN p.metricId='github.daily_net_cost'
+        THEN ${skuAmount} ELSE ${organizationAmount} END AS amount
+      FROM candidates p JOIN days d ON d.start<=p.pointStart
+      WHERE p.organizationPayer IS NOT NULL AND p.snapshotAt IS NOT NULL
     )
     SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold,
-      p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,
+      p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,p.organizationPayer,
       CASE WHEN p.pointEnd = substr(p.snapshotAt,1,10) || 'T00:00:00.000Z'
         AND p.snapshotAt = strftime('%Y-%m-%dT%H:%M:%fZ',p.snapshotAt,'+0 seconds')
-        THEN (SELECT json_group_array(${dailyAmount}) FROM days d WHERE d.start <= p.pointStart) END AS dailyAmounts
+        THEN CASE WHEN p.organizationPayer IS NOT NULL THEN (
+          SELECT json_group_array(o.amount ORDER BY o.start) FROM organization_budgets o
+          WHERE o.connectionId=p.connectionId AND o.resourceId=p.resourceId
+        ) ELSE (SELECT json_group_array(${dailyAmount}) FROM days d WHERE d.start<=p.pointStart) END END AS dailyAmounts
     FROM candidates p ORDER BY p.connectionId, p.resourceId, p.metricId, p.currency
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
-  const rows = results.map(({status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,...rule}): DashboardBudgetRow => {
+  const rows = results.map(({status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,
+    organizationPayer:_organizationPayer,...rule}): DashboardBudgetRow => {
     const live = verifiedLedger === 1;
     const amount = live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
     const observedAt = live ? amount === null ? null : snapshotAt : cachedAt;

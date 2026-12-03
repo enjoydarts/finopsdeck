@@ -1,5 +1,6 @@
 import { activeVercelTeamLedgerDay, activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
+import { activeGitHubCostDay, verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
@@ -133,7 +134,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       WHERE ${eligible}
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
-        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()}
+        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubCostDay()}
         AND ${activeVercelTeamObservation()} AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id <> '${aimlapiWalletCharge}' OR NOT EXISTS (
@@ -159,6 +160,16 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         ))
         AND (m.metric_id <> 'github.daily_metered_cost' OR m.resource_id NOT LIKE 'user/%'
           OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
+        AND (m.metric_id <> 'github.daily_metered_cost' OR m.resource_id NOT GLOB 'organization*/*' OR NOT EXISTS (
+          SELECT 1 FROM cost_records own CROSS JOIN cost_records peer
+          WHERE own.connection_id=m.connection_id
+            AND own.source_record_key=json_array(m.metric_id,m.resource_id,m.currency,m.period_start,m.period_end)
+            AND ${verifiedGitHubOrganizationAmount('own')}
+            AND peer.connection_id<>own.connection_id AND peer.billing_account_key=own.billing_account_key
+            AND peer.charge_period_start=own.charge_period_start AND peer.charge_period_end=own.charge_period_end
+            AND peer.observed_at=own.observed_at AND peer.reported_cost=own.reported_cost
+            AND ${verifiedGitHubOrganizationAmount('peer')}
+        ))
         AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL)
         ${connectionFilter} ${providerFilter} ${sectionFilter} ${excluded} ${dailyScope}
     ), page AS (

@@ -24,6 +24,8 @@ import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalie
 import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
 import { loadMoonshotCostIncidentAssessment } from './moonshot-cost-anomalies.ts';
 import { activeGitHubPersonalDay, githubPersonalCoverageWrites } from './github-cost-coverage.ts';
+import { githubOrganizationCoverageWrites } from './github-organization-cost-coverage.ts';
+import { githubOrganizationBudgetRuleWrites, githubOrganizationBudgetScope } from './github-organization-budget.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { githubPersonalCostAnomalyPendingWrites } from './github-personal-cost-anomaly-tracking.ts';
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
@@ -220,6 +222,7 @@ const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(
 // These charts verify the matching ledger receipt, including when an unchanged source is read again.
 const ledgerRevision = `(s.metric_id GLOB 'openrouter.daily_*' OR s.metric_id IN ('aircloud.daily_cost','aircloud.daily_billable_seconds','aircloud.daily_usage_records',
   'atlas_cloud.daily_model_cost','brightdata.daily_cost','brightdata.daily_product_cost','fastly.invoiced_amount','${fastlyProductRegionCost}')
+  OR (s.metric_id IN ('github.daily_metered_cost','github.daily_net_cost') AND s.resource_id GLOB 'organization-id/*')
   OR s.metric_id GLOB 'novita.invoice_*')`;
 const repeatableInvoice = `p.metric_id IN ('ionos_cloud.invoice_total','leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax',
   'linode.invoice_total','linode.invoice_subtotal','linode.invoice_tax','vultr.invoice_total')`;
@@ -399,8 +402,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           afterResource=page.nextCursor;
           status='pending';
         }
-      } else if (outbound.collectHistory) page = await outbound.collectHistory(values,job.historyDate,job.observedAt);
-      else throw new ProviderError('unsupported_cursor');
+      } else if (outbound.collectHistory) {
+        page = await outbound.collectHistory(values,job.historyDate,job.observedAt,undefined,receiptClock);
+      } else throw new ProviderError('unsupported_cursor');
     } else if (resourceCollection) {
       const manifest = findProvider(target.providerId)!;
       const accountReports: CollectionPage | null = resourceCollection.account && !history.afterResource
@@ -467,6 +471,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   } else if (retry.count > 0) status = 'failed';
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
   const records = await mapCostRecords(target.providerId,job.connectionId,page.observations);
+  const organizationBudget = target.providerId === 'github' ? await githubOrganizationBudgetScope(page) : null;
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
@@ -479,6 +484,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
     ...(target.providerId === 'github' ? await githubPersonalCoverageWrites(DB,job,page,records) : []),
+    ...(target.providerId === 'github' ? await githubOrganizationCoverageWrites(DB,job,page,records) : []),
+    ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...cloudflareReceipts,
@@ -590,7 +597,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const receivedAt = receiptStampedReports.has(target.providerId) ||
       ['anthropic','bunny','digitalocean','fastly','linode','vultr'].includes(target.providerId) ? snapshotClock : undefined;
     page = adapter && values.transport === adapter.transport
-      ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined, receivedAt,target.cursor??undefined)
+      ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined,
+        target.providerId === 'github' ? snapshotClock : receivedAt,target.cursor??undefined)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
         target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
@@ -680,6 +688,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   ];
   const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
   const records = await mapCostRecords(target.providerId,job.connectionId,costPoints);
+  const organizationBudget = target.providerId === 'github' ? await githubOrganizationBudgetScope(page) : null;
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
@@ -726,6 +735,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ...openRouterActivityWrites(DB,job,page,records),...openRouterCostAnomalyPendingWrites(DB,job,page)
     ] : []),
     ...(target.providerId === 'github' ? await githubPersonalCoverageWrites(DB,job,page,records) : []),
+    ...(target.providerId === 'github' ? await githubOrganizationCoverageWrites(DB,job,page,records) : []),
+    ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'github' ? await githubPersonalCostAnomalyPendingWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
@@ -753,7 +764,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ? [...Map.groupBy(points,point => point.observedAt)] : [[job.observedAt,points] as const];
   const alertWrites = await Promise.all(alertInputs.flatMap(([observedAt,measured]) => [
     balanceAlertWrites(DB,{...job,observedAt},measured),
-    thresholdAlertWrites(DB,{...job,observedAt},target.providerId,measured,records)
+    thresholdAlertWrites(DB,{...job,observedAt},target.providerId,measured,records,organizationBudget ?? undefined)
   ]));
   writes.push(...alertWrites.flat());
   for (const encoded of jsonBatches(resources ?? [],resource => resource)) {

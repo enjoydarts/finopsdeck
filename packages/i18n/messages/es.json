@@ -436,6 +436,7 @@
   "connections.githubPersonalKeyUpdated": "Token de acceso personal actualizado.",
   "connections.githubRegisterExplanation": "Un propietario de la organización registra e instala una GitHub App privada con permiso de lectura de Administration para la organización. La instancia de FinOpsDeck necesita una dirección HTTPS pública.",
   "connections.githubRegisterFailed": "No se pudo conectar la GitHub App. Comprueba la organización, la instalación y el acceso a la facturación e inténtalo de nuevo.",
+  "connections.githubRenamedOrganization": "Nuevo nombre de la organización (si ha cambiado)",
   "connections.githubRegisterTitle": "Registrar una GitHub App",
   "connections.label": "Nombre de la conexión",
   "connections.lastError": "Último error de recopilación",

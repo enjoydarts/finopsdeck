@@ -17,12 +17,15 @@ export function githubPersonalMarkerKey(alias:'absent'|'missing',conflict = fals
 
 // SQLite's JSON lexer checks the decimal grammar. Exponents, leading or
 // trailing zero variants and characters outside decimal notation are excluded.
-export function canonicalGitHubLedgerAmount(alias:'m'|'peer') {
-  const amount = alias+'.reported_cost';
+export function canonicalGitHubLedgerAmount(alias:string,column:'reported_cost'|'value'='reported_cost') {
+  const amount = alias+'.'+column;
   return `typeof(${amount})='text' AND length(CAST(${amount} AS BLOB)) BETWEEN 1 AND 228
     AND instr(${amount},char(0))=0 AND ${amount} NOT GLOB '*[^0-9.-]*' AND json_valid(${amount})
     AND ${amount}<>'-0' AND ${amount} NOT LIKE '%.%0'`;
 }
+
+export const validGitHubCostAmount = (value: unknown): value is string => typeof value === 'string' && value.length <= 228 &&
+  value !== '-0' && /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value);
 
 export function githubPersonalAbsence(alias: 'absent' | 'missing') {
   return `${alias}.mapping_version = '${githubPersonalAbsenceVersion}' AND ${alias}.metric_id = '${githubPersonalMeteredMetric}'

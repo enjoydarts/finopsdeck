@@ -2,7 +2,7 @@ import {vercelTeamIdPattern} from '../vercel/billing.ts'
 import {currency, decimal, instant, pacificDay, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
-import {githubAccountIdPattern,githubPersonalSummaryUrl} from '../github/billing.ts'
+import {githubAccountIdPattern,githubOrganizationSummaryUrl,githubPersonalSummaryUrl,isGitHubOrganizationId} from '../github/billing.ts'
 
 export const anthropicAnalyticsCostRef = 'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list'
 export const ociCostAnalysisRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm'
@@ -27,7 +27,7 @@ const sourceRefs: Readonly<Record<string,string>> = {
   fal:'https://fal.ai/docs/platform-apis/v1/account/focus',
   fastly:'https://www.fastly.com/documentation/reference/api/account/invoices/',
   grafana:'https://grafana.com/docs/grafana/latest/developer-resources/api-reference/cloud-api/#billed-usage',
-  github:'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization',
+  github:githubOrganizationSummaryUrl,
   hanzo:'https://github.com/hanzoai/cloud/blob/4eb4b8ecb8238943335fa3ffe22179f9c8142f1b/apps/billing/usage_coresident.go',
   heroku:'https://devcenter.heroku.com/articles/platform-api-reference#invoice-list',
   ionos_cloud:'https://api.ionos.com/docs/billing/v3/#operation/invoicesFindByPeriod',
@@ -358,6 +358,10 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         ? evidence!.billingAccountId!.toLowerCase() : evidence?.billingAccountId
       const githubPersonal = point.metricId === 'github.daily_metered_cost' && point.resourceId.startsWith('user/')
       if (githubPersonal && (point.coverage !== 'account' || account !== point.resourceId || !githubAccountIdPattern.test(account.slice(5)))) continue
+      const githubOrganization = point.metricId === 'github.daily_metered_cost' && point.resourceId.startsWith('organization-id/')
+      if (githubOrganization && (!isGitHubOrganizationId(account) || point.resourceId !== 'organization-id/'+account ||
+          point.coverage !== 'account' || point.quality !== 'actual' || point.completeness !== 'complete' || billingCurrency !== 'USD' ||
+          !start?.endsWith('T00:00:00.000Z') || !end || Date.parse(end)-Date.parse(start) !== 86_400_000 || end > observedAt)) continue
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const billingAccountKey = account ? await accounts.get(account)! : null
       const resourceId = point.coverage === 'resource' || invoiceDocument || elevenlabsDay ? point.resourceId : null

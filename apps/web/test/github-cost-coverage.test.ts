@@ -3,11 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { runCollection } from '../src/lib/server/collector.ts';
-import { loadConnectionCostRecords, monthlyCostQuery } from '../src/lib/server/cost-records.ts';
+import { costRecordWrites, loadConnectionCostRecords, monthlyCostQuery } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { queueBackfill } from '../src/lib/server/history.ts';
 import { activeGitHubPersonalDay, activeGitHubPersonalLedgerDay } from '../src/lib/server/github-cost-coverage.ts';
+import { activeGitHubOrganizationDay, activeGitHubOrganizationLedgerDay,
+  githubOrganizationCoverageWrites } from '../src/lib/server/github-organization-cost-coverage.ts';
 import { preserveBillingDayMarkers } from '../src/lib/server/billing-day-markers.ts';
 
 const day = '2026-11-23';
@@ -279,4 +282,126 @@ test('GitHub keeps a delayed normal receipt as evidence and rejects generation o
     await f.collect('first',6);
     assert.deepEqual(markers(),[],update);
   }
+});
+
+test('verified organization receipts follow a renamed payer across credentials, periods and aliases',async () => {
+  using sql = new DatabaseSync(':memory:');
+  const db = d1(sql);
+  const start = day+'T00:00:00.000Z', end = '2026-11-24T00:00:00.000Z';
+  const summary = 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization';
+  const payer = await accountKey('github','101');
+  const different = await accountKey('github','202');
+  const one = '1.00000000000000001', two = '1.00000000000000002';
+  const canonical = 'organization-id/101', legacy = 'organization/before-rename';
+  for (const id of ['app','peer','other','pat','person']) {
+    sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+      VALUES (?,'github',?,'connected',?,0,'lease')`).run(id,id,jobTime);
+  }
+  const job = (id:string) => ({connectionId:id,generation:0,leaseToken:'lease',observedAt:jobTime});
+  const record = (id:string,resource:string,key:string|null,hour:number,amount:string) => ({
+    connectionId:id,sourceRecordKey:JSON.stringify([metricId,resource,'USD',start,end]),
+    billingAccountKey:key,chargePeriodStart:start,chargePeriodEnd:end,observedAt:receive(hour),reportedCost:amount,
+    sourceType:'provider_api',sourceRef:resource.startsWith('user/') ? summary.replace('an-organization','a-user') : summary,
+    mappingVersion:'github/1',grain:'daily',scope:'account',completeness:'complete',billingCurrency:'USD',metricId,
+    billedCost:null,effectiveCost:null,listCost:null,contractedCost:null,manualCost:null,estimatedCost:null,sourceRevision:null,
+    focusInputVersion:null,billingPeriodStart:null,billingPeriodEnd:null,serviceName:null,resourceId:null,
+  } as const);
+  async function amount(id:string,resource:string,key:string|null,hour:number,value:string) {
+    const row = record(id,resource,key,hour,value);
+    await db.batch(costRecordWrites(db,job(id),[row]));
+    sql.prepare(`INSERT OR IGNORE INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+      source,quality,coverage,completeness,observed_at,period_start,period_end)
+      VALUES (?,?,?,'cost',?,'money','USD','api','actual','account','complete',?,?,?)`).run(id,resource,metricId,value,receive(hour),start,end);
+    return row;
+  }
+  async function receipt(id:string,hour:number,completeness:'complete'|'partial'|'unknown',value?:string,
+    overrides:Partial<ReturnType<typeof job> & {historyDate:string}> = {}) {
+    const page = {observations:[],sources:[{id:'usage_summary',status:completeness==='complete' ? 'available' as const : 'no_data' as const}],
+      completedDailyCostWindow:{start:day,end:'2026-11-24',accountReceipt:{billingAccountId:canonical,observedAt:receive(hour),completeness}}};
+    await db.batch(await githubOrganizationCoverageWrites(db,{...job(id),...overrides},page,
+      value === undefined ? [] : [record(id,canonical,payer,hour,value)]));
+  }
+  const ledger = (hour=23) => sql.prepare(`SELECT connection_id FROM cost_records m WHERE reported_cost IS NOT NULL
+    AND observed_at <= ? AND ${activeGitHubOrganizationLedgerDay('?')} ORDER BY connection_id`).all(receive(hour),receive(hour)).map(r=>r.connection_id);
+  const observations = () => sql.prepare(`SELECT connection_id,resource_id FROM observations m WHERE ${activeGitHubOrganizationDay()}
+    ORDER BY connection_id,resource_id`).all().map(Object.values);
+  const markers = () => sql.prepare(`SELECT connection_id,completeness,observed_at FROM cost_records
+    WHERE mapping_version='github/organization-absence' ORDER BY observed_at`).all().map(Object.values);
+
+  await amount('app',legacy,payer,1,one);
+  await amount('other',legacy,different,1,'4');
+  await amount('pat',legacy,null,1,'3');
+  await amount('person','user/101',await accountKey('github','user/101'),1,'2');
+  await receipt('peer',1,'complete',two);
+  assert.deepEqual(markers(),[],'a detached complete record must match a retained receipt before comparing peers');
+  await amount('peer',canonical,payer,2,one);
+  await receipt('peer',2,'complete',one);
+  assert.deepEqual(ledger(1),['app','other','pat','person']);
+  assert.deepEqual(ledger(2),['other','pat','peer','person']);
+  assert.deepEqual(observations(),[['other',legacy],['pat',legacy],['peer',canonical],['person','user/101']]);
+
+  await receipt('app',3,'unknown',undefined,{leaseToken:'stale'});
+  await receipt('app',3,'partial',undefined,{generation:5});
+  await receipt('app',3,'unknown',undefined,{historyDate:day});
+  assert.deepEqual(markers(),[]);
+  await receipt('app',3,'unknown');
+  await receipt('app',3,'partial');
+  await receipt('app',2,'unknown');
+  assert.deepEqual(markers(),[['app','partial',receive(3)]]);
+  assert.deepEqual(ledger(),['other','pat','person']);
+  assert.deepEqual(ledger(2),['other','pat','peer','person']);
+
+  await amount('app',legacy,payer,4,one);
+  await amount('app',canonical,payer,4,one);
+  await receipt('app',4,'complete',one);
+  assert.deepEqual(ledger(),['app','other','pat','person']);
+  assert.deepEqual(observations(),[['app',canonical],['other',legacy],['pat',legacy],['person','user/101']]);
+  await amount('peer',canonical,payer,4,two);
+  await receipt('peer',4,'complete',two);
+  assert.deepEqual(ledger(),['other','pat','person']);
+  assert.deepEqual(markers(),[['app','partial',receive(3)],['peer','unknown',receive(4)]]);
+  await amount('peer',canonical,payer,5,'0');
+  await receipt('peer',5,'complete','0');
+  assert.deepEqual(ledger(),['other','pat','peer','person']);
+  assert.deepEqual(observations(),[['other',legacy],['pat',legacy],['peer',canonical],['person','user/101']]);
+  await amount('peer',canonical,payer,5,two);
+  await receipt('peer',5,'complete',two);
+  assert.deepEqual(ledger(),['other','pat','person']);
+  assert.equal(sql.prepare("SELECT reported_cost FROM cost_records WHERE connection_id='peer' AND mapping_version='github/1'").get()?.reported_cost,'0');
+  await amount('app',legacy,payer,6,'-4');
+  await amount('app',canonical,payer,6,'-5');
+  await receipt('app',6,'complete','-5');
+  assert.deepEqual(markers().at(-1),['app','unknown',receive(6)],'a retained historical login can contradict the numeric key');
+  await amount('app',canonical,payer,7,'-5');
+  await receipt('app',7,'complete','-5');
+  assert.deepEqual(ledger(),['app','other','pat','person']);
+  const plan = sql.prepare('EXPLAIN QUERY PLAN SELECT * FROM observations m WHERE '+activeGitHubOrganizationDay())
+    .all().map(row=>row.detail).join('\n');
+  assert.match(plan,/SEARCH .*cost_records_github_organization_payer_day .*billing_account_key=\? AND charge_period_start=\? AND observed_at>/);
+});
+
+test('an organization absence requires its own successful summary and requested, completed UTC day',async () => {
+  using sql = new DatabaseSync(':memory:');
+  const db = d1(sql);
+  sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('app','github','App','connected',?,0,'lease')`).run(jobTime);
+  const job = {connectionId:'app',generation:0,leaseToken:'lease',observedAt:jobTime};
+  const receipt = {billingAccountId:'organization-id/101',observedAt:receive(1),completeness:'unknown' as const};
+  const window = {start:day,end:'2026-11-24',accountReceipt:receipt};
+  const summary = {id:'usage_summary',status:'no_data' as const};
+  for (const [source,scope] of [
+    [{id:'personal_usage_summary',status:'no_data'},window],
+    [{id:'ai_credit_usage',status:'no_data'},window],
+    [{id:'budgets',status:'no_data'},window],
+    [{id:'usage_summary',status:'unavailable'},window],
+    [summary,{...window,accountReceipt:{...receipt,billingAccountId:'organization/example'}}],
+    [summary,{...window,accountReceipt:{...receipt,billingAccountId:'user/101'}}],
+    [summary,{...window,accountReceipt:{...receipt,billingAccountId:'organization-id/0101'}}],
+    [summary,{...window,start:'2026-11-22',end:day}],
+    [summary,{...window,accountReceipt:{...receipt,observedAt:day+'T23:59:59.999Z'}}],
+    [summary,{...window,accountReceipt:{...receipt,completeness:'complete'}}],
+  ] as const) {
+    await db.batch(await githubOrganizationCoverageWrites(db,job,{observations:[],sources:[source],completedDailyCostWindow:scope},[]));
+  }
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cost_records').get()?.n,0);
 });

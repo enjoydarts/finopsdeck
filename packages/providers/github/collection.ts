@@ -2,13 +2,13 @@ import { createProviderHttp, decimal, object, previousUtcDay, ProviderError, val
   type CollectionPage, type CollectionSource, type Manifest } from '../../plugin-sdk/src/index.ts'
 import { observations, type Adapter } from '../src/collectors.ts'
 import { githubAccountIdPattern, githubAiMetricIds, githubAiUsageAdapter, githubBudgetMetricIds, githubBudgetPage, githubBudgetsAdapter,
-  githubLoginPattern, githubMaxBudgetPages, githubPersonalCreditsSource, githubPersonalReports, githubPersonalSummarySource,
+  githubLoginPattern, githubMaxBudgetPages, githubOrganizationSummarySource, githubPersonalCreditsSource, githubPersonalReports, githubPersonalSummarySource, isGitHubOrganizationId,
   githubSummaryMetricIds, githubUsageSummaryAdapter } from './billing.ts'
 
 type Report = {id:string;adapter:Adapter;metricIds:readonly string[]}
 const organizationReports: readonly Report[] = [
   {id:'ai_credit_usage',adapter:githubAiUsageAdapter,metricIds:githubAiMetricIds},
-  {id:'usage_summary',adapter:githubUsageSummaryAdapter,metricIds:githubSummaryMetricIds}
+  {id:githubOrganizationSummarySource,adapter:githubUsageSummaryAdapter,metricIds:githubSummaryMetricIds}
 ]
 const budgetReport = {id:'budgets',adapter:githubBudgetsAdapter,metricIds:githubBudgetMetricIds}
 const dailyCostMetricId = 'github.daily_metered_cost'
@@ -59,31 +59,37 @@ function reportError(cause: unknown, personal: boolean) {
 
 async function collectReports(manifest: Manifest, credentials: Record<string,string>, asOf: string,
   fetcher: typeof fetch, resourceId: string, reports: readonly Report[], personal: boolean,
-  receivedAt?: () => string): Promise<CollectionPage> {
-  const ctx = {manifest,asOf,resourceId}
+  receivedAt?: () => string, verifiedOrganizationId?: string): Promise<CollectionPage> {
+  // The decoder checks the requested login even when the ledger uses the verified installation account ID.
+  const summaryResourceId = personal ? resourceId : verifiedOrganizationId ? 'organization-id/' + verifiedOrganizationId : undefined
+  const ctx = {manifest,asOf,resourceId,summaryResourceId}
   const results = await Promise.allSettled(reports.map(async ({id,adapter}) => {
     const http = createProviderHttp(manifest,adapter,credentials,fetcher,undefined,asOf)
     const payload: Record<string,unknown> = adapter === githubBudgetsAdapter ? await readBudgets(http) : object(await http.get())
     const raw = adapter.decode(payload,ctx)
-    const points = raw.length ? observations(ctx,raw) : []
+    let points = raw.length ? observations(ctx,raw) : []
+    if (personal) points = points.map(point => point.resourceId === resourceId ? {...point,coverage:'account'} : point)
     let window: CollectionPage['completedDailyCostWindow']
-    if (personal && id === githubPersonalSummarySource && Array.isArray(payload.usageItems)) {
+    if (summaryResourceId && (id === githubPersonalSummarySource || id === githubOrganizationSummarySource) && Array.isArray(payload.usageItems)) {
       const {periodStart,periodEnd} = previousUtcDay(asOf)
-      const hasTotal = points.some(point => point.metricId === dailyCostMetricId && point.resourceId === resourceId)
+      const observedAt = receivedAt?.() ?? asOf
+      if (verifiedOrganizationId) {
+        for (const point of points) if (point.coverage === 'resource') point.observedAt = observedAt
+      }
+      const total = points.find(point => point.metricId === dailyCostMetricId && point.resourceId === summaryResourceId)
+      if (total) {
+        total.observedAt = observedAt
+        total.costEvidence = {billingAccountId:verifiedOrganizationId ?? resourceId}
+      }
       window = {
         start:periodStart.slice(0,10),end:periodEnd.slice(0,10),
         accountReceipt:{
-          billingAccountId:resourceId,observedAt:receivedAt?.() ?? asOf,
-          completeness:hasTotal ? 'complete' : payload.usageItems.length ? 'partial' : 'unknown'
+          billingAccountId:summaryResourceId,observedAt,
+          completeness:total ? 'complete' : payload.usageItems.length ? 'partial' : 'unknown'
         }
       }
     }
-    const observedAt = window?.accountReceipt?.observedAt
-    return {window,points:personal ? points.map(point => point.resourceId !== resourceId ? point : {
-      ...point,coverage:'account' as const,
-      ...(point.metricId === dailyCostMetricId && observedAt !== undefined
-        ? {observedAt,costEvidence:{billingAccountId:resourceId}} : {})
-    }) : points}
+    return {window,points}
   }))
   const points: CollectionPage['observations'][number][] = []
   const sources: CollectionSource[] = []
@@ -113,7 +119,7 @@ async function collectReports(manifest: Manifest, credentials: Record<string,str
 
 /** Both historical reads and organization connection validation omit the current budget list. */
 export async function collectGitHubBilling(manifest: Manifest, credentials: Record<string,string>, asOf: string,
-  fetcher: typeof fetch, kind: 'snapshot' | 'usage', receivedAt?: () => string): Promise<CollectionPage> {
+  fetcher: typeof fetch, kind: 'snapshot' | 'usage', receivedAt?: () => string, verifiedOrganizationId?: string): Promise<CollectionPage> {
   if (credentials.username !== undefined || credentials.githubUserId !== undefined) {
     const account = await readPersonalAccount(manifest,credentials,fetcher).catch(cause => {
       const error = reportError(cause,true)
@@ -126,7 +132,8 @@ export async function collectGitHubBilling(manifest: Manifest, credentials: Reco
   if (!githubLoginPattern.test(credentials.organization ?? '')) throw new ProviderError('invalid_credentials')
   const resourceId = 'organization/' + credentials.organization!.toLowerCase()
   const reports = kind === 'snapshot' ? [...organizationReports,budgetReport] : organizationReports
-  return collectReports(manifest,credentials,asOf,fetcher,resourceId,reports,false)
+  return collectReports(manifest,credentials,asOf,fetcher,resourceId,reports,false,receivedAt,
+    isGitHubOrganizationId(verifiedOrganizationId) ? verifiedOrganizationId : undefined)
 }
 
 export async function validateGitHubPersonal(manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch) {

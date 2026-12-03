@@ -89,6 +89,12 @@
                 <form method="POST" action={data.oauthActions[connection.id]}>
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <input type="hidden" name="label" value={connection.label} />
+                  {#if connection.providerId === 'github'}
+                    <label class="field">
+                      <span>{t(locale, 'connections.githubRenamedOrganization')}</span>
+                      <input name="organization" maxlength="39" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                    </label>
+                  {/if}
                   <button class="button button-secondary button-compact" type="submit">
                     {t(locale, 'connections.reauthorizeProvider', { provider: providerName(locale, connection.providerId) })}
                   </button>

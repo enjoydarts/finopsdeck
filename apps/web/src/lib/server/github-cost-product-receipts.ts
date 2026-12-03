@@ -1,11 +1,15 @@
 import type { CostRecord, ProviderObservation } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
-import { githubAccountIdPattern, githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
+import { githubAccountIdPattern, githubOrganizationSummaryUrl, githubPersonalSummaryUrl,
+  isGitHubOrganizationId } from '../../../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { dimensionId } from '../../../../../packages/providers/src/usage-quantities.ts';
 import type { CollectionJob } from './collector.ts';
 import type { DailyCostReading } from './daily-cost-evidence.ts';
-import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { githubPersonalMeteredMetric as meteredMetric, validGitHubCostAmount } from './github-cost-coverage.ts';
+import { activeGitHubOrganizationLedgerDay } from './github-organization-cost-coverage.ts';
+
+export { validGitHubCostAmount } from './github-cost-coverage.ts';
 
 type Job = Pick<CollectionJob,'connectionId'|'generation'|'leaseToken'|'historyDate'>;
 type Product = {id:string;label:string;amount:string};
@@ -15,9 +19,6 @@ const maxDayBytes = 16 * 1024;
 const maxReadBytes = 512 * 1024;
 const maxComparisonDays = 64;
 const encoder = new TextEncoder();
-const personalPayer = (id: string) => id.startsWith('user/') && githubAccountIdPattern.test(id.slice(5));
-export const validGitHubCostAmount = (value: unknown): value is string => typeof value === 'string' && value.length <= 228 &&
-  value !== '-0' && /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/.test(value);
 const validInstant = (value: string) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const validWindow = (start: string,end: string,observedAt: string) => start.endsWith('T00:00:00.000Z') &&
   validInstant(start) && validInstant(end) && Date.parse(end)-Date.parse(start) === dayMilliseconds &&
@@ -25,6 +26,16 @@ const validWindow = (start: string,end: string,observedAt: string) => start.ends
 const productId = (label: string) => 'product/' + encodeURIComponent(label.toLowerCase());
 const validLabel = (value: unknown): value is string => typeof value === 'string' && value.length > 0 &&
   value.length <= 1024 && !/[\x00-\x1f\x7f]/.test(value);
+
+function summaryPayer(resourceId: string) {
+  const [kind,id] = resourceId.split('/');
+  if (!id || resourceId !== `${kind}/${id}`) return null;
+  if (kind === 'user' && githubAccountIdPattern.test(id)) return {billingAccountId:resourceId,sourceRef:githubPersonalSummaryUrl};
+  if (kind === 'organization-id' && isGitHubOrganizationId(id)) return {billingAccountId:id,sourceRef:githubOrganizationSummaryUrl};
+  return null;
+}
+
+const recordKey = (resourceId: string,start: string,end: string) => JSON.stringify([meteredMetric,resourceId,'USD',start,end]);
 
 function productLabel(resourceId: string,payer: string) {
   if (!resourceId.startsWith(payer+'/')) return null;
@@ -69,33 +80,34 @@ function productDetails(points: readonly ProviderObservation[], account: Provide
   return encoder.encode(encoded).byteLength <= maxDayBytes ? encoded : null;
 }
 
-const personalLedgerRecord = `m.metric_id = '${githubPersonalMeteredMetric}' AND m.resource_id IS NULL
+const summaryLedgerRecord = `m.metric_id = '${meteredMetric}' AND m.resource_id IS NULL
   AND m.scope = 'account' AND m.grain = 'daily' AND m.mapping_version = 'github/1'
-  AND m.source_type = 'provider_api' AND m.source_ref = '${githubPersonalSummaryUrl}'
+  AND m.source_type = 'provider_api'
   AND m.source_revision IS NULL AND m.billing_currency = 'USD' AND m.completeness = 'complete' AND m.billed_cost IS NULL`;
 
 export async function githubCostProductReceiptWrites(db:D1Database,job:Job,records:readonly CostRecord[],
   points:readonly ProviderObservation[]): Promise<D1PreparedStatement[]> {
-  const accounts = points.filter(point => point.metricId === githubPersonalMeteredMetric);
+  const accounts = points.filter(point => point.metricId === meteredMetric);
   if (accounts.length !== 1) return [];
   const account = accounts[0]!;
   const {resourceId,periodStart,periodEnd,observedAt} = account;
-  if (!personalPayer(resourceId) || account.costEvidence?.billingAccountId !== resourceId || !periodStart || !periodEnd ||
+  const payer = summaryPayer(resourceId);
+  if (!payer || account.costEvidence?.billingAccountId !== payer.billingAccountId || !periodStart || !periodEnd ||
       !validWindow(periodStart,periodEnd,observedAt) || job.historyDate !== undefined && job.historyDate !== periodStart.slice(0,10) ||
       account.currency !== 'USD' || account.source !== 'api' || account.quality !== 'actual' ||
       account.kind !== 'cost' || account.unit !== 'money' || account.coverage !== 'account' ||
       account.completeness !== 'complete' || !validGitHubCostAmount(account.value)) return [];
 
-  const sourceKey = JSON.stringify([githubPersonalMeteredMetric,resourceId,'USD',periodStart,periodEnd]);
+  const sourceKey = recordKey(resourceId,periodStart,periodEnd);
   const money = records.filter(record => record.connectionId === job.connectionId && record.sourceRecordKey === sourceKey);
   if (money.length !== 1) return [];
   const record = money[0]!;
   if (record.reportedCost !== account.value || record.billedCost !== null || record.billingCurrency !== 'USD' ||
-      record.metricId !== githubPersonalMeteredMetric || record.resourceId !== null || record.scope !== 'account' ||
+      record.metricId !== meteredMetric || record.resourceId !== null || record.scope !== 'account' ||
       record.grain !== 'daily' || record.completeness !== 'complete' || record.mappingVersion !== 'github/1' ||
-      record.sourceType !== 'provider_api' || record.sourceRef !== githubPersonalSummaryUrl || record.sourceRevision !== null ||
+      record.sourceType !== 'provider_api' || record.sourceRef !== payer.sourceRef || record.sourceRevision !== null ||
       record.chargePeriodStart !== periodStart || record.chargePeriodEnd !== periodEnd || record.observedAt !== observedAt ||
-      record.billingAccountKey !== await accountKey('github',resourceId)) return [];
+      record.billingAccountKey !== await accountKey('github',payer.billingAccountId)) return [];
 
   const details = productDetails(points,account);
   const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
@@ -106,7 +118,7 @@ export async function githubCostProductReceiptWrites(db:D1Database,job:Job,recor
     SELECT c.id,m.source_record_key,m.observed_at,? FROM connections c JOIN cost_records m ON m.connection_id = c.id
     WHERE c.id = ? AND c.provider_id = 'github' AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
       AND m.source_record_key = ? AND m.observed_at = ? AND m.charge_period_start = ? AND m.charge_period_end = ?
-      AND m.billing_account_key = ? AND m.reported_cost = ? AND ${personalLedgerRecord} ${historyGuard}
+      AND m.billing_account_key = ? AND m.reported_cost = ? AND m.source_ref = ? AND ${summaryLedgerRecord} ${historyGuard}
       AND (? OR EXISTS (SELECT 1 FROM github_cost_product_receipts previous
         WHERE previous.connection_id = c.id AND previous.source_record_key = m.source_record_key AND previous.observed_at = m.observed_at))
     ON CONFLICT (connection_id,source_record_key) DO UPDATE SET observed_at = excluded.observed_at,
@@ -114,7 +126,7 @@ export async function githubCostProductReceiptWrites(db:D1Database,job:Job,recor
     WHERE excluded.observed_at > github_cost_product_receipts.observed_at OR
       (excluded.observed_at = github_cost_product_receipts.observed_at AND excluded.details <> github_cost_product_receipts.details)`)
     .bind(details ?? '[]',job.connectionId,job.generation,job.leaseToken,sourceKey,observedAt,periodStart,periodEnd,record.billingAccountKey,
-      record.reportedCost,...(job.historyDate ? [job.historyDate] : []),Number(details !== null))];
+      record.reportedCost,payer.sourceRef,...(job.historyDate ? [job.historyDate] : []),Number(details !== null))];
 }
 
 function readProducts(details:string,expectedAmount:string): Product[] | null {
@@ -143,25 +155,31 @@ export async function loadGitHubCostProducts(db:D1Database,connectionId:string,
       receipts.some(row => row.sourceRecordKey.length > 512 || row.currency !== 'USD' || !validGitHubCostAmount(row.amount) ||
         !validWindow(row.chargeStart,row.chargeEnd,row.observedAt))) return null;
 
-  const query = `WITH requested AS (
-      SELECT CAST(key AS INTEGER) AS position,value ->> 0 AS source_key,value ->> 1 AS observed_at,
-        value ->> 2 AS starts,value ->> 3 AS ends,value ->> 4 AS amount FROM json_each(?1)
-    ), matched AS MATERIALIZED (
-      SELECT q.position,p.details FROM requested q
-      JOIN cost_records m ON m.connection_id = ?2 AND m.source_record_key = q.source_key AND m.observed_at = q.observed_at
-        AND m.charge_period_start = q.starts AND m.charge_period_end = q.ends AND m.reported_cost = q.amount
-        AND ${personalLedgerRecord}
-      JOIN github_cost_product_receipts p ON p.connection_id = m.connection_id
-        AND p.source_record_key = m.source_record_key AND p.observed_at = m.observed_at
-    ), size AS (
-      SELECT COUNT(*) AS rows,SUM(length(CAST(details AS BLOB))) AS bytes FROM matched
-    ) SELECT position,details FROM matched CROSS JOIN size
-      WHERE size.rows = ?3 AND size.bytes <= ?4 ORDER BY position`;
-
   try {
+    const sourceKey: unknown = JSON.parse(receipts[0]!.sourceRecordKey);
+    if (!Array.isArray(sourceKey) || typeof sourceKey[1] !== 'string') return null;
+    const resourceId = sourceKey[1];
+    const payer = summaryPayer(resourceId);
+    if (!payer || receipts.some(row => row.sourceRecordKey !== recordKey(resourceId,row.chargeStart,row.chargeEnd))) return null;
+    const activeDay = payer.sourceRef === githubOrganizationSummaryUrl ? 'AND '+activeGitHubOrganizationLedgerDay(undefined,'m') : '';
+    const query = `WITH requested AS (
+        SELECT CAST(key AS INTEGER) AS position,value ->> 0 AS source_key,value ->> 1 AS observed_at,
+          value ->> 2 AS starts,value ->> 3 AS ends,value ->> 4 AS amount FROM json_each(?1)
+      ), matched AS MATERIALIZED (
+        SELECT q.position,p.details FROM requested q
+        JOIN cost_records m ON m.connection_id = ?2 AND m.source_record_key = q.source_key AND m.observed_at = q.observed_at
+          AND m.charge_period_start = q.starts AND m.charge_period_end = q.ends AND m.reported_cost = q.amount
+          AND m.source_ref = ?5 AND m.billing_account_key = ?6 AND ${summaryLedgerRecord} ${activeDay}
+        JOIN github_cost_product_receipts p ON p.connection_id = m.connection_id
+          AND p.source_record_key = m.source_record_key AND p.observed_at = m.observed_at
+      ), size AS (
+        SELECT COUNT(*) AS rows,SUM(length(CAST(details AS BLOB))) AS bytes FROM matched
+      ) SELECT position,details FROM matched CROSS JOIN size
+        WHERE size.rows = ?3 AND size.bytes <= ?4 ORDER BY position`;
     const {results} = await db.prepare(query)
       .bind(JSON.stringify(receipts.map(row => [row.sourceRecordKey,row.observedAt,row.chargeStart,row.chargeEnd,row.amount])),
-        connectionId,receipts.length,maxReadBytes).all<{position:number;details:string}>();
+        connectionId,receipts.length,maxReadBytes,payer.sourceRef,await accountKey('github',payer.billingAccountId))
+      .all<{position:number;details:string}>();
     if (results.length !== receipts.length) return null;
 
     const products: Product[][] = [];

@@ -436,6 +436,7 @@
   "connections.githubPersonalKeyUpdated": "个人访问令牌已更新。",
   "connections.githubRegisterExplanation": "组织所有者需要注册并安装具有组织 Administration 只读权限的私有 GitHub App。FinOpsDeck 实例需要公开的 HTTPS 地址。",
   "connections.githubRegisterFailed": "无法连接 GitHub App。请检查组织、安装状态和账单访问权限，然后重试。",
+  "connections.githubRenamedOrganization": "新组织名称（仅在更名时填写）",
   "connections.githubRegisterTitle": "注册 GitHub App",
   "connections.label": "连接名称",
   "connections.lastError": "最近一次采集错误",

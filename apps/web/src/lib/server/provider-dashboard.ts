@@ -1,5 +1,5 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
-import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
+import { activeGitHubCostDay } from './github-organization-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
 import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
@@ -241,7 +241,7 @@ const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding'
   AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
-  AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()} AND ${activeVercelTeamObservation()}
+  AND ${auditedCostObservations} AND ${activeGitHubCostDay()} AND ${activeVercelTeamObservation()}
   AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {

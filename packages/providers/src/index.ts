@@ -167,7 +167,7 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
 
 /** Collect one snapshot page using only the provider's reviewed route. */
 export async function collectProviderPage(id: string, credentials: Record<string,string>, asOf: string, cursor?: string,
-  fetcher: typeof fetch = fetch, receivedAt?: () => string): Promise<CollectionPage> {
+  fetcher: typeof fetch = fetch, receivedAt?: () => string, verifiedGitHubOrganizationId?: string): Promise<CollectionPage> {
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
@@ -276,7 +276,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   }
   if (id === 'github') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot',receivedAt)
+    return collectGitHubBilling(plugin.manifest,credentials,now,fetcher,'snapshot',receivedAt,verifiedGitHubOrganizationId)
   }
   if (id === 'twilio' && credentials.billingGroupId) {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -414,7 +414,7 @@ export function providerHistoryFloor(id: string, now: number) {
 
 export async function collectProviderHistory(
   id: string, credentials: Record<string,string>, date: string, observedAt: string, fetcher: typeof fetch = fetch, cursor?:string,
-  receivedAt?: () => string
+  receivedAt?: () => string, verifiedGitHubOrganizationId?: string
 ): Promise<CollectionPage> {
   const declared = findProvider(id)
   if (!declared) throw new ProviderError('unknown_provider')
@@ -510,11 +510,14 @@ export async function collectProviderHistory(
   if (id === 'vercel') return collectVercelBilling(declared,credentials,reportingDayEnd,fetcher,now,receivedAt)
   if (id === 'anthropic') return collectAnthropicHistory(declared,credentials,end,now,fetcher,receivedAt)
   if (id === 'github') {
-    const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage',receivedAt ?? (() => now))
+    const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage',receivedAt ?? (() => now),verifiedGitHubOrganizationId)
     const receipt = result.completedDailyCostWindow?.accountReceipt
-    return {...result,observations:result.observations.map(point =>
-      point.metricId === 'github.daily_metered_cost' && point.resourceId === receipt?.billingAccountId
-        ? point : {...point,observedAt:now})}
+    const organization = receipt?.billingAccountId.startsWith('organization-id/') ? receipt.billingAccountId : undefined
+    return {...result,observations:result.observations.map(point => {
+      const accountCost = point.metricId === 'github.daily_metered_cost' && point.resourceId === receipt?.billingAccountId
+      const organizationSku = organization && point.resourceId.startsWith(organization + '/')
+      return accountCost || organizationSku ? point : {...point,observedAt:now}
+    })}
   }
   if (id === 'oci') return collectOciUsage(declared,credentials,now,end,fetcher,'history')
   if (id === 'leaseweb') {

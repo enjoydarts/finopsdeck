@@ -1,7 +1,8 @@
 import { createToken, decryptCredentials, digestToken, encryptCredentials, isToken } from '../../../../../packages/core/src/security.ts';
 import { githubRateLimitError, object, ProviderError, type CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectGitHubBilling } from '../../../../../packages/providers/github/collection.ts';
-import { collectProviderPage, findProvider, syncProviderPage } from '../../../../../packages/providers/src/index.ts';
+import { isGitHubOrganizationId as savedId } from '../../../../../packages/providers/github/billing.ts';
+import { collectProviderHistory, collectProviderPage, findProvider } from '../../../../../packages/providers/src/index.ts';
 import { ReauthorizationRequired } from './digitalocean-oauth.ts';
 import { connectionLimit } from './connection-limit.ts';
 import { readBoundedBody } from './request-body.ts';
@@ -28,10 +29,6 @@ function slug(value: unknown): value is string {
 
 function numericId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-function savedId(value: unknown): value is string {
-  return typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) && numericId(Number(value));
 }
 
 function expectedPermissions(value: unknown) {
@@ -265,25 +262,19 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
   return id;
 }
 
-function withBillingAccount(page: CollectionPage, accountId: string | undefined): CollectionPage {
-  if (!savedId(accountId)) return page;
-  return {...page,observations:page.observations.map(point => point.metricId === 'github.daily_metered_cost'
-    ? {...point,costEvidence:{...point.costEvidence,billingAccountId:accountId}} : point)};
-}
-
-export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
+export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string,
+  fetcher: typeof fetch = fetch, receivedAt?: () => string): Promise<CollectionPage> {
   const credentials = await githubReadCredentials(values,fetcher);
   try {
-    const page = await collectProviderPage('github', credentials, asOf, undefined, fetcher);
-    return withBillingAccount(page,values.accountId);
+    return await collectProviderPage('github',credentials,asOf,undefined,fetcher,receivedAt,values.accountId);
   } catch (error) {
     if (error instanceof ProviderError && error.code === 'unauthorized') throw new ReauthorizationRequired(error.sources);
     throw error;
   }
 }
 
-export async function collectGitHubAppHistory(values: Values, date: string, observedAt: string, fetcher: typeof fetch = fetch): Promise<CollectionPage> {
+export async function collectGitHubAppHistory(values: Values, date: string, observedAt: string,
+  fetcher: typeof fetch = fetch, receivedAt?: () => string): Promise<CollectionPage> {
   const credentials = await githubReadCredentials(values,fetcher);
-  const page = await syncProviderPage('github',credentials,{kind:'history',date,observedAt},fetcher);
-  return withBillingAccount(page,values.accountId);
+  return collectProviderHistory('github',credentials,date,observedAt,fetcher,undefined,receivedAt,values.accountId);
 }
