@@ -4,7 +4,7 @@ import {capabilityKeys,validateMetricDefinition,type CapabilityKey,type Capabili
 import type {CollectionPage,Manifest} from '../../plugin-sdk/src/types.ts'
 import {findProvider,isPrimaryMetric} from './catalog.ts'
 import {providerAccessRequirements} from './provider-access.ts'
-import {ociReportedCostForecast,utcDailyVariableCostMetrics} from './forecast-sources.ts'
+import {utcDailyReportedCostSources,utcDailyVariableCostMetrics} from './forecast-sources.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
 import {isCostObservation} from './observations.ts'
@@ -35,7 +35,8 @@ const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const scalewayConsumptionDocs = 'https://www.scaleway.com/en/developers/api/billing/consumption'
 const scalewayInvoiceDocs = 'https://www.scaleway.com/en/developers/api/billing/invoices'
-const forecastMetrics = new Set<string>([...utcDailyVariableCostMetrics,ociReportedCostForecast.metricId])
+const forecastMetrics = new Set<string>([...utcDailyVariableCostMetrics,
+  ...Object.values(utcDailyReportedCostSources).map(source=>source.metricId)])
 const neonDailyMetrics = new Set<string>(neonConsumptionFields.map(([,key]) => key))
 const organizationBillingProviders = new Set(['aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog'])
 // Grain and scope of each primary adapter that reads a historical partition.

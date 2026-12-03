@@ -4,13 +4,21 @@
   import { providerText } from '$lib/providers';
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 
-  let { locale, report, choices, selected, invalidSelection, scopeParams }: {
+  type ScopePicker = {
+    choices: { id: string; label: string }[];
+    selected?: string;
+    invalid: boolean;
+    params: [string, string][];
+  };
+
+  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
     selected?: string;
     invalidSelection: boolean;
     scopeParams: [string, string][];
+    openaiScope: ScopePicker;
   } = $props();
 
   const reasonKeys = {
@@ -26,46 +34,59 @@
     unavailable: 'forecast.ociUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const openaiStates = {
+    no_connection: 'forecast.openaiConnectionMissing',
+    ambiguous_scope: 'forecast.openaiAmbiguous',
+    unavailable: 'forecast.openaiUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   let ociCoverage = $derived(report.ociCoverage);
+  let openaiCoverage = $derived(report.openaiCoverage);
   let showExpectedDay = $derived(ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length > 0 ||
     report.rows.some(row => row.providerId === 'oci' && row.forecast === null));
   let currencyList = $derived(new Intl.ListFormat(locale));
-  let retainedQuery = $derived(new URLSearchParams(scopeParams).toString());
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }));
   let hasFixedCosts = $derived(report.rows.some(row => row.fixedCosts !== null));
   const lastIncludedDay = (end: string) => new Date(Date.parse(end) - 86_400_000).toISOString().slice(0, 10);
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
 </script>
 
-<section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}>
-  <header class="panel-heading">
-    <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
-    <time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
-  </header>
-  <p class="panel-note">{t(locale, 'forecast.description')}</p>
-  {#if hasFixedCosts}<p class="panel-note">{t(locale, 'contracts.forecastHelp')}</p>{/if}
-  {#if choices.length || selected || invalidSelection}
+{#snippet scopePicker(parameter: 'forecastConnection' | 'openaiForecastConnection', label: 'forecast.ociConnection' | 'forecast.openaiConnection', scope: ScopePicker)}
+  {#if scope.choices.length || scope.selected || scope.invalid}
+    {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     <form method="GET" action="/costs#forecast-title" class="scope-picker">
-      {#each scopeParams as field (field)}
+      {#each scope.params as field (field)}
         <input type="hidden" name={field[0]} value={field[1]} />
       {/each}
-      {#if choices.length}
+      {#if scope.choices.length}
         <label class="field">
-          <span>{t(locale, 'forecast.ociConnection')}</span>
-          <select name="forecastConnection" value={choices.some(choice => choice.id === selected) ? selected : ''} required>
+          <span>{t(locale, label)}</span>
+          <select name={parameter} value={scope.choices.some(choice => choice.id === scope.selected) ? scope.selected : ''} required>
             <option value="" disabled>{t(locale, 'common.connection')}</option>
-            {#each choices as connection (connection.id)}
+            {#each scope.choices as connection (connection.id)}
               <option value={connection.id}>{connection.label}</option>
             {/each}
           </select>
         </label>
         <button class="button button-secondary" type="submit">{t(locale, 'common.apply')}</button>
       {/if}
-      {#if selected || invalidSelection}
-        <a href={'/costs' + (retainedQuery ? '?' + retainedQuery : '') + '#forecast-title'}>{t(locale, 'common.clear')}</a>
+      {#if scope.selected || scope.invalid}
+        <a href={'/costs' + (retainedQuery ? '?' + retainedQuery : '') + '#forecast-title'}
+          aria-label={t(locale, 'common.clear') + ' · ' + t(locale, label)}>{t(locale, 'common.clear')}</a>
       {/if}
     </form>
   {/if}
+{/snippet}
+
+<section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
+  data-openai-forecast-state={openaiCoverage.state}>
+  <header class="panel-heading">
+    <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
+    <time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
+  </header>
+  <p class="panel-note">{t(locale, 'forecast.description')}</p>
+  {#if hasFixedCosts}<p class="panel-note">{t(locale, 'contracts.forecastHelp')}</p>{/if}
+  {@render scopePicker('forecastConnection', 'forecast.ociConnection', {choices, selected, invalid: invalidSelection, params: scopeParams})}
   {#if invalidSelection}
     <p class="panel-note" role="status">{t(locale, 'error.invalidForm')}</p>
   {/if}
@@ -91,10 +112,41 @@
       <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
     </p>
   {/if}
+  {@render scopePicker('openaiForecastConnection', 'forecast.openaiConnection', openaiScope)}
+  {#if openaiScope.invalid}
+    <p class="panel-note" role="status">{t(locale, 'forecast.openaiInvalidSelection')}</p>
+  {/if}
+  {#if !report.truncated && openaiCoverage.state !== 'no_connection'}
+    {#if openaiCoverage.state !== 'ready' && openaiCoverage.state !== 'waiting_for_period'}
+      <p class="panel-note" role="status">
+        {t(locale, openaiStates[openaiCoverage.state])}
+        {#if openaiCoverage.connection}
+          <a href={'/connections/' + encodeURIComponent(openaiCoverage.connection.id)}>{openaiCoverage.connection.label}</a>
+        {/if}
+      </p>
+    {/if}
+    {#if openaiCoverage.unavailableCurrencies.length}
+      <p class="panel-note" role="status" data-openai-unavailable-currencies={openaiCoverage.unavailableCurrencies.join(',')}>
+        {t(locale, 'forecast.openaiUnavailableCurrencies')} · {currencyList.format(openaiCoverage.unavailableCurrencies)}
+      </p>
+    {/if}
+    <p class="panel-note" role={openaiCoverage.state === 'waiting_for_period' ? 'status' : undefined}>
+      {t(locale, 'forecast.openaiPolicy')}
+    </p>
+    {#if openaiCoverage.expectedThrough}
+      {@const expectedDay = lastIncludedDay(openaiCoverage.expectedThrough)}
+      <p class="panel-note">{t(locale, 'forecast.openaiExpectedDay')} ·
+        <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+      </p>
+    {/if}
+  {:else if !report.truncated && openaiScope.selected}
+    <p class="panel-note" role="status">{t(locale, openaiStates.no_connection)}</p>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
-    {#if ociCoverage.state === 'ready' || (ociCoverage.state === 'no_connection' && !selected)}
+    {#if (ociCoverage.state === 'ready' || (ociCoverage.state === 'no_connection' && !selected)) &&
+      (openaiCoverage.state === 'ready' || (openaiCoverage.state === 'no_connection' && !openaiScope.selected && !openaiScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
     {/if}
   {:else}

@@ -1,5 +1,5 @@
 import { forecastCost, type Forecast } from '../../../../../packages/pricing/src/index.ts';
-import { ociReportedCostForecast, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
+import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadDailyCostEvidence } from './daily-cost-evidence.ts';
 
 interface Series {
@@ -28,40 +28,43 @@ type Projection = Series & Omit<Forecast, 'reason'> & {
 };
 
 const day = 86_400_000;
-const ociPublicationDelayDays = 2;
 const seriesLimit = 100;
 const sampleLimit = 31 * seriesLimit;
 const isoDate = (date: Date | string) => (typeof date === 'string' ? date : date.toISOString()).slice(0, 10);
 
-export interface OciForecastCoverage {
+export interface ReportedForecastCoverage {
   state: 'ready' | 'no_connection' | 'ambiguous_scope' | 'waiting_for_period' | 'unavailable' | 'too_many';
   connection: {id:string;label:string} | null;
   expectedThrough: string | null;
   unavailableCurrencies: string[];
 }
 
-async function loadOciForecast(db: D1Database, now: Date, periodStart: string, periodEnd: string, connectionId?: string|null): Promise<{
-  ociCoverage: OciForecastCoverage;
+async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDailyReportedCostSources,
+  now: Date, periodStart: string, periodEnd: string, connectionId?: string|null): Promise<{
+  coverage: ReportedForecastCoverage;
   rows: Projection[];
 }> {
   if (connectionId === null) {
-    return {ociCoverage:{state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},rows:[]};
+    return {coverage:{state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},rows:[]};
   }
-  const matureThrough = isoDate(new Date(Date.parse(isoDate(now)) - ociPublicationDelayDays * day));
+  const {providerId,metricId,sourceRef,maturityDays} = utcDailyReportedCostSources[provider];
+  const maturity = maturityDays * day;
+  const matureThrough = isoDate(new Date(Date.parse(isoDate(now)) - maturity));
   const end = matureThrough > periodStart ? matureThrough : periodStart;
-  const {providerId,metricId,sourceRef} = ociReportedCostForecast;
   const evidence = await loadDailyCostEvidence(db,{
     provider:providerId,start:periodStart,end,observedThrough:now.toISOString(),connectionId
   });
   const {connection} = evidence;
   const expectedThrough = connection && end > periodStart ? end : null;
-  const empty = (state: OciForecastCoverage['state'], unavailableCurrencies: string[] = []) =>
-    ({ociCoverage:{state,connection,expectedThrough,unavailableCurrencies},rows:[]});
+  const empty = (state: ReportedForecastCoverage['state'], unavailableCurrencies: string[] = []) =>
+    ({coverage:{state,connection,expectedThrough,unavailableCurrencies},rows:[]});
   if (evidence.state !== 'ready') return empty(evidence.state);
   if (expectedThrough === null) return empty('waiting_for_period');
   // The SDK saves canonical decimal text. Refuse damaged values and leave
   // room for the arithmetic on up to 31 days to increase the precision.
-  const eligible = evidence.rows.filter(({amount}) => amount.length <= 228 && /^-?\d+(?:\.\d+)?$/.test(amount));
+  const eligible = evidence.rows.filter(({amount,observedAt,chargeEnd}) =>
+    amount.length <= 228 && /^-?\d+(?:\.\d+)?$/.test(amount) &&
+    Date.parse(observedAt) >= Date.parse(chargeEnd) + maturity);
   const byCurrency = Map.groupBy(eligible,row=>row.currency);
   const unavailableCurrencies = evidence.currencies.filter(currency=>!byCurrency.has(currency));
   if (!eligible.length) return empty('unavailable',unavailableCurrencies);
@@ -77,18 +80,19 @@ async function loadOciForecast(db: D1Database, now: Date, periodStart: string, p
         providerId,metricId,currency,sourceRef,resourceId:'account',coverage:'account',
         method:'utc_daily_reported_cost_run_rate',observedThrough:isoDate(last.chargeEnd),lastObservedAt};
     });
-  return {ociCoverage:{state:'ready',connection,expectedThrough,unavailableCurrencies},rows};
+  return {coverage:{state:'ready',connection,expectedThrough,unavailableCurrencies},rows};
 }
 
-export interface ForecastOptions { now?: Date; connectionId?: string; ociConnectionId?: string|null }
+export interface ForecastOptions { now?: Date; connectionId?: string; ociConnectionId?: string|null; openaiConnectionId?: string|null }
 
 export async function loadCurrentForecasts(db: D1Database, options: ForecastOptions = {}) {
   const now = options.now ?? new Date();
+  const connectionId = options.connectionId?.toLowerCase();
   const today = isoDate(now);
   const periodStart = today.slice(0, 7) + '-01';
   const periodEnd = isoDate(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)));
   const midnight = (date: string) => date + 'T00:00:00.000Z';
-  const connectionFilter = options.connectionId ? 'AND c.id = ?' : '';
+  const connectionFilter = connectionId ? 'AND c.id = ?' : '';
   // Rank the full provider revision stream before checking its provenance.
   // An older complete report cannot fill a day with a newer incompatible report.
   const usage = db.prepare(`
@@ -118,14 +122,18 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
     GROUP BY connectionId, connectionLabel, providerId, metricId, currency, sourceRef, periodStart, periodEnd, observedAt
     ORDER BY connectionId, metricId, currency, periodStart LIMIT ?`)
     .bind(JSON.stringify(utcDailyVariableCostSources), midnight(periodStart), now.toISOString(),
-      midnight(periodStart), midnight(today), ...(options.connectionId ? [options.connectionId] : []), sampleLimit + 1)
+      midnight(periodStart), midnight(today), ...(connectionId ? [connectionId] : []), sampleLimit + 1)
     .all<DailyCost>();
 
-  const [result,oci] = await Promise.all([usage,loadOciForecast(db,now,periodStart,periodEnd,
-    options.connectionId ?? options.ociConnectionId)]);
-  const report = { periodStart, periodEnd, rows: [] as Projection[], truncated: false, ociCoverage:oci.ociCoverage };
+  const [result,oci,openai] = await Promise.all([
+    usage,
+    loadReportedForecast(db,'oci',now,periodStart,periodEnd,connectionId ?? options.ociConnectionId),
+    loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId ?? options.openaiConnectionId)
+  ]);
+  const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
+    ociCoverage:oci.coverage,openaiCoverage:openai.coverage};
   const groups = Map.groupBy(result.results, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
-  if (groups.size + oci.rows.length > seriesLimit || result.results.length > sampleLimit) return { ...report, truncated: true };
+  if (groups.size + oci.rows.length + openai.rows.length > seriesLimit || result.results.length > sampleLimit) return { ...report, truncated: true };
 
   for (const group of groups.values()) {
     const last = group.at(-1)!;
@@ -145,6 +153,6 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
       observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection
     });
   }
-  report.rows.push(...oci.rows);
+  report.rows.push(...oci.rows,...openai.rows);
   return report;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadCurrentForecasts } from '../src/lib/server/forecasts.ts';
 
 function database() {
@@ -55,13 +55,31 @@ function ociDay(db: DatabaseSync, day: number, currency: string, amount: string,
     });
 }
 
-function load(db: DatabaseSync, now = '2024-02-04T17:00:00.000Z', connectionId?: string, ociConnectionId?: string|null) {
+function openaiConnection(db: DatabaseSync, id = 'openai-one') {
+  db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'openai',?,'connected','2024-01-01T00:00:00.000Z',0)`).run(id,id);
+}
+
+function openaiDay(db: DatabaseSync, day: number, amount: string, options: {
+  id?:string; receiptDay?:number; hour?:string; currency?:string; completeness?:string; key?:string;
+} = {}) {
+  const id = options.id ?? 'openai-one';
+  const collected = options.receiptDay ?? day + 2;
+  const hour = options.hour ?? '00';
+  const currency = options.currency ?? 'USD';
+  snapshot(db,id,'openai.daily_cost',day,amount,collected,options.completeness ?? 'complete',hour,{
+    source:openaiOrganizationCostRef,revision:null,currency,key:options.key ?? [day,collected,hour,currency].join('/')
+  });
+}
+
+function load(db: DatabaseSync, now = '2024-02-04T17:00:00.000Z', connectionId?: string, ociConnectionId?: string|null,
+  openaiConnectionId?: string|null) {
   const adapter = { prepare(sql: string) {
     return { bind(...params: (string | number | null)[]) {
       return { all: async () => ({ results: db.prepare(sql).all(...params) }) };
     } };
   } } as unknown as D1Database;
-  return loadCurrentForecasts(adapter, { now: new Date(now), connectionId, ociConnectionId });
+  return loadCurrentForecasts(adapter, { now: new Date(now), connectionId, ociConnectionId, openaiConnectionId });
 }
 
 test('projects eligible usage only and replaces each revised day without assuming missing usage', async () => {
@@ -259,4 +277,79 @@ test('OCI exposes a currency removed from all the latest receipts without reusin
   const report = await load(db,'2024-02-06T02:00:00.000Z');
   assert.deepEqual(report.ociCoverage.unavailableCurrencies,['EUR']);
   assert.deepEqual(report.rows.map(({currency,forecast})=>[currency,forecast]),[['USD',{amount:'58',currency:'USD'}]]);
+});
+
+test('OpenAI forecasts exact reported costs at the one-day UTC maturity boundary', async () => {
+  using db = database();
+  openaiConnection(db);
+  for (const [day,amount] of [[1,'0'],[2,'-0.000000000000000001'],[3,'3.000000000000000001']] as const) {
+    openaiDay(db,day,amount);
+  }
+  const before = await load(db,'2024-02-04T23:59:59.999Z');
+  assert.equal(before.openaiCoverage.expectedThrough,'2024-02-03');
+  assert.deepEqual(before.rows.map(({forecast,reason}) => [forecast,reason]),[[null,'insufficient_days']]);
+  const mature = await load(db,'2024-02-05T00:00:00.000Z');
+  assert.deepEqual(mature.openaiCoverage,{state:'ready',connection:{id:'openai-one',label:'openai-one'},
+    expectedThrough:'2024-02-04',unavailableCurrencies:[]});
+  const [row] = mature.rows;
+  assert.equal(mature.periodEnd,'2024-03-01');
+  assert.deepEqual(row?.forecast,{amount:'29',currency:'USD'});
+  assert.deepEqual(row?.scenarioRange,{low:{amount:'2.999999999999999974',currency:'USD'},
+    high:{amount:'81.000000000000000026',currency:'USD'}});
+  assert.equal(row?.method,'utc_daily_reported_cost_run_rate');
+  assert.equal(row?.sourceRef,openaiOrganizationCostRef);
+  assert.equal(row?.lastObservedAt,'2024-02-05T00:00:00.000Z');
+});
+
+test('OpenAI requires a mature receipt and leaves a trailing omission or replacement as a gap', async () => {
+  using db = database();
+  openaiConnection(db);
+  for (const day of [1,2,3]) openaiDay(db,day,'2');
+  openaiDay(db,4,'200',{receiptDay:5,hour:'23'});
+  const now = '2024-02-06T17:00:00.000Z';
+  const before = await load(db,now);
+  assert.equal(before.openaiCoverage.expectedThrough,'2024-02-05');
+  assert.equal(before.rows[0]?.reason,'incomplete_history');
+  assert.equal(before.rows[0]?.observedDays,3);
+  openaiDay(db,4,'0');
+  const [ready] = (await load(db,now)).rows;
+  assert.deepEqual(ready?.forecast,{amount:'43.5',currency:'USD'});
+  assert.deepEqual(ready?.backtest,{scoredDays:1,meanAbsoluteError:{amount:'2',currency:'USD'}});
+  db.exec("INSERT INTO openai_daily_cost_absences VALUES ('openai-one','2024-02-04','2024-02-06T01:00:00.000Z')");
+  assert.equal((await load(db,now)).rows[0]?.forecast,null);
+  openaiDay(db,4,'2',{receiptDay:6,hour:'02',currency:'EUR'});
+  assert.deepEqual((await load(db,now)).rows.map(({currency,forecast,observedDays})=>[currency,forecast,observedDays]),
+    [['EUR',null,1],['USD',null,3]]);
+  openaiDay(db,4,'0',{receiptDay:6,hour:'03'});
+  const restored = await load(db,now);
+  assert.deepEqual(restored.openaiCoverage.unavailableCurrencies,['EUR']);
+  assert.deepEqual(restored.rows.map(({currency,forecast})=>[currency,forecast]),[['USD',{amount:'43.5',currency:'USD'}]]);
+});
+
+test('OpenAI forecasts only the selected connection without changing the independent OCI scope', async () => {
+  using db = database();
+  for (const id of ['openai-one','openai-two']) openaiConnection(db,id);
+  ociConnection(db);
+  for (const day of [1,2,3,4]) openaiDay(db,day,'0',{id:'openai-two'});
+  for (const day of [1,2,3]) ociDay(db,day,'USD','1');
+  const now = '2024-02-06T00:00:00.000Z';
+  assert.equal((await load(db,now)).openaiCoverage.state,'ambiguous_scope');
+  assert.equal((await load(db,now,undefined,undefined,'unknown')).openaiCoverage.state,'no_connection');
+  assert.equal((await load(db,now,'oci-one')).openaiCoverage.state,'no_connection');
+  const both = await load(db,now,undefined,undefined,'openai-two');
+  assert.deepEqual(both.rows.map(({providerId,forecast})=>[providerId,forecast?.amount]),[['oci','29'],['openai','0']]);
+  const scoped = await load(db,now,'openai-two');
+  assert.equal(scoped.ociCoverage.state,'no_connection');
+  assert.deepEqual(scoped.rows.map(({connectionId,forecast})=>[connectionId,forecast?.amount]),[['openai-two','0']]);
+});
+
+test('forecast callers may select the same saved connection with uppercase UUID letters', async () => {
+  using db = database();
+  const id = 'aa000000-0000-4000-8000-000000000002';
+  openaiConnection(db,id);
+  for (const day of [1,2,3]) openaiDay(db,day,'1',{id});
+  const now = '2024-02-05T00:00:00.000Z';
+  const report = await load(db,now,id.toUpperCase());
+  assert.equal(report.openaiCoverage.connection?.id,id);
+  assert.deepEqual(report.rows.map(({forecast})=>forecast?.amount),['29']);
 });

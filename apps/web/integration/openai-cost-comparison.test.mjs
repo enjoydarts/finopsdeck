@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {cp,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {dirname,join,resolve} from 'node:path';
+import {basename,dirname,join,resolve} from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
@@ -16,14 +16,36 @@ const token = () => randomBytes(32).toString('base64url');
 const dayMs = 86_400_000;
 const connectionId = 'e9000000-0000-4000-8000-000000000007';
 const otherId = 'e9000000-0000-4000-8000-000000000008';
+const fixtureNow = '2026-12-05T16:00:00.000Z';
 
-test('OpenAI saved daily costs agree across the dashboard, REST and MCP', {timeout:30_000}, async () => {
+function dailyCost(db,id,day,amount,receipt,currency = 'USD') {
+  return db.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,charge_period_end,
+      reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,?,'openai/1','provider_api',?,?,?,?,?,'openai.daily_cost','daily','account','complete',?)`)
+    .bind(id,currency+':'+day+':'+receipt,openaiOrganizationCostRef,currency,day,new Date(Date.parse(day)+dayMs).toISOString(),amount,receipt);
+}
+
+test('OpenAI daily cost comparisons and month-end forecasts agree across the dashboard, REST and MCP', {timeout:30_000}, async () => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
-  config.main = resolve(dirname(built),config.main);
   config.assets.directory = resolve(dirname(built),config.assets.directory);
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-openai-compare-'));
   const configPath = join(root,'wrangler.json');
+  const bundle = join(root,'worker');
+  await cp(dirname(built),bundle,{recursive:true});
+  const fixture = join(bundle,'fixed-clock.mjs');
+  await writeFile(fixture,`
+    export { default } from ${JSON.stringify('./' + basename(config.main))};
+    const ActualDate = Date;
+    const offset = ActualDate.parse(${JSON.stringify(fixtureNow)}) - ${Date.now()};
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [ActualDate.now() + offset])); }
+      static now() { return ActualDate.now() + offset; }
+    };
+    globalThis.fetch = async () => { throw new Error('Unexpected upstream fetch in OpenAI ledger integration'); };
+  `);
+  config.main = fixture;
   const setupToken = token();
   await writeFile(configPath,JSON.stringify(config));
   const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:token()}}]});
@@ -53,8 +75,8 @@ test('OpenAI saved daily costs agree across the dashboard, REST and MCP', {timeo
     assert.match(readToken,/^[A-Za-z0-9_-]{43}$/);
     const bearer = {authorization:'Bearer '+readToken};
 
-    const midnight = Date.parse(new Date().toISOString().slice(0,10));
-    const observedAt = new Date(Math.max(Date.now(),midnight+1)).toISOString();
+    const midnight = Date.parse(fixtureNow.slice(0,10));
+    const observedAt = fixtureNow;
     const periodAsOf = new Date(observedAt);
     const previous = new Date(midnight-2*dayMs).toISOString();
     const current = new Date(midnight-dayMs).toISOString();
@@ -70,11 +92,7 @@ test('OpenAI saved daily costs agree across the dashboard, REST and MCP', {timeo
     }
     const insertConnection = id => DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
       VALUES (?,'openai','Synthetic OpenAI cost coverage','paused',?,0)`).bind(id,observedAt);
-    const insertReading = (day,amount,receipt = observedAt,currency = 'USD') => DB.prepare(`INSERT INTO cost_records
-      (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,charge_period_start,charge_period_end,
-        reported_cost,metric_id,grain,scope,completeness,observed_at)
-      VALUES (?,?,'openai/1','provider_api',?,?,?,?,?,'openai.daily_cost','daily','account','complete',?)`)
-      .bind(connectionId,currency+':'+day,openaiOrganizationCostRef,currency,day,new Date(Date.parse(day)+dayMs).toISOString(),amount,receipt);
+    const insertReading = (day,amount,receipt = observedAt,currency = 'USD') => dailyCost(DB,connectionId,day,amount,receipt,currency);
     await DB.batch([insertConnection(connectionId),...Array.from(readings,([day,value])=>insertReading(day,value)),
       insertReading(current,'9921',previousReceipt,'EUR')]);
 
@@ -118,8 +136,109 @@ test('OpenAI saved daily costs agree across the dashboard, REST and MCP', {timeo
     assert.ok(html.includes(formatAlertValue('ja',exact,'USD','money')));
     await DB.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)').bind(connectionId,current.slice(0,10),observedAt).run();
     assert.deepEqual((await readComparison(scope)).comparisons,[]);
+
+    await DB.prepare('DELETE FROM connections WHERE id IN (?,?)').bind(connectionId,otherId).run();
+    await assertMonthEndForecast(DB,request,browser,bearer);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});
   }
 });
+
+async function assertMonthEndForecast(db,request,browser,bearer) {
+  const primary = 'Synthetic OpenAI forecast organization';
+  const secondary = 'Synthetic OpenAI duplicate connection';
+  const nativeDaily = '6.250000000000000001';
+  const nativeMonth = '193.750000000000000031';
+  const method = 'utc_daily_reported_cost_run_rate';
+  const day = value => '2026-12-0' + value + 'T00:00:00.000Z';
+  const connection = (id,label) => db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'openai',?,'connected',?,?)`).bind(id,label,fixtureNow,Date.parse(fixtureNow)+dayMs);
+  const openaiCost = (chargeDay,receipt,amount = nativeDaily) => dailyCost(db,connectionId,day(chargeDay),amount,receipt);
+  const readForecast = async (id) => {
+    const response = await request('/api/v1/forecast' + (id ? '?connectionId='+encodeURIComponent(id) : ''),{headers:bearer});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const forecastHtml = async path => {
+    const response = await browser(path);
+    assert.equal(response.status,200);
+    return response.text();
+  };
+  const assertForecastRow = (html,id,currency,amount) => {
+    const tags = html.match(/<[^>]*data-forecast-provider="openai"[^>]*>/g) ?? [];
+    assert.equal(tags.length,1);
+    assert.ok(tags[0].includes('data-forecast-connection="'+id+'"'));
+    assert.ok(tags[0].includes('data-forecast-currency="'+currency+'"'));
+    assert.ok(tags[0].includes('data-forecast-method="'+method+'"'));
+    assert.ok(tags[0].includes('data-forecast-amount="'+amount+'"'));
+  };
+  const projection = ({data}) => data.filter(row => row.providerId === 'openai');
+
+  await db.batch([
+    connection(connectionId,primary),
+    openaiCost(1,day(3)),
+    openaiCost(2,day(4)),
+    openaiCost(3,'2026-12-04T23:59:59.999Z'),
+    openaiCost(4,'2026-12-05T01:00:00.000Z','9919'),
+    db.prepare(`INSERT INTO fixed_contracts
+      (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+      VALUES ('e9000000-0000-4000-8000-000000000009','Synthetic fixed fee','connection',?,
+        'monthly','2026-12-01','2026-12-01','99','USD','included')`).bind(connectionId)
+  ]);
+  const early = projection(await readForecast(connectionId));
+  assert.deepEqual(early.map(row => [row.observedDays,row.forecast]),[[2,null]]);
+
+  const matureCharge = openaiCost(3,day(5));
+  await matureCharge.run();
+  const report = await readForecast(connectionId);
+  assert.equal(report.meta.periodStart,'2026-12-01');
+  assert.equal(report.meta.periodEnd,'2027-01-01');
+  assert.deepEqual(report.meta.openaiCoverage,{
+    state:'ready',connection:{id:connectionId,label:primary},expectedThrough:'2026-12-04',unavailableCurrencies:[]
+  });
+  assert.deepEqual(projection(report).map(row => [row.connectionId,row.method,row.observedDays,row.observedThrough,row.forecast,row.fixedCosts]),[
+    [connectionId,method,3,'2026-12-04',{amount:nativeMonth,currency:'USD'},null]
+  ]);
+  for (const path of ['/','/costs']) {
+    const html = await forecastHtml(path);
+    assert.match(html,/data-openai-forecast-state="ready"/);
+    assertForecastRow(html,connectionId,'USD',nativeMonth);
+  }
+
+  await db.batch([connection(otherId,secondary),...[1,2,3].map(chargeDay =>
+    dailyCost(db,otherId,day(chargeDay),'2.5',day(chargeDay+2),'EUR'))]);
+  const ambiguous = await readForecast();
+  assert.equal(ambiguous.meta.openaiCoverage.state,'ambiguous_scope');
+  assert.deepEqual(projection(ambiguous),[]);
+  for (const path of ['/','/costs']) {
+    const html = await forecastHtml(path);
+    assert.match(html,/data-openai-forecast-state="ambiguous_scope"/);
+    assert.doesNotMatch(html,/data-forecast-provider="openai"/);
+  }
+  const scopedPath = '/costs?openaiForecastConnection=';
+  const secondaryHtml = await forecastHtml(scopedPath+otherId);
+  assert.match(secondaryHtml,/name="openaiForecastConnection"/);
+  assertForecastRow(secondaryHtml,otherId,'EUR','77.5');
+  const independentlyScoped = await readForecast(otherId);
+  assert.deepEqual(projection(independentlyScoped).map(row=>[row.connectionId,row.forecast,row.fixedCosts]),[
+    [otherId,{amount:'77.5',currency:'EUR'},null]
+  ]);
+
+  const mcp = await request('/mcp',{method:'POST',
+    headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+    body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',
+      params:{name:'get_forecast',arguments:{connectionId}}})});
+  assert.equal(mcp.status,200);
+  const mcpForecast = (await mcp.json()).result.structuredContent.data;
+  assert.deepEqual(mcpForecast.openaiCoverage,report.meta.openaiCoverage);
+  assert.deepEqual(mcpForecast.rows,report.data);
+
+  await db.prepare('INSERT INTO openai_daily_cost_absences VALUES (?,?,?)')
+    .bind(connectionId,'2026-12-03','2026-12-05T00:01:00.000Z').run();
+  const omitted = projection(await readForecast(connectionId));
+  assert.deepEqual(omitted.map(row => [row.observedDays,row.reason,row.forecast]),[[2,'incomplete_history',null]]);
+  const afterOmission = await forecastHtml(scopedPath+connectionId);
+  assert.doesNotMatch(afterOmission,/data-forecast-amount="193\.750000000000000031"/);
+  assert.deepEqual(projection(await readForecast(otherId)),projection(independentlyScoped));
+}

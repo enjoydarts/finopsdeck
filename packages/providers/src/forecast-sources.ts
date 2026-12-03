@@ -1,4 +1,4 @@
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from './cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from './cost-mapping.ts';
 
 /**
  * Only include complete UTC daily series whose upstream data represents variable usage charges.
@@ -15,8 +15,8 @@ export const utcDailyVariableCostSources = [{
 
 export const utcDailyVariableCostMetrics = utcDailyVariableCostSources.map(source => source.metricId);
 
-// Cost Analysis reports consumption in the tenancy, with no independent
-// evidence to exclude charges that overlap a registered recurring contract.
-export const ociReportedCostForecast = {
-  providerId: 'oci', metricId: 'oci.daily_cost', sourceRef: ociCostAnalysisRef
+// These reports can include charges that overlap a registered contract.
+export const utcDailyReportedCostSources = {
+  oci: {providerId:'oci',metricId:'oci.daily_cost',sourceRef:ociCostAnalysisRef,maturityDays:2},
+  openai: {providerId:'openai',metricId:'openai.daily_cost',sourceRef:openaiOrganizationCostRef,maturityDays:1}
 } as const;

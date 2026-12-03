@@ -2,7 +2,7 @@ import { contractAmounts, contractRenewals } from '../../../../../packages/prici
 import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
-import { loadCurrentForecasts, type ForecastOptions, type OciForecastCoverage } from './forecasts.ts';
+import { loadCurrentForecasts, type ForecastOptions, type ReportedForecastCoverage } from './forecasts.ts';
 
 export const fixedCostStates = ['scheduled','billed','review','unknown_tax','payer_missing'] as const;
 type State = typeof fixedCostStates[number];
@@ -53,7 +53,8 @@ export interface DashboardForecastReport {
   rows: DashboardForecastRow[];
   truncated: boolean;
   more: boolean;
-  ociCoverage: OciForecastCoverage;
+  ociCoverage: ReportedForecastCoverage;
+  openaiCoverage: ReportedForecastCoverage;
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -170,6 +171,7 @@ export async function loadDashboardForecast(db: D1Database, { now }: { now: Date
   }));
   return {
     periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
+    openaiCoverage: variable.openaiCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

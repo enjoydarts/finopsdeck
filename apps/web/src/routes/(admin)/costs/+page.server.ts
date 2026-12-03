@@ -16,6 +16,13 @@ import { historyRange } from '$lib/server/history';
 import { acknowledgeCostAnomaly, loadCostAnomalyIncidentPage, readIncidentCursor } from '$lib/server/cost-anomaly-incidents';
 import { readForm } from '$lib/server/forms';
 
+function readForecastScope(params: URLSearchParams, key: string) {
+  const values = params.getAll(key);
+  const scope = z.uuid().safeParse(values[0]);
+  const selected = values.length === 1 && scope.success ? scope.data.toLowerCase() : undefined;
+  return { selected, invalid: values.length > 0 && !selected };
+}
+
 async function loadCloudflarePanel(db: D1Database, params: URLSearchParams, now: Date) {
   const intent = params.getAll('cloudflareAnomaly');
   if (!intent.includes('1')) return null;
@@ -55,10 +62,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const historical = Boolean(url.searchParams.get('from') || url.searchParams.get('to'));
   const showCurrent = !filterState.active && !filterState.invalid && !historical;
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
-  const forecastScopes = url.searchParams.getAll('forecastConnection');
-  const forecastScope = z.uuid().safeParse(forecastScopes[0]);
-  const forecastConnection = forecastScopes.length === 1 && forecastScope.success ? forecastScope.data.toLowerCase() : undefined;
-  const invalidForecastConnection = forecastScopes.length > 0 && !forecastConnection;
+  const { selected: forecastConnection, invalid: invalidForecastConnection } = readForecastScope(url.searchParams, 'forecastConnection');
+  const openaiForecastScope = readForecastScope(url.searchParams, 'openaiForecastConnection');
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
   const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
@@ -71,7 +76,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
     showCurrent ? loadMonthlyForecastWithContracts(DB, {
-      now, ociConnectionId: invalidForecastConnection ? null : forecastConnection
+      now, ociConnectionId: invalidForecastConnection ? null : forecastConnection,
+      openaiConnectionId: openaiForecastScope.invalid ? null : openaiForecastScope.selected
     }) : null,
     showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
     showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
@@ -83,13 +89,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
-  const ociChoices = showAnomalyChoices || showForecastChoices
-    ? (await providerConnections(DB,'oci')).map(({id,label}) => ({id,label}))
-    : [];
+  const openaiState = forecasts?.openaiCoverage.state;
+  const showOpenaiChoices = openaiState &&
+    (openaiForecastScope.selected || openaiForecastScope.invalid || openaiState === 'ambiguous_scope');
+  const [ociAccounts, openaiAccounts] = await Promise.all([
+    showAnomalyChoices || showForecastChoices ? providerConnections(DB,'oci') : [],
+    showOpenaiChoices ? providerConnections(DB,'openai') : []
+  ]);
+  const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
+  const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
+    openaiState === 'ambiguous_scope' || openaiState === 'no_connection'
+    ? openaiAccounts.map(({id,label}) => ({id,label})) : [];
   const rows = await addDisplayConversions(locals.env.DB, data.rows, locals.settings.displayCurrency);
   const incidents = showCurrent ? incidentList.items : incidentList.items.filter(item => item.id === linkedIncident.data?.toLowerCase());
   return { ...data, rows, filterState, projectCosts, forecasts, forecastConnection, invalidForecastConnection,
-    forecastChoices: showForecastChoices ? ociChoices : [], anomalies, ociAnomalies,
+    forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel };

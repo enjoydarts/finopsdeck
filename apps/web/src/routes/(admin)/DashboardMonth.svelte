@@ -35,6 +35,12 @@
     unavailable: 'forecast.ociUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const openaiForecastStates = {
+    ambiguous_scope: 'forecast.openaiAmbiguous',
+    waiting_for_period: 'forecast.openaiPolicy',
+    unavailable: 'forecast.openaiUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const breakdownDimensions = ['services', 'projects'] as const;
   const breakdownLabels = {
     services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
@@ -336,7 +342,8 @@
   </section>
 
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
-    data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}>
+    data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
+    data-openai-forecast-state={forecast?.openaiCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -351,6 +358,7 @@
       <p class="panel-empty" role="status">{t(locale, 'dashboard.forecastUnavailable')}</p>
     {:else}
       {@const ociCoverage = forecast.ociCoverage}
+      {@const openaiCoverage = forecast.openaiCoverage}
       <div class="month-group">
         {#if !forecast.truncated && ociCoverage.unavailableCurrencies.length}
           <p class="secondary" role="status" data-oci-unavailable-currencies={ociCoverage.unavailableCurrencies.join(',')}>
@@ -374,10 +382,36 @@
             <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
           </p>
         {/if}
+        {#if !forecast.truncated && openaiCoverage.state !== 'no_connection'}
+          {#if openaiCoverage.state !== 'ready'}
+            <p class="secondary" role="status">{t(locale, openaiForecastStates[openaiCoverage.state])}</p>
+          {/if}
+          {#if openaiCoverage.unavailableCurrencies.length}
+            <p class="secondary" role="status" data-openai-unavailable-currencies={openaiCoverage.unavailableCurrencies.join(',')}>
+              {t(locale, 'forecast.openaiUnavailableCurrencies')} · {currencyList.format(openaiCoverage.unavailableCurrencies)}
+            </p>
+          {/if}
+          {#if openaiCoverage.connection}
+            <p class="secondary">
+              <a href={'/costs?openaiForecastConnection=' + encodeURIComponent(openaiCoverage.connection.id) + '#forecast-title'}>
+                {t(locale, 'forecast.openaiConnection')} · {openaiCoverage.connection.label}
+              </a>
+            </p>
+          {:else if openaiCoverage.state === 'ambiguous_scope'}
+            <p class="secondary"><a href="/costs#forecast-title">{t(locale, 'forecast.openaiConnection')}</a></p>
+          {/if}
+          {#if openaiCoverage.expectedThrough}
+            {@const expectedDay = inclusiveEnd(openaiCoverage.expectedThrough)}
+            <p class="secondary">
+              {t(locale, 'forecast.openaiExpectedDay')} · <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+            </p>
+          {/if}
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
-          {#if ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection'}
+          {#if (ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection') &&
+            (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection')}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}

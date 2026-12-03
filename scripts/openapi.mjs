@@ -48,7 +48,7 @@ const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries', 'CloudflareCostAnomalyProductReport'],
-  'apps/web/src/lib/server/forecasts.ts': ['OciForecastCoverage'],
+  'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
   'packages/pricing/src/index.ts': ['Money', 'Forecast']
@@ -157,16 +157,16 @@ const forecastRow = object({
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
     description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions.' },
   reason: choices(...forecast.properties.reason.enum, 'stale_history'),
-  observedThrough: { ...date, description: 'End-exclusive UTC date of the last observed day. For OCI, earlier days can still have gaps.' },
+  observedThrough: { ...date, description: 'End-exclusive UTC date of the last eligible observed day. Earlier days can still have gaps.' },
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
   method: choices('utc_daily_usage_run_rate', 'utc_daily_reported_cost_run_rate'),
   fixedCosts: { ...nullable(object({
     billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
     monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
-  })), description: 'Contract amounts for eligible usage forecasts. OCI reported cost forecasts have null because charge overlap is unresolved.' }
+  })), description: 'Contract amounts for eligible usage forecasts. Reported cost forecasts have null because charge overlap is unresolved.' }
 });
-const ociForecastCoverage = refine(dtoSchemas.OciForecastCoverage, {
-  expectedThrough: { ...nullable(date), description: 'End-exclusive UTC date of the expected mature range in the current month. A day matures 48 hours after it ends. Null when there is no selected report scope or no mature day this month.' },
+const reportedForecastCoverage = hours => refine(dtoSchemas.ReportedForecastCoverage, {
+  expectedThrough: { ...nullable(date), description: `End-exclusive UTC date of the expected mature range in the current month. A day matures ${hours} hours after it ends. Null when there is no selected report scope or no mature day this month.` },
   unavailableCurrencies: { ...array(currency), maxItems: 512, description: 'Recorded currencies with no eligible daily amount in the mature range.' }
 });
 const fixedCostReport = object({
@@ -323,7 +323,8 @@ const schema = {
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
-  OciForecastCoverage: ociForecastCoverage,
+  OciForecastCoverage: reportedForecastCoverage(48),
+  OpenAIForecastCoverage: reportedForecastCoverage(24),
   FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,
   BalanceForecastRow: balanceForecastRow,
@@ -393,10 +394,11 @@ const document = {
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current UTC month',
-      'Forecasts use stored Anthropic usage costs and OCI Cost Analysis reported consumption costs. OCI reads one reporting tenancy and requires at least three complete UTC days, with an eligible reading in the original currency for every day this month that ended at least 48 hours ago. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
+      'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, and OpenAI Organization Costs. OCI and OpenAI each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
       [...listParams, parameter('SpendForecastConnectionId')],
       jsonResponse('Forecast series and end-exclusive UTC month boundaries.', paged(ref('ForecastRow'), {
-        ...metadata, periodStart: date, periodEnd: date, truncated: binary, ociCoverage: ref('OciForecastCoverage')
+        ...metadata, periodStart: date, periodEnd: date, truncated: binary, ociCoverage: ref('OciForecastCoverage'),
+        openaiCoverage: ref('OpenAIForecastCoverage')
       })), [400]),
     '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
@@ -443,7 +445,7 @@ const document = {
       ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
       SpendForecastConnectionId: {
         name: 'connectionId', in: 'query', schema: text,
-        description: 'Filter by connection identifier. If omitted, OCI can forecast only when there is one saved OCI connection.'
+        description: 'Filter by connection identifier. Without a filter, OCI and OpenAI each require a single saved connection for that provider.'
       },
       ForecastConnectionId: { name: 'connectionId', in: 'query', schema: {...text,format:'uuid'}, description: 'Filter by connection UUID.' },
       From: {

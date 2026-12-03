@@ -788,7 +788,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current UTC month",
-        "description": "Forecasts use stored Anthropic usage costs and OCI Cost Analysis reported consumption costs. OCI reads one reporting tenancy and requires at least three complete UTC days, with an eligible reading in the original currency for every day this month that ended at least 48 hours ago. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, and OpenAI Organization Costs. OCI and OpenAI each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -826,7 +826,8 @@
                         "periodStart",
                         "periodEnd",
                         "truncated",
-                        "ociCoverage"
+                        "ociCoverage",
+                        "openaiCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -859,6 +860,9 @@
                         },
                         "ociCoverage": {
                           "$ref": "#/components/schemas/OciForecastCoverage"
+                        },
+                        "openaiCoverage": {
+                          "$ref": "#/components/schemas/OpenAIForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1308,7 +1312,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "Filter by connection identifier. If omitted, OCI can forecast only when there is one saved OCI connection."
+        "description": "Filter by connection identifier. Without a filter, OCI and OpenAI each require a single saved connection for that provider."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -3525,7 +3529,7 @@
           "observedThrough": {
             "type": "string",
             "format": "date",
-            "description": "End-exclusive UTC date of the last observed day. For OCI, earlier days can still have gaps."
+            "description": "End-exclusive UTC date of the last eligible observed day. Earlier days can still have gaps."
           },
           "lastObservedAt": {
             "type": "string",
@@ -3622,7 +3626,7 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible usage forecasts. OCI reported cost forecasts have null because charge overlap is unresolved."
+            "description": "Contract amounts for eligible usage forecasts. Reported cost forecasts have null because charge overlap is unresolved."
           }
         },
         "additionalProperties": false
@@ -3681,6 +3685,74 @@
               }
             ],
             "description": "End-exclusive UTC date of the expected mature range in the current month. A day matures 48 hours after it ends. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "maxItems": 512,
+            "description": "Recorded currencies with no eligible daily amount in the mature range."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenAIForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. A day matures 24 hours after it ends. Null when there is no selected report scope or no mature day this month."
           },
           "unavailableCurrencies": {
             "type": "array",

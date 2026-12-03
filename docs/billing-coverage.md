@@ -78,6 +78,8 @@ Costs and Overview estimate the current UTC calendar month's OCI reported consum
 
 The estimate extends the observed average over the remaining days. The scenario bounds use the lowest and highest observed daily amounts. Costs shows retrospective one-day error when enough days are available. The source, observation count and last eligible date identify the supporting evidence. Anthropic usage estimates and OCI reported cost estimates use each provider's own coverage rules. Contract amounts that may overlap with OCI consumption stay in the standalone fixed-cost view. [Forecast API and MCP](api.md#rest)
 
+OpenAI uses the saved ungrouped organization Cost report for one connection, with original currencies assessed separately. Choose the connection on Costs when several are saved. The forecast requires eligible receipts at least 24 hours after each UTC charge day ends, for every mature day since the month began, with a minimum of three days. This window is a FinOpsDeck policy. The source provides no finality timestamp. Explicit zero counts, and later missing or conflicting revisions leave gaps. Organization-reported costs can include purchased capacity, so fixed contracts stay in their own summary. [OpenAI Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) · [OpenAI forecast evidence](audits/openai.md#month-end-reported-cost-forecast)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |

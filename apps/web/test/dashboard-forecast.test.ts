@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { linkContractCharge, listEligibleCharges, saveContract } from '../src/lib/server/contracts.ts';
 import * as forecasts from '../src/lib/server/fixed-cost-forecast.ts';
 
@@ -50,13 +50,15 @@ function fixture() {
         `2028-02-0${day}T00:00:00.000Z`, `2028-02-0${day + 1}T00:00:00.000Z`, cost, observed);
     }
   }
-  function reportedCost(id: string) {
+  function reportedCost(id: string, provider: 'oci' | 'openai' = 'oci') {
+    const openai = provider === 'openai';
     for (const day of [1,2,3]) sqlite.prepare(`INSERT INTO cost_records
       (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
         charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
-      VALUES (?,?,'oci/1','provider_api',?,?,'USD',?,?,'3','oci.daily_cost','daily','account','complete',?)`)
-      .run(id,'oci-cost-'+day,ociCostAnalysisRef,id,
-        `2028-02-0${day}T00:00:00.000Z`,`2028-02-0${day+1}T00:00:00.000Z`,`2028-02-0${day+3}T00:00:00.000Z`);
+      VALUES (?,?,?,'provider_api',?,?,'USD',?,?,'3',?,'daily','account','complete',?)`)
+      .run(id,provider+'-cost-'+day,provider+'/1',openai ? openaiOrganizationCostRef : ociCostAnalysisRef,openai ? null : id,
+        `2028-02-0${day}T00:00:00.000Z`,`2028-02-0${day+1}T00:00:00.000Z`,provider+'.daily_cost',
+        `2028-02-0${day+(openai ? 2 : 3)}T00:00:00.000Z`);
   }
   async function manual(currency = 'USD', options: { amount?: string; firstRenewalOn?: string } = {}) {
     const created = await saveContract(db, { ...monthlyTerms, ...options, currency, billingMode: 'manual', connectionId: null });
@@ -78,7 +80,7 @@ function fixture() {
     async load(at = now) {
       const before = reads;
       const report = await forecasts.loadDashboardForecast(db, { now:at });
-      assert.equal(reads - before, 4);
+      assert.equal(reads - before, 5);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -95,7 +97,8 @@ test('shows original-currency manual renewals even when the month has no eligibl
   assert.deepEqual(await f.load(), {
     periodStart: '2028-02-01', periodEnd: '2028-03-01',
     rows: [], truncated: false, more: false, fixed: { totals: [], truncated: false, more: false },
-    ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]}
+    ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
+    openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]}
   });
   await f.manual('EUR', { amount: '9007199254740993.123456789' });
   await f.manual('EUR', { amount: '0.000000001' });
@@ -149,22 +152,24 @@ test('counts a matched charge once and leaves changed fees out of account projec
   assert.deepEqual(fixed.totals, [{ currency: 'USD', billed: money('10.25'), scheduled: money('10.25'), unresolved: 1 }]);
 });
 
-test('keeps a matched OCI contract separate from the reported-spend forecast in both reports', async () => {
-  using f = fixture();
-  const now = new Date('2028-02-06T17:00:00.000Z');
-  f.connect('oci','oci');
-  f.reportedCost('oci');
-  await f.linkCharge('oci');
-  const dashboard = await f.load(now);
-  const [overview] = dashboard.rows;
-  assert.equal(overview?.method,'utc_daily_reported_cost_run_rate');
-  assert.deepEqual(overview.forecast,money('87'));
-  assert.equal(overview.fixedCosts,null);
-  assert.deepEqual(dashboard.fixed.totals,[{currency:'USD',billed:money('10.25'),scheduled:money('0'),unresolved:0}]);
-  const detail = await forecasts.loadMonthlyForecastWithContracts(f.db,{now,connectionId:'oci'});
-  assert.equal(detail.rows[0]?.fixedCosts,null);
-  assert.deepEqual(detail.rows[0]?.forecast,overview.forecast);
-  assert.deepEqual(detail.ociCoverage,dashboard.ociCoverage);
+test('keeps matched contracts separate from OCI and OpenAI reported-spend forecasts in both reports', async () => {
+  for (const provider of ['oci','openai'] as const) {
+    using f = fixture();
+    const now = new Date(provider === 'oci' ? '2028-02-06T17:00:00.000Z' : '2028-02-05T17:00:00.000Z');
+    f.connect(provider,provider);
+    f.reportedCost(provider,provider);
+    await f.linkCharge(provider);
+    const dashboard = await f.load(now);
+    const [overview] = dashboard.rows;
+    assert.equal(overview?.method,'utc_daily_reported_cost_run_rate');
+    assert.deepEqual(overview.forecast,money('87'));
+    assert.equal(overview.fixedCosts,null);
+    assert.deepEqual(dashboard.fixed.totals,[{currency:'USD',billed:money('10.25'),scheduled:money('0'),unresolved:0}]);
+    const detail = await forecasts.loadMonthlyForecastWithContracts(f.db,{now,connectionId:provider});
+    assert.equal(detail.rows[0]?.fixedCosts,null);
+    assert.deepEqual(detail.rows[0]?.forecast,overview.forecast);
+    assert.deepEqual(detail[provider+'Coverage' as 'ociCoverage'|'openaiCoverage'],dashboard[provider+'Coverage' as 'ociCoverage'|'openaiCoverage']);
+  }
 });
 
 test('prioritizes usable forecasts and shows representative gaps within the display limit', async () => {
