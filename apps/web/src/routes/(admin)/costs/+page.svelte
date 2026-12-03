@@ -19,6 +19,11 @@
     return query;
   });
   let acknowledgeAction = $derived('?/acknowledgeAnomaly' + (costsQuery.size ? '&' + costsQuery : ''));
+  let forecastScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    params.delete('forecastConnection');
+    return [...params];
+  });
 
   function incidentPageHref(index: number, cursor?: string | null) {
     const query = new URLSearchParams(costsQuery);
@@ -72,7 +77,8 @@
       {acknowledgeAction} />
   {/if}
   {#if data.forecasts}
-    <CostForecasts locale={data.locale} report={data.forecasts} />
+    <CostForecasts locale={data.locale} report={data.forecasts} choices={data.forecastChoices}
+      selected={data.forecastConnection} invalidSelection={data.invalidForecastConnection} scopeParams={forecastScopeParams} />
   {/if}
   {#if data.balanceForecasts}
     <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />

@@ -47,6 +47,7 @@ function parse(path) {
 const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
+  'apps/web/src/lib/server/forecasts.ts': ['OciForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
   'packages/pricing/src/index.ts': ['Money', 'Forecast']
@@ -151,17 +152,21 @@ const forecastRow = object({
   coverage: metric.properties.coverage,
   ...forecast.properties,
   observedDays: { ...integers(0, 31), description: 'Distinct comparable UTC days with a recorded reading.' },
-  scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily usage rates for the remaining days.' },
+  scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day variable usage forecasts on the latest observed revisions.' },
+    description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions.' },
   reason: choices(...forecast.properties.reason.enum, 'stale_history'),
-  observedThrough: { ...date, description: 'End-exclusive UTC date of the observed interval.' },
+  observedThrough: { ...date, description: 'End-exclusive UTC date of the last observed day. For OCI, earlier days can still have gaps.' },
   lastObservedAt: { ...utc, description: 'Latest observation time among the selected readings.' },
-  method: literal('utc_daily_usage_run_rate'),
-  fixedCosts: nullable(object({
+  method: choices('utc_daily_usage_run_rate', 'utc_daily_reported_cost_run_rate'),
+  fixedCosts: { ...nullable(object({
     billed:nullable(ref('Money')), scheduled:nullable(ref('Money')), unresolved:nullable(integers(0)),
     monthEndTotal:nullable(ref('Money')), scenarioRange:forecast.properties.scenarioRange
-  }))
+  })), description: 'Contract amounts for eligible usage forecasts. OCI reported cost forecasts have null because charge overlap is unresolved.' }
+});
+const ociForecastCoverage = refine(dtoSchemas.OciForecastCoverage, {
+  expectedThrough: { ...nullable(date), description: 'End-exclusive UTC date of the expected mature range in the current month. A day matures 48 hours after it ends. Null when there is no selected report scope or no mature day this month.' },
+  unavailableCurrencies: { ...array(currency), maxItems: 512, description: 'Recorded currencies with no eligible daily amount in the mature range.' }
 });
 const fixedCostReport = object({
   periodStart:date, periodEnd:date, truncated:binary,
@@ -298,6 +303,7 @@ const schema = {
   CostChangeBreakdown: costChangeBreakdown,
   CostChangeReport: costChangeReport,
   ForecastRow: forecastRow,
+  OciForecastCoverage: ociForecastCoverage,
   FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,
   BalanceForecastRow: balanceForecastRow,
@@ -367,10 +373,10 @@ const document = {
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current UTC month',
-      'Forecasts use complete daily costs for eligible usage series. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
-      [...listParams, parameter('ConnectionId')],
+      'Forecasts use stored Anthropic usage costs and OCI Cost Analysis reported consumption costs. OCI reads one reporting tenancy and requires at least three complete UTC days, with an eligible reading in the original currency for every day this month that ended at least 48 hours ago. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
+      [...listParams, parameter('SpendForecastConnectionId')],
       jsonResponse('Forecast series and end-exclusive UTC month boundaries.', paged(ref('ForecastRow'), {
-        ...metadata, periodStart: date, periodEnd: date, truncated: binary
+        ...metadata, periodStart: date, periodEnd: date, truncated: binary, ociCoverage: ref('OciForecastCoverage')
       })), [400]),
     '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
@@ -415,6 +421,10 @@ const document = {
         description: 'Decimal offset from meta.nextCursor. The request accepts offsets through 50,000.'
       },
       ConnectionId: { name: 'connectionId', in: 'query', schema: text, description: 'Filter by connection identifier.' },
+      SpendForecastConnectionId: {
+        name: 'connectionId', in: 'query', schema: text,
+        description: 'Filter by connection identifier. If omitted, OCI can forecast only when there is one saved OCI connection.'
+      },
       ForecastConnectionId: { name: 'connectionId', in: 'query', schema: {...text,format:'uuid'}, description: 'Filter by connection UUID.' },
       From: {
         name: 'from', in: 'query', schema: instantInput,

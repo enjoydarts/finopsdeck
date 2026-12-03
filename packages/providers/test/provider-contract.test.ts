@@ -6,6 +6,11 @@ import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metri
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
 
+test('OCI forecast eligibility covers the tenancy cost metric without duplicating its detail',()=>{
+  const forecastMetrics=findProviderContract('oci')!.metrics.filter(metric=>metric.capabilities.forecast)
+  assert.deepEqual(forecastMetrics.map(metric=>metric.key),['oci.daily_cost'])
+})
+
 test('GetBlock, Compute Network and Tavily distinguish payable amounts, balances and plan quotes',()=>{
   for(const id of ['compute_network','getblock','tavily']){
     const contract=findProviderContract(id)!

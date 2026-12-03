@@ -27,6 +27,12 @@ The amounts come from Oracle's `computedAmount` field. Oracle says Cost Analysis
 
 The collector reads up to eight pages of 50 grouped rows per day. If the API still has a continuation after that budget, the collection reports an error and publishes no partial total. The reported cost scope includes all regions for the tenancy. The supported identity realm is commercial OC1.
 
+## Month-end forecast
+
+Open **Costs** for the current UTC month-end estimate. Select one connection there when you have several saved OCI connections. FinOpsDeck extends the average of the saved tenancy-wide `daily_cost` readings separately in each original currency. The estimate requires at least three mature UTC days and a complete reading for every mature day since the month began. A day qualifies 48 hours after it ends. Use **Import history** on the selected connection to collect an unrecorded mature day. Oracle can revise published amounts. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)
+
+The forecast covers the reported consumption costs. Invoices, prepaid balances, and the separate fixed-cost report supply other financial evidence. FinOpsDeck reads its saved data when it displays the forecast. [Forecast coverage](../billing-coverage.md#month-end-forecasts)
+
 ## Compare proprietary cost reports
 
 In the OCI Console, open **Billing & Cost Management → Cost and Usage Reports** and download the proprietary Cost CSV parts for each period. OCI generates these reports for metered tenancies. In FinOpsDeck, open **Costs → Compare cost changes → Compare OCI cost reports**. Select all parts for each period. Use the older files first, with two closed, disjoint UTC ranges under the same tenancies and populated subscription identifiers. Both periods together accept up to 16 CSV or gzip files, 256 KiB of uncompressed CSV, and 1,000 data rows. OCI generates parts independently and can publish late rows and corrections. The coverage shown is the earliest and latest usage time in the supplied rows. [Oracle Cost Reports](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costusagereportsoverview.htm)

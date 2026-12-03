@@ -2,7 +2,7 @@ import { contractAmounts, contractRenewals } from '../../../../../packages/prici
 import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
-import { loadCurrentForecasts } from './forecasts.ts';
+import { loadCurrentForecasts, type ForecastOptions, type OciForecastCoverage } from './forecasts.ts';
 
 export const fixedCostStates = ['scheduled','billed','review','unknown_tax','payer_missing'] as const;
 type State = typeof fixedCostStates[number];
@@ -43,7 +43,7 @@ interface VariableForecast {
 
 type CurrentForecastRow = Awaited<ReturnType<typeof loadCurrentForecasts>>['rows'][number];
 type DashboardForecastRow = Pick<CurrentForecastRow, 'connectionId' | 'connectionLabel' | 'providerId' | 'currency'
-  | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason'> & {
+  | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason' | 'method' | 'sourceRef'> & {
   fixedCosts: ReturnType<typeof addFixedCosts>;
 };
 
@@ -53,6 +53,7 @@ export interface DashboardForecastReport {
   rows: DashboardForecastRow[];
   truncated: boolean;
   more: boolean;
+  ociCoverage: OciForecastCoverage;
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -134,14 +135,15 @@ export async function loadFixedCostForecast(db: D1Database, now = new Date()) {
   return summarizeFixedCosts(contracts,links,periodStart,periodEnd);
 }
 
-export async function loadMonthlyForecastWithContracts(db: D1Database, options: { now?: Date; connectionId?: string } = {}) {
+export async function loadMonthlyForecastWithContracts(db: D1Database, options: ForecastOptions = {}) {
   const now = options.now ?? new Date();
   const report = await loadCurrentForecasts(db,{...options,now});
-  const fixedCosts = report.rows.length ? await loadFixedCostForecast(db,now) : null;
+  const fixedCosts = report.rows.some(row=>row.method === 'utc_daily_usage_run_rate') ? await loadFixedCostForecast(db,now) : null;
   const byPayer = Map.groupBy(fixedCosts?.rows ?? [],row => key(row.connectionId ?? '',row.quoted.currency));
   return { ...report,rows:report.rows.map(row => ({
     ...row,
-    fixedCosts: fixedCosts ? addFixedCosts(row,{...fixedCosts,rows:byPayer.get(key(row.connectionId,row.currency)) ?? []}) : null
+    fixedCosts: fixedCosts && row.method === 'utc_daily_usage_run_rate'
+      ? addFixedCosts(row,{...fixedCosts,rows:byPayer.get(key(row.connectionId,row.currency)) ?? []}) : null
   })) };
 }
 
@@ -161,12 +163,13 @@ export async function loadDashboardForecast(db: D1Database, { now }: { now: Date
   const [variable, fixed] = await Promise.all([loadCurrentForecasts(db, { now }), loadFixedCostForecast(db, now)]);
   const rows = dashboardForecastRows(variable.rows).map(row => ({
     connectionId: row.connectionId, connectionLabel: row.connectionLabel, providerId: row.providerId,
-    currency: row.currency, forecast: row.forecast, scenarioRange: row.scenarioRange, observedDays: row.observedDays,
+    currency: row.currency, method:row.method, sourceRef:row.sourceRef, forecast: row.forecast,
+    scenarioRange: row.scenarioRange, observedDays: row.observedDays,
     observedThrough: row.observedThrough, lastObservedAt: row.lastObservedAt, reason: row.reason,
-    fixedCosts: addFixedCosts(row, fixed)
+    fixedCosts: row.method === 'utc_daily_usage_run_rate' ? addFixedCosts(row,fixed) : null
   }));
   return {
-    periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows,
+    periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

@@ -785,7 +785,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current UTC month",
-        "description": "Forecasts use complete daily costs for eligible usage series. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs and OCI Cost Analysis reported consumption costs. OCI reads one reporting tenancy and requires at least three complete UTC days, with an eligible reading in the original currency for every day this month that ended at least 48 hours ago. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -794,7 +794,7 @@
             "$ref": "#/components/parameters/Cursor"
           },
           {
-            "$ref": "#/components/parameters/ConnectionId"
+            "$ref": "#/components/parameters/SpendForecastConnectionId"
           }
         ],
         "responses": {
@@ -822,7 +822,8 @@
                         "nextCursor",
                         "periodStart",
                         "periodEnd",
-                        "truncated"
+                        "truncated",
+                        "ociCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -852,6 +853,9 @@
                         },
                         "truncated": {
                           "type": "boolean"
+                        },
+                        "ociCoverage": {
+                          "$ref": "#/components/schemas/OciForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1294,6 +1298,14 @@
           "type": "string"
         },
         "description": "Filter by connection identifier."
+      },
+      "SpendForecastConnectionId": {
+        "name": "connectionId",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        },
+        "description": "Filter by connection identifier. If omitted, OCI can forecast only when there is one saved OCI connection."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -3277,7 +3289,7 @@
                 "type": "null"
               }
             ],
-            "description": "Monthly totals at the observed minimum and maximum daily usage rates for the remaining days."
+            "description": "Monthly totals at the observed minimum and maximum daily cost rates for the remaining days."
           },
           "backtest": {
             "anyOf": [
@@ -3303,12 +3315,12 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day variable usage forecasts on the latest observed revisions."
+            "description": "Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions."
           },
           "observedThrough": {
             "type": "string",
             "format": "date",
-            "description": "End-exclusive UTC date of the observed interval."
+            "description": "End-exclusive UTC date of the last observed day. For OCI, earlier days can still have gaps."
           },
           "lastObservedAt": {
             "type": "string",
@@ -3316,7 +3328,11 @@
             "description": "Latest observation time among the selected readings."
           },
           "method": {
-            "const": "utc_daily_usage_run_rate"
+            "type": "string",
+            "enum": [
+              "utc_daily_usage_run_rate",
+              "utc_daily_reported_cost_run_rate"
+            ]
           },
           "fixedCosts": {
             "anyOf": [
@@ -3400,7 +3416,76 @@
               {
                 "type": "null"
               }
+            ],
+            "description": "Contract amounts for eligible usage forecasts. OCI reported cost forecasts have null because charge overlap is unresolved."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OciForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
             ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. A day matures 48 hours after it ends. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "maxItems": 512,
+            "description": "Recorded currencies with no eligible daily amount in the mature range."
           }
         },
         "additionalProperties": false

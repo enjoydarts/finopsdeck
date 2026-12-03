@@ -29,6 +29,12 @@
     mixed_currencies: 'common.unavailable',
     stale_history: 'forecast.stale'
   } as const;
+  const ociForecastStates = {
+    ambiguous_scope: 'forecast.ociAmbiguous',
+    waiting_for_period: 'forecast.ociWaiting',
+    unavailable: 'forecast.ociUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const breakdownDimensions = ['services', 'projects'] as const;
   const breakdownLabels = {
     services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
@@ -49,6 +55,7 @@
     return '/' + (params.size ? '?' + params : '') + '#dashboard-month-comparison';
   });
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
+  let currencyList = $derived(new Intl.ListFormat(locale));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
   type Dimension = (typeof breakdownDimensions)[number];
   type Breakdown = NonNullable<DashboardCostComparisonReport['breakdowns']>[string][Dimension];
@@ -313,7 +320,7 @@
   </section>
 
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
-    data-forecast-state={forecast ? 'ready' : 'unavailable'}>
+    data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -327,11 +334,36 @@
     {#if forecast === null}
       <p class="panel-empty" role="status">{t(locale, 'dashboard.forecastUnavailable')}</p>
     {:else}
+      {@const ociCoverage = forecast.ociCoverage}
       <div class="month-group">
+        {#if !forecast.truncated && ociCoverage.unavailableCurrencies.length}
+          <p class="secondary" role="status" data-oci-unavailable-currencies={ociCoverage.unavailableCurrencies.join(',')}>
+            {t(locale, 'forecast.ociUnavailableCurrencies', { currencies: currencyList.format(ociCoverage.unavailableCurrencies) })}
+            {#if ociCoverage.state === 'unavailable' && ociCoverage.connection}
+              <a href={'/connections/' + encodeURIComponent(ociCoverage.connection.id)}>{ociCoverage.connection.label}</a>
+            {/if}
+          </p>
+        {:else if ociCoverage.state !== 'ready' && ociCoverage.state !== 'no_connection' && !forecast.truncated}
+          <p class="secondary" role="status">
+            {t(locale, ociForecastStates[ociCoverage.state])}
+            {#if ociCoverage.connection}
+              <a href={'/connections/' + encodeURIComponent(ociCoverage.connection.id)}>{ociCoverage.connection.label}</a>
+            {/if}
+          </p>
+        {/if}
+        {#if !forecast.truncated && ociCoverage.expectedThrough && (ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length ||
+          forecast.rows.some(row => row.providerId === 'oci' && row.forecast === null))}
+          {@const expectedDay = inclusiveEnd(ociCoverage.expectedThrough)}
+          <p class="secondary">{t(locale, 'forecast.ociExpectedDay')} ·
+            <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+          </p>
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
-          <p class="secondary">{t(locale, 'forecast.empty')}</p>
+          {#if ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection'}
+            <p class="secondary">{t(locale, 'forecast.empty')}</p>
+          {/if}
         {:else}
           {#if forecast.rows.some(row => row.fixedCosts?.billed)}
             <p class="secondary">{t(locale, 'contracts.forecastHelp')}</p>
@@ -341,7 +373,7 @@
               {@const lastDay = inclusiveEnd(row.observedThrough)}
               {@const combined = row.fixedCosts?.monthEndTotal}
               <li class="month-item" data-forecast-provider={row.providerId} data-forecast-connection={row.connectionId}
-                data-forecast-currency={row.currency}>
+                data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}>
                 <div class="group-heading">
                   <div>
                     <a class="record-name" href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a>
@@ -351,7 +383,7 @@
                 </div>
                 <dl class="fact-grid figures">
                   <div>
-                    <dt>{t(locale, 'dashboard.forecastVariable')}</dt>
+                    <dt>{t(locale, row.method === 'utc_daily_reported_cost_run_rate' ? 'forecast.reportedCostEstimate' : 'dashboard.forecastVariable')}</dt>
                     <dd>
                       {row.forecast ? amount(row.forecast.amount, row.forecast.currency) : t(locale, forecastReasons[row.reason])}
                       {#if row.scenarioRange}{@render range(row.scenarioRange)}{/if}
@@ -383,6 +415,9 @@
                 <p class="secondary">
                   {t(locale, 'common.updated')} ·
                   <time datetime={row.lastObservedAt}>{formatDateTime(locale, calendarTimeZone, row.lastObservedAt)}</time>
+                  · <a href={row.sourceRef} aria-label={t(locale, 'common.docs') + ' · ' + providerName(locale, row.providerId)}>
+                    {t(locale, 'common.docs')}
+                  </a>
                 </p>
               </li>
             {/each}

@@ -1241,10 +1241,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       VALUES ${cfCharges.map((charges,i) => `('${cfComparisonId}','${analyticsDates[6+i].slice(0,10)}','${observedAt}',
         'fixture-counting-account','${JSON.stringify(charges)}')`).join(',')};
     `);
-    const comparisonSql = (file) => execFileSync(wrangler,
+    const executeFixtureSql = (file) => execFileSync(wrangler,
       ['d1','execute','DB','--local','--config',configPath,'--persist-to',state,'--file',file],
       {env,timeout:25000,stdio:['ignore','pipe','pipe']});
-    comparisonSql(cfComparisonFixture);
+    executeFixtureSql(cfComparisonFixture);
     const cfScopedPath = cloudflarePath + '&connectionId=' + cfComparisonId;
     const cfResponse = await request(cfScopedPath,{authenticated:false,headers:bearer});
     assert.equal(cfResponse.status,200);
@@ -1273,7 +1273,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(cfHtml,/BilledCost/);
     assert.match(cfHtml,new RegExp('/dashboards/cloudflare\\?connection='+cfComparisonId));
     await writeFile(cfComparisonFixture,`DELETE FROM connections WHERE id = '${cfComparisonId}';`);
-    comparisonSql(cfComparisonFixture);
+    executeFixtureSql(cfComparisonFixture);
     const comparisonMcp = await request('/mcp',{
       authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
       body:JSON.stringify({jsonrpc:'2.0',id:14,method:'tools/call',
@@ -1347,6 +1347,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const forecastResult = await forecast.json();
     const monthReadings = analyticsReadings.filter(row => row.start >= monthStart);
     assert.equal(forecastResult.meta.periodStart, monthStart.slice(0,10));
+    assert.deepEqual(forecastResult.meta.ociCoverage,{state:'ambiguous_scope',connection:null,expectedThrough:null,unavailableCurrencies:[]});
     assert.equal(forecastResult.data.length, monthReadings.length ? 1 : 0);
     if (monthReadings.length) {
       const [row] = forecastResult.data;
@@ -1377,6 +1378,70 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const forecastTool = (await mcpForecast.json()).result.structuredContent.data;
     assert.equal(forecastTool.periodStart, forecastResult.meta.periodStart);
     assert.deepEqual(forecastTool.rows, forecastResult.data);
+    assert.deepEqual(forecastTool.ociCoverage,forecastResult.meta.ociCoverage);
+
+    const ociForecastId = '0c100000-0000-4000-8000-000000000007';
+    const ociForecastFixture = join(directory,'oci-forecast.sql');
+    const dayMilliseconds = 86_400_000;
+    const thisMonthStart = Date.parse(monthStart);
+    const matureThrough = Math.max(thisMonthStart,Date.parse(fxDate)-2*dayMilliseconds);
+    const matureDays = (matureThrough-thisMonthStart)/dayMilliseconds;
+    const entries = Array.from({length:matureDays},(_,index) => {
+      const start = thisMonthStart + index * dayMilliseconds;
+      const dates = [0,1,3].map(days=>new Date(start + days * dayMilliseconds).toISOString());
+      return [['EUR','0'],['USD','2.25']].map(([currency,amount]) =>
+        `('${ociForecastId}','${currency}/${index}','oci/1','provider_api','${ociCostAnalysisRef}','oci-forecast-payer',
+          '${currency}','${dates[0]}','${dates[1]}','${amount}','oci.daily_cost','daily','account','complete','${dates[2]}')`);
+    }).flat();
+    await writeFile(ociForecastFixture,`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('${ociForecastId}','oci','OCI forecast fixture','paused','${observedAt}',0);
+      ${entries.length ? `INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+        billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES ${entries.join(',')};` : ''}
+    `);
+    executeFixtureSql(ociForecastFixture);
+    const forecastPath = '/api/v1/forecast?connectionId=' + ociForecastId;
+    assert.equal((await request(forecastPath,{authenticated:false})).status,401);
+    const ociForecastResponse = await request(forecastPath,{authenticated:false,headers:bearer});
+    assert.equal(ociForecastResponse.status,200);
+    const ociForecast = await ociForecastResponse.json();
+    const expectedCoverage = {state:matureDays ? 'ready' : 'waiting_for_period',
+      connection:{id:ociForecastId,label:'OCI forecast fixture'},
+      expectedThrough:matureDays ? new Date(matureThrough).toISOString().slice(0,10) : null,unavailableCurrencies:[]};
+    assert.deepEqual(ociForecast.meta.ociCoverage,expectedCoverage);
+    assert.deepEqual(ociForecast.data.map(({currency})=>currency),matureDays ? ['EUR','USD'] : []);
+    const monthDays = (Date.parse(monthEnd) - thisMonthStart)/dayMilliseconds;
+    for (const row of ociForecast.data) {
+      assert.equal(row.method,'utc_daily_reported_cost_run_rate');
+      assert.equal(row.sourceRef,ociCostAnalysisRef);
+      assert.equal(row.fixedCosts,null);
+      assert.equal(row.observedDays,matureDays);
+      assert.equal(row.observedThrough,expectedCoverage.expectedThrough);
+      assert.deepEqual(row.forecast,matureDays >= 3 ? {
+        currency:row.currency,amount:row.currency === 'EUR' ? '0' : multiplyDecimal('2.25',String(monthDays))
+      } : null);
+    }
+    const scopedForecastTool = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:22,method:'tools/call',
+        params:{name:'get_forecast',arguments:{connectionId:ociForecastId}}})
+    });
+    assert.equal(scopedForecastTool.status,200);
+    const scopedToolData = (await scopedForecastTool.json()).result.structuredContent.data;
+    assert.deepEqual(scopedToolData.ociCoverage,expectedCoverage);
+    assert.deepEqual(scopedToolData.rows,ociForecast.data);
+    const ociForecastPage = await request('/costs?forecastConnection='+ociForecastId);
+    assert.equal(ociForecastPage.status,200);
+    const ociForecastHtml = await ociForecastPage.text();
+    assert.ok(ociForecastHtml.includes('data-oci-forecast-state="'+expectedCoverage.state+'"'));
+    assert.match(ociForecastHtml,/name="forecastConnection"/);
+    if (matureDays) assert.match(ociForecastHtml,/data-forecast-method="utc_daily_reported_cost_run_rate"/);
+    const conflictingForecastHtml = await (await request('/costs?forecastConnection='+ociForecastId+
+      '&forecastConnection='+ociConnection)).text();
+    assert.match(conflictingForecastHtml,/data-oci-forecast-state="no_connection"/);
+    await writeFile(ociForecastFixture,`DELETE FROM connections WHERE id = '${ociForecastId}';`);
+    executeFixtureSql(ociForecastFixture);
 
     const walletFixture = join(directory,'wallet.sql');
     const walletSources = JSON.stringify([

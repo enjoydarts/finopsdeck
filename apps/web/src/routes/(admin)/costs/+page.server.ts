@@ -19,6 +19,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const historical = Boolean(url.searchParams.get('from') || url.searchParams.get('to'));
   const showCurrent = !filterState.active && !filterState.invalid && !historical;
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
+  const forecastScopes = url.searchParams.getAll('forecastConnection');
+  const forecastScope = z.uuid().safeParse(forecastScopes[0]);
+  const forecastConnection = forecastScopes.length === 1 && forecastScope.success ? forecastScope.data.toLowerCase() : undefined;
+  const invalidForecastConnection = forecastScopes.length > 0 && !forecastConnection;
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
   const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
@@ -30,7 +34,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
-    showCurrent ? loadMonthlyForecastWithContracts(DB) : null,
+    showCurrent ? loadMonthlyForecastWithContracts(DB, {
+      now, ociConnectionId: invalidForecastConnection ? null : forecastConnection
+    }) : null,
     showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
     showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
     showCurrent || (!historical && linkedIncident.success) ? loadCostAnomalyIncidentPage(DB,20,
@@ -38,12 +44,16 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       : {items:[],previousKey:null,nextKey:null},
     showCurrent ? loadBalanceForecasts(DB) : null
   ]);
-  const ociChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope')
+  const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
+  const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
+  const ociChoices = showAnomalyChoices || showForecastChoices
     ? (await providerConnections(DB,'oci')).map(({id,label}) => ({id,label}))
     : [];
   const rows = await addDisplayConversions(locals.env.DB, data.rows, locals.settings.displayCurrency);
   const incidents = showCurrent ? incidentList.items : incidentList.items.filter(item => item.id === linkedIncident.data?.toLowerCase());
-  return { ...data, rows, filterState, projectCosts, forecasts, anomalies, ociAnomalies, ociChoices, ociConnection, incidents,
+  return { ...data, rows, filterState, projectCosts, forecasts, forecastConnection, invalidForecastConnection,
+    forecastChoices: showForecastChoices ? ociChoices : [], anomalies, ociAnomalies,
+    ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts };
 };

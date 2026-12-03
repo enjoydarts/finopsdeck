@@ -37,6 +37,7 @@ export const messageParamNames = {
   "focusInvoice.deliveryHelp": ["format"],
   "focusInvoice.detailCount": ["rows"],
   "forecast.backtestDays": ["count"],
+  "forecast.ociUnavailableCurrencies": ["currencies"],
   "forecast.rangeAmounts": ["high","low"],
   "fx.converted": ["value"],
   "fx.missing": ["currency"],

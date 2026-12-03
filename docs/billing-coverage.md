@@ -62,6 +62,12 @@ For uploaded OCI proprietary cost reports, the file comparison separates usage v
 
 Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Its provider dashboard has the existing reported cost views.
 
+### Month-end forecasts
+
+Costs and Overview estimate the current UTC calendar month's OCI reported consumption costs in each original currency. If there are several saved OCI connections, choose one in the Costs forecast panel. Each currency needs a complete amount for every mature day since the month began, with a minimum of three days. A day matures 48 hours after it ends. Empty, missing, partial and conflicting reports leave gaps. Explicit zeros count as observations, and later revisions can change the estimate. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)
+
+The estimate extends the observed average over the remaining days. The scenario bounds use the lowest and highest observed daily amounts. Costs shows retrospective one-day error when enough days are available. The source, observation count and last eligible date identify the supporting evidence. Anthropic usage estimates and OCI reported cost estimates use each provider's own coverage rules. Contract amounts that may overlap with OCI consumption stay in the standalone fixed-cost view. [Forecast API and MCP](api.md#rest)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |
