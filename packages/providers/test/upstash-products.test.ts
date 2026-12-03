@@ -6,8 +6,8 @@ import { mapCostRecords } from '../src/cost-mapping.ts'
 const asOf = '2026-12-03T12:00:00.000Z'
 const credentials = {email:'fixture@example.com',apiKey:'fixture-read-only-key'}
 const vector = '/v2/vector/index/stats', search = '/v2/search/stats', redis = '/v2/redis/databases'
-const qstash = '/v2/qstash/users'
-const emptyInventories = [{id:'redis_inventory',status:'no_data'},{id:'qstash_inventory',status:'no_data'}]
+const inventories = [redis,'/v2/qstash/users','/v2/vector/index','/v2/search']
+const emptyInventories = ['redis','qstash','vector','search'].map(id=>({id:id+'_inventory',status:'no_data'}))
 
 function upstream(reports: Record<string,Response>, calls: string[]):typeof fetch {
   return async (input,init) => {
@@ -17,7 +17,7 @@ function upstream(reports: Record<string,Response>, calls: string[]):typeof fetc
     assert.equal(init?.method,'GET')
     assert.equal(init?.redirect,'manual')
     assert.equal(new Headers(init?.headers).get('authorization'),'Basic '+btoa(credentials.email+':'+credentials.apiKey))
-    if (url.pathname === redis || url.pathname === qstash) return reports[url.pathname] ?? Response.json([])
+    if (inventories.includes(url.pathname)) return reports[url.pathname] ?? Response.json([])
     assert.ok(reports[url.pathname],url.pathname)
     return reports[url.pathname]!
   }
@@ -30,7 +30,7 @@ test('Upstash reads account-wide Vector and Search without inventing a billing p
       {headers:{'content-type':'application/json'}}),
     [search]:Response.json({record_count:0,request:2,bandwidth:256,storage:0,billing:0,rerank_count:0})
   },calls))
-  assert.deepEqual(calls.sort(),[qstash,redis,search,vector].sort())
+  assert.deepEqual(calls.sort(),[...inventories,search,vector].sort())
   assert.equal(page.observations.length,12)
   const vectorPoints = page.observations.filter(point=>point.resourceId==='vector/account')
   assert.deepEqual(vectorPoints.map(({metricId,value,unit})=>[metricId,value,unit]),[
@@ -53,7 +53,7 @@ test('Upstash preserves successful products and omits missing billing when anoth
   assert.equal(page.error,'rate_limited')
   assert.ok(page.retryAt)
   assert.deepEqual(page.sources?.map(({id,status})=>[id,status]),[
-    ['vector_account','available'],['search_account','unavailable'],['redis_inventory','no_data'],['qstash_inventory','no_data']
+    ['vector_account','available'],['search_account','unavailable'],...emptyInventories.map(({id,status})=>[id,status])
   ])
 })
 
@@ -87,7 +87,8 @@ test('Upstash keeps account product readings when Redis inventory is unavailable
   },[]))
   assert.deepEqual(page.observations.map(({metricId,value})=>[metricId,value]),[['upstash.search_requests','2']])
   assert.deepEqual(page.sources?.map(({id,status})=>[id,status]),[
-    ['vector_account','unavailable'],['search_account','available'],['redis_inventory','unavailable'],['qstash_inventory','no_data']
+    ['vector_account','unavailable'],['search_account','available'],['redis_inventory','unavailable'],
+    ...emptyInventories.slice(1).map(({id,status})=>[id,status])
   ])
   assert.equal(page.error,'unauthorized')
 })
@@ -95,6 +96,6 @@ test('Upstash keeps account product readings when Redis inventory is unavailable
 test('Redis history requests never substitute current Vector or Search readings', async () => {
   const calls:string[] = []
   const page = await collectProviderHistory('upstash',credentials,'2026-12-02',asOf,upstream({},calls))
-  assert.deepEqual(calls.sort(),[qstash,redis].sort())
+  assert.deepEqual(calls.sort(),inventories.toSorted())
   assert.deepEqual(page.observations,[])
 })

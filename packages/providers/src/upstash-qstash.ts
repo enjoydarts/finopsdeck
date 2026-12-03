@@ -1,7 +1,7 @@
-import {createProviderHttp,decimal,instant,JsonNumber,object,previousUtcDay,ProviderError,
+import {createProviderHttp,decimal,JsonNumber,object,previousUtcDay,ProviderError,
   type CollectionPage,type CollectionResource,type Manifest} from '../../plugin-sdk/src/index.ts'
 import {observations} from './observations.ts'
-import {upstashAccountCredentials} from './upstash-products.ts'
+import {readUpstashResourceStats,upstashAccountCredentials,upstashDailySample} from './upstash-products.ts'
 import type {RawMetric} from './collectors.ts'
 
 export const qstashInventoryDocs = 'https://upstash.com/docs/api-reference/qstash/list-qstash-users'
@@ -84,21 +84,6 @@ export async function listQstashUsers(manifest:Manifest,credentials:Record<strin
   return {resources,observations:limitPoints,error:partial ? 'invalid_response' as const : undefined}
 }
 
-function uniqueDailySample(raw:unknown,period:ReturnType<typeof previousUtcDay>) {
-  if (raw === undefined) return
-  if (!Array.isArray(raw) || raw.length > 31) throw new ProviderError('invalid_response')
-  let sample:Record<string,unknown>|undefined
-  for (const entry of raw) {
-    const item = object(entry)
-    if (typeof item.x !== 'string') throw new ProviderError('invalid_response')
-    const timestamp = instant(item.x.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,9})?) \+0000 UTC$/,'$1T$2Z'),true)
-    if (timestamp < period.periodStart || timestamp >= period.periodEnd) continue
-    if (sample) throw new ProviderError('invalid_response')
-    sample = item
-  }
-  return sample
-}
-
 async function qstashUserStats(manifest:Manifest,credentials:Record<string,string>,id:string,observedAt:string,
   day:ReturnType<typeof previousUtcDay>,history:boolean,fetcher:typeof fetch):Promise<CollectionPage> {
   const path = '/v2/qstash/stats/'+id.slice(qstashPrefix.length)+'?period='+(history ? '7d' : '1h')
@@ -109,13 +94,13 @@ async function qstashUserStats(manifest:Manifest,credentials:Record<string,strin
     metrics.push([key,numeric(value,false),{currency:'USD',...details}])
   }
   try {
-    const billed = uniqueDailySample(row.daily_billings,day)
+    const billed = upstashDailySample(row.daily_billings,day)
     if (billed) cost('qstash_daily_cost',billed.y,day)
   } catch (cause) {
     if (!(cause instanceof ProviderError)) throw cause
     partial = true
   }
-  const requests = uniqueDailySample(row.daily_requests,day)
+  const requests = upstashDailySample(row.daily_requests,day)
   for (const [field,key] of dailyFields) {
     if (requests?.[field] !== undefined) metrics.push(['qstash_'+key,numeric(requests[field],true),day])
   }
@@ -132,32 +117,6 @@ export async function collectQstashUserPage(manifest:Manifest,credentials:Record
   if (ids.length > 4 || ids.some(id=>!isQstashResourceId(id)) || new Set(ids).size !== ids.length) throw new ProviderError('invalid_response')
   if (!ids.length) return {observations:[]}
   const account = upstashAccountCredentials(manifest,credentials)
-  const now = instant(observedAt,true)
-  const end = date === undefined ? now : new Date(Date.parse(instant(date+'T00:00:00Z',true)) + 86_400_000).toISOString()
-  if (end > now) throw new ProviderError('invalid_timestamp')
-  if (date !== undefined && Date.parse(end) <= Date.parse(now) - 7*86_400_000) return {observations:[]}
-  const day = previousUtcDay(end)
-  const points:CollectionPage['observations'][number][] = []
-  const sources:NonNullable<CollectionPage['sources']>[number][] = []
-  let error:CollectionPage['error']
-  let retryAt = 0
-  for (let offset=0;offset<ids.length;offset+=2) {
-    const group = ids.slice(offset,offset+2)
-    const reports = await Promise.allSettled(group.map(id=>qstashUserStats(manifest,account,id,now,day,date !== undefined,fetcher)))
-    for (const [index,result] of reports.entries()) {
-      const id = group[index]!
-      if (result.status === 'fulfilled') {
-        points.push(...result.value.observations)
-        sources.push({id,status:result.value.observations.length ? 'available' : 'no_data',
-          ...(result.value.error ? {error:result.value.error} : {})})
-        error ??= result.value.error
-      } else {
-        const failure = result.reason instanceof ProviderError ? result.reason : new ProviderError('upstream_error')
-        sources.push({id,status:'unavailable',error:failure.code})
-        if (failure.code === 'rate_limited' || !error) error = failure.code
-        retryAt = Math.max(retryAt,failure.retryAt ?? 0)
-      }
-    }
-  }
-  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
+  return readUpstashResourceStats(ids,observedAt,date,(id,now,period,historical)=>
+    qstashUserStats(manifest,account,id,now,period,historical,fetcher))
 }

@@ -1,4 +1,4 @@
-import {createProviderHttp, instant, JsonNumber, object, ProviderError, validateCredentials,
+import {createProviderHttp, instant, JsonNumber, object, previousUtcDay, ProviderError, validateCredentials,
   type CollectionPage, type CollectionSource, type Manifest} from '../../plugin-sdk/src/index.ts'
 import {observations} from './observations.ts'
 import type {RawMetric} from './collectors.ts'
@@ -27,6 +27,55 @@ export function upstashAccountCredentials(manifest:Manifest,credentials:Record<s
   const {databaseId:_priorDatabase,...account} = credentials
   validateCredentials(manifest,account)
   return account
+}
+
+export function upstashDailySample(raw:unknown,period:ReturnType<typeof previousUtcDay>) {
+  if (raw === undefined) return
+  if (!Array.isArray(raw) || raw.length > 31) throw new ProviderError('invalid_response')
+  let sample:Record<string,unknown>|undefined
+  for (const entry of raw) {
+    const item = object(entry)
+    if (typeof item.x !== 'string') throw new ProviderError('invalid_response')
+    const timestamp = instant(item.x.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,9})?) \+0000 UTC$/,'$1T$2Z'),true)
+    if (timestamp < period.periodStart || timestamp >= period.periodEnd) continue
+    if (sample) throw new ProviderError('invalid_response')
+    sample = item
+  }
+  return sample
+}
+
+export async function readUpstashResourceStats(ids:readonly string[],observedAt:string,date:string|undefined,
+  read:(id:string,now:string,period:ReturnType<typeof previousUtcDay>,historical:boolean)=>Promise<CollectionPage>):Promise<CollectionPage> {
+  if (!ids.length) return {observations:[]}
+  const now = instant(observedAt,true)
+  const historical = date !== undefined
+  const end = historical ? new Date(Date.parse(instant(date+'T00:00:00Z',true))+86_400_000).toISOString() : now
+  if (end > now) throw new ProviderError('invalid_timestamp')
+  if (historical && Date.parse(end) <= Date.parse(now)-7*86_400_000) return {observations:[]}
+  const period = previousUtcDay(end)
+  const points:CollectionPage['observations'][number][] = []
+  const sources:CollectionSource[] = []
+  let error:CollectionPage['error']
+  let retryAt = 0
+  for (let offset=0;offset<ids.length;offset+=2) {
+    const group = ids.slice(offset,offset+2)
+    const reports = await Promise.allSettled(group.map(id=>read(id,now,period,historical)))
+    for (const [index,result] of reports.entries()) {
+      const id = group[index]!
+      if (result.status === 'fulfilled') {
+        points.push(...result.value.observations)
+        sources.push({id,status:result.value.observations.length ? 'available' : 'no_data',
+          ...(result.value.error ? {error:result.value.error} : {})})
+        error ??= result.value.error
+      } else {
+        const failure = result.reason instanceof ProviderError ? result.reason : new ProviderError('upstream_error')
+        sources.push({id,status:'unavailable',error:failure.code})
+        if (failure.code === 'rate_limited' || !error) error = failure.code
+        retryAt = Math.max(retryAt,failure.retryAt ?? 0)
+      }
+    }
+  }
+  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }
 
 export async function collectUpstashProductStats(manifest:Manifest,credentials:Record<string,string>,observedAt:string,

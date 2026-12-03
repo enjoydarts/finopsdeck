@@ -30,6 +30,7 @@ function upstream(calls:string[],qstash:()=>Response = () => Response.json(userL
     assert.equal(new Headers(init?.headers).get('authorization'),'Basic '+btoa(credentials.email+':'+credentials.apiKey))
     calls.push(url.pathname+url.search)
     if (url.pathname === '/v2/redis/databases') return Response.json([])
+    if (['/v2/vector/index','/v2/search'].includes(url.pathname)) return Response.json([])
     if (['/v2/vector/index/stats','/v2/search/stats'].includes(url.pathname)) return Response.json({})
     if (url.pathname === '/v2/qstash/users') {
       assert.equal(url.search,'')
@@ -69,7 +70,7 @@ test('Upstash QStash history uses a completed UTC day and keeps its other region
     upstream(calls,undefined,id=>id===second ? new Response(null,{status:403}) : stats(7)))
   assert.ok(calls.includes('/v2/qstash/stats/'+first+'?period=7d'))
   assert.ok(calls.includes('/v2/qstash/stats/'+second+'?period=7d'))
-  assert.equal(calls.some(path=>path.startsWith('/v2/vector') || path.startsWith('/v2/search')),false)
+  assert.equal(calls.some(path=>path.startsWith('/v2/vector/index/stats') || path.startsWith('/v2/search/stats')),false)
   assert.ok(page.observations.length > 0)
   assert.ok(page.observations.every(point=>point.resourceId === 'qstash/'+first && point.periodStart===day+'T00:00:00.000Z'))
   assert.equal(page.error,'unauthorized')

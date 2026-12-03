@@ -62,6 +62,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       {id:'e9000000-0000-4000-8000-000000000011',region:'us-east-1'},
       {id:'e9000000-0000-4000-8000-000000000012',region:'eu-central-1'}
     ];
+    const indexResources = [
+      {product:'vector',inventory:'/v2/vector/index',id:'e9000000-0000-4000-8000-000000000013',name:'Vector fixture'},
+      {product:'search',inventory:'/v2/search',id:'e9000000-0000-4000-8000-000000000014',name:'Search fixture'}
+    ];
     const priorQstashDate = new Date(Date.now()-86_400_000).toISOString().slice(0,10);
     await writeFile(upstreamFixture,`
       import worker from ${JSON.stringify('./' + basename(config.main))};
@@ -91,6 +95,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
           }
           if (url.pathname === '/v2/search/stats' && !url.search) {
             return Promise.resolve(Response.json({record_count:0,request:2,bandwidth:0,storage:0,billing:0,rerank_count:0}));
+          }
+          const indexResources = ${JSON.stringify(indexResources)};
+          const listing = indexResources.find(({inventory})=>url.pathname===inventory);
+          if (listing && !url.search) {
+            return Promise.resolve(Response.json([{id:listing.id,name:listing.name,token:'synthetic-index-secret'}]));
+          }
+          const indexStats = indexResources.find(({inventory,id})=>url.pathname===inventory+'/'+id+'/stats');
+          if (indexStats && url.search === '?period=1h') {
+            return Promise.resolve(Response.json({monthly_cost:7.25,storage_usage:2048,current_vector_count:0,daily_rerank_count:0}));
           }
           const qstashRegions = ${JSON.stringify(qstashRegions)};
           if (url.pathname === '/v2/qstash/users' && !url.search) {
@@ -727,8 +740,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.equal(dashboard.status,200);
       const markup = await dashboard.text();
       assert.ok(markup.includes('data-metric-id="upstash.'+product+'_reported_cost"'));
+      assert.match(markup,/rel="next"/);
       assert.ok(markup.includes(label+' · 報告料金（対象期間不明）'));
       assert.ok(markup.includes(formatMoney('ja','USD',currentQstash?'4.25':'2.50')));
+      const resourcePage = await request('/dashboards/upstash?connection='+upstashAccount+'&section='+product+'&page=2');
+      assert.equal(resourcePage.status,200);
+      const resourceMarkup = await resourcePage.text();
+      assert.ok(resourceMarkup.includes('data-metric-id="upstash.'+product+'_resource_monthly_reported_cost"'));
+      assert.ok(resourceMarkup.includes(label+' fixture'));
+      assert.doesNotMatch(resourceMarkup,/synthetic-index-secret/);
     }
     const qstashDashboard = await request('/dashboards/upstash?connection='+upstashAccount+'&section=qstash');
     assert.equal(qstashDashboard.status,200);

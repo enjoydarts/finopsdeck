@@ -30,6 +30,7 @@ import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 import {upstashProductMetrics} from './upstash-products.ts'
 import {qstashMetrics} from './upstash-qstash.ts'
+import {upstashIndexMetrics} from './upstash-index-resources.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const githubOrganization: CredentialField = {id:'organization',kind:'text',labelKey:'organization',required:true}
@@ -296,9 +297,9 @@ export const providerCatalog: readonly Manifest[] = [
   manifest(resendDefinition),
   manifest({
     id:'upstash', name:'Upstash', category:'database', docsUrl:'https://upstash.com/docs/devops/developer-api/redis/get_database_stats',
-    origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:upstashFields, maxRequests:12, scopes:['Read Only'],
+    origin:'https://api.upstash.com', capabilities:['usage'], auth:'basic', risk:'read_only', fields:upstashFields, maxRequests:14, scopes:['Read Only'],
     metrics:[['daily_commands','commands','period_total'], ['daily_reads','requests','period_total'], ['daily_writes','requests','period_total'],
-      ...upstashProductMetrics,...qstashMetrics]
+      ...upstashProductMetrics,...qstashMetrics,...upstashIndexMetrics]
   }),
   manifest({
     id:'digitalocean', name:'DigitalOcean', category:'cloud', docsUrl:'https://docs.digitalocean.com/platform/billing/reference/api/',

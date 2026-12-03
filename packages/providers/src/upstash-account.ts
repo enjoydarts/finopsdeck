@@ -5,14 +5,19 @@ import {collectReports} from './collection-reports.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
 import {collectUpstashProductStats,upstashAccountCredentials} from './upstash-products.ts'
 import {collectQstashUserPage,isQstashResourceId,listQstashUsers,qstashPrefix} from './upstash-qstash.ts'
+import {collectUpstashIndexPage,isUpstashIndexResource,listUpstashIndexes,upstashIndexProducts} from './upstash-index-resources.ts'
 
 const databaseId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 export const upstashPageSize = 4
 export const upstashHistoryDays = 7
-export const upstashResourcePrefixes = ['redis/',qstashPrefix] as const
+export const upstashResourcePrefixes = ['redis/',qstashPrefix,...upstashIndexProducts.map(product=>product.prefix)] as const
 
 function isRedisResourceId(id:string) {
   return id.startsWith('redis/') && databaseId.test(id.slice(6))
+}
+
+function validUpstashResource(id:string) {
+  return isRedisResourceId(id) || isQstashResourceId(id) || isUpstashIndexResource(id)
 }
 
 function combinePages(first:CollectionPage,second:CollectionPage):CollectionPage {
@@ -91,7 +96,8 @@ export async function collectUpstashResourcePage(manifest: Manifest,credentials:
 export async function listUpstashAccountResources(manifest:Manifest,credentials:Record<string,string>,observedAt:string,fetcher:typeof fetch=fetch) {
   const results = await Promise.allSettled([
     listUpstashResources(manifest,credentials,observedAt,fetcher).then(resources=>({resources,observations:[],error:undefined})),
-    listQstashUsers(manifest,credentials,observedAt,fetcher)
+    listQstashUsers(manifest,credentials,observedAt,fetcher),
+    ...upstashIndexProducts.map(product=>listUpstashIndexes(product,manifest,credentials,observedAt,fetcher))
   ])
   const resources:CollectionResource[] = []
   const observations:ProviderObservation[] = []
@@ -101,7 +107,7 @@ export async function listUpstashAccountResources(manifest:Manifest,credentials:
   let retryAt = 0
   for (const [index,result] of results.entries()) {
     const prefix = upstashResourcePrefixes[index]!
-    const id = prefix.slice(0,-1) + '_inventory'
+    const id = prefix.split('/')[0] + '_inventory'
     if (result.status === 'fulfilled') {
       resources.push(...result.value.resources)
       observations.push(...result.value.observations)
@@ -122,13 +128,14 @@ export async function listUpstashAccountResources(manifest:Manifest,credentials:
 
 export async function collectUpstashAccountResourcePage(manifest:Manifest,credentials:Record<string,string>,ids:readonly string[],observedAt:string,
   options:{date?:string;fetcher?:typeof fetch}={}):Promise<CollectionPage> {
-  if (ids.length > upstashPageSize || ids.some(id=>!isRedisResourceId(id) && !isQstashResourceId(id)) ||
+  if (ids.length > upstashPageSize || ids.some(id=>!validUpstashResource(id)) ||
     new Set(ids).size !== ids.length) throw new ProviderError('invalid_response')
-  const [redis,qstash] = await Promise.all([
+  const [redis,qstash,indexes] = await Promise.all([
     collectUpstashResourcePage(manifest,credentials,ids.filter(isRedisResourceId),observedAt,options),
-    collectQstashUserPage(manifest,credentials,ids.filter(isQstashResourceId),observedAt,options)
+    collectQstashUserPage(manifest,credentials,ids.filter(isQstashResourceId),observedAt,options),
+    collectUpstashIndexPage(manifest,credentials,ids.filter(isUpstashIndexResource),observedAt,options)
   ])
-  return combinePages(redis,qstash)
+  return combinePages(combinePages(redis,qstash),indexes)
 }
 
 export async function readUpstashSnapshotSources(manifest:Manifest,credentials:Record<string,string>,observedAt:string,
@@ -144,7 +151,7 @@ export async function readUpstashSnapshotSources(manifest:Manifest,credentials:R
 /** SDK callers can page by the last database ID. Queue consumers persist inventory once per run. */
 export async function collectUpstashAccountPage(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
   fetcher: typeof fetch,cursor?:string,date?:string): Promise<CollectionPage> {
-  if (cursor !== undefined && !isRedisResourceId(cursor) && !isQstashResourceId(cursor)) throw new ProviderError('unsupported_cursor')
+  if (cursor !== undefined && !validUpstashResource(cursor)) throw new ProviderError('unsupported_cursor')
   const {resources:inventory,report} = await readUpstashSnapshotSources(manifest,credentials,observedAt,fetcher,
     cursor === undefined && date === undefined)
   const remaining = cursor ? inventory.filter(resource => resource.id > cursor) : inventory

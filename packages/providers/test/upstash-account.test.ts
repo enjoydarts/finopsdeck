@@ -28,7 +28,7 @@ test('Upstash account discovery needs only email and key and returns safe, stabl
 test('database failures stay scoped, and successful zero readings survive', async () => {
   const page = await collectUpstashResourcePage(manifest,credentials,['redis/a','redis/b'],at,{fetcher:async input => {
     const url = new URL(String(input))
-    if (url.pathname === '/v2/qstash/users') return reply([])
+    if (['/v2/qstash/users','/v2/vector/index','/v2/search'].includes(url.pathname)) return reply([])
     if (url.pathname.endsWith('/b')) return new Response(null,{status:403})
     return url.pathname.includes('/stats/') ? reply({daily_net_commands:0}) : reply({database_id:'a',db_max_clients:5})
   }})

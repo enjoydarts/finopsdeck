@@ -30,6 +30,7 @@ import {inventories as bannerbearInventories,inventorySource as bannerbearInvent
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 import {upstashProducts} from './upstash-products.ts'
 import {qstashInventoryDocs,qstashStatsDocs} from './upstash-qstash.ts'
+import {upstashIndexProducts} from './upstash-index-resources.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -590,6 +591,13 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       history:!balance,aggregation:key.startsWith('daily_category_') || group || metric.kind === 'cost' ? 'none' : 'last',sourceDocsUrl:source}
   }
   if (provider.id === 'upstash') {
+    const index = upstashIndexProducts.find(({id}) => key.startsWith(id + '_resource_'))
+    if (index) {
+      const daily = metric.kind === 'period_total'
+      return {...fallback,scope:'resource',serviceKey:index.id,
+        grain:daily ? 'daily' : metric.kind === 'cost' ? 'unknown' : 'instant',
+        aggregation:daily ? 'sum' : 'last',history:daily,sourceDocsUrl:index.statsDocs}
+    }
     const product = upstashProducts.find(({id}) => key.startsWith(id + '_'))
     if (product) return {...fallback,scope:'account',serviceKey:product.id,
       grain:metric.kind === 'cost' ? 'unknown' : 'instant',aggregation:'last',history:false,sourceDocsUrl:product.docs}

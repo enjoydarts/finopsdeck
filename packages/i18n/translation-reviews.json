@@ -168,7 +168,7 @@
     ]
   },
   "provider/upstash": {
-    "revision": "fad16fd8357e36c20dab7bf1cb023f924db469816e4446aa00369b85fe371bba",
+    "revision": "66615def388d24be8d336ee83c44061807e044bbbde8c414a306f15b9ad99332",
     "locales": [
       "de",
       "es",
