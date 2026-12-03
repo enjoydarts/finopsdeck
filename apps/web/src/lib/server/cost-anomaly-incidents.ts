@@ -10,6 +10,8 @@ import { cloudflareAnomalyEligible, cloudflareAnomalyMetric } from './cloudflare
 import type { CloudflareProductAssessment, CloudflareScheduledZones } from './cloudflare-cost-anomalies.ts';
 import { cloudflareProductIncidentWrites } from './cloudflare-product-incidents.ts';
 import { cloudflareZoneIncidentWrites } from './cloudflare-zone-incidents.ts';
+import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
+import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -25,7 +27,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci' | 'cloudflare';
+  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -35,6 +37,7 @@ export interface CostAnomalyPending {
   date: string;
   token: string;
   observedThrough: string;
+  reportedCost?: string | null;
 }
 
 export interface CostAnomalyIncident {
@@ -221,13 +224,15 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
   return db.prepare(`
     WITH eligible AS MATERIALIZED (SELECT p.connection_id AS connectionId, p.pending_generation AS generation, p.pending_day AS date, p.pending_token AS token,
       p.pending_at AS observedThrough,c.provider_id AS provider,p.currency,p.metric_id AS metricId,
-      p.pending_source_record_key AS sourceRecordKey,p.pending_billing_account_key AS billingAccountKey
+      p.pending_source_record_key AS sourceRecordKey,p.pending_billing_account_key AS billingAccountKey,
+      p.pending_reported_cost AS reportedCost
     FROM cost_anomaly_progress p JOIN connections c ON c.id = p.connection_id AND c.generation = p.pending_generation
     WHERE p.pending_day IN (?1,?2) AND p.pending_token IS NOT NULL AND (
       (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND p.pending_day=?1 AND ${eligibleConnection})
       OR (p.metric_id='oci.daily_cost' AND p.pending_day=?2 AND p.pending_at<=?3 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
         AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})
-      OR (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${cloudflareAnomalyEligible})))
+      OR (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${cloudflareAnomalyEligible})
+      OR (p.metric_id='${openRouterActivityMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${openRouterAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),now.toISOString(),Math.floor(now.getTime()/300_000));
@@ -318,12 +323,14 @@ const pendingMatch = `
         AND p.pending_reported_cost=?11 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
         AND ${oneOciTenancy('?7')} AND ${unchangedOciBaseline}) OR
       (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
-        AND ${cloudflareAnomalyEligible}) )
+        AND ${cloudflareAnomalyEligible}) OR
+      (p.metric_id='${openRouterActivityMetric}' AND p.pending_source_record_key=?10 AND p.pending_reported_cost=?11
+        AND ${openRouterAnomalyEligible} AND ${openRouterAnomalyProof}) )
     AND (p.last_assessed_day IS NULL OR p.last_assessed_day < ?4)
     AND COALESCE((SELECT t.minimum_absolute_increase=?12 AND t.minimum_relative_increase_bps=?13
       FROM cost_anomaly_thresholds t WHERE t.currency=p.currency),
       ?12='${defaultCostAnomalyThresholds.minimumAbsoluteIncrease}' AND ?13=${defaultCostAnomalyThresholds.minimumRelativeIncreaseBps})
-    AND (?14 IS NULL OR NOT EXISTS (
+    AND (p.metric_id<>'oci.daily_cost' OR ?14 IS NULL OR NOT EXISTS (
       SELECT 1 FROM json_each(?14) proof WHERE (proof.value ->> '$[2]') <> EXISTS (
         SELECT 1 FROM oci_cost_detail_receipts d WHERE d.connection_id=p.connection_id
           AND d.source_record_key=proof.value ->> '$[0]' AND d.observed_at=proof.value ->> '$[1]'
@@ -347,6 +354,12 @@ function isAnomaly(assessment: DailyCostAnomaly): boolean {
   return assessment.kind !== 'normal' && assessment.kind !== 'unavailable';
 }
 
+function atOrBelowOpeningBaseline(amount:string|null,threshold:string):boolean {
+  if (amount === null || amount.startsWith('-')) return false;
+  const difference = subtractDecimal(amount,threshold);
+  return difference === '0' || difference.startsWith('-');
+}
+
 /**
  * Applies one durable assessment for each increasing UTC day. Replays and
  * corrections can still change the read-only assessment, but never reopen an
@@ -354,12 +367,16 @@ function isAnomaly(assessment: DailyCostAnomaly): boolean {
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts,cloudflareZones}: {assessedAt:string;dimensions?:OciScheduledDimensions | null;
-    cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones}
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence}: {assessedAt:string;dimensions?:OciScheduledDimensions | null;
+    cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
+    openRouterEvidence?:{proof:string;previousComparableAmount:string|null}}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
-  const expectedMetric = pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
+  const openrouter = pending.provider === 'openrouter';
+  const expectedMetric = openrouter ? openRouterActivityMetric
+    : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
+      (openrouter && (!openRouterEvidence || assessment.observed !== pending.reportedCost)) ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
       pending.date !== previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0))) {
     return 'stale';
@@ -367,9 +384,9 @@ export async function applyCostAnomalyAssessment(
   const binding = [pending.connectionId, pending.metricId, pending.currency, pending.date, pending.generation, pending.token, assessedAt,
     pending.observedThrough,pending.billingAccountKey,pending.sourceRecordKey,assessment.observed,
     assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
-    pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
-  const activeScope = pending.provider === 'anthropic'
-    ? "i.connection_id = p.connection_id AND i.metric_id = 'anthropic.daily_cost'"
+    openrouter ? openRouterEvidence?.proof ?? null : pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
+  const activeScope = pending.provider === 'anthropic' || openrouter
+    ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const state = await db.prepare(`
     ${guardedPending}
@@ -385,13 +402,12 @@ export async function applyCostAnomalyAssessment(
   const writes: D1PreparedStatement[] = [];
   const anomaly = isAnomaly(assessment);
   if (state.incidentId !== null) {
-    const observed = assessment.observed;
-    const difference = assessment.kind !== 'unavailable' && observed !== null && !observed.startsWith('-')
-      ? subtractDecimal(observed, state.recoveryThreshold!) : null;
-    const healthy = difference === '0' || (difference?.startsWith('-') ?? false);
+    const threshold = state.recoveryThreshold!;
+    const healthy = assessment.kind !== 'unavailable' && atOrBelowOpeningBaseline(assessment.observed,threshold);
     const previous = previousDay(Date.parse(pending.date));
     const consecutive = state.lastAssessedDay === previous && state.lastAssessedGeneration === pending.generation
-      && state.lastAssessedAccount === pending.billingAccountKey;
+      && state.lastAssessedAccount === pending.billingAccountKey
+      && (!openrouter || atOrBelowOpeningBaseline(openRouterEvidence?.previousComparableAmount ?? null,threshold));
     const healthyDays = healthy ? (consecutive ? state.healthyDays! : 0) + 1 : 0;
     const resolves = healthyDays === 2;
 

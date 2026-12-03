@@ -18,6 +18,28 @@ type RawSplit = readonly [label:string,amount:string];
 type Dimension = 'providers'|'models';
 type Detail = {id:string;label:string;amount:string};
 
+const utcStart = (date:string) => `(${date} || 'T00:00:00.000Z')`;
+const utcEnd = (date:string) => utcStart(`date(${date},'+1 day')`);
+export const openRouterLedgerKeySql = (date:string) => `json_array('${openRouterActivityMetric}','account','USD',${utcStart(date)},${utcEnd(date)})`;
+
+// All three joins use the receipt or ledger primary key. The same evidence defines a review and an incident.
+export function openRouterDayJoins(connection:string,date:string,withdrawalCutoff?:string) {
+  return `LEFT JOIN openrouter_activity_receipts r ON r.connection_id=${connection} AND r.charge_date=${date}
+    LEFT JOIN cost_records m ON m.connection_id=${connection} AND m.source_record_key=${openRouterLedgerKeySql(date)}
+    LEFT JOIN cost_records w ON w.connection_id=${connection} AND w.source_record_key=json_array('${openRouterWithdrawal}',${date})
+      AND w.mapping_version='${openRouterWithdrawal}' ${withdrawalCutoff ? `AND w.observed_at<=${withdrawalCutoff}` : ''}`;
+}
+
+export function openRouterMatchedAmount(date:string) {
+  return `CASE WHEN m.mapping_version='openrouter/2' AND m.source_type='provider_api' AND m.source_ref='${openRouterActivitySourceRef}'
+    AND m.metric_id='${openRouterActivityMetric}' AND m.billing_currency='USD' AND m.billing_account_key IS NULL
+    AND m.resource_id IS NULL AND m.scope='account' AND m.grain='daily' AND m.completeness='complete'
+    AND m.billed_cost IS NULL AND m.reported_date IS NULL
+    AND m.charge_period_start=${utcStart(date)} AND m.charge_period_end=${utcEnd(date)}
+    AND m.observed_at=r.observed_at AND m.reported_cost=r.credit_amount
+    AND (w.observed_at IS NULL OR w.observed_at<m.observed_at) THEN m.reported_cost END`;
+}
+
 // Payer identity is unavailable. A successful absence can only supersede the same connection and UTC date.
 function activeDay(periodStart:string, asOf?:string) {
   return `NOT EXISTS (SELECT 1 FROM cost_records retired WHERE retired.connection_id=m.connection_id

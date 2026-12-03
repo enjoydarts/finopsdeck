@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
+import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrouter-cost-anomalies.ts';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
@@ -135,6 +136,115 @@ test('concurrent consumers persist one immutable incident and reject replay of t
   assert.equal(await f.mark(start), null);
   assert.equal(await applyCostAnomalyAssessment(f.db, pending, reading, options), 'stale');
   assert.equal(await f.mark(dateAfter(start, -1)), null);
+});
+
+const openRouter = 'synthetic-openrouter';
+const openRouterMetric = 'openrouter.daily_inference_cost';
+const openRouterSource = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint';
+const exactOpenRouterAmount = '17.1234567890123456789';
+
+function openRouterFixture() {
+  const f = fixture();
+  f.connect(openRouter);
+  f.sqlite.prepare("UPDATE connections SET provider_id='openrouter' WHERE id=?").run(openRouter);
+  function receipt(date:string,amount:string,observedAt = stamp(date)) {
+    const utcStart = date + 'T00:00:00.000Z';
+    const utcEnd = dateAfter(date,1) + 'T00:00:00.000Z';
+    const key = JSON.stringify([openRouterMetric,'account','USD',utcStart,utcEnd]);
+    f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+      billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'openrouter/2','provider_api',?,'USD',?,?,?,?,'daily','account','complete',?)
+      ON CONFLICT(connection_id,source_record_key) DO UPDATE SET reported_cost=excluded.reported_cost,observed_at=excluded.observed_at`)
+      .run(openRouter,key,openRouterSource,utcStart,utcEnd,amount,openRouterMetric,observedAt);
+    f.sqlite.prepare(`INSERT OR REPLACE INTO openrouter_activity_receipts(connection_id,charge_date,observed_at,credit_amount)
+      VALUES (?,?,?,?)`).run(openRouter,date,observedAt,amount);
+    return key;
+  }
+  const select = () => f.sqlite.prepare(`UPDATE cost_anomaly_notification_settings SET openrouter_connection_id=?
+    WHERE id=1`).run(openRouter);
+  function marker(date:string,amount:string) {
+    const key = receipt(date,amount);
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,
+      pending_token,pending_at,pending_source_record_key,pending_reported_cost) VALUES (?,?,'USD',?,0,'token',?,?,?)
+      ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET pending_day=excluded.pending_day,
+        pending_generation=excluded.pending_generation,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
+        pending_source_record_key=excluded.pending_source_record_key,pending_reported_cost=excluded.pending_reported_cost`)
+      .run(openRouter,openRouterMetric,date,stamp(date),key,amount);
+    return key;
+  }
+  return {...f,receipt,select,marker};
+}
+
+test('Cron recognizes the selected OpenRouter connection and retains the exact candidate identity',async () => {
+  using f = openRouterFixture();
+  const key = f.marker(start,exactOpenRouterAmount);
+  const next = () => nextCostAnomalyPending(f.db,new Date(stamp(start)));
+  assert.equal(await next(),null);
+  f.select();
+  assert.deepEqual({...await next()},{
+    connectionId:openRouter,generation:0,date:start,token:'token',observedThrough:stamp(start),provider:'openrouter',
+    currency:'USD',metricId:openRouterMetric,sourceRecordKey:key,billingAccountKey:null,reportedCost:exactOpenRouterAmount
+  });
+  f.sqlite.prepare("UPDATE openrouter_activity_receipts SET credit_amount=NULL WHERE connection_id=?").run(openRouter);
+  assert.equal(await next(),null);
+  assert.equal(f.sqlite.prepare('SELECT pending_day FROM cost_anomaly_progress WHERE connection_id=?').get(openRouter)?.pending_day,null);
+});
+
+test('the OpenRouter incident write rejects a changed baseline and consumes the confirmed day once',async () => {
+  using f = openRouterFixture();
+  f.select();
+  const baseline = dateAfter(start,-7);
+  for (let days = -7; days < 0; days++) f.receipt(dateAfter(start,days),'10');
+  f.marker(start,exactOpenRouterAmount);
+  const pending = await nextCostAnomalyPending(f.db,new Date(stamp(start)));
+  assert.ok(pending);
+  const original = await loadOpenRouterCostIncidentAssessment(f.db,pending);
+  assert.ok(original);
+  assert.equal(original.account.kind,'spike');
+  assert.equal(original.account.observed,exactOpenRouterAmount);
+  const apply = (report:typeof original) =>
+    applyCostAnomalyAssessment(f.db,pending,report.account,{assessedAt:stamp(start),openRouterEvidence:report});
+  f.beforeNextBatch(()=>f.receipt(baseline,'20'));
+  assert.equal(await apply(original),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  const revised = await loadOpenRouterCostIncidentAssessment(f.db,pending);
+  assert.ok(revised);
+  assert.equal(await apply(revised),'opened');
+  assert.equal(await apply(revised),'stale');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(stamp(start))),null);
+  const [incident] = await loadCostAnomalyIncidents(f.db);
+  assert.deepEqual([incident?.provider,incident?.observed,incident?.delta],
+    ['openrouter',exactOpenRouterAmount,'7.1234567890123456789']);
+});
+
+test('a corrected or withdrawn first healthy OpenRouter day cannot resolve an incident on the next day',async () => {
+  for (const revisedAmount of ['30',null]) {
+    using f = openRouterFixture();
+    f.select();
+    for (let days = -7; days < 0; days++) f.receipt(dateAfter(start,days),'10');
+    async function score(date:string,amount:string) {
+      f.marker(date,amount);
+      const pending = await nextCostAnomalyPending(f.db,new Date(stamp(date)));
+      assert.ok(pending);
+      const current = await loadOpenRouterCostIncidentAssessment(f.db,pending);
+      assert.ok(current);
+      return applyCostAnomalyAssessment(f.db,pending,current.account,{assessedAt:stamp(date),openRouterEvidence:current});
+    }
+    assert.equal(await score(start,exactOpenRouterAmount),'opened');
+    const firstHealthy = dateAfter(start,1);
+    const secondHealthy = dateAfter(start,2);
+    assert.equal(await score(firstHealthy,'0'),'assessed');
+    const revisionAt = stamp(secondHealthy,10);
+    if (revisedAmount === null) {
+      f.sqlite.prepare("UPDATE openrouter_activity_receipts SET credit_amount=NULL,observed_at=? WHERE connection_id=? AND charge_date=?")
+        .run(revisionAt,openRouter,firstHealthy);
+    } else {
+      f.receipt(firstHealthy,revisedAmount,revisionAt);
+    }
+    assert.equal(await score(secondHealthy,'0'),'assessed');
+    assert.equal((await loadCostAnomalyIncidents(f.db))[0]?.resolvedDay,null);
+    assert.equal(await score(dateAfter(start,3),'0'),'resolved');
+  }
 });
 
 const cloudflarePayer = 'a'.repeat(64);

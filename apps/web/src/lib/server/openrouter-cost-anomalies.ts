@@ -1,9 +1,11 @@
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { defaultCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { historyDate,latestHistoryDate } from './history.ts';
 import {
-  isOpenRouterLedgerAmount,loadOpenRouterActivityBreakdowns,openRouterActivityMetric,openRouterActivitySourceRef,openRouterWithdrawal
+  isOpenRouterLedgerAmount,loadOpenRouterActivityBreakdowns,openRouterActivityMetric,openRouterActivitySourceRef,
+  openRouterDayJoins,openRouterMatchedAmount
 } from './openrouter-activity-evidence.ts';
 
 const dayMs = 86_400_000;
@@ -106,55 +108,73 @@ async function loadDetails(db:D1Database,connectionId:string,assessment:DailyCos
   return {state:providers || models ? 'ready' : 'unavailable',providers,models};
 }
 
-export async function loadOpenRouterCostAnomalies(db:D1Database,now = new Date(),
-  {connectionId,date:requested}: {connectionId?:string;date?:string} = {}):Promise<OpenRouterCostAnomalyReport> {
-  const date = openRouterCostAnomalyDate(requested,now);
-  if (!date) throw new RangeError('invalid_date');
+async function loadAccountDays(db:D1Database,date:string,connectionId:string|undefined,cutoff:string,scheduled=false) {
   const start = new Date(Date.parse(date) - lookbackDays * dayMs).toISOString().slice(0,10);
-  const cutoff = now.toISOString();
   const accountFilter = connectionId === undefined ? '?1 IS NULL' : 'id=?1';
   // The report joins at most 29 dates to the current receipts and exact ledger keys in one SQLite snapshot.
-  const {results} = await db.prepare(`
+  return db.prepare(`
     WITH RECURSIVE accounts AS (SELECT id,label FROM connections WHERE provider_id='openrouter'
       AND ${accountFilter} LIMIT 2),
     scope AS (SELECT COUNT(*) AS count,MIN(id) AS id FROM accounts),
-    days(date) AS (SELECT ?2 UNION ALL SELECT date(date,'+1 day') FROM days WHERE date<?3),
-    periods AS (SELECT date,date || 'T00:00:00.000Z' AS utcStart,
-      date(date,'+1 day') || 'T00:00:00.000Z' AS utcEnd FROM days)
-    SELECT s.count AS accountCount,a.id AS connectionId,a.label,d.date,d.utcEnd AS chargeEnd,
+    days(date) AS (SELECT ?2 UNION ALL SELECT date(date,'+1 day') FROM days WHERE date<?3)
+    SELECT s.count AS accountCount,a.id AS connectionId,a.label,d.date,date(d.date,'+1 day') || 'T00:00:00.000Z' AS chargeEnd,
       m.observed_at AS ledgerObservedAt,r.observed_at AS receiptAt,r.credit_amount AS receiptAmount,
-      CASE WHEN m.mapping_version='openrouter/2' AND m.source_type='provider_api' AND m.source_ref='${openRouterActivitySourceRef}'
-        AND m.metric_id='${openRouterActivityMetric}' AND m.billing_currency='USD' AND m.billing_account_key IS NULL
-        AND m.resource_id IS NULL AND m.scope='account' AND m.grain='daily' AND m.completeness='complete'
-        AND m.billed_cost IS NULL AND m.reported_date IS NULL
-        AND m.charge_period_start=d.utcStart AND m.charge_period_end=d.utcEnd
-        AND m.observed_at=r.observed_at AND m.reported_cost=r.credit_amount
-        AND (w.observed_at IS NULL OR w.observed_at<m.observed_at) THEN m.reported_cost END AS matchedAmount,
+      ${openRouterMatchedAmount('d.date')} AS matchedAmount,
       w.observed_at AS withdrawnAt,t.minimum_absolute_increase AS minimumAbsoluteIncrease,
       t.minimum_relative_increase_bps AS minimumRelativeIncreaseBps
     FROM scope s LEFT JOIN accounts a ON a.id=s.id AND s.count=1
-    LEFT JOIN periods d ON s.count=1
-    LEFT JOIN openrouter_activity_receipts r ON r.connection_id=a.id AND r.charge_date=d.date
-    LEFT JOIN cost_records m ON m.connection_id=a.id
-      AND m.source_record_key=json_array('${openRouterActivityMetric}','account','USD',d.utcStart,d.utcEnd)
-    LEFT JOIN cost_records w ON w.connection_id=a.id
-      AND w.source_record_key=json_array('${openRouterWithdrawal}',d.date) AND w.mapping_version='${openRouterWithdrawal}'
-      AND w.observed_at<=?4
+    LEFT JOIN days d ON s.count=1
+    ${openRouterDayJoins('a.id','d.date',scheduled ? undefined : '?4')}
     LEFT JOIN cost_anomaly_thresholds t ON t.currency='USD' AND s.count=1
     ORDER BY d.date
-  `).bind(connectionId ?? null,start,date,cutoff).all<LedgerDay>();
-  const {connectionId:id,label,accountCount,...thresholds} = results[0]!;
-  const meta = {provider:'openrouter' as const,date,sourceRef:openRouterActivitySourceRef};
-  if (!id || label === null) return {...meta,state:accountCount ? 'ambiguous_scope' : 'no_connection',connection:null,series:[]};
+  `).bind(connectionId ?? null,start,date,...(scheduled ? [] : [cutoff])).all<LedgerDay>();
+}
+
+function assessAccount(results:LedgerDay[],date:string,cutoff:string) {
+  const thresholds = results[0]!;
   const days = results.map(row=>readDay(row,cutoff));
-  const candidate = days.at(-1)!;
   const assessment = evaluateDailyCostAnomaly({date,currency,
     minimumAbsoluteIncrease:thresholds.minimumAbsoluteIncrease ?? defaultCostAnomalyThresholds.minimumAbsoluteIncrease,
     minimumRelativeIncreaseBps:thresholds.minimumRelativeIncreaseBps ?? defaultCostAnomalyThresholds.minimumRelativeIncreaseBps,
     samples:days.flatMap(day=>day.reading ? [day.reading] : [])
   });
+  return {assessment,days};
+}
+
+export async function loadOpenRouterCostAnomalies(db:D1Database,now = new Date(),
+  {connectionId,date:requested}: {connectionId?:string;date?:string} = {}):Promise<OpenRouterCostAnomalyReport> {
+  const date = openRouterCostAnomalyDate(requested,now);
+  if (!date) throw new RangeError('invalid_date');
+  const cutoff = now.toISOString();
+  const {results} = await loadAccountDays(db,date,connectionId,cutoff);
+  const {connectionId:id,label,accountCount} = results[0]!;
+  const meta = {provider:'openrouter' as const,date,sourceRef:openRouterActivitySourceRef};
+  if (!id || label === null) return {...meta,state:accountCount ? 'ambiguous_scope' : 'no_connection',connection:null,series:[]};
+  const {assessment,days} = assessAccount(results,date,cutoff);
+  const candidate = days.at(-1)!;
   const comparable = days.flatMap(day=>day.state === 'comparable' && day.reading ? [day.reading] : []);
   const details = await loadDetails(db,id,assessment,comparable);
   return {...meta,state:'assessed',connection:{id,label},
     series:[{receiptState:candidate.state,observedAt:candidate.observedAt,assessment,details}]};
+}
+
+export async function loadOpenRouterCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending):
+Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null}|null> {
+  const {date,observedThrough,reportedCost} = pending;
+  if (pending.provider !== 'openrouter' || pending.metricId !== openRouterActivityMetric || pending.currency !== currency ||
+      pending.billingAccountKey !== null || !isOpenRouterLedgerAmount(reportedCost,observedThrough) ||
+      openRouterCostAnomalyDate(undefined,new Date(observedThrough)) !== date ||
+      pending.sourceRecordKey !== JSON.stringify([openRouterActivityMetric,'account',currency,date+'T00:00:00.000Z',
+        observedThrough.slice(0,10)+'T00:00:00.000Z'])) return null;
+  const {results} = await loadAccountDays(db,date,pending.connectionId,observedThrough,true);
+  const candidate = results.at(-1);
+  if (results.length !== lookbackDays+1 || candidate?.connectionId !== pending.connectionId || candidate.date !== date ||
+      candidate.receiptAt !== observedThrough || candidate.matchedAmount !== reportedCost || candidate.matchedAmount?.startsWith('-') ||
+      results.some(row=>[row.receiptAt,row.ledgerObservedAt,row.withdrawnAt].some(at=>at !== null && at > observedThrough))) return null;
+  const {assessment,days} = assessAccount(results,date,observedThrough);
+  if (assessment.kind === 'unavailable') return null;
+  const previous = days.at(-2);
+  const proof = JSON.stringify(results.map(row=>[row.date,row.ledgerObservedAt,row.receiptAt,row.receiptAmount,
+    row.matchedAmount,row.withdrawnAt]));
+  return {account:assessment,proof,previousComparableAmount:previous?.state === 'comparable' ? previous.reading?.amount ?? null : null};
 }

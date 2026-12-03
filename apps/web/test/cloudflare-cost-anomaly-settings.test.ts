@@ -46,6 +46,54 @@ test('selecting and clearing a Cloudflare monitor preserves notification and OCI
   });
 });
 
+test('OpenRouter selection cancels only the former monitor’s pending work and preserves its consumed day', async () => {
+  using f = fixture();
+  const read = () => settings.getOpenRouterCostAnomalyConnection(f.db);
+  const select = (id: string | null) => settings.setOpenRouterCostAnomalyConnection(f.db, id);
+  const metric = 'openrouter.daily_inference_cost';
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('router-a','openrouter','Router A','connected','2026-11-01',0),
+    ('router-b','openrouter','Router B','connected','2026-11-01',0)`);
+  assert.equal(await read(), null);
+  assert.equal(await settings.setCostAnomalyNotifications(f.db, true, 'oci', true), true);
+  assert.equal(await settings.setCloudflareCostAnomalyConnection(f.db, 'cf-a', true), true);
+  assert.equal(await select('router-a'), true);
+  for (const id of ['cf-a','missing']) assert.equal(await select(id), false);
+  assert.equal(await read(), 'router-a');
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_progress (connection_id,metric_id,currency,last_assessed_day,
+    last_assessed_generation,pending_day,pending_generation,pending_token,pending_at,pending_source_record_key,
+    pending_source_revision,pending_reported_cost) VALUES ('router-a',?,'USD','2026-11-01',0,'2026-11-02',0,
+    'pending','2026-11-03','source','2026-11-03','2.05')`).run(metric);
+  const insertIncident = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,
+    opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES (?,?,?,'USD','2026-11-01','2026-11-02','{"kind":"spike","expected":"1","observed":"3"}','1','2026-11-01')`);
+  insertIncident.run('first','router-a',metric);
+  insertIncident.run('other','router-b',metric);
+  f.sqlite.exec(`INSERT INTO notification_channels (kind,revision,encrypted) VALUES ('slack','1',''),('discord','1','');
+    INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at,state) VALUES
+      ('slack','first','en','UTC',0,'pending'),('discord','first','en','UTC',0,'sent'),('slack','other','en','UTC',0,'pending')`);
+  const work = () => f.sqlite.prepare(`SELECT last_assessed_day,last_assessed_generation,pending_day,pending_generation,
+    pending_token,pending_at,pending_source_record_key,pending_source_revision,pending_reported_cost
+    FROM cost_anomaly_progress WHERE connection_id='router-a'`).get()!;
+  assert.equal(await select('router-a'), true);
+  assert.equal(work().pending_token, 'pending');
+  assert.equal(await select('router-b'), true);
+  assert.deepEqual(Object.values(work()), ['2026-11-01',0,null,null,null,null,null,null,null]);
+  const outbox = f.sqlite.prepare('SELECT anomaly_incident_id,channel,state FROM notification_outbox ORDER BY id');
+  assert.deepEqual(outbox.all().map(row => Object.values(row)), [['first','discord','sent'],['other','slack','pending']]);
+  assert.equal(await select(null), true);
+  assert.equal(await read(), null);
+  assert.equal(outbox.all().length, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM cost_anomaly_incidents').get()?.n, 2);
+  assert.equal(await select('router-b'), true);
+  f.sqlite.exec("DELETE FROM connections WHERE id='router-b'");
+  assert.equal(await read(), null);
+  assert.equal((await settings.getCloudflareDailyBillingSettings(f.db)).enabled, true);
+  assert.deepEqual(await settings.getCostAnomalyNotificationSettings(f.db), {
+    enabled: true, ociConnectionId: 'oci', ociDimensionDigestEnabled: true
+  });
+});
+
 test('changing notification settings leaves the Cloudflare monitor selected until its connection is deleted', async () => {
   using f = fixture();
   assert.equal(await settings.setCloudflareCostAnomalyConnection(f.db, 'cf-a'), true);

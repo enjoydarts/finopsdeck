@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
+  import { openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
@@ -21,6 +22,7 @@
   } as const;
 
   function evidenceLink(incident: CostAnomalyIncident) {
+    if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
         cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay
@@ -66,7 +68,8 @@
             ? 'costChanges.cloudflareZone' : scopeKeys[incident.scopeKind]}
           <tr id={'cost-anomaly-' + incident.id}>
             <td>
-              <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}>{incident.connectionLabel}</a>
+              <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}
+                data-sveltekit-preload-data={incident.provider === 'openrouter' ? 'false' : undefined}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
                 {t(locale,scopeKey)}{#if resourceLabel} · {resourceLabel}{/if}

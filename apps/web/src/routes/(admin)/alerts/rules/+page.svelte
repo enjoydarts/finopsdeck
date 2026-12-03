@@ -125,6 +125,20 @@
       </div>
     </dl>
   {/if}
+  <form method="POST" action="?/saveOpenRouterAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.openRouterAnomalyConnection')}>
+    <label class="field">
+      <span>{t(locale, 'alertRules.openRouterAnomalyConnection')}</span>
+      <select name="openrouterConnection" aria-describedby="openrouter-anomaly-explanation">
+        <option value="" selected={data.openrouterConnectionId === null}>{t(locale, 'alertRules.openRouterAnomalyNone')}</option>
+        {#each data.openrouterChoices as connection (connection.id)}
+          <option value={connection.id} selected={data.openrouterConnectionId === connection.id}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="openrouter-anomaly-explanation">{t(locale, 'alertRules.openRouterAnomalyDescription')}</p>
+    <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
 </section>
 
 <section class="panel form-panel" aria-labelledby="anomaly-thresholds">

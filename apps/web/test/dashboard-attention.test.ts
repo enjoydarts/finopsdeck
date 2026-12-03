@@ -170,6 +170,24 @@ test('anomalies retain independent OCI account and latest dimension evidence wit
   assert.doesNotMatch(JSON.stringify(items),/raw response|private-source-key|oci-tenant/);
 });
 
+test('OpenRouter account anomalies link to saved Activity evidence for the opening day', async () => {
+  using f = fixture();
+  f.connect('router',{providerId:'openrouter'});
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES (?,'router',?,'USD','2026-01-24',?,
+      '{"kind":"spike","expected":"1","observed":"3.000000000000000001"}','1','2026-01-26')`);
+  insert.run('usage','openrouter.daily_inference_cost',observedAt);
+  insert.run('wrong-metric','openrouter.daily_cost',observedAt);
+  const {items} = await f.load();
+  assert.equal(items.length,1);
+  assert.equal(items[0]?.id,'anomaly:usage');
+  assert.equal(items[0]?.href,'/costs?openrouterAnomaly=1&openrouterConnection=router&openrouterDate=2026-01-24#openrouter-cost-anomaly-title');
+  assert.deepEqual(items[0]?.amount,{value:'3.000000000000000001',currency:'USD',unit:'money'});
+  f.sqlite.prepare('UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id=?').run(observedAt,'usage');
+  assert.deepEqual((await f.load()).items,[]);
+});
+
 test('Cloudflare account anomalies link only open unacknowledged incidents of eligible connections', async () => {
   using f = fixture();
   f.connect('cloudflare',{providerId:'cloudflare'});

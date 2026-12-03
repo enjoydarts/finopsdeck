@@ -20,6 +20,8 @@ import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
+import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
+import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
@@ -151,7 +153,7 @@ export async function runScheduler(env: Env): Promise<void> {
   const pending = anomaly && 'provider' in anomaly ? anomaly : undefined;
   const digest = housekeeping[4]?.results?.[0];
   const scheduledReport = digest && 'cadence' in digest && results.length < 9 && !pending ? digest : undefined;
-  await drainNotificationOutbox(env, results.length >= 9 || pending?.provider === 'oci' || pending?.provider === 'cloudflare' || scheduledReport ? 1 : 3);
+  await drainNotificationOutbox(env, results.length >= 9 || (pending && pending.provider !== 'anthropic') || scheduledReport ? 1 : 3);
   if (scheduledReport) {
     try {
       const window = buildScheduledReportWindow(scheduledReport, now);
@@ -179,6 +181,10 @@ export async function runScheduler(env: Env): Promise<void> {
         const report = await loadCloudflareCostIncidentAssessment(env.DB,pending);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,
           {assessedAt,cloudflareProducts:report.products,cloudflareZones:report.zones});
+        else await discardCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'openrouter') {
+        const report = await loadOpenRouterCostIncidentAssessment(env.DB,pending);
+        if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,openRouterEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
@@ -705,7 +711,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
-    ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,job,page,records) : []),
+    ...(target.providerId === 'openrouter' ? [
+      ...openRouterActivityWrites(DB,job,page,records),...openRouterCostAnomalyPendingWrites(DB,job,page)
+    ] : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
