@@ -40,7 +40,7 @@ function fixture() {
     UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id='one';
     INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('one','2026-11-24','2026-11-25','pending')`);
   const receipt = (charges:unknown[],date=day,observedAt=at,account:string|null=payer) => sql.prepare(
-    'INSERT OR REPLACE INTO cloudflare_daily_billing_receipts VALUES (?,?,?,?,?)').run('one',date,observedAt,account,JSON.stringify(charges));
+    'INSERT OR REPLACE INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)').run('one',date,observedAt,account,JSON.stringify(charges));
   const enqueue = async (received=at,identity=job) => {
     const writes = cloudflareCostAnomalyPendingWrites(db,identity,received);
     for (const write of writes) await write.run();

@@ -1,8 +1,9 @@
-import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import type { CollectionPage, CostEvidence, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import type { DailyCostReading } from './daily-cost-evidence.ts';
 import { cloudflareReceiptLease } from './cloudflare-daily-billing.ts';
+import { encodeCloudflareZoneCharges, readCloudflareZoneCharges } from './cloudflare-zone-evidence.ts';
 
 export const cloudflareBillingSourceRef = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/';
 const aggregateMetric = 'cloudflare.daily_billed_usage_cost';
@@ -26,7 +27,8 @@ const midnight = (date: string) => date + 'T00:00:00.000Z';
 const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
 
 type Charge = [currency:string, metric:string, amount:string|null, anchor:string|null, adjustment?:boolean|null, productOnlyAmount?:string];
-type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null; conflictedCurrencies:string };
+type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null; conflictedCurrencies:string;
+  zoneCharges:string|null; conflictedZoneCurrencies:string };
 
 export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
   connectionId:string; generation:number; leaseToken:string; historyDate:string;
@@ -43,7 +45,7 @@ export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
     record.chargePeriodStart === start && record.chargePeriodEnd === end && record.observedAt === receivedAt);
   const reportedCharges = page.observations.filter(point => point.kind === 'cost' &&
     /^cloudflare\.daily_.*billed_usage_cost$/.test(point.metricId));
-  const proofs = new Map<string,{amount?:string;adjustment:boolean;productOnly:boolean}|null>();
+  const proofs = new Map<string,{amount?:string;adjustment:boolean;productOnly:boolean;zones?:CostEvidence['cloudflareZoneBilledCost']}|null>();
   for (const point of reportedCharges) {
     const key = JSON.stringify([point.currency,point.metricId]);
     const adjustment = point.costEvidence?.adjustment;
@@ -54,7 +56,7 @@ export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
       point.quality === 'actual' && point.source === 'api' &&
       point.resourceId === 'account' && point.coverage === 'account' && point.unit === 'money';
     proofs.set(key,matches && !proofs.has(key) && typeof adjustment === 'boolean'
-      ? {adjustment,productOnly,amount:point.costEvidence?.billedCost} : null);
+      ? {adjustment,productOnly,amount:point.costEvidence?.billedCost,zones:point.costEvidence?.cloudflareZoneBilledCost} : null);
   }
   const accounts = new Set(evidence.map(record => record.billingAccountKey));
   const emptyAccount = billing.status === 'no_data' && !reportedCharges.length && !accounts.size &&
@@ -78,16 +80,31 @@ export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
   // Drop optional product amounts first, then adjustment provenance, to keep prior financial evidence.
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,5)));
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,4)));
+  const zoneCharges = account && charges.length === evidence.length && encoder.encode(encoded).byteLength <= receiptBytesLimit
+    ? encodeCloudflareZoneCharges(charges.map(([currency,metric,amount]) => {
+      const proof = proofs.get(JSON.stringify([currency,metric]));
+      return {currency,amount,sourceAmount:proof?.amount,zones:proof?.zones};
+    })) : null;
+  // A same-time conflict leaves the original financial receipt usable and withholds its optional zone evidence.
   return [db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
-      (connection_id,charge_date,observed_at,billing_account_key,charges)
-    SELECT c.id,?,?,?,? FROM connections c
+      (connection_id,charge_date,observed_at,billing_account_key,charges,zone_charges)
+    SELECT c.id,?,?,?,?,? FROM connections c
     WHERE c.id = ? AND c.provider_id = 'cloudflare' AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
       AND ${cloudflareReceiptLease('?',automatic)}
     ON CONFLICT (connection_id,charge_date) DO UPDATE SET observed_at = excluded.observed_at,
-      billing_account_key = excluded.billing_account_key, charges = excluded.charges
-    WHERE excluded.observed_at > cloudflare_daily_billing_receipts.observed_at`)
+      billing_account_key = CASE WHEN excluded.observed_at > cloudflare_daily_billing_receipts.observed_at
+        THEN excluded.billing_account_key ELSE cloudflare_daily_billing_receipts.billing_account_key END,
+      charges = CASE WHEN excluded.observed_at > cloudflare_daily_billing_receipts.observed_at
+        THEN excluded.charges ELSE cloudflare_daily_billing_receipts.charges END,
+      zone_charges = CASE WHEN excluded.observed_at > cloudflare_daily_billing_receipts.observed_at THEN excluded.zone_charges END
+    WHERE excluded.observed_at > cloudflare_daily_billing_receipts.observed_at
+      OR (excluded.observed_at = cloudflare_daily_billing_receipts.observed_at
+        AND cloudflare_daily_billing_receipts.zone_charges IS NOT NULL
+        AND (excluded.zone_charges IS NOT cloudflare_daily_billing_receipts.zone_charges
+          OR excluded.charges IS NOT cloudflare_daily_billing_receipts.charges
+          OR excluded.billing_account_key IS NOT cloudflare_daily_billing_receipts.billing_account_key))`)
     .bind(job.historyDate,receivedAt,account,
-      encoder.encode(encoded).byteLength <= receiptBytesLimit ? encoded : null,
+      encoder.encode(encoded).byteLength <= receiptBytesLimit ? encoded : null,zoneCharges,
       job.connectionId,job.generation,job.leaseToken,job.historyDate)];
 }
 
@@ -169,22 +186,44 @@ function orderedCurrencyCharges(receipt:'p'|'r') {
   ))`;
 }
 
-const conflictedCurrencies = `(SELECT json_group_array(currency.code) FROM (
+function comparableZoneCharges(receipt:'p'|'r') {
+  const normalized = (value:string) => `CASE WHEN ${value} LIKE '%.%.%' OR ${value} LIKE '%.' OR ${value} GLOB '*[^0-9.-]*' THEN NULL
+    WHEN instr(${value},'.')>0 THEN rtrim(rtrim(${value},'0'),'.') ELSE ${value} END`;
+  return `(SELECT CASE WHEN count(*)=1 THEN min(signature) END FROM (
+    SELECT CASE WHEN json_array_length(partition.value)=3 AND json_type(partition.value,'$[1]')='text'
+      AND json_type(partition.value,'$[2]')='array' THEN
+      json_array(${normalized('partition.value ->> 1')},(SELECT json_group_array(line) FROM (
+        SELECT CASE WHEN point.type='array' THEN CASE WHEN json_array_length(point.value)=3
+          AND json_type(point.value,'$[0]')='text' AND json_type(point.value,'$[1]')='text' AND json_type(point.value,'$[2]')='text'
+          THEN json_array(point.value ->> 0,${normalized('point.value ->> 2')}) END END AS line
+        FROM json_each(partition.value,'$[2]') point ORDER BY CASE WHEN point.type='array' THEN point.value ->> 0 END
+      ))) END AS signature FROM json_each(${receipt}.zone_charges) partition
+    WHERE (CASE WHEN partition.type='array' THEN partition.value ->> 0 END)=currency.code
+  ))`;
+}
+
+function conflictingCurrencies(field:'charges'|'zone_charges', partition:(receipt:'p'|'r')=>string) {
+  return `(SELECT json_group_array(currency.code) FROM (
   SELECT DISTINCT value ->> '$[0]' AS code FROM json_each(r.charges) WHERE type='array'
 ) currency WHERE EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts p
   WHERE p.billing_account_key=r.billing_account_key AND p.charge_date=r.charge_date AND p.connection_id<>r.connection_id
     AND p.observed_at BETWEEN r.observed_at AND ?6 AND CASE
-      WHEN p.charges IS r.charges THEN 0 WHEN p.charges IS NULL THEN 1
-      ELSE ${orderedCurrencyCharges('p')} IS NOT ${orderedCurrencyCharges('r')}
+      WHEN p.${field} IS r.${field} THEN 0 WHEN p.${field} IS NULL THEN 1
+      ELSE ${partition('p')} IS NOT ${partition('r')}
     END))`;
+}
 
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
   start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
-  includeServices?:boolean; includeIndependentProducts?:boolean; rejectConflictingPeers?:boolean; expectedBillingAnchor?:string;
+  includeServices?:boolean; includeResources?:boolean; includeIndependentProducts?:boolean;
+  rejectConflictingPeers?:boolean; expectedBillingAnchor?:string;
 }) {
-  const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeIndependentProducts = false,
+  const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeResources = false,includeIndependentProducts = false,
     rejectConflictingPeers = false,expectedBillingAnchor} = options;
-  const conflicted = rejectConflictingPeers ? conflictedCurrencies : "'[]'";
+  const conflicted = rejectConflictingPeers ? conflictingCurrencies('charges',orderedCurrencyCharges) : "'[]'";
+  const zoneFields = includeResources ? `r.zone_charges AS zoneCharges,CASE WHEN r.zone_charges IS NOT NULL
+    THEN ${conflictingCurrencies('zone_charges',comparableZoneCharges)} ELSE '[]' END`
+    : "NULL AS zoneCharges,'[]'";
   const {results} = await db.prepare(`
     WITH accounts AS (
       SELECT id,label FROM connections WHERE provider_id = 'cloudflare'
@@ -193,7 +232,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
       SELECT count(*) AS connectionCount,min(id) AS id,min(label) AS label FROM accounts
     )
     SELECT s.*,r.charge_date AS date,r.observed_at AS observedAt,r.billing_account_key AS account,r.charges,
-      ${conflicted} AS conflictedCurrencies
+      ${conflicted} AS conflictedCurrencies,${zoneFields} AS conflictedZoneCurrencies
     FROM scope s LEFT JOIN cloudflare_daily_billing_receipts r
       ON s.connectionCount = 1 AND r.connection_id = s.id AND r.charge_date >= ?2 AND r.charge_date < ?3
       AND (r.charge_date < ?4 OR r.charge_date >= ?5) AND r.observed_at <= ?6
@@ -221,6 +260,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     if (!latestDate || receipt.date > latestDate) latestDate = receipt.date;
     const charges = JSON.parse(receipt.charges) as Charge[];
     const conflicts = new Set<string>(JSON.parse(receipt.conflictedCurrencies));
+    const zoneConflicts = new Set<string>(JSON.parse(receipt.conflictedZoneCurrencies));
     if (!charges.every(row => Array.isArray(row) && row.length >= 4 && row.length <= 6 && typeof row[0] === 'string')) continue;
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
@@ -229,7 +269,12 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
       if (expectedBillingAnchor && partition.some(([,,,anchor]) => storedInstant(anchor) &&
         anchor <= midnight(receipt.date) && anchor !== expectedBillingAnchor)) misaligned.add(currency);
       const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
-      if (result) rows.push(result);
+      if (result) {
+        if (receipt.zoneCharges && !zoneConflicts.has(currency)) {
+          result.resources = readCloudflareZoneCharges(receipt.zoneCharges,currency,result.amount);
+        }
+        rows.push(result);
+      }
       if (includeIndependentProducts) products.push(...productReadings(partition,receipt.date,receipt.observedAt));
     }
   }

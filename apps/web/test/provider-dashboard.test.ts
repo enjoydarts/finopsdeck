@@ -518,7 +518,7 @@ test('Cloudflare charts use the dated receipt partition and withhold stale obser
   bill({key:'other-currency',value:'15',currency:'EUR',observed:later});
   record({resource:'account',coverage:'account',currency:'EUR',value:'40',observed:later});
   record({resource:'account',coverage:'account',value:'77',reportedDate:'2026-11-12'});
-  const receipt=sql.prepare('INSERT INTO cloudflare_daily_billing_receipts VALUES (?,?,?,?,?)');
+  const receipt=sql.prepare('INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)');
   receipt.run('one',day,seen,'billing-one',JSON.stringify([['USD',metric,'7',null,false]]));
   receipt.run('one','2026-11-12',later,null,'[]');
   const resources=await loadProviderDashboardResources(db,'cloudflare',[{id:'one'}]);

@@ -19,7 +19,9 @@ const reportBytes = (report: unknown) => new TextEncoder().encode(JSON.stringify
 // MCP represents this report as both JSON text and structured content.
 const reportFits = (report: unknown) => reportBytes(report) <= comparisonBytesLimit;
 
-type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number];
+type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number] & {
+  cloudflareZoneCoverage?: 'complete' | 'unavailable' | 'too_many';
+};
 type NativeSummary = ReturnType<typeof compareNativeCostChanges>;
 type CoverageGap = NativeSummary['gaps'][number];
 type ExchangeRateEvidence = { date: string; rateDate: string; rate: string; source: string };
@@ -59,15 +61,15 @@ function comparisonWindows(provider: Provider, period: CostChangePeriod, now: Da
 }
 
 async function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
-  options: {includeProjects?:boolean;includeServices?:boolean;connectionId?:string} = {}): Promise<DailyCostEvidenceReport> {
-  const {includeProjects,includeServices,connectionId} = options;
+  options: {includeProjects?:boolean;includeServices?:boolean;includeResources?:boolean;connectionId?:string} = {}): Promise<DailyCostEvidenceReport> {
+  const {includeProjects,includeServices,includeResources,connectionId} = options;
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
   if (provider === 'github') return loadGitHubPersonalCostEvidence(db,{...range,includeProjects,connectionId});
   if (provider !== 'cloudflare') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:provider === 'openai' ? connectionId : undefined});
 
-  const evidence = await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices});
+  const evidence = await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices,includeResources,rejectConflictingPeers:true});
   if (!includeProjects || evidence.state !== 'ready' || !evidence.rows.length) return evidence;
   const rules = await loadDailyProjectRules(db,evidence.connection.id,evidence.rows);
   let remainingShares = dashboardProjectShareLimit;
@@ -299,13 +301,18 @@ export async function loadCostChanges(db: D1Database, options: {
     ({provider,period,windows,state,connection,comparisons:[],gaps:[],fx:requestedFx});
   if (!windows) return empty('unavailable');
 
-  const evidence = await loadComparisonEvidence(db,provider,windows,now,{connectionId,includeProjects:true,includeServices:true});
+  const cloudflare = provider === 'cloudflare';
+  const evidence = await loadComparisonEvidence(db,provider,windows,now,{
+    connectionId,includeProjects:true,includeServices:true,includeResources:cloudflare
+  });
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const {rows,connection} = evidence;
-  const {comparisons,gaps} = compareCostChanges(windows,provider === 'cloudflare' ? rows.map(row=>({...row,services:undefined})) : rows);
+  const {comparisons,gaps} = compareCostChanges(windows,cloudflare ? rows.map(row=>({...row,services:undefined,resources:undefined})) : rows);
+  const nativeComparisons:NativeComparison[] = comparisons;
   let report = {
     provider,period,windows,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
-    comparisons,gaps:includeAbsentCurrencyGaps(evidence,gaps),
+    comparisons:nativeComparisons,
+    gaps:includeAbsentCurrencyGaps(evidence,gaps),
     fx: undefined as ExchangeReport | undefined
   };
   if (!reportFits(report)) return empty('too_many',connection);
@@ -317,26 +324,45 @@ export async function loadCostChanges(db: D1Database, options: {
       if (reportFits(detailReport)) report = detailReport;
     }
   }
-  if ((provider === 'cloudflare' || provider === 'github') && comparisons.length) {
-    const byCurrency = Map.groupBy(rows,row=>row.currency);
+  const byCurrency = cloudflare || provider === 'github' ? Map.groupBy(rows,row=>row.currency) : null;
+  if (byCurrency) {
     for (const [index,comparison] of comparisons.entries()) {
       const receipts = byCurrency.get(comparison.currency)!;
       const detail = await loadServiceDimension(db,provider,connection.id,windows,receipts);
-      if (detail.state !== 'ready') continue;
-      const withProducts = report.comparisons.with(index,{...comparison,services:detail.dimension});
-      if (reportFits({...report,comparisons:withProducts})) report = {...report,comparisons:withProducts};
+      if (detail.state === 'ready') {
+        const withProducts = report.comparisons.with(index,{...report.comparisons[index]!,services:detail.dimension});
+        if (reportFits({...report,comparisons:withProducts})) report = {...report,comparisons:withProducts};
+      }
     }
   }
-  if (!requestedFx) return report;
-  const exceeded = {...report,fx:{...requestedFx,state:'too_many' as const}};
-  // Reserve room for the status before reading rates. Preserve dimension data
-  // even when its size leaves no room for the optional exchange comparison.
-  if (!reportFits(exceeded)) return report;
-  const inDisplayCurrency = {...report,fx:{
-    ...requestedFx,
-    comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,now)
-  }};
-  return reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+  if (requestedFx) {
+    const exceeded = {...report,fx:{...requestedFx,state:'too_many' as const}};
+    // Preserve dimension data if its size leaves no room for the optional exchange comparison.
+    if (reportFits(exceeded)) {
+      const inDisplayCurrency = {...report,fx:{...requestedFx,
+        comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,now)
+      }};
+      report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+    }
+  }
+  // Give the existing product, project and exchange evidence room before adding any zones.
+  if (cloudflare && byCurrency) {
+    const describeMissing = {...report,comparisons:report.comparisons.map(comparison=>({
+      ...comparison,cloudflareZoneCoverage:'unavailable' as const
+    }))};
+    if (reportFits(describeMissing)) report = describeMissing;
+    for (const [index,current] of report.comparisons.entries()) {
+      const receipts = byCurrency.get(current.currency)!;
+      if (receipts.some(day=>day.resources === undefined)) continue;
+      const zones = receipts.map(day=>({...day,projects:[],services:undefined}));
+      const resources = compareCostChanges(windows,zones).comparisons[0]!.resources;
+      const withZones = {...current,resources,cloudflareZoneCoverage:'complete' as const};
+      const larger = {...report,comparisons:report.comparisons.with(index,withZones)};
+      if (reportFits(larger)) report.comparisons[index] = withZones;
+      else if (current.cloudflareZoneCoverage) report.comparisons[index] = {...current,cloudflareZoneCoverage:'too_many'};
+    }
+  }
+  return report;
 }
 
 async function compareExchangeRates(db: D1Database, rows: DailyCostReading[], native: NativeComparison[],

@@ -1643,7 +1643,7 @@ test('Cloudflare dated daily charges survive newer snapshot rows, partition chan
     return rows;
   };
   const [dated] = await write('one',[point('5',observedAt,{completeness:'complete'})]);
-  const receipt = (at:string,charges:unknown[]) => sql.prepare('INSERT OR REPLACE INTO cloudflare_daily_billing_receipts VALUES (?,?,?,?,?)')
+  const receipt = (at:string,charges:unknown[]) => sql.prepare('INSERT OR REPLACE INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)')
     .run('one',start.slice(0,10),at,dated!.billingAccountKey,JSON.stringify(charges));
   receipt(observedAt,[['USD',cloud.metricId,'5',null,false]]);
   await write('one',[point('70',later),point('80',later,{currency:'EUR'})]);

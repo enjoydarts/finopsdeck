@@ -11,6 +11,11 @@ export interface CostEvidence extends CostAmounts {
   adjustment?: boolean;
   /** The billed amount covers one product's closed day even when the overall account partition is partial. */
   productBilledCostComplete?: true;
+  /** Optional zone attribution of a complete Cloudflare daily billed amount, in the same currency. */
+  cloudflareZoneBilledCost?: {
+    zones: readonly {id: string; name: string; amount: string}[];
+    unattributed: string;
+  };
   reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus' | 'tavily-organization-usage';
   billingAccountId?: string;
   billingPeriodStart?: string;

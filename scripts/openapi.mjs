@@ -291,6 +291,20 @@ const costChangeBreakdown = object({
   items: array(object({ id: text, label: text, ...costChangeAmounts })),
   residual: { ...object(costChangeAmounts), description: 'Remainder after subtracting the listed contributions.' }
 });
+const costChangeComparisonFields = {
+  currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
+  services: ref('CostChangeBreakdown'), resources: {
+    ...ref('CostChangeBreakdown'),
+    description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual.'
+  }
+};
+const costChangeComparison = object({
+  ...costChangeComparisonFields,
+  cloudflareZoneCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail.'
+  }
+}, Object.keys(costChangeComparisonFields));
 const costChangeExchange = object({
   currency: { ...currency, description: 'Requested display currency.' },
   state: choices('ready', 'too_many'),
@@ -307,8 +321,7 @@ const costChangeReportFields = {
   windows: nullable(object({ current: ref('CostChangeWindow'), previous: ref('CostChangeWindow') })),
   state: choices('no_connection', 'ambiguous_scope', 'unavailable', 'ready', 'too_many'),
   connection: nullable(object({ id: text, label: text })),
-  comparisons: array(object({ currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
-    services: ref('CostChangeBreakdown'), resources: ref('CostChangeBreakdown') })),
+  comparisons: array(costChangeComparison),
   gaps: array(object({ currency, currentObservedDays: integers(0, 31), previousObservedDays: integers(0, 31) }))
 };
 const costChangeReport = object({ ...costChangeReportFields, fx: costChangeExchange }, Object.keys(costChangeReportFields));
@@ -418,7 +431,7 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),

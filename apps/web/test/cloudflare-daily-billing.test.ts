@@ -82,7 +82,7 @@ test('automatic Cloudflare requests wait for manual history, skip saved dates, a
   f.sqlite.exec("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('cf-one','2026-12-03','2026-12-05','pending')");
   assert.equal(await f.claim(),null);
   f.sqlite.exec("UPDATE connection_backfills SET status = 'completed'");
-  const saved = f.sqlite.prepare("INSERT INTO cloudflare_daily_billing_receipts VALUES ('cf-one',?,?,?,?)");
+  const saved = f.sqlite.prepare("INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES ('cf-one',?,?,?,?)");
   saved.run(previousDay,afterSix,payer,'[]');
   assert.equal(await f.claim(),null);
   f.sqlite.exec('DELETE FROM cloudflare_daily_billing_receipts');
@@ -120,7 +120,7 @@ test('automatic Cloudflare finish reads persisted receipt quality and cannot pub
     const attempt = await f.claim(now);
     assert.ok(attempt);
     const receipt = new Date(now+1).toISOString();
-    f.sqlite.prepare("INSERT INTO cloudflare_daily_billing_receipts VALUES ('cf-one',?,?,?,?)")
+    f.sqlite.prepare("INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES ('cf-one',?,?,?,?)")
       .run(attempt.historyDate,receipt,payer,charges);
     await f.db.batch(finishCloudflareDailyBilling(f.db,attempt,receipt,false));
     assert.equal(f.run()?.state,status);

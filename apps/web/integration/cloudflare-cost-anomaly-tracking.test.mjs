@@ -32,6 +32,13 @@ const baselineCharges = [['Workers',baseline],['R2','1'],['D1','40']];
 const adjustmentDay = '2026-11-30';
 const disjointDay = '2026-12-01';
 const laterCycle = '2026-11-15T00:00:00.000Z';
+const renamedZone = '1'.repeat(32);
+const unnamedZone = '2'.repeat(32);
+const datedZoneTags = {
+  '2026-11-20':[{ZoneId:renamedZone,ZoneName:'old.example'},{ZoneId:unnamedZone}],
+  [chargeDay]:[{ZoneId:renamedZone,ZoneName:'billing.example'},
+    {ZoneId:'invalid-zone',ZoneName:'unverified.example'},{ZoneId:unnamedZone}]
+};
 const datedCharges = {
   '2026-11-20':baselineCharges,
   [chargeDay]:[['Workers',accountOpeningWorkers],['R2','1'],['D1','40']],
@@ -84,6 +91,7 @@ function workerFixture(entrypoint) {
 
     const accounts = new Map(${JSON.stringify([selected,other].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
     const dailyCharges = ${JSON.stringify(datedCharges)};
+    const dailyZoneTags = ${JSON.stringify(datedZoneTags)};
     const recordRequest = (accountId,kind) => fixtureBindings.getStore().prepare('INSERT INTO fixture_requests VALUES (?,?)')
       .bind(accountId,kind).run();
     globalThis.fetch = async (input,init) => {
@@ -127,11 +135,12 @@ function workerFixture(entrypoint) {
       }
       await recordRequest(accountId,'dated-billing');
       if (date === ${JSON.stringify(failedAutomaticDay)}) return new Response(null,{status:503});
-      const rows = dailyCharges[date].map(([service,amount,anchor=${JSON.stringify(cycleStart)},adjustment]) => {
+      const rows = dailyCharges[date].map(([service,amount,anchor=${JSON.stringify(cycleStart)},adjustment],index) => {
         const row = {
           BillingAccountId:accountId, BillingCurrency:'USD', BillingPeriodStart:anchor,
           ChargeCategory:'Usage', ServiceName:service,
-          ChargePeriodStart:new RealDate(start).toISOString(), ChargePeriodEnd:new RealDate(end).toISOString()
+          ChargePeriodStart:new RealDate(start).toISOString(), ChargePeriodEnd:new RealDate(end).toISOString(),
+          ...dailyZoneTags[date]?.[index]
         };
         if (adjustment) row.ChargeClass = 'Correction';
         // Emit JSON numbers without rounding the decimal fixture amounts.
@@ -143,7 +152,7 @@ function workerFixture(entrypoint) {
   `;
 }
 
-test('Cloudflare history, automatic billing and Cron track account and product incidents for the selected connection', {timeout:60_000}, async () => {
+test('Cloudflare history, automatic billing and Cron track account and product incidents for the selected connection', {timeout:60_000}, async t => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-cloudflare-anomaly-'));
@@ -190,6 +199,7 @@ test('Cloudflare history, automatic billing and Cron track account and product i
       assert.equal(response.status,200);
       const outcome = await response.json();
       assert.equal(outcome.type,'success',JSON.stringify(outcome));
+      return outcome.data;
     };
 
     const seedConnection = DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
@@ -252,6 +262,63 @@ test('Cloudflare history, automatic billing and Cron track account and product i
     assert.deepEqual(await pending(),[{connection_id:selected.id,pending_day:chargeDay}]);
     assert.deepEqual(await incidentRows(),[]);
 
+    await t.test('dated billing reconciles zone costs across Costs, REST and MCP',async () => {
+      const comparisonArgs = {provider:'cloudflare',period:'day',connectionId:selected.id};
+      const query = '?' + new URLSearchParams(comparisonArgs);
+      const api = '/api/v1/cost-changes' + query;
+      assert.equal((await request(api)).status,401);
+      const values = JSON.parse(await action('/settings?/createToken',{label:'Cloudflare costs test',days:'1'}));
+      const bearer = {authorization:'Bearer '+values[values[0].token]};
+      const upstreamRequests = () => DB.prepare('SELECT count(*) AS count FROM fixture_requests').first('count');
+      const readsBefore = await upstreamRequests();
+      const readComparison = async () => {
+        const rest = await request(api,{headers:bearer});
+        const mcp = await request('/mcp',{method:'POST',
+          headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+          body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_cost_changes',arguments:comparisonArgs}})});
+        assert.equal(rest.status,200);
+        assert.equal(mcp.status,200);
+        const {data} = await rest.json();
+        assert.equal(data.state,'ready');
+        assert.deepEqual((await mcp.json()).result.structuredContent.data,data);
+        assert.equal(data.comparisons.length,1);
+        const page = await browser('/costs/changes'+query);
+        assert.equal(page.status,200);
+        return {comparison:data.comparisons[0],html:await page.text()};
+      };
+      const {comparison,html} = await readComparison();
+      const {currency,current,previous,delta,cloudflareZoneCoverage,resources,...allocations} = comparison;
+      assert.deepEqual({currency,current,previous,delta},
+        {currency:'USD',current:'68.125000000000000001',previous:'43',delta:'25.125000000000000001'});
+      assert.deepEqual(resources,{
+        items:[{id:'zone/'+renamedZone,label:'billing.example',current:accountOpeningWorkers,previous:'2',delta:'25.125000000000000001'},
+          {id:'zone/'+unnamedZone,label:unnamedZone,current:'40',previous:'1',delta:'39'}],
+        residual:{current:'1',previous:'40',delta:'-39'}
+      });
+      assert.equal(cloudflareZoneCoverage,'complete');
+      assert.match(html,/<h3[^>]*id="cost-change-USD-resources"[^>]*>Billing zones<\/h3>/);
+      assert.match(html,/billing\.example/);
+      assert.match(html,/Without a zone/);
+      assert.doesNotMatch(html,/unverified\.example/);
+
+      const previousDetail = DB.prepare(`SELECT zone_charges FROM cloudflare_daily_billing_receipts
+        WHERE connection_id=? AND charge_date='2026-11-20'`).bind(selected.id);
+      const savedDetail = await previousDetail.first('zone_charges');
+      const replaceDetail = DB.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=?
+        WHERE connection_id=? AND charge_date='2026-11-20'`);
+      await replaceDetail.bind(null,selected.id).run();
+      try {
+        const legacy = await readComparison();
+        assert.deepEqual(legacy.comparison,{...allocations,currency,current,previous,delta,cloudflareZoneCoverage:'unavailable',
+          resources:{items:[],residual:{current,previous,delta}}});
+        assert.match(legacy.html,/Zone detail requires daily zone charges/);
+        assert.ok(legacy.html.includes('/connections/'+selected.id+'#history-import-title'));
+      } finally {
+        await replaceDetail.bind(savedDetail,selected.id).run();
+      }
+      assert.equal(await upstreamRequests(),readsBefore);
+    });
+
     await runCron(fixtureNow);
     const firstOpenings = await openings(chargeDay);
     const [incident,workersIncident] = firstOpenings;
@@ -298,6 +365,15 @@ test('Cloudflare history, automatic billing and Cron track account and product i
         assert.equal(row.resolved_at,index ? nextClock : null);
       }
     }
+
+    await t.test('complete history without zone tags renders the unattributed amount',async () => {
+      const page = await browser('/costs/changes?provider=cloudflare&period=day&connectionId='+selected.id);
+      assert.equal(page.status,200);
+      const html = await page.text();
+      assert.match(html,/Cloudflare reported no charges tagged with a zone for these dates/);
+      assert.match(html,/Without a zone/);
+      assert.doesNotMatch(html,/Zone detail requires daily zone charges/);
+    });
 
     const normalSnapshot = async (at) => {
       await DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(at)).run();

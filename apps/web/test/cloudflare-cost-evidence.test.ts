@@ -117,7 +117,7 @@ test('a successful account-scoped empty response withdraws the older value for t
   const accountId = '0'.repeat(31) + 'a';
   const payer = await accountKey('cloudflare',accountId);
   await f.write(page('available'),[bill({billingAccountKey:payer})],firstReceipt);
-  f.sql.exec(`INSERT INTO cloudflare_daily_billing_receipts VALUES
+  f.sql.exec(`INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges) VALUES
     ('peer','${date}','${firstReceipt}','${payer}',(SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id='one'))`);
   assert.deepEqual((await f.read({connectionId:'peer',rejectConflictingPeers:true})).rows.map(row=>row.amount),['8']);
   await f.write(page('no_data'),[],secondReceipt,job,[],accountId.toUpperCase());
@@ -125,6 +125,32 @@ test('a successful account-scoped empty response withdraws the older value for t
   assert.equal(receipt.billing_account_key,payer);
   assert.equal(receipt.charges,'[]');
   assert.deepEqual((await f.read({connectionId:'peer',rejectConflictingPeers:true})).rows,[]);
+});
+
+test('zone proof reconciles per billed bucket, preserves unattributed charges and clears a conflicting receipt at a tied time', async () => {
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const zone = 'a'.repeat(32);
+  const workers = bill({billedCost:'8'});
+  const d1 = bill({metricId:metric('d1'),billedCost:'-2'});
+  const pageWithZones = (workerZone:string, d1Zone:string, workerResidual = '3'):CollectionPage => ({...page('available'),
+    observations: [workers,d1].map((record,index) => ({
+      kind:'cost',metricId:record.metricId,resourceId:'account',value:record.billedCost!,unit:'money',currency:'USD',
+      source:'api',quality:'actual',coverage:'account',completeness:'complete',observedAt:record.observedAt,
+      periodStart:start,periodEnd:end,costEvidence:{adjustment:index === 1,billedCost:record.billedCost!+'.0',cloudflareZoneBilledCost:{
+        zones:[{id:zone,name:'zone.example',amount:index === 0 ? workerZone : d1Zone}],unattributed:index === 0 ? workerResidual : '-1'
+      }}
+    }))
+  });
+  await f.write(pageWithZones('5','-1'),[workers,d1],firstReceipt);
+  const original = (await f.read({includeResources:true})).rows[0];
+  assert.equal(original?.amount,'6');
+  assert.deepEqual(original?.resources,[{id:'zone/'+zone,label:'zone.example',amount:'4'}]);
+  await f.write(pageWithZones('7','-1','1'),[workers,d1],firstReceipt);
+  const tied = (await f.read({includeResources:true})).rows[0];
+  assert.equal(tied?.amount,'6');
+  assert.equal(tied?.resources,undefined);
 });
 
 test('the latest receipt removes stale currencies and partial or contracted-only partitions remain gaps', async () => {

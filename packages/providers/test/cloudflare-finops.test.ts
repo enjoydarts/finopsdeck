@@ -192,6 +192,91 @@ test('Cloudflare preserves adjustment provenance for exact products with differe
   ])
 })
 
+test('Cloudflare attributes signed exact daily billed amounts to stable zone IDs within each product', async () => {
+  const alpha = '1'.repeat(32)
+  const beta = 'b'.repeat(32)
+  const invalidName = 'd'.repeat(32)
+  const workers = {...billingRow,ServiceName:'Workers'}
+  const rows = [
+    {...workers,BilledCost:'4',ZoneId:beta.toUpperCase(),ZoneName:'old.example'},
+    {...workers,BilledCost:'-2.000000000000000001',ZoneId:beta,ZoneName:'beta.example'},
+    {...workers,BilledCost:'0',ZoneId:alpha,ZoneName:'alpha.example'},
+    {...workers,BilledCost:'0.000000000000000001',ZoneId:invalidName,ZoneName:'unsafe\u202E.example'},
+    {...workers,BilledCost:'1',ZoneId:invalidName,ZoneName:'a'.repeat(254)},
+    {...workers,BilledCost:'-1',ZoneId:invalidName,ZoneName:'\runsafe.example'},
+    {...workers,BilledCost:'-0.125',ZoneId:'not-a-zone-tag',ZoneName:'looks-valid.example'},
+    {...billingRow,ServiceName:'R2',BilledCost:'3',ZoneId:beta,ZoneName:'bucket.example'},
+    {...billingRow,ServiceName:'R2',BilledCost:'9',ZoneId:alpha,ChargePeriodEnd:periodStart,
+      ChargePeriodStart:'2026-11-28T00:00:00.000Z'}
+  ]
+  const collect = (result:object[]) => collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,
+    async()=>billing(result))
+  const points = await collect(rows)
+  assert.deepEqual(points.map(point => [point.metricId,point.value,point.costEvidence?.cloudflareZoneBilledCost]),[
+    ['cloudflare.daily_workers_billed_usage_cost','1.875',{
+      zones:[
+        {id:alpha,name:'alpha.example',amount:'0'},
+        {id:beta,name:'beta.example',amount:'1.999999999999999999'},
+        {id:invalidName,name:invalidName,amount:'0.000000000000000001'}
+      ],
+      unattributed:'-0.125'
+    }],
+    ['cloudflare.daily_r2_billed_usage_cost','3',{
+      zones:[{id:beta,name:'bucket.example',amount:'3'}],unattributed:'0'
+    }]
+  ])
+  const reversed = await collect(rows.toReversed())
+  assert.deepEqual(reversed.find(point=>point.metricId === 'cloudflare.daily_workers_billed_usage_cost')
+    ?.costEvidence?.cloudflareZoneBilledCost,points[0]?.costEvidence?.cloudflareZoneBilledCost)
+})
+
+test('Cloudflare proves absent zone assignments only for complete historical account currencies', async () => {
+  const rows = [
+    {...billingRow,ServiceName:'Workers',BilledCost:'0'},
+    {...billingRow,ServiceName:'R2',BilledCost:'-1'},
+    {...billingRow,BillingCurrency:'EUR',ServiceName:'Workers',BilledCost:'6',ZoneId:'b'.repeat(32)},
+    {...billingRow,BillingCurrency:'EUR',ServiceName:'R2',BilledCost:null,ContractedCost:'2',ZoneId:'c'.repeat(32)}
+  ]
+  const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,
+    async()=>billing(rows))
+  assert.deepEqual(points.map(point=>[point.completeness,point.value,point.costEvidence?.cloudflareZoneBilledCost]),[
+    ['complete','0',{zones:[],unattributed:'0'}], ['complete','-1',{zones:[],unattributed:'-1'}],
+    ['partial','6',undefined], ['partial','2',undefined]
+  ])
+  const snapshot = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing(rows) : denied())
+  assert.ok(snapshot.costObservations?.length)
+  assert.ok([...snapshot.observations,...snapshot.costObservations].every(point=>
+    point.costEvidence?.cloudflareZoneBilledCost === undefined))
+})
+
+test('Cloudflare keeps complete billed totals if optional zone evidence exceeds its bounds', async () => {
+  const workers = {...billingRow,ServiceName:'Workers',BilledCost:'1',ZoneId:'b'.repeat(32)}
+  const r2 = {...billingRow,ServiceName:'R2',BilledCost:'1'}
+  const maximumLengthName = '𠀀'.repeat(253)
+  const rowOverflow = Array.from({length:513},()=>workers)
+  const byteOverflow = Array.from({length:24},(_,index)=>({
+    ...r2,ZoneId:index.toString(16).padStart(32,'0'),ZoneName:'界'.repeat(253)
+  }))
+  const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,
+    async()=>billing([...rowOverflow,...byteOverflow,{...workers,BillingCurrency:'JPY',ZoneName:maximumLengthName}]))
+  assert.deepEqual(points.map(point=>[point.currency,point.completeness,point.value,point.costEvidence?.cloudflareZoneBilledCost]),[
+    ['USD','complete','513',undefined], ['USD','complete','24',undefined],
+    ['JPY','complete','1',{zones:[{id:workers.ZoneId,name:maximumLengthName,amount:'1'}],unattributed:'0'}]
+  ])
+})
+
+test('Cloudflare preserves compact zone evidence up to the supported distinct-zone count', async () => {
+  const rows = Array.from({length:257},(_,index)=>({
+    ...billingRow,BilledCost:'1',ZoneId:index.toString(16).padStart(32,'0'),ZoneName:'short.example'
+  }))
+  const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,
+    async()=>billing([...rows,...rows.slice(0,-1).map(row=>({...row,BillingCurrency:'JPY'}))]))
+  assert.deepEqual(points.map(point=>[point.currency,point.completeness,point.value,point.costEvidence?.cloudflareZoneBilledCost?.zones.length]),[
+    ['USD','complete','257',undefined], ['JPY','complete','256',256]
+  ])
+})
+
 test('Cloudflare withholds overlapping days at the narrowest provable product scope',async()=>{
   const workers = {...billingRow,ServiceName:'Workers',BilledCost:'5'}
   const r2 = {...billingRow,ServiceName:'R2',BilledCost:'2'}

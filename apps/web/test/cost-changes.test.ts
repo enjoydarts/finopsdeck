@@ -244,6 +244,85 @@ test('Cloudflare totals, product charges and historical shares reconcile across 
   assert.deepEqual(await loadCostChanges(f.db,{...options,connectionId:'one'}),full);
 });
 
+test('Cloudflare zone changes reconcile to the same signed native amounts without transferring unattributed charges', async () => {
+  using f = fixture('cloudflare');
+  const asOf = new Date('2026-12-03T12:00:00Z');
+  const date = '2026-12-02';
+  const older = '2026-12-01';
+  const anchor = midnight('2026-11-15');
+  const zoneA = 'a'.repeat(32);
+  const zoneB = 'b'.repeat(32);
+  const charges = (usd:string) => JSON.stringify([
+    ['USD','cloudflare.daily_workers_billed_usage_cost',usd,anchor],
+    ['EUR','cloudflare.daily_workers_billed_usage_cost','0',anchor]
+  ]);
+  const put = f.sql.prepare(`INSERT OR REPLACE INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges,zone_charges) VALUES (?,?,?,'payer',?,?)`);
+  const previousZones = JSON.stringify([['EUR','0',[]],['USD','2',[[zoneA,'old.example','3']]]]);
+  const currentZones = JSON.stringify([['EUR','0',[]],['USD','-1.01',[[zoneA,'new.example','7.010000000000000001'],[zoneB,'second.example','0']]]]);
+  f.connect();
+  put.run('one',older,'2026-12-02T12:00:00.000Z',charges('5'),previousZones);
+  put.run('one',date,'2026-12-03T08:00:00.000Z',charges('6.000000000000000001'),currentZones);
+  const settings = {provider:'cloudflare',period:'day',now:asOf,connectionId:'one'} as const;
+  const report = await loadCostChanges(f.db,settings);
+  const [eur, usd] = report.comparisons;
+  assert.equal(eur?.cloudflareZoneCoverage,'complete');
+  assert.deepEqual(eur?.resources.items,[]);
+  assert.equal(usd?.cloudflareZoneCoverage,'complete');
+  assert.deepEqual(usd?.resources,{
+    items:[{id:'zone/'+zoneA,label:'new.example',current:'7.010000000000000001',previous:'3',delta:'4.010000000000000001'},
+      {id:'zone/'+zoneB,label:'second.example',current:'0',previous:'0',delta:'0'}],
+    residual:{current:'-1.01',previous:'2',delta:'-3.01'}
+  });
+  assert.equal(usd?.delta,'1.000000000000000001');
+  f.connect('duplicate');
+  put.run('duplicate',date,'2026-12-03T09:00:00.000Z',charges('6.000000000000000001'),JSON.stringify([
+    ['EUR','0',[]],['USD','-2.01',[[zoneA,'new.example','8.010000000000000001']]]
+  ]));
+  const conflicting = await loadCostChanges(f.db,settings);
+  assert.equal(conflicting.comparisons[0]?.cloudflareZoneCoverage,'complete');
+  assert.equal(conflicting.comparisons[1]?.cloudflareZoneCoverage,'unavailable');
+  assert.deepEqual(conflicting.comparisons[1]?.services,usd?.services);
+  f.sql.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=? WHERE connection_id='duplicate'`)
+    .run(JSON.stringify([['EUR','0',[]],['USD','-1.010',[[zoneB,'second.example','0'],[zoneA,'renamed.example','7.010000000000000001']]]]));
+  assert.equal((await loadCostChanges(f.db,settings)).comparisons[1]?.cloudflareZoneCoverage,'complete');
+  const altered = JSON.parse(currentZones);
+  altered.push(['USD','6.000000000000000001',[]]);
+  f.sql.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=? WHERE connection_id='duplicate'`).run(JSON.stringify(altered));
+  assert.equal((await loadCostChanges(f.db,settings)).comparisons[1]?.cloudflareZoneCoverage,'unavailable');
+  altered.pop();
+  altered[1][2].push('malformed zone');
+  f.sql.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=? WHERE connection_id='duplicate'`).run(JSON.stringify(altered));
+  assert.equal((await loadCostChanges(f.db,settings)).comparisons[1]?.cloudflareZoneCoverage,'unavailable');
+  altered[1][2].pop();
+  altered[1][2][1][2] = '0..0';
+  f.sql.prepare(`UPDATE cloudflare_daily_billing_receipts SET zone_charges=? WHERE connection_id='duplicate'`).run(JSON.stringify(altered));
+  assert.equal((await loadCostChanges(f.db,settings)).comparisons[1]?.cloudflareZoneCoverage,'unavailable');
+  put.run('one',date,'2026-12-03T10:00:00.000Z',charges('6.000000000000000001'),null);
+  const legacy = await loadCostChanges(f.db,settings);
+  assert.equal(legacy.comparisons[1]?.cloudflareZoneCoverage,'unavailable');
+  assert.equal(legacy.comparisons[1]?.current,usd?.current);
+});
+
+test('a wide Cloudflare report preserves existing allocations when optional zone statuses exceed its byte budget', async () => {
+  using f = fixture('cloudflare');
+  f.connect();
+  const observed = midnight('2026-12-03');
+  const currencies = Intl.supportedValuesOf('currency').slice(0,85);
+  const charges = JSON.stringify(currencies.map(currency=>[currency,'cloudflare.daily_billed_usage_cost','1',midnight('2026-12-01'),false]));
+  const receipt = f.sql.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+    (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES ('one',?,?,'payer',?)`);
+  for (const date of ['2026-12-01','2026-12-02']) receipt.run(date,observed,charges);
+  const record = f.sql.prepare(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from)
+    VALUES ('one',?,?,1000,'2026-11-01')`);
+  for (let i=0; i<5; i++) record.run(String(i),'Historical project '+i);
+  const report = await loadCostChanges(f.db,{provider:'cloudflare',period:'day',now:new Date(observed)});
+  assert.equal(report.state,'ready');
+  assert.equal(report.comparisons.length,currencies.length);
+  assert.ok(report.comparisons.every(row=>row.projects.items.length === 5 && row.cloudflareZoneCoverage === undefined));
+  assert.ok(new TextEncoder().encode(JSON.stringify(report)).byteLength <= 64*1024);
+});
+
 test('OCI detail and overview wait for eligible days in the current UTC month', async () => {
   using f = fixture('oci');
   f.connect();

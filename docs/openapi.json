@@ -630,7 +630,7 @@
       "get": {
         "operationId": "getCostChanges",
         "summary": "Compare provider-reported costs",
-        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
+        "description": "Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostChangeProvider"
@@ -3213,7 +3213,17 @@
                   "$ref": "#/components/schemas/CostChangeBreakdown"
                 },
                 "resources": {
-                  "$ref": "#/components/schemas/CostChangeBreakdown"
+                  "$ref": "#/components/schemas/CostChangeBreakdown",
+                  "description": "Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual."
+                },
+                "cloudflareZoneCoverage": {
+                  "type": "string",
+                  "enum": [
+                    "complete",
+                    "unavailable",
+                    "too_many"
+                  ],
+                  "description": "Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail."
                 }
               },
               "additionalProperties": false

@@ -1,5 +1,6 @@
 import {
-  combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError, type Endpoint, type ProviderObservation
+  combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError,
+  type CostEvidence, type Endpoint, type ProviderObservation
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {cloudflareBillingMeter, cloudflareBillingMeterKeys, cloudflareBillingMeterTotals} from './billing-meters.ts'
@@ -26,6 +27,9 @@ const families = new Map<string,Family>([
 ])
 const totalMetric = 'current_period_billed_usage_cost'
 const costMetric = (family: Family | 'other') => family + '_billed_usage_cost'
+const zoneChargeRowLimit = 512
+const zoneCountLimit = 256
+const zoneEvidenceByteLimit = 16_384
 export const cloudflareBillingMetricKeys = [
   totalMetric, costMetric('other'), ...[...new Set(families.values())].map(costMetric), ...cloudflareBillingMeterKeys
 ]
@@ -43,6 +47,7 @@ interface Charge {
   chargeStart?: string
   chargeEnd?: string
   reading?: ReturnType<typeof cloudflareBillingMeter>
+  zone?: {id:string; name?:string}
 }
 
 function namedFamily(value: unknown) {
@@ -136,6 +141,41 @@ function chargeAmount(evidence: ReturnType<typeof costEvidence>) {
   return amount
 }
 
+function billingZone(row: Record<string,unknown>): Charge['zone'] {
+  const {ZoneId:id, ZoneName:name} = row
+  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/i.test(id)) return
+  const validName = typeof name === 'string' && /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]{1,253}$/u.test(name) &&
+    name.trim() === name
+  return {id:id.toLowerCase(),name:validName ? name : undefined}
+}
+
+function zoneBilledCost(group: readonly Charge[]): CostEvidence['cloudflareZoneBilledCost'] {
+  if (group.length > zoneChargeRowLimit) return
+  const byZone = new Map<string,{name?:string; amount:string}>()
+  let unattributed = '0'
+  for (const {zone,billed} of group) {
+    if (billed === undefined) return
+    if (zone === undefined) {
+      unattributed = combineDecimals(unattributed,billed,'add')
+      continue
+    }
+    const {id,name} = zone
+    const sum = byZone.get(id) ?? {amount:'0'}
+    // Keep the label stable if a zone is renamed or rows arrive in a different order.
+    if (name && (!sum.name || name < sum.name)) sum.name = name
+    sum.amount = combineDecimals(sum.amount,billed,'add')
+    byZone.set(id,sum)
+  }
+  if (byZone.size > zoneCountLimit) return
+  const zones = [...byZone.keys()].sort().map(id => {
+    const {name,amount} = byZone.get(id)!
+    return {id,name:name ?? id,amount}
+  })
+  // Measure the compact receipt representation used for one billed currency.
+  const encoded = JSON.stringify([group[0]!.currency,unattributed,zones.map(({id,name,amount}) => [id,name,amount])])
+  if (new TextEncoder().encode(encoded).byteLength <= zoneEvidenceByteLimit) return {zones,unattributed}
+}
+
 export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
   const window = previousUtcDay(ctx.asOf)
   const dayStart = window.periodStart.slice(0,-1) + '000000Z'
@@ -149,7 +189,7 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
     const end = preciseInstant(row.ChargePeriodEnd)
     if (start === dayStart && end === dayEnd) {
       const parsed = charge(row,accountId,ctx.asOf)
-      if (parsed) charges.push(parsed)
+      if (parsed) charges.push({...parsed,zone:billingZone(row)})
       continue
     }
     const inverted = start !== undefined && end !== undefined && start >= end
@@ -208,8 +248,10 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
     const adjustment = completeness === 'complete' || independentProduct ? {adjustment:group.some(row=>row.adjustment)} : {}
     const productBilledCostComplete = completeness === 'partial' && independentProduct
       ? {productBilledCostComplete:true as const} : {}
+    const zoneDetail = completeness === 'complete' ? zoneBilledCost(group) : undefined
     return observations(ctx,[[metric,chargeAmount(evidence),{currency:curr,...window}]]).map(point => ({
-      ...point,completeness,costEvidence:{...evidence,...adjustment,...productBilledCostComplete}
+      ...point,completeness,costEvidence:{...evidence,...adjustment,...productBilledCostComplete,
+        ...(zoneDetail && {cloudflareZoneBilledCost:zoneDetail})}
     }))
   })
 }

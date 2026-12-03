@@ -21,6 +21,9 @@
   let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === data.connectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
     (github && data.connections.length === 1 && (data.invalidGithubConnection || (data.connectionId !== null && !hasSelectedConnection))));
+  let historyLink = $derived(report.connection &&
+    data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')
+    ? '/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title' : null);
   let sourceLink = $derived.by(() => {
     if (!report.connection) return null;
     const query = new URLSearchParams({ connection: report.connection.id });
@@ -54,7 +57,9 @@
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
     services: [productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
       productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
-    resources: ['costChanges.resources', 'metric.resource', 'costChanges.residual']
+    resources: [cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
+      cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
+      cloudflare ? 'costChanges.cloudflareZoneUnattributed' : 'costChanges.residual']
   } as const);
 
   const dayMilliseconds = 86_400_000;
@@ -131,8 +136,12 @@
 {#snippet breakdown(group: Breakdown, currency: string, dimension: keyof typeof breakdownKeys)}
   {@const headingId = 'cost-change-' + currency + '-' + dimension}
   {@const [heading, name, remainder] = breakdownKeys[dimension]}
+  {@const noTaggedZones = cloudflare && dimension === 'resources' && group.items.length === 0}
   <section class="comparison-breakdown" aria-labelledby={headingId}>
     <h3 id={headingId}>{t(locale, heading)}</h3>
+    {#if noTaggedZones}
+      <p class="panel-note">{t(locale, 'costChanges.cloudflareZonesUntagged')}</p>
+    {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby={headingId} tabindex="0">
       <table class="comparison-table" aria-labelledby={headingId}>
@@ -154,7 +163,7 @@
               <td class="numeric-value">{amount(item.delta, currency)}</td>
             </tr>
           {/each}
-          {#if dimension === 'projects' || group.residual.current !== '0' || group.residual.previous !== '0'}
+          {#if dimension === 'projects' || noTaggedZones || group.residual.current !== '0' || group.residual.previous !== '0'}
             <tr>
               <th scope="row">{t(locale, remainder)}</th>
               <td class="numeric-value">{amount(group.residual.current, currency)}</td>
@@ -206,8 +215,8 @@
   {#if cloudflare && report.connection && (report.state !== 'ready' || report.gaps.length)}
     <p class="panel-note">
       {t(locale, 'costChanges.cloudflareHistoryHint')}
-      {#if data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')}
-        <a href={'/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title'}>{t(locale, 'history.title')}</a>
+      {#if historyLink}
+        <a href={historyLink}>{t(locale, 'history.title')}</a>
       {/if}
     </p>
   {/if}
@@ -252,6 +261,7 @@
   {@const headingId = 'cost-change-' + currency}
   {@const conversion = report.fx?.comparisons.find(row => row.currency === currency)}
   {@const displayCurrency = data.displayCurrency}
+  {@const zoneCoverage = 'cloudflareZoneCoverage' in comparison ? comparison.cloudflareZoneCoverage : undefined}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}>
     <header class="panel-heading">
       <h2 id={headingId}>{#if cloudflare}{t(locale, 'costChanges.cloudflareMetered')} · {/if}{currency}</h2>
@@ -355,8 +365,26 @@
         <p class="panel-note">{t(locale, 'costChanges.openaiBreakdownsUnavailable')}</p>
       </section>
     {/if}
-    {#if !data.focus && comparison.resources?.items.length}
-      {@render breakdown(comparison.resources, currency, 'resources')}
+    {#if !data.focus}
+      {#if cloudflare ? zoneCoverage === 'complete' : comparison.resources?.items.length}
+        {@render breakdown(comparison.resources, currency, 'resources')}
+      {:else if cloudflare}
+        {@const zoneHeadingId = headingId + '-resources'}
+        <section class="comparison-breakdown" aria-labelledby={zoneHeadingId}>
+          <h3 id={zoneHeadingId}>{t(locale, 'costChanges.cloudflareZones')}</h3>
+          {#if zoneCoverage === 'too_many'}
+            <p class="panel-note" role="status">{t(locale, 'costChanges.tooMany')}</p>
+          {:else}
+            <p class="panel-note" role="status">
+              {t(locale, 'costChanges.cloudflareZonesUnavailable')}
+              {t(locale, 'costChanges.cloudflareZonesHistoryHint')}
+              {#if historyLink}
+                <a href={historyLink}>{t(locale, 'history.title')}</a>
+              {/if}
+            </p>
+          {/if}
+        </section>
+      {/if}
     {/if}
   </section>
 {/each}
