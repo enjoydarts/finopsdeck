@@ -24,7 +24,7 @@ const dateLimit = 62;
 const midnight = (date: string) => date + 'T00:00:00.000Z';
 const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
 
-type Charge = [currency:string, metric:string, amount:string|null, anchor:string|null, adjustment?:(boolean|null)];
+type Charge = [currency:string, metric:string, amount:string|null, anchor:string|null, adjustment?:boolean|null, productOnlyAmount?:string];
 type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null };
 
 export function cloudflareBillingReceiptWrites(db: D1Database, job: {
@@ -42,26 +42,36 @@ export function cloudflareBillingReceiptWrites(db: D1Database, job: {
     record.chargePeriodStart === start && record.chargePeriodEnd === end && record.observedAt === receivedAt);
   const reportedCharges = page.observations.filter(point => point.kind === 'cost' &&
     /^cloudflare\.daily_.*billed_usage_cost$/.test(point.metricId));
-  const adjustments = new Map<string,boolean|null>();
+  const proofs = new Map<string,{amount?:string;adjustment:boolean;productOnly:boolean}|null>();
   for (const point of reportedCharges) {
     const key = JSON.stringify([point.currency,point.metricId]);
     const adjustment = point.costEvidence?.adjustment;
+    const productOnly = point.completeness === 'partial' && productLabels.has(point.metricId) &&
+      point.costEvidence?.productBilledCostComplete === true && typeof point.costEvidence.billedCost === 'string';
     const matches = point.periodStart === start && point.periodEnd === end && point.observedAt === receivedAt &&
-      point.completeness === 'complete' && point.quality === 'actual' && point.source === 'api' &&
+      (point.completeness === 'complete' || productOnly) &&
+      point.quality === 'actual' && point.source === 'api' &&
       point.resourceId === 'account' && point.coverage === 'account' && point.unit === 'money';
-    adjustments.set(key,matches && !adjustments.has(key) && typeof adjustment === 'boolean' ? adjustment : null);
+    proofs.set(key,matches && !proofs.has(key) && typeof adjustment === 'boolean'
+      ? {adjustment,productOnly,amount:point.costEvidence?.billedCost} : null);
   }
   const accounts = new Set(evidence.map(record => record.billingAccountKey));
   const account = accounts.size === 1 ? evidence[0]?.billingAccountKey ?? null : null;
   // If the ledger mapper drops a line, the remaining rows cannot establish a partition.
-  const charges = evidence.length === reportedCharges.length ? evidence.map((record): Charge => [
-    record.billingCurrency, record.metricId,
-    record.completeness === 'complete' ? record.billedCost : null, record.billingPeriodStart,
-    adjustments.get(JSON.stringify([record.billingCurrency,record.metricId])) ?? null
-  ]) : [];
+  const charges = evidence.length === reportedCharges.length ? evidence.map((record): Charge => {
+    const complete = record.completeness === 'complete';
+    const proof = proofs.get(JSON.stringify([record.billingCurrency,record.metricId]));
+    const productOnly = record.completeness === 'partial' && proof?.productOnly === true && proof.amount === record.billedCost;
+    const adjustment = complete && proof?.productOnly === false || productOnly ? proof?.adjustment ?? null : null;
+    const line: Charge = [record.billingCurrency,record.metricId,
+      complete ? record.billedCost : null,record.billingPeriodStart,adjustment];
+    if (productOnly && record.billedCost !== null) line.push(record.billedCost);
+    return line;
+  }) : [];
   const encoder = new TextEncoder();
   let encoded = JSON.stringify(charges);
-  // Keep the pre-existing comparison evidence if only the optional adjustment provenance exceeds the budget.
+  // Drop optional product amounts first, then adjustment provenance, to keep prior financial evidence.
+  if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,5)));
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,4)));
   return [db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
       (connection_id,charge_date,observed_at,billing_account_key,charges)
@@ -81,13 +91,42 @@ type ChargeState = 'comparable' | 'adjustment' | 'unverified';
 export interface CloudflareCostReading extends DailyCostReading {
   billingPeriodStart: string;
   receiptState: ChargeState;
-  productStates: ReadonlyMap<string,ChargeState>;
+}
+
+export interface CloudflareProductReading {
+  id: string;
+  label: string;
+  currency: string;
+  date: string;
+  observedAt: string;
+  billingPeriodStart: string;
+  amount: string | null;
 }
 
 function storedInstant(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
   const time = Date.parse(value);
   return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+function chargeState(value:string,adjustment:boolean|null|undefined):ChargeState {
+  // Older receipts lack raw adjustment provenance. A visible signed amount still proves an adjustment.
+  return adjustment === true || value.startsWith('-') && /[1-9]/.test(value)
+    ? 'adjustment' : adjustment === false ? 'comparable' : 'unverified';
+}
+
+function productReadings(partition:Charge[],date:string,observedAt:string):CloudflareProductReading[] {
+  if (partition.some(([,metric])=>metric === aggregateMetric)) return [];
+  const products:CloudflareProductReading[] = [];
+  for (const [id,lines] of Map.groupBy(partition,([,metric])=>metric)) {
+    const label = productLabels.get(id);
+    const [currency,,accountAmount,anchor,adjustment,productOnly] = lines[0]!;
+    if (lines.length !== 1 || !label || !storedInstant(anchor) || anchor > midnight(date)) continue;
+    const value = accountAmount ?? productOnly;
+    const ordinary = typeof value === 'string' && chargeAmount.test(value) && chargeState(value,adjustment) === 'comparable';
+    products.push({id,label,currency,date,observedAt,billingPeriodStart:anchor,amount:ordinary ? value : null});
+  }
+  return products;
 }
 
 function reading(partition:Charge[], date:string, observedAt:string, includeServices:boolean): CloudflareCostReading | undefined {
@@ -99,32 +138,29 @@ function reading(partition:Charge[], date:string, observedAt:string, includeServ
   const services: NonNullable<DailyCostReading['services']>[number][] = [];
   let amount = '0';
   let receiptState: ChargeState = 'comparable';
-  const productStates = new Map<string,ChargeState>();
   for (const [,metric,value,periodStart,adjustment] of partition) {
     const label = productLabels.get(metric);
     if (!label && metric !== aggregateMetric && metric !== unclassifiedMetric ||
       typeof value !== 'string' || !chargeAmount.test(value) || periodStart !== anchor) return;
-    // Older receipts lack raw adjustment provenance. A visible signed amount still proves an adjustment.
-    const state: ChargeState = adjustment === true || value.startsWith('-') && /[1-9]/.test(value)
-      ? 'adjustment' : adjustment === false ? 'comparable' : 'unverified';
+    const state = chargeState(value,adjustment);
     if (state === 'adjustment' || receiptState === 'comparable') receiptState = state;
     amount = addDecimal(amount,value);
     if (includeServices && label) {
       services.push({id:metric,label,amount:value});
-      productStates.set(metric,state);
     }
   }
   return {
-    date,currency,amount,billingPeriodStart:anchor,receiptState,productStates,projects:[],chargeStart,chargeEnd:dayAfter(date),observedAt,
+    date,currency,amount,billingPeriodStart:anchor,receiptState,projects:[],chargeStart,chargeEnd:dayAfter(date),observedAt,
     sourceRecordKey:JSON.stringify([date,currency,observedAt]),
     ...(includeServices && !metrics.has(aggregateMetric) ? {services:services.sort((a,b) => a.id.localeCompare(b.id))} : {})
   };
 }
 
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; includeServices?:boolean;
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
+  includeServices?:boolean; includeIndependentProducts?:boolean;
 }) {
-  const {start,end,exclude,observedThrough,connectionId,includeServices = false} = options;
+  const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeIndependentProducts = false} = options;
   const {results} = await db.prepare(`
     WITH accounts AS (
       SELECT id,label FROM connections WHERE provider_id = 'cloudflare'
@@ -141,7 +177,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     .all<Receipt & {connectionCount:number;id:string;label:string}>();
 
   const scope = results[0]!;
-  const empty = {connection:null,rows:[],currencies:[]};
+  const empty = {connection:null,rows:[],currencies:[],products:[]};
   if (!scope.connectionCount) return {...empty,state:'no_connection' as const};
   if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope' as const};
   const connection = {id:scope.id,label:scope.label};
@@ -151,18 +187,20 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
 
   const currencies = new Set<string>();
   const rows:CloudflareCostReading[] = [];
+  const products:CloudflareProductReading[] = [];
   for (const receipt of results) {
     if (!receipt.date || !receipt.charges || !storedInstant(midnight(receipt.date)) || !storedInstant(receipt.observedAt)) continue;
     const charges = JSON.parse(receipt.charges) as Charge[];
-    if (!charges.every(row => Array.isArray(row) && (row.length === 4 || row.length === 5) && typeof row[0] === 'string')) continue;
+    if (!charges.every(row => Array.isArray(row) && row.length >= 4 && row.length <= 6 && typeof row[0] === 'string')) continue;
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
       currencies.add(currency);
       if (!receipt.account || dayAfter(receipt.date) > receipt.observedAt) continue;
       const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
       if (result) rows.push(result);
+      if (includeIndependentProducts) products.push(...productReadings(partition,receipt.date,receipt.observedAt));
     }
   }
   rows.sort((a,b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
-  return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,currencies:[...currencies].sort()};
+  return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,currencies:[...currencies].sort()};
 }

@@ -9,6 +9,8 @@ export interface CostAmounts {
 export interface CostEvidence extends CostAmounts {
   /** Whether the complete source rows behind this amount identify a correction or a signed adjustment. */
   adjustment?: boolean;
+  /** The billed amount covers one product's closed day even when the overall account partition is partial. */
+  productBilledCostComplete?: true;
   reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus' | 'tavily-organization-usage';
   billingAccountId?: string;
   billingPeriodStart?: string;

@@ -170,6 +170,73 @@ test('anomalies retain independent OCI account and latest dimension evidence wit
   assert.doesNotMatch(JSON.stringify(items),/raw response|private-source-key|oci-tenant/);
 });
 
+test('Cloudflare account anomalies link only open unacknowledged incidents of eligible connections', async () => {
+  using f = fixture();
+  f.connect('cloudflare',{providerId:'cloudflare'});
+  f.connect('outside',{providerId:'cloudflare'});
+  f.connect('paused',{providerId:'cloudflare',status:'paused'});
+  f.connect('wrong-provider');
+  const account = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,acknowledged_at,healthy_days,resolved_day,resolved_at)
+    VALUES (?,?,'cloudflare.daily_billed_usage_cost',?,'2026-01-24',?,
+      '{"kind":"spike","expected":"8.75","observed":"90.0123456789"}','8.75','2026-01-24',?,?,?,?,?)`);
+  account.run('account cloudflare','cloudflare','USD',observedAt,'private-payer',null,0,null,null);
+  account.run('acknowledged','cloudflare','EUR',observedAt,'private-payer',observedAt,0,null,null);
+  account.run('recovered','cloudflare','GBP',observedAt,'private-payer',null,2,'2026-01-27',observedAt);
+  account.run('future','cloudflare','JPY','2026-01-29T00:00:00.000Z','private-payer',null,0,null,null);
+  account.run('outside','outside','USD',observedAt,'outside-payer',null,0,null,null);
+  account.run('paused','paused','USD',observedAt,'paused-payer',null,0,null,null);
+  account.run('wrong-provider','wrong-provider','USD',observedAt,'wrong-payer',null,0,null,null);
+
+  const {items,more} = await f.load({connections:(await connections(f.db)).filter(row => row.id !== 'outside')});
+  assert.equal(more,false);
+  assert.deepEqual(items,[{
+    id:'anomaly:account cloudflare',category:'anomaly',severity:'warning',label:'cloudflare',providerId:'cloudflare',
+    href:'/costs?incident=account%20cloudflare#cost-anomaly-account%20cloudflare',at:'2026-01-24',atKind:'date',
+    metricId:'cloudflare.daily_billed_usage_cost',amount:{value:'90.0123456789',currency:'USD',unit:'money'},
+    limit:{value:'8.75',currency:'USD',unit:'money'}
+  }]);
+});
+
+test('Cloudflare product anomalies retain one latest product alongside the account', async () => {
+  using f = fixture();
+  for (const id of ['cloudflare','outside']) f.connect(id,{providerId:'cloudflare'});
+  f.connect('paused',{providerId:'cloudflare',status:'paused'});
+  const product = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key,acknowledged_at,healthy_days,resolved_day,resolved_at,cloudflare_product_label,
+      cloudflare_product_last_day,cloudflare_product_context,cloudflare_product_receipt_at)
+    VALUES (?,?,?,?,'2026-01-24',?,
+      '{"kind":"spike","expected":"8.75","observed":"90.0123456789"}','8.75','2026-01-24',?,?,?,?,?,
+      ?,?,?,?)`);
+  const add = (id: string, connectionId: string, productId: string | null, openedAt: string, label: string | null,
+    {acknowledged = false, resolved = false} = {}) => product.run(id,connectionId,
+      productId ? `cloudflare.daily_${productId}_billed_usage_cost` : 'cloudflare.daily_billed_usage_cost',
+      'USD',openedAt,`private-payer-${connectionId}`,acknowledged ? openedAt : null,resolved ? 2 : 0,
+      resolved ? '2026-01-27' : null,resolved ? openedAt : null,label,label ? '2026-01-24' : null,
+      label ? JSON.stringify([connectionId,0,'2026-01-01T00:00:00.000Z']) : null,
+      label ? '2026-01-25T07:00:00.000Z' : null);
+  add('account','cloudflare',null,observedAt,null);
+  add('product-z','cloudflare','d1',observedAt,'D1');
+  add('product-a','cloudflare','r2',observedAt,'R2');
+  add('acknowledged','cloudflare','kv','2026-01-28T11:30:00.000Z','Workers KV',{acknowledged:true});
+  add('resolved','cloudflare','stream','2026-01-28T11:30:00.000Z','Stream',{resolved:true});
+  add('future','cloudflare','images','2026-01-29T11:30:00.000Z','Images');
+  add('outside','outside','r2',observedAt,'R2');
+  add('paused','paused','r2',observedAt,'R2');
+
+  const {items,more} = await f.load({connections:(await connections(f.db)).filter(row => row.id !== 'outside')});
+  assert.equal(more,false);
+  assert.deepEqual(items.map(({id,metricId,detailLabel,href}) => [id,metricId,detailLabel,href]),[
+    ['anomaly:account','cloudflare.daily_billed_usage_cost',undefined,'/costs?incident=account#cost-anomaly-account'],
+    ['anomaly:product-a','cloudflare.daily_r2_billed_usage_cost','R2','/costs?incident=product-a#cost-anomaly-product-a']
+  ]);
+  assert.deepEqual(items[1]?.amount,{value:'90.0123456789',currency:'USD',unit:'money'});
+  assert.deepEqual(items[1]?.limit,{value:'8.75',currency:'USD',unit:'money'});
+  assert.doesNotMatch(JSON.stringify(items),/private-payer|2026-01-25T07/);
+});
+
 function quota(metricKey: string, options: Partial<QuotaWindowView> = {}): QuotaWindowView {
   return {connectionId:'usage',connectionLabel:'Usage',providerId:'turso',scope:'account',scopeId:'account',resourceName:null,
     metricKey,kind:'included',unit:'rows',currency:null,used:'70',limit:'100',limitKind:'finite',windowType:'calendar',

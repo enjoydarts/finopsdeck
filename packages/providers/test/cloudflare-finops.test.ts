@@ -180,6 +180,32 @@ test('Cloudflare billing-only history makes one authenticated read for just the 
     {code:'invalid_credentials'})
 })
 
+test('Cloudflare preserves adjustment provenance for exact products with different billing anchors',async()=>{
+  const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,async()=>billing([
+    {...billingRow,ServiceName:'Workers',BilledCost:'2.000000000000000001'},
+    {...billingRow,ServiceName:'R2',BillingPeriodStart:'2026-11-12T00:00:00Z',BilledCost:'5',ChargeClass:'Correction'}
+  ]))
+  assert.deepEqual(points.map(point=>[point.metricId,point.completeness,point.costEvidence?.adjustment,
+    point.costEvidence?.productBilledCostComplete]),[
+    ['cloudflare.daily_workers_billed_usage_cost','partial',false,true],
+    ['cloudflare.daily_r2_billed_usage_cost','partial',true,true]
+  ])
+})
+
+test('Cloudflare withholds overlapping days at the narrowest provable product scope',async()=>{
+  const workers = {...billingRow,ServiceName:'Workers',BilledCost:'5'}
+  const r2 = {...billingRow,ServiceName:'R2',BilledCost:'2'}
+  const overlap = {...r2,ChargePeriodStart:'2026-11-28T00:00:00Z'}
+  const collect = (row:typeof overlap) => collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,periodEnd,
+    async()=>billing([workers,r2,row]))
+  const points = await collect(overlap)
+  assert.deepEqual(points.map(point=>[point.metricId,point.completeness,point.costEvidence?.productBilledCostComplete]),[
+    ['cloudflare.daily_workers_billed_usage_cost','partial',true],['cloudflare.daily_r2_billed_usage_cost','partial',undefined]
+  ])
+  const unknown = await collect({...overlap,ServiceName:'Other service',ServiceFamilyName:'Other product'})
+  assert.ok(unknown.every(point=>point.costEvidence?.productBilledCostComplete === undefined))
+})
+
 test('Cloudflare preserves every completed UTC charge day returned by its regular billing read', async () => {
   const earlierStart = '2026-11-15T00:00:00.000Z'
   const earlierEnd = '2026-11-16T00:00:00.000Z'

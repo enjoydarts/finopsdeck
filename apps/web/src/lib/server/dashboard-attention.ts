@@ -7,6 +7,7 @@ import { contractAmounts, isContractDate, nextContractRenewal, type ContractSche
 import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
+import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
 import type { Connection } from './data.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
@@ -105,12 +106,13 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
       ${eligibleCollectors}
       CROSS JOIN cost_anomaly_incidents a ON a.id = (
         SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_account_anomaly
-        WHERE i.connection_id = c.id AND i.metric_id = c.provider_id || '.daily_cost' AND i.resolved_at IS NULL
-          AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+        WHERE i.connection_id = c.id AND i.metric_id = CASE c.provider_id WHEN 'cloudflare' THEN '${cloudflareAnomalyMetric}'
+          ELSE c.provider_id || '.daily_cost' END
+          AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2 AND i.cloudflare_product_label IS NULL
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
-      WHERE c.provider_id IN ('anthropic','oci')
+      WHERE c.provider_id IN ('anthropic','oci','cloudflare')
       ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
-    db.prepare(`SELECT a.id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+    db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
         a.resource_label AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
         a.recovery_threshold AS limitValue
@@ -120,7 +122,18 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
         WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'oci'
-      ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
+      UNION ALL
+      SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,a.metric_id AS metricId,
+        a.cloudflare_product_label AS resourceLabel,a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,
+        a.recovery_threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN cost_anomaly_incidents a ON a.id = (
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_cloudflare_product
+        WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+          AND i.cloudflare_product_label IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE c.provider_id = 'cloudflare'
+      ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {
     const {label,providerId} = collectors.get(id)!.connection;

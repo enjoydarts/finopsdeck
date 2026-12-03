@@ -174,8 +174,8 @@ export async function runScheduler(env: Env): Promise<void> {
         if (result) await applyCostAnomalyAssessment(env.DB,pending,result.account,{assessedAt,dimensions:result.dimensions});
         else await discardOciCostAnomalyPending(env.DB,pending);
       } else if (pending.provider === 'cloudflare') {
-        const assessment = await loadCloudflareCostIncidentAssessment(env.DB,pending);
-        if (assessment) await applyCostAnomalyAssessment(env.DB,pending,assessment,{assessedAt});
+        const report = await loadCloudflareCostIncidentAssessment(env.DB,pending);
+        if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,cloudflareProducts:report.products});
         else await discardCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);

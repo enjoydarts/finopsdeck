@@ -405,3 +405,51 @@ test('adjustment metadata cannot displace financial evidence that fitted the exi
   assert.equal(evidence.rows.length,records.length);
   assert.ok(evidence.rows.every(row=>row.receiptState === 'unverified' && row.amount === '7'.repeat(105)));
 });
+
+test('an independently complete product amount does not fill a partial account partition',async()=>{
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const r2 = bill({metricId:metric('r2'),billingPeriodStart:'2026-11-24T00:00:00.000Z',billedCost:'12',completeness:'partial'});
+  const workers = bill({billedCost:'8.1250000000000000001',completeness:'partial'});
+  const records = [workers,r2];
+  const observations:CollectionPage['observations'] = records.map((record,index)=>({
+    metricId:record.metricId,currency:record.billingCurrency,kind:'cost',resourceId:'account',
+    value:record.billedCost!,unit:'money',source:'api',quality:'actual',coverage:'account',completeness:'partial',
+    periodStart:start,periodEnd:end,observedAt:firstReceipt,
+    costEvidence:{adjustment:index === 1,billedCost:record.billedCost!,productBilledCostComplete:true}
+  }));
+  await f.write({...page('available'),observations},records,firstReceipt);
+  const raw = f.sql.prepare("SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id='one'").get()!;
+  assert.deepEqual(JSON.parse(String(raw.charges)),[
+    ['USD',workers.metricId,null,start,false,workers.billedCost],['USD',r2.metricId,null,r2.billingPeriodStart,true,r2.billedCost]
+  ]);
+  const evidence = await f.read({connectionId:'one',includeIndependentProducts:true});
+  assert.deepEqual(evidence.rows,[]);
+  assert.deepEqual(evidence.products.map(({id,amount,billingPeriodStart})=>[id,amount,billingPeriodStart]),[
+    [workers.metricId,workers.billedCost,start],[r2.metricId,null,r2.billingPeriodStart]
+  ]);
+});
+
+test('oversized supplemental product evidence preserves adjustment provenance in the existing receipt format',async()=>{
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const largeAmount = '9'.repeat(235);
+  const records = [bill(),...Intl.supportedValuesOf('currency').filter(code=>code !== 'USD').slice(0,60)
+    .map(billingCurrency=>bill({billingCurrency,billedCost:largeAmount,completeness:'partial'}))];
+  const observations:CollectionPage['observations'] = records.map(record=>({
+    metricId:record.metricId,currency:record.billingCurrency,kind:'cost',resourceId:'account',value:record.billedCost!,
+    unit:'money',source:'api',quality:'actual',coverage:'account',completeness:record.completeness,
+    periodStart:start,periodEnd:end,observedAt:firstReceipt,
+    costEvidence:{adjustment:false,billedCost:record.billedCost!,
+      ...(record.completeness === 'partial' ? {productBilledCostComplete:true as const} : {})}
+  }));
+  await f.write({...page('available'),observations},records,firstReceipt);
+  const raw = f.sql.prepare("SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id='one'").get()!;
+  const charges = JSON.parse(String(raw.charges)) as unknown[][];
+  assert.deepEqual(charges[0],['USD',metric('workers'),'8',start,false]);
+  assert.ok(charges.every(line=>line.length === 5));
+  const {rows} = await f.read();
+  assert.deepEqual(rows.map(row=>[row.currency,row.receiptState]),[['USD','comparable']]);
+});

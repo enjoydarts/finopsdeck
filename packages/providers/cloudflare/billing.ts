@@ -49,6 +49,15 @@ function namedFamily(value: unknown) {
   return typeof value === 'string' ? families.get(value.trim().toLowerCase()) : undefined
 }
 
+function billableFamily(row:Record<string,unknown>,reading:Charge['reading']) {
+  return reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName)
+}
+
+function identifiesMeteredAccount(row:Record<string,unknown>,accountId:string) {
+  return row.ChargeCategory === 'Usage' && typeof row.BillingAccountId === 'string' &&
+    row.BillingAccountId.toLowerCase() === accountId.toLowerCase()
+}
+
 function charge(row: Record<string,unknown>, accountId: string, asOf: string): Charge | undefined {
   // The launch response did not include these two fields. A present identity/category must match.
   if ((row.ChargeCategory != null && row.ChargeCategory !== 'Usage') ||
@@ -72,9 +81,9 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   if (billed === undefined && contracted === undefined) throw new ProviderError('invalid_response')
   const reading = cloudflareBillingMeter(row)
   return {
-    family:reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName),
-    currency:currency(row.BillingCurrency), identifiedBilledUsage:typeof row.BillingAccountId === 'string' &&
-      row.ChargeCategory === 'Usage' && billed !== undefined && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart)),
+    family:billableFamily(row,reading),
+    currency:currency(row.BillingCurrency), identifiedBilledUsage:identifiesMeteredAccount(row,accountId) &&
+      billed !== undefined && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart)),
     adjustment:row.ChargeClass != null || billed?.startsWith('-') === true,
     billed, contracted, effective, list, periodStart, reading,
     // Keep cycle charges whose original bounds cannot be stored losslessly out of the daily chart.
@@ -133,7 +142,7 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
   const dayEnd = window.periodEnd.slice(0,-1) + '000000Z'
   const charges: Charge[] = []
   // An unidentifiable currency means every represented currency may be incomplete.
-  const uncertainCurrencies = new Set<string | undefined>()
+  const uncertainCurrencies = new Map<string | undefined,Set<Family | undefined>>()
   let malformed = false
   for (const row of billableRows(value)) {
     const start = preciseInstant(row.ChargePeriodStart)
@@ -149,10 +158,14 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
     if (!start && !end && anchor !== undefined && anchor >= dayEnd) continue
     malformed ||= inverted || (row.ChargePeriodStart != null && !start) || (row.ChargePeriodEnd != null && !end)
     try {
-      uncertainCurrencies.add(currency(row.BillingCurrency))
+      const code = currency(row.BillingCurrency)
+      const family = identifiesMeteredAccount(row,accountId) ? billableFamily(row,cloudflareBillingMeter(row)) : undefined
+      const products = uncertainCurrencies.get(code) ?? new Set<Family | undefined>()
+      products.add(family)
+      uncertainCurrencies.set(code,products)
     } catch (cause) {
       if (!(cause instanceof ProviderError)) throw cause
-      uncertainCurrencies.add(undefined)
+      uncertainCurrencies.set(undefined,new Set([undefined]))
       malformed = true
     }
   }
@@ -161,14 +174,22 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
 }
 
 function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext,
-  window: ReturnType<typeof previousUtcDay>, uncertainCurrencies?: ReadonlySet<string | undefined>) {
+  window: ReturnType<typeof previousUtcDay>, uncertainCurrencies?: ReadonlyMap<string | undefined,ReadonlySet<Family | undefined>>) {
   if (!charges.length) return []
+  const exactWindow = (code:string,family?:Family) => {
+    if (!uncertainCurrencies || uncertainCurrencies.has(undefined)) return false
+    const uncertain = uncertainCurrencies.get(code)
+    return !uncertain || family !== undefined && !uncertain.has(undefined) && !uncertain.has(family)
+  }
+  const sharedAnchor = (rows:Charge[]) => {
+    const anchor = rows[0]!.periodStart
+    return anchor !== undefined && anchor <= window.periodStart &&
+      rows.every(row=>row.identifiedBilledUsage && row.periodStart === anchor)
+  }
   const complete = new Set<string>()
-  if (uncertainCurrencies && !uncertainCurrencies.has(undefined)) {
+  if (uncertainCurrencies) {
     for (const [currency,rows] of Map.groupBy(charges,row => row.currency)) {
-      const anchor = rows[0]!.periodStart
-      if (!uncertainCurrencies.has(currency) && anchor && anchor <= window.periodStart && rows.every(row =>
-        row.identifiedBilledUsage && row.periodStart === anchor)) complete.add(currency)
+      if (exactWindow(currency) && sharedAnchor(rows)) complete.add(currency)
     }
   }
   const partition = charges.some(entry => entry.family !== undefined)
@@ -177,15 +198,18 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
   }))
   const groups = Map.groupBy(rated,row => JSON.stringify([row.metric,row.currency]))
   return [...groups.values()].flatMap(group => {
-    const {metric,currency:curr} = group[0]!
+    const {metric,currency:curr,family} = group[0]!
     const evidence = costEvidence(group,accountId)
     // A product with no shared amount axis has no sum. Its currency is already partial.
     if (evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
     const completeness: ProviderObservation['completeness'] = uncertainCurrencies === undefined ? 'unknown'
       : complete.has(curr) ? 'complete' : 'partial'
-    const adjustment = completeness === 'complete' ? {adjustment:group.some(row=>row.adjustment)} : {}
+    const independentProduct = family !== undefined && exactWindow(curr,family) && sharedAnchor(group)
+    const adjustment = completeness === 'complete' || independentProduct ? {adjustment:group.some(row=>row.adjustment)} : {}
+    const productBilledCostComplete = completeness === 'partial' && independentProduct
+      ? {productBilledCostComplete:true as const} : {}
     return observations(ctx,[[metric,chargeAmount(evidence),{currency:curr,...window}]]).map(point => ({
-      ...point,completeness,costEvidence:{...evidence,...adjustment}
+      ...point,completeness,costEvidence:{...evidence,...adjustment,...productBilledCostComplete}
     }))
   })
 }

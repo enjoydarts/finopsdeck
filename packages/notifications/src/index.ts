@@ -26,7 +26,8 @@ async function postWebhook(kind: ChannelKind, endpoint: string, message: string,
   const url = kind === 'discord' ? endpoint + '?wait=true' : endpoint;
   const response = await request(url, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-    redirect: 'error', signal: AbortSignal.timeout(5_000)
+    // Workers support manual redirects on older compatibility dates. The caller rejects 3xx responses.
+    redirect: 'manual', signal: AbortSignal.timeout(5_000)
   });
   await response.body?.cancel().catch(() => {});
   return response;

@@ -69,7 +69,7 @@ test('webhooks only post to the exact official URL form, do not follow redirects
     assert.equal(await deliverWebhook(kind, endpoint, 'fixture', async (url, init) => {
       assert.equal(String(url), kind === 'slack' ? endpoint : endpoint + '?wait=true');
       assert.equal(init?.method, 'POST');
-      assert.equal(init?.redirect, 'error');
+      assert.equal(init?.redirect, 'manual');
       assert.ok(init?.signal instanceof AbortSignal);
       const payload = JSON.parse(String(init?.body));
       assert.equal(payload[kind === 'slack' ? 'text' : 'content'], 'fixture');
@@ -78,6 +78,19 @@ test('webhooks only post to the exact official URL form, do not follow redirects
     }), 'sent');
     assert.ok(cancelled);
   }
+});
+
+test('both webhook modes reject a redirect response without submitting to its location',async()=>{
+  const calls:string[] = [];
+  const here = async (url:RequestInfo|URL,init?:RequestInit) => {
+    const request = new Request(url,init);
+    calls.push(request.url);
+    assert.equal(request.redirect,'manual');
+    return new Response(null,{status:307,headers:{location:'https://redirect.example/never-reached'}});
+  };
+  assert.equal(await deliverWebhook('slack',slack,'fixture',here),'failed');
+  assert.deepEqual(await deliverScheduledWebhook('discord',discord,'fixture',here),{state:'failed'});
+  assert.deepEqual(calls,[slack,discord+'?wait=true']);
 });
 
 test('scheduled deliveries retry explicit rate limits and preserve ambiguous outcomes', async () => {
