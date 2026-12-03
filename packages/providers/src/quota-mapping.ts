@@ -9,6 +9,7 @@ import { projectCaps } from '../moonshot/definition.ts';
 import { moonshotReportingDay } from '../../plugin-sdk/src/ai-account-reads.ts';
 import { normalizeQuotaWindow, type QuotaWindow } from '../../plugin-sdk/src/quota.ts';
 import { ProviderError, type ProviderObservation, type Unit } from '../../plugin-sdk/src/types.ts';
+import { upstashIndexProducts } from './upstash-index-resources.ts';
 
 interface Rule {
   used: string;
@@ -27,6 +28,21 @@ interface Rule {
   cadence?: QuotaWindow['windowCadence'];
   sourceRef: string;
 }
+
+const upstashIndexRules = upstashIndexProducts.flatMap(({id,prefix}):Rule[] => {
+  const matches = [
+    ['stored_vectors','vector_capacity','count','vectors',null],
+    ['queries_today','daily_query_limit','requests','daily-queries','day'],
+    ['updates_today','daily_update_limit','requests','daily-updates','day'],
+    ['bandwidth_this_month','monthly_bandwidth_limit','bytes','monthly-bandwidth','month']
+  ] as const;
+  const reranks = ['reranks_this_month','monthly_rerank_limit','requests','monthly-reranks','month'] as const;
+  return (id==='search' ? [...matches,reranks] : matches).map(([used,limit,unit,source,cadence])=>({
+    used:id+'_resource_'+used,limit:id+'_resource_'+limit,unit,kind:'hard_limit',usageKind:'gauge',
+    scope:'resource',resourcePattern:new RegExp('^'+prefix+'[a-f0-9-]{36}$'),
+    windowType:cadence ? 'calendar' : 'instant',cadence,sourceRef:'upstash.'+id+'.'+source
+  }));
+});
 
 function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit): Rule {
   const prefix = product + '_standard_';
@@ -222,7 +238,8 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     {
       used: 'current_storage_bytes', limit: 'disk_limit_bytes', kind: 'hard_limit', usageKind: 'gauge',
       unit: 'bytes', scope: 'resource', windowType: 'instant', sourceRef: 'upstash.redis.current-storage'
-    }
+    },
+    ...upstashIndexRules
   ]],
   ['posthog', [{
     used:'product_spend',limit:'product_spend_limit',kind:'hard_limit',usageKind:'gauge',unit:'money',currency:'USD',
@@ -378,7 +395,23 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
         (rule.windowType !== 'instant' || (!point.periodStart && !point.periodEnd && !point.resetAt))), sampleKey
     );
     const limits = readings(rule.limit, 'limit', 'actual');
-    for (const [key, usage] of readings(rule.used, rule.usageKind, rule.usageQuality ?? 'actual')) {
+    const usageReports = readings(rule.used,rule.usageKind,rule.usageQuality ?? 'actual');
+    if (providerId==='upstash' && upstashIndexRules.includes(rule)) for (const [key,items] of limits) {
+      const [point] = items;
+      if (usageReports.has(key) || items.length!==1 || !point?.quotaLimitKind) continue;
+      try {
+        windows.push(normalizeQuotaWindow({
+          connectionId,metricKey:providerId+'.'+rule.used,scopeId:point.resourceId,scope:rule.scope,used:null,
+          limit:point.quotaLimitKind==='finite'?point.value:null,limitKind:point.quotaLimitKind,
+          unit:rule.unit,currency:null,kind:rule.kind,windowType:rule.windowType,windowCadence:rule.cadence ?? null,
+          windowStart:null,windowEnd:null,resetAt:null,timezone:null,observedAt:point.observedAt,
+          sourceRef:rule.sourceRef,quality:'actual',coverage:point.completeness
+        }));
+      } catch (error) {
+        if (!(error instanceof ProviderError)) throw error;
+      }
+    }
+    for (const [key, usage] of usageReports) {
       const allowance = limits.get(key);
       if (usage.length !== 1) continue;
       const used = usage[0]!;
@@ -398,7 +431,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
           if (used.periodStart !== month.periodStart || used.periodEnd !== month.periodEnd || used.resetAt !== month.periodEnd) continue;
         }
         const amount = rule.remaining ? combineDecimals(limit.value,used.value,'subtract') : used.value;
-        const limitKind = unlimitedUsage || (['turso','mailersend'].includes(providerId) && limit.quotaLimitKind === 'unlimited') ? 'unlimited' : 'finite';
+        const limitKind = unlimitedUsage || (['turso','mailersend','upstash'].includes(providerId) && limit.quotaLimitKind === 'unlimited') ? 'unlimited' : 'finite';
         windows.push(normalizeQuotaWindow({
           connectionId, metricKey: used.metricId, scopeId: scopeId(used, rule)!, scope: rule.scope,
           used: amount, limit: limitKind === 'finite' ? limit.value : null, limitKind, unit: rule.unit, currency: rule.currency ?? null,

@@ -58,13 +58,13 @@ test('Upstash separates Redis metrics from account-wide Vector and Search charts
   for (const id of ['vector','search']) {
     const section = sections.find(section => section.id === id)!
     assert.deepEqual(section.metrics[0],{id:`upstash.${id}_reported_cost`,chart:'point',grain:'unknown'})
-    assert.equal(section.metrics.length,20)
+    assert.equal(section.metrics.length,id==='vector'?28:29)
     const metrics = findProviderContract('upstash')!.metrics.filter(metric => metric.serviceKey === id)
     const account = metrics.filter(metric=>metric.scope==='account')
     assert.equal(account.length,6)
     assert.ok(account.every(metric => !metric.capabilities.history && !metric.capabilities.forecast && !metric.capabilities.alert))
     const resources = metrics.filter(metric=>metric.scope==='resource')
-    assert.equal(resources.length,14)
+    assert.equal(resources.length,id==='vector'?22:23)
     assert.equal(resources.filter(metric=>metric.capabilities.history).length,3)
     assert.ok(resources.every(metric=>!metric.capabilities.forecast && !metric.capabilities.alert))
   }

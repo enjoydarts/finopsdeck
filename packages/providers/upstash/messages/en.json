@@ -92,5 +92,22 @@
   "search_resource_reranks_this_month": "Search · Reranks this month",
   "search_resource_daily_queries": "Search · Daily queries",
   "search_resource_daily_updates": "Search · Daily updates",
-  "search_resource_daily_reranks": "Search · Daily reranks"
+  "search_resource_daily_reranks": "Search · Daily reranks",
+  "vector_resource_vector_capacity": "Vector · Vector capacity",
+  "vector_resource_daily_query_limit": "Vector · Daily query limit",
+  "vector_resource_daily_update_limit": "Vector · Daily update limit",
+  "vector_resource_monthly_bandwidth_limit": "Vector · Monthly bandwidth limit",
+  "vector_resource_write_rate_limit": "Vector · Writes per second limit",
+  "vector_resource_query_rate_limit": "Vector · Queries per second limit",
+  "vector_resource_reads_per_request_limit": "Vector · Vectors per read limit",
+  "vector_resource_writes_per_request_limit": "Vector · Vectors per write limit",
+  "search_resource_vector_capacity": "Search · Vector capacity",
+  "search_resource_daily_query_limit": "Search · Daily query limit",
+  "search_resource_daily_update_limit": "Search · Daily update limit",
+  "search_resource_monthly_bandwidth_limit": "Search · Monthly bandwidth limit",
+  "search_resource_write_rate_limit": "Search · Writes per second limit",
+  "search_resource_query_rate_limit": "Search · Queries per second limit",
+  "search_resource_reads_per_request_limit": "Search · Reads per request limit",
+  "search_resource_writes_per_request_limit": "Search · Writes per request limit",
+  "search_resource_monthly_rerank_limit": "Search · Monthly rerank limit"
 }

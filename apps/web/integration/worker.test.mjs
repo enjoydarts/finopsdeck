@@ -103,7 +103,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
           }
           const indexStats = indexResources.find(({inventory,id})=>url.pathname===inventory+'/'+id+'/stats');
           if (indexStats && url.search === '?period=1h') {
-            return Promise.resolve(Response.json({monthly_cost:7.25,storage_usage:2048,current_vector_count:0,daily_rerank_count:0}));
+            return Promise.resolve(Response.json({monthly_cost:7.25,storage_usage:2048,current_vector_count:0,daily_rerank_count:0,daily_query_count:2}));
+          }
+          const indexLimits = indexResources.find(({inventory,id})=>url.pathname===inventory+'/'+id);
+          if (indexLimits && !url.search) {
+            return Promise.resolve(Response.json({id:indexLimits.id,max_vector_count:500,
+              max_daily_queries:indexLimits.product==='search'?-1:20,token:'synthetic-index-secret'}));
           }
           const qstashRegions = ${JSON.stringify(qstashRegions)};
           if (url.pathname === '/v2/qstash/users' && !url.search) {
@@ -711,7 +716,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
         VALUES (?,'upstash','Upstash product test','connected',?,?)`).bind(upstashAccount,observedAt,Date.now()+3600000),
       DB.prepare('INSERT INTO credentials (connection_id,encrypted) VALUES (?,?)')
-        .bind(upstashAccount,await encryptCredentials(encryptionKey,upstashAccount,upstashFixture))
+        .bind(upstashAccount,await encryptCredentials(encryptionKey,upstashAccount,upstashFixture)),
+      DB.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,value,kind,unit,source,quality,
+        coverage,completeness,observed_at)
+        VALUES (?,?,'upstash.search_resource_daily_query_limit','17','limit','requests','api','actual','resource','complete',?)`)
+        .bind(upstashAccount,'search/database/'+indexResources[1].id,new Date(Date.now()-3600000).toISOString())
     ]);
     const collectUpstash = await request('/connections?/collect',{data:{connectionId:upstashAccount}});
     assert.equal(collectUpstash.status,200);
@@ -734,6 +743,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       ...qstashRegions.map(({id},index)=>({resourceId:'qstash/'+id,amount:index===0?'1.75':'0',billed:null})),
       ...['one','two'].map(id=>({resourceId:'redis/'+id,amount:'1.25',billed:null}))
     ]);
+    const searchAllowance=await DB.prepare(`SELECT used,quota_limit AS quota,limit_kind AS kind,reset_at AS resetAt
+      FROM quota_windows WHERE connection_id=? AND metric_key='upstash.search_resource_queries_today'`).bind(upstashAccount).first();
+    assert.deepEqual(searchAllowance,{used:'2',quota:null,kind:'unlimited',resetAt:null});
+    assert.equal(await DB.prepare(`SELECT value FROM metric_current
+      WHERE connection_id=? AND metric_id='upstash.search_resource_daily_query_limit'`).bind(upstashAccount).first(),null);
     const currentQstash = priorQstashDate.startsWith(fxDate.slice(0,7));
     for (const [product,label] of [['vector','Vector'],['search','Search']]) {
       const dashboard = await request('/dashboards/upstash?connection='+upstashAccount+'&section='+product);

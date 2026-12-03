@@ -660,8 +660,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   const { observations, historicalObservations = [], resources } = page;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
-  const points = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId)
-    ? observations.filter(point => point.quotaLimitKind !== 'unlimited') : observations;
+  const normalizeUnlimited = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId);
+  const points = observations.filter(point=>point.quotaLimitKind!=='unlimited' ||
+    (!normalizeUnlimited && !/^upstash\.(?:vector|search)_resource_/.test(point.metricId)));
   const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
   const openai = target.providerId === 'openai';
   const resumedError = openai && target.cursor && sources

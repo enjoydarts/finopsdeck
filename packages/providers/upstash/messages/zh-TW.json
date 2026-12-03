@@ -92,5 +92,22 @@
   "search_resource_reranks_this_month": "Search · 本月重新排序次數",
   "search_resource_daily_queries": "Search · 每日查詢數",
   "search_resource_daily_updates": "Search · 每日更新數",
-  "search_resource_daily_reranks": "Search · 每日重新排序次數"
+  "search_resource_daily_reranks": "Search · 每日重新排序次數",
+  "vector_resource_vector_capacity": "Vector · 向量儲存上限",
+  "vector_resource_daily_query_limit": "Vector · 每日查詢上限",
+  "vector_resource_daily_update_limit": "Vector · 每日更新上限",
+  "vector_resource_monthly_bandwidth_limit": "Vector · 每月頻寬上限",
+  "vector_resource_write_rate_limit": "Vector · 每秒寫入上限",
+  "vector_resource_query_rate_limit": "Vector · 每秒查詢上限",
+  "vector_resource_reads_per_request_limit": "Vector · 每次讀取的向量數上限",
+  "vector_resource_writes_per_request_limit": "Vector · 每次寫入的向量數上限",
+  "search_resource_vector_capacity": "Search · 向量儲存上限",
+  "search_resource_daily_query_limit": "Search · 每日查詢上限",
+  "search_resource_daily_update_limit": "Search · 每日更新上限",
+  "search_resource_monthly_bandwidth_limit": "Search · 每月頻寬上限",
+  "search_resource_write_rate_limit": "Search · 每秒寫入上限",
+  "search_resource_query_rate_limit": "Search · 每秒查詢上限",
+  "search_resource_reads_per_request_limit": "Search · 每次請求的讀取上限",
+  "search_resource_writes_per_request_limit": "Search · 每次請求的寫入上限",
+  "search_resource_monthly_rerank_limit": "Search · 每月重新排序上限"
 }

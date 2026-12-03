@@ -55,6 +55,7 @@ export async function readUpstashResourceStats(ids:readonly string[],observedAt:
   const period = previousUtcDay(end)
   const points:CollectionPage['observations'][number][] = []
   const sources:CollectionSource[] = []
+  const refreshResourceMetrics:NonNullable<CollectionPage['refreshResourceMetrics']>[number][] = []
   let error:CollectionPage['error']
   let retryAt = 0
   for (let offset=0;offset<ids.length;offset+=2) {
@@ -64,9 +65,11 @@ export async function readUpstashResourceStats(ids:readonly string[],observedAt:
       const id = group[index]!
       if (result.status === 'fulfilled') {
         points.push(...result.value.observations)
-        sources.push({id,status:result.value.observations.length ? 'available' : 'no_data',
+        refreshResourceMetrics.push(...(result.value.refreshResourceMetrics ?? []))
+        sources.push({id,status:result.value.observations.length ? 'available' : result.value.error ? 'unavailable' : 'no_data',
           ...(result.value.error ? {error:result.value.error} : {})})
-        error ??= result.value.error
+        if (result.value.error === 'rate_limited' || !error) error = result.value.error
+        retryAt = Math.max(retryAt,result.value.retryAt ?? 0)
       } else {
         const failure = result.reason instanceof ProviderError ? result.reason : new ProviderError('upstream_error')
         sources.push({id,status:'unavailable',error:failure.code})
@@ -75,7 +78,8 @@ export async function readUpstashResourceStats(ids:readonly string[],observedAt:
       }
     }
   }
-  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
+  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),
+    ...(refreshResourceMetrics.length ? {refreshResourceMetrics} : {})}
 }
 
 export async function collectUpstashProductStats(manifest:Manifest,credentials:Record<string,string>,observedAt:string,

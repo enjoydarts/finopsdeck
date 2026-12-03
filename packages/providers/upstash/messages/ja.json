@@ -92,5 +92,22 @@
   "search_resource_reranks_this_month": "Search · 今月の再ランキング数",
   "search_resource_daily_queries": "Search · 日次検索回数",
   "search_resource_daily_updates": "Search · 日次更新回数",
-  "search_resource_daily_reranks": "Search · 日次再ランキング数"
+  "search_resource_daily_reranks": "Search · 日次再ランキング数",
+  "vector_resource_vector_capacity": "Vector · 保存ベクトル数の上限",
+  "vector_resource_daily_query_limit": "Vector · 日次検索回数の上限",
+  "vector_resource_daily_update_limit": "Vector · 日次更新回数の上限",
+  "vector_resource_monthly_bandwidth_limit": "Vector · 月間帯域幅の上限",
+  "vector_resource_write_rate_limit": "Vector · 毎秒書き込みの上限",
+  "vector_resource_query_rate_limit": "Vector · 毎秒検索の上限",
+  "vector_resource_reads_per_request_limit": "Vector · 読み取りあたりのベクトル数上限",
+  "vector_resource_writes_per_request_limit": "Vector · 書き込みあたりのベクトル数上限",
+  "search_resource_vector_capacity": "Search · 保存ベクトル数の上限",
+  "search_resource_daily_query_limit": "Search · 日次検索回数の上限",
+  "search_resource_daily_update_limit": "Search · 日次更新回数の上限",
+  "search_resource_monthly_bandwidth_limit": "Search · 月間帯域幅の上限",
+  "search_resource_write_rate_limit": "Search · 毎秒書き込みの上限",
+  "search_resource_query_rate_limit": "Search · 毎秒検索の上限",
+  "search_resource_reads_per_request_limit": "Search · リクエストあたりの読み取り上限",
+  "search_resource_writes_per_request_limit": "Search · リクエストあたりの書き込み上限",
+  "search_resource_monthly_rerank_limit": "Search · 月間再ランキング数の上限"
 }

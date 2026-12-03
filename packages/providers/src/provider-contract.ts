@@ -596,7 +596,7 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       const daily = metric.kind === 'period_total'
       return {...fallback,scope:'resource',serviceKey:index.id,
         grain:daily ? 'daily' : metric.kind === 'cost' ? 'unknown' : 'instant',
-        aggregation:daily ? 'sum' : 'last',history:daily,sourceDocsUrl:index.statsDocs}
+        aggregation:daily ? 'sum' : 'last',history:daily,sourceDocsUrl:metric.kind==='limit'?index.detailsDocs:index.statsDocs}
     }
     const product = upstashProducts.find(({id}) => key.startsWith(id + '_'))
     if (product) return {...fallback,scope:'account',serviceKey:product.id,

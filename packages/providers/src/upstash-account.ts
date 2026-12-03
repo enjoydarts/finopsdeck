@@ -23,9 +23,10 @@ function validUpstashResource(id:string) {
 function combinePages(first:CollectionPage,second:CollectionPage):CollectionPage {
   const error = second.error === 'rate_limited' ? second.error : first.error ?? second.error
   const retryAt = Math.max(first.retryAt ?? 0,second.retryAt ?? 0)
+  const refreshResourceMetrics = [...(first.refreshResourceMetrics ?? []),...(second.refreshResourceMetrics ?? [])]
   return {
     observations:[...first.observations,...second.observations],sources:[...(first.sources ?? []),...(second.sources ?? [])],
-    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {})
+    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),...(refreshResourceMetrics.length ? {refreshResourceMetrics} : {})
   }
 }
 

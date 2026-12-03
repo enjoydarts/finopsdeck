@@ -92,5 +92,22 @@
   "search_resource_reranks_this_month": "Search · 이번 달 재정렬 횟수",
   "search_resource_daily_queries": "Search · 일일 쿼리 수",
   "search_resource_daily_updates": "Search · 일일 업데이트 수",
-  "search_resource_daily_reranks": "Search · 일일 재정렬 횟수"
+  "search_resource_daily_reranks": "Search · 일일 재정렬 횟수",
+  "vector_resource_vector_capacity": "Vector · 벡터 저장 한도",
+  "vector_resource_daily_query_limit": "Vector · 일일 쿼리 한도",
+  "vector_resource_daily_update_limit": "Vector · 일일 업데이트 한도",
+  "vector_resource_monthly_bandwidth_limit": "Vector · 월간 대역폭 한도",
+  "vector_resource_write_rate_limit": "Vector · 초당 쓰기 한도",
+  "vector_resource_query_rate_limit": "Vector · 초당 쿼리 한도",
+  "vector_resource_reads_per_request_limit": "Vector · 읽기당 벡터 수 한도",
+  "vector_resource_writes_per_request_limit": "Vector · 쓰기당 벡터 수 한도",
+  "search_resource_vector_capacity": "Search · 벡터 저장 한도",
+  "search_resource_daily_query_limit": "Search · 일일 쿼리 한도",
+  "search_resource_daily_update_limit": "Search · 일일 업데이트 한도",
+  "search_resource_monthly_bandwidth_limit": "Search · 월간 대역폭 한도",
+  "search_resource_write_rate_limit": "Search · 초당 쓰기 한도",
+  "search_resource_query_rate_limit": "Search · 초당 쿼리 한도",
+  "search_resource_reads_per_request_limit": "Search · 요청당 읽기 한도",
+  "search_resource_writes_per_request_limit": "Search · 요청당 쓰기 한도",
+  "search_resource_monthly_rerank_limit": "Search · 월간 재정렬 한도"
 }

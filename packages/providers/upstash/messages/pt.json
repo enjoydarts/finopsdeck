@@ -92,5 +92,22 @@
   "search_resource_reranks_this_month": "Search · Reordenações deste mês",
   "search_resource_daily_queries": "Search · Consultas diárias",
   "search_resource_daily_updates": "Search · Atualizações diárias",
-  "search_resource_daily_reranks": "Search · Reordenações diárias"
+  "search_resource_daily_reranks": "Search · Reordenações diárias",
+  "vector_resource_vector_capacity": "Vector · Capacidade de vetores",
+  "vector_resource_daily_query_limit": "Vector · Limite diário de consultas",
+  "vector_resource_daily_update_limit": "Vector · Limite diário de atualizações",
+  "vector_resource_monthly_bandwidth_limit": "Vector · Limite mensal de largura de banda",
+  "vector_resource_write_rate_limit": "Vector · Limite de gravações por segundo",
+  "vector_resource_query_rate_limit": "Vector · Limite de consultas por segundo",
+  "vector_resource_reads_per_request_limit": "Vector · Limite de vetores por leitura",
+  "vector_resource_writes_per_request_limit": "Vector · Limite de vetores por gravação",
+  "search_resource_vector_capacity": "Search · Capacidade de vetores",
+  "search_resource_daily_query_limit": "Search · Limite diário de consultas",
+  "search_resource_daily_update_limit": "Search · Limite diário de atualizações",
+  "search_resource_monthly_bandwidth_limit": "Search · Limite mensal de largura de banda",
+  "search_resource_write_rate_limit": "Search · Limite de gravações por segundo",
+  "search_resource_query_rate_limit": "Search · Limite de consultas por segundo",
+  "search_resource_reads_per_request_limit": "Search · Limite de leituras por solicitação",
+  "search_resource_writes_per_request_limit": "Search · Limite de gravações por solicitação",
+  "search_resource_monthly_rerank_limit": "Search · Limite mensal de reordenações"
 }

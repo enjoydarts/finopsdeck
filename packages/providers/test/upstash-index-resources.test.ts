@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {collectProviderHistory,collectProviderPage} from '../src/index.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
+import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 
 const now = '2026-12-03T12:00:00.000Z'
 const date = '2026-12-02'
@@ -28,10 +29,18 @@ function fixture(calls:string[],overrides:Record<string,()=>Response>={}):typeof
     if (accounts.includes(url.pathname)) return Response.json(list.map(id=>({
       id,name:product+' fixture '+id.slice(-1),token:'synthetic-secret'
     })))
-    const id = url.pathname.split('/').at(-2)!
+    const stats = url.pathname.endsWith('/stats')
+    const id = url.pathname.split('/').at(stats?-2:-1)!
     assert.ok(list.includes(id))
+    if (!stats) {
+      assert.equal(url.search,'')
+      return Response.json({id,max_vector_count:500,max_daily_queries:product==='search'?-1:10,
+        max_daily_updates:15,max_monthly_bandwidth:-1,max_query_per_second:1000,
+        max_writes_per_request:0,token:'synthetic-secret',...(product==='search'?{max_monthly_reranks:12}:{})})
+    }
     assert.ok(['?period=1h','?period=7d'].includes(url.search))
     return Response.json({storage_usage:1024,current_vector_count:0,monthly_cost:id === ids[3] ? 0 : 1.25,
+      daily_query_count:2,monthly_bandwidth_usage:1024,monthly_rerank_count:1,
       daily_query_requests:[{x:timestamp,y:2}],daily_rerank_requests:[{x:timestamp,y:0}]})
   }
 }
@@ -84,8 +93,57 @@ test('An ambiguous daily count and missing period cost do not remove other index
       daily_query_requests:[{x:timestamp,y:7},{x:timestamp,y:0}],daily_update_requests:[{x:timestamp,y:0}]})
   }))
   assert.equal(page.error,'invalid_response')
-  assert.deepEqual(page.observations.filter(point=>point.resourceId==='vector/index/'+ids[0])
+  assert.deepEqual(page.observations.filter(point=>point.resourceId==='vector/index/'+ids[0]&&point.kind!=='limit')
     .map(({metricId,value})=>[metricId,value]),[
     ['upstash.vector_resource_storage','1024'],['upstash.vector_resource_daily_updates','0']
   ])
+})
+
+test('Upstash matches source-confirmed limits without converting unlimited into a zero allowance',async()=>{
+  const calls:string[]=[]
+  const page=await collectProviderPage('upstash',credentials,now,undefined,fixture(calls))
+  const windows=mapProviderQuotaWindows('upstash','fixture',page.observations)
+  const search=windows.filter(row=>row.scopeId==='search/database/'+ids[2])
+  assert.ok(calls.includes('/v2/search/'+ids[2]) && calls.includes('/v2/vector/index/'+ids[0]))
+  assert.doesNotMatch(JSON.stringify(page),/synthetic-secret/)
+  assert.deepEqual(search.find(row=>row.metricKey==='upstash.search_resource_queries_today'),
+    {connectionId:'fixture',metricKey:'upstash.search_resource_queries_today',scopeId:'search/database/'+ids[2],
+      scope:'resource',used:'2',limit:null,limitKind:'unlimited',unit:'requests',currency:null,
+      kind:'hard_limit',windowType:'calendar',windowCadence:'day',windowStart:null,windowEnd:null,resetAt:null,
+      timezone:null,observedAt:now,sourceRef:'upstash.search.daily-queries',quality:'actual',coverage:'complete'})
+  assert.equal(search.find(row=>row.metricKey==='upstash.search_resource_stored_vectors')?.used,'0')
+  assert.equal(search.find(row=>row.metricKey==='upstash.search_resource_stored_vectors')?.limit,'500')
+  assert.equal(search.find(row=>row.metricKey==='upstash.search_resource_reranks_this_month')?.limit,'12')
+  assert.ok(page.observations.some(point=>point.metricId==='upstash.search_resource_writes_per_request_limit' && point.value==='0'))
+
+  const historyCalls:string[]=[]
+  await collectProviderHistory('upstash',credentials,date,now,fixture(historyCalls))
+  assert.equal(historyCalls.some(path=>ids.some(id=>path.endsWith('/'+id))),false)
+})
+
+test('An unrelated details response cannot assign its index limits even when all stats succeed',async()=>{
+  const page=await collectProviderPage('upstash',credentials,now,undefined,fixture([],{
+    ['/v2/vector/index/'+ids[0]]:()=>Response.json({id:ids[1],max_vector_count:1000})
+  }))
+  const first=page.observations.filter(point=>point.resourceId==='vector/index/'+ids[0])
+  assert.equal(page.error,'invalid_response')
+  assert.ok(first.some(point=>point.metricId==='upstash.vector_resource_monthly_reported_cost'))
+  assert.ok(first.every(point=>point.kind!=='limit'))
+})
+
+test('A quota details rate limit preserves statistics and a missing counter preserves the documented limit',async()=>{
+  const page=await collectProviderPage('upstash',credentials,now,undefined,fixture([],{
+    ['/v2/vector/index/'+ids[0]]:()=>new Response(null,{status:429,headers:{'retry-after':'60'}}),
+    ['/v2/search/'+ids[2]+'/stats']:()=>Response.json({storage_usage:1024})
+  }))
+  assert.equal(page.error,'rate_limited')
+  assert.ok(page.retryAt)
+  assert.ok(page.observations.some(point=>point.resourceId==='vector/index/'+ids[0]&&point.kind==='cost'))
+  const window=mapProviderQuotaWindows('upstash','fixture',page.observations)
+    .find(row=>row.scopeId==='search/database/'+ids[2]&&row.metricKey==='upstash.search_resource_queries_today')
+  assert.equal(window?.used,null)
+  assert.equal(window?.limit,null)
+  assert.equal(window?.limitKind,'unlimited')
+  assert.ok(page.refreshResourceMetrics?.some(row=>row.resourceId==='search/database/'+ids[2]&&
+    row.metricIds.includes('upstash.search_resource_daily_query_limit')))
 })
