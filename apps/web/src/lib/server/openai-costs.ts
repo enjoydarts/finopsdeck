@@ -4,11 +4,11 @@ import {
   readOpenAiCostBreakdown, type OpenAiCostBreakdown, type OpenAiCostGrouping, type OpenAiCostRange
 } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
+import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
 
 export { openAiCostBreakdownMaxDays, openAiCostBreakdownRange } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 
 const openai = findProvider('openai')!;
-const readIntervalSeconds = 60;
 const throttleKey = 'admin:openai-cost-breakdown';
 type ReadError = ProviderErrorCode | 'unavailable' | 'credentialsChanged';
 type ReadResult = {report: OpenAiCostBreakdown} | {error: ReadError; status: number; retryAt: number | null};
@@ -28,25 +28,6 @@ export async function openAiCostConnection(db: D1Database, id: string) {
   return {connection, available: Boolean(hasCredentials) && connection.status !== 'paused'};
 }
 
-async function reserveRead(db: D1Database, now: Date) {
-  const seconds = Math.floor(now.getTime() / 1000);
-  // Share the existing expiry task for request quotas and keep one bucket per instance.
-  const reserved = await db.prepare(`
-    INSERT INTO login_attempts (key, window_start, attempts) VALUES (?, ?, 1)
-    ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start
-    WHERE login_attempts.window_start <= excluded.window_start - ?
-    RETURNING window_start
-  `).bind(throttleKey,seconds,readIntervalSeconds).first<number>('window_start');
-  if (reserved !== null) return null;
-  const started = await db.prepare('SELECT window_start FROM login_attempts WHERE key = ?')
-    .bind(throttleKey).first<number>('window_start');
-  return ((started ?? seconds) + readIntervalSeconds) * 1000;
-}
-
-function validDeadline(value: number | null | undefined) {
-  return value != null && value > 0 && Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime()) ? value : null;
-}
-
 export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCostRange, grouping: OpenAiCostGrouping,
   options: {now: Date; signal?: AbortSignal; fetcher?: typeof fetch}): Promise<ReadResult> {
   const {DB} = env;
@@ -60,8 +41,8 @@ export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCos
   const current = await loadConnection();
   if (!current) return failure('unavailable',409);
   const activeDeadline = (row: typeof current) => {
-    const worker = validDeadline(row.retry_not_before);
-    const manual = validDeadline((row.manualRetrySeconds ?? 0) * 1000);
+    const worker = validReportDeadline(row.retry_not_before);
+    const manual = validReportDeadline((row.manualRetrySeconds ?? 0) * 1000);
     const deadline = Math.max(worker ?? 0,manual ?? 0);
     return deadline > options.now.getTime() ? deadline : null;
   };
@@ -74,7 +55,7 @@ export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCos
   } catch {
     return failure('invalid_credentials',422);
   }
-  const retryAt = await reserveRead(DB, options.now);
+  const retryAt = await reserveReportRead(DB,throttleKey,options.now);
   if (retryAt !== null) return failure('rate_limited',429,retryAt);
 
   const unchanged = (row: Awaited<ReturnType<typeof loadConnection>>): row is typeof current =>
@@ -99,25 +80,21 @@ export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCos
   let result: ReadResult;
   try {
     const report = await readOpenAiCostBreakdown(openai,values,range,grouping,{...options,fetcher:guardedFetch});
-    if (report.breakdownError) report.breakdownError.retryAt = validDeadline(report.breakdownError.retryAt);
+    if (report.breakdownError) report.breakdownError.retryAt = validReportDeadline(report.breakdownError.retryAt);
     result = {report};
   } catch (cause) {
     if (!(cause instanceof ProviderError)) throw cause;
     const {code} = cause;
     const status = code === 'rate_limited' ? 429 : code === 'timeout' ? 504 :
       code === 'invalid_credentials' || code === 'unauthorized' || code === 'billing_limit' ? 422 : 502;
-    result = failure(code,status,validDeadline(cause.retryAt));
+    result = failure(code,status,validReportDeadline(cause.retryAt));
   }
 
   if (credentialsChanged || !unchanged(await loadConnection())) return failure('credentialsChanged',409);
   const error = 'report' in result ? result.report.breakdownError : {code:result.error,retryAt:result.retryAt};
   if (!locallyThrottled && error && (error.code === 'rate_limited' || error.code === 'upstream_error') &&
       error.retryAt !== null && error.retryAt > options.now.getTime()) {
-    // Store the deadline in seconds so the existing quota cleanup expires it after the wait.
-    await DB.prepare(`
-      INSERT INTO login_attempts (key, window_start, attempts) VALUES (?, ?, 1)
-      ON CONFLICT(key) DO UPDATE SET window_start = max(login_attempts.window_start, excluded.window_start)
-    `).bind(deadlinePrefix + current.generation, Math.ceil(error.retryAt / 1000)).run();
+    await saveReportDeadline(DB,deadlinePrefix + current.generation,error.retryAt);
   }
   return result;
 }

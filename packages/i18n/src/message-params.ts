@@ -53,6 +53,7 @@ export const messageParamNames = {
   "gcpBilling.limits": ["parts","rows","size"],
   "gcpFocus.capturedAtHelp": ["format"],
   "gcpFocus.prepareScope": ["table"],
+  "githubRepositoryCost.other": ["count"],
   "invoiceImport.issueRow": ["row"],
   "invoiceImport.limits": ["rows","size"],
   "invoiceImport.undoneAt": ["date"],

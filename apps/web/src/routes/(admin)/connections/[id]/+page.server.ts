@@ -20,9 +20,10 @@ import { providerHistoryCadence } from '../../../../../../../packages/providers/
 import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
-import { githubPersonalCreditsSource, githubPersonalSummarySource } from '../../../../../../../packages/providers/github/billing.ts';
+import { githubPersonalCreditsSource, githubPersonalSummarySource, isGitHubOrganizationId } from '../../../../../../../packages/providers/github/billing.ts';
 import { vercelTeamBillingSource } from '../../../../../../../packages/providers/vercel/billing.ts';
 import { githubPersonalLogin, githubPersonalTokenErrors, replaceGitHubPersonalToken } from '$lib/server/github-personal';
+import { githubRepositoryCostConnection } from '$lib/server/github-repository-costs';
 
 async function credentialAllowsHistory(env: Env, id: string, providerId: 'algolia' | 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
@@ -150,8 +151,15 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     .bind(found.id).first<number>('retry_not_before') : null;
   const retryAt = wait && wait > Date.now() && wait < 8_640_000_000_000_000 ? new Date(wait).toISOString() : null;
   const reportSources = sources.map(source => ({ ...source, label: t(locals.locale, source.label) }));
+  const organizationPrefix = 'organization-id/';
+  const githubRepositoryCostAvailable = locals.authenticated && found.providerId === 'github' && found.status !== 'paused' &&
+    current.some(m => m.metricId === 'github.daily_metered_cost' && m.coverage === 'account' &&
+      m.source === 'api' && m.quality === 'actual' && m.completeness === 'complete' && m.unit === 'money' &&
+      m.currency === 'USD' && m.resourceId.startsWith(organizationPrefix) &&
+      isGitHubOrganizationId(m.resourceId.slice(organizationPrefix.length))) &&
+    (await githubRepositoryCostConnection(db, found.id))?.available === true;
   return {
-    retryAt, connection: found, githubLogin, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    retryAt, connection: found, githubLogin, githubRepositoryCostAvailable, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: latestHistoryDate(found.providerId)

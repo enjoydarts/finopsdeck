@@ -52,6 +52,11 @@
         {t(locale, 'openaiCost.title')}
       </a>
     {/if}
+    {#if data.githubRepositoryCostAvailable}
+      <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/github-repositories'}>
+        {t(locale, 'githubRepositoryCost.title')}
+      </a>
+    {/if}
     <a class="button button-secondary button-compact"
       href={'/dashboards/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
       {t(locale,'providerDashboard.open')}

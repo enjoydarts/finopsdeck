@@ -105,6 +105,12 @@ function fixtureWorker(main, pem) {
       const timePeriod = {year:Number(url.searchParams.get('year')),month:Number(url.searchParams.get('month')),
         day:Number(url.searchParams.get('day'))};
       const date = [timePeriod.year,String(timePeriod.month).padStart(2,'0'),String(timePeriod.day).padStart(2,'0')].join('-');
+      if (org && parts[5] === 'usage' && parts.length === 6) {
+        const saved = await store.db.prepare('SELECT response FROM fixture_repository_reports WHERE login=? AND date=?')
+          .bind(login,date).first('response');
+        if (!saved) throw new Error('Unexpected fixture repository report date');
+        return new Response(saved,{headers:{'content-type':'application/json'}});
+      }
       let usageItems;
       let reportedLogin = login;
       if (parts[5] === 'ai_credit' && parts[6] === 'usage') {
@@ -152,6 +158,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       DB.prepare('CREATE TABLE fixture_requests (method TEXT NOT NULL, path TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_summaries (login TEXT, date TEXT, items TEXT, PRIMARY KEY (login,date))'),
+      DB.prepare('CREATE TABLE fixture_repository_reports (login TEXT, date TEXT, response TEXT, PRIMARY KEY (login,date))'),
       DB.prepare('INSERT INTO fixture_clock VALUES (?,?)').bind(Date.parse(initialAt),Date.parse(initialReceipt))
     ]);
     const request = (path,init) => server.fetch(new URL(path,base).href,{redirect:'manual',...init});
@@ -533,6 +540,43 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.match(forecastOverview,/data-github-forecast-state="ambiguous_scope"/);
     assert.ok(forecastOverview.includes('/costs#github-forecast-scope'));
     assert.deepEqual(await requests(),beforeForecast);
+
+    const repositoryPath = '/connections/'+primary+'/github-repositories';
+    const repositoryRead = repositoryPath+'?/read';
+    const reportRow = {date:day,product:'Actions',sku:'actions_linux',quantity:1,unitType:'minutes',pricePerUnit:1,
+      grossAmount:1,discountAmount:0,organizationName:'fixture-renamed'};
+    const repositoryRows = [{...reportRow,repositoryName:'fixture-renamed/web',pricePerUnit:5.25,grossAmount:5.25,netAmount:'5.25'},
+      {...reportRow,repositoryName:'fixture-renamed/docs',pricePerUnit:0,grossAmount:0,netAmount:'0'},
+      {...reportRow,quantity:-1,grossAmount:-1,netAmount:'-1'}];
+    const setRepositoryReport = rows => DB.prepare('INSERT OR REPLACE INTO fixture_repository_reports VALUES (?,?,?)')
+      .bind('fixture-renamed',day,JSON.stringify({usageItems:rows}).replace(/"netAmount":"(-?\d+(?:\.\d+)?)"/g,'"netAmount":$1')).run();
+    await setRepositoryReport(repositoryRows);
+    const beforeRepository = await requests();
+    await browser(repositoryPath);
+    assert.ok((await browser(billing)).includes(repositoryPath));
+    assert.ok(!(await browser('/connections/'+individual+'?view=billing')).includes('/github-repositories'));
+    assert.deepEqual(await requests(),beforeRepository,'opening either dashboard and the form makes no provider calls');
+    assert.equal((await post(repositoryRead,[['date',day],['date',yesterday]])).status,400);
+    assert.deepEqual(await requests(),beforeRepository);
+    const read = await post(repositoryRead,{date:day});
+    assert.equal(read.status,200);
+    const reportHtml = await read.text();
+    assert.match(reportHtml,/data-github-repository-report="ready"/);
+    assert.match(reportHtml,/data-github-repository-amount="5\.25"/);
+    assert.match(reportHtml,/data-github-repository-amount="0"/);
+    assert.match(reportHtml,/fixture-renamed\/web/);
+    assert.match(reportHtml,/fixture-renamed\/docs/);
+    const expectedCalls = ['POST /app/installations/302/access_tokens',
+      'GET /organizations/fixture-renamed/settings/billing/usage?year=2026&month=12&day=2'];
+    assert.deepEqual((await requests()).slice(beforeRepository.length),expectedCalls);
+    assert.equal((await post(repositoryRead,{date:day})).status,429);
+    assert.deepEqual((await requests()).slice(beforeRepository.length),expectedCalls);
+    await setClock('2026-12-05T00:11:01.000Z');
+    await setRepositoryReport([{...reportRow,repositoryName:'fixture-renamed/web',pricePerUnit:4.24,grossAmount:4.24,netAmount:'4.24'}]);
+    const unreconciled = await post(repositoryRead,{date:day});
+    assert.equal(unreconciled.status,409);
+    assert.doesNotMatch(await unreconciled.text(),/data-github-repository-report="ready"/);
+    assert.deepEqual((await requests()).slice(beforeRepository.length),[...expectedCalls,...expectedCalls]);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});
