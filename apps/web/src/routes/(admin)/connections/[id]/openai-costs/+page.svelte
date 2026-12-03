@@ -9,6 +9,8 @@
 
   const locale = $derived(data.locale);
   const report = $derived(form?.report);
+  const comparison = $derived(form?.comparison);
+  const comparisonDays = [1, 7, 14] as const;
   const groupingLabels = { project_id: 'openaiCost.project', line_item: 'openaiCost.lineItem' } as const;
   const statusLabels = {
     matched: 'openaiCost.matched',
@@ -35,6 +37,11 @@
 
   function money(value: string | null, currency: string): string {
     return value === null ? t(locale, 'history.noData') : formatAlertValue(locale, value, currency, 'money');
+  }
+
+  function change(value: string | null, currency: string): string {
+    const formatted = money(value, currency);
+    return value === null || value === '0' || value.startsWith('-') ? formatted : '+' + formatted;
   }
 
   function quantity(value: string, sourceUnit: string): string {
@@ -84,6 +91,14 @@
         {/each}
       </select>
     </label>
+    <label class="field">
+      <span>{t(locale, 'openaiCost.comparisonDays')}</span>
+      <select name="comparisonDays" value={form?.input?.comparisonDays ?? 1} disabled={!data.available}>
+        {#each comparisonDays as days (days)}
+          <option value={days}>{formatNumber(locale, days)}</option>
+        {/each}
+      </select>
+    </label>
     <button type="submit" class="button button-primary" disabled={!data.available}>{t(locale, 'openaiCost.fetch')}</button>
   </form>
   {#if form?.error}
@@ -101,6 +116,15 @@
     </a>
   </p>
 </section>
+
+{#snippet comparisonDates({ from, to }: { from: string; to: string })}
+  <time datetime={from}>{formatCalendarDate(locale, from)}</time>
+  {#if to !== from}
+    <span aria-hidden="true"> – </span>
+    <time datetime={to}>{formatCalendarDate(locale, to)}</time>
+  {/if}
+  <span>UTC</span>
+{/snippet}
 
 {#if report}
   <section class="cost-report" aria-labelledby="openai-cost-result" data-openai-cost-report={report.breakdownError ? 'partial' : 'ready'}>
@@ -130,6 +154,96 @@
           formatAxisValue={(value) => formatNumber(locale, value, { maximumSignificantDigits: 3 })} />
       {/each}
     </div>
+
+    {#if comparison}
+      <section class="panel" aria-labelledby="openai-cost-comparison"
+        data-openai-cost-comparison={comparison.state}>
+        <header class="panel-heading">
+          <h2 id="openai-cost-comparison">{t(locale, 'costChanges.title')}</h2>
+        </header>
+        {#if comparison.previous && comparison.current}
+          <dl class="data-facts">
+            <div>
+              <dt>{t(locale, 'costChanges.previous')}</dt>
+              <dd>{@render comparisonDates(comparison.previous)}</dd>
+            </div>
+            <div>
+              <dt>{t(locale, 'costChanges.current')}</dt>
+              <dd>{@render comparisonDates(comparison.current)}</dd>
+            </div>
+          </dl>
+        {/if}
+        {#if comparison.state === 'insufficient_range'}
+          <p class="panel-empty">{t(locale, 'openaiCost.comparisonRangeTooShort')}</p>
+        {:else if comparison.state === 'too_many'}
+          <p class="panel-empty">{t(locale, 'costChanges.tooMany')}</p>
+        {:else if !comparison.series.length}
+          <p class="panel-empty">{t(locale, 'history.noData')}</p>
+        {/if}
+        {#each comparison.series as series (series.currency)}
+          {@const { currency } = series}
+          {@const currencyHeading = 'openai-cost-comparison-' + currency}
+          <section class="report-currency" aria-labelledby={currencyHeading}
+            data-openai-cost-comparison-currency={currency} data-openai-cost-comparison-detail={series.detailState}>
+            <header class="currency-heading">
+              <h3 id={currencyHeading}>{currency}</h3>
+            </header>
+            <dl class="data-facts">
+              <div><dt>{t(locale, 'costChanges.previous')}</dt><dd class="numeric-value">{money(series.previous, currency)}</dd></div>
+              <div><dt>{t(locale, 'costChanges.current')}</dt><dd class="numeric-value">{money(series.current, currency)}</dd></div>
+              <div><dt>{t(locale, 'metric.delta')}</dt><dd class="numeric-value">{change(series.delta, currency)}</dd></div>
+              {#if series.detailState === 'unreconciled' && series.residual !== null}
+                <div><dt>{t(locale, 'ociCostReport.residual')}</dt><dd class="numeric-value">{change(series.residual, currency)}</dd></div>
+              {/if}
+            </dl>
+            {#if series.detailState === 'incomplete_totals'}
+              <p class="panel-note">{t(locale, 'costChanges.coverage')}</p>
+            {:else if series.detailState === 'unreconciled'}
+              <p class="panel-note">{t(locale, 'openaiCost.comparisonUnreconciled')}</p>
+            {:else}
+              {#if !series.matched}
+                <p class="panel-note">{t(locale, 'openaiCost.comparisonNoMatched')}</p>
+              {/if}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+              <div class="table-scroll" role="region" aria-labelledby={'openai-cost-comparison ' + currencyHeading} tabindex="0">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t(locale, groupingLabels[report.grouping])}</th>
+                      <th scope="col" class="numeric-value">{t(locale, 'costChanges.previous')}</th>
+                      <th scope="col" class="numeric-value">{t(locale, 'costChanges.current')}</th>
+                      <th scope="col" class="numeric-value">{t(locale, 'metric.delta')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each series.groups as group (group.name)}
+                      <tr>
+                        <th scope="row" class="group-name"><bdi>{group.name}</bdi></th>
+                        <td class="numeric-value">{money(group.previous, currency)}</td>
+                        <td class="numeric-value">{money(group.current, currency)}</td>
+                        <td class="numeric-value">{change(group.delta, currency)}</td>
+                      </tr>
+                    {/each}
+                    {#if series.other !== null}
+                      <tr>
+                        <th scope="row" colspan="3" class="group-name">{t(locale, 'openaiCost.comparisonOther')}</th>
+                        <td class="numeric-value">{change(series.other, currency)}</td>
+                      </tr>
+                    {/if}
+                    {#if series.residual !== null}
+                      <tr>
+                        <th scope="row" colspan="3" class="group-name">{t(locale, 'ociCostReport.residual')}</th>
+                        <td class="numeric-value">{change(series.residual, currency)}</td>
+                      </tr>
+                    {/if}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+          </section>
+        {/each}
+      </section>
+    {/if}
 
     {#each report.days as { day, currencies } (day)}
       {@const dayHeading = 'openai-cost-' + day}
@@ -167,7 +281,15 @@
                   <tbody>
                     {#each groups as group (group)}
                       <tr>
-                        <th scope="row" class="group-name"><bdi>{group.name ?? t(locale, 'openaiCost.unassigned')}</bdi></th>
+                        <th scope="row" class="group-name">
+                          <bdi>{group.name ?? t(locale, 'openaiCost.unassigned')}</bdi>
+                          {#if group.model}
+                            <span class="table-secondary">{t(locale, 'costChanges.openRouterModel')} · <bdi>{group.model}</bdi></span>
+                          {/if}
+                          {#if group.tokenType}
+                            <span class="table-secondary">{t(locale, 'openaiCost.tokenType')} · <bdi>{group.tokenType}</bdi></span>
+                          {/if}
+                        </th>
                         <td class="numeric-value">{money(group.amount, currency)}</td>
                         {#if showQuantity}
                           <td class="numeric-value">

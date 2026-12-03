@@ -87,6 +87,70 @@ test('exposes only documented, reported quantity-unit pairs on line items, indep
     ['input','0','tokens'],['mixed',null,null],['other',null,null],['storage','0.0125','gibibyte_hours']])
 })
 
+test('preserves the model and billed token category in the documented line item response',async () => {
+  const baseline=cost(0.06,'usd',{line_item:null,model:null,token_type:null,project_id:null,
+    api_key_id:null,quantity:null,quantity_unit:null})
+  const lineItem=cost(0.06,'usd',{line_item:'gpt-6.2-astra, input_tokens',model:'gpt-6.2-astra',token_type:'input',
+    project_id:null,api_key_id:null,quantity:10000,quantity_unit:'tokens'})
+  const report=await read([page([bucket(0,[baseline])]),page([bucket(0,[lineItem])])],'line_item').result
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(report.days[0]!.currencies,[{
+    currency:'USD',total:'0.06',groupedTotal:'0.06',difference:'0',status:'matched',
+    groups:[{name:'gpt-6.2-astra, input_tokens',amount:'0.06',model:'gpt-6.2-astra',tokenType:'input',
+      quantity:'10000',quantityUnit:'tokens'}]
+  }])
+})
+
+test('allows optional metadata and future token categories without inferring values from line item names',async () => {
+  const rows=[
+    cost(1,'usd',{line_item:'model-linked charge',model:'gpt-6.2-astra',token_type:null}),
+    cost(2,'usd',{line_item:'new billed product',model:null,token_type:'future_token_category'}),
+    cost(3,'usd',{line_item:'gpt-6.2-astra, output_tokens'}),
+    cost(4,'usd',{line_item:null,model:null,token_type:null})
+  ]
+  const report=await read([page([bucket(0,[cost(10)])]),page([bucket(0,rows)])],'line_item').result
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(report.days[0]!.currencies[0]!.groups,[
+    {name:'model-linked charge',amount:'1',quantity:null,quantityUnit:null,model:'gpt-6.2-astra'},
+    {name:'new billed product',amount:'2',quantity:null,quantityUnit:null,tokenType:'future_token_category'},
+    {name:'gpt-6.2-astra, output_tokens',amount:'3',quantity:null,quantityUnit:null},
+    {name:null,amount:'4',quantity:null,quantityUnit:null}
+  ])
+})
+
+test('rejects non-null model and token categories outside named line items',async () => {
+  for (const fields of [{model:'gpt-6.2-astra'},{token_type:'input'}]) {
+    await assert.rejects(read([page([bucket(0,[cost(1,'usd',fields)])])]).result,{code:'invalid_response'})
+    for (const [grouping,group] of [['project_id','project'],['line_item',null]] as const) {
+      const report=await read([page([bucket(0,[cost(1)])]),
+        page([bucket(0,[cost(1,'usd',{[grouping]:group,...fields})])])],grouping).result
+      assert.equal(report.breakdownError?.code,'invalid_response')
+      assert.deepEqual(report.days[0]!.currencies[0]!.groups,[])
+    }
+  }
+  const report=await read([page([bucket(0,[cost(1)])]),
+    page([bucket(0,[cost(1,'usd',{project_id:'project',model:null,token_type:null})])])]).result
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(report.days[0]!.currencies[0]!.groups,[{name:'project',amount:'1',quantity:null,quantityUnit:null}])
+})
+
+test('rejects invalid line item metadata and duplicate names with differing metadata',async () => {
+  const baseline=page([bucket(0,[cost(1)])])
+  for (const key of ['model','token_type']) {
+    for (const value of [false,{},'', ' ', 'input\noutput', 'input\x7foutput', 'a'.repeat(513)]) {
+      const report=await read([baseline,page([bucket(0,[cost(1,'usd',{line_item:'charge',[key]:value})])])],
+        'line_item').result
+      assert.equal(report.breakdownError?.code,'invalid_response',key+' '+JSON.stringify(value))
+    }
+  }
+  const report=await read([baseline,page([bucket(0,[
+    cost(0.5,'usd',{line_item:'charge',model:'gpt-6.2-astra',token_type:'input'}),
+    cost(0.5,'usd',{line_item:'charge',model:'gpt-6.2-astra',token_type:'output'})
+  ])])],'line_item').result
+  assert.equal(report.breakdownError?.code,'invalid_response')
+  assert.deepEqual(report.days[0]!.currencies[0]!.groups,[])
+})
+
 test('discards every partial grouped row for bad buckets, dimensions, amounts, currencies, cursors or ambiguous duplicates',async () => {
   const grouped=cost(1,'usd',{project_id:'project'})
   for (const bad of [

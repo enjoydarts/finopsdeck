@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -24,6 +25,7 @@ const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
 const built = join(workspace, '.svelte-kit/cloudflare/worker/wrangler.json');
 const token = () => randomBytes(32).toString('base64url');
+const { parse: parseActionData } = createRequire(import.meta.resolve('@sveltejs/kit/package.json'))('devalue');
 
 async function unusedPort() {
   const server = createServer();
@@ -58,23 +60,63 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await writeFile(upstreamFixture,`
       import worker from ${JSON.stringify('./' + basename(config.main))};
       const originalFetch = globalThis.fetch.bind(globalThis);
+      const requests = [];
+      const daySeconds = 86400;
       globalThis.fetch = (input, init) => {
         const url = new URL(input instanceof Request ? input.url : input);
         if (url.origin !== 'https://api.openai.com') return originalFetch(input, init);
+        requests.push({path:url.pathname,params:Object.fromEntries(url.searchParams)});
         if (url.pathname !== '/v1/organization/costs' || init?.method !== 'GET' ||
           new Headers(init.headers).get('authorization') !== ${JSON.stringify('Bearer ' + openaiFixtureKey)}) {
           return Promise.resolve(new Response(null,{status:403}));
         }
         const start_time = Number(url.searchParams.get('start_time'));
+        const end_time = Number(url.searchParams.get('end_time'));
         const grouping = url.searchParams.get('group_by') ?? url.searchParams.get('group_by[]');
         const result = (value, fields = {}) => ({object:'organization.costs.result',organization_id:'org-synthetic-costs',
-          amount:{currency:'usd',value},...fields});
-        const results = grouping === 'project_id'
+          amount:{currency:'usd',value},line_item:null,project_id:null,api_key_id:null,api_source:null,user_id:null,
+          model:null,token_type:null,quantity:null,quantity_unit:null,...fields});
+        const bucket = (start_time,results) => ({object:'bucket',start_time,end_time:start_time+daySeconds,results});
+        const singleDay = grouping === 'project_id'
           ? [result(1.234501,{project_id:'project-integration-fixture'}),result(-0.000001,{project_id:null})] : [result(1.2345)];
-        return Promise.resolve(Response.json({object:'page',has_more:false,next_page:null,
-          data:[{object:'bucket',start_time,end_time:start_time+86400,results}]}));
+        const line = (value,line_item,token_type,quantity,currency = 'usd') => result(value,{
+          line_item,model:'gpt-6.2-astra',token_type,quantity,quantity_unit:'tokens',amount:{currency,value}
+        });
+        const total = (value,currency = 'usd') => result(value,{amount:{currency,value}});
+        const inputLineName = 'gpt-6.2-astra, input_tokens';
+        const changedLineName = 'Synthetic attribution change';
+        const byDay = grouping === 'line_item' ? [
+          [line(900,inputLineName,'input',900)],
+          [line('1.250000000000000001',inputLineName,'input',3210),line(0.25,'Previous synthetic output','output',812),
+            line(0.25,changedLineName,'input',400),result(0.25),
+            line(7,inputLineName,'input',700,'eur'),line(160,inputLineName,'input',1600,'jpy')],
+          [line('2.250000000000000003',inputLineName,'input',4123),line(0.125,'Current synthetic cached input','input_cached',234),
+            line(0.125,changedLineName,'input_cached',500),result(1),
+            line(11,inputLineName,'input',1100,'eur'),line(200,inputLineName,'input',2000,'jpy')]
+        ] : [
+          [total(999)],
+          [total('2.000000000000000001'),total(8,'eur')],
+          [total('3.500000000000000003'),total(11,'eur'),total(200,'jpy')]
+        ];
+        const data = end_time-start_time === 3*daySeconds
+          ? byDay.map((results,index) => bucket(start_time+index*daySeconds,results))
+          : [bucket(start_time,singleDay)];
+        // Keep the provider's exact numeric JSON tokens without a binary float round trip.
+        const body = JSON.stringify({object:'page',data,has_more:false,next_page:null})
+          .replace(/"value":"(-?\\d+(?:\\.\\d+)?)"/g,'"value":$1');
+        return Promise.resolve(new Response(body,{headers:{'content-type':'application/json'}}));
       };
-      export default worker;
+      export default {
+        ...worker,
+        async fetch(request,env,ctx) {
+          if (!new URL(request.url).pathname.endsWith('/openai-costs')) return worker.fetch(request,env,ctx);
+          const before = requests.length;
+          const upstream = await worker.fetch(request,env,ctx);
+          const response = new Response(upstream.body,upstream);
+          response.headers.set('x-fixture-openai-requests',JSON.stringify(requests.slice(before)));
+          return response;
+        }
+      };
     `);
     config.main = upstreamFixture;
     await writeFile(configPath, JSON.stringify(config));
@@ -445,9 +487,18 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       INSERT INTO credentials (connection_id,encrypted) VALUES ('${openaiCostConnection}','${openaiCostEncrypted}');`);
     await executeFixtureSql(openaiCostFixture);
     const openaiCostsPath = '/connections/' + openaiCostConnection + '/openai-costs';
+    const upstreamOpenAiRequests = response => JSON.parse(response.headers.get('x-fixture-openai-requests'));
+    const expectedOpenAiRequests = (from,to,grouping) => {
+      const start = Date.parse(from)/1000;
+      const end = Date.parse(to)/1000 + 86_400;
+      const path = '/v1/organization/costs';
+      const params = {start_time:String(start),end_time:String(end),bucket_width:'1d',limit:String((end-start)/86_400)};
+      return [{path,params},{path,params:{...params,group_by:grouping}}];
+    };
     assert.equal((await request(openaiCostsPath,{authenticated:false})).status,303);
     const openaiCostScreen = await request(openaiCostsPath);
     assert.equal(openaiCostScreen.status,200);
+    assert.deepEqual(upstreamOpenAiRequests(openaiCostScreen),[]);
     const openaiCostScreenHtml = await openaiCostScreen.text();
     assert.match(openaiCostScreenHtml,/id="openai-cost-breakdown"/);
     assert.doesNotMatch(openaiCostScreenHtml,/project-integration-fixture/);
@@ -458,14 +509,27 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       new RegExp('href="'+openaiCostsPath+'"'));
     const openaiCostDay = analyticsDates[7].slice(0,10);
     const openaiReadParams = {from:openaiCostDay,to:openaiCostDay,grouping:'project_id'};
-    assert.equal((await request(openaiCostsPath+'?/read',{
+    const openaiAction = openaiCostsPath+'?/read';
+    const actionHeaders = {accept:'application/json','x-sveltekit-action':'true'};
+    const crossOriginOpenAi = await request(openaiAction,{
       data:openaiReadParams,headers:{origin:'https://other.example'}
-    })).status,403);
-    assert.equal((await request(openaiCostsPath+'?/read',{
-      data:{...openaiReadParams,to:fxDate}
-    })).status,400);
-    const openaiRead = await request(openaiCostsPath+'?/read',{data:openaiReadParams});
+    });
+    assert.equal(crossOriginOpenAi.status,403);
+    assert.deepEqual(upstreamOpenAiRequests(crossOriginOpenAi),[]);
+    const invalidComparison = await request(openaiAction,{data:{...openaiReadParams,comparisonDays:'2'}});
+    assert.equal(invalidComparison.status,400);
+    assert.deepEqual(upstreamOpenAiRequests(invalidComparison),[]);
+    const invalidDate = await request(openaiAction,{
+      data:{...openaiReadParams,to:fxDate,comparisonDays:'7'},headers:actionHeaders
+    });
+    const invalidDateAction = await invalidDate.json();
+    assert.equal(invalidDateAction.type,'failure');
+    assert.equal(invalidDateAction.status,400);
+    assert.equal(parseActionData(invalidDateAction.data).input.comparisonDays,7);
+    assert.deepEqual(upstreamOpenAiRequests(invalidDate),[]);
+    const openaiRead = await request(openaiAction,{data:openaiReadParams});
     assert.equal(openaiRead.status,200);
+    assert.deepEqual(upstreamOpenAiRequests(openaiRead),expectedOpenAiRequests(openaiCostDay,openaiCostDay,'project_id'));
     assert.match(openaiRead.headers.get('cache-control'),/no-store/);
     const openaiReport = await openaiRead.text();
     assert.match(openaiReport,/data-openai-cost-report/);
@@ -473,7 +537,59 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(openaiReport,/project-integration-fixture/);
     assert.ok(openaiReport.includes(formatAlertValue('ja','1.2345','USD','money')));
     assert.ok(!openaiReport.includes(openaiFixtureKey) && !openaiReport.includes(openaiCostEncrypted));
-    assert.equal((await request(openaiCostsPath+'?/read',{data:openaiReadParams})).status,429);
+    assert.equal((await request(openaiAction,{data:openaiReadParams})).status,429);
+    const comparisonInput = {from:analyticsDates[5].slice(0,10),to:openaiCostDay,grouping:'line_item',comparisonDays:'1'};
+    const previousDay = analyticsDates[6].slice(0,10);
+    const readOpenAiComparison = async headers => {
+      // Each independent POST starts after the manual report quota permits another read.
+      await DB.prepare('UPDATE login_attempts SET window_start = window_start - 60 WHERE key = ?')
+        .bind('admin:openai-cost-breakdown').run();
+      const response = await request(openaiAction,{data:comparisonInput,headers});
+      assert.equal(response.status,200);
+      assert.deepEqual(upstreamOpenAiRequests(response),expectedOpenAiRequests(comparisonInput.from,openaiCostDay,'line_item'));
+      assert.match(response.headers.get('cache-control'),/no-store/);
+      return response;
+    };
+    const comparisonRead = await readOpenAiComparison(actionHeaders);
+    const comparisonAction = await comparisonRead.json();
+    assert.equal(comparisonAction.type,'success');
+    const {report,comparison} = parseActionData(comparisonAction.data);
+    assert.ok(comparison,'The authenticated action should include a comparison alongside the daily report');
+    assert.equal(comparison.state,'ready');
+    assert.equal(comparison.days,1);
+    assert.deepEqual(comparison.previous,{from:previousDay,to:previousDay});
+    assert.deepEqual(comparison.current,{from:openaiCostDay,to:openaiCostDay});
+    const usd = comparison.series.find(row=>row.currency === 'USD');
+    assert.deepEqual([usd.previous,usd.current,usd.delta,usd.detailState,usd.matched],
+      ['2.000000000000000001','3.500000000000000003','1.500000000000000002','matched',1]);
+    assert.deepEqual(usd.groups.map(({name,previous,current,delta})=>[name,previous,current,delta]),[
+      ['gpt-6.2-astra, input_tokens','1.250000000000000001','2.250000000000000003','1.000000000000000002']
+    ]);
+    assert.equal(usd.other,null);
+    assert.equal(usd.residual,'0.5');
+    const eur = comparison.series.find(row=>row.currency === 'EUR');
+    assert.deepEqual([eur.previous,eur.current,eur.delta,eur.detailState,eur.matched,eur.groups,eur.residual],
+      ['8','11','3','unreconciled',0,[],'3']);
+    const jpy = comparison.series.find(row=>row.currency === 'JPY');
+    assert.deepEqual([jpy.previous,jpy.current,jpy.delta,jpy.detailState,jpy.matched,jpy.groups,jpy.residual],
+      [null,'200',null,'incomplete_totals',0,[],null]);
+    assert.equal(report.breakdownError,null);
+    const currentUsd = report.days.find(row=>row.day === openaiCostDay).currencies.find(row=>row.currency === 'USD');
+    const inputLine = currentUsd.groups.find(row=>row.name === 'gpt-6.2-astra, input_tokens');
+    assert.deepEqual([inputLine.amount,inputLine.quantity,inputLine.quantityUnit,inputLine.model,inputLine.tokenType],
+      ['2.250000000000000003','4123','tokens','gpt-6.2-astra','input']);
+
+    const comparisonHtml = await (await readOpenAiComparison()).text();
+    assert.match(comparisonHtml,/data-openai-cost-comparison="ready"/);
+    for (const [currency,detail] of [['USD','matched'],['EUR','unreconciled'],['JPY','incomplete_totals']]) {
+      const section = comparisonHtml.match(new RegExp(`data-openai-cost-comparison-currency="${currency}"[\\s\\S]*?</section>`))?.[0];
+      assert.ok(section?.includes(`data-openai-cost-comparison-detail="${detail}"`));
+      if (currency === 'USD') {
+        assert.ok(section.includes('gpt-6.2-astra, input_tokens'));
+        assert.ok(section.includes('+'+formatAlertValue('ja','0.5','USD','money')));
+        assert.doesNotMatch(section,/Previous synthetic output|Current synthetic cached input|Synthetic attribution change/);
+      }
+    }
     const openaiLedger = await request('/api/v1/costs?connectionId='+openaiCostConnection);
     assert.equal(openaiLedger.status,200);
     assert.deepEqual((await openaiLedger.json()).data,[]);

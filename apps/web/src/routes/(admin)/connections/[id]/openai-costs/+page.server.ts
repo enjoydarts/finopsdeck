@@ -4,6 +4,7 @@ import { readForm } from '$lib/server/forms';
 import {
   openAiCostBreakdownMaxDays, openAiCostBreakdownRange, openAiCostConnection, runOpenAiCostReport
 } from '$lib/server/openai-costs';
+import { compareOpenAiGroupedCosts } from '$lib/server/openai-grouped-cost-comparison';
 import type { Actions, PageServerLoad } from './$types';
 
 const dayMilliseconds = 86_400_000;
@@ -28,12 +29,16 @@ export const actions: Actions = {
     const now = new Date();
     const range = openAiCostBreakdownRange(field(form,'from'),field(form,'to'),now);
     const grouping = field(form,'grouping');
-    if (!range || (grouping !== 'project_id' && grouping !== 'line_item')) {
-      return fail(400,{error:invalidRange});
+    const duration = form.has('comparisonDays') ? field(form,'comparisonDays') : '1';
+    const comparisonDays = duration === '1' ? 1 : duration === '7' ? 7 : duration === '14' ? 14 : null;
+    const validGrouping = grouping === 'project_id' || grouping === 'line_item';
+    if (!range || !validGrouping || comparisonDays === null) {
+      return fail(400,{error:invalidRange,input:{...range,
+        grouping:validGrouping ? grouping : undefined,comparisonDays:comparisonDays ?? undefined}});
     }
-    const input = {...range,grouping};
+    const input = {...range,grouping,comparisonDays};
     const result = await runOpenAiCostReport(locals.env,params.id,range,grouping,{now,signal:request.signal});
     if ('error' in result) return fail(result.status,{input,error:result.error,retryAt:result.retryAt});
-    return {input,report:result.report};
+    return {input,report:result.report,comparison:compareOpenAiGroupedCosts(result.report,comparisonDays)};
   }
 };

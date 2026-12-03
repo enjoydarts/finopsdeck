@@ -3,14 +3,21 @@ import {combineDecimals, createProviderHttp, currency, decimal, JsonNumber, obje
 
 export type OpenAiCostGrouping = 'project_id' | 'line_item'
 export type OpenAiCostRange = {from:string; to:string}
-type CostGroup = {name:string|null; amount:string; quantity:string|null; quantityUnit:string|null}
+export type OpenAiCostGroup = {
+  name:string|null
+  amount:string
+  quantity:string|null
+  quantityUnit:string|null
+  model?:string
+  tokenType?:string
+}
 export type OpenAiCostDay = {
   currency:string
   total:string|null
   groupedTotal:string|null
   difference:string|null
   status:'matched'|'different'|'missing-total'|'missing-breakdown'
-  groups:CostGroup[]
+  groups:OpenAiCostGroup[]
 }
 export type OpenAiCostBreakdown = OpenAiCostRange & {
   grouping:OpenAiCostGrouping
@@ -24,7 +31,8 @@ const maxPages = 3
 const maxRows = 512
 const maxCurrencies = 16
 const quantityUnits = new Set(['tokens','1000_tokens','duration_seconds','duration_minutes','duration_hours','gibibyte_hours','images','characters'])
-const costFields = new Set(['object','amount','organization_id','project_id','line_item','user_id','api_source','api_key_id','quantity','quantity_unit'])
+const costFields = new Set(['object','amount','organization_id','project_id','line_item','user_id','api_source','api_key_id',
+  'quantity','quantity_unit','model','token_type'])
 const costDimensions = ['project_id','line_item','user_id','api_source','api_key_id']
 
 function validDay(value:unknown):value is string {
@@ -40,13 +48,17 @@ export function openAiCostBreakdownRange(from:unknown,to:unknown,now:Date):OpenA
   return {from,to}
 }
 
-type CurrencyRows = Map<string,Map<string|null,CostGroup>>
+type CurrencyRows = Map<string,Map<string|null,OpenAiCostGroup>>
 type Report = Map<number,CurrencyRows>
 type OrganizationScope = {id?:string}
 const invalid = () => new ProviderError('invalid_response')
 function numeric(value:unknown) {
   if (!(value instanceof JsonNumber)) throw invalid()
   return decimal(value)
+}
+
+function validCostLabel(value:unknown):value is string {
+  return typeof value==='string' && value.length<=512 && value.trim().length>0 && !/[\x00-\x1f\x7f]/.test(value)
 }
 
 // Each name represents one aggregate in the requested dimension. A second row with the
@@ -67,7 +79,10 @@ function addRow(currencies:CurrencyRows,raw:unknown,grouping:OpenAiCostGrouping|
   const value = numeric(amount.value)
   // Explicit null is unattributed. An omitted requested dimension has no evidence of its scope.
   const name = grouping === null ? null : row[grouping]
-  if (name !== null && (typeof name !== 'string' || !name.trim() || name.length > 512 || /[\x00-\x1f\x7f]/.test(name))) throw invalid()
+  if (name !== null && !validCostLabel(name)) throw invalid()
+  const model = row.model, tokenType = row.token_type
+  if ((model!=null || tokenType!=null) && (grouping!=='line_item' || name===null)) throw invalid()
+  if ((model!=null && !validCostLabel(model)) || (tokenType!=null && !validCostLabel(tokenType))) throw invalid()
   let groups = currencies.get(code)
   if (!groups) {
     if (currencies.size >= maxCurrencies) throw new ProviderError('response_too_large')
@@ -77,7 +92,8 @@ function addRow(currencies:CurrencyRows,raw:unknown,grouping:OpenAiCostGrouping|
   if (groups.has(name)) throw invalid()
   const unit = row.quantity_unit
   const quantityUnit = grouping === 'line_item' && row.quantity != null && typeof unit === 'string' && quantityUnits.has(unit) ? unit : null
-  groups.set(name,{name,amount:value,quantityUnit,quantity:quantityUnit ? numeric(row.quantity) : null})
+  groups.set(name,{name,amount:value,quantityUnit,quantity:quantityUnit ? numeric(row.quantity) : null,
+    ...(model!=null ? {model} : {}),...(tokenType!=null ? {tokenType} : {})})
 }
 
 async function readReport(read:(query:URLSearchParams)=>Promise<unknown>,start:number,end:number,
