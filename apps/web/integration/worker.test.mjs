@@ -770,6 +770,37 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(qstashMarkup,/data-metric-id="upstash.qstash_daily_cost"/);
     assert.match(qstashMarkup,/us-east-1|eu-central-1/);
     assert.doesNotMatch(qstashMarkup,/synthetic-qstash-secret/);
+    assert.match(qstashMarkup,/href="\/costs\/upstash-review\?connectionId=/);
+
+    const upstashReview = '/costs/upstash-review?connectionId='+upstashAccount;
+    const idleResource = 'vector/index/'+indexResources[0].id;
+    const latestIndex = await DB.prepare(`SELECT observed_at AS observedAt FROM metric_current
+      WHERE connection_id=? AND resource_id=? AND metric_id='upstash.vector_resource_monthly_reported_cost'`)
+      .bind(upstashAccount,idleResource).first();
+    assert.ok(latestIndex?.observedAt);
+    const idleActivity = [];
+    for (let daysAgo=7;daysAgo>=1;daysAgo--) {
+      const start = new Date(Date.parse(fxDate)-daysAgo*86_400_000).toISOString();
+      const end = new Date(Date.parse(start)+86_400_000).toISOString();
+      const receipt = daysAgo===1 ? latestIndex.observedAt : new Date(Date.parse(end)+3_600_000).toISOString();
+      for (const name of ['daily_queries','daily_updates','daily_reranks']) {
+        idleActivity.push(DB.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,unit,value,currency,
+          source,quality,coverage,completeness,observed_at,period_start,period_end)
+          VALUES (?,?,?,'period_total','requests','0','','api','actual','resource','complete',?,?,?)`)
+          .bind(upstashAccount,idleResource,'upstash.vector_resource_'+name,receipt,start,end));
+      }
+    }
+    await DB.batch(idleActivity);
+    assert.equal((await request(upstashReview,{authenticated:false})).status,303);
+    const review = await request(upstashReview);
+    assert.equal(review.status,200);
+    const reviewMarkup = await review.text();
+    assert.match(reviewMarkup,/確認候補/);
+    assert.ok(reviewMarkup.includes('data-upstash-review-resource="'+idleResource+'"'));
+    assert.ok(reviewMarkup.includes(formatMoney('ja','USD','7.25')));
+    assert.doesNotMatch(reviewMarkup,/data-upstash-review-resource="search\//);
+    const otherReview = await request('/costs/upstash-review?connectionId=d1-fixture');
+    assert.doesNotMatch(await otherReview.text(),/data-upstash-review-resource=/);
     await DB.prepare('DELETE FROM connections WHERE id=?').bind(upstashAccount).run();
 
     const restrictedHistory = await request('/connections/neon-fixture?/history', {data:{from:fxDate,to:fxDate}});

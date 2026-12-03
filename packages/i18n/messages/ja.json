@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "算出不可",
   "unitCost.requests": "{count} リクエスト",
   "unitCost.tokens": "入出力 {count} トークン",
-  "unitCost.missingDays": "確認済みの費用が {count} 日分不足しています。"
+  "unitCost.missingDays": "確認済みの費用が {count} 日分不足しています。",
+  "upstashReview.title": "Upstash のリソース見直し",
+  "upstashReview.description": "費用が報告され、完了済みの7日間すべてで検索・更新・再ランキングがゼロだった Vector インデックスと Search データベースを確認します。",
+  "upstashReview.selectConnection": "Upstash の接続を選択",
+  "upstashReview.noConnection": "リソースの使用状況を調べるには Upstash アカウントを接続してください。",
+  "upstashReview.candidates": "確認候補",
+  "upstashReview.dates": "使用期間 {from} 〜 {to}（UTC）",
+  "upstashReview.tooMany": "1 接続につき、報告額のあるリソースを最大32件まで判定できます。",
+  "upstashReview.reportedCost": "今月の報告料金",
+  "upstashReview.noCandidates": "費用と使用量の確認条件を満たすリソースはありません。"
 }

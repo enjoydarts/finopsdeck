@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "Non disponibile",
   "unitCost.requests": "Richieste · {count}",
   "unitCost.tokens": "Token di input e output · {count}",
-  "unitCost.missingDays": "Giorni senza spesa verificata · {count}"
+  "unitCost.missingDays": "Giorni senza spesa verificata · {count}",
+  "upstashReview.title": "Verifica delle risorse Upstash",
+  "upstashReview.description": "Verifica gli indici Vector e i database Search con costi riportati e sette giorni completi senza query, aggiornamenti o riordinamenti.",
+  "upstashReview.selectConnection": "Seleziona una connessione Upstash",
+  "upstashReview.noConnection": "Collega un account Upstash per verificare l’attività delle risorse.",
+  "upstashReview.candidates": "Risorse da verificare",
+  "upstashReview.dates": "Attività dal {from} al {to} (UTC)",
+  "upstashReview.tooMany": "Il report supporta fino a 32 risorse con costi riportati per connessione.",
+  "upstashReview.reportedCost": "Costo riportato del mese",
+  "upstashReview.noCandidates": "Nessuna risorsa soddisfa i requisiti relativi a costi e attività."
 }

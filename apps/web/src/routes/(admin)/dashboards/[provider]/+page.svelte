@@ -103,6 +103,12 @@
           provider: data.providerId, ...(selected ? { connectionId: selected.id } : {})
         })}>{t(locale, 'costChanges.title')}</a>
       {/if}
+      {#if data.providerId === 'upstash' && !data.resource}
+        <a class="button button-secondary" data-sveltekit-preload-data="false"
+          href={'/costs/upstash-review' + (selected ? '?' + new URLSearchParams({connectionId:selected.id}) : '')}>
+          {t(locale,'upstashReview.title')}
+        </a>
+      {/if}
       {#if selected}
         <ConnectionStatus {locale} providerId={data.providerId} status={selected.status} />
         <a class="button button-secondary" href={'/connections/' + encodeURIComponent(selected.id)}>{t(locale,'common.connection')}</a>

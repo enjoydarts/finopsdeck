@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "Unavailable",
   "unitCost.requests": "Requests · {count}",
   "unitCost.tokens": "Input and output tokens · {count}",
-  "unitCost.missingDays": "Verified spend is missing on {count} of the selected dates."
+  "unitCost.missingDays": "Verified spend is missing on {count} of the selected dates.",
+  "upstashReview.title": "Upstash resource review",
+  "upstashReview.description": "Review Vector indexes and Search databases with reported costs and seven complete days of zero queries, updates and reranks.",
+  "upstashReview.selectConnection": "Select an Upstash connection",
+  "upstashReview.noConnection": "Connect an Upstash account to review resource activity.",
+  "upstashReview.candidates": "Resources to review",
+  "upstashReview.dates": "Activity from {from} to {to} (UTC)",
+  "upstashReview.tooMany": "This report supports up to 32 resources with a reported cost per connection.",
+  "upstashReview.reportedCost": "Reported month-to-date cost",
+  "upstashReview.noCandidates": "No resources have matching cost and activity evidence."
 }

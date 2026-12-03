@@ -72,6 +72,12 @@ The Vector and Search inventories add two list GETs on the first page. Each visi
 
 The existing current-snapshot continuation also reads one detail report per Vector or Search resource, after statistics. The two requests stay serial for each resource. A rate-limited stats request skips the details read. A details failure preserves successfully collected statistics. Current observations from a former finite limit are retired when the same resource returns an explicit unlimited encoding. [Resource limit tests](../../packages/providers/test/upstash-index-resources.test.ts)
 
+## Resource review
+
+The Upstash dashboard links to a read-only review for one connection. It evaluates up to 32 active Vector indexes and Search databases that have a positive reported USD cost observed within the last 24 hours. A candidate needs a complete latest receipt with explicit zeros for queries, updates and reranks on each of seven completed UTC days. An observed newer cost-only snapshot or a partial activity update withholds the corresponding day. [Index and database statistics](https://upstash.com/docs/api-reference/vector/get-index-stats) · [Search statistics](https://upstash.com/docs/api-reference/search/get-index-stats)
+
+The report shows the affected resource, the days reviewed and the latest month-to-date provider amount. Other operations may be outside the three measured counters. The report leaves expected savings undetermined until billing and usage evidence can support an estimate. It reads the current inventory and saved observations in up to two statements and adds no collection calls, writes or scheduled jobs. [Evidence tests](../../apps/web/test/upstash-idle-review.test.ts)
+
 ## Open findings
 
 Invoice reconciliation and confirmation of billing cutoffs remain open. Vector, Search and QStash need direct real-account reconciliation. Detailed Vector and Search latency, bandwidth and throughput samples, and QStash outcome, bandwidth and throughput series remain open. The API references do not consistently specify time-series units. Upstash balance, invoice detail and per-command Redis time series remain open. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)

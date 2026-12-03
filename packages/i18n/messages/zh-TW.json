@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "無法計算",
   "unitCost.requests": "{count} 次請求",
   "unitCost.tokens": "{count} 個輸入及輸出權杖",
-  "unitCost.missingDays": "有 {count} 天缺少已確認的支出。"
+  "unitCost.missingDays": "有 {count} 天缺少已確認的支出。",
+  "upstashReview.title": "Upstash 資源檢視",
+  "upstashReview.description": "檢視有回報費用、且在七個完整日期內查詢、更新及重新排序均為零的 Vector 索引和 Search 資料庫。",
+  "upstashReview.selectConnection": "選擇 Upstash 連線",
+  "upstashReview.noConnection": "連線 Upstash 帳戶以檢視資源活動。",
+  "upstashReview.candidates": "待檢視的資源",
+  "upstashReview.dates": "活動期間為 {from} 至 {to}（UTC）",
+  "upstashReview.tooMany": "此報告每個連線最多可檢查 32 個有回報費用的資源。",
+  "upstashReview.reportedCost": "本月回報費用",
+  "upstashReview.noCandidates": "沒有資源具備符合條件的費用與活動記錄。"
 }

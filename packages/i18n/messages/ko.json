@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "계산 불가",
   "unitCost.requests": "요청 {count}건",
   "unitCost.tokens": "입출력 토큰 {count}개",
-  "unitCost.missingDays": "{count}일의 확인된 지출이 없습니다."
+  "unitCost.missingDays": "{count}일의 확인된 지출이 없습니다.",
+  "upstashReview.title": "Upstash 리소스 검토",
+  "upstashReview.description": "보고 비용이 있고 완료된 7일 동안 쿼리, 업데이트, 재정렬이 모두 0인 Vector 인덱스와 Search 데이터베이스를 확인합니다.",
+  "upstashReview.selectConnection": "Upstash 연결 선택",
+  "upstashReview.noConnection": "리소스 활동을 검토하려면 Upstash 계정을 연결하세요.",
+  "upstashReview.candidates": "검토할 리소스",
+  "upstashReview.dates": "활동 기간 {from}~{to}(UTC)",
+  "upstashReview.tooMany": "이 보고서는 연결당 보고 비용이 있는 리소스를 최대 32개까지 지원합니다.",
+  "upstashReview.reportedCost": "이번 달 보고 비용",
+  "upstashReview.noCandidates": "비용 및 활동 데이터의 조건을 충족하는 리소스가 없습니다."
 }

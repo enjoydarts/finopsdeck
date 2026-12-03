@@ -81,6 +81,7 @@ export const messageParamNames = {
   "unitCost.missingDays": ["count"],
   "unitCost.requests": ["count"],
   "unitCost.tokens": ["count"],
+  "upstashReview.dates": ["from","to"],
   "usage.pageRange": ["first","last","page","pages","total"],
 } as const;
 

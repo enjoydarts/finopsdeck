@@ -1483,5 +1483,14 @@
   "unitCost.unavailable": "无法计算",
   "unitCost.requests": "{count} 次请求",
   "unitCost.tokens": "{count} 个输入及输出令牌",
-  "unitCost.missingDays": "有 {count} 天缺少已核实的支出。"
+  "unitCost.missingDays": "有 {count} 天缺少已核实的支出。",
+  "upstashReview.title": "Upstash 资源审查",
+  "upstashReview.description": "审查有报告费用、且在七个完整日期内查询、更新和重排序均为零的 Vector 索引和 Search 数据库。",
+  "upstashReview.selectConnection": "选择 Upstash 连接",
+  "upstashReview.noConnection": "连接 Upstash 账号以审查资源活动。",
+  "upstashReview.candidates": "待审查的资源",
+  "upstashReview.dates": "活动时间为 {from} 至 {to}（UTC）",
+  "upstashReview.tooMany": "此报告每个连接最多可检查 32 个有报告费用的资源。",
+  "upstashReview.reportedCost": "本月报告费用",
+  "upstashReview.noCandidates": "没有资源具备符合条件的费用和活动记录。"
 }
