@@ -247,7 +247,8 @@ function limits(data:unknown,resourceId:string,requestAt:string,receivedAt:strin
       points.push(['reach_'+meter+'_'+suffix,value,details])
   }
   if(!points.length)throw bad()
-  return {points}
+  return {points,refresh:[scope(resourceId,reachMeters.flatMap(([meter])=>
+    ['used','limit','remaining'].map(suffix=>'reach_'+meter+'_'+suffix)))]}
 }
 const resourcePattern=/^(vps|gpu|reach-order)\/([1-9]\d{0,18})$/
 export async function collectHostingerResourcePage(manifest:Manifest,creds:Credentials,ids:readonly string[],at:string,options:Options={}):Promise<CollectionPage>{

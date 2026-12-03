@@ -34,7 +34,7 @@ import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
 import { loadOciCostIncidentAssessment } from './oci-cost-anomalies.ts';
 import { capabilityWrite, mergeCollectionSources } from './capabilities.ts';
 import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retireScopedQuotaWindows } from './quota-windows.ts';
-import { allowanceSampleWrites } from './allowance-forecasts.ts';
+import { allowanceForecastProviders, allowanceSampleWrites } from './allowance-forecasts.ts';
 import { matmulEmptyDayWrites } from './balance-forecasts.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 
@@ -657,10 +657,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
   const quotas = mapProviderQuotaWindows(target.providerId,job.connectionId,observations);
+  // Compare with the previous quota before a source's refreshed series retires that row.
+  if (allowanceForecastProviders.some(provider=>provider === target.providerId)) writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   // Preserve observations stamped by the provider reader before the completed queue receipt.
   const refreshJob = ['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
-  if (['bitly','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
+  if (['bitly','hostinger','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));
   }
@@ -689,7 +691,6 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const complete = page.refreshMetricIds?.filter(key=>key.startsWith('nanogpt.key_')) ?? [];
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
-  if (target.providerId === 'turso') writes.push(...allowanceSampleWrites(DB,job,quotas,observations));
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   writes.push(...costRecordWrites(DB,job,records),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),

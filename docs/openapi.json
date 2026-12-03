@@ -934,7 +934,7 @@
       "get": {
         "operationId": "getAllowanceForecasts",
         "summary": "Get allowance forecasts",
-        "description": "Forecasts Turso account row allowances from consecutive observations within the same UTC calendar month.",
+        "description": "Forecasts current UTC calendar-month included allowances from consecutive observations for the same scope. Covers Turso account row reads, row writes, and synced bytes, Resend account emails, and Hostinger Reach emails per order. A finite provider limit and an exact month-end reset are required. A same-generation sample with an explicit zero limit is at_limit with a null projected date.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ForecastConnectionId"
@@ -3919,6 +3919,7 @@
           "scenarioRange",
           "providerId",
           "scopeId",
+          "scopeLabel",
           "unit",
           "method",
           "reason",
@@ -3941,10 +3942,22 @@
             "type": "string"
           },
           "metricId": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "turso.organization_rows_read",
+              "turso.organization_rows_written",
+              "turso.organization_bytes_synced",
+              "resend.monthly_emails",
+              "hostinger.reach_emails_used"
+            ]
           },
           "sourceRef": {
             "type": "string",
+            "enum": [
+              "https://docs.turso.tech/help/usage-and-billing",
+              "https://resend.com/docs/api-reference/usage/retrieve-usage",
+              "https://docs.hostinger.com/api-reference/endpoints/reach/profiles/get-remaining-plan-limits.md"
+            ],
             "format": "uri"
           },
           "observedDays": {
@@ -3992,13 +4005,35 @@
             ]
           },
           "providerId": {
-            "const": "turso"
+            "type": "string",
+            "enum": [
+              "turso",
+              "resend",
+              "hostinger"
+            ]
           },
           "scopeId": {
-            "type": "string"
+            "type": "string",
+            "description": "The literal account or a Reach order identifier such as reach-order/31."
+          },
+          "scopeLabel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Saved resource name when available. Null for accounts and unnamed resources."
           },
           "unit": {
-            "const": "rows"
+            "type": "string",
+            "enum": [
+              "rows",
+              "bytes",
+              "emails"
+            ]
           },
           "method": {
             "const": "daily_cumulative_usage_rate"

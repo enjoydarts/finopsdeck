@@ -49,10 +49,10 @@
   }
 </script>
 
-{#snippet scope(providerId: string, connectionId: string, connectionLabel: string, scopeName: string)}
+{#snippet scope(providerId: string, connectionId: string, connectionLabel: string, scopeId: string, scopeLabel?: string | null)}
   <p class="table-secondary">
     {providerName(locale, providerId)} · <a href={'/connections/' + encodeURIComponent(connectionId)}>{connectionLabel}</a> ·
-    {scopeName === 'account' ? t(locale, 'metric.account') : scopeName}
+    {scopeLabel ?? (scopeId === 'account' ? t(locale, 'metric.account') : scopeId)}
   </p>
 {/snippet}
 
@@ -147,17 +147,18 @@
         <p class="resource-note">{t(locale, 'dashboard.resourceUnavailable')}</p>
       {:else if allowances.rows.length}
         <ul class="resource-list">
-          {#each allowances.rows as row (JSON.stringify([row.connectionId, row.scopeId, row.metricId]))}
+          {#each allowances.rows as row (JSON.stringify([row.connectionId, row.providerId, row.scopeId, row.metricId]))}
             {@const metric = metricName(locale, row)}
+            {@const progressLabel = row.scopeId === 'account' ? metric : metric + ' · ' + (row.scopeLabel ?? row.scopeId)}
             <li data-resource-state={row.reason} data-resource-connection={row.connectionId}>
               <h4>{metric}</h4>
-              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.scopeId)}
+              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.scopeId, row.scopeLabel)}
               <p class="table-secondary">{t(locale, 'providerDashboard.quotaIncluded')}</p>
               {#if row.reason === 'stale'}
                 <p class="table-secondary">{t(locale, 'dashboard.allowanceStaleReading')}</p>
               {/if}
               {@render allowanceValues(row.used, row.limit, row.utilizationPercent, row.unit, null,
-                row.reason === 'stale' ? undefined : metric)}
+                row.reason === 'stale' ? undefined : progressLabel)}
               <dl class="resource-values">
                 <div>
                   <dt>{t(locale, 'forecast.limitAt')}</dt>
@@ -196,7 +197,7 @@
             {@const metric = metricName(locale, { providerId: row.providerId, metricId: row.metricKey })}
             <li data-resource-state={row.availability} data-resource-connection={row.connectionId}>
               <h4>{metric}</h4>
-              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.resourceName ?? row.scopeId)}
+              {@render scope(row.providerId, row.connectionId, row.connectionLabel, row.scopeId, row.resourceName)}
               <p class="table-secondary">{t(locale, row.kind === 'free_tier' ? 'providerDashboard.quotaFree' : 'providerDashboard.quotaIncluded')}</p>
               {@render allowanceValues(row.used, row.limit, row.utilizationPercent, row.unit, row.currency, metric)}
               {#if row.resetAt}

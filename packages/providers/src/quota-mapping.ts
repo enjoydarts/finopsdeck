@@ -183,9 +183,9 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     sourceRef:'venice.billing.diem-epoch'
   }]],
   ['hostinger', (['emails','recipients','ai_credits'] as const).map((metric): Rule => ({
-    used:`reach_${metric}_used`,limit:`reach_${metric}_limit`,kind:'included',usageKind:'period_total',
+    used:`reach_${metric}_used`,limit:`reach_${metric}_limit`,kind:'included',usageKind:'gauge',
     unit:metric === 'emails' ? 'emails' : metric === 'recipients' ? 'count' : 'credits',
-    scope:'resource',resourcePattern:/^reach-order\/[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/,
+    scope:'resource',resourcePattern:/^reach-order\/[1-9]\d{0,18}$/,
     windowType:'calendar',cadence:'month',timezone:'UTC',sourceRef:'hostinger.reach.limits'
   }))],
   ['aws', [{

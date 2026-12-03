@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { formatDateTime, formatMoney, formatNumber, t, type Locale } from '$lib/i18n';
+  import { formatDateTime, formatMoney, formatNumber, formatQuantity, t, type Locale } from '$lib/i18n';
   import { providerText } from '$lib/providers';
-  import type { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
+  import type { AllowanceForecastRow, loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
   import type { loadBalanceForecasts } from '$lib/server/balance-forecasts';
   import { metricUnit } from './measurements';
 
@@ -19,7 +19,8 @@
     no_drain: 'forecast.noRecentUsage', beyond_horizon: 'forecast.beyondHorizon'
   } as const;
   let titleId = $derived(kind + '-forecast-title');
-  const quantity = (value: string) => formatNumber(locale,value) + ' ' + metricUnit(locale,{unit:'rows',currency:null});
+  const quantity = (value: string, unit: AllowanceForecastRow['unit']) => unit === 'bytes'
+    ? formatQuantity(locale, value, unit) : formatNumber(locale, value) + ' ' + metricUnit(locale, { unit, currency: null });
   const formatInstant = (value: string | null) =>
     value === null ? t(locale,'forecast.noProjectedDate') : formatDateTime(locale,timeZone,value);
 </script>
@@ -45,14 +46,19 @@
             <th scope="col">{t(locale,'forecast.backtestError')}</th>
           </tr></thead>
           <tbody>
-            {#each report.rows as row (JSON.stringify([row.connectionId,row.metricId,'scopeId' in row ? row.scopeId : row.resourceId]))}
+            {#each report.rows as row (JSON.stringify([row.connectionId, row.providerId, row.metricId, 'scopeId' in row ? row.scopeId : row.resourceId]))}
               {@const eventAt = 'projectedLimitAt' in row ? row.projectedLimitAt : row.exhaustionAt}
               <tr>
                 <th scope="row">
                   <span class="table-title">{providerText(locale,row.providerId,row.metricId)}</span>
-                  <span class="table-secondary"><a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a></span>
+                  <span class="table-secondary">
+                    <a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a>
+                    {#if 'scopeId' in row && row.scopeId !== 'account'} · {row.scopeLabel ?? row.scopeId}{/if}
+                  </span>
                   {#if 'limit' in row}
-                    <span class="table-secondary">{formatNumber(locale,row.used)} / {quantity(row.limit)}</span>
+                    <span class="table-secondary">
+                      {row.unit === 'bytes' ? quantity(row.used, row.unit) : formatNumber(locale, row.used)} / {quantity(row.limit, row.unit)}
+                    </span>
                     <span class="table-secondary">{t(locale,'metric.resetAt')} · {formatDateTime(locale,timeZone,row.resetAt)}</span>
                   {:else if row.balance}
                     <span class="table-secondary">{formatMoney(locale,row.balance.currency,row.balance.amount)}</span>
@@ -65,7 +71,7 @@
                 <td>{formatNumber(locale,row.observedDays)}</td>
                 <td>
                   {#if 'dailyUsage' in row}
-                    {row.dailyUsage === null ? t(locale,'common.emptyValue') : quantity(row.dailyUsage)}
+                    {row.dailyUsage === null ? t(locale,'common.emptyValue') : quantity(row.dailyUsage, row.unit)}
                   {:else}
                     {row.averageDailyDebit ? formatMoney(locale,row.averageDailyDebit.currency,row.averageDailyDebit.amount) : t(locale,'common.emptyValue')}
                   {/if}
@@ -79,10 +85,10 @@
                   {/if}
                 </td>
                 <td>
-                  {#if row.backtest && 'meanAbsoluteError' in row.backtest}
-                    {quantity(row.backtest.meanAbsoluteError)}
+                  {#if 'dailyUsage' in row && row.backtest}
+                    {quantity(row.backtest.meanAbsoluteError, row.unit)}
                     <span class="table-secondary">{t(locale,'forecast.backtestDays',{count:formatNumber(locale,row.backtest.scoredDays)})}</span>
-                  {:else if row.backtest}
+                  {:else if 'averageDailyDebit' in row && row.backtest}
                     {formatMoney(locale,row.backtest.absoluteError.currency,row.backtest.absoluteError.amount)}
                     <span class="table-secondary">{t(locale,'forecast.backtestDays',{count:formatNumber(locale,1)})}</span>
                   {:else}

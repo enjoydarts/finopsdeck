@@ -138,7 +138,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         'actual','complete','turso.organization.subscription-limits');
       INSERT INTO allowance_forecast_samples
         (connection_id,metric_id,sample_day,observed_at,scope_id,plan_signature,generation,window_start,sequence_start,used)
-      VALUES ('turso-fixture','turso.organization_rows_read','${fxDate}','${observedAt}','account','["fixture"]',
+      VALUES ('turso-fixture','turso.organization_rows_read','${fxDate}','${observedAt}','account','["fixture-org","fixture-plan","0","100"]',
         0,'${monthStart}','${observedAt}','100');
       INSERT INTO connection_capabilities (connection_id,checked_at,report)
       VALUES ('neon-fixture','${observedAt}','{"historicalUsage":"plan_required"}');
@@ -197,9 +197,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const base = `http://127.0.0.1:${port}`;
     let ready = false;
     for (let attempt = 0; attempt < 80; attempt += 1) {
-      const health = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) }).catch(() => null);
-      if (health?.ok) {
-        assert.deepEqual(await health.json(), { ok: true });
+      const health = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })
+        .then(response => response.ok ? response.json() : null).catch(() => null);
+      if (health) {
+        assert.deepEqual(health, { ok: true });
         ready = true;
         break;
       }
@@ -1644,6 +1645,43 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     `);
     await executeFixtureSql(walletFixture);
     assert.match(await (await request('/costs')).text(),/id="balance-forecast-title"/);
+
+    const resendAllowance = 'a1100000-0000-4000-8000-000000000001';
+    const reachAllowance = 'a1100000-0000-4000-8000-000000000002';
+    const previousAllowanceAt = new Date(Date.parse(observedAt) - 86_400_000).toISOString();
+    const reachHistoryStart = previousAllowanceAt >= monthStart ? previousAllowanceAt : observedAt;
+    await executeSql(`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES ('${resendAllowance}','resend','Resend allowance fixture','connected','${observedAt}',${Date.now()+3600000}),
+        ('${reachAllowance}','hostinger','Reach allowance fixture','connected','${observedAt}',${Date.now()+3600000});
+      INSERT INTO collection_resources (connection_id,resource_id,name,seen_at)
+      VALUES ('${reachAllowance}','reach-order/31','Reach newsletter fixture','${observedAt}');
+      INSERT INTO quota_windows (connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
+        used,quota_limit,limit_kind,window_start,window_end,reset_at,timezone,observed_at,quality,coverage,source_ref)
+      VALUES ('${resendAllowance}','account','account','resend.monthly_emails','included','emails','calendar','month','provider',
+        'start:${monthStart}','51','300','finite','${monthStart}','${monthEnd}','${monthEnd}','UTC','${observedAt}',
+        'actual','complete','resend.team.usage'),
+        ('${reachAllowance}','resource','reach-order/31','hostinger.reach_emails_used','included','emails','calendar','month','provider',
+        'start:${monthStart}','25','100','finite','${monthStart}','${monthEnd}','${monthEnd}','UTC','${observedAt}',
+        'actual','complete','hostinger.reach.limits'),
+        ('${reachAllowance}','resource','reach-order/32','hostinger.reach_emails_used','included','emails','calendar','month','provider',
+        'start:${monthStart}','200','200','finite','${monthStart}','${monthEnd}','${monthEnd}','UTC','${observedAt}',
+        'actual','complete','hostinger.reach.limits'),
+        ('turso-fixture','account','account','turso.organization_bytes_synced','included','bytes','calendar','month','provider',
+        'start:${monthStart}','1048576','4194304','finite','${monthStart}','${monthEnd}','${monthEnd}','UTC','${observedAt}',
+        'actual','complete','turso.organization.subscription-limits');
+      INSERT INTO scoped_allowance_forecast_samples
+        (connection_id,metric_id,scope_id,sample_day,observed_at,plan_signature,generation,window_start,sequence_start,used)
+      VALUES ('${resendAllowance}','resend.monthly_emails','account','${fxDate}','${observedAt}',
+        '["account","300"]',0,'${monthStart}','${observedAt}','51'),
+        ('${reachAllowance}','hostinger.reach_emails_used','reach-order/31','${fxDate}','${observedAt}',
+        '["reach-order/31","100"]',0,'${monthStart}','${observedAt}','25'),
+        ('${reachAllowance}','hostinger.reach_emails_used','reach-order/32','${fxDate}','${observedAt}',
+        '["reach-order/32","200"]',0,'${monthStart}','${reachHistoryStart}','200')
+        ${reachHistoryStart === observedAt ? '' : `,('${reachAllowance}','hostinger.reach_emails_used','reach-order/32',
+          '${previousAllowanceAt.slice(0,10)}','${previousAllowanceAt}','["reach-order/32","200"]',0,
+          '${monthStart}','${reachHistoryStart}','180')`};
+    `);
     for (const [collection, tool] of [
       ['allowance-forecasts','get_allowance_forecasts'], ['balance-forecasts','get_balance_forecasts']
     ]) {
@@ -1653,11 +1691,22 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       const rest = await request(path,{authenticated:false,headers:bearer});
       assert.equal(rest.status,200);
       const { data } = await rest.json();
-      assert.equal(data.rows.length,1);
       if (collection === 'allowance-forecasts') {
-        assert.equal(data.rows[0].reason,'at_limit');
-        assert.equal(data.rows[0].projectedOverageCost,null);
+        assert.equal(data.truncated,false);
+        assert.deepEqual(data.rows.map(row => [row.providerId,row.metricId,row.scopeId,row.scopeLabel,row.unit,row.used,row.reason]),[
+          ['resend','resend.monthly_emails','account',null,'emails','51','insufficient_history'],
+          ['hostinger','hostinger.reach_emails_used','reach-order/31','Reach newsletter fixture','emails','25','insufficient_history'],
+          ['hostinger','hostinger.reach_emails_used','reach-order/32',null,'emails','200','at_limit'],
+          ['turso','turso.organization_bytes_synced','account',null,'bytes','1048576','insufficient_history'],
+          ['turso','turso.organization_rows_read','account',null,'rows','100','at_limit']
+        ]);
+        assert.ok(data.rows.every(row => row.resetAt === monthEnd && row.projectedOverageCost === null));
+        assert.deepEqual(data.rows.map(row => row.sampleStart),[observedAt,observedAt,reachHistoryStart,null,observedAt]);
+        const scoped = await request(`${path}?connectionId=${reachAllowance}`,{authenticated:false,headers:bearer});
+        assert.equal(scoped.status,200);
+        assert.deepEqual((await scoped.json()).data.rows,data.rows.filter(row => row.connectionId === reachAllowance));
       } else {
+        assert.equal(data.rows.length,1);
         assert.equal(data.rows[0].reason,'projected');
         assert.deepEqual(data.rows[0].balance,{amount:'14',currency:'USD'});
         assert.equal(data.rows[0].exhaustionAt,new Date(Date.parse(observedAt) + 7 * 86_400_000).toISOString());
@@ -1669,6 +1718,18 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.equal(response.status,200);
       assert.deepEqual((await response.json()).result.structuredContent.data,data);
     }
+    const scopedUsage = await request('/usage');
+    assert.equal(scopedUsage.status,200);
+    const allowancePanel = (await scopedUsage.text()).match(
+      /<section\b[^>]*aria-labelledby="allowance-forecast-title"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(allowancePanel,/Resend allowance fixture/);
+    assert.match(allowancePanel,/Reach newsletter fixture/);
+    assert.match(allowancePanel,/reach-order\/32/);
+    assert.ok(allowancePanel.includes(formatQuantity('ja','1048576','bytes')));
+    await executeSql(`
+      DELETE FROM connections WHERE id IN ('${resendAllowance}','${reachAllowance}');
+      DELETE FROM quota_windows WHERE connection_id = 'turso-fixture' AND metric_key = 'turso.organization_bytes_synced';
+    `);
 
     const project = { projectId: '0e984e8d-e2a8-40f4-8256-f0f2cacacc16', from: '2026-02-01', to: '2026-03-01' };
     const projectCosts = await request('/api/v1/costs?' + new URLSearchParams(project), { authenticated: false, headers: bearer });

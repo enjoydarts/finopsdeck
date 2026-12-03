@@ -7,6 +7,7 @@ import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
 import { allowanceForecastReasons } from '../apps/web/src/lib/server/allowance-forecasts.ts';
+import { allowanceForecastProviders, allowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecast-sources.ts';
 import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forecasts.ts';
 import { fixedCostStates } from '../apps/web/src/lib/server/fixed-cost-forecast.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
@@ -184,7 +185,13 @@ const resourceForecastRow = {
 };
 const allowanceForecastRow = object({
   ...resourceForecastRow,
-  providerId:literal('turso'), scopeId:text, unit:literal('rows'), method:literal('daily_cumulative_usage_rate'),
+  providerId:choices(...allowanceForecastProviders),
+  metricId:choices(...allowanceForecastRules.map(rule => rule.metricId)),
+  sourceRef:{...choices(...new Set(allowanceForecastRules.map(rule => rule.sourceRef))),format:'uri'},
+  scopeId:{...text,description:'The literal account or a Reach order identifier such as reach-order/31.'},
+  scopeLabel:{...nullable(text),description:'Saved resource name when available. Null for accounts and unnamed resources.'},
+  unit:choices(...new Set(allowanceForecastRules.map(rule => rule.unit))),
+  method:literal('daily_cumulative_usage_rate'),
   reason:choices(...allowanceForecastReasons), used:decimal, limit:decimal, observedAt:utc, windowStart:utc, resetAt:utc,
   sampleStart:nullable(utc), dailyUsage:nullable(decimal), projectedLimitAt:nullable(utc),
   backtest:nullable(object({scoredDays:integers(1,5),meanAbsoluteError:decimal})),
@@ -404,7 +411,7 @@ const document = {
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
       [],jsonResponse('Scheduled and matched fixed costs.',object({data:ref('FixedCostReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
-      'Forecasts Turso account row allowances from consecutive observations within the same UTC calendar month.', 'AllowanceForecastRow'),
+      'Forecasts current UTC calendar-month included allowances from consecutive observations for the same scope. Covers Turso account row reads, row writes, and synced bytes, Resend account emails, and Hostinger Reach emails per order. A finite provider limit and an exact month-end reset are required. A same-generation sample with an explicit zero limit is at_limit with a null projected date.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
       'Forecasts MatMul Cloud wallet depletion under a no-funding scenario using complete posted usage debits in USD.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',

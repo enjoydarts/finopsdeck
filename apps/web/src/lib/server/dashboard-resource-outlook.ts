@@ -1,7 +1,8 @@
 import { quotaUtilizationPercent } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { parseDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { loadAllowanceForecasts, tursoAllowanceQuotaSource, type AllowanceForecastRow } from './allowance-forecasts.ts';
+import { allowanceForecastProviders, allowanceForecastRuleForMetric, loadAllowanceForecasts,
+  type AllowanceForecastRow } from './allowance-forecasts.ts';
 import { loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 
@@ -19,6 +20,7 @@ export interface DashboardResourceOutlook {
 const displayLimit = 6;
 // Rank a bounded set of candidates. The extra database row only detects overflow.
 const forecastCandidateLimit = 12;
+const allowanceProviders = new Set<string>(allowanceForecastProviders);
 const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
   provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id, 2_000 * job.intervalSeconds] as const)));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
@@ -67,7 +69,8 @@ async function allowancePreview(db: D1Database, now: Date, connectionIds: string
     const ranked = rows.map(row => ({ row, usage: utilization(row.used, row.limit) }));
     ranked.sort((a, b) => Number(b.row.reason === 'at_limit') - Number(a.row.reason === 'at_limit') ||
       earliest(a.row.projectedLimitAt, b.row.projectedLimitAt) || highestUtilization(a.usage, b.usage) ||
-      earliest(a.row.resetAt, b.row.resetAt) || compare(a.row.connectionId, b.row.connectionId) || compare(a.row.metricId, b.row.metricId));
+      earliest(a.row.resetAt, b.row.resetAt) || compare(a.row.connectionId, b.row.connectionId) ||
+      compare(a.row.metricId, b.row.metricId) || compare(a.row.scopeId, b.row.scopeId));
     return { rows: ranked.slice(0, displayLimit).map(({ row, usage }) => ({ ...row, utilizationPercent: usage?.percent ?? null })),
       truncated, more: truncated || rows.length > displayLimit };
   } catch {
@@ -82,12 +85,14 @@ function quotaIdentity(row: QuotaWindowView) {
 }
 
 function isPresentedAllowance(window: QuotaWindowView, allowances: readonly AllowancePreviewRow[]) {
-  return window.providerId === 'turso' && window.sourceRef === tursoAllowanceQuotaSource && window.kind === 'included' &&
-    window.scope === 'account' && window.unit === 'rows' && window.currency === null && window.windowType === 'calendar' &&
+  const rule = allowanceForecastRuleForMetric(window.metricKey);
+  return rule && window.providerId === rule.providerId && window.sourceRef === rule.source && window.kind === 'included' &&
+    window.scope === rule.scope && window.unit === rule.unit && window.currency === null && window.windowType === 'calendar' &&
     window.windowCadence === 'month' && window.timezone === 'UTC' && window.windowEnd === window.resetAt &&
-    window.windowId === 'start:' + window.windowStart && allowances.some(row => row.connectionId === window.connectionId &&
-      row.metricId === window.metricKey && row.scopeId === window.scopeId && row.windowStart === window.windowStart &&
-      row.resetAt === window.resetAt && row.observedAt === window.observedAt && row.used === window.used && row.limit === window.limit);
+    window.windowId === 'start:' + window.windowStart && allowances.some(row => row.providerId === window.providerId &&
+      row.connectionId === window.connectionId && row.metricId === window.metricKey && row.scopeId === window.scopeId &&
+      row.windowStart === window.windowStart && row.resetAt === window.resetAt && row.observedAt === window.observedAt &&
+      row.used === window.used && row.limit === window.limit);
 }
 
 function freeQuotaPreview(connections: ReadonlyMap<string, string>, windows: readonly QuotaWindowView[],
@@ -123,11 +128,11 @@ export async function loadDashboardResourceOutlook(db: D1Database, options: {
   const eligible = new Map(connections.filter(row => row.status !== 'paused' && snapshotGrace.has(row.providerId))
     .map(row => [row.id, row.providerId]));
   const wallets: string[] = [];
-  const turso: string[] = [];
+  const includedAllowances: string[] = [];
   for (const [id, providerId] of eligible) {
     if (providerId === 'matmul_cloud') wallets.push(id);
-    if (providerId === 'turso') turso.push(id);
+    if (allowanceProviders.has(providerId)) includedAllowances.push(id);
   }
-  const [balances, allowances] = await Promise.all([balancePreview(db, now, wallets), allowancePreview(db, now, turso)]);
+  const [balances, allowances] = await Promise.all([balancePreview(db, now, wallets), allowancePreview(db, now, includedAllowances)]);
   return { balances, allowances, freeQuotas: freeQuotaPreview(eligible, windows, allowances?.rows ?? [], now.getTime()) };
 }

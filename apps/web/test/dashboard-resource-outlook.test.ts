@@ -26,7 +26,7 @@ function quota(metricKey: string, fields: Partial<QuotaWindowView> = {}): QuotaW
 function database() {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0016_quota_windows',
-    '0037_reported_cost_dates', '0054_allowance_forecast_samples']) {
+    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`, import.meta.url), 'utf8'));
   }
   const queries: { sql: string; count: number }[] = [];
@@ -54,10 +54,10 @@ function database() {
       };
     } };
   } } as unknown as D1Database;
-  const addAllowance = (id: string, used: string, limit = '100') => {
+  const addAllowance = (id: string, used: string, limit = '100', options: Partial<QuotaWindowView> = {}) => {
     for (const statement of quotaWindowWrites(db, { connectionId: id, generation: 0, leaseToken: 'test' }, [
       quota('turso.organization_rows_read', { connectionId: id, providerId: 'turso', kind: 'included', unit: 'rows',
-        sourceRef: 'turso.organization.subscription-limits', used, limit })
+        sourceRef: 'turso.organization.subscription-limits', used, limit, ...options })
     ])) statement.run();
   };
   const close = { [Symbol.dispose]: () => sqlite.close() };
@@ -130,6 +130,49 @@ test('suppresses only the displayed official Turso quota with the same provenanc
   ]);
   const changed = await loadDashboardResourceOutlook(db, { now, connections: [turso], windows: [{ ...official, used: '0' }] });
   assert.equal(changed.freeQuotas.rows[0]?.used, '0');
+});
+
+test('previews monthly bytes and emails while keeping distinct Reach orders and other quotas', async () => {
+  const { db, connect, addAllowance, sqlite, close } = database();
+  using _close = close;
+  const turso = connect('turso', 'turso');
+  const resend = connect('resend', 'resend');
+  const hostinger = connect('hostinger', 'hostinger');
+  addAllowance('turso', '1024', '2048', { metricKey: 'turso.organization_bytes_synced', unit: 'bytes' });
+  addAllowance('resend', '60', '100', { providerId: 'resend', metricKey: 'resend.monthly_emails', unit: 'emails',
+    sourceRef: 'resend.team.usage' });
+  const reach = { providerId: 'hostinger', metricKey: 'hostinger.reach_emails_used', unit: 'emails', scope: 'resource',
+    sourceRef: 'hostinger.reach.limits' } as const;
+  addAllowance('hostinger', '70', '100', { ...reach, scopeId: 'reach-order/1' });
+  addAllowance('hostinger', '70', '100', { ...reach, scopeId: 'reach-order/2' });
+  addAllowance('hostinger', '20', '100', { ...reach, scopeId: 'reach-order/1', metricKey: 'hostinger.reach_recipients_used', unit: 'count' });
+  sqlite.prepare('INSERT INTO collection_resources (connection_id, resource_id, name, seen_at) VALUES (?, ?, ?, ?)')
+    .run('hostinger', 'reach-order/1', 'Newsletter', observedAt);
+  const windows = await listQuotaWindows(db, { authenticated: true, asOf: now.toISOString() });
+  const order = windows.find(row => row.metricKey === 'hostinger.reach_emails_used' && row.scopeId === 'reach-order/1');
+  assert.ok(order);
+
+  const result = await loadDashboardResourceOutlook(db, { now, connections: [turso, resend, hostinger], windows: [
+    ...windows, { ...order, sourceRef: 'hostinger.other' }, { ...order, scopeId: 'reach-order/3' }, { ...order, scope: 'account' },
+    { ...order, windowId: 'end:' + resetAt }, { ...order, observedAt: '2028-02-04T11:55:00.000Z', limit: '99' }
+  ] });
+  assert.deepEqual(result.allowances?.rows.map(({ providerId, metricId, scopeId, scopeLabel, unit, utilizationPercent }) =>
+    [providerId, metricId, scopeId, scopeLabel, unit, utilizationPercent]), [
+    ['hostinger', 'hostinger.reach_emails_used', 'reach-order/1', 'Newsletter', 'emails', '70'],
+    ['hostinger', 'hostinger.reach_emails_used', 'reach-order/2', null, 'emails', '70'],
+    ['resend', 'resend.monthly_emails', 'account', null, 'emails', '60'],
+    ['turso', 'turso.organization_bytes_synced', 'account', null, 'bytes', '50']
+  ]);
+  assert.deepEqual(result.freeQuotas.rows.map(({ metricKey, scope, scopeId, sourceRef, windowId, limit }) =>
+    [metricKey, scope, scopeId, sourceRef, windowId, limit]), [
+    ['hostinger.reach_emails_used', 'resource', 'reach-order/1', 'hostinger.reach.limits', 'start:' + windowStart, '99'],
+    ['hostinger.reach_emails_used', 'account', 'reach-order/1', 'hostinger.reach.limits', 'start:' + windowStart, '100'],
+    ['hostinger.reach_emails_used', 'resource', 'reach-order/1', 'hostinger.reach.limits', 'end:' + resetAt, '100'],
+    ['hostinger.reach_emails_used', 'resource', 'reach-order/1', 'hostinger.other', 'start:' + windowStart, '100'],
+    ['hostinger.reach_emails_used', 'resource', 'reach-order/3', 'hostinger.reach.limits', 'start:' + windowStart, '100'],
+    ['hostinger.reach_recipients_used', 'resource', 'reach-order/1', 'hostinger.reach.limits', 'start:' + windowStart, '100']
+  ]);
+  assert.equal(result.freeQuotas.more, false);
 });
 
 test('queries only in-scope providers, bounds the forecast candidates and shows overflow', async () => {
