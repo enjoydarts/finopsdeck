@@ -1471,5 +1471,17 @@
   "usage.remaining": "잔여량",
   "usage.reportedLimits": "공급자가 보고한 한도",
   "usage.title": "사용량",
-  "usage.utilization": "사용률"
+  "usage.utilization": "사용률",
+  "unitCost.title": "OpenRouter 단위 비용",
+  "unitCost.description": "종료된 UTC 날짜의 요청 1건 및 입출력 토큰 1,000개당 OpenRouter 크레딧 지출을 비교합니다. 보고서는 OpenRouter에서 발생한 비용을 다룹니다.",
+  "unitCost.selectConnection": "OpenRouter 연결 선택",
+  "unitCost.invalidDates": "종료된 UTC 날짜를 최대 31일 선택하세요.",
+  "unitCost.noConnection": "단위 비용을 계산하려면 OpenRouter 계정을 연결하세요.",
+  "unitCost.creditSpend": "OpenRouter 크레딧 지출",
+  "unitCost.perRequest": "요청 1건당",
+  "unitCost.perThousandTokens": "입출력 토큰 1,000개당",
+  "unitCost.unavailable": "계산 불가",
+  "unitCost.requests": "요청 {count}건",
+  "unitCost.tokens": "입출력 토큰 {count}개",
+  "unitCost.missingDays": "{count}일의 확인된 지출이 없습니다."
 }

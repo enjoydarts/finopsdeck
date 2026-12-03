@@ -1471,5 +1471,17 @@
   "usage.remaining": "Remaining",
   "usage.reportedLimits": "Provider-reported limits",
   "usage.title": "Usage",
-  "usage.utilization": "Utilization"
+  "usage.utilization": "Utilization",
+  "unitCost.title": "OpenRouter unit costs",
+  "unitCost.description": "Compare OpenRouter credit spend per request and per 1,000 input and output tokens for completed UTC dates. Charges outside OpenRouter are outside this report.",
+  "unitCost.selectConnection": "Select an OpenRouter connection",
+  "unitCost.invalidDates": "Choose up to 31 completed UTC dates.",
+  "unitCost.noConnection": "Connect an OpenRouter account to calculate unit costs.",
+  "unitCost.creditSpend": "OpenRouter credit spend",
+  "unitCost.perRequest": "Per request",
+  "unitCost.perThousandTokens": "Per 1,000 input and output tokens",
+  "unitCost.unavailable": "Unavailable",
+  "unitCost.requests": "Requests · {count}",
+  "unitCost.tokens": "Input and output tokens · {count}",
+  "unitCost.missingDays": "Verified spend is missing on {count} of the selected dates."
 }

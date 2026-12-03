@@ -11,6 +11,7 @@ import { queryMetrics } from '../src/lib/server/data.ts';
 import { measurementWindow } from '../src/lib/server/measurement-window.ts';
 import { openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from '../src/lib/server/openrouter-cost-anomalies.ts';
+import { loadOpenRouterUnitCosts } from '../src/lib/server/openrouter-unit-costs.ts';
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 
 const date = '2026-12-02';
@@ -68,6 +69,38 @@ function fixture() {
 }
 
 const anomalyDays = Array.from({length:7},(_,i)=>new Date(Date.parse(date)-(7-i)*86_400_000).toISOString().slice(0,10));
+
+test('OpenRouter unit costs join only quantities and charges from the same active receipt', async () => {
+  using f = fixture();
+  f.connect('two');
+  for (const [day,value] of [[left,'0.01'],[date,'0.03']]) await f.receipt(day!,value!);
+  await f.receipt(date,'900',at,{connectionId:'two'});
+  const insert = f.sql.prepare(`INSERT INTO observations (connection_id,metric_id,resource_id,unit,kind,value,
+    currency,source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?, 'account',?,'period_total',?,'','api','actual','account','complete',?,?,?)`);
+  function measure(day:string,connection:string,receivedAt:string,requests:string,prompt:string,completion:string) {
+    for (const [metric,unit,value] of [
+      ['daily_requests','requests',requests],['daily_prompt_tokens','tokens',prompt],['daily_completion_tokens','tokens',completion]
+    ]) insert.run(connection,'openrouter.'+metric,unit,value,receivedAt,day+'T00:00:00.000Z',ending(day));
+  }
+  measure(left,'one',at,'1','2','3');
+  measure(date,'one',at,'4','15','20');
+  measure(date,'two',at,'900','1000','1000');
+  const run = () => loadOpenRouterUnitCosts(f.db,{connectionId:'one',from:left,to:date,now});
+  const before = f.sql.prepare('SELECT total_changes() AS count').get();
+  assert.deepEqual(await run(),{days:2,missing:0,result:{
+    total:'0.04',perRequest:{quantity:'5',value:'0.008'},perThousandTokens:{quantity:'40',value:'1'}
+  }});
+  assert.deepEqual(f.sql.prepare('SELECT total_changes() AS count').get(),before);
+  await f.receipt(date,'0.05',later);
+  assert.deepEqual(await run(),{days:2,missing:0,result:{total:'0.06',perRequest:null,perThousandTokens:null}});
+  measure(date,'one',later,'2','0','0');
+  assert.deepEqual(await run(),{days:2,missing:0,result:{
+    total:'0.06',perRequest:{quantity:'3',value:'0.02'},perThousandTokens:{quantity:'5',value:'12'}
+  }});
+  await f.receipt(date,null,'2026-12-03T11:00:00.000Z');
+  assert.deepEqual(await run(),{days:2,missing:1,result:null});
+});
 
 test('OpenRouter reviews exact closed-day credit spend with independent verified Activity dimensions', async () => {
   using f = fixture();

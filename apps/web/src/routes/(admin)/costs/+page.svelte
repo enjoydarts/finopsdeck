@@ -114,6 +114,7 @@
     <a class="button button-secondary" href={githubAnomalyHref}
       data-github-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.githubTitle')}</a>
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
+    <a class="button button-secondary" href="/costs/openrouter-unit-cost" data-sveltekit-preload-data="false">{t(data.locale, 'unitCost.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
     <a class="button button-secondary" href="/costs/imports/aws">{t(data.locale, 'awsFocus.title')}</a>

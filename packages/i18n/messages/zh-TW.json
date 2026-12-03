@@ -1471,5 +1471,17 @@
   "usage.remaining": "剩餘量",
   "usage.reportedLimits": "供應商回報的上限",
   "usage.title": "用量",
-  "usage.utilization": "使用率"
+  "usage.utilization": "使用率",
+  "unitCost.title": "OpenRouter 單位成本",
+  "unitCost.description": "比較已結束的 UTC 日期內，OpenRouter 每次請求及每 1,000 個輸入與輸出權杖的點數消耗。報告只涵蓋 OpenRouter 的費用。",
+  "unitCost.selectConnection": "選擇 OpenRouter 連線",
+  "unitCost.invalidDates": "請選擇最多 31 個已結束的 UTC 日期。",
+  "unitCost.noConnection": "連線到 OpenRouter 帳戶以計算單位成本。",
+  "unitCost.creditSpend": "OpenRouter 點數支出",
+  "unitCost.perRequest": "每次請求",
+  "unitCost.perThousandTokens": "每 1,000 個輸入與輸出權杖",
+  "unitCost.unavailable": "無法計算",
+  "unitCost.requests": "{count} 次請求",
+  "unitCost.tokens": "{count} 個輸入及輸出權杖",
+  "unitCost.missingDays": "有 {count} 天缺少已確認的支出。"
 }

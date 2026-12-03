@@ -1471,5 +1471,17 @@
   "usage.remaining": "残量",
   "usage.reportedLimits": "プロバイダーが報告した上限",
   "usage.title": "使用量",
-  "usage.utilization": "使用率"
+  "usage.utilization": "使用率",
+  "unitCost.title": "OpenRouter のユニットコスト",
+  "unitCost.description": "完了した UTC 日を指定し、1 リクエストと入出力 1,000 トークン当たりの OpenRouter クレジット消費額を確認します。OpenRouter 以外で発生した料金は集計対象外です。",
+  "unitCost.selectConnection": "OpenRouter の接続を選択",
+  "unitCost.invalidDates": "完了済みの UTC 日を最大 31 日分指定してください。",
+  "unitCost.noConnection": "ユニットコストを計算するには OpenRouter アカウントを接続してください。",
+  "unitCost.creditSpend": "OpenRouter クレジット消費額",
+  "unitCost.perRequest": "1 リクエスト当たり",
+  "unitCost.perThousandTokens": "入出力 1,000 トークン当たり",
+  "unitCost.unavailable": "算出不可",
+  "unitCost.requests": "{count} リクエスト",
+  "unitCost.tokens": "入出力 {count} トークン",
+  "unitCost.missingDays": "確認済みの費用が {count} 日分不足しています。"
 }

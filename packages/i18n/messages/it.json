@@ -1471,5 +1471,17 @@
   "usage.remaining": "Residuo",
   "usage.reportedLimits": "Limiti comunicati dal fornitore",
   "usage.title": "Utilizzo",
-  "usage.utilization": "Utilizzo"
+  "usage.utilization": "Utilizzo",
+  "unitCost.title": "Costi unitari di OpenRouter",
+  "unitCost.description": "Confronta la spesa in crediti OpenRouter per richiesta e per 1.000 token di input e output nei giorni UTC conclusi. Il report copre le spese di OpenRouter.",
+  "unitCost.selectConnection": "Seleziona una connessione OpenRouter",
+  "unitCost.invalidDates": "Scegli fino a 31 giorni UTC conclusi.",
+  "unitCost.noConnection": "Collega un account OpenRouter per calcolare i costi unitari.",
+  "unitCost.creditSpend": "Spesa in crediti OpenRouter",
+  "unitCost.perRequest": "Per richiesta",
+  "unitCost.perThousandTokens": "Per 1.000 token di input e output",
+  "unitCost.unavailable": "Non disponibile",
+  "unitCost.requests": "Richieste · {count}",
+  "unitCost.tokens": "Token di input e output · {count}",
+  "unitCost.missingDays": "Giorni senza spesa verificata · {count}"
 }

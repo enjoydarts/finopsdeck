@@ -93,6 +93,37 @@ test('OpenRouter cost comparison SSR keeps the selected account and links to its
     assert.match(ready, /id="cost-change-USD-resources"[^>]*>モデル別/);
     assert.match(ready, /<th scope="row">namespace\/model-permaslug/);
 
+    const unitCostPath = '/costs/openrouter-unit-cost';
+    const unitScope = '?from=2026-12-03&to=2026-12-04' + scope;
+    assert.equal((await server.fetch(base + unitCostPath,{redirect:'manual'})).status,303);
+    assert.match(await page('/costs'),/href="\/costs\/openrouter-unit-cost"/);
+    const counts = [];
+    for (const [day,requests,prompt,completion] of [
+      ['2026-12-03','3','300','300'],['2026-12-04','7','200','200']
+    ]) {
+      const start = day + 'T00:00:00.000Z';
+      const end = new Date(Date.parse(start)+86_400_000).toISOString();
+      for (const [name,unit,value] of [
+        ['daily_requests','requests',requests],['daily_prompt_tokens','tokens',prompt],['daily_completion_tokens','tokens',completion]
+      ]) counts.push(DB.prepare(`INSERT INTO observations (connection_id,metric_id,resource_id,kind,unit,value,currency,
+        source,quality,coverage,completeness,observed_at,period_start,period_end)
+        VALUES (?,?,'account','period_total',?,?,'','api','actual','account','complete',?,?,?)`)
+        .bind(connectionId,'openrouter.'+name,unit,value,fixtureNow,start,end));
+    }
+    await DB.batch(counts);
+    const unitCosts = await page(unitCostPath + unitScope);
+    assert.match(unitCosts,/data-credit-spend="7"/);
+    assert.match(unitCosts,/data-unit-cost="unitCost.perRequest" data-unit-value="0\.7"/);
+    assert.match(unitCosts,/data-unit-cost="unitCost.perThousandTokens" data-unit-value="7"/);
+    assert.match(unitCosts,/入出力 1,000 トークン/);
+    assert.doesNotMatch(await page(unitCostPath + '?connectionId='+otherId),/data-unit-value/);
+    assert.doesNotMatch(await page(unitCostPath + unitScope + scope),/data-unit-value/);
+    assert.match(await page(unitCostPath + '?from=2026-12-04&to=2026-12-05' + scope),/完了済みの UTC 日/);
+    const missingQuantity = await page(unitCostPath + '?from=2026-12-01&to=2026-12-04' + scope);
+    assert.match(missingQuantity,/data-credit-spend="14"/);
+    assert.doesNotMatch(missingQuantity,/data-unit-value/);
+    assert.match(await page(unitCostPath + '?from=2026-11-30&to=2026-12-04' + scope),/確認済みの費用が 1 日分不足/);
+
     for (const invalid of ['', 'invalid', otherId, unknownId, connectionId + scope]) {
       const html = await page(changes + '&connectionId=' + invalid);
       assert.match(html, /<select name="connectionId"[^>]* required(?:="")?[^>]*>/);
