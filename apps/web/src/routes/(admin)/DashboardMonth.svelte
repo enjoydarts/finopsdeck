@@ -16,7 +16,6 @@
   const calendarTimeZone = 'UTC';
   const dayMilliseconds = 86_400_000;
   const comparisonStates = {
-    waiting_for_period: 'dashboard.comparisonWaiting',
     no_connection: 'costChanges.noConnection',
     ambiguous_scope: 'costChanges.ambiguous',
     unavailable: 'costChanges.unavailable',
@@ -82,19 +81,20 @@
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
     const query = new URLSearchParams({ provider: report.provider, period: 'monthToDate', ...scope });
     if (report.connection && (report.provider === 'cloudflare' || report.provider === 'openai' ||
-      report.provider === 'github' || report.provider === 'openrouter')) {
+      report.provider === 'github' || report.provider === 'openrouter' || report.provider === 'moonshot')) {
       query.set('connectionId', report.connection.id);
     }
     return '/costs/changes?' + query;
   }
 
-  function openaiSourceHref(connectionId: string, windows: DashboardCostComparisonReport['windows']) {
+  function providerSourceHref(provider: 'openai' | 'moonshot', connectionId: string, windows: DashboardCostComparisonReport['windows']) {
     const query = new URLSearchParams({ connection: connectionId });
     if (windows) {
       query.set('from', windows.previous.start.slice(0, 10));
       query.set('to', inclusiveEnd(windows.current.end));
     }
-    return '/dashboards/openai?' + query;
+    if (provider === 'moonshot') query.set('section', 'billing');
+    return '/dashboards/' + provider + '?' + query;
   }
 
   function inclusiveEnd(end: string) {
@@ -266,8 +266,9 @@
     {:else}
       {#each comparison as report (report.provider)}
         {@const name = providerName(locale, report.provider)}
+        {@const moonshot = report.provider === 'moonshot'}
         {@const spendLabel = report.provider === 'openrouter' ? 'costChanges.openRouterReportedSpend'
-          : report.provider === 'cloudflare' ? 'costChanges.cloudflareMetered' : null}
+          : report.provider === 'cloudflare' ? 'costChanges.cloudflareMetered' : moonshot ? 'providerDashboard.reported' : null}
         <div class="month-group" data-comparison-provider={report.provider} data-comparison-state={report.state}>
           <div class="group-heading">
             <div>
@@ -276,8 +277,10 @@
               {#if report.provider === 'openai'}<p class="secondary">{t(locale, 'costChanges.openaiReporting')}</p>{/if}
               {#if report.provider === 'github'}<p class="secondary">{t(locale, 'costChanges.githubReporting')}</p>{/if}
               {#if report.provider === 'openrouter'}<p class="secondary">{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
+              {#if moonshot}<p class="secondary">{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
               {#if report.connection}
-                <a class="secondary" href={report.provider === 'openai' ? openaiSourceHref(report.connection.id, report.windows)
+                <a class="secondary" href={report.provider === 'openai' || report.provider === 'moonshot'
+                  ? providerSourceHref(report.provider, report.connection.id, report.windows)
                   : '/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
             </div>
@@ -289,16 +292,20 @@
             <dl class="fact-grid period">
               <div>
                 <dt>{t(locale, 'costChanges.current')}</dt>
-                <dd>{@render dates(report.windows.current)}</dd>
+                <dd>{@render dates(report.windows.current)} {report.reportingTimeZone}</dd>
               </div>
               <div>
                 <dt>{t(locale, 'costChanges.previous')}</dt>
-                <dd>{@render dates(report.windows.previous)}</dd>
+                <dd>{@render dates(report.windows.previous)} {report.reportingTimeZone}</dd>
               </div>
             </dl>
           {/if}
-          {#if report.state !== 'ready'}
-            <p class="secondary">{t(locale, comparisonStates[report.state])}</p>
+          {#if report.state === 'waiting_for_period'}
+            <p class="secondary">{t(locale, 'dashboard.comparisonWaiting', { timeZone: report.reportingTimeZone ?? calendarTimeZone })}</p>
+          {:else if report.state !== 'ready'}
+            <p class="secondary">{t(locale, moonshot && (report.state === 'no_connection' ||
+              report.state === 'unavailable' && report.windows && !report.gaps.length)
+              ? 'costChanges.moonshotNoBilling' : comparisonStates[report.state])}</p>
           {/if}
           {#if report.comparisons.length}
             <ul class="month-items">
@@ -316,7 +323,7 @@
                     </div>
                   </dl>
                   {#if row.samples.length}
-                    <MetricTimeSeries {locale} timeZone={calendarTimeZone} label={trendLabel} disclosureLabel={trendLabel}
+                    <MetricTimeSeries {locale} timeZone={report.reportingTimeZone ?? calendarTimeZone} label={trendLabel} disclosureLabel={trendLabel}
                       mode="line" grain="daily"
                       samples={row.samples.map(sample => ({ at: sample.date, calendarDate: true, value: sample.amount }))}
                       formatValue={(value) => amount(value, row.currency)}
@@ -326,7 +333,9 @@
                   {/if}
                   {#if breakdownRequested}
                     {#each breakdownDimensions as dimension (dimension)}
-                      {@render breakdown(report, row.currency, dimension)}
+                      {#if !moonshot || dimension === 'projects'}
+                        {@render breakdown(report, row.currency, dimension)}
+                      {/if}
                     {/each}
                   {/if}
                 </li>
@@ -357,7 +366,7 @@
         <p class="panel-empty">{t(locale, 'dashboard.comparisonNoSources', {
           oci: providerName(locale, 'oci'), anthropic: providerName(locale, 'anthropic'),
           cloudflare: providerName(locale, 'cloudflare'), openai: providerName(locale, 'openai'),
-          openrouter: providerName(locale, 'openrouter')
+          openrouter: providerName(locale, 'openrouter'), moonshot: providerName(locale, 'moonshot')
         })}</p>
       {/each}
     {/if}

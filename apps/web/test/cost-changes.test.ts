@@ -16,7 +16,7 @@ const tomorrow = (date: string) => new Date(Date.parse(date) + 86_400_000).toISO
 
 const openaiRef = 'https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs';
 
-function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github') {
+function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github'|'moonshot') {
   const sql = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
@@ -61,6 +61,37 @@ function fixture(provider: 'oci'|'anthropic'|'cloudflare'|'openai'|'github') {
   }
   return {db,sql,queries,connect,reading,detail,snapshot,[Symbol.dispose]:() => sql.close()};
 }
+
+test('Moonshot calendar compares ready Shanghai dates across leap month and year boundaries', async () => {
+  using f = fixture('moonshot');
+  const report = (period: 'day'|'week'|'monthToDate'|'month', instant: string) =>
+    loadCostChanges(f.db,{provider:'moonshot',period,now:new Date(instant)});
+
+  const beforeLeapBill = '2028-02-29T22:59:59.999Z';
+  const leapBillReady = '2028-02-29T23:00:00.000Z';
+  assert.deepEqual((await report('day',beforeLeapBill)).windows,{
+    current:{start:'2028-02-28',end:'2028-02-29'}, previous:{start:'2028-02-27',end:'2028-02-28'}
+  });
+  assert.deepEqual((await report('day',leapBillReady)).windows,{
+    current:{start:'2028-02-29',end:'2028-03-01'}, previous:{start:'2028-02-28',end:'2028-02-29'}
+  });
+  assert.equal((await report('monthToDate',beforeLeapBill)).windows,null);
+  assert.deepEqual((await report('month',beforeLeapBill)).windows,{
+    current:{start:'2028-01-01',end:'2028-02-01'}, previous:{start:'2027-12-01',end:'2028-01-01'}
+  });
+  assert.deepEqual((await report('month',leapBillReady)).windows,{
+    current:{start:'2028-02-01',end:'2028-03-01'}, previous:{start:'2028-01-01',end:'2028-02-01'}
+  });
+
+  const firstNewYearBill = await report('monthToDate','2027-01-01T23:00:00.000Z');
+  assert.equal(firstNewYearBill.reportingTimeZone,'Asia/Shanghai');
+  assert.deepEqual(firstNewYearBill.windows,{
+    current:{start:'2027-01-01',end:'2027-01-02'}, previous:{start:'2026-12-01',end:'2026-12-02'}
+  });
+  assert.deepEqual((await report('week','2026-12-31T23:00:00.000Z')).windows,{
+    current:{start:'2026-12-25',end:'2027-01-01'}, previous:{start:'2026-12-18',end:'2026-12-25'}
+  });
+});
 
 test('GitHub personal overview, full and focused comparisons agree without borrowing older product evidence', async () => {
   using f = fixture('github');

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatAlertValue } from '$lib/alert-values';
-  import { formatCalendarDate, formatNumber, t } from '$lib/i18n';
+  import { formatCalendarDate, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
   import type { PageProps } from './$types';
@@ -10,8 +10,10 @@
   let report = $derived(data.report);
   let selectedProvider = $derived(report.provider);
   let showConnections = $derived(data.selectableConnection && selectedProvider === report.provider);
+  let moonshot = $derived(report.provider === 'moonshot');
+  let selectedConnectionId = $derived(data.connectionId ?? (moonshot ? report.connection?.id : undefined));
   let fullReportLink = $derived('/costs/changes?' + new URLSearchParams({
-    provider: report.provider, period: report.period, ...(data.connectionId ? { connectionId: data.connectionId } : {})
+    provider: report.provider, period: report.period, ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {})
   }));
   let providerName = $derived(providerText(locale, report.provider, 'name'));
   let cloudflare = $derived(report.provider === 'cloudflare');
@@ -19,9 +21,11 @@
   let github = $derived(report.provider === 'github');
   let openRouter = $derived(report.provider === 'openrouter');
   let productBreakdown = $derived(cloudflare || github);
-  const spendLabel = $derived(openRouter ? 'costChanges.openRouterReportedSpend' : cloudflare ? 'costChanges.cloudflareMetered' : null);
-  let requireConnection = $derived(github || openRouter);
-  let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === data.connectionId));
+  const spendLabel = $derived(openRouter ? 'costChanges.openRouterReportedSpend' : cloudflare ? 'costChanges.cloudflareMetered'
+    : moonshot ? 'providerDashboard.reported' : null);
+  let reportingTimeZone = $derived(report.reportingTimeZone ?? 'UTC');
+  let requireConnection = $derived(github || openRouter || moonshot);
+  let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === selectedConnectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
     (requireConnection && data.connections.length === 1 && (data.invalidConnection || (data.connectionId !== null && !hasSelectedConnection))));
   let missingOpenRouterBreakdown = $derived(openRouter && (data.focus
@@ -42,6 +46,7 @@
         query.set('to', inclusiveEnd(report.windows.current));
       }
     }
+    if (moonshot) query.set('section', 'billing');
     return '/dashboards/' + encodeURIComponent(report.provider) + '?' + query;
   });
 
@@ -61,6 +66,17 @@
     unavailable: 'costChanges.unavailable',
     too_many: 'costChanges.tooMany'
   } as const;
+  let statusKey = $derived.by((): PlainMessageKey | null => {
+    if (report.state === 'ready') return null;
+    if (openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')) {
+      return 'costChanges.openRouterChooseConnection';
+    }
+    if ((github || moonshot) && data.invalidConnection) return 'error.invalidForm';
+    if (moonshot && (report.state === 'no_connection' || report.state === 'unavailable' && report.windows && !report.gaps.length)) {
+      return 'costChanges.moonshotNoBilling';
+    }
+    return statusKeys[report.state];
+  });
   const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
     services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
@@ -111,7 +127,7 @@
   {#if showConnections && chooseConnection}
     <label class="field">
       <span>{t(locale, 'common.connection')}</span>
-      <select name="connectionId" value={requireConnection && !hasSelectedConnection ? '' : data.connectionId ?? ''} required={requireConnection}>
+      <select name="connectionId" value={requireConnection && !hasSelectedConnection ? '' : selectedConnectionId ?? ''} required={requireConnection}>
         <option value="" disabled={requireConnection}>{t(locale, 'costChanges.chooseConnection')}</option>
         {#each data.connections as connection (connection.id)}
           <option value={connection.id}>{connection.label}</option>
@@ -119,7 +135,7 @@
       </select>
     </label>
   {:else if showConnections && hasSelectedConnection}
-    <input type="hidden" name="connectionId" value={data.connectionId} />
+    <input type="hidden" name="connectionId" value={selectedConnectionId} />
   {/if}
   <label class="field">
     <span>{t(locale, 'common.period')}</span>
@@ -210,6 +226,7 @@
       {#if openai}<p>{t(locale, 'costChanges.openaiReporting')}</p>{/if}
       {#if github}<p>{t(locale, 'costChanges.githubReporting')}</p>{/if}
       {#if openRouter}<p>{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
+      {#if moonshot}<p>{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
     </div>
     {#if sourceLink}
       <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
@@ -219,19 +236,23 @@
     <dl class="data-facts">
       <div>
         <dt>{t(locale, 'costChanges.current')}</dt>
-        <dd>{@render windowDates(report.windows.current)} <span>UTC</span></dd>
+        <dd>{@render windowDates(report.windows.current)} <span>{reportingTimeZone}</span></dd>
       </div>
       <div>
         <dt>{t(locale, 'costChanges.previous')}</dt>
-        <dd>{@render windowDates(report.windows.previous)} <span>UTC</span></dd>
+        <dd>{@render windowDates(report.windows.previous)} <span>{reportingTimeZone}</span></dd>
       </div>
     </dl>
   {/if}
-  {#if report.state !== 'ready'}
+  {#if statusKey}
     <div class="panel-empty">
-      <p role="status">{t(locale, openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')
-        ? 'costChanges.openRouterChooseConnection' : github && data.invalidConnection ? 'error.invalidForm' : statusKeys[report.state])}</p>
-      {#if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection)}
+      <p role="status">{t(locale, statusKey)}</p>
+      {#if statusKey === 'costChanges.moonshotNoBilling' && selectedConnectionId && hasSelectedConnection}
+        <a class="button button-secondary mt-3" href={'/connections/' + encodeURIComponent(selectedConnectionId)}>
+          {t(locale, 'common.details')}
+        </a>
+      {:else if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection) &&
+        (!moonshot || !data.connections.length)}
         <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider) + (github ? '?scope=personal' : '')}>
           {t(locale, 'connections.add')}
         </a>

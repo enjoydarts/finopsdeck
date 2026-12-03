@@ -43,7 +43,7 @@ export function rateDateFor(point: Pick<DatedMoneyPoint, 'observedAt' | 'periodE
 }
 
 export async function addDisplayConversions<T extends DatedMoneyPoint>(
-  db: D1Database, points: T[], target: string, options?: FxRefreshOptions & { maximumRateAgeDays?: number }
+  db: D1Database, points: T[], target: string, options?: FxRefreshOptions & { maximumRateAgeDays?: number; refreshRates?: boolean }
 ): Promise<Array<T & { displayConversion?: DisplayConversion }>> {
   const targets = new Map<string, { base: string; date: string }>();
   for (const point of points) {
@@ -53,7 +53,7 @@ export async function addDisplayConversions<T extends DatedMoneyPoint>(
   }
   if (!targets.size) return points;
 
-  await refreshEcbRates(db, options);
+  if (options?.refreshRates !== false) await refreshEcbRates(db, options);
   const ageOffset = options?.maximumRateAgeDays === undefined ? null : '-' + options.maximumRateAgeDays + ' days';
   const rates = await db.prepare(`
     WITH targets AS (

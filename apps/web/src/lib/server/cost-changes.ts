@@ -1,3 +1,4 @@
+import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { compareCostChanges, compareNativeCostChanges, getCostChangeWindows, type CostChangePeriod,
   type CostChangeWindows } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
@@ -5,13 +6,16 @@ import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type 
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubPersonalCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
+import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
-export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter'] as const;
-export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter']);
+export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot'] as const;
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
+const moonshotTimeZone = 'Asia/Shanghai';
+const dayMs = 86_400_000;
 const comparisonBytesLimit = 64 * 1024;
 const dashboardCurrencyLimit = 6;
 const dashboardProjectShareLimit = 4096;
@@ -53,6 +57,7 @@ export interface DashboardCostComparisonReport {
   provider: Provider;
   connection: DailyCostEvidenceReport['connection'];
   windows: CostChangeWindows | null;
+  reportingTimeZone?: typeof moonshotTimeZone;
   state: State | 'waiting_for_period';
   comparisons: NativeSummary['comparisons'];
   gaps: CoverageGap[];
@@ -60,9 +65,19 @@ export interface DashboardCostComparisonReport {
   breakdowns?: Record<string,DashboardCostBreakdown>;
 }
 
-function comparisonWindows(provider: Provider, period: CostChangePeriod, now: Date) {
-  // OCI reports can take up to 48 hours to appear.
-  return getCostChangeWindows(period,now,provider === 'oci' ? 2 : 0);
+function comparisonScope(provider: Provider, period: CostChangePeriod, now: Date):
+  Pick<DashboardCostComparisonReport, 'windows' | 'reportingTimeZone'> {
+  if (provider !== 'moonshot') {
+    // OCI reports can take up to 48 hours to appear.
+    return {windows:getCostChangeWindows(period,now,provider === 'oci' ? 2 : 0)};
+  }
+  const time = now.getTime();
+  if (!Number.isFinite(time)) return {windows:null,reportingTimeZone:moonshotTimeZone};
+  const localClock = new Date(time + 8 * 60 * 60_000);
+  const localDay = Math.floor(localClock.getTime() / dayMs);
+  const lastReadyDay = Date.parse(moonshotDailyPeriod(now.toISOString()).reportedDate) / dayMs;
+  // Keep the current Shanghai month as the anchor while the latest closed day is publishing.
+  return {windows:getCostChangeWindows(period,localClock,localDay - lastReadyDay - 1),reportingTimeZone:moonshotTimeZone};
 }
 
 async function loadComparisonEvidence(db: D1Database, provider: Provider, windows: CostChangeWindows, now: Date,
@@ -71,10 +86,11 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
   const range = {start:windows.previous.start,end:windows.current.end,observedThrough:now.toISOString(),
     exclude:{start:windows.previous.end,end:windows.current.start}};
   if (provider === 'github') return loadGitHubPersonalCostEvidence(db,{...range,includeProjects,connectionId});
-  if (provider !== 'cloudflare') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
+  if (provider !== 'cloudflare' && provider !== 'moonshot') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
     connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
 
-  const evidence = await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices,includeResources,rejectConflictingPeers:true});
+  const evidence = provider === 'moonshot' ? await loadMoonshotCostEvidence(db,{...range,connectionId})
+    : await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices,includeResources,rejectConflictingPeers:true});
   if (!includeProjects || evidence.state !== 'ready' || !evidence.rows.length) return evidence;
   const rules = await loadDailyProjectRules(db,evidence.connection.id,evidence.rows);
   let remainingShares = dashboardProjectShareLimit;
@@ -106,9 +122,10 @@ export function loadDashboardCostComparison(db: D1Database, {now,connections,inc
 }
 
 async function loadDashboardProviderComparison(db: D1Database, provider: Provider, now: Date, includeBreakdown: boolean, bytesLimit: number): Promise<DashboardCostComparisonReport> {
-  const windows = comparisonWindows(provider,'monthToDate',now);
+  const scope = comparisonScope(provider,'monthToDate',now);
+  const { windows } = scope;
   const empty = (state: DashboardCostComparisonReport['state'], connection: DashboardCostComparisonReport['connection'] = null) =>
-    ({provider,connection,windows,state,comparisons:[],gaps:[],more:state === 'too_many'});
+    ({provider,connection,...scope,state,comparisons:[],gaps:[],more:state === 'too_many'});
   if (!windows) return empty('waiting_for_period');
 
   const evidence = await loadComparisonEvidence(db,provider,windows,now,{includeServices:includeBreakdown});
@@ -272,10 +289,11 @@ async function addDashboardBreakdowns(db: D1Database, report: DashboardCostCompa
 export async function loadFocusedCostChanges(db: D1Database, {provider,period,currency,dimension,connectionId,now = new Date()}: {
   provider: Provider; period: CostChangePeriod; currency:string; dimension:'services' | 'projects'; connectionId?:string; now?: Date;
 }) {
-  const windows = comparisonWindows(provider,period,now);
+  const scope = comparisonScope(provider,period,now);
+  const { windows } = scope;
   type DetailState = 'ready' | 'unavailable' | 'too_many';
   const empty = (state: State, connection: DailyCostEvidenceReport['connection'] = null) => ({
-    provider,period,windows,state,connection,comparisons:[] as NativeComparison[],gaps:[] as CoverageGap[],fx:undefined,
+    provider,period,...scope,state,connection,comparisons:[] as NativeComparison[],gaps:[] as CoverageGap[],fx:undefined,
     detailState:(state === 'too_many' ? 'too_many' : 'unavailable') as DetailState
   });
   if (!windows) return empty('unavailable');
@@ -307,10 +325,11 @@ export async function loadCostChanges(db: D1Database, options: {
 }) {
   const {provider,period,now = new Date(),displayCurrency,connectionId} = options;
   const oci = provider === 'oci';
-  const windows = comparisonWindows(provider,period,now);
+  const scope = comparisonScope(provider,period,now);
+  const { windows } = scope;
   const requestedFx: ExchangeReport | undefined = displayCurrency ? {currency:displayCurrency,state:'ready',comparisons:[]} : undefined;
   const empty = (state: State, connection: {id:string;label:string} | null = null) =>
-    ({provider,period,windows,state,connection,comparisons:[],gaps:[],fx:requestedFx});
+    ({provider,period,...scope,state,connection,comparisons:[],gaps:[],fx:requestedFx});
   if (!windows) return empty('unavailable');
 
   const cloudflare = provider === 'cloudflare';
@@ -323,7 +342,7 @@ export async function loadCostChanges(db: D1Database, options: {
   const {comparisons,gaps} = compareCostChanges(windows,cloudflare ? rows.map(row=>({...row,services:undefined,resources:undefined})) : rows);
   const nativeComparisons:NativeComparison[] = comparisons;
   let report = {
-    provider,period,windows,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
+    provider,period,...scope,connection,state:comparisons.length ? 'ready' as const : 'unavailable' as const,
     comparisons:nativeComparisons,
     gaps:includeAbsentCurrencyGaps(evidence,gaps),
     fx: undefined as ExchangeReport | undefined
@@ -353,7 +372,8 @@ export async function loadCostChanges(db: D1Database, options: {
     // Preserve dimension data if its size leaves no room for the optional exchange comparison.
     if (reportFits(exceeded)) {
       const inDisplayCurrency = {...report,fx:{...requestedFx,
-        comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,now)
+        comparisons:await compareExchangeRates(db,rows,comparisons,requestedFx.currency,windows.previous.end,
+          {now,refreshRates:provider !== 'moonshot'})
       }};
       report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
     }
@@ -405,12 +425,12 @@ export async function loadCostChanges(db: D1Database, options: {
 }
 
 async function compareExchangeRates(db: D1Database, rows: DailyCostReading[], native: NativeComparison[],
-  target: string, previousEnd: string, now: Date): Promise<ExchangeComparison[]> {
+  target: string, previousEnd: string, options: {now:Date;refreshRates:boolean}): Promise<ExchangeComparison[]> {
   const comparable = native.filter(row => row.currency !== target);
   const currencies = new Set(comparable.map(row => row.currency));
   const points = rows.filter(row => currencies.has(row.currency))
     .map(row => ({ ...row, value:row.amount, periodEnd:row.chargeEnd }));
-  const converted = await addDisplayConversions(db,points,target,{now,maximumRateAgeDays});
+  const converted = await addDisplayConversions(db,points,target,{...options,maximumRateAgeDays});
   const byCurrency = Map.groupBy(converted,row => row.currency);
 
   return comparable.map(({currency,delta}) => {

@@ -285,8 +285,8 @@ const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicC
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
-  start: { ...date, description: 'Inclusive UTC start date.' },
-  end: { ...date, description: 'Exclusive UTC end date.' }
+  start: { ...date, description: 'Inclusive reporting-calendar start date.' },
+  end: { ...date, description: 'Exclusive reporting-calendar end date.' }
 });
 const costChangeAmounts = {
   current: decimal, previous: decimal,
@@ -344,7 +344,11 @@ const costChangeReportFields = {
   comparisons: array(costChangeComparison),
   gaps: array(object({ currency, currentObservedDays: integers(0, 31), previousObservedDays: integers(0, 31) }))
 };
-const costChangeReport = object({ ...costChangeReportFields, fx: costChangeExchange }, Object.keys(costChangeReportFields));
+const costChangeReport = object({
+  ...costChangeReportFields,
+  reportingTimeZone: { ...literal('Asia/Shanghai'), description: 'Present for Moonshot. When omitted, reporting dates use UTC.' },
+  fx: costChangeExchange
+}, Object.keys(costChangeReportFields));
 const health = object({
   data: object({
     queue: object({
@@ -451,7 +455,7 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two end-exclusive reporting windows. Each native currency requires an eligible amount for every day of both windows. Moonshot compares organization-reported daily costs in Asia/Shanghai after the next day’s 07:00 publication time. Other providers use UTC. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. Moonshot uses saved rates without refreshing the rate cache. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
@@ -541,11 +545,11 @@ const document = {
       },
       CostChangeConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select a saved Cloudflare, OpenAI, or OpenRouter connection, or a GitHub connection with personal billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope.'
+        description: 'Select a saved Cloudflare, OpenAI, or OpenRouter connection, a GitHub connection with personal billing evidence, or a Moonshot connection with organization billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope.'
       },
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },
-        description: 'Compare consecutive UTC days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two closed calendar months.'
+        description: 'Compare consecutive reporting days, consecutive seven-day windows, equal elapsed days of consecutive months, or the last two fully reported calendar months.'
       },
       CostChangeDisplayCurrency: {
         name: 'displayCurrency', in: 'query', schema: { ...currency, description: 'Supported display currency code.' },

@@ -15,7 +15,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const requestedConnections = url.searchParams.getAll('connectionId');
   const requestedConnection = z.uuid().safeParse(requestedConnections[0]);
   const openRouter = provider === 'openrouter';
-  const invalidConnectionParameter = (provider === 'github' || openRouter) && requestedConnections.length > 0 &&
+  const moonshot = provider === 'moonshot';
+  const invalidConnectionParameter = (provider === 'github' || openRouter || moonshot) && requestedConnections.length > 0 &&
     (requestedConnections.length !== 1 || !requestedConnection.success);
   const selectableConnection = costChangeConnectionProviders.has(provider);
   const connectionId = selectableConnection && requestedConnection.success && !invalidConnectionParameter
@@ -24,12 +25,13 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const accounts = provider === 'github' ? githubPersonalCostConnections(locals.env.DB,now.toISOString())
     : selectableConnection ? providerConnections(locals.env.DB,provider) : Promise.resolve([]);
   const invalidConnection = invalidConnectionParameter ||
-    (openRouter && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
+    ((openRouter || moonshot) && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
   const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods,
     connectionId: invalidConnection ? null : connectionId, selectableConnection, invalidConnection };
   if (invalidConnection) {
     const connections = await accounts;
-    const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined };
+    const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined,
+      reportingTimeZone: moonshot ? 'Asia/Shanghai' as const : undefined };
     return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null };
   }
   if (period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&
