@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { accountKey, anthropicAnalyticsCostRef, moonshotDailyCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { linkContractCharge, listEligibleCharges, saveContract } from '../src/lib/server/contracts.ts';
 import * as forecasts from '../src/lib/server/fixed-cost-forecast.ts';
 
@@ -80,8 +81,8 @@ function fixture() {
     async load(at = now) {
       const before = reads;
       const report = await forecasts.loadDashboardForecast(db, { now:at });
-      // Three existing usage feeds, one bounded Cloudflare receipt query, and two contract lookups.
-      assert.equal(reads - before, 6);
+      // Three existing usage feeds, one receipt query each for Cloudflare and Moonshot, and two contract lookups.
+      assert.equal(reads - before, 7);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -100,7 +101,9 @@ test('shows original-currency manual renewals even when the month has no eligibl
     rows: [], truncated: false, more: false, fixed: { totals: [], truncated: false, more: false },
     ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
     openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
-    cloudflareCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],misalignedCurrencies:[]}
+    cloudflareCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],misalignedCurrencies:[]},
+    moonshotCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],
+      reportingPeriod:{timeZone:'Asia/Shanghai',periodStart:'2028-02-01',periodEnd:'2028-03-01'}}
   });
   await f.manual('EUR', { amount: '9007199254740993.123456789' });
   await f.manual('EUR', { amount: '0.000000001' });
@@ -111,6 +114,41 @@ test('shows original-currency manual renewals even when the month has no eligibl
     totals: [{ currency: 'EUR', billed: money('0', 'EUR'), scheduled: money('9007199254740993.12345679', 'EUR'), unresolved: 0 }],
     truncated: false, more: false
   });
+});
+
+test('Moonshot keeps its reporting month on dashboard and full forecasts and leaves contracts separate', async () => {
+  using f = fixture();
+  f.connect('kimi', 'moonshot');
+  const organization = await accountKey('moonshot', 'global/test-org');
+  const bill = f.sqlite.prepare(`INSERT INTO cost_records
+    (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
+     charge_period_start,charge_period_end,reported_cost,reported_date,metric_id,grain,scope,completeness,observed_at)
+    VALUES ('kimi',?,'moonshot/1','provider_api','https://platform.kimi.ai/docs/admin-api/billing-daily-bills',?,'USD',
+      ?,?,?,?,?, 'daily','account','complete',?)`);
+  for (const [date,amount] of [['2028-02-01','0'],['2028-02-02','1.00001'],['2028-02-03','2.00002']] as const) {
+    const day = moonshotReportingDay(date);
+    bill.run(JSON.stringify([moonshotDailyCharge,organization,date]),organization,day.periodStart,day.periodEnd,amount,date,
+      moonshotDailyCharge,day.readyAt);
+  }
+  const at = new Date('2028-02-04T15:00:00.000Z');
+  const reportingPeriod = {timeZone:'Asia/Shanghai',periodStart:'2028-02-01',periodEnd:'2028-03-01'};
+  const dashboard = await forecasts.loadDashboardForecast(f.db,{now:at});
+  const full = await forecasts.loadMonthlyForecastWithContracts(f.db,{now:at,connectionId:'kimi'});
+  assert.deepEqual(dashboard.moonshotCoverage,full.moonshotCoverage);
+  assert.deepEqual(full.moonshotCoverage.reportingPeriod,reportingPeriod);
+  assert.equal(full.moonshotCoverage.expectedThrough,'2028-02-04');
+  assert.deepEqual(dashboard.rows[0]?.reportingPeriod,reportingPeriod);
+  assert.deepEqual(full.rows[0]?.reportingPeriod,reportingPeriod);
+  assert.equal(dashboard.rows[0]?.method,'shanghai_daily_reported_cost_run_rate');
+  assert.deepEqual(dashboard.rows[0]?.forecast,{amount:'29.00029',currency:'USD'});
+  assert.deepEqual(dashboard.rows[0]?.forecast,full.rows[0]?.forecast);
+  assert.equal(full.rows[0]?.fixedCosts,null);
+
+  const rollover = await forecasts.loadMonthlyForecastWithContracts(f.db,{now:new Date('2028-02-29T16:00:00.000Z'),connectionId:'kimi'});
+  assert.equal(rollover.periodStart,'2028-02-01');
+  assert.deepEqual(rollover.moonshotCoverage.reportingPeriod,{timeZone:'Asia/Shanghai',periodStart:'2028-03-01',periodEnd:'2028-04-01'});
+  assert.equal(rollover.moonshotCoverage.state,'waiting_for_period');
+  assert.deepEqual(rollover.rows,[]);
 });
 
 test('counts a matched charge once and leaves changed fees out of account projections and fixed totals', async () => {

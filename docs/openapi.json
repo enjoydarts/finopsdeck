@@ -787,8 +787,8 @@
     "/api/v1/forecast": {
       "get": {
         "operationId": "listForecasts",
-        "summary": "Get forecasts for the current UTC month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, and Cloudflare Pay-as-you-go metered BilledCost. OCI, OpenAI and Cloudflare each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. The Cloudflare forecast is an experimental metered usage estimate. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "summary": "Get forecasts for the current reporting month",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, and Moonshot organization daily bills. OCI, OpenAI and Cloudflare each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -802,7 +802,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Forecast series and end-exclusive UTC month boundaries.",
+            "description": "Forecast series and end-exclusive reporting boundaries. Metadata periodStart and periodEnd identify the UTC month used by other forecasts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -828,7 +828,8 @@
                         "truncated",
                         "ociCoverage",
                         "openaiCoverage",
-                        "cloudflareCoverage"
+                        "cloudflareCoverage",
+                        "moonshotCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -867,6 +868,9 @@
                         },
                         "cloudflareCoverage": {
                           "$ref": "#/components/schemas/CloudflareForecastCoverage"
+                        },
+                        "moonshotCoverage": {
+                          "$ref": "#/components/schemas/MoonshotForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1314,9 +1318,10 @@
         "name": "connectionId",
         "in": "query",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         },
-        "description": "Filter by connection identifier. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection for that provider."
+        "description": "Filter by connection UUID. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection. Moonshot requires one eligible organization scope."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -3526,7 +3531,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 31,
-            "description": "Distinct comparable UTC days with a recorded reading."
+            "description": "Distinct comparable reporting days with a recorded reading."
           },
           "scenarioRange": {
             "anyOf": [
@@ -3581,7 +3586,7 @@
           "observedThrough": {
             "type": "string",
             "format": "date",
-            "description": "End-exclusive UTC date of the last eligible observed day. Earlier days can still have gaps."
+            "description": "End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps."
           },
           "lastObservedAt": {
             "type": "string",
@@ -3593,7 +3598,8 @@
             "enum": [
               "utc_daily_usage_run_rate",
               "utc_daily_reported_cost_run_rate",
-              "utc_daily_metered_cost_run_rate"
+              "utc_daily_metered_cost_run_rate",
+              "shanghai_daily_reported_cost_run_rate"
             ]
           },
           "fixedCosts": {
@@ -3679,7 +3685,106 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI and OpenAI reported cost forecasts have null because charge overlap is unresolved."
+            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI, OpenAI and Moonshot reported cost forecasts keep contract totals separate."
+          },
+          "reportingPeriod": {
+            "$ref": "#/components/schemas/MoonshotForecastPeriod",
+            "description": "Present on Moonshot rows. Otherwise the UTC periods in the response metadata apply."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MoonshotForecastPeriod": {
+        "type": "object",
+        "required": [
+          "timeZone",
+          "periodStart",
+          "periodEnd"
+        ],
+        "properties": {
+          "timeZone": {
+            "const": "Asia/Shanghai"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive start of the Shanghai calendar month."
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date",
+            "description": "Exclusive end of the Shanghai calendar month."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MoonshotForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies",
+          "reportingPeriod"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive date of the expected Shanghai reporting days. Each bill is ready at 07:00 the following day."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "maxItems": 1
+          },
+          "reportingPeriod": {
+            "$ref": "#/components/schemas/MoonshotForecastPeriod"
           }
         },
         "additionalProperties": false

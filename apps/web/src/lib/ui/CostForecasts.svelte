@@ -11,7 +11,7 @@
     params: [string, string][];
   };
 
-  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope }: {
+  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope, moonshotScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -20,6 +20,7 @@
     scopeParams: [string, string][];
     openaiScope: ScopePicker;
     cloudflareScope: ScopePicker & { historyHref: string | null };
+    moonshotScope: ScopePicker;
   } = $props();
 
   const reasonKeys = {
@@ -46,27 +47,48 @@
     unavailable: 'forecast.cloudflareUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const moonshotStates = {
+    ambiguous_scope: 'forecast.moonshotAmbiguous',
+    waiting_for_period: 'forecast.moonshotWaiting',
+    unavailable: 'forecast.moonshotUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const methodKeys = {
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
-    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate'
+    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate',
+    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate'
   } as const;
+  const calendarTimeZone = 'UTC';
   let ociCoverage = $derived(report.ociCoverage);
   let openaiCoverage = $derived(report.openaiCoverage);
   let cloudflareCoverage = $derived(report.cloudflareCoverage);
+  let moonshotCoverage = $derived(report.moonshotCoverage);
+  let showUtcPeriod = $derived(moonshotCoverage.state === 'no_connection' ||
+    [ociCoverage, openaiCoverage, cloudflareCoverage].some(coverage => coverage.state !== 'no_connection') ||
+    report.rows.some(row => !row.reportingPeriod));
   let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
     !cloudflareCoverage.misalignedCurrencies.includes(currency)));
   let showExpectedDay = $derived(ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length > 0 ||
     report.rows.some(row => row.providerId === 'oci' && row.forecast === null));
   let currencyList = $derived(new Intl.ListFormat(locale));
-  let monthFormat = $derived(new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: 'UTC' }));
+  let monthFormat = $derived(new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', timeZone: calendarTimeZone }));
   let hasFixedCosts = $derived(report.rows.some(row => row.fixedCosts !== null));
+  let hasLocalPeriod = $derived(report.rows.some(row => row.reportingPeriod));
   const lastIncludedDay = (end: string) => new Date(Date.parse(end) - 86_400_000).toISOString().slice(0, 10);
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
 </script>
 
-{#snippet scopePicker(parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection',
-  label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection', scope: ScopePicker)}
+{#snippet reportingPeriod(period: typeof moonshotCoverage.reportingPeriod)}
+  {@const end = lastIncludedDay(period.periodEnd)}
+  <time datetime={period.periodStart}>{formatCalendarDate(locale, period.periodStart)}</time>
+  – <time datetime={end}>{formatCalendarDate(locale, end)}</time> · {period.timeZone}
+{/snippet}
+
+{#snippet scopePicker(
+  parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection' | 'moonshotForecastConnection',
+  label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection' | 'forecast.moonshotConnection',
+  scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     <form method="GET" action="/costs#forecast-title" class="scope-picker">
@@ -94,12 +116,17 @@
 {/snippet}
 
 <section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
-  data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}>
+  data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}
+  data-moonshot-forecast-state={moonshotCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
-    <time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
+    {#if showUtcPeriod}
+      <span><time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
+        {#if moonshotCoverage.state !== 'no_connection'} · {calendarTimeZone}{/if}
+      </span>
+    {/if}
   </header>
-  <p class="panel-note">{t(locale, 'forecast.description')}</p>
+  <p class="panel-note">{t(locale, moonshotCoverage.state === 'no_connection' ? 'forecast.description' : 'forecast.calendarDescription')}</p>
   {#if hasFixedCosts}<p class="panel-note">{t(locale, 'contracts.forecastHelp')}</p>{/if}
   {@render scopePicker('forecastConnection', 'forecast.ociConnection', {choices, selected, invalid: invalidSelection, params: scopeParams})}
   {#if invalidSelection}
@@ -197,13 +224,52 @@
   {:else if !report.truncated && cloudflareScope.selected}
     <p class="panel-note" role="status">{t(locale, 'forecast.cloudflareConnectionMissing')}</p>
   {/if}
+  {@render scopePicker('moonshotForecastConnection', 'forecast.moonshotConnection', moonshotScope)}
+  {#if moonshotScope.invalid}
+    <p class="panel-note" role="status">{t(locale, 'forecast.moonshotInvalidSelection')}</p>
+  {/if}
+  {#if !report.truncated && moonshotCoverage.state !== 'no_connection'}
+    <p class="panel-note">
+      {providerText(locale, 'moonshot', 'name')} · {@render reportingPeriod(moonshotCoverage.reportingPeriod)}
+    </p>
+    {#if moonshotCoverage.state !== 'ready'}
+      <p class="panel-note" role="status">{t(locale, moonshotStates[moonshotCoverage.state])}</p>
+    {/if}
+    {#if moonshotCoverage.unavailableCurrencies.length}
+      <p class="panel-note" role="status" data-moonshot-unavailable-currencies={moonshotCoverage.unavailableCurrencies.join(',')}>
+        {t(locale, 'forecast.moonshotUnavailableCurrencies')} · {currencyList.format(moonshotCoverage.unavailableCurrencies)}
+      </p>
+    {/if}
+    <p class="panel-note">{t(locale, 'forecast.moonshotPolicy')}</p>
+    {#if moonshotCoverage.expectedThrough}
+      {@const expectedDay = lastIncludedDay(moonshotCoverage.expectedThrough)}
+      <p class="panel-note">{t(locale, 'forecast.moonshotExpectedDay')} ·
+        <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time> · {moonshotCoverage.reportingPeriod.timeZone}
+        {#if moonshotCoverage.state === 'ready' && moonshotCoverage.connection}
+          · <a href={'/dashboards/moonshot?' + new URLSearchParams({
+            connection: moonshotCoverage.connection.id, section: 'billing',
+            from: moonshotCoverage.reportingPeriod.periodStart, to: expectedDay
+          })}>{t(locale, 'costChanges.source')}</a>
+        {/if}
+      </p>
+    {/if}
+    {#if moonshotCoverage.connection && moonshotCoverage.state !== 'ready'}
+      <p class="panel-note">
+        <a href={'/connections/' + encodeURIComponent(moonshotCoverage.connection.id)}>{moonshotCoverage.connection.label}</a>
+      </p>
+    {/if}
+  {:else if !report.truncated && moonshotScope.selected}
+    <p class="panel-note" role="status">{t(locale, 'forecast.moonshotConnectionMissing')}</p>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
     {#if (ociCoverage.state === 'ready' || (ociCoverage.state === 'no_connection' && !selected)) &&
       (openaiCoverage.state === 'ready' || (openaiCoverage.state === 'no_connection' && !openaiScope.selected && !openaiScope.invalid)) &&
       (cloudflareCoverage.state === 'ready' ||
-        (cloudflareCoverage.state === 'no_connection' && !cloudflareScope.selected && !cloudflareScope.invalid))}
+        (cloudflareCoverage.state === 'no_connection' && !cloudflareScope.selected && !cloudflareScope.invalid)) &&
+      (moonshotCoverage.state === 'ready' ||
+        (moonshotCoverage.state === 'no_connection' && !moonshotScope.selected && !moonshotScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
     {/if}
   {:else}
@@ -214,7 +280,7 @@
           <tr>
             <th scope="col">{t(locale, 'common.connection')}</th>
             <th scope="col">{t(locale, 'metric.metric')}</th>
-            <th scope="col">{t(locale, 'forecast.observedThrough')}</th>
+            <th scope="col">{t(locale, hasLocalPeriod ? 'forecast.observedThroughLocal' : 'forecast.observedThrough')}</th>
             <th scope="col">{t(locale, 'metric.days')}</th>
             <th scope="col">{t(locale, 'metric.forecast')}</th>
             {#if hasFixedCosts}<th scope="col">{t(locale,'contracts.monthEndTotal')}</th>{/if}
@@ -227,7 +293,9 @@
             {@const range = row.fixedCosts ? row.fixedCosts.scenarioRange : row.scenarioRange}
             {@const lastDay = lastIncludedDay(row.observedThrough)}
             <tr data-forecast-provider={row.providerId} data-forecast-connection={row.connectionId}
-              data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}>
+              data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}
+              data-forecast-period-start={row.reportingPeriod?.periodStart} data-forecast-period-end={row.reportingPeriod?.periodEnd}
+              data-forecast-period-time-zone={row.reportingPeriod?.timeZone}>
               <td><a href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a></td>
               <td>
                 {providerText(locale, row.providerId, row.metricId)}
@@ -241,8 +309,12 @@
                 </span>
               </td>
               <td><time datetime={lastDay}>{formatCalendarDate(locale, lastDay)}</time>
+                {#if hasLocalPeriod} · {row.reportingPeriod?.timeZone ?? calendarTimeZone}{/if}
+                {#if row.reportingPeriod}
+                  <span class="table-secondary">{@render reportingPeriod(row.reportingPeriod)}</span>
+                {/if}
                 <span class="table-secondary">{t(locale,'common.updated')} ·
-                  <time datetime={row.lastObservedAt}>{formatDateTime(locale,'UTC',row.lastObservedAt)}</time>
+                  <time datetime={row.lastObservedAt}>{formatDateTime(locale, row.reportingPeriod?.timeZone ?? calendarTimeZone, row.lastObservedAt)}</time>
                 </span>
               </td>
               <td>{formatNumber(locale,row.observedDays)}</td>

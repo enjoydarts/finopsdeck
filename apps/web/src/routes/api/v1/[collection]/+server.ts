@@ -75,7 +75,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
         connectionId:connectionId?.toLowerCase() }), meta: { asOf } });
     }
     case 'forecast': {
-      if (window) return invalid();
+      if (window || query.getAll('connectionId').length > 1 || !z.uuid().optional().safeParse(connectionId).success) return invalid();
       const { rows, ...summary } = await loadMonthlyForecastWithContracts(db, { connectionId,now });
       const end = page.offset + page.limit;
       return json({

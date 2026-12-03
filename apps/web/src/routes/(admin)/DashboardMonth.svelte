@@ -45,10 +45,17 @@
     unavailable: 'forecast.cloudflareUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const moonshotForecastStates = {
+    ambiguous_scope: 'forecast.moonshotAmbiguous',
+    waiting_for_period: 'forecast.moonshotWaiting',
+    unavailable: 'forecast.moonshotUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
   const forecastMethodKeys = {
     utc_daily_usage_run_rate: 'dashboard.forecastVariable',
     utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
-    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate'
+    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate',
+    shanghai_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate'
   } as const;
   const breakdownDimensions = ['services', 'projects'] as const;
   const breakdownLabels = {
@@ -71,11 +78,15 @@
   });
   let monthFormat = $derived(new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: calendarTimeZone }));
   let currencyList = $derived(new Intl.ListFormat(locale));
+  let showUtcForecastPeriod = $derived(forecast && (forecast.moonshotCoverage.state === 'no_connection' ||
+    [forecast.ociCoverage, forecast.openaiCoverage, forecast.cloudflareCoverage].some(coverage => coverage.state !== 'no_connection') ||
+    forecast.rows.some(row => !row.reportingPeriod)));
   type Window = NonNullable<DashboardCostComparisonReport['windows']>['current'];
   type Dimension = (typeof breakdownDimensions)[number];
   type Breakdown = NonNullable<DashboardCostComparisonReport['breakdowns']>[string][Dimension];
   type BreakdownAmounts = Extract<Breakdown, { state: 'ready' }>['residual'];
   type ForecastRow = DashboardForecastReport['rows'][number];
+  type ReportingPeriod = DashboardForecastReport['moonshotCoverage']['reportingPeriod'];
   type ScenarioRange = NonNullable<ForecastRow['scenarioRange']>;
 
   function costsHref(report: DashboardCostComparisonReport, scope?: { dimension: Dimension; currency: string }) {
@@ -87,11 +98,11 @@
     return '/costs/changes?' + query;
   }
 
-  function providerSourceHref(provider: 'openai' | 'moonshot', connectionId: string, windows: DashboardCostComparisonReport['windows']) {
+  function providerSourceHref(provider: 'openai' | 'moonshot', connectionId: string, from?: string, through?: string) {
     const query = new URLSearchParams({ connection: connectionId });
-    if (windows) {
-      query.set('from', windows.previous.start.slice(0, 10));
-      query.set('to', inclusiveEnd(windows.current.end));
+    if (from && through) {
+      query.set('from', from.slice(0, 10));
+      query.set('to', inclusiveEnd(through));
     }
     if (provider === 'moonshot') query.set('section', 'billing');
     return '/dashboards/' + provider + '?' + query;
@@ -158,6 +169,10 @@
     <span aria-hidden="true"> – </span>
     <time datetime={end}>{formatCalendarDate(locale, end)}</time>
   {/if}
+{/snippet}
+
+{#snippet reportingPeriod(period: ReportingPeriod)}
+  {@render dates({start: period.periodStart, end: period.periodEnd})} · {period.timeZone}
 {/snippet}
 
 {#snippet range(scenario: ScenarioRange)}
@@ -280,7 +295,7 @@
               {#if moonshot}<p class="secondary">{t(locale, 'costChanges.moonshotReporting')}</p>{/if}
               {#if report.connection}
                 <a class="secondary" href={report.provider === 'openai' || report.provider === 'moonshot'
-                  ? providerSourceHref(report.provider, report.connection.id, report.windows)
+                  ? providerSourceHref(report.provider, report.connection.id, report.windows?.previous.start, report.windows?.current.end)
                   : '/connections/' + encodeURIComponent(report.connection.id)}>{report.connection.label}</a>
               {/if}
             </div>
@@ -374,11 +389,12 @@
 
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
-    data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}>
+    data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}
+    data-moonshot-forecast-state={forecast?.moonshotCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
-        {#if forecast}
+        {#if forecast && showUtcForecastPeriod}
           <p><time datetime={forecast.periodStart.slice(0, 7)}>{monthFormat.format(Date.parse(forecast.periodStart))}</time>
             · {calendarTimeZone}</p>
         {/if}
@@ -391,6 +407,7 @@
       {@const ociCoverage = forecast.ociCoverage}
       {@const openaiCoverage = forecast.openaiCoverage}
       {@const cloudflareCoverage = forecast.cloudflareCoverage}
+      {@const moonshotCoverage = forecast.moonshotCoverage}
       {@const cloudflareUnavailable = cloudflareCoverage.unavailableCurrencies.filter(currency =>
         !cloudflareCoverage.misalignedCurrencies.includes(currency))}
       <div class="month-group">
@@ -475,12 +492,44 @@
             </p>
           {/if}
         {/if}
+        {#if !forecast.truncated && moonshotCoverage.state !== 'no_connection'}
+          <p class="secondary">
+            {providerName(locale, 'moonshot')} · {@render reportingPeriod(moonshotCoverage.reportingPeriod)}
+          </p>
+          {#if moonshotCoverage.state !== 'ready'}
+            <p class="secondary" role="status">{t(locale, moonshotForecastStates[moonshotCoverage.state])}</p>
+          {/if}
+          {#if moonshotCoverage.unavailableCurrencies.length}
+            <p class="secondary" role="status" data-moonshot-unavailable-currencies={moonshotCoverage.unavailableCurrencies.join(',')}>
+              {t(locale, 'forecast.moonshotUnavailableCurrencies')} · {currencyList.format(moonshotCoverage.unavailableCurrencies)}
+            </p>
+          {/if}
+          <p class="secondary">{t(locale, 'forecast.moonshotPolicy')}</p>
+          {#if moonshotCoverage.expectedThrough}
+            {@const expectedDay = inclusiveEnd(moonshotCoverage.expectedThrough)}
+            <p class="secondary">{t(locale, 'forecast.moonshotExpectedDay')} ·
+              <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time> · {moonshotCoverage.reportingPeriod.timeZone}
+              {#if moonshotCoverage.state === 'ready' && moonshotCoverage.connection}
+                · <a href={providerSourceHref('moonshot', moonshotCoverage.connection.id,
+                  moonshotCoverage.reportingPeriod.periodStart, moonshotCoverage.expectedThrough)}>{t(locale, 'costChanges.source')}</a>
+              {/if}
+            </p>
+          {/if}
+          {#if (moonshotCoverage.state === 'ambiguous_scope' || moonshotCoverage.state === 'too_many') && !moonshotCoverage.connection}
+            <p class="secondary"><a href="/costs#forecast-title">{t(locale, 'forecast.moonshotConnection')}</a></p>
+          {:else if moonshotCoverage.connection && moonshotCoverage.state !== 'ready'}
+            <p class="secondary">
+              <a href={'/connections/' + encodeURIComponent(moonshotCoverage.connection.id)}>{moonshotCoverage.connection.label}</a>
+            </p>
+          {/if}
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
           {#if (ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection') &&
             (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection') &&
-            (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection')}
+            (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection') &&
+            (moonshotCoverage.state === 'ready' || moonshotCoverage.state === 'no_connection')}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}
@@ -492,7 +541,9 @@
               {@const lastDay = inclusiveEnd(row.observedThrough)}
               {@const combined = row.fixedCosts?.monthEndTotal}
               <li class="month-item" data-forecast-provider={row.providerId} data-forecast-connection={row.connectionId}
-                data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}>
+                data-forecast-currency={row.currency} data-forecast-method={row.method} data-forecast-amount={row.forecast?.amount}
+                data-forecast-period-start={row.reportingPeriod?.periodStart} data-forecast-period-end={row.reportingPeriod?.periodEnd}
+                data-forecast-period-time-zone={row.reportingPeriod?.timeZone}>
                 <div class="group-heading">
                   <div>
                     <a class="record-name" href={'/connections/' + encodeURIComponent(row.connectionId)}>{row.connectionLabel}</a>
@@ -528,12 +579,17 @@
                   {/if}
                 </dl>
                 <p class="secondary">
-                  {t(locale, 'forecast.observedThrough')} · <time datetime={lastDay}>{formatCalendarDate(locale, lastDay)}</time>
+                  {t(locale, row.reportingPeriod ? 'forecast.observedThroughLocal' : 'forecast.observedThrough')} ·
+                  <time datetime={lastDay}>{formatCalendarDate(locale, lastDay)}</time>
+                  {#if row.reportingPeriod} · {row.reportingPeriod.timeZone}{/if}
                   · {t(locale, 'metric.days')} {formatNumber(locale, row.observedDays)}
                 </p>
+                {#if row.reportingPeriod}
+                  <p class="secondary">{@render reportingPeriod(row.reportingPeriod)}</p>
+                {/if}
                 <p class="secondary">
                   {t(locale, 'common.updated')} ·
-                  <time datetime={row.lastObservedAt}>{formatDateTime(locale, calendarTimeZone, row.lastObservedAt)}</time>
+                  <time datetime={row.lastObservedAt}>{formatDateTime(locale, row.reportingPeriod?.timeZone ?? calendarTimeZone, row.lastObservedAt)}</time>
                   · <a href={row.sourceRef} aria-label={t(locale, 'common.docs') + ' · ' + providerName(locale, row.providerId)}>
                     {t(locale, 'common.docs')}
                   </a>
@@ -547,7 +603,13 @@
     {/if}
     <div class="month-group">
       <div class="group-heading">
-        <h3>{t(locale, 'contracts.cashSchedule')}</h3>
+        <div>
+          <h3>{t(locale, 'contracts.cashSchedule')}</h3>
+          {#if forecast && !showUtcForecastPeriod}
+            <p class="secondary"><time datetime={forecast.periodStart.slice(0, 7)}>{monthFormat.format(Date.parse(forecast.periodStart))}</time>
+              · {calendarTimeZone}</p>
+          {/if}
+        </div>
         <a href="/costs/contracts">{t(locale, 'contracts.title')}</a>
       </div>
       {#if forecast}

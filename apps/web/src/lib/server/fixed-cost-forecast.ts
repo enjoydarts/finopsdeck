@@ -44,7 +44,7 @@ interface VariableForecast {
 
 type CurrentForecastRow = Awaited<ReturnType<typeof loadCurrentForecasts>>['rows'][number];
 type DashboardForecastRow = Pick<CurrentForecastRow, 'connectionId' | 'connectionLabel' | 'providerId' | 'currency'
-  | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason' | 'method' | 'sourceRef'> & {
+  | 'forecast' | 'scenarioRange' | 'observedDays' | 'observedThrough' | 'lastObservedAt' | 'reason' | 'method' | 'sourceRef' | 'reportingPeriod'> & {
   fixedCosts: ReturnType<typeof addFixedCosts>;
 };
 
@@ -57,6 +57,7 @@ export interface DashboardForecastReport {
   ociCoverage: ReportedForecastCoverage;
   openaiCoverage: ReportedForecastCoverage;
   cloudflareCoverage: CloudflareForecastCoverage;
+  moonshotCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['moonshotCoverage'];
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -171,11 +172,13 @@ export async function loadDashboardForecast(db: D1Database, { now }: { now: Date
     currency: row.currency, method:row.method, sourceRef:row.sourceRef, forecast: row.forecast,
     scenarioRange: row.scenarioRange, observedDays: row.observedDays,
     observedThrough: row.observedThrough, lastObservedAt: row.lastObservedAt, reason: row.reason,
+    ...(row.reportingPeriod ? {reportingPeriod:row.reportingPeriod} : {}),
     fixedCosts: supportsFixedCosts(row) ? addFixedCosts(row,fixed) : null
   }));
   return {
     periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
     openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
+    moonshotCoverage: variable.moonshotCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

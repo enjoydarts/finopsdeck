@@ -20,6 +20,9 @@ const otherId = '0b000000-0000-4000-8000-000000000002';
 const projectId = '0b000000-0000-4000-8000-000000000003';
 const projectNextId = '0b000000-0000-4000-8000-000000000004';
 const sourceRef = 'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
+const reportingPeriod = {timeZone:'Asia/Shanghai', periodStart:'2026-03-01', periodEnd:'2026-04-01'};
+const forecastMethod = 'shanghai_daily_reported_cost_run_rate';
+const moonshotRows = report => report.data.filter(row => row.providerId === 'moonshot');
 
 function workerFixture(entrypoint) {
   return `
@@ -33,7 +36,7 @@ function workerFixture(entrypoint) {
       static now() { return context.getStore()?.state.at_ms ?? ActualDate.now(); }
     };
     const clocked = name => async (event, env, ctx) => {
-      const state = await env.DB.prepare('SELECT at_ms, latest_amount, organization FROM fixture_state').first();
+      const state = await env.DB.prepare('SELECT at_ms, latest_amount, fourth_amount, organization FROM fixture_state').first();
       return context.run({env, state}, () => worker[name](event, env, ctx));
     };
     export default {...worker, fetch:clocked('fetch'), queue:clocked('queue')};
@@ -43,7 +46,9 @@ function workerFixture(entrypoint) {
       ['2026-02-02T16:00:00.000Z', ['2026-02-02', '2026-02-01T16:00:00.000Z', 250001]],
       ['2026-02-28T16:00:00.000Z', ['2026-02-28', '2026-02-27T16:00:00.000Z', 125001]],
       ['2026-03-01T16:00:00.000Z', ['2026-03-01', '2026-02-28T16:00:00.000Z', 0]],
-      ['2026-03-02T16:00:00.000Z', ['2026-03-02', '2026-03-01T16:00:00.000Z', 625005]]
+      ['2026-03-02T16:00:00.000Z', ['2026-03-02', '2026-03-01T16:00:00.000Z', 625005]],
+      ['2026-03-03T16:00:00.000Z', ['2026-03-03', '2026-03-02T16:00:00.000Z', 274995]],
+      ['2026-03-04T16:00:00.000Z', ['2026-03-04', '2026-03-03T16:00:00.000Z', 100000]]
     ]);
     const root = '/v1/admin/organizations';
     const envelope = data => Response.json({data, has_more:false, next:null});
@@ -73,7 +78,7 @@ function workerFixture(entrypoint) {
       }
       switch (url.pathname.slice(root.length)) {
         case '/billings/daily_bills': {
-          const total = date === '2026-03-02' ? state.latest_amount : amount;
+          const total = date === '2026-03-02' ? state.latest_amount : date === '2026-03-04' ? state.fourth_amount : amount;
           if (total === null) return envelope([]);
           const recharge = total > 0 ? 5 : 0;
           return envelope([{date, total_fee:total, recharge_fee:recharge, voucher_fee:total-recharge, model_details:[]}]);
@@ -96,13 +101,29 @@ function assertTotals(report, currency, current, previous, delta) {
     [[currency, current, previous, delta]]);
 }
 
-test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Overview, REST and MCP', {timeout:60_000}, async () => {
+function assertForecastRow(html, {connectionId:id, currency, forecast, observedThrough}) {
+  assert.match(html, /data-moonshot-forecast-state="ready"/);
+  const rows = html.match(/<(tr|li)\b[^>]+data-forecast-provider="moonshot"[^>]*>[\s\S]*?<\/\1>/g) ?? [];
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  for (const [name,value] of Object.entries({connection:id,currency,method:forecastMethod,
+    'period-start':reportingPeriod.periodStart,'period-end':reportingPeriod.periodEnd,'period-time-zone':reportingPeriod.timeZone})) {
+    assert.ok(row.includes(`data-forecast-${name}="${value}"`), name);
+  }
+  if (forecast) assert.ok(row.includes(`data-forecast-amount="${forecast.amount}"`));
+  else assert.doesNotMatch(row, /data-forecast-amount=/);
+  const lastDay = new Date(Date.parse(observedThrough) - 86_400_000).toISOString().slice(0,10);
+  assert.ok(row.includes(`datetime="${lastDay}"`));
+  assert.match(row, />[^<]*Asia\/Shanghai/);
+}
+
+test('Moonshot Admin API imports drive Shanghai-day comparisons and month-end forecasts across Costs, Overview, REST and MCP', {timeout:60_000}, async () => {
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-moonshot-compare-'));
   const bundle = join(root, 'worker');
   const configPath = join(root, 'wrangler.json');
   const fixture = join(bundle, 'upstream-fixture.mjs');
-  await cp(dirname(built), bundle, {recursive:true});
+  await cp(dirname(built), bundle, {recursive:true, filter:path => !basename(path).startsWith('.dev.vars')});
   await writeFile(fixture, workerFixture(config.main));
   config.main = fixture;
   config.assets.directory = resolve(dirname(built), config.assets.directory);
@@ -121,9 +142,9 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
       await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
     }
     await DB.batch([
-      DB.prepare('CREATE TABLE fixture_state (at_ms INTEGER NOT NULL, latest_amount INTEGER, organization TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_state (at_ms INTEGER NOT NULL, latest_amount INTEGER, fourth_amount INTEGER, organization TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_reads (origin TEXT NOT NULL, path TEXT NOT NULL, query TEXT NOT NULL)'),
-      DB.prepare('INSERT INTO fixture_state VALUES (?, 625005, ?)').bind(Date.parse(beforeRelease), 'test-org'),
+      DB.prepare('INSERT INTO fixture_state VALUES (?, 625005, 100000, ?)').bind(Date.parse(beforeRelease), 'test-org'),
       DB.prepare('INSERT INTO fx_ecb_refresh (id, next_at) VALUES (1, ?)').bind(Date.parse('2026-03-04T00:00:00Z')),
       DB.prepare(`INSERT INTO fx_rates VALUES
         ('CNY','USD','2026-02-28','0.1','Synthetic stored rate'),
@@ -150,12 +171,12 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
       assert.equal(result.type, status === 200 ? 'success' : 'failure', path);
       return result;
     };
-    const created = await action('/settings?/createToken', {label:'Moonshot Worker integration', days:'1'});
+    const created = await action('/settings?/createToken', {label:'Moonshot Worker integration', days:'7'});
     const values = JSON.parse(created.data);
     const bearer = {authorization:'Bearer ' + values[values[0].token]};
     const seedConnection = async (id, label, region) => DB.batch([
       DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
-        VALUES (?,'moonshot',?,'connected',?,?)`).bind(id, label, beforeRelease, Date.parse('2026-03-04T00:00:00Z')),
+        VALUES (?,'moonshot',?,'connected',?,?)`).bind(id, label, beforeRelease, Date.parse('2026-03-10T00:00:00Z')),
       DB.prepare('INSERT INTO credentials (connection_id, encrypted) VALUES (?, ?)')
         .bind(id, await encryptCredentials(encryptionKey, id, {apiKey, region}))
     ]);
@@ -198,17 +219,47 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
       if (response.status !== 200) assert.equal(response.status, 200, await response.text());
       return (await response.json()).data;
     };
-    const mcpRequest = (selection = args, authorization = bearer) => request('/mcp', {method:'POST',
+    const mcpTool = (name, selection, authorization = bearer) => request('/mcp', {method:'POST',
       headers:{...authorization, 'content-type':'application/json', accept:'application/json, text/event-stream'},
-      body:JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name:'get_cost_changes', arguments:selection}})
+      body:JSON.stringify({jsonrpc:'2.0', id:1, method:'tools/call', params:{name, arguments:selection}})
     });
-    const mcp = async (selection = args) => {
-      const response = await mcpRequest(selection);
+    const mcpRequest = (selection, authorization) => mcpTool('get_cost_changes', selection, authorization);
+    const mcpData = async response => {
       assert.equal(response.status, 200);
       const payload = await response.json();
       assert.ok(payload.result?.structuredContent?.data, JSON.stringify(payload));
       return payload.result.structuredContent.data;
     };
+    const mcp = async (selection = args) => mcpData(await mcpRequest(selection));
+    const forecastPath = '/api/v1/forecast';
+    const forecast = async id => {
+      const selection = id ? {connectionId:id} : {};
+      const path = id ? forecastPath + '?' + new URLSearchParams(selection) : forecastPath;
+      const response = await request(path, {headers:bearer});
+      if (response.status !== 200) assert.equal(response.status, 200, await response.text());
+      const report = await response.json();
+      const tool = await mcpData(await mcpTool('get_forecast', selection));
+      assert.deepEqual(report.data, tool.rows);
+      assert.deepEqual(report.meta.moonshotCoverage, tool.moonshotCoverage);
+      return report;
+    };
+
+    assert.equal((await request(forecastPath)).status, 401);
+    assert.equal((await mcpTool('get_forecast', {}, {})).status, 401);
+    await setClock('2026-02-28T16:00:00.000Z');
+    const rolledOver = await forecast();
+    assert.equal(rolledOver.meta.periodStart, '2026-02-01');
+    assert.deepEqual(rolledOver.meta.moonshotCoverage?.reportingPeriod, reportingPeriod);
+    assert.equal(rolledOver.meta.moonshotCoverage.state, 'waiting_for_period');
+    assert.deepEqual(moonshotRows(rolledOver), []);
+    for (const path of ['/costs','/']) {
+      const html = await browser(path);
+      const section = html.match(/<section\b[^>]+data-moonshot-forecast-state="waiting_for_period"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+      assert.match(section, /datetime="2026-03-01"/);
+      assert.match(section, /datetime="2026-03-31"/);
+      assert.match(section, /Asia\/Shanghai/);
+    }
+    await setClock(beforeRelease);
 
     for (const date of ['2026-02-01', '2026-02-02', '2026-02-28', '2026-03-01']) await importDay(date);
     const beforeState = await collectionState();
@@ -295,6 +346,86 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
     const waiting = await browser('/');
     assert.match(waiting, /data-comparison-provider="moonshot" data-comparison-state="waiting_for_period"/);
     assert.match(waiting, /Waiting for enough complete days in Asia\/Shanghai to compare with last month\./);
+
+    const thirdRelease = '2026-03-03T23:00:00.000Z';
+    const fourthRelease = '2026-03-04T23:00:00.000Z';
+    await DB.batch([
+      DB.prepare('UPDATE fx_ecb_refresh SET next_at=? WHERE id=1').bind(Date.parse('2026-03-10T00:00:00Z')),
+      DB.prepare(`INSERT INTO fixed_contracts
+        (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        VALUES ('0b000000-0000-4000-8000-000000000005','Synthetic Kimi fixed fee','connection',?,
+          'monthly','2026-03-01','2026-03-20','7.25','CNY','included')`).bind(connectionId)
+    ]);
+    await setClock('2026-03-03T22:59:59.999Z');
+    const twoDays = await forecast();
+    assert.equal(twoDays.meta.moonshotCoverage.expectedThrough, '2026-03-03');
+    assert.deepEqual(moonshotRows(twoDays).map(({observedDays,reason,forecast})=>[observedDays,reason,forecast]),
+      [[2,'insufficient_days',null]]);
+    assert.deepEqual(await collectionState(), atReleaseState);
+    await setClock(thirdRelease);
+    const missingThird = await forecast();
+    assert.equal(missingThird.meta.moonshotCoverage.expectedThrough, '2026-03-04');
+    assert.deepEqual(moonshotRows(missingThird).map(({observedDays,observedThrough,reason,forecast})=>
+      [observedDays,observedThrough,reason,forecast]), [[2,'2026-03-03','incomplete_history',null]]);
+    assert.deepEqual(await collectionState(), atReleaseState);
+    await importDay('2026-03-03');
+
+    const threeDayState = await collectionState();
+    const estimate = await forecast();
+    assert.deepEqual(estimate.meta.moonshotCoverage, {state:'ready',
+      connection:{id:connectionId,label:'Synthetic Kimi billing account'}, expectedThrough:'2026-03-04',
+      unavailableCurrencies:[], reportingPeriod});
+    const [projected] = moonshotRows(estimate);
+    assert.deepEqual(projected, {
+      connectionId, connectionLabel:'Synthetic Kimi billing account', providerId:'moonshot', resourceId:'account',
+      coverage:'account', metricId:'moonshot.daily_billed_fee', currency:'CNY', sourceRef, method:forecastMethod,
+      reportingPeriod, observedDays:3, observedThrough:'2026-03-04', lastObservedAt:thirdRelease,
+      forecast:{amount:'93',currency:'CNY'}, quality:'forecast', reason:'projected',
+      scenarioRange:{low:{amount:'9',currency:'CNY'}, high:{amount:'184.0014',currency:'CNY'}},
+      backtest:null, fixedCosts:null
+    });
+    for (const path of ['/costs','/']) assertForecastRow(await browser(path), projected);
+    assert.deepEqual(await collectionState(), threeDayState);
+
+    await setClock(fourthRelease);
+    const missingFourth = await forecast(connectionId);
+    assert.equal(missingFourth.meta.moonshotCoverage.expectedThrough, '2026-03-05');
+    assert.deepEqual(moonshotRows(missingFourth).map(({observedDays,observedThrough,reason,forecast,scenarioRange})=>
+      [observedDays,observedThrough,reason,forecast,scenarioRange]), [[3,'2026-03-04','incomplete_history',null,null]]);
+    assert.deepEqual(await collectionState(), threeDayState);
+    await importDay('2026-03-04');
+    const recordedFourth = moonshotRows(await forecast(connectionId));
+    assert.deepEqual(recordedFourth.map(({forecast,backtest})=>[forecast,backtest]),
+      [[{amount:'77.5',currency:'CNY'}, {scoredDays:1,meanAbsoluteError:{amount:'2',currency:'CNY'}}]]);
+
+    const reviseFourth = async amount => {
+      await DB.prepare('UPDATE fixture_state SET at_ms=at_ms+60000,fourth_amount=?').bind(amount).run();
+      await importDay('2026-03-04');
+    };
+    await reviseFourth(null);
+    const withdrawnState = await collectionState();
+    const withdrawnEstimate = await forecast(connectionId);
+    assert.deepEqual(moonshotRows(withdrawnEstimate).map(({observedDays,observedThrough,reason,forecast,scenarioRange,backtest})=>
+      [observedDays,observedThrough,reason,forecast,scenarioRange,backtest]), [[3,'2026-03-04','incomplete_history',null,null,null]]);
+    for (const path of ['/costs','/']) {
+      const html = await browser(path);
+      assertForecastRow(html, moonshotRows(withdrawnEstimate)[0]);
+      const links = [...html.matchAll(/href="(\/dashboards\/moonshot\?[^" ]+)"/g)]
+        .map(([,href]) => new URL(href.replaceAll('&amp;', '&'), base).searchParams);
+      assert.ok(links.some(query => query.get('connection') === connectionId && query.get('section') === 'billing' &&
+        query.get('from') === '2026-03-01' && query.get('to') === '2026-03-04'));
+      assert.doesNotMatch(html, /href="[^"]*#history-import-title"/);
+    }
+    assert.deepEqual(await collectionState(), withdrawnState);
+
+    await reviseFourth(0);
+    const restoredState = await collectionState();
+    const confirmedZero = moonshotRows(await forecast(connectionId));
+    assert.deepEqual(confirmedZero.map(({observedDays,observedThrough,forecast,scenarioRange})=>
+      [observedDays,observedThrough,forecast,scenarioRange]), [[4,'2026-03-05',{amount:'69.75',currency:'CNY'},
+      {low:{amount:'9',currency:'CNY'}, high:{amount:'177.75135',currency:'CNY'}}]]);
+    assertForecastRow(await browser('/costs'), confirmedZero[0]);
+    assert.deepEqual(await collectionState(), restoredState);
     await setClock(release);
 
     await seedConnection(otherId, 'Synthetic Kimi USD account', 'global');
@@ -319,6 +450,35 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
     const invalidTool = await mcpRequest({...args, connectionId:'invalid'});
     const invalidPayload = await invalidTool.json();
     assert.ok(invalidPayload.result?.isError || invalidPayload.error, JSON.stringify(invalidPayload));
+
+    await setClock(thirdRelease);
+    const beforeScopeReads = await collectionState();
+    const mixedScope = await forecast();
+    assert.equal(mixedScope.meta.moonshotCoverage.state, 'ambiguous_scope');
+    assert.deepEqual(moonshotRows(mixedScope), []);
+    for (const path of ['/costs','/']) {
+      const html = await browser(path);
+      assert.match(html, /data-moonshot-forecast-state="ambiguous_scope"/);
+      assert.doesNotMatch(html, /data-forecast-provider="moonshot"/);
+    }
+    const focusedPath = '/costs?moonshotForecastConnection=';
+    const scopeHtml = await browser(focusedPath + connectionId + '&cloudflareDate=2026-03-02');
+    assert.match(scopeHtml, /name="moonshotForecastConnection"/);
+    assert.match(scopeHtml, /name="cloudflareDate" value="2026-03-02"/);
+    assertForecastRow(scopeHtml, projected);
+    assert.deepEqual(moonshotRows(await forecast(connectionId)), [projected]);
+    const globalOnly = moonshotRows(await forecast(otherId));
+    assert.deepEqual(globalOnly.map(({connectionId,currency,observedDays,reason,sourceRef})=>
+      [connectionId,currency,observedDays,reason,sourceRef]),
+      [[otherId,'USD',2,'incomplete_history','https://platform.kimi.ai/docs/admin-api/billing-daily-bills']]);
+    assertForecastRow(await browser(focusedPath + otherId), globalOnly[0]);
+    for (const invalid of ['invalid', connectionId + '&moonshotForecastConnection=' + otherId]) {
+      const selection = await browser(focusedPath + invalid);
+      assert.match(selection, /name="moonshotForecastConnection"/);
+      assert.doesNotMatch(selection, /data-forecast-provider="moonshot"/);
+    }
+    assert.deepEqual(await collectionState(), beforeScopeReads);
+    await setClock(release);
 
     await revision(750005);
     await importDay(next);
@@ -352,7 +512,7 @@ test('Moonshot Admin API imports drive Shanghai-day comparisons across Costs, Ov
     ];
     assert.deepEqual(paths, [
       ...successPaths.map(path => ({origin:'https://api.moonshot.ai', path, count:2})),
-      ...successPaths.map(path => ({origin:'https://api.moonshot.cn', path, count:9}))
+      ...successPaths.map(path => ({origin:'https://api.moonshot.cn', path, count:13}))
     ]);
   } finally {
     await server.close();

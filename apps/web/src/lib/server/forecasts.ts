@@ -2,6 +2,7 @@ import { forecastCost, type Forecast } from '../../../../../packages/pricing/src
 import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { loadDailyCostEvidence } from './daily-cost-evidence.ts';
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
+import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 
 interface Series {
   connectionId: string;
@@ -23,7 +24,8 @@ export type Projection = Series & Omit<Forecast, 'reason'> & {
   reason: Forecast['reason'] | 'stale_history';
   observedThrough: string;
   lastObservedAt: string;
-  method: 'utc_daily_usage_run_rate' | 'utc_daily_reported_cost_run_rate' | 'utc_daily_metered_cost_run_rate';
+  method: 'utc_daily_usage_run_rate' | 'utc_daily_reported_cost_run_rate' | 'utc_daily_metered_cost_run_rate' | 'shanghai_daily_reported_cost_run_rate';
+  reportingPeriod?: MoonshotForecastCoverage['reportingPeriod'];
   resourceId: 'account';
   coverage: 'account';
 };
@@ -86,6 +88,7 @@ async function loadReportedForecast(db: D1Database, provider: keyof typeof utcDa
 
 export interface ForecastOptions {
   now?: Date; connectionId?: string; ociConnectionId?: string|null; openaiConnectionId?: string|null; cloudflareConnectionId?: string|null;
+  moonshotConnectionId?: string|null;
 }
 
 export async function loadCurrentForecasts(db: D1Database, options: ForecastOptions = {}) {
@@ -128,16 +131,18 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
       midnight(periodStart), midnight(today), ...(connectionId ? [connectionId] : []), sampleLimit + 1)
     .all<DailyCost>();
 
-  const [result,oci,openai,cloudflare] = await Promise.all([
+  const [result,oci,openai,cloudflare,moonshot] = await Promise.all([
     usage,
     loadReportedForecast(db,'oci',now,periodStart,periodEnd,connectionId ?? options.ociConnectionId),
     loadReportedForecast(db,'openai',now,periodStart,periodEnd,connectionId ?? options.openaiConnectionId),
-    loadCloudflareCostForecast(db,now,periodStart,periodEnd,connectionId ?? options.cloudflareConnectionId)
+    loadCloudflareCostForecast(db,now,periodStart,periodEnd,connectionId ?? options.cloudflareConnectionId),
+    loadMoonshotCostForecast(db,now,connectionId ?? options.moonshotConnectionId)
   ]);
   const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
-    ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage};
+    ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,moonshotCoverage:moonshot.coverage};
   const groups = Map.groupBy(result.results, row => JSON.stringify([row.connectionId, row.metricId, row.currency]));
-  if (groups.size + oci.rows.length + openai.rows.length + cloudflare.rows.length > seriesLimit || result.results.length > sampleLimit) {
+  if (groups.size + oci.rows.length + openai.rows.length + cloudflare.rows.length + moonshot.rows.length > seriesLimit ||
+    result.results.length > sampleLimit) {
     return { ...report, truncated: true };
   }
 
@@ -159,6 +164,6 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
       observedThrough, lastObservedAt, method: 'utc_daily_usage_run_rate', ...projection
     });
   }
-  report.rows.push(...oci.rows,...openai.rows,...cloudflare.rows);
+  report.rows.push(...oci.rows,...openai.rows,...cloudflare.rows,...moonshot.rows);
   return report;
 }

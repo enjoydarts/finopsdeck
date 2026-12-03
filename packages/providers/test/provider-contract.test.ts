@@ -7,9 +7,9 @@ import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 import type {ProviderObservation} from '../../plugin-sdk/src/types.ts'
 
 test('reported cost forecasts use only the primary daily account total',()=>{
-  for(const provider of ['oci','openai']){
+  for(const [provider,metricId] of [['oci','oci.daily_cost'],['openai','openai.daily_cost'],['moonshot','moonshot.daily_billed_fee']]){
     const forecastMetrics=findProviderContract(provider)!.metrics.filter(metric=>metric.capabilities.forecast)
-    assert.deepEqual(forecastMetrics.map(metric=>[metric.key,metric.scope,metric.grain]),[[provider+'.daily_cost','account','daily']])
+    assert.deepEqual(forecastMetrics.map(metric=>[metric.key,metric.scope,metric.grain]),[[metricId,'account','daily']])
   }
 })
 

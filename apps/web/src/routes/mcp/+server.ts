@@ -63,7 +63,10 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   server.registerTool('get_connection_health', { inputSchema: { connectionId: z.uuid() }, annotations },
     async ({ connectionId }) => toolResult(await connection(db, connectionId)));
   server.registerTool('get_forecast', { inputSchema: { connectionId: z.uuid().optional() }, annotations },
-    async ({ connectionId }) => toolResult(await loadMonthlyForecastWithContracts(db, { connectionId })));
+    async ({ connectionId }) => {
+      const now = new Date();
+      return toolResult(await loadMonthlyForecastWithContracts(db, { connectionId, now }),now.toISOString());
+    });
   server.registerTool('get_fixed_costs',{inputSchema:z.strictObject({}),annotations},async () => {
     const now = new Date();
     return toolResult(await loadFixedCostForecast(db,now), now.toISOString());
