@@ -503,8 +503,10 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         throw new ProviderError('rate_limited',retryTimestamp(response) ?? (Number.isFinite(reset) ? reset : undefined),420)
       }
       const openaiCosts = requestUrl.origin === 'https://api.openai.com' && requestUrl.pathname === '/v1/organization/costs'
+      const openRouterReport = requestUrl.origin === 'https://openrouter.ai' &&
+        ['/api/v1/activity','/api/v1/credits'].includes(requestUrl.pathname)
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:openaiCosts || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        rejectDuplicateKeys:openaiCosts || openRouterReport || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
         ...(auditedAccountReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}

@@ -19,6 +19,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
+import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
@@ -199,7 +200,7 @@ const sameMetric = metricKey.map((column) => `p.${column} = s.${column}`).join('
 const metricPayloadMatch = metricColumns.filter((column) => !metricKey.includes(column) && column !== 'observed_at')
   .map((column) => `p.${column} IS s.${column}`).join(' AND ');
 // These charts verify the matching ledger receipt, including when an unchanged source is read again.
-const ledgerRevision = `(s.metric_id IN ('aircloud.daily_cost','aircloud.daily_billable_seconds','aircloud.daily_usage_records',
+const ledgerRevision = `(s.metric_id GLOB 'openrouter.daily_*' OR s.metric_id IN ('aircloud.daily_cost','aircloud.daily_billable_seconds','aircloud.daily_usage_records',
   'atlas_cloud.daily_model_cost','brightdata.daily_cost','brightdata.daily_product_cost','fastly.invoiced_amount','${fastlyProductRegionCost}')
   OR s.metric_id GLOB 'novita.invoice_*')`;
 const repeatableInvoice = `p.metric_id IN ('ionos_cloud.invoice_total','leaseweb.invoice_total','leaseweb.invoice_subtotal','leaseweb.invoice_tax',
@@ -296,7 +297,7 @@ function* jsonBatches<T>(rows: readonly T[], encode: (row: T) => unknown, maxRow
 
 const receiptStampedReports = new Set(['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','browserstack','pagerduty','saucelabs','aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','bird','brevo','brightdata','bulksms','circleci','civo','cloudconvert','convertapi','dataforseo','deepseek','dnsimple','dynadot','elevenlabs','fal','gandi','hanzo','moonshot','nanogpt','postmark','resend','segment','siliconflow','sumologic',
   'gitlab','heroku','hetzner','hostinger','hyperstack','ionos_cloud','leaseweb','mailersend','mailgun','mailjet','mailtrap','matmul_cloud','mistral','namesilo','northflank','novita','pdfco','railway','runpod','sendgrid','sentry',
-  'plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
+  'openrouter','plivo','supabase','telnyx','turso','twilio','upcloud','venice']);
 
 function observeAtReceipt(page: CollectionPage, observedAt: string): CollectionPage {
   return {...page,observations:page.observations.map(point => ({...point,observedAt})),
@@ -458,6 +459,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
       costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
+    ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
@@ -702,6 +704,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
+    ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,job,page,records) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
@@ -805,13 +808,19 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   if (refreshed === undefined && !resourceCollection && !['aimlapi','brevo','cloudconvert','convertapi','dynadot','mailtrap','namesilo','sendgrid'].includes(target.providerId) &&
       (resources !== undefined || (target.providerId !== 'cloudflare' && !error))) {
     const resourceFilter = target.providerId === 'cloudflare' ? "AND resource_id LIKE 'd1/%'" : '';
+    // A confirmed empty day hides the prior current reading but retains its slot for a later reimport.
+    const activityDate = target.providerId === 'openrouter' ? page.openRouterActivityDate : undefined;
+    const activityFilter = activityDate
+      ? "AND (metric_id NOT GLOB 'openrouter.daily_*' OR period_start IS NOT ?)" : '';
     writes.push(
       DB.prepare(`
         DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
         ${resourceFilter}
         ${inventoryFilter}
+        ${activityFilter}
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
-      `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]), ...lease)
+      `).bind(job.connectionId, scanStartedAt, ...(resources === undefined ? [] : [scanStartedAt]),
+        ...(activityDate ? [activityDate+'T00:00:00.000Z'] : []), ...lease)
     );
   }
   // These collectors return inventory only after a complete scan. Independent reports can fail.

@@ -17,7 +17,7 @@ test('Vercel history accepts the long Pacific day only after it has closed', () 
 test('history queries filter kind and window before pagination', async () => {
   const sqlite = new DatabaseSync(':memory:');
   try {
-    for (const migration of ['0001_initial.sql','0013_collection_inventory.sql','0014_collection_history.sql','0015_cost_records.sql','0037_reported_cost_dates.sql']) {
+    for (const migration of ['0001_initial.sql','0013_collection_inventory.sql','0014_collection_history.sql','0015_cost_records.sql','0037_reported_cost_dates.sql','0083_openrouter_activity_receipts.sql']) {
       sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
     }
     sqlite.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)

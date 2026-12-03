@@ -6,6 +6,11 @@ export interface CostAmounts {
   contractedCost?: string;
 }
 
+export interface OpenRouterActivityBreakdown {
+  readonly providers: readonly {label: string; amount: string}[];
+  readonly models: readonly {label: string; amount: string}[];
+}
+
 export interface CostEvidence extends CostAmounts {
   /** Whether the complete source rows behind this amount identify a correction or a signed adjustment. */
   adjustment?: boolean;
@@ -16,6 +21,8 @@ export interface CostEvidence extends CostAmounts {
     zones: readonly {id: string; name: string; amount: string}[];
     unattributed: string;
   };
+  /** Complete provider-name and model-permaslug views of the same OpenRouter credit spend in USD. */
+  openRouterActivityBreakdown?: OpenRouterActivityBreakdown;
   reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus' | 'tavily-organization-usage';
   billingAccountId?: string;
   billingPeriodStart?: string;

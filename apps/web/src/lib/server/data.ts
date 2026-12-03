@@ -1,6 +1,7 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
+import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
 import { dashboardReportingDay } from './dashboard-reporting-day.ts';
@@ -190,7 +191,7 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,auditedCostObservations,currentNorthflankDailyCurrency,
     "m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (!options.includeSupersededEvidence) {
-    conditions.push(activeGitHubPersonalDay(),activeVercelTeamObservation(),activeMoonshotBillObservation());
+    conditions.push(activeGitHubPersonalDay(),activeVercelTeamObservation(),activeMoonshotBillObservation(),activeOpenRouterObservation);
   }
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];

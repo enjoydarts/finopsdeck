@@ -519,7 +519,7 @@ test('Railway active resource fees and Better Stack source dates preserve only c
 
 test('active workspace totals deduplicate IDs and date-only spend uses the provider calendar',async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -846,7 +846,7 @@ test('a legacy GitHub organization can only overlap connections without verified
 
 test('withdrawing the only personal GitHub day preserves independent legacy organization spend in both monthly views', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const reads = {standalone:0,batchSizes:[] as number[]};
@@ -1014,7 +1014,7 @@ test('Datadog estimate migration preserves values and changes the estimates only
 
 test('connection metric tabs separate monetary forecasts from usage in current and historical readings', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity','0037_reported_cost_dates','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
@@ -1109,7 +1109,7 @@ test('Vercel self-billed team days persist independently of organizations and de
 
 test('Vercel parent payer correction retires only the matching team day and retains raw observation history', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1351,7 +1351,7 @@ test('Fastly invoice identity migration selects the latest document revision and
 
 test('the calendar-month overview deduplicates account meters and excludes closed provider reports and ambiguous Qdrant accounts', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const reads = {standalone:0,batchSizes:[]};
@@ -1406,7 +1406,7 @@ test('the calendar-month overview deduplicates account meters and excludes close
 
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1517,7 +1517,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
 
 test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);

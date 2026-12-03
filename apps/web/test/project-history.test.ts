@@ -16,6 +16,7 @@ function database() {
   db.exec(migration('0014_collection_history'));
   db.exec(migration('0015_cost_records'));
   db.exec(migration('0037_reported_cost_dates'));
+  db.exec(migration('0083_openrouter_activity_receipts'));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
     ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
     ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),

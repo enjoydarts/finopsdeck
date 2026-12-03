@@ -1,6 +1,7 @@
 import { activeVercelTeamLedgerDay, activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
+import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { accountUsageDays, aimlapiWalletCharge, calendarMonthSnapshotMetrics, datedCostMetrics, invoiceDocumentMetrics, nonAdditiveSpendMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
@@ -133,7 +134,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
         AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()}
-        AND ${activeVercelTeamObservation()} AND ${activeMoonshotBillObservation()}
+        AND ${activeVercelTeamObservation()} AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id <> '${aimlapiWalletCharge}' OR NOT EXISTS (
           SELECT 1 FROM cost_records own JOIN cost_records duplicate

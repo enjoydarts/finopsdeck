@@ -1,4 +1,4 @@
-import { ProviderError, type CollectionPage, type CollectionSource, type Manifest } from '../../plugin-sdk/src/index.ts'
+import { previousUtcDay, ProviderError, type CollectionPage, type CollectionSource, type Manifest } from '../../plugin-sdk/src/index.ts'
 import { collectReports } from '../src/collection-reports.ts'
 import { openRouterActivity, openRouterCredits } from './adapter.ts'
 
@@ -7,7 +7,7 @@ export async function collectOpenRouterReports(
 ): Promise<CollectionPage> {
   const read: typeof fetch = async (input,init) => {
     const response = await fetcher(input,init)
-    if (response.ok && response.status !== 200) {
+    if (response.ok && (response.status !== 200 || response.headers.has('content-range'))) {
       if (response.body) void response.body.cancel().catch(() => {})
       throw new ProviderError('invalid_response')
     }
@@ -27,9 +27,11 @@ export async function collectOpenRouterReports(
   }
   const credits: CollectionSource = {id:'credits',status:'available'}
   try {
-    const daily = await collectReports(manifest,credentials,[{adapter:openRouterActivity,asOf:historyDayEnd ?? observedAt,resourceId}],read)
+    const asOf = historyDayEnd ?? observedAt
+    const daily = await collectReports(manifest,credentials,[{adapter:openRouterActivity,asOf,resourceId}],read)
     return {
       observations:historyDayEnd ? daily.observations : [...balance.observations,...daily.observations],
+      openRouterActivityDate:previousUtcDay(asOf).periodStart.slice(0,10),
       sources:[credits,{id:'activity',status:daily.observations.length ? 'available' : 'no_data'}]
     }
   } catch (error) {

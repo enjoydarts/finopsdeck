@@ -1,4 +1,5 @@
 import { activeGitHubPersonalDay, githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
+import { activeOpenRouterObservation } from './openrouter-activity-evidence.ts';
 import { addDecimal, multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import type { ProviderObservation } from '../../../../../packages/plugin-sdk/src/types.ts';
@@ -112,7 +113,7 @@ export async function budgetRuleSettings(db: D1Database) {
   const [costs, rules] = await Promise.all([
     db.prepare(`
       SELECT costs.*, c.label, c.provider_id AS providerId
-      FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${actualCost}) costs
+      FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${activeOpenRouterObservation} AND ${actualCost}) costs
       JOIN connections c ON c.id = costs.connectionId
       ORDER BY c.label, c.id, costs.metricId, costs.resourceId, costs.currency
     `).all<CurrentCost & LabeledConnection>(),
@@ -175,12 +176,12 @@ export async function saveBudgetRule(
   const key = [target.connectionId, target.resourceId, target.metricId, target.currency];
   const cost = await db.prepare(`
     SELECT costs.*, c.provider_id AS providerId
-    FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${actualCost} AND connection_id = ? AND resource_id = ?
+    FROM (SELECT ${costColumns} FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${activeOpenRouterObservation} AND ${actualCost} AND connection_id = ? AND resource_id = ?
       AND metric_id = ? AND currency = ?) costs JOIN connections c ON c.id = costs.connectionId
   `).bind(...key).first<CurrentCost & { providerId: string }>();
   const window = cost && budgetWindow(cost);
   if (!cost || !window || !realProviders.has(cost.providerId)) return 'changed';
-  const costStillCurrent = `SELECT 1 FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND connection_id = ?1 AND resource_id = ?2
+  const costStillCurrent = `SELECT 1 FROM metric_current m WHERE ${activeGitHubPersonalDay()} AND ${activeOpenRouterObservation} AND connection_id = ?1 AND resource_id = ?2
     AND metric_id = ?3 AND currency = ?4 AND observed_at = ?9 AND coverage = ?5 AND ${actualCost}`;
   const args = [...key, cost.coverage, window.measurement, threshold, Number(notify), cost.observedAt, crypto.randomUUID()];
   if (!revision) {
@@ -280,6 +281,7 @@ async function monthToDateCost(db: D1Database, rule: BudgetRule, point: Provider
     SELECT days.start, (SELECT ${personal ? "json_array(m.value,m.observed_at)" : "m.value"} FROM observations m WHERE m.connection_id = ?1 AND m.resource_id = ?2
         AND m.metric_id = ?3 AND m.currency = ?4 AND m.coverage = ?5 AND m.period_start = days.start AND m.period_end = days.end
         AND m.observed_at >= days.end AND m.observed_at < ?8 AND ${actualCost} ${personal ? 'AND ' + activeGitHubPersonalDay() : ''}
+        AND ${activeOpenRouterObservation}
       ORDER BY ${providerRevision} DESC, m.observed_at DESC LIMIT 1) AS amount
     FROM days
   `).bind(...key, window.start, periodStart, observedAt).all<{ start:string; amount:string|null }>();
@@ -357,6 +359,7 @@ export async function thresholdAlertWrites(
       AND (c.last_collected_at IS NULL OR c.last_collected_at < ?5)
       AND m.source = 'api' AND m.quality = 'actual' AND m.completeness = 'complete'
       AND ${activeGitHubPersonalDay()}
+      AND ${activeOpenRouterObservation}
       AND (j.value -> '$.personalDayReceipts' IS NULL OR NOT EXISTS (
         SELECT 1 FROM json_each(j.value,'$.personalDayReceipts') day CROSS JOIN cost_records absent
           ON ${githubPersonalAbsence('absent')} AND absent.resource_id = m.resource_id

@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+
+const fixtureNow = '2026-12-05T16:00:00.000Z';
+const connectionId = 'e9000000-0000-4000-8000-000000000039';
+const otherId = 'e9000000-0000-4000-8000-000000000049';
+const unknownId = 'e9000000-0000-4000-8000-000000000059';
+const token = () => randomBytes(32).toString('base64url');
+
+test('OpenRouter cost comparison SSR keeps the selected account and links to its available evidence', {timeout:30_000}, async () => {
+  const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
+  const config = JSON.parse(await readFile(built, 'utf8'));
+  config.assets.directory = resolve(dirname(built), config.assets.directory);
+  const root = await mkdtemp(join(tmpdir(), 'finopsdeck-openrouter-compare-ui-'));
+  const configPath = join(root, 'wrangler.json');
+  const bundle = join(root, 'worker');
+  await cp(dirname(built), bundle, {recursive:true});
+  const fixture = join(bundle, 'fixed-clock.mjs');
+  await writeFile(fixture, `
+    export { default } from ${JSON.stringify('./' + basename(config.main))};
+    const ActualDate = Date;
+    const now = ActualDate.parse(${JSON.stringify(fixtureNow)});
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [now])); }
+      static now() { return now; }
+    };
+  `);
+  config.main = fixture;
+  const setupToken = token();
+  await writeFile(configPath, JSON.stringify(config));
+  const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:token()}}]});
+  try {
+    const base = (await server.listen()).url.origin;
+    const {DB} = await server.getWorker().getEnv();
+    const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(file, migrations), 'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
+    }
+    const setup = await server.fetch(base + '/setup', {method:'POST',redirect:'manual',headers:{origin:base,accept:'text/html'},
+      body:new URLSearchParams({setupToken,password:token(),locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'USD'})});
+    assert.equal(setup.status, 303);
+    const cookie = setup.headers.getSetCookie().map(line => line.split(';', 1)[0]).join('; ');
+    async function page(path) {
+      const response = await server.fetch(base + path, {headers:{cookie,accept:'text/html'}});
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      return html.slice(html.indexOf('<main '), html.indexOf('</main>'));
+    }
+    const changes = '/costs/changes?provider=openrouter&period=day';
+    const scope = '&connectionId=' + connectionId;
+    const insertConnection = (id, provider, label) => DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,?,?,'connected',?,0)`).bind(id,provider,label,fixtureNow);
+    await DB.batch([insertConnection(connectionId,'openrouter','Synthetic OpenRouter billing account'),
+      insertConnection(otherId,'openai','Other provider account')]);
+    const empty = await page(changes + scope);
+    assert.match(empty, /<option value="openrouter" selected(?:="")?>/);
+    assert.match(empty, new RegExp('/connections/' + connectionId + '#history-import-title'));
+    assert.match(empty, /30 日/);
+    assert.match(empty, /datetime="2026-12-04"/);
+
+    const metric = 'openrouter.daily_inference_cost';
+    const source = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint';
+    for (const month of ['11', '12']) {
+      for (const day of ['01', '02', '03', '04']) {
+        const date = '2026-' + month + '-' + day;
+        const start = date + 'T00:00:00.000Z';
+        const end = new Date(Date.parse(start) + 86_400_000).toISOString();
+        const amount = month === '11' ? '1.25' : '3.5';
+        const breakdowns = [[['Example Serving Provider',amount]],[['namespace/model-permaslug',amount]]];
+        await DB.batch([
+          DB.prepare(`INSERT INTO cost_records
+            (connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+             charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+            VALUES (?,?,'openrouter/2','provider_api',?,'USD',?,?,?,?,'daily','account','complete',?)`)
+            .bind(connectionId,JSON.stringify([metric,'account','USD',start,end]),source,start,end,amount,metric,fixtureNow),
+          DB.prepare('INSERT INTO openrouter_activity_receipts(connection_id,charge_date,observed_at,credit_amount,breakdowns) VALUES (?,?,?,?,?)')
+            .bind(connectionId,date,fixtureNow,amount,JSON.stringify(breakdowns))
+        ]);
+      }
+    }
+    const ready = await page(changes + scope);
+    assert.match(ready, /報告されたクレジット消費額/);
+    assert.match(ready, /id="cost-change-USD"/);
+    assert.match(ready, /id="cost-change-USD-services"[^>]*>推論事業者別/);
+    assert.match(ready, /<th scope="row">Example Serving Provider/);
+    assert.match(ready, /id="cost-change-USD-resources"[^>]*>モデル別/);
+    assert.match(ready, /<th scope="row">namespace\/model-permaslug/);
+
+    for (const invalid of ['', 'invalid', otherId, unknownId, connectionId + scope]) {
+      const html = await page(changes + '&connectionId=' + invalid);
+      assert.match(html, /<select name="connectionId"[^>]* required(?:="")?[^>]*>/);
+      assert.match(html, new RegExp('<option value="' + connectionId + '">'));
+      assert.doesNotMatch(html, /<th scope="row">Example Serving Provider|\/dashboards\/openrouter\?connection=/);
+    }
+
+    const updateBreakdown = DB.prepare("UPDATE openrouter_activity_receipts SET breakdowns=? WHERE connection_id=? AND charge_date='2026-12-04'");
+    await updateBreakdown.bind(JSON.stringify([null,[['namespace/model-permaslug','3.5']]]),connectionId).run();
+    const modelOnly = await page(changes + scope);
+    assert.match(modelOnly, /id="cost-change-USD"/);
+    assert.match(modelOnly, /内訳を表示するには/);
+    assert.match(modelOnly, /<th scope="row">namespace\/model-permaslug/);
+    assert.doesNotMatch(modelOnly, /<th scope="row">Example Serving Provider/);
+    await updateBreakdown.bind(JSON.stringify([[['Example Serving Provider','3.5']],[['namespace/model-permaslug','3.5']]]),connectionId).run();
+
+    const overview = await page('/?breakdown=all');
+    assert.match(overview,/data-comparison-provider="openrouter" data-comparison-state="ready"/);
+    assert.match(overview,new RegExp('provider=openrouter&amp;period=monthToDate&amp;dimension=services&amp;currency=USD&amp;connectionId=' +
+      connectionId + '#cost-change-USD-services'));
+    const focused = await page('/costs/changes?provider=openrouter&period=monthToDate&currency=USD&dimension=services' + scope);
+    assert.match(focused, /data-cost-change-focus="services"/);
+    assert.match(focused, /<th scope="row">Example Serving Provider/);
+    assert.doesNotMatch(focused, /id="cost-change-USD-resources"/);
+  } finally {
+    await server.close();
+    await rm(root, {force:true,recursive:true});
+  }
+});

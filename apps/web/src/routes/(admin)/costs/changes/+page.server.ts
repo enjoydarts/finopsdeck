@@ -14,23 +14,27 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const dimension = url.searchParams.get('dimension');
   const requestedConnections = url.searchParams.getAll('connectionId');
   const requestedConnection = z.uuid().safeParse(requestedConnections[0]);
-  const invalidGithubConnection = provider === 'github' && requestedConnections.length > 0 &&
+  const openRouter = provider === 'openrouter';
+  const invalidConnectionParameter = (provider === 'github' || openRouter) && requestedConnections.length > 0 &&
     (requestedConnections.length !== 1 || !requestedConnection.success);
   const selectableConnection = costChangeConnectionProviders.has(provider);
-  const connectionId = selectableConnection && requestedConnection.success && !invalidGithubConnection
+  const connectionId = selectableConnection && requestedConnection.success && !invalidConnectionParameter
     ? requestedConnection.data.toLowerCase() : null;
   const now = new Date();
   const accounts = provider === 'github' ? githubPersonalCostConnections(locals.env.DB,now.toISOString())
     : selectableConnection ? providerConnections(locals.env.DB,provider) : Promise.resolve([]);
+  const invalidConnection = invalidConnectionParameter ||
+    (openRouter && connectionId !== null && !(await accounts).some(account => account.id === connectionId));
   const options = { displayCurrency, providers: costChangeProviders, periods: costChangePeriods,
-    connectionId, selectableConnection, invalidGithubConnection };
-  if (invalidGithubConnection) {
+    connectionId: invalidConnection ? null : connectionId, selectableConnection, invalidConnection };
+  if (invalidConnection) {
     const connections = await accounts;
     const report = { provider, period, state:'no_connection' as const, windows:null, connection:null, comparisons:[], gaps:[], fx:undefined };
     return { ...options, report, connections:connections.map(({id,label,status})=>({id,label,status})), focus:null };
   }
   if (period === 'monthToDate' && /^[A-Z]{3}$/.test(currency) &&
-    (dimension === 'projects' || (dimension === 'services' && (provider === 'oci' || provider === 'cloudflare' || provider === 'github')))) {
+    (dimension === 'projects' || dimension === 'services' &&
+      (provider === 'oci' || provider === 'cloudflare' || provider === 'github' || openRouter))) {
     const [{ detailState, ...report },connections] = await Promise.all([
       loadFocusedCostChanges(locals.env.DB, { provider, period, currency, dimension, connectionId:connectionId ?? undefined, now }),accounts
     ]);

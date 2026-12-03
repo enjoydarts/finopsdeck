@@ -17,10 +17,18 @@
   let cloudflare = $derived(report.provider === 'cloudflare');
   let openai = $derived(report.provider === 'openai');
   let github = $derived(report.provider === 'github');
+  let openRouter = $derived(report.provider === 'openrouter');
   let productBreakdown = $derived(cloudflare || github);
+  const spendLabel = $derived(openRouter ? 'costChanges.openRouterReportedSpend' : cloudflare ? 'costChanges.cloudflareMetered' : null);
+  let requireConnection = $derived(github || openRouter);
   let hasSelectedConnection = $derived(data.connections.some(connection => connection.id === data.connectionId));
   let chooseConnection = $derived(data.connections.length > 1 ||
-    (github && data.connections.length === 1 && (data.invalidGithubConnection || (data.connectionId !== null && !hasSelectedConnection))));
+    (requireConnection && data.connections.length === 1 && (data.invalidConnection || (data.connectionId !== null && !hasSelectedConnection))));
+  let missingOpenRouterBreakdown = $derived(openRouter && (data.focus
+    ? data.focus.dimension === 'services' && data.focus.state === 'unavailable'
+    : report.comparisons.some(comparison =>
+      (!comparison.services.items.length && (openRouterCoverage(comparison, 'services') ?? 'unavailable') === 'unavailable') ||
+      (!comparison.resources.items.length && (openRouterCoverage(comparison, 'resources') ?? 'unavailable') === 'unavailable'))));
   let historyLink = $derived(report.connection &&
     data.connections.some(connection => connection.id === report.connection?.id && connection.status !== 'paused')
     ? '/connections/' + encodeURIComponent(report.connection.id) + '#history-import-title' : null);
@@ -55,10 +63,10 @@
   } as const;
   const breakdownKeys = $derived({
     projects: ['projects.title', 'projects.project', 'projects.unassigned'],
-    services: [productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
-      productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
-    resources: [cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
-      cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
+    services: [openRouter ? 'costChanges.openRouterProviders' : productBreakdown ? 'providerDashboard.billingProducts' : 'costChanges.services',
+      openRouter ? 'costChanges.openRouterProvider' : productBreakdown ? 'costChanges.product' : 'costChanges.service', 'costChanges.residual'],
+    resources: [openRouter ? 'costChanges.openRouterModels' : cloudflare ? 'costChanges.cloudflareZones' : 'costChanges.resources',
+      openRouter ? 'costChanges.openRouterModel' : cloudflare ? 'costChanges.cloudflareZone' : 'metric.resource',
       cloudflare ? 'costChanges.cloudflareZoneUnattributed' : 'costChanges.residual']
   } as const);
 
@@ -71,6 +79,10 @@
   }
   function amount(value: string, currency: string) {
     return formatAlertValue(locale, value, currency, 'money');
+  }
+  function openRouterCoverage(comparison: Comparison, dimension: 'services' | 'resources') {
+    if (dimension === 'services' && 'openRouterProviderCoverage' in comparison) return comparison.openRouterProviderCoverage;
+    if (dimension === 'resources' && 'openRouterModelCoverage' in comparison) return comparison.openRouterModelCoverage;
   }
 </script>
 
@@ -99,8 +111,8 @@
   {#if showConnections && chooseConnection}
     <label class="field">
       <span>{t(locale, 'common.connection')}</span>
-      <select name="connectionId" value={github && !hasSelectedConnection ? '' : data.connectionId ?? ''} required={github}>
-        <option value="" disabled={github}>{t(locale, 'costChanges.chooseConnection')}</option>
+      <select name="connectionId" value={requireConnection && !hasSelectedConnection ? '' : data.connectionId ?? ''} required={requireConnection}>
+        <option value="" disabled={requireConnection}>{t(locale, 'costChanges.chooseConnection')}</option>
         {#each data.connections as connection (connection.id)}
           <option value={connection.id}>{connection.label}</option>
         {/each}
@@ -163,7 +175,8 @@
               <td class="numeric-value">{amount(item.delta, currency)}</td>
             </tr>
           {/each}
-          {#if dimension === 'projects' || noTaggedZones || group.residual.current !== '0' || group.residual.previous !== '0'}
+          {#if dimension === 'projects' || noTaggedZones || openRouter && !group.items.length ||
+            group.residual.current !== '0' || group.residual.previous !== '0'}
             <tr>
               <th scope="row">{t(locale, remainder)}</th>
               <td class="numeric-value">{amount(group.residual.current, currency)}</td>
@@ -177,6 +190,17 @@
   </section>
 {/snippet}
 
+{#snippet unavailableOpenRouterBreakdown(currency: string, dimension: 'projects' | 'services' | 'resources',
+  coverage: ReturnType<typeof openRouterCoverage>)}
+  {@const headingId = 'cost-change-' + currency + '-' + dimension}
+  <section class="comparison-breakdown" aria-labelledby={headingId}>
+    <h3 id={headingId}>{t(locale, breakdownKeys[dimension][0])}</h3>
+    <p class="panel-note" role="status">
+      {t(locale, coverage === 'too_many' ? 'costChanges.tooMany' : 'costChanges.openRouterBreakdownsUnavailable')}
+    </p>
+  </section>
+{/snippet}
+
 <section class="panel panel-detail" aria-labelledby="cost-change-periods">
   <header class="panel-heading">
     <div>
@@ -185,6 +209,7 @@
       {#if cloudflare}<p>{t(locale, 'providerDashboard.cloudflareBillingScope')}</p>{/if}
       {#if openai}<p>{t(locale, 'costChanges.openaiReporting')}</p>{/if}
       {#if github}<p>{t(locale, 'costChanges.githubReporting')}</p>{/if}
+      {#if openRouter}<p>{t(locale, 'costChanges.openRouterReporting')}</p>{/if}
     </div>
     {#if sourceLink}
       <a href={sourceLink}>{t(locale, 'costChanges.source')}</a>
@@ -204,17 +229,19 @@
   {/if}
   {#if report.state !== 'ready'}
     <div class="panel-empty">
-      <p role="status">{t(locale, data.invalidGithubConnection ? 'error.invalidForm' : statusKeys[report.state])}</p>
-      {#if report.state === 'no_connection' && !data.invalidGithubConnection}
+      <p role="status">{t(locale, openRouter && chooseConnection && (data.invalidConnection || report.state === 'ambiguous_scope')
+        ? 'costChanges.openRouterChooseConnection' : github && data.invalidConnection ? 'error.invalidForm' : statusKeys[report.state])}</p>
+      {#if report.state === 'no_connection' && !(openRouter ? chooseConnection : data.invalidConnection)}
         <a class="button button-secondary mt-3" href={'/connections/new/' + encodeURIComponent(report.provider) + (github ? '?scope=personal' : '')}>
           {t(locale, 'connections.add')}
         </a>
       {/if}
     </div>
   {/if}
-  {#if cloudflare && report.connection && (report.state !== 'ready' || report.gaps.length)}
+  {#if (cloudflare || openRouter) && report.connection &&
+    (report.state !== 'ready' || report.gaps.length || missingOpenRouterBreakdown)}
     <p class="panel-note">
-      {t(locale, 'costChanges.cloudflareHistoryHint')}
+      {t(locale, openRouter ? 'costChanges.openRouterHistoryHint' : 'costChanges.cloudflareHistoryHint')}
       {#if historyLink}
         <a href={historyLink}>{t(locale, 'history.title')}</a>
       {/if}
@@ -262,9 +289,12 @@
   {@const conversion = report.fx?.comparisons.find(row => row.currency === currency)}
   {@const displayCurrency = data.displayCurrency}
   {@const zoneCoverage = 'cloudflareZoneCoverage' in comparison ? comparison.cloudflareZoneCoverage : undefined}
+  {@const providerCoverage = openRouterCoverage(comparison, 'services')}
+  {@const modelCoverage = openRouterCoverage(comparison, 'resources')}
+  {@const projectCoverage = 'openRouterProjectCoverage' in comparison ? comparison.openRouterProjectCoverage : undefined}
   <section class="panel" aria-labelledby={headingId} data-cost-change-focus={data.focus?.dimension}>
     <header class="panel-heading">
-      <h2 id={headingId}>{#if cloudflare}{t(locale, 'costChanges.cloudflareMetered')} · {/if}{currency}</h2>
+      <h2 id={headingId}>{spendLabel ? t(locale, spendLabel) + ' · ' + currency : currency}</h2>
     </header>
     <dl class="data-facts">
       <div>
@@ -347,11 +377,16 @@
         {/if}
       </section>
     {/if}
-    {#if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
+    {#if openRouter && !data.focus && projectCoverage !== 'complete'}
+      {@render unavailableOpenRouterBreakdown(currency, 'projects', projectCoverage)}
+    {:else if comparison.projects && (!data.focus || data.focus.dimension === 'projects' && data.focus.state === 'ready')}
       {@render breakdown(comparison.projects, currency, 'projects')}
     {/if}
-    {#if comparison.services?.items.length && (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready')}
+    {#if (!data.focus || data.focus.dimension === 'services' && data.focus.state === 'ready') &&
+      (comparison.services.items.length || openRouter && (providerCoverage === 'complete' || data.focus))}
       {@render breakdown(comparison.services, currency, 'services')}
+    {:else if openRouter && !data.focus}
+      {@render unavailableOpenRouterBreakdown(currency, 'services', providerCoverage)}
     {:else if productBreakdown && !data.focus}
       <section class="comparison-breakdown">
         <h3>{t(locale, 'providerDashboard.billingProducts')}</h3>
@@ -366,8 +401,11 @@
       </section>
     {/if}
     {#if !data.focus}
-      {#if cloudflare ? zoneCoverage === 'complete' : comparison.resources?.items.length}
+      {#if cloudflare ? zoneCoverage === 'complete'
+        : comparison.resources.items.length || openRouter && modelCoverage === 'complete'}
         {@render breakdown(comparison.resources, currency, 'resources')}
+      {:else if openRouter}
+        {@render unavailableOpenRouterBreakdown(currency, 'resources', modelCoverage)}
       {:else if cloudflare}
         {@const zoneHeadingId = headingId + '-resources'}
         <section class="comparison-breakdown" aria-labelledby={zoneHeadingId}>
@@ -399,7 +437,8 @@
     <p class="panel-empty" role="status">
       {t(locale, data.focus.state === 'too_many' ? 'costChanges.tooMany' : cloudflare && data.focus.dimension === 'services'
         ? 'costChanges.cloudflareProductsUnavailable' : github && data.focus.dimension === 'services'
-          ? 'costChanges.githubProductsUnavailable' : 'dashboard.breakdownUnavailable')}
+          ? 'costChanges.githubProductsUnavailable' : openRouter && data.focus.dimension === 'services'
+            ? 'costChanges.openRouterBreakdownsUnavailable' : 'dashboard.breakdownUnavailable')}
     </p>
   </section>
 {/if}

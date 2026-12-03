@@ -27,7 +27,7 @@ export const messageParamNames = {
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],
   "dashboard.comparisonDailyTrend": ["currency"],
-  "dashboard.comparisonNoSources": ["anthropic","cloudflare","oci","openai"],
+  "dashboard.comparisonNoSources": ["anthropic","cloudflare","oci","openai","openrouter"],
   "dashboard.costCoverageExcluded": ["connections","providers"],
   "dashboard.projectAccountScope": ["provider"],
   "dashboard.projectCostLimit": ["provider"],

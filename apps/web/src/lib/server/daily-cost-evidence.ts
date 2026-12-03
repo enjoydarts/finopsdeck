@@ -2,6 +2,7 @@ import { minimumBaselineDays } from '../../../../../packages/pricing/src/anomali
 import type { CostChangeReading } from '../../../../../packages/pricing/src/cost-changes.ts';
 import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { projectRulesAt } from './project-history.ts';
+import { activeOpenRouterLedgerDay, isOpenRouterLedgerAmount, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
 const reportLimit = 512;
 const detailLimit = 2500;
@@ -61,15 +62,16 @@ export type DailyCostEvidenceReport = {
 );
 
 export async function loadDailyCostEvidence(db: D1Database, options: {
-  provider: 'oci' | 'anthropic' | 'openai'; start: string; end: string; observedThrough: string;
+  provider: 'oci' | 'anthropic' | 'openai' | 'openrouter'; start: string; end: string; observedThrough: string;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId} = options;
   const oci = provider === 'oci';
   const openai = provider === 'openai';
+  const openrouter = provider === 'openrouter';
   const empty = (state: UnavailableState, connection: Connection | null = null) =>
     ({state,connection,rows:[],currencies:[]});
-  const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : anthropicAnalyticsCostRef;
+  const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : openrouter ? openRouterActivitySourceRef : anthropicAnalyticsCostRef;
   const reportGate = oci
     ? `m.billing_account_key IS NOT NULL
       AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
@@ -82,7 +84,9 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
         WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
           AND absent.observed_at BETWEEN m.observed_at AND ?6)`
-    : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
+    : openrouter ? `m.billing_account_key IS NULL
+      AND m.source_record_key=json_array('${openRouterActivityMetric}','account','USD',m.charge_period_start,m.charge_period_end)
+      AND ${activeOpenRouterLedgerDay('?6')}` : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
   const revisionOrder = provider === 'anthropic'
     ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
   const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
@@ -98,13 +102,13 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
     inputs AS ${openai ? 'MATERIALIZED' : ''} (
-      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,
+      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.metric_id,
         m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
       FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
       WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
         AND m.metric_id = ?4 AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
         ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
-        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' ? "AND m.billing_currency = 'USD'" : ''}
+        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
         AND m.observed_at BETWEEN ?5 AND ?6
         AND m.charge_period_start >= ?5 AND m.charge_period_start < ?7
         AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)
@@ -129,7 +133,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1
       LEFT JOIN ranked r ON r.revision = 1
     ORDER BY r.charge_period_start,r.billing_currency LIMIT ${reportLimit + 1}
-  `).bind(provider,provider + '/1',sourceRef,provider + '.daily_cost',midnight(start),observedThrough,
+  `).bind(provider,provider + (openrouter ? '/2' : '/1'),sourceRef,openrouter ? openRouterActivityMetric : provider + '.daily_cost',midnight(start),observedThrough,
     midnight(end),midnight(exclude?.start ?? end),midnight(exclude?.end ?? end),...(connectionId === undefined ? [] : [connectionId])).all<LedgerRow>();
 
   const account = results[0]!;
@@ -141,7 +145,8 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   if (account.inputOverflow || results.length > reportLimit) return empty('too_many',connection);
 
   const byDay = Map.groupBy(results,row => JSON.stringify([row.date,row.currency]));
-  const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ? [] : [{
+  const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ||
+    openrouter && !isOpenRouterLedgerAmount(row.amount,row.observedAt) ? [] : [{
     date:row.date!,currency:row.currency!,amount:row.amount,projects:JSON.parse(row.rules),sourceRecordKey:row.sourceRecordKey!,
     chargeStart:row.chargeStart!,chargeEnd:row.chargeEnd!,observedAt:row.observedAt!
   }]);

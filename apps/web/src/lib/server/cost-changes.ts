@@ -5,9 +5,10 @@ import { loadDailyCostEvidence, loadDailyProjectRules, loadOciCostDetails, type 
 import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubPersonalCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
+import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { addDisplayConversions } from './fx.ts';
-export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github'] as const;
-export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github']);
+export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter'] as const;
+export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter']);
 export { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
 type Provider = typeof costChangeProviders[number];
 type State = 'no_connection' | 'ambiguous_scope' | 'unavailable' | 'ready' | 'too_many';
@@ -19,8 +20,12 @@ const reportBytes = (report: unknown) => new TextEncoder().encode(JSON.stringify
 // MCP represents this report as both JSON text and structured content.
 const reportFits = (report: unknown) => reportBytes(report) <= comparisonBytesLimit;
 
+type DetailCoverage = 'complete'|'unavailable'|'too_many';
 type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number] & {
-  cloudflareZoneCoverage?: 'complete' | 'unavailable' | 'too_many';
+  cloudflareZoneCoverage?:DetailCoverage;
+  openRouterProviderCoverage?:DetailCoverage;
+  openRouterModelCoverage?:DetailCoverage;
+  openRouterProjectCoverage?:DetailCoverage;
 };
 type NativeSummary = ReturnType<typeof compareNativeCostChanges>;
 type CoverageGap = NativeSummary['gaps'][number];
@@ -67,7 +72,7 @@ async function loadComparisonEvidence(db: D1Database, provider: Provider, window
     exclude:{start:windows.previous.end,end:windows.current.start}};
   if (provider === 'github') return loadGitHubPersonalCostEvidence(db,{...range,includeProjects,connectionId});
   if (provider !== 'cloudflare') return loadDailyCostEvidence(db,{provider,...range,includeProjects,
-    connectionId:provider === 'openai' ? connectionId : undefined});
+    connectionId:costChangeConnectionProviders.has(provider) ? connectionId : undefined});
 
   const evidence = await loadCloudflareCostEvidence(db,{...range,connectionId,includeServices,includeResources,rejectConflictingPeers:true});
   if (!includeProjects || evidence.state !== 'ready' || !evidence.rows.length) return evidence;
@@ -205,6 +210,13 @@ async function loadServiceDimension(db: D1Database, provider: Provider, connecti
     case 'oci': return serviceDimension(db,connectionId,windows,receipts).catch(unavailable);
     case 'github': return githubProductDimension(db,connectionId,windows,receipts).catch(unavailable);
     case 'cloudflare': return cloudflareServiceDimension(windows,receipts);
+    case 'openrouter': {
+      const activity = await loadOpenRouterActivityBreakdowns(db,connectionId,receipts).catch(()=>null);
+      if (!activity?.providers) return unavailable();
+      const {providers} = activity;
+      const comparison = compareCostChanges(windows,receipts.map((row,index)=>({...row,services:providers[index]!}))).comparisons[0];
+      return comparison ? {state:'ready',dimension:comparison.services} : unavailable();
+    }
     default: return {state:'unsupported'};
   }
 }
@@ -302,8 +314,9 @@ export async function loadCostChanges(db: D1Database, options: {
   if (!windows) return empty('unavailable');
 
   const cloudflare = provider === 'cloudflare';
+  const openrouter = provider === 'openrouter';
   const evidence = await loadComparisonEvidence(db,provider,windows,now,{
-    connectionId,includeProjects:true,includeServices:true,includeResources:cloudflare
+    connectionId,includeProjects:!openrouter,includeServices:true,includeResources:cloudflare
   });
   if (evidence.state !== 'ready') return empty(evidence.state,evidence.connection);
   const {rows,connection} = evidence;
@@ -360,6 +373,32 @@ export async function loadCostChanges(db: D1Database, options: {
       const larger = {...report,comparisons:report.comparisons.with(index,withZones)};
       if (reportFits(larger)) report.comparisons[index] = withZones;
       else if (current.cloudflareZoneCoverage) report.comparisons[index] = {...current,cloudflareZoneCoverage:'too_many'};
+    }
+  }
+  if (openrouter && report.comparisons[0]) {
+    const [activity,[projects]] = await Promise.all([
+      loadOpenRouterActivityBreakdowns(db,connection.id,rows).catch(()=>({providers:null,models:null})),
+      projectDimensions(db,connection.id,windows,[rows])
+    ]);
+    const base = report.comparisons[0];
+    const withProjects:NativeComparison = projects?.state === 'ready' ? {...base,projects:projects.dimension,openRouterProjectCoverage:'complete'} :
+      {...base,openRouterProjectCoverage:projects?.state === 'too_many' ? 'too_many' : 'unavailable'};
+    if (reportFits({...report,comparisons:[withProjects]})) report.comparisons[0] = withProjects;
+    else report.comparisons[0] = {...base,openRouterProjectCoverage:'too_many'};
+    const {providers,models} = activity;
+    const model = compareCostChanges(windows,rows.map((row,index)=>({...row,projects:[],
+      services:providers?.[index],resources:models?.[index]}))).comparisons[0]!;
+    const dimensions = [
+      ['services','openRouterProviderCoverage',providers],['resources','openRouterModelCoverage',models]
+    ] as const;
+    for (const [name,status,available] of dimensions) {
+      const base = report.comparisons[0]!;
+      const detail = {...base,[name]:model[name],[status]:available ? 'complete' : 'unavailable'} satisfies NativeComparison;
+      if (reportFits({...report,comparisons:[detail]})) report.comparisons[0] = detail;
+      else {
+        const limited = {...base,[status]:'too_many'} satisfies NativeComparison;
+        if (reportFits({...report,comparisons:[limited]})) report.comparisons[0] = limited;
+      }
     }
   }
   return report;

@@ -126,6 +126,8 @@ export interface ResourceMetricRefresh {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Requested UTC date (YYYY-MM-DD) of a validated account-wide OpenRouter Activity report, including an empty report. */
+  readonly openRouterActivityDate?: string
   /** Internal identity and native day verified by the Kimi Admin API reader. */
   readonly moonshotBillingEvidence?: {
     readonly billingAccountId: string

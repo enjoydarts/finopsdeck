@@ -293,9 +293,12 @@ const costChangeBreakdown = object({
 });
 const costChangeComparisonFields = {
   currency, ...costChangeAmounts, projects: ref('CostChangeBreakdown'),
-  services: ref('CostChangeBreakdown'), resources: {
+  services: {
     ...ref('CostChangeBreakdown'),
-    description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual.'
+    description: 'OpenRouter lists inference providers as provider/<encodeURIComponent(provider_name)> when daily provider evidence is complete.'
+  }, resources: {
+    ...ref('CostChangeBreakdown'),
+    description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete.'
   }
 };
 const costChangeComparison = object({
@@ -303,6 +306,18 @@ const costChangeComparison = object({
   cloudflareZoneCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),
     description: 'Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail.'
+  },
+  openRouterProviderCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Optional for OpenRouter. Complete means every compared day has reconciled inference-provider evidence in services. Unavailable means matching daily evidence is missing or unverified. Too many means the breakdown exceeded the remaining response budget.'
+  },
+  openRouterModelCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Optional for OpenRouter. Complete means every compared day has reconciled model-version evidence in resources. Unavailable means matching daily evidence is missing or unverified. Too many means the breakdown exceeded the remaining response budget.'
+  },
+  openRouterProjectCoverage: {
+    ...choices('complete', 'unavailable', 'too_many'),
+    description: 'Optional for OpenRouter. Complete means saved allocation rules were evaluated on all compared days. When details are unavailable or exceed the budget, the account total remains comparable and the project residual indicates missing detail rather than unassigned spend.'
   }
 }, Object.keys(costChangeComparisonFields));
 const costChangeExchange = object({
@@ -431,7 +446,7 @@ const document = {
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
     '/api/v1/cost-changes': operation('getCostChanges', 'Compare provider-reported costs',
-      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
+      'Returns one unpaginated report for two UTC windows with end-exclusive dates. Each native currency requires an eligible amount for every day of both windows. Cloudflare compares validated daily metered BilledCost and includes billing zones where every day has matching detail. OpenAI compares organization-reported costs. GitHub compares one verified personal payer’s USD usage summary and includes product contributions where every day has matching detail. OpenRouter compares account-wide USD credit usage for one saved connection and can include inference providers and model versions independently. Recent amounts may be revised. An optional display currency adds a dated exchange-rate comparison. OCI uses a 48-hour reporting delay.',
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
@@ -521,7 +536,7 @@ const document = {
       },
       CostChangeConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select a saved Cloudflare or OpenAI connection, or a GitHub connection with personal billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope.'
+        description: 'Select a saved Cloudflare, OpenAI, or OpenRouter connection, or a GitHub connection with personal billing evidence, by UUID. Omit to use the sole eligible connection. If multiple are eligible without a selection, the report returns ambiguous_scope.'
       },
       CostChangePeriod: {
         name: 'period', in: 'query', schema: { ...costChangePeriod, default: 'day' },
