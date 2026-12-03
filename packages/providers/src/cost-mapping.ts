@@ -1,6 +1,7 @@
 import {currency, decimal, instant, pacificDay, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
+import {githubAccountIdPattern,githubPersonalSummaryUrl} from '../github/billing.ts'
 
 export const anthropicAnalyticsCostRef = 'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list'
 export const ociCostAnalysisRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm'
@@ -351,6 +352,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const accountIdentityMissing = datedAccount || bunnyMonth || elevenlabsDay || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay && !plivoDay
       const account = accountIdentityMissing ? undefined : twilioDay
         ? evidence!.billingAccountId!.toLowerCase() : evidence?.billingAccountId
+      const githubPersonal = point.metricId === 'github.daily_metered_cost' && point.resourceId.startsWith('user/')
+      if (githubPersonal && (point.coverage !== 'account' || account !== point.resourceId || !githubAccountIdPattern.test(account.slice(5)))) continue
       if (account && !accounts.has(account)) accounts.set(account,accountKey(providerId,account))
       const billingAccountKey = account ? await accounts.get(account)! : null
       const resourceId = point.coverage === 'resource' || invoiceDocument || elevenlabsDay ? point.resourceId : null
@@ -374,6 +377,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
           point.quality === 'estimated' ? 'estimate' : 'manual',
         sourceRef:providerId === 'anthropic' && (evidence?.reportSource === 'anthropic-console-cost-report' ||
           evidence?.reportSource === 'anthropic-enterprise-cost-report') ? anthropicReportRefs[evidence.reportSource] :
+          githubPersonal ? githubPersonalSummaryUrl :
           moonshotDay && billingCurrency === 'CNY' ? 'https://platform.kimi.com/docs/admin-api/billing-daily-bills' :
             costMetricRefs[point.metricId] ?? sourceRef,
         billingAccountKey,billingCurrency,

@@ -140,6 +140,8 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         ))
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection}
           OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
+        AND (m.metric_id <> 'github.daily_metered_cost' OR m.resource_id NOT LIKE 'user/%'
+          OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
         AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL)
         ${connectionFilter} ${providerFilter} ${sectionFilter} ${excluded} ${dailyScope}
     ), page AS (

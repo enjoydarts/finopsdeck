@@ -20,6 +20,8 @@ import { providerHistoryCadence } from '../../../../../../../packages/providers/
 import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
+import { githubPersonalCreditsSource, githubPersonalSummarySource } from '../../../../../../../packages/providers/github/billing.ts';
+import { githubPersonalLogin, githubPersonalTokenErrors, replaceGitHubPersonalToken } from '$lib/server/github-personal';
 
 async function credentialAllowsHistory(env: Env, id: string, providerId: 'algolia' | 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
@@ -47,6 +49,8 @@ type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory'
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
   cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
+  github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
+    usage_summary:'history.billing', ai_credit_usage:'history.analytics' },
   anthropic: {
     '/v1/organizations/analytics/cost': 'history.billing',
     '/v1/organizations/analytics/cost_report': 'history.billing',
@@ -81,7 +85,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const requestedView = url.searchParams.get('view');
   const resourcePage = url.searchParams.get('resources') ?? '';
   const labels = lookup(sourceLabels,found.providerId);
-  const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows, legacyPostmark] = await Promise.all([
+  const [inventory, sources, backfill, canImport, report, evidence, hasResourceHistory, windows, legacyPostmark, githubLogin] = await Promise.all([
     found.providerId === 'cloudflare' ? collectionInventory(db, found.id, 'cloudflare.d1_storage', page) : null,
     labels ? sourcesFor(db,found.id,labels) : [],
     cadence ? getBackfill(db,found.id) : null,
@@ -102,7 +106,8 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
       OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
     listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id }),
     found.providerId === 'postmark' ? db.prepare(`SELECT 1 FROM metric_current
-      WHERE connection_id = ? AND resource_id = 'server' LIMIT 1`).bind(found.id).first() : null
+      WHERE connection_id = ? AND resource_id = 'server' LIMIT 1`).bind(found.id).first() : null,
+    found.providerId === 'github' ? githubPersonalLogin(locals.env,found.id) : null
   ]);
   const contract = findProviderContract(found.providerId);
   const declared = contract?.capabilities;
@@ -120,6 +125,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
       if (supportedByData.has(key)) states[key] = 'supported';
       else if (declared?.[key] === 'unsupported') states[key] = 'unsupported';
     }
+  }
+  if (githubLogin) {
+    states.quotas = 'unsupported';
+    states.resources = 'unsupported';
   }
   const views = { usage: states.usage === 'supported' || states.quotas === 'supported',
     billing: states.billing === 'supported' || states.balance === 'supported', resources: states.resources === 'supported' };
@@ -140,7 +149,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const retryAt = wait && wait > Date.now() && wait < 8_640_000_000_000_000 ? new Date(wait).toISOString() : null;
   const reportSources = sources.map(source => ({ ...source, label: t(locals.locale, source.label) }));
   return {
-    retryAt, connection: found, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
+    retryAt, connection: found, githubLogin, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},
     latestDate: latestHistoryDate(found.providerId)
@@ -148,6 +157,21 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 };
 
 export const actions: Actions = {
+  replaceGitHubPersonal: async ({locals,params,request}) => {
+    const submitted = (await readForm(request,locals.locale)).get('apiKey');
+    if (typeof submitted !== 'string' || !submitted.trim() || submitted.length > 4096) {
+      return fail(400,{error:'error.missingCredential' as const});
+    }
+    const outcome = await replaceGitHubPersonalToken(locals.env,params.id,submitted.trim());
+    if (outcome === 'not_found') return fail(404,{error:'error.connectionNotFound' as const});
+    if (outcome === 'conflict') return fail(409,{error:'error.conflict' as const});
+    if (outcome !== 'updated') {
+      const {status,error} = githubPersonalTokenErrors[outcome];
+      return fail(status,{error});
+    }
+    await enqueueConnection(locals.env,params.id);
+    return {success:'connections.githubPersonalKeyUpdated' as const};
+  },
   replaceAnthropic: async ({locals,params,request}) => {
     const submitted = (await readForm(request,locals.locale)).get('apiKey');
     if (typeof submitted !== 'string' || !submitted.trim() || submitted.length > 4096) {

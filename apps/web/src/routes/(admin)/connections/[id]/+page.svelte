@@ -79,6 +79,18 @@
       <dt>{t(locale, 'connections.type')}</dt>
       <dd>{t(locale, provider?.synthetic ? 'connections.synthetic' : 'dashboard.providerData')}</dd>
     </div>
+    {#if connection.providerId === 'github'}
+      <div>
+        <dt>{t(locale, 'connections.githubBillingScope')}</dt>
+        <dd>{t(locale, data.githubLogin ? 'connections.githubPersonalScope' : 'connections.githubOrganizationScope')}</dd>
+      </div>
+      {#if data.githubLogin}
+        <div>
+          <dt>{providerText(locale, 'github', 'username')}</dt>
+          <dd>{data.githubLogin}</dd>
+        </div>
+      {/if}
+    {/if}
     <div>
       <dt>{t(locale, 'connections.lastObservation')}</dt>
       <dd>
@@ -101,6 +113,23 @@
       </div>
     {/if}
   </dl>
+  {#if data.githubLogin}
+    <details class="disclosure" open={Boolean(form?.error) || connection.lastError === 'unauthorized'}>
+      <summary>{t(locale, 'connections.githubPersonalReplaceKey')}</summary>
+      <div class="disclosure-body">
+        <p>{t(locale, 'connections.githubPersonalAccess')}</p>
+        <p><a href="https://github.com/settings/personal-access-tokens/new?name=FinOpsDeck%20personal%20billing&plan=read"
+            target="_blank" rel="noreferrer">{t(locale, 'connectionGuide.reference')}</a></p>
+        <form method="POST" action="?/replaceGitHubPersonal" class="stack-form">
+          <label class="field">
+            <span>{providerText(locale, 'github', 'apiKey')}</span>
+            <input name="apiKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="4096" required />
+          </label>
+          <div><button class="button button-primary" type="submit">{t(locale, 'connections.githubPersonalReplaceKey')}</button></div>
+        </form>
+      </div>
+    </details>
+  {/if}
   {#if connection.providerId === 'anthropic'}
     <details class="disclosure" open={connection.lastError === 'unauthorized'}>
       <summary>{t(locale, 'connections.anthropicReplaceKey')}</summary>

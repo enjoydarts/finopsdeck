@@ -301,7 +301,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(picker,'Add connection provider menu');
     assert.deepEqual([...picker.matchAll(/<option value="([a-z0-9_]+)"/g)].map(match=>match[1]),expectedOrder);
     for (let offset=0;offset<allProviders.length;offset+=6) {
-      await Promise.all(allProviders.slice(offset,offset+6).map(async ({id,fields}) => {
+      await Promise.all(allProviders.slice(offset,offset+6).map(async ({id,fields,connections:methods}) => {
         const response = await request('/connections/new/'+id);
         assert.equal(response.status,200,id);
         const form = await response.text();
@@ -312,7 +312,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         assert.match(form,/id="credential-steps"/,id);
         assert.equal([...form.matchAll(/data-provider-capability=/g)].length,8,id);
         assert.match(form,/id="permissions-heading"/,id);
-        for (const field of fields) assert.ok(form.includes('name="' + field.id + '"'),id+' '+field.id);
+        const defaultFields = id === 'github' ? methods.find(method => method.id === 'api_token').fields : fields;
+        for (const field of defaultFields) assert.ok(form.includes('name="' + field.id + '"'),id+' '+field.id);
         assert.equal((await request('/dashboards/'+id)).status,200,id);
       }));
     }

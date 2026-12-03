@@ -7,6 +7,18 @@ import { elasticCloudConnectionGuide } from '../elastic_cloud/guide.ts'
 import { mongodbAtlasConnectionGuide } from '../mongodb_atlas/connection-guide.ts'
 import { posthogConnectionGuide } from '../posthog/connection-guide.ts'
 
+export const githubPersonalConnectionGuide: ConnectionGuide = {
+  url:'https://github.com/settings/personal-access-tokens/new?name=FinOpsDeck%20personal%20billing&plan=read',
+  steps:[
+    ['open','GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens'],
+    ['choose','Generate new token → Resource owner → your GitHub account'],
+    ['assign','Account permissions → Plan → Read-only'],
+    ['choose','Generate token'],
+    ['copy','Fine-grained personal access token','apiKey'],
+    ['copy','github.com/<username>','username']
+  ]
+}
+
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
 export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
   ...expansionGuides,

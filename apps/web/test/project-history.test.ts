@@ -81,6 +81,27 @@ test('project attribution withholds a Qdrant month when distinct connections may
   assert.deepEqual(await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10}),[]);
 });
 
+test('GitHub personal account duplicates are withheld from project attribution without hiding other payers', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  const add = db.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'github',?,'connected','2026-02-02',0)`);
+  const allocation = db.prepare(`INSERT INTO project_allocation_history
+    (connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES (?,'p','Build',10000,'2026-02-01T00:00:00.000Z',NULL)`);
+  const points = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?,'github.daily_metered_cost','cost','5','money','USD','api','actual','account','complete',
+      '2026-02-07T00:00:00.000Z','2026-02-05T00:00:00.000Z','2026-02-06T00:00:00.000Z')`);
+  for (const [id,account] of [['a-person','user/55'],['b-person','user/55'],['c-person','user/99'],['d-org','organization/55']] as const) {
+    add.run(id,id);
+    allocation.run(id);
+    points.run(id,account);
+  }
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  assert.deepEqual((await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10})).map(({point}) => point.connectionId),['c-person','d-org']);
+});
+
 test('UpCloud history withholds unverified combined account scope while keeping a selected connection readable', async () => {
   using db = database();
   db.exec(migration(historyMigration));

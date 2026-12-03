@@ -9,6 +9,8 @@ import { enqueueConnection } from './collector';
 import { connectionLimit } from './connection-limit.ts';
 import { readForm } from './forms';
 import { outboundProviders } from './outbound-providers';
+import { githubLoginPattern } from '../../../../../packages/providers/github/billing.ts';
+import { githubPersonalTokenErrors, verifyGitHubPersonalToken } from './github-personal';
 
 export async function authorizeProvider({ request, locals, url, cookies }: RequestEvent, providerId: string) {
   const form = await readForm(request, locals.locale);
@@ -37,8 +39,17 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   if (!provider) return fail(400, { error: 'error.providerUnavailable' as const });
   if (typeof label !== 'string' || label.trim().length > 80) return fail(400, { error: 'error.invalidForm' as const });
 
-  const values: Record<string, string> = {};
-  for (const field of provider.fields) {
+  let values: Record<string, string> = {};
+  const githubScope = provider.id === 'github' ? form.get('githubScope') : null;
+  if (githubScope !== null && githubScope !== 'personal') return fail(400,{error:'error.invalidForm' as const});
+  const githubPersonal = githubScope === 'personal';
+  if (provider.id === 'github' && form.has(githubPersonal ? 'organization' : 'username')) {
+    return fail(400,{error:'error.invalidForm' as const});
+  }
+  const fields = provider.id === 'github'
+    ? provider.connections.find(({id}) => id === (githubPersonal ? 'personal' : 'api_token'))!.fields
+    : provider.fields;
+  for (const field of fields) {
     const submitted = form.get(field.id);
     const limit = field.format === 'pem' ? 16_384 : 4096;
     const value = field.format === 'pem' ? submitted instanceof File && submitted.size <= limit ? await submitted.text() : null : submitted;
@@ -47,6 +58,16 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   }
   if (provider.id === 'cloudinary' && Boolean(values.provisioningAccountId) === Boolean(values.cloudName)) {
     return fail(400, { error: 'providerDashboard.cloudinaryScopeChoice' as const });
+  }
+  if (githubPersonal) {
+    const access = await verifyGitHubPersonalToken(values);
+    if (access.status !== 'ok') {
+      const {status,error} = githubPersonalTokenErrors[access.status];
+      return fail(status,{error});
+    }
+    values = access.credentials;
+  } else if (provider.id === 'github' && !githubLoginPattern.test(values.organization ?? '')) {
+    return fail(400, {error:'connections.failedCredential' as const});
   }
   if (expansionById.has(provider.id) || ['algolia','oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog','cloudinary','fal','moonshot','sendgrid','twilio'].includes(provider.id)) {
     try { validateCredentials(provider,values); }

@@ -65,6 +65,25 @@ test('projects SDK access and verification independently, keeping unknown plans 
   assert.equal(posthog.recentConnections.length,0);
 });
 
+test('GitHub personal preview discloses user reports without inheriting organization budget or verification', async () => {
+  using f = fixture();
+  const personal = await loadProviderConnectionPreview(f.db, 'github', 'personal');
+  assert.ok(personal);
+  assert.deepEqual(personal.capabilities, ['billing', 'usage', 'historicalUsage'].map(id => ({
+    id, state: 'supported', level: 'experimental', checkedOn: null
+  })));
+  assert.match(personal.docsUrl ?? '', /#get-billing-usage-summary-for-a-user$/);
+  assert.ok(personal.access.some(row => row.descriptionKey === 'connections.githubPersonalCoverage'));
+  assert.ok(personal.metrics.some(row => row.key === 'github.daily_metered_cost'));
+  assert.ok(personal.metrics.some(row => row.key === 'github.daily_ai_credit_cost'));
+  assert.ok(personal.metrics.every(row => row.sourceDocsUrl?.endsWith('-for-a-user')));
+
+  const organization = await loadProviderConnectionPreview(f.db, 'github', 'organization');
+  assert.ok(organization?.metrics.some(row => row.key === 'github.hard_budget'));
+  assert.ok(organization.capabilities.some(row => row.id === 'quotas'));
+  assert.match(organization.docsUrl ?? '', /-for-an-organization$/);
+});
+
 test('published structured access conditions have known capability and translation keys and dated HTTPS sources', () => {
   const reviewed = [];
   for (const {id} of providerCatalog) {

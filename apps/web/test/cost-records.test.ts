@@ -786,6 +786,49 @@ test('OpenRouter activity, GitHub metered usage and DigitalOcean accrued usage r
   assert.deepEqual(withoutRevision,[]);
 });
 
+test('GitHub monthly spending chooses the latest personal billing day across credentials and keeps organization charges independent', async () => {
+  const metricId = 'github.daily_metered_cost';
+  const toRecord = async (connectionId: string, kind: 'person' | 'organization', id: string, value: string, observed: string) => {
+    const personal = kind === 'person';
+    const resourceId = personal ? 'user/' + id : 'organization/fixture';
+    const [record] = await mapCostRecords('github',connectionId,[{...cloud,metricId,resourceId,value,observedAt:observed,
+      costEvidence:{billingAccountId:personal ? resourceId : id}}]);
+    return {...record!,providerId:'github'};
+  };
+  const rows = await Promise.all([
+    toRecord('first','person','123','5',observedAt),
+    toRecord('second','person','123','0','2026-11-25T00:00:00.000Z'),
+    toRecord('another','person','456','2',observedAt),
+    toRecord('org','organization','123','6',observedAt)
+  ]);
+  const selected = selectMonthlyCostRows(rows,rows.map(({connectionId:id,providerId}) => ({id,providerId})));
+  assert.equal(selected.ambiguous,false);
+  assert.deepEqual(selected.billable.map(row => [row.connectionId,row.reportedCost]).sort(),[
+    ['another','2'],['org','6'],['second','0']
+  ]);
+});
+
+test('a legacy GitHub organization can only overlap connections without verified personal scope', async () => {
+  const metricId = 'github.daily_metered_cost';
+  const [legacy] = await mapCostRecords('github','legacy',[{...cloud,metricId,resourceId:'organization/legacy',costEvidence:undefined}]);
+  const [personal] = await mapCostRecords('github','personal',[{...cloud,metricId,resourceId:'user/123',costEvidence:{billingAccountId:'user/123'}}]);
+  const rows = [legacy!,personal!].map(record => ({...record,providerId:'github'}));
+  const connections = rows.map(row => ({id:row.connectionId,providerId:'github'}));
+  const mixed = selectMonthlyCostRows(rows,connections);
+  assert.equal(mixed.ambiguous,false);
+  assert.deepEqual(mixed.billable.map(row => row.connectionId).sort(),['legacy','personal']);
+  const unknown = selectMonthlyCostRows(rows,[...connections,{id:'unresolved',providerId:'github'}]);
+  assert.equal(unknown.ambiguous,true);
+  assert.deepEqual(unknown.billable.map(row => row.connectionId),['personal']);
+  const noPersonalReport = selectMonthlyCostRows(rows.slice(0,1),connections);
+  assert.equal(noPersonalReport.ambiguous,true);
+  assert.deepEqual(noPersonalReport.billable,[]);
+  const secondOrg = {...rows[0]!,connectionId:'another-organization'};
+  const twoOrganizations = selectMonthlyCostRows([...rows,secondOrg],[...connections,{id:secondOrg.connectionId,providerId:'github'}]);
+  assert.equal(twoOrganizations.ambiguous,true);
+  assert.deepEqual(twoOrganizations.billable.map(row => row.connectionId),['personal']);
+});
+
 test('OpenRouter migration retains legacy readings and excludes unconfirmed account scope from totals', async () => {
   using sql = new DatabaseSync(':memory:');
   const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));

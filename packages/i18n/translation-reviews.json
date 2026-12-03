@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "d16968357c70109aa2b9c61d78bbf335acdb7ad827fefa16c396c3c5972eb5e5",
+    "revision": "9a5d28f9935545db416d5de76ff8e71a3b03b5fcec225c1dab8b7b4d3af211ce",
     "locales": [
       "de",
       "es",
@@ -196,7 +196,7 @@
     ]
   },
   "provider/github": {
-    "revision": "7d8836e01209a1015f04d2db4e778faa46bbf4d3e27c5b49ce803ac5257df20b",
+    "revision": "b4ebfd2dd381525b3a8b53808a784ae2518bc127ec217995505337c2829d757f",
     "locales": [
       "de",
       "es",

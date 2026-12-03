@@ -10,6 +10,7 @@
   let locale = $derived(data.locale);
   let provider = $derived(data.provider);
   let name = $derived(providerText(locale, provider.id, 'name'));
+  let personal = $derived(data.githubScope === 'personal');
 </script>
 
 <svelte:head>
@@ -30,6 +31,13 @@
   <a class="button button-secondary" href="#connect-provider-heading">{t(locale, 'providers.openConnection')}</a>
 </header>
 
+{#if data.githubScope}
+  <nav class="provider-nav" aria-label={t(locale, 'connections.githubBillingScope')}>
+    <a href="?scope=organization" aria-current={personal ? undefined : 'page'}>{t(locale, 'connections.githubOrganizationScope')}</a>
+    <a href="?scope=personal" aria-current={personal ? 'page' : undefined}>{t(locale, 'connections.githubPersonalScope')}</a>
+  </nav>
+{/if}
+
 <FormFeedback {locale} feedback={form} />
 {#if data.feedback}
   <p role={data.feedback.status}>{data.feedback.message}</p>
@@ -38,7 +46,8 @@
 <div class="split-grid">
   {#if data.preview}
     <ProviderConnectionDisclosure preview={data.preview} {provider} {locale}
-      timeZone={data.settings.timeZone} browserAuthorization={Boolean(data.browserAuthorization)} />
+      timeZone={data.settings.timeZone} browserAuthorization={Boolean(data.browserAuthorization)}
+      permissions={personal ? t(locale, 'connections.githubPersonalAccess') : undefined} />
   {:else}
     <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
       <h2 id="provider-metrics-heading">{t(locale, 'connectionGuide.collectedData')}</h2>
@@ -101,8 +110,11 @@
         {/if}
       {/if}
 
-      <form method="POST" action="?/connect" class="stack-form"
+      <form method="POST" action={personal ? '?/connect&scope=personal' : '?/connect'} class="stack-form"
         enctype={provider.fields.some(field => field.format === 'pem') ? 'multipart/form-data' : undefined}>
+        {#if personal}
+          <input type="hidden" name="githubScope" value="personal" />
+        {/if}
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>
           <input name="label" type="text" maxlength="80" value={name} autocomplete="off" required />

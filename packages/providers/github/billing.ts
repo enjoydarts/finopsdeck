@@ -7,6 +7,13 @@ const usageWindow = {auth:'github',window:'previous_utc_day_parts',history:'day'
 const money = {currency:'USD'} as const
 const kinds = ['gross','discount','net'] as const
 
+export const githubPersonalSummaryUrl = 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-a-user'
+export const githubPersonalCreditUrl = 'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-a-user'
+export const githubPersonalSummarySource = 'personal_usage_summary'
+export const githubPersonalCreditsSource = 'personal_ai_credit_usage'
+export const githubLoginPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
+export const githubAccountIdPattern = /^[1-9]\d{0,19}$/
+
 export const githubAiMetricIds = [
   'daily_ai_credit_cost','daily_ai_gross_amount','daily_ai_discount_amount',
   'daily_ai_gross_credits','daily_ai_discount_credits','daily_ai_net_credits'
@@ -17,11 +24,14 @@ export const githubSummaryMetricIds = [
 ] as const
 export const githubBudgetMetricIds = ['hard_budget','soft_budget'] as const
 
-function usageRows(report: Record<string,unknown>, ctx: ReadContext) {
+function usageRows(report: Record<string,unknown>, ctx: ReadContext, personalLogin?: string) {
   const window = previousUtcDay(ctx.asOf)
   const day = new Date(window.periodStart)
   const period = object(report.timePeriod)
-  if (typeof report.organization !== 'string' || 'organization/' + report.organization.toLowerCase() !== ctx.resourceId ||
+  const accountMatches = personalLogin === undefined
+    ? typeof report.organization === 'string' && 'organization/' + report.organization.toLowerCase() === ctx.resourceId
+    : typeof report.user === 'string' && report.user.toLowerCase() === personalLogin && report.organization === undefined
+  if (!accountMatches ||
       decimal(period.year,true) !== String(day.getUTCFullYear()) || decimal(period.month,true) !== String(day.getUTCMonth() + 1) ||
       decimal(period.day,true) !== String(day.getUTCDate()) || !Array.isArray(report.usageItems) ||
       (report.currency != null && report.currency !== 'USD')) throw new ProviderError('invalid_response')
@@ -30,10 +40,11 @@ function usageRows(report: Record<string,unknown>, ctx: ReadContext) {
   return {rows,window}
 }
 
-function aiUsage(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const {rows,window} = usageRows(report,ctx)
+function aiUsage(report: Record<string,unknown>, ctx: ReadContext, personalLogin?: string): RawMetric[] {
+  const {rows,window} = usageRows(report,ctx,personalLogin)
   if (!rows.length) return []
-  if (rows.some(row => row.unitType !== 'credits')) throw new ProviderError('invalid_response')
+  const creditUnit = personalLogin === undefined ? 'credits' : 'ai-credits'
+  if (rows.some(row => row.unitType !== creditUnit)) throw new ProviderError('invalid_response')
   const fields = ['netAmount','grossAmount','discountAmount','grossQuantity','discountQuantity','netQuantity'] as const
   return fields.flatMap((field,index): RawMetric[] => {
     const isMoney = field.endsWith('Amount')
@@ -47,8 +58,8 @@ function aiUsage(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] 
   })
 }
 
-function usageSummary(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  const {rows,window} = usageRows(report,ctx)
+function usageSummary(report: Record<string,unknown>, ctx: ReadContext, personalLogin?: string): RawMetric[] {
+  const {rows,window} = usageRows(report,ctx,personalLogin)
   const metrics: RawMetric[] = []
   const seen = new Set<string>()
   let total = '0'
@@ -126,3 +137,13 @@ export const githubAiUsageAdapter: Adapter = {...usageWindow,path:billingPath + 
 export const githubUsageSummaryAdapter: Adapter = {...usageWindow,path:billingPath + '/usage/summary',decode:usageSummary}
 export const githubBudgetsAdapter: Adapter = {path:billingPath + '/budgets?per_page=' + githubBudgetPageSize,
   auth:'github',pageParameter:'page',decode:budgets}
+
+export function githubPersonalReports(login: string) {
+  const path = '/users/' + encodeURIComponent(login) + '/settings/billing'
+  return [
+    {id:githubPersonalCreditsSource,metricIds:githubAiMetricIds,
+      adapter:{...usageWindow,path:path + '/ai_credit/usage',decode:(payload,ctx) => aiUsage(payload,ctx,login)}},
+    {id:githubPersonalSummarySource,metricIds:githubSummaryMetricIds,
+      adapter:{...usageWindow,path:path + '/usage/summary',decode:(payload,ctx) => usageSummary(payload,ctx,login)}}
+  ] satisfies {id:string;metricIds:readonly string[];adapter:Adapter}[]
+}

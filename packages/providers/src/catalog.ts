@@ -14,7 +14,7 @@ import { mailAccountMetrics } from './mail-account-metrics.ts'
 import { supplementalAdapters } from './supplemental-adapters.ts'
 import { digitalOceanBillingRequestBudget } from './digitalocean-billing.ts'
 import { scalewayBillingRequestBudget } from '../scaleway/billing.ts'
-import { githubMaxSnapshotRequests } from '../github/billing.ts'
+import { githubMaxSnapshotRequests, githubPersonalSummaryUrl } from '../github/billing.ts'
 import { cloudinaryOrigins } from '../../plugin-sdk/src/cloudinary.ts'
 import { sentryOrigins } from '../../plugin-sdk/src/sentry.ts'
 import { hetznerMetrics } from '../hetzner/definition.ts'
@@ -30,6 +30,9 @@ import {sendGridDefinition} from '../sendgrid/definition.ts'
 import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
+const githubOrganization: CredentialField = {id:'organization',kind:'text',labelKey:'organization',required:true}
+const githubUsername: CredentialField = {id:'username',kind:'text',labelKey:'username',required:true}
+const githubOrganizationDocs = 'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization'
 const twilioLegacyFields: readonly CredentialField[] = [
   {id:'accountSid',kind:'text',labelKey:'accountSid',required:true},apiKey
 ]
@@ -221,10 +224,16 @@ export const providerCatalog: readonly Manifest[] = [
       ['functions_egress','bytes','period_total']]
   }),
   manifest({
-    id:'github', name:'GitHub', category:'ai', docsUrl:'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization',
+    id:'github', name:'GitHub', category:'ai', docsUrl:githubOrganizationDocs,
     origin:'https://api.github.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['Organization administration: read'],
     maxRequests:githubMaxSnapshotRequests,
-    fields:[{id:'organization',kind:'text',labelKey:'organization',required:true}, apiKey],
+    fields:[{...githubOrganization,required:false},{...githubUsername,required:false},apiKey],
+    connections:[
+      {id:'api_token',kind:'api_token',recommended:true,fields:[githubOrganization,apiKey],scopes:['Organization administration: read'],
+        docsUrl:githubOrganizationDocs,risk:'read_only'},
+      {id:'personal',kind:'api_token',recommended:false,fields:[githubUsername,apiKey],scopes:['Plan: read'],
+        docsUrl:githubPersonalSummaryUrl,risk:'read_only'}
+    ],
     metrics:[['daily_ai_credit_cost','money','cost']]
   }),
   manifest({

@@ -1,18 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { providerCatalog } from '../../../packages/providers/src/catalog.ts';
-import { connectionGuides } from '../../../packages/providers/src/connection-guides.ts';
+import { connectionGuides, githubPersonalConnectionGuide } from '../../../packages/providers/src/connection-guides.ts';
+import type { ConnectionGuide } from '../../../packages/providers/src/provider-registration.ts';
+
+function assertGuide(guide: ConnectionGuide, fieldIds: readonly string[], reference: string) {
+  assert.equal(new URL(guide.url).protocol, 'https:', reference);
+  assert.ok(guide.steps.some(([action]) => action !== 'copy'), reference);
+  assert.ok(guide.steps.every(([, value]) => value.trim().length), reference);
+  const fields = guide.steps.flatMap((step) => step[0] === 'copy' ? [step[2]] : []);
+  assert.deepEqual(fields.sort(), [...fieldIds].sort(), reference);
+}
 
 test('each provider that takes credentials has concrete steps for every field', () => {
   const providers = providerCatalog.filter((provider) => provider.fields.length > 0);
   assert.deepEqual([...connectionGuides.keys()].sort(), providers.map((provider) => provider.id).sort());
   for (const provider of providers) {
-    const guide = connectionGuides.get(provider.id)!;
-    const url = new URL(guide.url);
-    assert.equal(url.protocol, 'https:', provider.id);
-    assert.ok(guide.steps.some(([action]) => action !== 'copy'), provider.id);
-    assert.ok(guide.steps.every(([, value]) => value.trim().length), provider.id);
-    const fields = guide.steps.flatMap((step) => step[0] === 'copy' ? [step[2]] : []);
-    assert.deepEqual(fields.sort(), provider.fields.map((field) => field.id).sort(), provider.id);
+    const fields = provider.id === 'github' ? provider.connections.find(method => method.id === 'api_token')!.fields : provider.fields;
+    assertGuide(connectionGuides.get(provider.id)!, fields.map(({id}) => id), provider.id);
   }
+});
+
+test('GitHub personal guide covers every personal credential field', () => {
+  const github = providerCatalog.find(provider => provider.id === 'github')!;
+  const method = github.connections.find(method => method.id === 'personal');
+  assert.ok(method);
+  assertGuide(githubPersonalConnectionGuide, method.fields.map(({id}) => id), 'github/personal');
 });

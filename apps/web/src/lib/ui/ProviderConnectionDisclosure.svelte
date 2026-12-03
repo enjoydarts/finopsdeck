@@ -5,12 +5,13 @@
   import ConnectionStatus from './ConnectionStatus.svelte';
   import { authKeys, collectionError, verificationLevelKeys } from './measurements';
 
-  let { preview, provider, locale, timeZone, browserAuthorization }: {
+  let { preview, provider, locale, timeZone, browserAuthorization, permissions }: {
     preview: ProviderConnectionPreview;
     provider: {id:string;connections:readonly Pick<Manifest['connections'][number],'id'|'kind'|'docsUrl'>[]};
     locale: Locale;
     timeZone: string;
     browserAuthorization: boolean;
+    permissions?: string;
   } = $props();
 
   const capabilityNames = {
@@ -112,7 +113,7 @@
       <p><a href="#connect-provider-heading">{t(locale, 'providers.browserAuthorization')}</a></p>
       <h4 id="credential-permissions-heading">{t(locale, 'connectionGuide.useCredentials')}</h4>
     {/if}
-    <p>{providerText(locale, provider.id, 'permissions')}</p>
+    <p>{permissions ?? providerText(locale, provider.id, 'permissions')}</p>
     <ul class="list-disc space-y-1 pl-5">
       {#each provider.connections as method (method.id)}
         <li>

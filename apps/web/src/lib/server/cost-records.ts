@@ -1,5 +1,6 @@
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { providerResourceKey } from './provider-resource.ts';
 
@@ -225,6 +226,10 @@ export function sumCurrency(rows: readonly MonthlyRow[], axis: CostAxis = 'bille
 
 export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: readonly ConnectedScope[]) {
   const providers = Map.groupBy(connections,connection => connection.providerId);
+  const personalGitHubConnections = new Set(rows.filter(row => row.providerId === 'github' &&
+    row.metricId === 'github.daily_metered_cost' && row.scope === 'account' && row.sourceRef === githubPersonalSummaryUrl &&
+    /^[a-f0-9]{64}$/.test(row.billingAccountKey ?? '')).map(row => row.connectionId));
+  const possibleGitHubOrganizations = providers.get('github')?.filter(connection => !personalGitHubConnections.has(connection.id)).length ?? 0;
   // A complete account report replaces its earlier currency partition.
   const snapshots = Map.groupBy(rows.filter(row => row.billingAccountKey &&
       (calendarMonthSnapshotMetrics.has(row.metricId) || row.metricId === 'aircloud.daily_cost' || row.metricId === plivoAccountCharge)),
@@ -244,7 +249,10 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
     const identity = row.metricId === nanogptKeyCharge ? row.billingAccountKey : row.scope === 'resource' && row.resourceId
       ? providerResourceKey(row.providerId,row.connectionId,row.resourceId) : row.billingAccountKey;
     // Account reports without a stable identity are ambiguous if another connection can overlap them.
-    if (!identity && (providers.get(row.providerId)?.length ?? 0) > 1) {
+    const possibleAccounts = row.providerId === 'github' && row.metricId === 'github.daily_metered_cost' &&
+      row.sourceRef === 'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-an-organization'
+      ? possibleGitHubOrganizations : providers.get(row.providerId)?.length ?? 0;
+    if (!identity && possibleAccounts > 1) {
       ambiguous = true;
       continue;
     }

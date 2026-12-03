@@ -20,6 +20,7 @@ import {moonshotDefinition} from '../moonshot/definition.ts'
 import {algoliaDefinition} from '../algolia/definition.ts'
 import {sources as aimlapiSources} from '../aimlapi/definition.ts'
 import {sendGridDefinition} from '../sendgrid/definition.ts'
+import {githubPersonalCreditsSource,githubPersonalSummarySource} from '../github/billing.ts'
 import {cloudConvertSources} from '../cloudconvert/definition.ts'
 import {computeSources} from '../compute_network/definition.ts'
 import {source as getblockSource} from '../getblock/definition.ts'
@@ -190,8 +191,9 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     usage:['fal-model-usage','fal-model-analytics','fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],
     historicalUsage:['fal-focus-invoice','fal-focus-estimate','fal-model-usage','fal-model-events','fal-model-analytics',
       'fal-serverless-usage','fal-serverless-analytics','fal-organization-usage'],balance:['fal-account-balance']},
-  github:{billing:['usage_summary','ai_credit_usage'],usage:['usage_summary','ai_credit_usage'],
-    historicalUsage:['usage_summary','ai_credit_usage'],quotas:['budgets']},
+  github:{billing:['usage_summary','ai_credit_usage',githubPersonalSummarySource,githubPersonalCreditsSource],
+    usage:['usage_summary','ai_credit_usage',githubPersonalSummarySource,githubPersonalCreditsSource],
+    historicalUsage:['usage_summary','ai_credit_usage',githubPersonalSummarySource,githubPersonalCreditsSource],quotas:['budgets']},
   hanzo:{billing:['hanzo-charged-usage','hanzo-invoices'],balance:['hanzo-wallet','hanzo-credit-balance'],
     resources:['hanzo-invoices','hanzo-credit-grants','hanzo-subscriptions','hanzo-spend-caps'],quotas:['hanzo-spend-caps'],
     usage:['hanzo-llm-day','hanzo-routed-accounts','hanzo-charged-usage'],historicalUsage:['hanzo-charged-usage','hanzo-llm-day']},
@@ -770,7 +772,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   const browserAuth = ['bitly','brevo','cloudconvert','firecrawl','pagerduty','resend','scrapingbee','sumologic'].includes(id) ? ['oauth_authorization_code'] : []
   const contract: ProviderContract = {id,name:provider.name,sdkVersion:provider.sdkVersion,adapterVersion:provider.version,
-    authMethods:[...provider.connections.map(method => method.kind),...browserAuth],docsUrl:provider.docsUrl,capabilities,
+    authMethods:[...new Set([...provider.connections.map(method => method.kind),...browserAuth])],docsUrl:provider.docsUrl,capabilities,
     verification:verificationEvidence.length ? 'beta' : 'experimental',
     ...(providerAccessRequirements[id] ? {accessRequirements:providerAccessRequirements[id]} : {}),
     verificationByCapability,verificationEvidence,metrics:provider.metrics.map(metric => definition(provider,metric))}
@@ -783,6 +785,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   const states = unknownCapabilities()
   const provider = findProvider(id)
   if (!provider || provider.synthetic) return states
+  if (id === 'github' && page.sources?.some(source => source.id === githubPersonalSummarySource || source.id === githubPersonalCreditsSource)) {
+    states.quotas = 'unsupported'
+  }
   if (id === 'apify' || id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') states.resources = 'unsupported'
   else if (page.resources !== undefined && id !== 'dataforseo') states.resources = 'supported'
   if (id === 'cloudinary') {
