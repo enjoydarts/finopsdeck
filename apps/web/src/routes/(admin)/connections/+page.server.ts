@@ -12,7 +12,7 @@ import { isEmailOAuthId, revokeEmailOAuth } from '$lib/server/email-provider-oau
 import { revokeDigitalOcean } from '$lib/server/digitalocean-oauth';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
 import { outboundProviders } from '$lib/server/outbound-providers';
-import { preserveGitHubPersonalAbsences } from '$lib/server/github-cost-coverage';
+import { preserveBillingDayMarkers } from '$lib/server/billing-day-markers';
 import { decryptCredentials } from '../../../../../../packages/core/src/security.ts';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -53,7 +53,7 @@ export const actions: Actions = {
     const [grant,,result] = await db.batch<{encrypted:string; provider_id:string}>([
       db.prepare(`SELECT k.encrypted,c.provider_id FROM credentials k JOIN connections c ON c.id=k.connection_id
         JOIN outbound_oauth_grants g ON g.connection_id=c.id WHERE c.id=?`).bind(id),
-      preserveGitHubPersonalAbsences(db,id),
+      preserveBillingDayMarkers(db,id),
       db.prepare('DELETE FROM connections WHERE id = ?').bind(id)
     ]);
     const encrypted = grant?.results?.[0]?.encrypted;

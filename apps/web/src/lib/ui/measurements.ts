@@ -132,6 +132,8 @@ const collectionErrorKeys = {
   invalid_response: 'connections.failedResponse',
   rate_limited: 'connections.failedRateLimit',
   billing_limit: 'connections.openaiBillingLimit',
+  vercel_organization_billed: 'connections.vercelOrganizationBilled',
+  vercel_team_report_unavailable: 'connections.vercelTeamReportUnavailable',
   plan_required: 'providerDashboard.plan',
   unauthorized: 'connections.failedPermission',
   invalid_timestamp: 'connections.failedResponse',

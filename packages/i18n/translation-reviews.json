@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "9a5d28f9935545db416d5de76ff8e71a3b03b5fcec225c1dab8b7b4d3af211ce",
+    "revision": "75a908f8a1f341991405d9da4d561efadef8b0f2d912b426e8d6f5dbc61691d7",
     "locales": [
       "de",
       "es",
@@ -252,7 +252,7 @@
     ]
   },
   "provider/vercel": {
-    "revision": "6aa0de760fac1349d62c84f4cb9c962dde0557b16df7c9fe749bb9cb0e6a6978",
+    "revision": "5ee528dd76974d8ac7e4ab7aea7fddd6e5a84b82fedce0f41e4ef65b6d5b69e2",
     "locales": [
       "de",
       "es",

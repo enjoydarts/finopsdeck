@@ -78,6 +78,7 @@ export interface ProviderObservation {
 export type ProviderErrorCode = 'unknown_provider' | 'invalid_credentials' | 'invalid_timestamp'
   | 'unauthorized' | 'rate_limited' | 'billing_limit' | 'upstream_error' | 'timeout' | 'response_too_large'
   | 'invalid_response' | 'invalid_manifest' | 'unsupported_cursor'
+  | 'vercel_organization_billed' | 'vercel_team_report_unavailable'
 export class ProviderError extends Error {
   readonly code: ProviderErrorCode
   readonly retryAt?: number
@@ -139,6 +140,13 @@ export interface CollectionPage {
       readonly observedAt: string
       readonly completeness: 'complete' | 'partial' | 'unknown'
     }
+  }
+  /** A validated team billing report identified a different payer for this period. */
+  readonly teamBillingScopeChange?: {
+    readonly teamResourceId: string
+    readonly periodStart: string
+    readonly periodEnd: string
+    readonly observedAt: string
   }
   /** Explicit provider withdrawals of previously issued cost documents. */
   readonly withdrawnCosts?: readonly WithdrawnCost[]

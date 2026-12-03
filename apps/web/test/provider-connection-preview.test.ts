@@ -84,6 +84,23 @@ test('GitHub personal preview discloses user reports without inheriting organiza
   assert.match(organization.docsUrl ?? '', /-for-an-organization$/);
 });
 
+test('Vercel team preview uses directly billed team access requirements', async () => {
+  using f = fixture();
+  const team = await loadProviderConnectionPreview(f.db, 'vercel', 'team');
+  assert.ok(team);
+  assert.deepEqual(team.access.map(rule => rule.descriptionKey), ['connectionPreview.vercelTeam']);
+  for (const id of ['billing', 'usage', 'resources', 'historicalUsage', 'nativeFocus']) {
+    assert.deepEqual(team.capabilities.find(row => row.id === id),
+      {id, state: 'supported', level: 'experimental', checkedOn: null});
+  }
+  assert.ok(team.metrics.some(row => row.key === 'vercel.daily_billed_cost' && row.grain === 'daily'));
+  const organization = await loadProviderConnectionPreview(f.db, 'vercel', 'organization');
+  assert.deepEqual(organization?.access.map(rule => rule.descriptionKey), ['connectionPreview.vercelOrganization']);
+  assert.deepEqual(findProviderContract('vercel')?.accessRequirements?.map(rule =>[rule.connectionMethodId,rule.descriptionKey]), [
+    ['api_token','connectionPreview.vercelOrganization'],['team','connectionPreview.vercelTeam']
+  ]);
+});
+
 test('published structured access conditions have known capability and translation keys and dated HTTPS sources', () => {
   const reviewed = [];
   for (const {id} of providerCatalog) {

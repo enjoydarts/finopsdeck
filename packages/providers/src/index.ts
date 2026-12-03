@@ -100,11 +100,11 @@ import {atlasBalance} from '../atlas_cloud/adapter.ts'
 import {brightdataStatus} from '../brightdata/adapter.ts'
 import {twilioBillingGroupUsage} from '../twilio/adapter.ts'
 import {supabaseProjectRefresh} from '../supabase/adapter.ts'
+import {collectVercelBilling} from '../vercel/billing.ts'
 export {collectTursoAccountReports,collectTursoResourcePage,listTursoResources,tursoPageSize} from './turso-account.ts'
 
 function resourceFor(id: string, credentials: Record<string,string>) {
   if (id === 'github') return 'organization/' + credentials.organization!.toLowerCase()
-  if (id === 'vercel') return 'organization/' + credentials.organizationId
   if (id === 'neon' || id === 'sentry') return 'project/' + credentials.projectId
   if (credentials.databaseId) return 'redis/' + credentials.databaseId
   return 'account'
@@ -171,6 +171,10 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'vercel') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectVercelBilling(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+  }
   if (id==='getblock') return collectGetblockPage(plugin.manifest,credentials,now,fetcher,receivedAt,cursor)
   if (id==='firecrawl') {
     if (cursor!==undefined) throw new ProviderError('unsupported_cursor')
@@ -503,6 +507,7 @@ export async function collectProviderHistory(
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+  if (id === 'vercel') return collectVercelBilling(declared,credentials,reportingDayEnd,fetcher,now,receivedAt)
   if (id === 'anthropic') return collectAnthropicHistory(declared,credentials,end,now,fetcher,receivedAt)
   if (id === 'github') {
     const result = await collectGitHubBilling(declared,credentials,end,fetcher,'usage',receivedAt ?? (() => now))
@@ -616,6 +621,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
+    if (id === 'vercel' && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt,undefined,page.sources)
     if (['aws','bulksms','circleci','civo','cloudconvert','convertapi','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }

@@ -1,3 +1,4 @@
+import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { fastlyProductRegionCost } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
@@ -175,7 +176,7 @@ interface MetricQuery {
   excludeMetricId?: string;
   window?: { from?: string; to?: string };
   history?: boolean;
-  includeSupersededGitHubPersonal?: boolean;
+  includeSupersededEvidence?: boolean;
   reportingWindow?: boolean;
   reportedDays?: { from?: string; to?: string };
   limit: number;
@@ -187,7 +188,7 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const table = options.history ? 'observations' : currentMetricRows;
   const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,auditedCostObservations,currentNorthflankDailyCurrency,
     "m.metric_id <> 'dnsimple.daily_outstanding'"];
-  if (!options.includeSupersededGitHubPersonal) conditions.push(activeGitHubPersonalDay());
+  if (!options.includeSupersededEvidence) conditions.push(activeGitHubPersonalDay(),activeVercelTeamObservation());
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];
   const reportedDay = options.reportingWindow || options.excludeFixture ? dashboardReportingDay(true) : 'm.reported_date';

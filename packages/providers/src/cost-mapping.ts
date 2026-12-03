@@ -1,3 +1,4 @@
+import {vercelTeamIdPattern} from '../vercel/billing.ts'
 import {currency, decimal, instant, pacificDay, ProviderError, utcCalendarMonth, type CostRecord, type ProviderObservation, type WithdrawnCost} from '../../plugin-sdk/src/index.ts'
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
@@ -232,8 +233,11 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const vercelDay = point.metricId === 'vercel.daily_billed_cost'
       const railwayCycle = point.metricId === 'railway.current_period_resource_cost'
       const reportedDate = datedAccount || moonshotDay || aimlapiDay || vercelDay ? point.reportedDate : undefined
+      const vercelTeam = vercelDay && point.resourceId.startsWith('team/')
       if (vercelDay) {
-        if (!reportedDate || !evidence?.billingAccountId || point.resourceId !== 'organization/' + evidence.billingAccountId ||
+        const payer = evidence?.billingAccountId
+        if (!reportedDate || !payer || (vercelTeam && !vercelTeamIdPattern.test(payer)) ||
+            point.resourceId !== (vercelTeam ? 'team/' : 'organization/') + payer ||
             point.coverage !== 'account' || point.quality !== 'actual' || point.completeness !== 'complete' ||
             billingCurrency !== 'USD' || evidence.focusInputVersion !== '1.3' || evidence.billedCost === undefined ||
             decimal(evidence.billedCost) !== reported) continue
@@ -350,7 +354,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       const billedAxisOnly = invoiceDocument || brightDay
       const focusInputVersion = reportedOnly || billedAxisOnly ? null : evidence?.focusInputVersion ?? null
       const accountIdentityMissing = datedAccount || bunnyMonth || elevenlabsDay || isAccountUsageDay && !atlasDay && !brightDay && !aircloudDay && !plivoDay
-      const account = accountIdentityMissing ? undefined : twilioDay
+      const account = accountIdentityMissing ? undefined : vercelTeam ? point.resourceId : twilioDay
         ? evidence!.billingAccountId!.toLowerCase() : evidence?.billingAccountId
       const githubPersonal = point.metricId === 'github.daily_metered_cost' && point.resourceId.startsWith('user/')
       if (githubPersonal && (point.coverage !== 'account' || account !== point.resourceId || !githubAccountIdPattern.test(account.slice(5)))) continue

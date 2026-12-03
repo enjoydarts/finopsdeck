@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { collectProvider, collectProviderHistory, discoverConnectionCapabilities, findPlugin } from '../src/index.ts'
+import { collectProvider, collectProviderHistory, collectProviderPage, discoverConnectionCapabilities, findPlugin } from '../src/index.ts'
 import { mapCostRecords } from '../src/cost-mapping.ts'
 
 const asOf = '2026-11-29T11:00:00Z'
@@ -10,9 +10,181 @@ const end = '2026-11-29T00:00:00.000Z'
 const vercelStart = '2026-11-28T08:00:00.000Z'
 const vercelEnd = '2026-11-29T08:00:00.000Z'
 const vercel = {apiKey:'synthetic-vercel',organizationId:'org_example'}
+const vercelTeam = {apiKey:vercel.apiKey,teamId:'team_fixture'}
+const directTeamCharge = {
+  BillingAccountId:vercelTeam.teamId,SubAccountId:vercelTeam.teamId,BillingCurrency:'USD',
+  ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BilledCost:'-0.000000000000000123',EffectiveCost:'0',
+  SkuId:'transfer',ConsumedQuantity:'-1.5',ConsumedUnit:'GB'
+}
 const sentry = {apiKey:'synthetic-sentry',organization:'example',projectId:'123456'}
 const source = (file: string) => readFile(new URL('./fixtures/' + file,import.meta.url),'utf8')
 const jsonl = (text: string, media = 'application/jsonl') => new Response(text,{headers:{'content-type':media}})
+
+test('Vercel reads the standalone team FOCUS window once and identifies the payer on the account total', async () => {
+  const calls: URL[] = []
+  const fetcher = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    calls.push(url)
+    assert.equal(url.origin + url.pathname,'https://api.vercel.com/v1/billing/charges')
+    assert.deepEqual(Object.fromEntries(url.searchParams),{teamId:vercelTeam.teamId,from:vercelStart,to:vercelEnd})
+    assert.equal(init?.method,'GET')
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer synthetic-vercel')
+    return jsonl(JSON.stringify(directTeamCharge))
+  }
+  const current = await collectProviderPage('vercel',vercelTeam,asOf,undefined,fetcher)
+  assert.equal(calls.length,1)
+  assert.deepEqual(current.sources,[{id:'vercel_team_billing',status:'available'}])
+  assert.deepEqual(current.observations.map(row => [row.metricId,row.resourceId,row.coverage,row.value]),[
+    ['vercel.daily_billed_cost','team/team_fixture','account','-0.000000000000000123'],
+    ['vercel.daily_effective_cost','team/team_fixture','account','0'],
+    ['vercel.daily_consumed_quantity','team/team_fixture/transfer/GB','resource','-1.5']
+  ])
+  assert.deepEqual(current.observations[0]?.costEvidence,{
+    billingAccountId:'team_fixture',billedCost:'-0.000000000000000123',effectiveCost:'0',focusInputVersion:'1.3'
+  })
+  const observedAt = '2026-11-30T12:00:00.000Z'
+  const historical = await collectProviderHistory('vercel',vercelTeam,'2026-11-28',observedAt,fetcher)
+  assert.equal(calls.length,2)
+  assert.deepEqual(historical.observations,current.observations.map(row => ({...row,observedAt})))
+})
+
+test('Vercel validates the entire FOCUS payer scope and rejects conflicting credentials before network', async () => {
+  for (const credentials of [{apiKey:vercel.apiKey},{...vercel,teamId:vercelTeam.teamId},{...vercelTeam,teamId:'team_?orgId=org_example'},
+    {...vercelTeam,teamId:'team_'+'x'.repeat(101)},{...vercel,organizationId:'org_fixture&teamId=team_fixture'},
+    {...vercel,organizationId:'team_fixture'}]) {
+    await assert.rejects(collectProvider('vercel',credentials,asOf,async () => assert.fail('credentials must fail before fetching')),
+      {code:'invalid_credentials'})
+  }
+  await assert.rejects(collectProviderPage('vercel',vercelTeam,asOf,undefined,async () => new Response(null,{status:401})),{
+    code:'unauthorized',sources:[{id:'vercel_team_billing',status:'unavailable',error:'unauthorized'}]
+  });
+  for (const [fields,code] of [
+    [{BillingAccountId:'org_parent'},'invalid_response'],
+    [{BillingAccountId:'org_parent',SubAccountId:'team_other'},'invalid_response'],
+    [{BillingAccountId:undefined},'invalid_response'],
+    [{SubAccountId:undefined},'invalid_response'],
+    [{BillingAccountId:'unexpected'},'invalid_response'],
+    [{BillingAccountId:'team_other'},'invalid_response'],
+    [{SubAccountId:null},'invalid_response']
+  ] as const) {
+    const body = [directTeamCharge,{...directTeamCharge,...fields}].map(row => JSON.stringify(row)).join('\n')
+    await assert.rejects(collectProvider('vercel',vercelTeam,asOf,async () => jsonl(body)),{code})
+  }
+  const duplicatePayer = '{"BillingAccountId":"org_parent",' + JSON.stringify(directTeamCharge).slice(1)
+  await assert.rejects(collectProvider('vercel',vercelTeam,asOf,async () => jsonl(duplicatePayer)),{code:'invalid_response'})
+  for (const BillingAccountId of ['org_other',null,undefined,'team_fixture']) {
+    const body = JSON.stringify({...directTeamCharge,BillingAccountId})
+    await assert.rejects(collectProvider('vercel',vercel,asOf,async () => jsonl(body)),{code:'invalid_response'})
+  }
+})
+
+test('Vercel emits team scope-change evidence only for a complete report with one organization payer', async () => {
+  const organizationCharge = {...directTeamCharge,BillingAccountId:'org_parent'}
+  const report = (rows: unknown[]) => async () => jsonl(rows.map(row => JSON.stringify(row)).join('\n'))
+  const confirmed = report([organizationCharge,organizationCharge])
+  const detected = {
+    observations:[],error:'vercel_organization_billed',
+    sources:[{id:'vercel_team_billing',status:'unavailable',error:'vercel_organization_billed'}],
+    teamBillingScopeChange:{
+      teamResourceId:'team/team_fixture',periodStart:vercelStart,periodEnd:vercelEnd,observedAt:'2026-11-29T11:00:00.000Z'
+    }
+  }
+  assert.deepEqual(await collectProviderPage('vercel',vercelTeam,asOf,undefined,confirmed),detected)
+  const historicalRead = '2026-11-30T12:00:00.000Z'
+  assert.deepEqual(await collectProviderHistory('vercel',vercelTeam,'2026-11-28',historicalRead,confirmed),{
+    ...detected,teamBillingScopeChange:{...detected.teamBillingScopeChange,observedAt:historicalRead}
+  })
+  await assert.rejects(collectProvider('vercel',vercelTeam,asOf,confirmed),{code:'vercel_organization_billed'})
+  for (const secondRow of [
+    {...organizationCharge,BillingAccountId:'org_other'},
+    {...organizationCharge,SubAccountId:'team_other'},
+    {...organizationCharge,BilledCost:'broken'}
+  ]) {
+    await assert.rejects(collectProviderPage('vercel',vercelTeam,asOf,undefined,report([organizationCharge,secondRow])),
+      {code:'invalid_response'})
+  }
+})
+
+test('Vercel rejects a team export that advertises an unsupported continuation', async () => {
+  for (const BillingAccountId of [vercelTeam.teamId,'org_parent']) {
+    await assert.rejects(collectProviderPage('vercel',vercelTeam,asOf,undefined,async () => Response.json(
+      {...directTeamCharge,BillingAccountId},
+      {headers:{'content-type':'application/jsonl',link:'</v1/billing/charges?cursor=fixture>; rel="next"'}}
+    )),{code:'invalid_response'})
+  }
+})
+
+test('Vercel timestamps team evidence when the complete response arrives without changing its reporting day', async () => {
+  const received = '2026-11-30T08:01:02.345Z'
+  const bytes = (payer: string) => new TextEncoder().encode(JSON.stringify({...directTeamCharge,BillingAccountId:payer}))
+  for (const payer of [vercelTeam.teamId,'org_parent']) {
+    let streamRead = false
+    let stamps = 0
+    const fetcher = async () => {
+      streamRead = false
+      return new Response(new ReadableStream({
+        pull(controller) {
+          streamRead = true
+          controller.enqueue(bytes(payer))
+          controller.close()
+        }
+      },{highWaterMark:0}),{headers:{'content-type':'application/jsonl'}})
+    }
+    const receivedAt = () => {
+      assert.equal(streamRead,true)
+      stamps++
+      return received
+    }
+    for (const page of [
+      await collectProviderPage('vercel',vercelTeam,asOf,undefined,fetcher,receivedAt),
+      await collectProviderHistory('vercel',vercelTeam,'2026-11-28',asOf,fetcher,undefined,receivedAt)
+    ]) {
+      const evidence = page.teamBillingScopeChange ?? page.observations[0]
+      assert.deepEqual([evidence?.periodStart,evidence?.periodEnd,evidence?.observedAt],[vercelStart,vercelEnd,received])
+    }
+    assert.equal(stamps,2)
+  }
+  const organization = await collectProviderPage('vercel',vercel,asOf,undefined,
+    async () => jsonl(JSON.stringify({...directTeamCharge,BillingAccountId:vercel.organizationId})),
+    () => assert.fail('the organization retains its existing observation timestamp'))
+  assert.equal(organization.observations[0]?.observedAt,'2026-11-29T11:00:00.000Z')
+})
+
+test('Vercel team daily history distinguishes an ambiguous 404 from a verified empty export', async () => {
+  const absent = async () => Response.json({error:{code:'vercel_organization_billed'}},{status:404})
+  await assert.rejects(collectProvider('vercel',vercelTeam,asOf,absent),{code:'vercel_team_report_unavailable',httpStatus:404})
+  const unavailable = await collectProviderHistory('vercel',vercelTeam,'2026-11-28',asOf,absent)
+  assert.deepEqual(unavailable,{
+    observations:[],error:'vercel_team_report_unavailable',
+    sources:[{id:'vercel_team_billing',status:'unavailable',error:'vercel_team_report_unavailable'}]
+  })
+  const empty = await collectProviderHistory('vercel',vercelTeam,'2026-11-28',asOf,async () => jsonl(''))
+  assert.deepEqual(empty,{observations:[],sources:[{id:'vercel_team_billing',status:'no_data'}]})
+})
+
+test('Vercel FOCUS 503 errors preserve the documented retry delay and classify billing rate limits', async () => {
+  const milliseconds = Date.now() + 300_000
+  const retryAt = Date.parse(new Date(milliseconds).toUTCString())
+  for (const [providerCode,code] of [['billing_data_rate_limited','rate_limited'],['billingdata_unavailable','upstream_error']]) {
+    await assert.rejects(collectProvider('vercel',vercel,asOf,async () => Response.json({error:{code:providerCode}},
+      {status:503,headers:{'retry-after':new Date(milliseconds).toUTCString()}})),{code,retryAt,httpStatus:503})
+  }
+})
+
+test('Vercel preserves exact signed list and contracted cost only for complete axes', async () => {
+  for (const [credentials,BillingAccountId] of [[vercel,vercel.organizationId],[vercelTeam,vercelTeam.teamId]] as const) {
+    const rows = [{...directTeamCharge,BillingAccountId,ListCost:'1.00000000000000002',ContractedCost:'0.3'},
+      {...directTeamCharge,BillingAccountId,ListCost:'-1',ContractedCost:'-1'}]
+    const collect = (data: unknown[]) => collectProvider('vercel',credentials,asOf,
+      async () => jsonl(data.map(row => JSON.stringify(row)).join('\n')))
+    const complete = await collect(rows)
+    assert.equal(complete[0]?.costEvidence?.listCost,'0.00000000000000002')
+    assert.equal(complete[0]?.costEvidence?.contractedCost,'-0.7')
+    const partial = await collect([rows[0],{...rows[1],ListCost:null}])
+    assert.equal(partial[0]?.costEvidence?.listCost,undefined)
+    assert.equal(partial[0]?.costEvidence?.contractedCost,'-0.7')
+  }
+})
 
 test('Vercel snapshots select the latest closed Pacific date before local midnight', async () => {
   const observedAt = '2026-11-29T07:59:59.999Z'
@@ -20,7 +192,7 @@ test('Vercel snapshots select the latest closed Pacific date before local midnig
   const to = '2026-11-28T08:00:00.000Z'
   const rows = await collectProvider('vercel',vercel,observedAt,async input => {
     assert.deepEqual(Object.fromEntries(new URL(String(input)).searchParams),{orgId:'org_example',from,to})
-    return jsonl(JSON.stringify({ChargePeriodStart:from,ChargePeriodEnd:to,BillingCurrency:'USD',BilledCost:0}))
+    return jsonl(JSON.stringify({BillingAccountId:vercel.organizationId,ChargePeriodStart:from,ChargePeriodEnd:to,BillingCurrency:'USD',BilledCost:0}))
   })
   assert.deepEqual(rows.map(row=>[row.reportedDate,row.periodStart,row.periodEnd,row.observedAt,row.value]),
     [['2026-11-27',from,to,observedAt,'0']])
@@ -37,7 +209,7 @@ test('Vercel history preserves selected Pacific dates through both daylight savi
     const observedAt = '2026-12-01T04:20:00.000Z'
     const result = await collectProviderHistory('vercel',vercel,date,observedAt,async input => {
       assert.deepEqual(Object.fromEntries(new URL(String(input)).searchParams),{orgId:'org_example',from,to})
-      return jsonl(JSON.stringify({ChargePeriodStart:from,ChargePeriodEnd:to,BillingCurrency:'USD',BilledCost:'2.5'}))
+      return jsonl(JSON.stringify({BillingAccountId:vercel.organizationId,ChargePeriodStart:from,ChargePeriodEnd:to,BillingCurrency:'USD',BilledCost:'2.5'}))
     })
     assert.deepEqual(result.observations.map(row=>[row.reportedDate,row.periodStart,row.periodEnd,row.observedAt,row.value]),
       [[date,from,to,observedAt,'2.5']])
@@ -82,7 +254,7 @@ test('Vercel sums organization billed cost after reading the complete JSONL stre
 })
 
 test('Vercel separates billed and effective dollars and retains native quantities per SKU and unit', async () => {
-  const charge = {BillingCurrency:'USD',ChargeCategory:'Usage',ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,SkuId:'transfer',
+  const charge = {BillingAccountId:vercel.organizationId,BillingCurrency:'USD',ChargeCategory:'Usage',ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,SkuId:'transfer',
     ConsumedUnit:'GB',PricingUnit:'100 GB',x_CostAttribution:'calibrated_estimate'}
   const lines = [
     {...charge,SubAccountId:'team_a',BilledCost:'0.125',EffectiveCost:'0.1',ConsumedQuantity:'9007199254740993',PricingQuantity:'0'},
@@ -114,7 +286,7 @@ test('Vercel separates billed and effective dollars and retains native quantitie
 })
 
 test('Vercel rejects a malformed charge anywhere in a daily report', async () => {
-  const base = {ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BilledCost:2,BillingCurrency:'USD',SkuId:'transfer',
+  const base = {BillingAccountId:vercel.organizationId,ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BilledCost:2,BillingCurrency:'USD',SkuId:'transfer',
     ConsumedQuantity:9,ConsumedUnit:'GB',PricingQuantity:0.09,PricingUnit:'100 GB'}
   for (const patch of [{ConsumedQuantity:null},{PricingQuantity:null},{ConsumedUnit:null},{PricingUnit:null},
     {BillingCurrency:'EUR'},{BilledCost:null},{ChargePeriodStart:start,ChargePeriodEnd:end},
@@ -125,7 +297,7 @@ test('Vercel rejects a malformed charge anywhere in a daily report', async () =>
 })
 
 test('Vercel retains signed FOCUS quantities when a correction exceeds same-day usage', async () => {
-  const usage = {ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BilledCost:'1',BillingCurrency:'USD',SkuId:'transfer',
+  const usage = {BillingAccountId:vercel.organizationId,ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BilledCost:'1',BillingCurrency:'USD',SkuId:'transfer',
     ChargeCategory:'Usage',ConsumedQuantity:'2.1',ConsumedUnit:'GB',PricingQuantity:'0.021',PricingUnit:'100 GB'}
   const correction = {...usage,ChargeClass:'Correction',BilledCost:'-1.25',ConsumedQuantity:'-3.5',PricingQuantity:'-0.035'}
   const body = [usage,correction].map(row=>JSON.stringify(row)).join('\n')
@@ -136,7 +308,7 @@ test('Vercel retains signed FOCUS quantities when a correction exceeds same-day 
 })
 
 test('Vercel recognizes a subscription-only export as billing evidence', async () => {
-  const subscription = {ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BillingCurrency:'USD',ChargeCategory:'Purchase',
+  const subscription = {BillingAccountId:vercel.organizationId,ChargePeriodStart:vercelStart,ChargePeriodEnd:vercelEnd,BillingCurrency:'USD',ChargeCategory:'Purchase',
     BilledCost:'5',EffectiveCost:'3',ConsumedQuantity:null,ConsumedUnit:null}
   const rows = await collectProvider('vercel',vercel,asOf,async()=>jsonl(JSON.stringify(subscription)))
   const evidence = discoverConnectionCapabilities('vercel',{observations:rows})

@@ -21,6 +21,7 @@ import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nan
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
 import { githubPersonalCreditsSource, githubPersonalSummarySource } from '../../../../../../../packages/providers/github/billing.ts';
+import { vercelTeamBillingSource } from '../../../../../../../packages/providers/vercel/billing.ts';
 import { githubPersonalLogin, githubPersonalTokenErrors, replaceGitHubPersonalToken } from '$lib/server/github-personal';
 
 async function credentialAllowsHistory(env: Env, id: string, providerId: 'algolia' | 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
@@ -45,12 +46,13 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
 }
 
-type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance';
+type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance' | 'connections.vercelTeamScope';
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
   cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
   github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
     usage_summary:'history.billing', ai_credit_usage:'history.analytics' },
+  vercel: { [vercelTeamBillingSource]:'connections.vercelTeamScope' },
   anthropic: {
     '/v1/organizations/analytics/cost': 'history.billing',
     '/v1/organizations/analytics/cost_report': 'history.billing',

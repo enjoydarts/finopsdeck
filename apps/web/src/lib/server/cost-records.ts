@@ -1,3 +1,4 @@
+import { activeVercelTeamLedgerDay } from './vercel-billing-coverage.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
@@ -190,7 +191,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded','${githubPersonalAbsenceVersion}')
-      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()}
+      AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeVercelTeamLedgerDay()}
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.reported_date,
       CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,
@@ -431,6 +432,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
   // The date expression matches the reported-cost window index and skips past months and billing cycles.
   const reportedWindow = reported ? `AND m.metric_id <> '${moonshotDailyCharge}' AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
     WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ? AND ${activeGitHubPersonalLedgerDay('?')}` : '';
+  const vercel = !reported && !byResource && (!scope || scope.providerId === 'vercel');
   const dated = reported ? `UNION ALL ${projection}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.charge_period_start IS NULL AND m.reported_date >= ? AND m.reported_date < ? AND m.observed_at <= ?
@@ -447,9 +449,9 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
         'fal/superseded') AND m.observed_at <= ? AND
       (((m.grain = 'daily' OR m.metric_id = '${falInvoiceCharge}') AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
-      ${reportedWindow} ${commonScope} ${dated} LIMIT 5001`)
+      ${reportedWindow} ${vercel ? 'AND '+activeVercelTeamLedgerDay('?') : ''} ${commonScope} ${dated} LIMIT 5001`)
     .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),
-      asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf] : []),...scopeArgs,
+      asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf] : []),...(vercel ? [asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
         periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : []));
 }

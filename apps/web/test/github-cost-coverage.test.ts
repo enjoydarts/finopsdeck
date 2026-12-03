@@ -7,7 +7,8 @@ import { runCollection } from '../src/lib/server/collector.ts';
 import { loadConnectionCostRecords, monthlyCostQuery } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { queueBackfill } from '../src/lib/server/history.ts';
-import { activeGitHubPersonalDay, activeGitHubPersonalLedgerDay, preserveGitHubPersonalAbsences } from '../src/lib/server/github-cost-coverage.ts';
+import { activeGitHubPersonalDay, activeGitHubPersonalLedgerDay } from '../src/lib/server/github-cost-coverage.ts';
+import { preserveBillingDayMarkers } from '../src/lib/server/billing-day-markers.ts';
 
 const day = '2026-11-23';
 const jobTime = '2026-11-24T00:01:00.000Z';
@@ -101,7 +102,7 @@ test('GitHub billing revision is scoped to a payer day and preserves prior evide
   assert.deepEqual(sourceRows(),[['first','5'],['other','8']]);
   assert.deepEqual(markers(),[['peer',day+'T00:00:00.000Z','unknown',receive(4),null]]);
   assert.deepEqual(await loadConnectionCostRecords(DB,'first'),[]);
-  const raw = await queryMetrics(DB,{connectionId:'first',history:true,limit:50,includeSupersededGitHubPersonal:true});
+  const raw = await queryMetrics(DB,{connectionId:'first',history:true,limit:50,includeSupersededEvidence:true});
   assert.ok(raw.some(r=>r.metricId===metricId && r.value==='5' && r.observedAt===receive(1)));
   const active = await queryMetrics(DB,{connectionId:'first',history:true,limit:50});
   assert.ok(!active.some(r=>r.metricId===metricId));
@@ -133,7 +134,7 @@ test('GitHub billing revision is scoped to a payer day and preserves prior evide
   assert.deepEqual(markers(),beforeCanceled);
   assert.equal(tries,10);
 
-  await DB.batch([preserveGitHubPersonalAbsences(DB,'first'),DB.prepare('DELETE FROM connections WHERE id=?').bind('first')]);
+  await DB.batch([preserveBillingDayMarkers(DB,'first'),DB.prepare('DELETE FROM connections WHERE id=?').bind('first')]);
   assert.deepEqual(await scoped(['peer']),[],'removing the reporting credential must not restore an older peer amount');
   assert.deepEqual(markers(),[['peer',day+'T00:00:00.000Z','partial',receive(7),null]]);
   onSummary = undefined;

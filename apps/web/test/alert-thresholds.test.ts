@@ -756,7 +756,7 @@ test('a missing personal GitHub day on another connection withdraws active readi
   const query = {connectionId:'c',metricId,limit:10};
   assert.deepEqual(await queryMetrics(db,query),[]);
   assert.deepEqual(await queryMetrics(db,{...query,history:true}),[]);
-  assert.ok((await queryMetrics(db,{...query,history:true,includeSupersededGitHubPersonal:true})).length);
+  assert.ok((await queryMetrics(db,{...query,history:true,includeSupersededEvidence:true})).length);
   assert.equal((await loadRecentCostSamples(db)).results.some(row => row.metricId === metricId),false);
   const spend = await loadProviderSpend(db,'github',['c'],{now:new Date('2026-11-03T10:07:00Z')});
   assert.equal(spend.reported.some(row => row.metricId === metricId),false);

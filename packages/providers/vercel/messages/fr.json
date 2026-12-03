@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "Montant facturé à l’organisation pour la veille, selon l’heure du Pacifique (America/Los_Angeles), y compris les frais de toutes les équipes et ceux qui ne sont attribués à aucune équipe.",
+  "description": "Frais facturés pour le jour civil précédent, heure du Pacifique (America/Los_Angeles), à une équipe facturée directement ou à une organisation entière, y compris ses frais non attribués.",
   "permissions": "Utilisez un jeton pour une organisation comprenant des équipes Enterprise. Le rôle OrgViewer suffit. Le rôle OrgAdmin donne également accès aux données.",
   "apiKey": "Jeton d’accès",
   "organizationId": "Identifiant de l’organisation",
+  "teamId": "ID de l’équipe",
   "daily_billed_cost": "Coût journalier facturé",
   "daily_effective_cost": "Jour précédent · Coût effectif",
   "daily_consumed_quantity": "Jour précédent · Utilisation",

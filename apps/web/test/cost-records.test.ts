@@ -7,6 +7,7 @@ import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
 import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, retireFalInvoiceCharges, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
+import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 
 const start = '2026-11-20T00:00:00.000Z';
 const end = '2026-11-21T00:00:00.000Z';
@@ -1054,6 +1055,94 @@ test('Vercel FOCUS counts each billed organization and Pacific day once, indepen
   assert.equal(rows[1]?.effectiveCost,'50');
   assert.equal(rows[1]?.focusInputVersion,'1.3');
   assert.equal(rows[1]?.sourceType,'native_focus');
+});
+
+test('Vercel self-billed team days persist independently of organizations and deduplicate replacement credentials', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  const db = monthlyCostTestDatabase(sql);
+  const point: ProviderObservation = {...cloud,metricId:'vercel.daily_billed_cost',reportedDate:'2026-11-20',
+    resourceId:'team/team_ABC',completeness:'complete',periodStart:'2026-11-20T08:00:00.000Z',periodEnd:'2026-11-21T08:00:00.000Z',
+    value:'5',costEvidence:{billingAccountId:'team_ABC',billedCost:'5',focusInputVersion:'1.3'}};
+  const insert = sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'vercel',?,'connected',?,0,'lease')`);
+  for (const [id,resource,account,value] of [['first',point.resourceId,'team_ABC','5'],
+    ['duplicate',point.resourceId,'team_ABC','0'],['another','team/team_DEF','team_DEF','-0.5'],
+    ['org','organization/team_ABC','team_ABC','8'],['parent-paid',point.resourceId,'org_parent','50']] as const) {
+    insert.run(id,id,start);
+    const records = await mapCostRecords('vercel',id,[{...point,resourceId:resource,value,
+      observedAt:id === 'duplicate' ? '2026-11-24T01:00:00.000Z' : observedAt,
+      costEvidence:{...point.costEvidence,billingAccountId:account,billedCost:value}}]);
+    if (id === 'parent-paid') assert.deepEqual(records,[]);
+    else assert.deepEqual([records[0]?.mappingVersion,records[0]?.sourceType,records[0]?.billedCost,records[0]?.effectiveCost,
+      records[0]?.reportedCost,records[0]?.listCost,records[0]?.contractedCost],['vercel/2','native_focus',value,null,null,null,null]);
+    for (const write of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'lease'},records)) await write.run();
+  }
+  const now = new Date('2026-11-24T02:00:00.000Z');
+  assert.deepEqual((await loadMonthlyCosts(db,{now})).byProvider.vercel,[{currency:'USD',amount:'7.5'}]);
+  const [priced] = await mapCostRecords('vercel','priced',[{...point,costEvidence:{...point.costEvidence,
+    effectiveCost:'8.21',listCost:'12',contractedCost:'9.5'}}]);
+  assert.deepEqual([priced?.billedCost,priced?.effectiveCost,priced?.listCost,priced?.contractedCost],['5','8.21','12','9.5']);
+  assert.deepEqual(await mapCostRecords('vercel','unverified',[{...point,costEvidence:{billedCost:'5',focusInputVersion:'1.3'}}]),[]);
+  for (const id of ['team_', 'team_a/b','team_a?b','team_'+'a'.repeat(256)]) {
+    assert.deepEqual(await mapCostRecords('vercel','bad',[{...point,resourceId:'team/'+id,
+      costEvidence:{...point.costEvidence,billingAccountId:id}}]),[]);
+  }
+});
+
+test('Vercel parent payer correction retires only the matching team day and retains raw observation history', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  const db = monthlyCostTestDatabase(sql);
+  const date = '2026-11-20', periodStart = date+'T08:00:00.000Z', periodEnd = '2026-11-21T08:00:00.000Z';
+  const add = sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'vercel',?,'connected',?,0,'lease')`);
+  for (const id of ['team','parent','marker']) add.run(id,id,start);
+  const write = async (id:string,resourceId:string,billedCost:string,at:string) => {
+    const metricId = 'vercel.daily_billed_cost';
+    const records = await mapCostRecords('vercel',id,[{...cloud,metricId,resourceId,value:billedCost,
+      completeness:'complete',periodStart,periodEnd,reportedDate:date,observedAt:at,
+      costEvidence:{billingAccountId:resourceId.split('/')[1]!,billedCost,focusInputVersion:'1.3'}}]);
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'lease'},records)) await statement.run();
+    for (const metric of [metricId,'vercel.daily_effective_cost']) {
+      sql.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+        source,quality,coverage,completeness,observed_at,period_start,period_end)
+        VALUES (?,?,?,?,?,'money','USD','api','actual','account','complete',?,?,?)`)
+        .run(id,resourceId,metric,metric === metricId ? 'cost' : 'gauge',billedCost,at,periodStart,periodEnd);
+      sql.prepare(`INSERT OR REPLACE INTO metric_current SELECT * FROM observations
+        WHERE connection_id=? AND metric_id=? AND observed_at=?`).run(id,metric,at);
+
+    }
+  };
+  await write('team','team/team_1','5',observedAt);
+  await write('parent','organization/org_1','8',observedAt);
+  const correction = '2026-11-24T01:00:00.000Z';
+  sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    SELECT 'marker','payer-change','vercel/team-payer-change','provider_api',source_ref,billing_account_key,billing_currency,
+      charge_period_start,charge_period_end,'team/team_1',metric_id,grain,scope,'unknown',? FROM cost_records WHERE connection_id='team'`).run(correction);
+  const total = async (at:string) => (await loadMonthlyCosts(db,{now:new Date(at)})).byProvider.vercel;
+  assert.deepEqual(await total(observedAt),[{currency:'USD',amount:'13'}]);
+  assert.deepEqual(await total(correction),[{currency:'USD',amount:'8'}]);
+  assert.deepEqual(await loadConnectionCostRecords(db,'team'),[]);
+  const spend = await loadProviderSpend(db,'vercel',['team'],{now:new Date(correction)});
+  assert.deepEqual(spend.totals,[]);
+  assert.deepEqual(spend.reported,[]);
+  const series = () => loadDashboardSeries(db,{connectionId:'team',sections:[],page:1,
+    interval:{from:periodStart,to:correction,fromDate:date,toDate:correction.slice(0,10)}});
+  assert.deepEqual((await series()).series,[]);
+  const query = {connectionId:'team',history:true,limit:10};
+  assert.deepEqual(await queryMetrics(db,query),[]);
+  assert.equal((await queryMetrics(db,{...query,includeSupersededEvidence:true})).length,2);
+  const restored = '2026-11-24T02:00:00.000Z';
+  await write('team','team/team_1','0',restored);
+  assert.deepEqual((await loadConnectionCostRecords(db,'team')).map(row => row.billedCost),['0']);
+  assert.deepEqual((await queryMetrics(db,query)).map(row => row.value),['0','0']);
+  assert.deepEqual((await series()).series.map(row => row.samples.map(point => point.value)),[['0'],['0']]);
 });
 
 test('Scaleway, Grafana Cloud and Qdrant Cloud preserve the original scope and amount on the reported axis', async () => {

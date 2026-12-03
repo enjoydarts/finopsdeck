@@ -18,14 +18,14 @@ export interface ProviderConnectionPreview {
 }
 
 export async function loadProviderConnectionPreview(db: D1Database, providerId: string,
-  githubScope?: 'personal' | 'organization'): Promise<ProviderConnectionPreview | null> {
+  scope?: 'personal' | 'team' | 'organization'): Promise<ProviderConnectionPreview | null> {
   const provider = findProvider(providerId);
   if (!provider || provider.synthetic) return null;
   const contract = findProviderContract(providerId);
   if (!contract) return null;
   const recentConnections = (await providerConnections(db,providerId))
     .map(({id,label,providerId,status,lastCollectedAt,lastError})=>({id,label,providerId,status,lastCollectedAt,lastError}));
-  if (providerId === 'github' && githubScope === 'personal') {
+  if (providerId === 'github' && scope === 'personal') {
     return {
       docsUrl: githubPersonalSummaryDocs,
       capabilities: githubPersonalCapabilities.map(id => ({id, state: 'supported', level: 'experimental', checkedOn: null})),
@@ -42,6 +42,20 @@ export async function loadProviderConnectionPreview(db: D1Database, providerId: 
       recentConnections
     };
   }
+  const metrics = contract.metrics.map(({key,labelKey,grain,scope,sourceDocsUrl})=>({key,labelKey,grain,scope,sourceDocsUrl}));
+  const connectionMethodId = providerId === 'vercel' && scope === 'team' ? 'team' : 'api_token';
+  const access = (contract.accessRequirements ?? []).flatMap(({descriptionKey,...rule})=>
+    isPlainMessageKey(descriptionKey) && (rule.connectionMethodId === undefined || rule.connectionMethodId === connectionMethodId)
+      ? [{...rule,descriptionKey}] : []);
+  if (providerId === 'vercel' && scope === 'team') {
+    return {
+      docsUrl: contract.docsUrl,
+      capabilities: access.flatMap(rule => rule.capabilities.map(id => ({id, state: 'supported', level: 'experimental', checkedOn: null}))),
+      access,
+      metrics,
+      recentConnections
+    };
+  }
   const checked = new Map<CapabilityKey,string>();
   for (const {feature,checkedAt} of contract.verificationEvidence) {
     if (checkedAt > (checked.get(feature) ?? '')) checked.set(feature,checkedAt);
@@ -50,9 +64,8 @@ export async function loadProviderConnectionPreview(db: D1Database, providerId: 
     docsUrl:contract.docsUrl || null,
     capabilities:capabilityKeys.map(id=>({id,state:contract.capabilities[id],
       level:contract.verificationByCapability[id] ?? null,checkedOn:checked.get(id) ?? null})),
-    access:(contract.accessRequirements ?? []).flatMap(({descriptionKey,...rule})=>
-      isPlainMessageKey(descriptionKey) ? [{...rule,descriptionKey}] : []),
-    metrics:contract.metrics.map(({key,labelKey,grain,scope,sourceDocsUrl})=>({key,labelKey,grain,scope,sourceDocsUrl})),
+    access,
+    metrics,
     recentConnections
   };
 }

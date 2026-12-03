@@ -60,24 +60,3 @@ export async function githubPersonalAbsenceWrites(db: D1Database, job: Collectio
     .bind(sourceKey,githubPersonalAbsenceVersion,githubPersonalSummaryUrl,payerKey,start,end,billingAccountId,githubPersonalMeteredMetric,
       completeness,observedAt,job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : []))];
 }
-
-/** A sibling with saved evidence can still depend on a receipt after the originating credential is removed. */
-export function preserveGitHubPersonalAbsences(db: D1Database, connectionId: string) {
-  return db.prepare(`WITH receipts AS (
-    SELECT absent.*, (
-      SELECT peer.id FROM connections peer WHERE peer.provider_id='github' AND peer.id <> absent.connection_id
-        AND EXISTS (SELECT 1 FROM cost_records evidence WHERE evidence.connection_id=peer.id
-          AND evidence.source_record_key IN (absent.source_record_key,
-            json_array(absent.metric_id,absent.resource_id,absent.billing_currency,absent.charge_period_start,absent.charge_period_end))
-          AND evidence.billing_account_key=absent.billing_account_key AND evidence.source_ref=absent.source_ref)
-      ORDER BY peer.id LIMIT 1
-    ) AS keeper FROM cost_records absent WHERE absent.connection_id=? AND ${githubPersonalAbsence('absent')}
-  )
-  INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
-    billing_account_key,billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
-  SELECT keeper,source_record_key,mapping_version,source_type,source_ref,billing_account_key,billing_currency,
-    charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at
-  FROM receipts WHERE keeper IS NOT NULL
-  ON CONFLICT (connection_id,source_record_key) DO UPDATE SET observed_at=excluded.observed_at,completeness=excluded.completeness
-    WHERE excluded.observed_at > cost_records.observed_at`).bind(connectionId);
-}

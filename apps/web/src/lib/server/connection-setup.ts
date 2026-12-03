@@ -10,6 +10,7 @@ import { connectionLimit } from './connection-limit.ts';
 import { readForm } from './forms';
 import { outboundProviders } from './outbound-providers';
 import { githubLoginPattern } from '../../../../../packages/providers/github/billing.ts';
+import { resolveVercelBillingScope } from '../../../../../packages/providers/vercel/billing.ts';
 import { githubPersonalTokenErrors, verifyGitHubPersonalToken } from './github-personal';
 
 export async function authorizeProvider({ request, locals, url, cookies }: RequestEvent, providerId: string) {
@@ -46,8 +47,14 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   if (provider.id === 'github' && form.has(githubPersonal ? 'organization' : 'username')) {
     return fail(400,{error:'error.invalidForm' as const});
   }
-  const fields = provider.id === 'github'
-    ? provider.connections.find(({id}) => id === (githubPersonal ? 'personal' : 'api_token'))!.fields
+  const vercelScope = provider.id === 'vercel' ? form.get('vercelScope') : null;
+  if (vercelScope !== null && vercelScope !== 'team') return fail(400,{error:'error.invalidForm' as const});
+  const vercelTeam = vercelScope === 'team';
+  if (provider.id === 'vercel' && form.has(vercelTeam ? 'organizationId' : 'teamId')) {
+    return fail(400,{error:'error.invalidForm' as const});
+  }
+  const fields = provider.id === 'github' || provider.id === 'vercel'
+    ? provider.connections.find(({id}) => id === (githubPersonal ? 'personal' : vercelTeam ? 'team' : 'api_token'))!.fields
     : provider.fields;
   for (const field of fields) {
     const submitted = form.get(field.id);
@@ -68,6 +75,10 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
     values = access.credentials;
   } else if (provider.id === 'github' && !githubLoginPattern.test(values.organization ?? '')) {
     return fail(400, {error:'connections.failedCredential' as const});
+  }
+  if (provider.id === 'vercel') {
+    try { validateCredentials(provider,values); resolveVercelBillingScope(values); }
+    catch { return fail(400,{error:'connections.failedCredential' as const}); }
   }
   if (expansionById.has(provider.id) || ['algolia','oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog','cloudinary','fal','moonshot','sendgrid','twilio'].includes(provider.id)) {
     try { validateCredentials(provider,values); }

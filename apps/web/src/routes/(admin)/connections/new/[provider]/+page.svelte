@@ -10,7 +10,6 @@
   let locale = $derived(data.locale);
   let provider = $derived(data.provider);
   let name = $derived(providerText(locale, provider.id, 'name'));
-  let personal = $derived(data.githubScope === 'personal');
 </script>
 
 <svelte:head>
@@ -31,10 +30,11 @@
   <a class="button button-secondary" href="#connect-provider-heading">{t(locale, 'providers.openConnection')}</a>
 </header>
 
-{#if data.githubScope}
-  <nav class="provider-nav" aria-label={t(locale, 'connections.githubBillingScope')}>
-    <a href="?scope=organization" aria-current={personal ? undefined : 'page'}>{t(locale, 'connections.githubOrganizationScope')}</a>
-    <a href="?scope=personal" aria-current={personal ? 'page' : undefined}>{t(locale, 'connections.githubPersonalScope')}</a>
+{#if data.scopeOptions}
+  <nav class="provider-nav" aria-label={data.scopeOptions.label}>
+    {#each data.scopeOptions.links as scope (scope.href)}
+      <a href={scope.href} aria-current={scope.current ? 'page' : undefined}>{scope.label}</a>
+    {/each}
   </nav>
 {/if}
 
@@ -47,7 +47,7 @@
   {#if data.preview}
     <ProviderConnectionDisclosure preview={data.preview} {provider} {locale}
       timeZone={data.settings.timeZone} browserAuthorization={Boolean(data.browserAuthorization)}
-      permissions={personal ? t(locale, 'connections.githubPersonalAccess') : undefined} />
+      permissions={data.credentialPermissions} />
   {:else}
     <section class="panel form-panel" aria-labelledby="provider-metrics-heading">
       <h2 id="provider-metrics-heading">{t(locale, 'connectionGuide.collectedData')}</h2>
@@ -110,10 +110,10 @@
         {/if}
       {/if}
 
-      <form method="POST" action={personal ? '?/connect&scope=personal' : '?/connect'} class="stack-form"
+      <form method="POST" action={data.credentialScope ? '?/connect&scope=' + data.credentialScope.value : '?/connect'} class="stack-form"
         enctype={provider.fields.some(field => field.format === 'pem') ? 'multipart/form-data' : undefined}>
-        {#if personal}
-          <input type="hidden" name="githubScope" value="personal" />
+        {#if data.credentialScope}
+          <input type="hidden" name={data.credentialScope.name} value={data.credentialScope.value} />
         {/if}
         <label class="field">
           <span>{t(locale, 'connections.label')}</span>

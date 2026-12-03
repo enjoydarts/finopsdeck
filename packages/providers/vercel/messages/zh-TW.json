@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "依美國太平洋時間（America/Los_Angeles）統計組織前一天的帳單費用，涵蓋所有團隊的費用及未分配給任何團隊的費用。",
+  "description": "提供以太平洋時間（America/Los_Angeles）計算的前一日帳單費用，適用於直接計費的團隊或整個組織（包括未分配的組織費用）。",
   "permissions": "請使用含有 Enterprise 團隊的組織權杖。OrgViewer 角色即可讀取，OrgAdmin 角色也可存取。",
   "apiKey": "存取權杖",
   "organizationId": "組織 ID",
+  "teamId": "團隊 ID",
   "daily_billed_cost": "每日計費金額",
   "daily_effective_cost": "前一天 · 攤銷成本",
   "daily_consumed_quantity": "前一天 · 用量",

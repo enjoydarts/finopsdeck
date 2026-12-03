@@ -19,6 +19,16 @@ export const githubPersonalConnectionGuide: ConnectionGuide = {
   ]
 }
 
+export const vercelTeamConnectionGuide: ConnectionGuide = {
+  url:'https://vercel.com/docs/rest-api/getting-started#create-a-scoped-access-token',
+  steps:[
+    ['open','Vercel → Account Settings → Tokens'],
+    ['choose','Create Token → Scope → your Vercel team'],
+    ['copy','Team-scoped access token','apiKey'],
+    ['copy','Team Settings → General → Team ID','teamId']
+  ]
+}
+
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
 export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
   ...expansionGuides,

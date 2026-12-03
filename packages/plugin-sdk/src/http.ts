@@ -327,7 +327,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
       // Expose report rows only after the entire bounded stream has arrived and parsed.
       const content = body.trimEnd()
       const lines = content ? content.split(/\r?\n/) : []
-      return {rows:lines.map(line => object(parseLosslessJson(line)))}
+      return {rows:lines.map(line => object(parseLosslessJson(line,options)))}
     }
     const parsed = parseLosslessJson(body,options)
     if (format === 'aws-json' && !response.ok) throw awsResponseError(response,object(parsed).__type)
@@ -447,6 +447,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const betterstack = requestUrl.origin === 'https://betterstack.com'
       const grafanaBilledUsage = requestUrl.origin === 'https://grafana.com' &&
         /^\/api\/orgs\/[^/]+\/billed-usage$/.test(requestUrl.pathname)
+      const vercelCharges = requestUrl.origin === 'https://api.vercel.com' && requestUrl.pathname === '/v1/billing/charges'
       const completeOnly = auth === 'atlas-billing' || auth === 'oci-usage' || auth === 'aws-freetier' || auth === 'datadog' ||
         auth === 'aivenv1' || auth === 'clickhouse-cloud' || auth === 'elastic-api-key' || auth === 'github' || auth === 'qdrant' ||
         auth === 'x-auth-token' || auth === 'fastly' || auth === 'x-lsw-auth' || format === 'jsonl' || digitalOcean || linode || vultr ||
@@ -456,7 +457,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if ((completeOnly || atlasCloud || novita || betterstack || railway || matmul) && response.ok && response.status !== 200) throw new ProviderError('invalid_response')
       if ((auth === 'atlas-billing' || auth==='convertapi-report-read') && response.status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (response.ok && (runpod || auth === 'hyperstack' || grafanaBilledUsage || atlasCloud || novita || betterstack || mistral || matmul ||
-        circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || mailgun || (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
+        circleci || civo || elevenlabs || turso || twilio || bunny || supabase || cloudinary || brightData || aircloud || wasabi || fal || mailgun || vercelCharges ||
+        (auth === 'github' && !requestUrl.pathname.endsWith('/budgets')))) {
         const links = response.headers.get('link') ?? ''
         if (/;\s*rel\s*=\s*(?:"(?:[^"\s]+\s+)*next(?:\s+[^"\s]+)*"|next)(?=\s*(?:[,;]|$))/i.test(links)) {
           throw new ProviderError('invalid_response')
@@ -471,6 +473,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
           {readErrorBody:true,rejectDuplicateKeys:true,maxBytes:8192}).catch(()=>undefined):undefined
         throw openaiReportError(response,body,retryTimestamp(response))
       }
+      if (vercelCharges && response.status === 503) {
+        const body = await readJson(response,controller.signal,undefined,
+          {readErrorBody:true,rejectDuplicateKeys:true,maxBytes:8192}).then(payload => object(object(payload).error)).catch(() => undefined)
+        const code = body?.code === 'billing_data_rate_limited' ? 'rate_limited' : 'upstream_error'
+        throw new ProviderError(code,retryTimestamp(response),503)
+      }
+      if (vercelCharges && response.ok && response.headers.has('content-range')) throw new ProviderError('invalid_response')
       if (response.status === 429) {
         if (mailgun) {
           const reset=response.headers.get('x-ratelimit-reset')?.trim()
@@ -495,7 +504,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       }
       const openaiCosts = requestUrl.origin === 'https://api.openai.com' && requestUrl.pathname === '/v1/organization/costs'
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:openaiCosts || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        rejectDuplicateKeys:openaiCosts || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
         ...(auditedAccountReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}

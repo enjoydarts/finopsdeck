@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "米国太平洋時間（America/Los_Angeles）で前日分の組織全体の請求額を表示します。すべてのチームの料金と、どのチームにも割り当てられていない料金が含まれます。",
+  "description": "チームへの直接請求または組織全体の請求について、太平洋時間（America/Los_Angeles）で前日の請求額を取得します。組織に未配分の請求も含みます。",
   "permissions": "Enterprise チームを含む組織のトークンを使います。OrgViewer ロールで読み取れます。OrgAdmin ロールでも利用できます。",
   "apiKey": "アクセストークン",
   "organizationId": "組織 ID",
+  "teamId": "チームID",
   "daily_billed_cost": "1 日の請求額",
   "daily_effective_cost": "前日 · 実効費用",
   "daily_consumed_quantity": "前日 · 使用量",

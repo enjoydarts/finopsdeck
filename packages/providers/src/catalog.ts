@@ -33,6 +33,9 @@ const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', 
 const githubOrganization: CredentialField = {id:'organization',kind:'text',labelKey:'organization',required:true}
 const githubUsername: CredentialField = {id:'username',kind:'text',labelKey:'username',required:true}
 const githubOrganizationDocs = 'https://docs.github.com/en/rest/billing/usage#get-billing-ai-credit-usage-report-for-an-organization'
+const vercelOrganizationId: CredentialField = {id:'organizationId',kind:'text',labelKey:'organizationId',required:true}
+const vercelTeamId: CredentialField = {id:'teamId',kind:'text',labelKey:'teamId',required:true}
+const vercelBillingDocs = 'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges'
 const twilioLegacyFields: readonly CredentialField[] = [
   {id:'accountSid',kind:'text',labelKey:'accountSid',required:true},apiKey
 ]
@@ -198,9 +201,15 @@ export const providerCatalog: readonly Manifest[] = [
     ]
   }),
   manifest({
-    id:'vercel', name:'Vercel', category:'platform', docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+    id:'vercel', name:'Vercel', category:'platform', docsUrl:vercelBillingDocs,
     origin:'https://api.vercel.com', capabilities:['cost'], auth:'api_token', risk:'read_only', scopes:['OrgViewer'],
-    fields:[{id:'organizationId',kind:'text',labelKey:'organizationId',required:true}, apiKey],
+    fields:[{...vercelOrganizationId,required:false},{...vercelTeamId,required:false},apiKey],
+    connections:[
+      {id:'api_token',kind:'api_token',recommended:true,fields:[vercelOrganizationId,apiKey],scopes:['OrgViewer'],
+        docsUrl:vercelBillingDocs,risk:'read_only'},
+      {id:'team',kind:'api_token',recommended:false,fields:[vercelTeamId,apiKey],scopes:['Billing access for the selected team'],
+        docsUrl:vercelBillingDocs,risk:'read_only'}
+    ],
     metrics:[['daily_billed_cost','money','cost']]
   }),
   manifest({

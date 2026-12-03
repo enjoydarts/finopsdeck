@@ -9,6 +9,7 @@ export type VerificationLevel = 'verified' | 'beta' | 'experimental' | 'planned'
 
 export interface ProviderAccessRequirement {
   readonly capabilities: readonly CapabilityKey[]
+  readonly connectionMethodId?: string
   readonly descriptionKey: string
   readonly docsUrl: string
   readonly reviewedOn: string

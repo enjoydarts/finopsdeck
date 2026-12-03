@@ -312,7 +312,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         assert.match(form,/id="credential-steps"/,id);
         assert.equal([...form.matchAll(/data-provider-capability=/g)].length,8,id);
         assert.match(form,/id="permissions-heading"/,id);
-        const defaultFields = id === 'github' ? methods.find(method => method.id === 'api_token').fields : fields;
+        const defaultFields = ['github','vercel'].includes(id) ? methods.find(method => method.id === 'api_token').fields : fields;
         for (const field of defaultFields) assert.ok(form.includes('name="' + field.id + '"'),id+' '+field.id);
         assert.equal((await request('/dashboards/'+id)).status,200,id);
       }));
@@ -343,6 +343,21 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(vercelForm,/America\/Los_Angeles/);
     assert.match(vercelForm,/data-provider-capability="nativeFocus" data-capability-state="supported" data-verification-level="experimental"/);
     assert.match(vercelForm,/data-provider-access="billing usage resources historicalUsage nativeFocus"/);
+    assert.match(vercelForm,/name="organizationId"[^>]+required/);
+    assert.match(vercelForm,/href="\?scope=team"/);
+    assert.doesNotMatch(vercelForm,/name="teamId"/);
+    const teamWizard = await request('/connections/new/vercel?scope=team');
+    assert.equal(teamWizard.status,200);
+    const teamForm = await teamWizard.text();
+    assert.match(teamForm,/name="teamId"[^>]+required/);
+    assert.match(teamForm,/name="vercelScope" value="team"/);
+    assert.match(teamForm,/data-provider-capability="billing" data-capability-state="supported" data-verification-level="experimental"/);
+    assert.doesNotMatch(teamForm,/name="organizationId"/);
+    const rejectedTeam = await request('/connections/new/vercel?/connect&scope=team',{data:{
+      label:'Vercel',vercelScope:'team',teamId:'team_example?orgId=org_example',apiKey:'invalid-fixture-token'
+    }});
+    assert.equal(rejectedTeam.status,400);
+    assert.match(await rejectedTeam.text(),/name="teamId"/);
     const anthropicSetup = await (await request('/connections/new/anthropic')).text();
     assert.match(anthropicSetup,/data-provider-capability="billing" data-capability-state="supported" data-verification-level="experimental"/);
     assert.match(anthropicSetup,/data-provider-access="billing usage historicalUsage"[\s\S]*?Claude Console[\s\S]*?Claude Enterprise/);

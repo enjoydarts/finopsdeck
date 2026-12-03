@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "Valor faturado à organização no dia anterior, pelo horário do Pacífico (America/Los_Angeles), incluindo as cobranças de todas as equipes e as que não foram atribuídas a nenhuma equipe.",
+  "description": "Encargos faturados no dia de calendário anterior, na hora do Pacífico (America/Los_Angeles), a uma equipa com faturação direta ou a uma organização inteira, incluindo os encargos sem atribuição.",
   "permissions": "Use um token de uma organização com equipes Enterprise. A função OrgViewer é suficiente. A função OrgAdmin também permite o acesso.",
   "apiKey": "Token de acesso",
   "organizationId": "ID da organização",
+  "teamId": "ID da equipa",
   "daily_billed_cost": "Custo diário faturado",
   "daily_effective_cost": "Dia anterior · Custo efetivo",
   "daily_consumed_quantity": "Dia anterior · Uso",

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadProjectHistory, queryProjectCosts } from '../src/lib/server/project-history.ts';
 
 const migration = (name: string) => readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8');
@@ -110,6 +111,45 @@ test('GitHub personal account duplicates are withheld from project attribution w
   const restored = await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10});
   assert.deepEqual(restored.map(({point}) => [point.connectionId,point.value]).sort(),
     [['a-person','0'],['c-person','5'],['d-org','5']]);
+});
+
+test('Vercel project allocations require self-billed team evidence and withhold duplicate team days', async () => {
+  using db = database();
+  db.exec(migration(historyMigration));
+  const add = db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES (?,'vercel',?,'connected','2026-02-01',0)`);
+  const allocate = db.prepare(`INSERT INTO project_allocation_history
+    (connection_id,project_id,project_name,weight_bps,effective_from) VALUES (?,'p','Build',10000,'2026-02-01')`);
+  const start = '2026-02-05T08:00:00.000Z', end = '2026-02-06T08:00:00.000Z', observed = '2026-02-07T00:00:00.000Z';
+  const metric = 'vercel.daily_billed_cost';
+  const point = db.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,currency,
+    source,quality,coverage,completeness,observed_at,period_start,period_end)
+    VALUES (?,?,?,'cost','5','money','USD','api','actual','account','complete',?,?,?)`);
+  const ledger = db.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,focus_input_version,source_type,source_ref,
+    billing_account_key,billing_currency,billed_cost,charge_period_start,charge_period_end,metric_id,scope,grain,completeness,observed_at)
+    VALUES (?,?,'vercel/2','1.3','native_focus','https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+    ?,'USD','5',?,?,?,'account','daily','complete',?)`);
+  for (const [id,resource] of [['first','team/team_1'],['duplicate','team/team_1'],['separate','team/team_2'],
+    ['organization','organization/org_1'],['unverified','team/team_3']] as const) {
+    add.run(id,id); allocate.run(id); point.run(id,resource,metric,observed,start,end);
+    if (id !== 'unverified') ledger.run(id,JSON.stringify([metric,resource,'USD',start,end]),
+      await accountKey('vercel',resource.startsWith('team/') ? resource : resource.split('/')[1]!),start,end,metric,observed);
+  }
+  const window = {from:'2026-02-01T00:00:00.000Z',to:'2026-03-01T00:00:00.000Z'};
+  const list = async (connectionId?:string) => (await queryProjectCosts(adapter(db),'p',window,{offset:0,limit:10,connectionId}))
+    .map(({point}) => point.connectionId).sort();
+  assert.deepEqual(await list(),['organization','separate']);
+  assert.deepEqual(await list('first'),[]);
+  db.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+    billing_currency,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    SELECT 'unverified','marker','vercel/team-payer-change','provider_api',source_ref,billing_account_key,billing_currency,
+      charge_period_start,charge_period_end,'team/team_1',metric_id,grain,scope,'unknown',observed_at
+    FROM cost_records WHERE connection_id='first'`).run();
+  const restored = '2026-02-08T00:00:00.000Z';
+  point.run('first','team/team_1',metric,restored,start,end);
+  db.prepare("UPDATE cost_records SET observed_at = ? WHERE connection_id = 'first'").run(restored);
+  assert.deepEqual(await list(),['first','organization','separate']);
+
 });
 
 test('UpCloud history withholds unverified combined account scope while keeping a selected connection readable', async () => {

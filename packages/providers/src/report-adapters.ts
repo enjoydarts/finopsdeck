@@ -1,7 +1,7 @@
 import {sendGridAdapter} from '../sendgrid/adapter.ts'
-import { currency, decimal, instant, object, previousPacificDay, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { currency, decimal, instant, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
 import { openaiUsageFields, anthropicUsageFields } from './priority-metrics.ts'
-import { addValue, dimensionId } from './usage-quantities.ts'
+import { vercelOrganizationBilling } from '../vercel/billing.ts'
 import type { Adapter, RawMetric, ReadContext } from './collectors.ts'
 import {sentryPrimary} from '../sentry/stats.ts'
 export {sentryExtraReports} from '../sentry/stats.ts'
@@ -104,51 +104,8 @@ export function anthropicUsage(payload: Record<string,unknown>, ctx: ReadContext
   return metrics
 }
 
-function vercelDayBoundary(value: unknown, expected: string): boolean {
-  // Midnight has no fractional seconds, including precision finer than Date's milliseconds.
-  return typeof value === 'string' && !/\.\d*[1-9]/.test(value) && instant(value) === expected
-}
-
-function vercel(payload: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  if (!Array.isArray(payload.rows)) throw new ProviderError('invalid_response')
-  const {date:reportedDate,periodStart,periodEnd} = previousPacificDay(ctx.asOf)
-  const window = {reportedDate,periodStart,periodEnd}
-  const totals = new Map<string,string>()
-  const effective = new Map<string,string>()
-  const missingEffective = new Set<string>()
-  const consumed = new Map<string,string>()
-  const priced = new Map<string,string>()
-  for (const entry of payload.rows) {
-    const row = object(entry)
-    if (!vercelDayBoundary(row.ChargePeriodStart,window.periodStart) || !vercelDayBoundary(row.ChargePeriodEnd,window.periodEnd)) {
-      throw new ProviderError('invalid_response')
-    }
-    if (row.BillingCurrency !== 'USD') throw new ProviderError('invalid_response')
-    const unit = row.BillingCurrency
-    addValue(totals,unit,row.BilledCost)
-    if (row.EffectiveCost != null) addValue(effective,unit,row.EffectiveCost)
-    else missingEffective.add(unit)
-    for (const [field,quantityUnit,values] of [
-      ['ConsumedQuantity','ConsumedUnit',consumed],['PricingQuantity','PricingUnit',priced]
-    ] as const) {
-      if ((row[field] == null) !== (row[quantityUnit] == null)) throw new ProviderError('invalid_response')
-      if (row[field] != null) addValue(values,dimensionId(ctx.resourceId,row.SkuId,row[quantityUnit]),row[field])
-    }
-  }
-  const billingAccountId = ctx.resourceId.startsWith('organization/') ? ctx.resourceId.slice('organization/'.length) : undefined
-  const metrics: RawMetric[] = [...totals].map(([unit,total]) => ['daily_billed_cost',total,{
-    ...window,currency:unit,costEvidence:{billedCost:total,billingAccountId,focusInputVersion:'1.3',
-      ...(!missingEffective.has(unit) ? {effectiveCost:effective.get(unit)!} : {})}
-  }])
-  for (const [unit,total] of effective) if (!missingEffective.has(unit)) metrics.push(['daily_effective_cost',total,{...window,currency:unit}])
-  for (const [id,values] of [['daily_consumed_quantity',consumed],['daily_pricing_quantity',priced]] as const) {
-    for (const [resourceId,quantity] of values) metrics.push([id,quantity,{...window,resourceId,coverage:'resource'}])
-  }
-  return metrics
-}
-
 export const additionalAdapters: [string,Adapter][] = [
-  ['vercel',{auth:'bearer',path:'/v1/billing/charges?orgId={organizationId}',responseFormat:'jsonl',window:'previous_pacific_day_from_to',history:'day',allowEmpty:true,decode:vercel}],
+  ['vercel',vercelOrganizationBilling],
   ['sentry',sentryPrimary],
   ['openai',{auth:'bearer',path:'/v1/organization/costs?bucket_width=1d&limit=1',window:'previous_utc_day_unix',history:'day',allowEmpty:true,decode:openai}],
   ['anthropic',{auth:'anthropic',path:'/v1/organizations/analytics/cost?limit=1', window:'previous_utc_day_iso',history:'day',allowEmpty:true,decode:anthropic}],

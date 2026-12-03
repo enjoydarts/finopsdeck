@@ -44,8 +44,15 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
     reviewedOn:'2026-12-03'
   }],
   vercel:[{
+    connectionMethodId:'api_token',
     capabilities:['billing','usage','resources','historicalUsage','nativeFocus'],
     descriptionKey:'connectionPreview.vercelOrganization',
+    docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
+    reviewedOn:'2026-12-03'
+  },{
+    connectionMethodId:'team',
+    capabilities:['billing','usage','resources','historicalUsage','nativeFocus'],
+    descriptionKey:'connectionPreview.vercelTeam',
     docsUrl:'https://vercel.com/docs/rest-api/billing/list-focus-billing-charges',
     reviewedOn:'2026-12-03'
   }]

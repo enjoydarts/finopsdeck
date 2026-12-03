@@ -18,6 +18,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
+import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
@@ -218,7 +219,7 @@ const insertObservation = `
     SELECT 1 FROM latest p
     WHERE ${sameMetric} AND (${repeatableInvoice} OR
       (p.observed_at < s.observed_at AND substr(p.observed_at, 1, 10) = substr(s.observed_at, 1, 10)))
-      AND ${compactableSnapshot} AND ${metricPayloadMatch} AND ${activeGitHubPersonalDay('p')}
+      AND ${compactableSnapshot} AND ${metricPayloadMatch} AND ${activeGitHubPersonalDay('p')} AND ${activeVercelTeamObservation('p')}
       AND (p.period_end IS NULL OR p.period_end <= p.observed_at OR s.observed_at < p.period_end)
       AND (p.reset_at IS NULL OR p.reset_at <= p.observed_at OR s.observed_at < p.reset_at)
   )
@@ -240,7 +241,7 @@ function insertArchived(guard = '') {
       SELECT p.rowid FROM observations p WHERE ${sameMetric}
         AND p.period_start IS s.period_start AND p.period_end IS s.period_end AND p.reported_date IS s.reported_date
       ORDER BY p.observed_at DESC LIMIT 1
-    ) AND ${metricPayloadMatch} AND ${activeGitHubPersonalDay('p')}
+    ) AND ${metricPayloadMatch} AND ${activeGitHubPersonalDay('p')} AND ${activeVercelTeamObservation('p')}
   )
   ON CONFLICT DO NOTHING
 `;
@@ -390,7 +391,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
         observedAt:receiptStamped ? receiptClock() : job.observedAt,
         cursor:['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
-        receivedAt:['anthropic','firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','github','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily'].includes(target.providerId)
+        receivedAt:['anthropic','firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','github','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily','vercel'].includes(target.providerId)
           ? receiptClock : undefined});
       if (['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId)) {
         afterResource = page.nextCursor ?? null;
@@ -440,6 +441,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ...costRecordWrites(DB,job,records),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,page.observations),
@@ -513,7 +515,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
         target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
-        receivedAt:target.providerId === 'github' ? snapshotClock : receivedAt});
+        receivedAt:target.providerId === 'github' || target.providerId === 'vercel' ? snapshotClock : receivedAt});
     if (target.providerId === 'openai' && page.completedDailyCostWindow) {
       job = {...job,observedAt:snapshotClock()};
       page = stampOpenAICostReceipt(page,job.observedAt);
@@ -640,6 +642,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   writes.push(...costRecordWrites(DB,job,records),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),
       ...ociCostAnomalyPendingWrite(DB,job,records),

@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "미국 태평양 시간(America/Los_Angeles) 기준 전날의 조직 전체 청구액입니다. 모든 팀의 요금과 어느 팀에도 배분되지 않은 요금을 포함합니다.",
+  "description": "태평양 시간 (America/Los_Angeles) 기준 전날의 청구액을 보여 줍니다. 직접 청구되는 팀 또는 조직 전체가 대상이며 조직의 미배정 요금도 포함됩니다.",
   "permissions": "Enterprise 팀이 있는 조직의 토큰을 사용하세요. OrgViewer 역할이면 충분하며 OrgAdmin 역할로도 조회할 수 있습니다.",
   "apiKey": "액세스 토큰",
   "organizationId": "조직 ID",
+  "teamId": "팀 ID",
   "daily_billed_cost": "일일 청구액",
   "daily_effective_cost": "전날 · 실효 비용",
   "daily_consumed_quantity": "전날 · 사용량",

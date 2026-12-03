@@ -1,9 +1,10 @@
 {
   "name": "Vercel",
-  "description": "Abgerechnete Kosten der Organisation für den Vortag nach pazifischer Zeit (America/Los_Angeles), einschließlich der Kosten aller Teams und der keinem Team zugeordneten Beträge.",
+  "description": "Abgerechnete Kosten für den vorherigen Kalendertag in pazifischer Zeit (America/Los_Angeles) für ein direkt abgerechnetes Team oder eine gesamte Organisation einschließlich nicht zugeordneter Kosten.",
   "permissions": "Verwenden Sie ein Token für eine Organisation mit Enterprise-Teams. Die Rolle OrgViewer reicht aus. OrgAdmin hat ebenfalls Zugriff.",
   "apiKey": "Zugriffstoken",
   "organizationId": "Organisations-ID",
+  "teamId": "Team-ID",
   "daily_billed_cost": "Täglich abgerechnete Kosten",
   "daily_effective_cost": "Vortag · Effektive Kosten",
   "daily_consumed_quantity": "Vortag · Nutzung",

@@ -1,3 +1,4 @@
+import { activeVercelTeamLedgerDay, activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import { allocateMoney, type Weight } from '../../../../../packages/pricing/src/index.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
@@ -130,7 +131,7 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
       WHERE ${eligible}
         AND ${cutoff} >= ? AND ${cutoff} < ? AND c.provider_id IN (SELECT value FROM json_each(?))
         AND m.metric_id NOT IN (SELECT value FROM json_each(?))
-        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()}
+        AND m.metric_id <> 'novita.invoice_payable' AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()} AND ${activeVercelTeamObservation()}
         AND (m.metric_id <> 'openrouter.daily_inference_cost' OR m.completeness = 'complete')
         AND (m.metric_id <> '${aimlapiWalletCharge}' OR NOT EXISTS (
           SELECT 1 FROM cost_records own JOIN cost_records duplicate
@@ -141,6 +142,18 @@ async function queryCostSnapshots(db: D1Database, window: CostWindow, page: Page
         ))
         AND (m.metric_id NOT IN (SELECT metric_id FROM account_reports) ${upcloudSingleConnection}
           OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
+        -- A verified team day can have different project allocations on overlapping connections.
+        AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.resource_id NOT GLOB 'team/*' OR EXISTS (
+          SELECT 1 FROM cost_records own WHERE own.connection_id = m.connection_id
+            AND own.source_record_key = json_array(m.metric_id,m.resource_id,m.currency,m.period_start,m.period_end)
+            AND own.mapping_version = 'vercel/2' AND own.source_type = 'native_focus' AND own.focus_input_version = '1.3'
+            AND own.scope = 'account' AND own.billing_account_key IS NOT NULL AND own.billed_cost = m.value
+            AND NOT EXISTS (SELECT 1 FROM connections q CROSS JOIN cost_records peer
+              WHERE q.provider_id = 'vercel' AND q.id <> own.connection_id AND peer.connection_id = q.id
+                AND peer.source_record_key = own.source_record_key AND peer.mapping_version = 'vercel/2'
+                AND peer.billing_account_key = own.billing_account_key AND peer.billed_cost IS NOT NULL
+                AND ${activeVercelTeamLedgerDay(undefined,'peer')})
+        ))
         AND (m.metric_id <> 'github.daily_metered_cost' OR m.resource_id NOT LIKE 'user/%'
           OR (${otherAccount('observations')} ${currentReports ? 'AND ' + otherAccount('metric_current') : ''}))
         AND (m.metric_id <> 'digitalocean.month_to_date_usage' OR m.provider_updated_at IS NOT NULL)
