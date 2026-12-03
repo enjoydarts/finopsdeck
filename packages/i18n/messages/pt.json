@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "Estima quando a franquia mensal será atingida com base em pelo menos três variações diárias consecutivas.",
   "forecast.balanceTitle": "Previsão de esgotamento do saldo",
   "forecast.balanceDescription": "Estima quando o saldo se esgotaria sem recargas adicionais com base em sete dias completos de débitos de utilização contabilizados.",
+  "forecast.moonshotBalanceDescription": "Estima quando o saldo se esgotaria com base em sete faturas diárias completas no fuso horário Asia/Shanghai, assumindo que não haverá recargas adicionais, levantamentos nem expiração de vales.",
   "forecast.usagePerDay": "Utilização média diária",
   "forecast.debitPerDay": "Débitos médios diários",
   "forecast.limitAt": "Data de alcance da franquia",

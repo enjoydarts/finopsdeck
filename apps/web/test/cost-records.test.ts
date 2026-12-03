@@ -84,6 +84,20 @@ test('Kimi assigns closed charge days to the published UTC+8 calendar and dedupl
   const summary=await loadMonthlyCosts(db,{now:new Date(corrected.observedAt)});
   assert.deepEqual(summary.reported.byProvider.moonshot?.totals,[{currency:'CNY',amount:'0'},{currency:'USD',amount:'7.00001'}]);
   assert.deepEqual(summary.totals,[]);
+
+  const revisionAt = '2026-12-01T23:02:00.000Z';
+  for (const statement of costRecordWrites(db,{connectionId:'primary',generation:0,leaseToken:'fixture-lease'},[
+    {...reported,connectionId:'primary',mappingVersion:'moonshot/empty_daily_bill',reportedCost:null,completeness:'unknown',observedAt:revisionAt}
+  ])) await statement.run();
+  const absent = await loadMonthlyCosts(db,{now:new Date(revisionAt)});
+  assert.deepEqual(absent.reported.byProvider.moonshot?.totals,[{currency:'CNY',amount:'0'}]);
+  assert.deepEqual((await loadConnectionCostRecords(db,'duplicate')).map(row=>row.reportedCost),[]);
+  const restoreAt = '2026-12-01T23:03:00.000Z';
+  for (const statement of costRecordWrites(db,{connectionId:'duplicate',generation:0,leaseToken:'fixture-lease'},[
+    {...reported,reportedCost:'0',observedAt:restoreAt}
+  ])) await statement.run();
+  assert.deepEqual((await loadMonthlyCosts(db,{now:new Date(restoreAt)})).reported.byProvider.moonshot?.totals,
+    [{currency:'CNY',amount:'0'},{currency:'USD',amount:'0'}]);
 });
 
 test('Bunny current charges and ElevenLabs daily base usage retain reported evidence only',async () => {
@@ -1000,7 +1014,7 @@ test('Datadog estimate migration preserves values and changes the estimates only
 
 test('connection metric tabs separate monetary forecasts from usage in current and historical readings', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity','0037_reported_cost_dates']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)

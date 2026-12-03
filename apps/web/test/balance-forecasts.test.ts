@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import { moonshotDailyPeriod, moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadBalanceForecasts, matmulEmptyDayWrites } from '../src/lib/server/balance-forecasts.ts';
 
@@ -14,7 +15,7 @@ const metric = 'matmul_cloud.daily_posted_usage_cost';
 
 function database() {
   const db = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates']) {
+  for (const name of ['0001_initial', '0014_collection_history', '0015_cost_records', '0037_reported_cost_dates', '0080_moonshot_wallet_receipts']) {
     db.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql', import.meta.url), 'utf8'));
   }
   return db;
@@ -57,6 +58,124 @@ async function load(db: DatabaseSync, now = observedAt, connectionId?: string) {
   try { return await loadBalanceForecasts(adapter(db), { now: new Date(now), connectionId }); }
   finally { db.exec('PRAGMA query_only=OFF'); }
 }
+
+async function moonshotWallet(db:DatabaseSync,id:string,currency:'USD'|'CNY',balance='7.00007',receivedAt=observedAt) {
+  const account = (currency === 'USD' ? 'global' : 'china') + '/fixture-' + id;
+  const billingAccountKey = await accountKey('moonshot',account);
+  const latest = moonshotDailyPeriod(receivedAt).reportedDate;
+  const diagnostics = JSON.stringify(['moonshot-admin-account','moonshot-admin-organization','moonshot-admin-daily-bills']
+    .map(id=>({id,status:'available'})));
+  db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token,last_collected_at,collection_sources)
+    VALUES (?,'moonshot',?,'connected','2026-01-01',0,'test',?,?)`).run(id,id,receivedAt,diagnostics);
+  db.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,
+    quality,coverage,completeness,observed_at)
+    VALUES (?,'account','moonshot.admin_available_balance','balance',?,'money',?,'api','actual','account','complete',?)`)
+    .run(id,balance,currency,receivedAt);
+  db.prepare('INSERT INTO moonshot_wallet_receipts VALUES (?,0,?,?,?,?)').run(id,billingAccountKey,currency,receivedAt,latest);
+  const bills = async (amounts:string[])=>{
+    for (const [index,value] of amounts.entries()) {
+      const offset = index-amounts.length+1;
+      const date = new Date(Date.parse(latest)+86_400_000*offset).toISOString().slice(0,10);
+      const {periodStart,periodEnd,readyAt} = moonshotReportingDay(date);
+      const records = await mapCostRecords('moonshot',id,[{resourceId:'account',metricId:'moonshot.daily_billed_fee',kind:'cost',
+        value,unit:'money',currency,source:'api',quality:'actual',coverage:'account',completeness:'complete',
+        observedAt:offset === 0 ? receivedAt : readyAt,reportedDate:date,periodStart,periodEnd,costEvidence:{billingAccountId:account}}]);
+      assert.equal(records.length,1);
+      for (const write of costRecordWrites(adapter(db),{connectionId:id,generation:0,leaseToken:'test'},records)) await write.run();
+    }
+  };
+  return {latest,bills,billingAccountKey,receivedAt};
+}
+
+test('Kimi projects exact native currencies independently from the seven most recent ready billing days',async()=>{
+  using db = database();
+  const china = await moonshotWallet(db,'china','CNY');
+  await china.bills(Array(9).fill('1.00001'));
+  const international = await moonshotWallet(db,'global','USD','4.00004');
+  await international.bills(Array(7).fill('2.00002'));
+  const {rows} = await load(db);
+  assert.equal(rows.length,2);
+  const [cn,us] = rows;
+  assert.deepEqual([cn?.providerId,cn?.method,cn?.sampleTimeZone,cn?.sampleStart,cn?.sampleEnd,cn?.observedDays],
+    ['moonshot','daily_bill_usage_no_funding','Asia/Shanghai','2026-11-25','2026-12-02',7]);
+  assert.deepEqual(cn?.balance,{amount:'7.00007',currency:'CNY'});
+  assert.deepEqual(cn?.averageDailyDebit,{amount:'1.00001',currency:'CNY'});
+  assert.equal(cn?.exhaustionAt,'2026-12-09T12:00:00.000Z');
+  assert.deepEqual(cn?.backtest,{date:'2026-12-01',absoluteError:{amount:'0',currency:'CNY'}});
+  assert.deepEqual([us?.currency,us?.averageDailyDebit,us?.exhaustionAt],
+    ['USD',{amount:'2.00002',currency:'USD'},'2026-12-04T12:00:00.000Z']);
+});
+
+test('Kimi withholds a forecast for the wrong payer, an absent or unconfirmed day, and an expired wallet proof',async()=>{
+  using db = database();
+  const {bills,latest} = await moonshotWallet(db,'scope','CNY');
+  await bills(Array(7).fill('0'));
+  const noDrain = (await load(db)).rows[0];
+  assert.deepEqual([noDrain?.reason,noDrain?.observedDays,noDrain?.exhaustionAt],['no_drain',7,null]);
+  const snapshots = [
+    ["UPDATE cost_records SET billing_account_key='different' WHERE reported_date='2026-11-27'",'incomplete_history'],
+    ["UPDATE cost_records SET mapping_version='moonshot/empty_daily_bill',reported_cost=NULL WHERE reported_date='2026-11-27'",'incomplete_history'],
+    ["UPDATE cost_records SET billing_currency='USD' WHERE reported_date='2026-11-27'",'incomplete_history'],
+    ["UPDATE cost_records SET charge_period_end='2026-11-27T16:00:00.001Z' WHERE reported_date='2026-11-27'",'incomplete_history'],
+    ["UPDATE cost_records SET observed_at='2026-11-27T22:59:59.999Z' WHERE reported_date='2026-11-27'",'incomplete_history'],
+    [`UPDATE cost_records SET observed_at='2026-12-02T11:59:59.000Z' WHERE reported_date='${latest}'`,'incomplete_history'],
+    ["UPDATE connections SET collection_sources=json_set(collection_sources,'$[2].status','unavailable')",'incomplete_history'],
+    ["UPDATE connections SET status='paused'",'connection_unavailable']
+  ];
+  for (const [mutation,reason] of snapshots) {
+    db.exec('SAVEPOINT change');
+    db.exec(mutation!);
+    const [row] = (await load(db)).rows;
+    assert.equal(row?.reason,reason,mutation); assert.equal(row?.exhaustionAt,null);
+    db.exec('ROLLBACK TO change; RELEASE change');
+  }
+  assert.equal((await load(db,'2026-12-02T14:00:00.000Z')).rows[0]?.reason,'stale_balance');
+  db.exec('UPDATE connections SET generation=1');
+  assert.deepEqual((await load(db)).rows,[]);
+});
+
+test('Kimi does not reuse the prior reporting day when a collection finishes across 07:00 in Shanghai',async()=>{
+  using db = database();
+  const before = '2026-12-02T22:59:59.999Z';
+  const cutoff = '2026-12-02T23:00:00.000Z';
+  const {latest,bills} = await moonshotWallet(db,'one','USD','7',before);
+  await bills(Array(7).fill('1'));
+  assert.equal(latest,'2026-12-01');
+  assert.equal((await load(db,before,'one')).rows[0]?.reason,'projected');
+  db.prepare('UPDATE connections SET last_collected_at=?').run(cutoff);
+  db.prepare('UPDATE moonshot_wallet_receipts SET observed_at=?').run(cutoff);
+  db.prepare('UPDATE metric_current SET observed_at=?').run(cutoff);
+  db.prepare('UPDATE cost_records SET observed_at=? WHERE reported_date=?').run(cutoff,latest);
+  assert.deepEqual([(await load(db,cutoff,'one')).rows[0]?.reason,(await load(db,cutoff,'one')).rows[0]?.averageDailyDebit],
+    ['incomplete_history',null]);
+  const current = await moonshotWallet(db,'fresh','USD','7',cutoff);
+  assert.equal(current.latest,'2026-12-02');
+  await current.bills(Array(7).fill('1'));
+  assert.equal((await load(db,cutoff,'fresh')).rows[0]?.exhaustionAt,'2026-12-09T23:00:00.000Z');
+});
+
+test('Kimi rejects a superseded day when a second connection has newer evidence for the same payer',async()=>{
+  using db = database();
+  const {latest,bills} = await moonshotWallet(db,'payer','CNY');
+  await bills(Array(7).fill('1.00001'));
+  db.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES ('peer','moonshot','Other key','connected','2026-01-01',0,'test')`);
+  const {periodStart,periodEnd} = moonshotReportingDay(latest);
+  const revisedAt = '2026-12-02T12:30:00.000Z';
+  const [original] = await mapCostRecords('moonshot','peer',[{resourceId:'account',metricId:'moonshot.daily_billed_fee',kind:'cost',
+    value:'1.00001',unit:'money',currency:'CNY',source:'api',quality:'actual',coverage:'account',completeness:'complete',
+    observedAt:revisedAt,reportedDate:latest,periodStart,periodEnd,costEvidence:{billingAccountId:'china/fixture-payer'}}]);
+  assert.ok(original);
+  const write = async (revision:typeof original) => {
+    for (const statement of costRecordWrites(adapter(db),{connectionId:'peer',generation:0,leaseToken:'test'},[revision])) await statement.run();
+  };
+  await write(original);
+  assert.equal((await load(db,revisedAt,'payer')).rows[0]?.reason,'projected');
+  await write({...original,observedAt:'2026-12-02T12:31:00.000Z',mappingVersion:'moonshot/empty_daily_bill',
+    completeness:'unknown',reportedCost:null});
+  assert.equal((await load(db,revisedAt,'payer')).rows[0]?.reason,'projected');
+  assert.equal((await load(db,'2026-12-02T12:31:01.000Z','payer')).rows[0]?.reason,'incomplete_history');
+});
 
 test('forecasts from seven complete posting days on one wallet and scores an earlier seven-day prediction', async () => {
   using db = database();

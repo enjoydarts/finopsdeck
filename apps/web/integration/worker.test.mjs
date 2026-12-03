@@ -1708,6 +1708,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       } else {
         assert.equal(data.rows.length,1);
         assert.equal(data.rows[0].reason,'projected');
+        assert.equal(data.rows[0].sampleTimeZone,'UTC');
         assert.deepEqual(data.rows[0].balance,{amount:'14',currency:'USD'});
         assert.equal(data.rows[0].exhaustionAt,new Date(Date.parse(observedAt) + 7 * 86_400_000).toISOString());
       }
@@ -1718,6 +1719,88 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.equal(response.status,200);
       assert.deepEqual((await response.json()).result.structuredContent.data,data);
     }
+    const moonshotWalletId = 'a1100000-0000-4000-8000-000000000003';
+    const moonshotInferenceId = 'a1100000-0000-4000-8000-000000000004';
+    const moonshotPayer = 'a'.repeat(64);
+    const moonshotSources = JSON.stringify(['organization','account','daily-bills'].map(source =>
+      ({id:'moonshot-admin-' + source,status:'available'})));
+    const moonshotSourceRef = 'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
+    const moonshotBillMetric = 'moonshot.daily_billed_fee';
+    const hourMilliseconds = 3_600_000;
+    // At 23:00 UTC the next Shanghai day reaches 07:00 and the previous bill becomes eligible.
+    const sampleEnd = new Date(Date.parse(observedAt) + hourMilliseconds).toISOString().slice(0,10);
+    const nativeDates = Array.from({length:7},(_,index) => {
+      const date = Date.parse(sampleEnd) - (7 - index) * dayMilliseconds;
+      const iso = hours => new Date(date + hours * hourMilliseconds).toISOString();
+      return {day:iso(0).slice(0,10),start:iso(-8),end:iso(16)};
+    });
+    await executeSql(`
+      INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at,collection_sources)
+      VALUES ('${moonshotWalletId}','moonshot','Moonshot China wallet fixture','connected','${observedAt}',${Date.now()+hourMilliseconds},
+        '${observedAt}','${moonshotSources}'),
+        ('${moonshotInferenceId}','moonshot','Moonshot inference wallet fixture','connected','${observedAt}',${Date.now()+hourMilliseconds},
+        '${observedAt}','[{"id":"moonshot-inference-balance","status":"available"}]');
+      INSERT INTO moonshot_wallet_receipts(connection_id,generation,billing_account_key,currency,observed_at,latest_bill_day)
+      VALUES ('${moonshotWalletId}',0,'${moonshotPayer}','CNY','${observedAt}','${nativeDates.at(-1).day}');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,currency,source,quality,coverage,completeness,observed_at)
+      VALUES ('${moonshotWalletId}','account','moonshot.admin_available_balance','balance','7.00007','money','CNY','api','actual',
+        'account','complete','${observedAt}'),
+        ('${moonshotInferenceId}','account','moonshot.available_balance','balance','20','money','CNY','api','actual',
+        'account','complete','${observedAt}');
+      INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
+        billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES ${nativeDates.map(({day,start,end}) => `('${moonshotWalletId}',json_array('${moonshotBillMetric}','${moonshotPayer}','${day}'),
+        'moonshot/1','provider_api','${moonshotSourceRef}','${moonshotPayer}','CNY','${start}','${end}','${day}','1.00001',
+        '${moonshotBillMetric}','daily','account','complete','${observedAt}')`).join(',')};
+    `);
+    const moonshotWalletPath = '/api/v1/balance-forecasts?connectionId=' + moonshotWalletId;
+    const moonshotWalletResponse = await request(moonshotWalletPath,{authenticated:false,headers:bearer});
+    assert.equal(moonshotWalletResponse.status,200);
+    const moonshotReport = (await moonshotWalletResponse.json()).data;
+    const expectedExhaustion = new Date(Date.parse(observedAt) + 7 * dayMilliseconds).toISOString();
+    assert.deepEqual(moonshotReport,{
+      rows:[{
+        connectionId:moonshotWalletId, connectionLabel:'Moonshot China wallet fixture', providerId:'moonshot',
+        resourceId:'account', metricId:'moonshot.admin_available_balance', currency:'CNY', sourceRef:moonshotSourceRef,
+        method:'daily_bill_usage_no_funding', sampleTimeZone:'Asia/Shanghai', reason:'projected',
+        balance:{amount:'7.00007',currency:'CNY'}, observedAt, sampleStart:nativeDates[0].day, sampleEnd, observedDays:7,
+        averageDailyDebit:{amount:'1.00001',currency:'CNY'}, exhaustionAt:expectedExhaustion,
+        scenarioRange:{earliestAt:expectedExhaustion,latestAt:expectedExhaustion}, backtest:null
+      }],
+      truncated:false
+    });
+    const mcpMoonshotWallet = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:18,method:'tools/call',params:{
+        name:'get_balance_forecasts',arguments:{connectionId:moonshotWalletId}
+      }})
+    });
+    assert.equal(mcpMoonshotWallet.status,200);
+    assert.deepEqual((await mcpMoonshotWallet.json()).result.structuredContent.data,moonshotReport);
+    const unscopedWallets = await request('/api/v1/balance-forecasts',{authenticated:false,headers:bearer});
+    assert.equal(unscopedWallets.status,200);
+    assert.deepEqual((await unscopedWallets.json()).data.rows.map(row => row.providerId).sort(),['matmul_cloud','moonshot']);
+    const costsWithMoonshot = await request('/costs');
+    assert.equal(costsWithMoonshot.status,200);
+    const walletPanel = (await costsWithMoonshot.text()).match(
+      /<section\b[^>]*aria-labelledby="balance-forecast-title"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(walletPanel,/Moonshot China wallet fixture/);
+    assert.match(walletPanel,/MatMul wallet fixture/);
+    assert.ok(walletPanel.includes(formatAlertValue('ja','7.00007','CNY','money')));
+    assert.match(walletPanel,/Asia\/Shanghai/);
+    await executeSql(`
+      UPDATE cost_records SET mapping_version = 'moonshot/empty_daily_bill', completeness = 'unknown', reported_cost = NULL
+      WHERE connection_id = '${moonshotWalletId}' AND reported_date = '${nativeDates[3].day}';
+    `);
+    const withdrawnReport = await request(moonshotWalletPath,{authenticated:false,headers:bearer});
+    assert.equal(withdrawnReport.status,200);
+    assert.deepEqual((await withdrawnReport.json()).data,{
+      rows:[{...moonshotReport.rows[0],reason:'incomplete_history',observedDays:6,
+        averageDailyDebit:null,exhaustionAt:null,scenarioRange:null}],
+      truncated:false
+    });
+    await executeSql(`DELETE FROM connections WHERE id IN ('${moonshotWalletId}','${moonshotInferenceId}');`);
+
     const scopedUsage = await request('/usage');
     assert.equal(scopedUsage.status,200);
     const allowancePanel = (await scopedUsage.text()).match(

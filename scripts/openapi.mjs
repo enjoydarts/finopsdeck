@@ -197,13 +197,30 @@ const allowanceForecastRow = object({
   backtest:nullable(object({scoredDays:integers(1,5),meanAbsoluteError:decimal})),
   projectedOverageCost:nil
 });
-const balanceForecastRow = object({
-  ...resourceForecastRow,
-  providerId:literal('matmul_cloud'), resourceId:literal('account'), currency:literal('USD'), method:literal('posted_usage_no_funding'),
-  reason:choices(...balanceForecastReasons), balance:nullable(ref('Money')), observedAt:nullable(utc), sampleStart:nullable(date),
-  sampleEnd:nullable(date), averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
-  backtest:nullable(object({date,absoluteError:ref('Money')}))
-});
+const balanceForecastRow = {
+  ...object({
+    ...resourceForecastRow,
+    providerId:choices('matmul_cloud','moonshot'), resourceId:literal('account'),
+    metricId:choices('matmul_cloud.credit_balance','moonshot.admin_available_balance'), currency:choices('USD','CNY'),
+    method:choices('posted_usage_no_funding','daily_bill_usage_no_funding'),
+    reason:choices(...balanceForecastReasons), balance:nullable(ref('Money')), observedAt:nullable(utc),
+    sampleTimeZone:{...choices('UTC','Asia/Shanghai'),description:'Provider time zone for the sample and backtest dates.'},
+    sampleStart:{...nullable(date),description:'Inclusive sample date in sampleTimeZone.'},
+    sampleEnd:{...nullable(date),description:'Exclusive sample date in sampleTimeZone.'},
+    averageDailyDebit:nullable(ref('Money')), exhaustionAt:nullable(utc),
+    backtest:nullable(object({date,absoluteError:ref('Money')}))
+  }),
+  oneOf:[
+    { properties:{
+      providerId:literal('matmul_cloud'), metricId:literal('matmul_cloud.credit_balance'), currency:literal('USD'),
+      method:literal('posted_usage_no_funding'), sampleTimeZone:literal('UTC')
+    } },
+    { properties:{
+      providerId:literal('moonshot'), metricId:literal('moonshot.admin_available_balance'),
+      method:literal('daily_bill_usage_no_funding'), sampleTimeZone:literal('Asia/Shanghai')
+    } }
+  ]
+};
 const dailyCostAnomaly = dtoSchemas.DailyCostAnomaly;
 const dailyCostAnomalyThresholds = refine(dtoSchemas.DailyCostAnomalyThresholds, {
   minimumAbsoluteIncrease: {
@@ -413,7 +430,7 @@ const document = {
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
       'Forecasts current UTC calendar-month included allowances from consecutive observations for the same scope. Covers Turso account row reads, row writes, and synced bytes, Resend account emails, and Hostinger Reach emails per order. A finite provider limit and an exact month-end reset are required. A same-generation sample with an explicit zero limit is at_limit with a null projected date.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
-      'Forecasts MatMul Cloud wallet depletion under a no-funding scenario using complete posted usage debits in USD.', 'BalanceForecastRow'),
+      'Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). Forecasts assume no new funding.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',
       'Open events precede resolved events. Threshold alerts carry measurement details and a reporting or reset window.', ref('Alert')),
     '/api/v1/health': operation('getHealth', 'Get collection diagnostics',

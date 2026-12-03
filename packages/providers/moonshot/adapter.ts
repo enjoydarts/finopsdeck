@@ -122,7 +122,9 @@ export async function collectMoonshotPage(manifest:Manifest,credentials:Record<s
  if(sources.every(s=>s.status==='unavailable'))throw new ProviderError(error?.code??'invalid_response',retryAt,error?.httpStatus,sources)
  const observationsAt=clock()
  const readings=result.flatMap(r=>r.points.length?observations({manifest,resourceId:'account',asOf:observationsAt},r.points):[])
- const page:CollectionPage={observations:readings,sources,...(error?{error:error.code}:{}),...(retryAt?{retryAt}:{})}
+ const page:CollectionPage={observations:readings,sources,
+  ...(organization?{moonshotBillingEvidence:{billingAccountId:organization,currency,reportedDate:w.reportedDate}}:{}),
+  ...(error?{error:error.code}:{}),...(retryAt?{retryAt}:{})}
  if(date!==undefined)return page
  const confirmed=(id:string)=>result.some(r=>r.source.id===id&&!r.failure)
  const keys:string[]=[]

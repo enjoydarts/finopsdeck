@@ -126,6 +126,12 @@ export interface ResourceMetricRefresh {
 }
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Internal identity and native day verified by the Kimi Admin API reader. */
+  readonly moonshotBillingEvidence?: {
+    readonly billingAccountId: string
+    readonly currency: 'USD' | 'CNY'
+    readonly reportedDate: string
+  }
   /** Earlier periods from this snapshot, preserved without replacing current readings. */
   readonly historicalObservations?: readonly ProviderObservation[]
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */

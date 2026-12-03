@@ -1004,7 +1004,7 @@
       "get": {
         "operationId": "getBalanceForecasts",
         "summary": "Get wallet depletion forecasts",
-        "description": "Forecasts MatMul Cloud wallet depletion under a no-funding scenario using complete posted usage debits in USD.",
+        "description": "Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). Forecasts assume no new funding.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ForecastConnectionId"
@@ -4154,6 +4154,7 @@
           "reason",
           "balance",
           "observedAt",
+          "sampleTimeZone",
           "sampleStart",
           "sampleEnd",
           "averageDailyDebit",
@@ -4168,7 +4169,11 @@
             "type": "string"
           },
           "metricId": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "matmul_cloud.credit_balance",
+              "moonshot.admin_available_balance"
+            ]
           },
           "sourceRef": {
             "type": "string",
@@ -4219,16 +4224,28 @@
             ]
           },
           "providerId": {
-            "const": "matmul_cloud"
+            "type": "string",
+            "enum": [
+              "matmul_cloud",
+              "moonshot"
+            ]
           },
           "resourceId": {
             "const": "account"
           },
           "currency": {
-            "const": "USD"
+            "type": "string",
+            "enum": [
+              "USD",
+              "CNY"
+            ]
           },
           "method": {
-            "const": "posted_usage_no_funding"
+            "type": "string",
+            "enum": [
+              "posted_usage_no_funding",
+              "daily_bill_usage_no_funding"
+            ]
           },
           "reason": {
             "type": "string",
@@ -4266,6 +4283,14 @@
               }
             ]
           },
+          "sampleTimeZone": {
+            "type": "string",
+            "enum": [
+              "UTC",
+              "Asia/Shanghai"
+            ],
+            "description": "Provider time zone for the sample and backtest dates."
+          },
           "sampleStart": {
             "anyOf": [
               {
@@ -4275,7 +4300,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Inclusive sample date in sampleTimeZone."
           },
           "sampleEnd": {
             "anyOf": [
@@ -4286,7 +4312,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Exclusive sample date in sampleTimeZone."
           },
           "averageDailyDebit": {
             "anyOf": [
@@ -4334,7 +4361,44 @@
             ]
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "providerId": {
+                "const": "matmul_cloud"
+              },
+              "metricId": {
+                "const": "matmul_cloud.credit_balance"
+              },
+              "currency": {
+                "const": "USD"
+              },
+              "method": {
+                "const": "posted_usage_no_funding"
+              },
+              "sampleTimeZone": {
+                "const": "UTC"
+              }
+            }
+          },
+          {
+            "properties": {
+              "providerId": {
+                "const": "moonshot"
+              },
+              "metricId": {
+                "const": "moonshot.admin_available_balance"
+              },
+              "method": {
+                "const": "daily_bill_usage_no_funding"
+              },
+              "sampleTimeZone": {
+                "const": "Asia/Shanghai"
+              }
+            }
+          }
+        ]
       },
       "Health": {
         "type": "object",

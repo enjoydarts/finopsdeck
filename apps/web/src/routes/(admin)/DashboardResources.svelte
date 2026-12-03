@@ -13,6 +13,8 @@
   let balances = $derived(resourceOutlook.balances);
   let allowances = $derived(resourceOutlook.allowances);
   let freeQuotas = $derived(resourceOutlook.freeQuotas);
+  let hasMatmulProjection = $derived(balances?.rows.some(row => row.providerId === 'matmul_cloud' && row.exhaustionAt));
+  let hasMoonshotProjection = $derived(balances?.rows.some(row => row.providerId === 'moonshot' && row.exhaustionAt));
   const balanceReasons = {
     projected: 'metric.unavailable',
     connection_unavailable: 'dashboard.balanceConnectionUnavailable',
@@ -126,8 +128,15 @@
             </li>
           {/each}
         </ul>
-        {#if balances.rows.some(row => row.exhaustionAt)}
-          <p class="resource-note">{t(locale, 'forecast.balanceDescription')}</p>
+        {#if hasMatmulProjection}
+          <p class="resource-note">
+            {#if hasMoonshotProjection}{providerName(locale, 'matmul_cloud')} · {/if}{t(locale, 'forecast.balanceDescription')}
+          </p>
+        {/if}
+        {#if hasMoonshotProjection}
+          <p class="resource-note">
+            {#if hasMatmulProjection}{providerName(locale, 'moonshot')} · {/if}{t(locale, 'forecast.moonshotBalanceDescription')}
+          </p>
         {/if}
         {#if balances.more || balances.truncated}<p class="resource-note">{t(locale, 'dashboard.moreInReport')}</p>{/if}
       {:else if balances.truncated}

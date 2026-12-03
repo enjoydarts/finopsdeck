@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "Estima cuándo se alcanzará la cuota del mes a partir de al menos tres variaciones diarias consecutivas.",
   "forecast.balanceTitle": "Previsión de agotamiento del saldo",
   "forecast.balanceDescription": "Estima cuándo se agotaría el saldo sin recargas adicionales a partir de siete días completos de cargos por uso contabilizados.",
+  "forecast.moonshotBalanceDescription": "Estima cuándo se agotaría el saldo a partir de siete facturas diarias completas en la zona horaria Asia/Shanghai, suponiendo que no haya recargas, retiradas ni vencimientos de cupones.",
   "forecast.usagePerDay": "Uso diario medio",
   "forecast.debitPerDay": "Cargos diarios medios",
   "forecast.limitAt": "Fecha de alcance de la cuota",

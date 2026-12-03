@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { formatDateTime, formatMoney, formatNumber, formatQuantity, t, type Locale } from '$lib/i18n';
+  import { formatDateTime, formatNumber, formatQuantity, t, type Locale } from '$lib/i18n';
+  import { formatAlertValue } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { AllowanceForecastRow, loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
   import type { loadBalanceForecasts } from '$lib/server/balance-forecasts';
-  import { metricUnit } from './measurements';
+  import { metricUnit, providerName } from './measurements';
 
   type Props = { locale: Locale; timeZone: string } & (
     { kind: 'allowance'; report: Awaited<ReturnType<typeof loadAllowanceForecasts>> } |
@@ -19,8 +20,11 @@
     no_drain: 'forecast.noRecentUsage', beyond_horizon: 'forecast.beyondHorizon'
   } as const;
   let titleId = $derived(kind + '-forecast-title');
+  let hasMatmul = $derived(kind === 'balance' && report.rows.some(row => row.providerId === 'matmul_cloud'));
+  let hasMoonshot = $derived(kind === 'balance' && report.rows.some(row => row.providerId === 'moonshot'));
   const quantity = (value: string, unit: AllowanceForecastRow['unit']) => unit === 'bytes'
     ? formatQuantity(locale, value, unit) : formatNumber(locale, value) + ' ' + metricUnit(locale, { unit, currency: null });
+  const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
   const formatInstant = (value: string | null) =>
     value === null ? t(locale,'forecast.noProjectedDate') : formatDateTime(locale,timeZone,value);
 </script>
@@ -30,7 +34,20 @@
     <header class="panel-heading">
       <h2 id={titleId}>{t(locale,kind === 'allowance' ? 'forecast.allowanceTitle' : 'forecast.balanceTitle')}</h2>
     </header>
-    <p class="panel-note">{t(locale,kind === 'allowance' ? 'forecast.allowanceDescription' : 'forecast.balanceDescription')}</p>
+    {#if kind === 'allowance'}
+      <p class="panel-note">{t(locale,'forecast.allowanceDescription')}</p>
+    {:else}
+      {#if hasMatmul}
+        <p class="panel-note">
+          {#if hasMoonshot}{providerName(locale, 'matmul_cloud')} · {/if}{t(locale,'forecast.balanceDescription')}
+        </p>
+      {/if}
+      {#if hasMoonshot}
+        <p class="panel-note">
+          {#if hasMatmul}{providerName(locale, 'moonshot')} · {/if}{t(locale,'forecast.moonshotBalanceDescription')}
+        </p>
+      {/if}
+    {/if}
     {#if report.truncated}
       <p class="panel-empty">{t(locale,'forecast.tooManyResourceSeries')}</p>
     {:else}
@@ -61,19 +78,22 @@
                     </span>
                     <span class="table-secondary">{t(locale,'metric.resetAt')} · {formatDateTime(locale,timeZone,row.resetAt)}</span>
                   {:else if row.balance}
-                    <span class="table-secondary">{formatMoney(locale,row.balance.currency,row.balance.amount)}</span>
+                    <span class="table-secondary">{money(row.balance)}</span>
                   {/if}
                   {#if row.observedAt}
                     <span class="table-secondary">{t(locale,'metric.observed')} · {formatDateTime(locale,timeZone,row.observedAt)}</span>
                   {/if}
                   <span class="table-secondary"><a href={row.sourceRef}>{t(locale,'common.docs')}</a></span>
                 </th>
-                <td>{formatNumber(locale,row.observedDays)}</td>
+                <td>
+                  {formatNumber(locale,row.observedDays)}
+                  {#if 'sampleTimeZone' in row && row.sampleStart}<span class="table-secondary">{row.sampleTimeZone}</span>{/if}
+                </td>
                 <td>
                   {#if 'dailyUsage' in row}
                     {row.dailyUsage === null ? t(locale,'common.emptyValue') : quantity(row.dailyUsage, row.unit)}
                   {:else}
-                    {row.averageDailyDebit ? formatMoney(locale,row.averageDailyDebit.currency,row.averageDailyDebit.amount) : t(locale,'common.emptyValue')}
+                    {row.averageDailyDebit ? money(row.averageDailyDebit) : t(locale,'common.emptyValue')}
                   {/if}
                 </td>
                 <td>{eventAt ? formatInstant(eventAt) : t(locale,row.reason === 'projected' ? 'metric.unavailable' : reasons[row.reason])}</td>
@@ -89,7 +109,7 @@
                     {quantity(row.backtest.meanAbsoluteError, row.unit)}
                     <span class="table-secondary">{t(locale,'forecast.backtestDays',{count:formatNumber(locale,row.backtest.scoredDays)})}</span>
                   {:else if 'averageDailyDebit' in row && row.backtest}
-                    {formatMoney(locale,row.backtest.absoluteError.currency,row.backtest.absoluteError.amount)}
+                    {money(row.backtest.absoluteError)}
                     <span class="table-secondary">{t(locale,'forecast.backtestDays',{count:formatNumber(locale,1)})}</span>
                   {:else}
                     {t(locale,'common.emptyValue')}

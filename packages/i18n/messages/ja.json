@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "連続する3日分以上の使用量の増分から、今月の利用枠に達する時期を予測します。",
   "forecast.balanceTitle": "残高枯渇の予測",
   "forecast.balanceDescription": "確定した7日分の利用による引き落としから、追加入金がない場合に残高が尽きる時期を予測します。",
+  "forecast.moonshotBalanceDescription": "Asia/Shanghai の日付で確定した7日分の請求明細をもとに、追加入金、出金、バウチャーの失効がない場合に残高が尽きる時期を予測します。",
   "forecast.usagePerDay": "1日平均の使用量",
   "forecast.debitPerDay": "1日平均の引き落とし",
   "forecast.limitAt": "利用枠への到達日",

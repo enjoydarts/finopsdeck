@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "Projects when the current monthly allowance will be reached, using at least three consecutive daily changes.",
   "forecast.balanceTitle": "Balance depletion forecast",
   "forecast.balanceDescription": "Projects when the wallet would run out without additional funding, using seven complete days of posted usage debits.",
+  "forecast.moonshotBalanceDescription": "Uses seven complete daily bills in Asia/Shanghai to project when the balance would run out, assuming no additional funding, withdrawals, or voucher expirations.",
   "forecast.usagePerDay": "Average daily usage",
   "forecast.debitPerDay": "Average daily debits",
   "forecast.limitAt": "Projected limit date",

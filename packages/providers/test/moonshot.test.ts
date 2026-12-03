@@ -41,6 +41,7 @@ test('Moonshot scopes international and China inference funds, preserving exact,
   assert.deepEqual(p.observations.map(o=>[o.metricId,o.value,o.currency]),[
    ['moonshot.available_balance','1.000000000000000001',currency],['moonshot.cash_balance','-5',currency],['moonshot.voucher_balance','1.000000000000000001',currency]])
   assert.ok(p.observations.every(o=>o.kind==='balance'));assert.ok(!p.observations.some(o=>o.costEvidence))
+  assert.equal(p.moonshotBillingEvidence,undefined)
  }
 })
 test('Kimi SDK plugin takes the balance currency from its bound transport',async()=>{
@@ -73,6 +74,7 @@ test('Moonshot admin history binds original regional amount to complete UTC+08 d
  assert.equal(p.error,undefined)
  const find=(id:string,scope='account')=>p.observations.find(o=>o.metricId==='moonshot.'+id&&o.resourceId===scope)
  const total=find('daily_billed_fee')
+ assert.deepEqual(p.moonshotBillingEvidence,{billingAccountId:'china/org-verified',currency:'CNY',reportedDate:day})
  assert.deepEqual([total?.currency,total?.value,total?.reportedDate,total?.periodStart,total?.periodEnd,total?.costEvidence?.billingAccountId],['CNY','1.00005',day,start,end,'china/org-verified'])
  assert.equal(find('daily_recharge_deduction')?.value,'0.00005')
  assert.equal(find('daily_voucher_deduction')?.value,'1');assert.equal(p.observations.filter(o=>o.kind==='cost').length,1)
@@ -84,6 +86,7 @@ test('Moonshot isolates permissions, malformed bills and duplicate business usag
  const denied=new Response(null,{status:403}),duplicate={bucket_time:start,model_id:model,project_id:project,key,prompt_tokens:0,completion_tokens:0,cached_tokens:0,request_count:0}
  const p=await collectProviderHistory('moonshot',creds,day,at,fixture({organizations:denied,completions:{data:[duplicate,duplicate],has_more:false,next:null}}))
  assert.equal(p.observations.find(o=>o.metricId==='moonshot.daily_billed_fee')?.costEvidence,undefined)
+ assert.equal(p.moonshotBillingEvidence,undefined)
  assert.equal(p.sources?.find(s=>s.id==='moonshot-admin-usage')?.status,'unavailable')
  assert.ok(!p.observations.some(o=>o.metricId==='moonshot.daily_prompt_tokens'))
  for(const body of [{data:[],has_more:false,next:'dangling'},{data:[{date:day,total_fee:5,recharge_fee:7,voucher_fee:0,model_details:[]}],has_more:false,next:null}]){
@@ -110,6 +113,7 @@ test('Moonshot keeps project stock, recharges and caps separate and carries the 
  await assert.rejects(collectProviderHistory('moonshot',creds,day,'2026-12-02T22:59:59Z',async()=>assert.fail()),{code:'invalid_timestamp'})
  const empty=await collectProviderHistory('moonshot',creds,day,at,fixture({daily_bills:{data:[],has_more:false,next:null},product_bills:{data:[],has_more:false,next:null},completions:{data:[],has_more:false,next:null}}))
  assert.ok(!empty.observations.length&&empty.sources?.some(s=>s.status==='no_data'))
+ assert.deepEqual(empty.moonshotBillingEvidence,{billingAccountId:'china/org-verified',currency:'CNY',reportedDate:day})
  const c=await collectProviderHistory('moonshot',{apiKey:token},day,at,async()=>assert.fail('unexpected inference-key history call'))
  assert.deepEqual(c.observations,[])
 })

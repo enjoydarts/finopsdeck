@@ -17,6 +17,7 @@ import { buildScheduledReportWindow, deferScheduledReportFailure, enqueueSchedul
 import { reserveQueueOperations, reservedQueueOperations } from './collection-operations.ts';
 import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
+import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
@@ -363,6 +364,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   let afterResource: string | null = null;
   let planRestricted = false;
   let receivedAt = job.observedAt;
+  let requestedAt = job.observedAt;
   let page: CollectionPage = {observations:[]};
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
@@ -398,8 +400,9 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       }
     } else {
       const receiptStamped = target.providerId === 'cloudflare' || receiptStampedReports.has(target.providerId);
+      requestedAt = receiptStamped ? receiptClock() : job.observedAt;
       page = await syncProviderPage(target.providerId,values,{kind:'history',date:job.historyDate,
-        observedAt:receiptStamped ? receiptClock() : job.observedAt,
+        observedAt:requestedAt,
         cursor:['aimlapi','bitly','mailtrap','namesilo','openai','sendgrid'].includes(target.providerId) ? history.afterResource ?? undefined : undefined,
         receivedAt:['anthropic','firecrawl','searchapi','aimlapi','algolia','brevo','bulksms','convertapi','dynadot','fastly','github','hanzo','mailtrap','moonshot','namesilo','nanogpt','postmark','resend','segment','sendgrid','saucelabs','pagerduty','bitly','pdfshift','tavily','vercel'].includes(target.providerId)
           ? receiptClock : undefined});
@@ -449,7 +452,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   const cloudflareReceipts = target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : [];
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
-    ...costRecordWrites(DB,job,records),
+    ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
+      costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
@@ -692,7 +696,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
-  writes.push(...costRecordWrites(DB,job,records),
+  writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
+    costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),

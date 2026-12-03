@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "Schätzt anhand von mindestens drei aufeinanderfolgenden täglichen Nutzungsänderungen, wann das Monatskontingent erreicht wird.",
   "forecast.balanceTitle": "Prognose zum Guthabenverbrauch",
   "forecast.balanceDescription": "Schätzt anhand von sieben vollständigen Tagen mit gebuchten Nutzungsabbuchungen, wann das Guthaben ohne weitere Aufladung aufgebraucht wäre.",
+  "forecast.moonshotBalanceDescription": "Schätzt anhand von sieben vollständigen Tagesabrechnungen in der Zeitzone Asia/Shanghai, wann das Guthaben aufgebraucht wäre, sofern es keine weiteren Einzahlungen, Auszahlungen oder ablaufenden Gutscheine gibt.",
   "forecast.usagePerDay": "Durchschnittliche Nutzung pro Tag",
   "forecast.debitPerDay": "Durchschnittliche Abbuchung pro Tag",
   "forecast.limitAt": "Datum der Kontingenterschöpfung",

@@ -3,7 +3,7 @@ import { parseDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { allowanceForecastProviders, allowanceForecastRuleForMetric, loadAllowanceForecasts,
   type AllowanceForecastRow } from './allowance-forecasts.ts';
-import { loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
+import { balanceForecastProviders, loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
 
 type ForecastPreview<Row> = { rows: Row[]; truncated: boolean; more: boolean };
@@ -20,6 +20,7 @@ export interface DashboardResourceOutlook {
 const displayLimit = 6;
 // Rank a bounded set of candidates. The extra database row only detects overflow.
 const forecastCandidateLimit = 12;
+const balanceProviders = new Set<string>(balanceForecastProviders);
 const allowanceProviders = new Set<string>(allowanceForecastProviders);
 const snapshotGrace = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
   provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id, 2_000 * job.intervalSeconds] as const)));
@@ -130,7 +131,7 @@ export async function loadDashboardResourceOutlook(db: D1Database, options: {
   const wallets: string[] = [];
   const includedAllowances: string[] = [];
   for (const [id, providerId] of eligible) {
-    if (providerId === 'matmul_cloud') wallets.push(id);
+    if (balanceProviders.has(providerId)) wallets.push(id);
     if (allowanceProviders.has(providerId)) includedAllowances.push(id);
   }
   const [balances, allowances] = await Promise.all([balancePreview(db, now, wallets), allowancePreview(db, now, includedAllowances)]);

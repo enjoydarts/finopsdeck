@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "根據至少連續三天的用量增量，預測何時達到本月額度。",
   "forecast.balanceTitle": "餘額耗盡預測",
   "forecast.balanceDescription": "根據七個完整日已入帳的用量扣款，預測未追加儲值時餘額何時耗盡。",
+  "forecast.moonshotBalanceDescription": "根據 Asia/Shanghai 時區的七天完整帳單，預測在沒有追加儲值、提領或抵用券到期的情況下餘額何時用盡。",
   "forecast.usagePerDay": "每日平均用量",
   "forecast.debitPerDay": "每日平均扣款",
   "forecast.limitAt": "額度達到日期",

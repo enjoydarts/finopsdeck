@@ -694,6 +694,7 @@
   "forecast.allowanceDescription": "Estime quand le quota mensuel sera atteint à partir d’au moins trois variations quotidiennes consécutives.",
   "forecast.balanceTitle": "Prévision d’épuisement du solde",
   "forecast.balanceDescription": "Estime quand le solde serait épuisé sans nouveau versement à partir de sept jours complets de débits d’utilisation comptabilisés.",
+  "forecast.moonshotBalanceDescription": "Estime quand le solde serait épuisé à partir de sept relevés de facturation journaliers complets dans le fuseau horaire Asia/Shanghai, en supposant qu’aucun versement ni retrait n’ait lieu et qu’aucun bon n’expire.",
   "forecast.usagePerDay": "Utilisation quotidienne moyenne",
   "forecast.debitPerDay": "Débits quotidiens moyens",
   "forecast.limitAt": "Date d’atteinte du quota",

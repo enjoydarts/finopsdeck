@@ -1,5 +1,6 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
+import { activeMoonshotBillObservation } from './moonshot-bill-coverage.ts';
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
 import { activeCloudflareDailyObservation, activeCloudflareLedger, cloudflareReceiptJoin, activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
 import { openaiSnapshotDays } from '../../../../../packages/providers/openai/collection.ts';
@@ -239,7 +240,8 @@ const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
   AND m.metric_id <> 'dnsimple.daily_outstanding'
   AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
-  AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()} AND ${activeVercelTeamObservation()} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;
+  AND ${auditedCostObservations} AND ${activeGitHubPersonalDay()} AND ${activeVercelTeamObservation()}
+  AND ${activeMoonshotBillObservation()} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;
 
 export async function loadDashboardSeries(db: D1Database, options: Query) {
   const { connectionId, resourceId, sections, section, interval, page, includeCloudflareDailyCosts } = options;

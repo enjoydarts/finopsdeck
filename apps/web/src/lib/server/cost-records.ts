@@ -6,6 +6,7 @@ import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceC
 import { cloudflareDailyMetric } from './dashboard-reporting-day.ts';
 import { providerResourceKey } from './provider-resource.ts';
 import { activeGitHubPersonalLedgerDay, githubPersonalAbsenceVersion } from './github-cost-coverage.ts';
+import { uncontradictedMoonshotBill } from './moonshot-bill-coverage.ts';
 
 const fields = {
   source_record_key:'sourceRecordKey',source_revision:'sourceRevision',mapping_version:'mappingVersion',
@@ -228,6 +229,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded','${githubPersonalAbsenceVersion}')
       AND ${activeNovitaInvoice('m')} AND ${activeGitHubPersonalLedgerDay()} AND ${activeVercelTeamLedgerDay()}
+      AND (m.metric_id<>'${moonshotDailyCharge}' OR (m.reported_cost IS NOT NULL AND ${uncontradictedMoonshotBill('m')}))
       ${scoped ? "AND m.scope = 'resource' AND m.resource_id = ?" : ''}
     ORDER BY COALESCE(m.charge_period_start,m.billing_period_start,m.reported_date,
       CASE WHEN m.metric_id IN (SELECT value FROM json_each(?)) THEN m.source_revision END,m.observed_at) DESC,
@@ -494,7 +496,8 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
     UNION ALL ${projection(false)}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.metric_id = '${moonshotDailyCharge}' AND c.provider_id = 'moonshot'
-      AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ? ${commonScope}` : '';
+      AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ?
+      AND ${uncontradictedMoonshotBill('m','?')} ${commonScope}` : '';
   return db.prepare(`${githubScopes} ${projection(cloudflare)}
     WHERE ${cloudflare ? activeCloudflareLedger+' AND' : ''} ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
@@ -507,7 +510,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
     .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),...(cloudflare ? [asOf] : []),
       asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf] : []),...(vercel ? [asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
-        periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : []));
+        periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,asOf,...scopeArgs] : []));
 }
 
 export async function loadMonthlyCosts(db: D1Database, {now = new Date()} = {}) {

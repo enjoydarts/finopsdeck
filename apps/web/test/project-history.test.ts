@@ -13,7 +13,9 @@ function database() {
   db.exec(migration('0001_initial'));
   db.exec(migration('0003_projects'));
   db.exec(migration('0013_collection_inventory'));
+  db.exec(migration('0014_collection_history'));
   db.exec(migration('0015_cost_records'));
+  db.exec(migration('0037_reported_cost_dates'));
   db.exec(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at) VALUES
     ('a', 'digitalocean', 'A', 'connected', '2025-01-01T00:00:00.000Z', 0),
     ('b', 'digitalocean', 'B', 'connected', '2025-01-01T00:00:00.000Z', 0),
@@ -211,7 +213,7 @@ test('project attribution keeps all currencies from the latest Scaleway snapshot
 
 test('project attribution keeps a single revision when ordinary cost observations tie', async () => {
   using db = database();
-  for (const name of [historyMigration,'0014_collection_history','0020_observation_period_identity']) db.exec(migration(name));
+  for (const name of [historyMigration,'0020_observation_period_identity']) db.exec(migration(name));
   const put = db.prepare(`INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,currency,
     source,quality,coverage,completeness,observed_at,reported_date)
     VALUES ('a','account','charge','cost','6','money','USD','api','actual','account','complete','2026-02-20T12:00:00.000Z',?)`);
@@ -416,7 +418,6 @@ test('dashboard filters a corrected billing currency after ranking and before ta
 test('dashboard project costs include a replacement currency kept only in current storage and deduplicate compacted captures', async () => {
   using db = database();
   db.exec(migration(historyMigration));
-  db.exec(migration('0014_collection_history'));
   db.exec(migration('0020_observation_period_identity'));
   db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
     ('u','upcloud','UpCloud','connected','2025-01-01',0);
@@ -444,7 +445,6 @@ test('dashboard project costs include a replacement currency kept only in curren
 test('dashboard daily account revisions retain every native currency from the winning capture', async () => {
   using db = database();
   db.exec(migration(historyMigration));
-  db.exec(migration('0014_collection_history'));
   db.exec(migration('0020_observation_period_identity'));
   db.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
       ('n','northflank','Northflank','connected','2025-01-01',0);

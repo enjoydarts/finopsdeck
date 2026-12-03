@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { loadDashboardResourceOutlook } from '../src/lib/server/dashboard-resource-outlook.ts';
 import { listQuotaWindows, quotaWindowWrites, type QuotaWindowView } from '../src/lib/server/quota-windows.ts';
 
@@ -26,14 +27,14 @@ function quota(metricKey: string, fields: Partial<QuotaWindowView> = {}): QuotaW
 function database() {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0016_quota_windows',
-    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts']) {
+    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`, import.meta.url), 'utf8'));
   }
   const queries: { sql: string; count: number }[] = [];
-  const connect = (id: string, providerId: string, status = 'connected') => {
+  const connect = (id: string, providerId: string, status = 'connected', sources = ['matmul-billing']) => {
     sqlite.prepare(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at, lease_token,
       last_collected_at, collection_sources) VALUES (?, ?, ?, ?, '2028-01-01', 0, 'test', ?, ?)`).run(
-        id, providerId, id, status, observedAt, JSON.stringify([{ id: 'matmul-billing', status: 'available' }]));
+        id, providerId, id, status, observedAt, JSON.stringify(sources.map(id => ({ id, status: 'available' }))));
     return connection(id, providerId, status);
   };
   const addBalance = (id: string, amount: string) => {
@@ -208,6 +209,30 @@ test('queries only in-scope providers, bounds the forecast candidates and shows 
   assert.deepEqual(result.freeQuotas.rows.map(row => row.connectionId), ['turso-19', 'turso-18', 'turso-17', 'turso-16', 'turso-15', 'turso-14']);
   assert.equal(result.freeQuotas.more, true);
   assert.deepEqual(queries.map(query => query.count).sort((a, b) => a - b), [13, 117]);
+});
+
+test('previews verified Moonshot wallets with their exact native balance alongside MatMul', async () => {
+  const { db, sqlite, connect, addBalance, close } = database();
+  using _close = close;
+  const matmul = connect('matmul', 'matmul_cloud');
+  const admin = connect('moonshot-admin', 'moonshot', 'connected', [
+    'moonshot-admin-organization', 'moonshot-admin-account', 'moonshot-admin-daily-bills'
+  ]);
+  const inference = connect('moonshot-inference', 'moonshot', 'connected', ['moonshot-inference-balance']);
+  addBalance(matmul.id, '10.01');
+  const insert = sqlite.prepare(`INSERT INTO metric_current (connection_id, resource_id, metric_id, kind, value, unit, currency,
+    source, quality, coverage, completeness, observed_at) VALUES (?, 'account', ?, 'balance', ?, 'money', 'CNY',
+    'api', 'actual', 'account', 'complete', ?)`);
+  insert.run(admin.id, 'moonshot.admin_available_balance', '18.00001', observedAt);
+  insert.run(inference.id, 'moonshot.available_balance', '24.12345', observedAt);
+  sqlite.prepare(`INSERT INTO moonshot_wallet_receipts (connection_id, generation, billing_account_key, currency, observed_at, latest_bill_day)
+    VALUES (?, 0, ?, 'CNY', ?, '2028-02-03')`).run(admin.id, await accountKey('moonshot', 'china/org-verified'), observedAt);
+
+  const { balances } = await loadDashboardResourceOutlook(db, { now, connections: [matmul, admin, inference], windows: [] });
+  assert.deepEqual(balances?.rows.map(row => [row.connectionId, row.balance, row.sampleTimeZone, row.reason]), [
+    ['matmul', { amount: '10.01', currency: 'USD' }, 'UTC', 'incomplete_history'],
+    ['moonshot-admin', { amount: '18.00001', currency: 'CNY' }, 'Asia/Shanghai', 'incomplete_history']
+  ]);
 });
 
 test('reports one forecast failure without discarding the other sections or logging query errors', async (t) => {
