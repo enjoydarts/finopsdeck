@@ -96,6 +96,10 @@ For uploaded OCI proprietary cost reports, the file comparison separates usage v
 
 The Upstash dashboard shows Redis reported costs by database, daily QStash costs by regional user, and account-wide Vector and Search USD readings. Eligible Redis and dated QStash amounts contribute to calendar-month collected spend. QStash's separate month-to-date reading has an unverified cutoff. Vector and Search supply no billing period. Those undated amounts stay outside the calendar-month sum. [Upstash audit](audits/upstash.md)
 
+### What-if comparison
+
+Costs can compare two monthly cases using manually supplied inputs in the same currency and unit. Enter usage, free units, units covered by the contract, the initial unit price, and optional pricing tiers. Tier boundaries are cumulative metered units after free and included usage. Rates apply marginally within each tier. The report applies the minimum usage charge and adds the fixed monthly fee once. The output shows both components and the signed difference between the two cases. It keeps exact decimal amounts and assigns no provider price by default. [Scenario model and roadmap](roadmap/finops-next.md#implementation-record)
+
 ### Month-end forecasts
 
 Costs and Overview estimate the current UTC calendar month's OCI reported consumption costs in each original currency. If there are several saved OCI connections, choose one in the Costs forecast panel. Each currency needs a complete amount for every mature day since the month began, with a minimum of three days. A day matures 48 hours after it ends. Empty, missing, partial and conflicting reports leave gaps. Explicit zeros count as observations, and later revisions can change the estimate. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

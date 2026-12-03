@@ -711,6 +711,22 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(redisCard, /プロバイダー報告額/);
     assert.match(redisCard, /tag-neutral/);
 
+    const whatIfPath = '/costs/what-if';
+    assert.equal((await request(whatIfPath,{authenticated:false})).status,303);
+    assert.match(await (await request('/costs')).text(),/href="\/costs\/what-if"/);
+    const whatIfInputs = {currency:'USD',unit:'requests',
+      baseline_quantity:'133.75',baseline_freeUnits:'10',baseline_includedUnits:'20',
+      baseline_minimumUsageCharge:'12',baseline_fixedFee:'4',baseline_price:'0.1',baseline_through0:'100',baseline_nextPrice0:'0.2',
+      scenario_quantity:'130',scenario_freeUnits:'10',scenario_includedUnits:'20',scenario_fixedFee:'2',scenario_price:'0.1'};
+    const whatIf = await request(whatIfPath,{data:whatIfInputs});
+    assert.equal(whatIf.status,200);
+    const quote = await whatIf.text();
+    assert.match(quote,/data-what-if-delta="-4"/);
+    assert.match(quote,/data-what-if-field="total"[^>]*>[\s\S]*?data-baseline="16"[\s\S]*?data-scenario="12"/);
+    const invalidQuote = await request(whatIfPath,{data:{...whatIfInputs,baseline_nextPrice0:''}});
+    assert.equal(invalidQuote.status,400);
+    assert.doesNotMatch(await invalidQuote.text(),/data-what-if-delta/);
+
     const upstashAccount = 'e9000000-0000-4000-8000-000000000008';
     await DB.batch([
       DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
