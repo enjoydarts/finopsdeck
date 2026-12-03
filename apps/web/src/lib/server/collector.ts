@@ -22,6 +22,7 @@ import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-c
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
 import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
+import { loadMoonshotCostIncidentAssessment } from './moonshot-cost-anomalies.ts';
 import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
@@ -185,6 +186,10 @@ export async function runScheduler(env: Env): Promise<void> {
       } else if (pending.provider === 'openrouter') {
         const report = await loadOpenRouterCostIncidentAssessment(env.DB,pending);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,openRouterEvidence:report});
+        else await discardCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'moonshot') {
+        const report = await loadMoonshotCostIncidentAssessment(env.DB,pending,scheduledAt);
+        if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,moonshotEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);

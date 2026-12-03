@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
-  import { openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
+  import { moonshotAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
@@ -20,9 +20,11 @@
   const scopeKeys = {
     account:'metric.account', service:'costChanges.service', resource:'metric.resource'
   } as const;
+  const moonshotReportingTimeZone = 'Asia/Shanghai';
 
   function evidenceLink(incident: CostAnomalyIncident) {
     if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
+    if (incident.provider === 'moonshot') return moonshotAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
         cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay
@@ -69,7 +71,7 @@
           <tr id={'cost-anomaly-' + incident.id}>
             <td>
               <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}
-                data-sveltekit-preload-data={incident.provider === 'openrouter' ? 'false' : undefined}>{incident.connectionLabel}</a>
+                data-sveltekit-preload-data={incident.provider === 'openrouter' || incident.provider === 'moonshot' ? 'false' : undefined}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
                 {t(locale,scopeKey)}{#if resourceLabel} · {resourceLabel}{/if}
@@ -77,7 +79,9 @@
             </td>
             <td>
               {t(locale,kindKeys[incident.kind])}
-              <time class="table-secondary" datetime={date}>{formatCalendarDate(locale,date)}</time>
+              <span class="table-secondary">
+                <time datetime={date}>{formatCalendarDate(locale,date)}</time>{#if incident.provider === 'moonshot'} · {moonshotReportingTimeZone}{/if}
+              </span>
               {#if incident.minimumAbsoluteIncrease !== null && incident.minimumRelativeIncreaseBps !== null}
                 <span class="table-secondary">{formatAnomalyThresholds(locale,incident.currency,incident.minimumAbsoluteIncrease,
                   incident.minimumRelativeIncreaseBps)}</span>
@@ -89,7 +93,9 @@
             <td>
               {#if incident.resolvedDay}
                 <span class="tag tag-neutral">{t(locale,'alerts.resolved')}</span>
-                <time class="table-secondary" datetime={incident.resolvedDay}>{formatCalendarDate(locale,incident.resolvedDay)}</time>
+                <span class="table-secondary">
+                  <time datetime={incident.resolvedDay}>{formatCalendarDate(locale,incident.resolvedDay)}</time>{#if incident.provider === 'moonshot'} · {moonshotReportingTimeZone}{/if}
+                </span>
               {:else}
                 <span class="tag tag-warning">{t(locale,'alerts.open')}</span>
               {/if}

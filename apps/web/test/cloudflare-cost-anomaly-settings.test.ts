@@ -94,6 +94,74 @@ test('OpenRouter selection cancels only the former monitor’s pending work and 
   });
 });
 
+test('Moonshot selection cancels the former monitor’s pending work while retaining payer watermarks and incidents', async () => {
+  using f = fixture();
+  const read = () => settings.getMoonshotCostAnomalyConnection(f.db);
+  const select = (id: string | null) => settings.setMoonshotCostAnomalyConnection(f.db, id);
+  const metric = 'moonshot.daily_billed_fee';
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('moon-a','moonshot','Moonshot A','connected','2026-11-01',0),
+    ('moon-b','moonshot','Moonshot B','connected','2026-11-01',0),
+    ('router','openrouter','Router','connected','2026-11-01',0)`);
+  assert.equal(await read(), null);
+  await settings.setCostAnomalyNotifications(f.db, true, 'oci', true);
+  await settings.setCloudflareCostAnomalyConnection(f.db, 'cf-a', true);
+  await settings.setOpenRouterCostAnomalyConnection(f.db, 'router');
+  assert.equal(await select('moon-a'), true);
+  for (const id of ['oci','router','missing']) assert.equal(await select(id), false);
+  assert.equal(await read(), 'moon-a');
+
+  const addProgress = f.sqlite.prepare(`INSERT INTO cost_anomaly_progress
+    (connection_id,metric_id,currency,pending_day,pending_generation,pending_token,pending_at,
+     pending_source_record_key,pending_source_revision,pending_reported_cost,pending_billing_account_key)
+    VALUES (?,?,'USD','2026-11-04',1,?,'2026-11-05','source','2026-11-05','2.05','payer-a')`);
+  addProgress.run('moon-a',metric,'token-a');
+  addProgress.run('moon-b',metric,'token-b');
+  const consume = f.sqlite.prepare(`UPDATE cost_anomaly_progress SET last_assessed_day=?,last_assessed_generation=1,
+    last_assessed_billing_account_key='payer-a' WHERE connection_id=? AND metric_id=?`);
+  consume.run('2026-11-03','moon-a',metric);
+  consume.run('2026-11-02','moon-b',metric);
+  const addIncident = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,
+    billing_account_key,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES (?,?,?,?,?,?,'2026-11-04','{"kind":"spike","expected":"1","observed":"3"}','1',?)`);
+  addIncident.run('first','moon-a',metric,'USD','payer-a','2026-11-01','2026-11-01');
+  assert.throws(() => addIncident.run('duplicate','moon-b',metric,'USD','payer-a','2026-11-02','2026-11-02'),
+    /UNIQUE constraint failed/);
+  addIncident.run('currency','moon-a',metric,'CNY','payer-a','2026-11-01','2026-11-01');
+  addIncident.run('alternate-payer','moon-a',metric,'USD','payer-b','2026-11-02','2026-11-02');
+  addIncident.run('other','moon-b',metric,'USD','payer-c','2026-11-02','2026-11-02');
+  f.sqlite.exec(`INSERT INTO notification_channels (kind,revision,encrypted) VALUES ('slack','1',''),('discord','1','');
+    INSERT INTO notification_outbox (channel,anomaly_incident_id,locale,time_zone,due_at,state) VALUES
+      ('slack','first','en','UTC',0,'pending'),('discord','first','en','UTC',0,'sent'),('slack','other','en','UTC',0,'pending')`);
+
+  const work = () => f.sqlite.prepare(`SELECT last_assessed_day,last_assessed_generation,last_assessed_billing_account_key,
+    pending_day,pending_generation,pending_token,pending_at,pending_source_record_key,pending_source_revision,
+    pending_reported_cost,pending_billing_account_key FROM cost_anomaly_progress WHERE connection_id='moon-a'`).get()!;
+  assert.equal(await select('moon-a'), true);
+  assert.equal(work().pending_token, 'token-a');
+  assert.equal(await select('moon-b'), true);
+  assert.deepEqual(Object.values(work()), ['2026-11-03',1,null,null,null,null,null,null,null,null,null]);
+  assert.equal(f.sqlite.prepare("SELECT pending_token FROM cost_anomaly_progress WHERE connection_id='moon-b'").get()?.pending_token,
+    'token-b');
+  const outbox = f.sqlite.prepare('SELECT anomaly_incident_id,channel,state FROM notification_outbox ORDER BY id');
+  assert.deepEqual(outbox.all().map(row => Object.values(row)), [['first','discord','sent'],['other','slack','pending']]);
+  assert.equal(await select(null), true);
+  assert.equal(await read(), null);
+  assert.equal(outbox.all().length, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM cost_anomaly_incidents').get()?.n, 4);
+
+  assert.equal(await select('moon-a'), true);
+  f.sqlite.exec("DELETE FROM connections WHERE id='moon-a'");
+  assert.equal(await read(), null);
+  const watermark = f.sqlite.prepare('SELECT * FROM moonshot_cost_anomaly_assessed_days');
+  assert.deepEqual(watermark.all().map(row => Object.values(row)), [['payer-a','USD','2026-11-03']]);
+  assert.equal(await settings.getOpenRouterCostAnomalyConnection(f.db), 'router');
+  assert.equal((await settings.getCloudflareDailyBillingSettings(f.db)).enabled, true);
+  assert.deepEqual(await settings.getCostAnomalyNotificationSettings(f.db), {
+    enabled: true, ociConnectionId: 'oci', ociDimensionDigestEnabled: true
+  });
+});
+
 test('changing notification settings leaves the Cloudflare monitor selected until its connection is deleted', async () => {
   using f = fixture();
   assert.equal(await settings.setCloudflareCostAnomalyConnection(f.db, 'cf-a'), true);

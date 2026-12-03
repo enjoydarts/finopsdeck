@@ -4,7 +4,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { loadMoonshotCostEvidence } from '../src/lib/server/moonshot-cost-evidence.ts';
-import { loadMoonshotCostAnomalies, moonshotCostAnomalyDate } from '../src/lib/server/moonshot-cost-anomalies.ts';
+import { loadMoonshotCostAnomalies, loadMoonshotCostIncidentAssessment, moonshotCostAnomalyDate } from '../src/lib/server/moonshot-cost-anomalies.ts';
+import { moonshotAnomalyProof } from '../src/lib/server/moonshot-cost-anomaly-tracking.ts';
+import type { CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
 
 const range = {start:'2026-11-30',end:'2026-12-03',observedThrough:'2026-12-03T05:00:00.000Z'};
 const metric = 'moonshot.daily_billed_fee';
@@ -22,7 +24,7 @@ function fixture() {
     sql.exec(readFileSync(new URL(file,migrations),'utf8'));
   }
   const plans:string[] = [];
-  const db = {prepare:(query:string) => ({bind:(...args:SQLInputValue[]) => ({all:() => {
+  const db = {prepare:(query:string) => ({bind:(...args:SQLInputValue[]) => ({first:()=>sql.prepare(query).get(...args),all:() => {
     plans.push(sql.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(row=>row.detail).join('\n'));
     return {results:sql.prepare(query).all(...args)};
   }})})} as unknown as D1Database;
@@ -42,6 +44,58 @@ function fixture() {
   }
   return {sql,db,plans,connect,receipt,[Symbol.dispose]:()=>sql.close()};
 }
+
+test('Moonshot scheduled proof binds all 29 native dates, exact marker, selected organization and current peer vetoes',async()=>{
+  using f = fixture();
+  f.connect('one'); f.connect('peer');
+  const date = anomalyDate, at = anomalyReady.toISOString(), previous = dayFrom(date,-1);
+  const pending:CostAnomalyPending = {provider:'moonshot',metricId:metric,currency:'CNY',date,
+    reportedCost:'92233720368547.75807',connectionId:'one',generation:1,token:'live',observedThrough:at,
+    billingAccountKey:payer,sourceRecordKey:JSON.stringify([metric,payer,date])};
+  const cny = {currency:'CNY'} as const;
+  const save = (day:string,amount:string|null,owner='one')=>f.receipt(owner,day,amount,cny);
+  for(let offset=-8;offset<0;offset++) save(dayFrom(date,offset),'0');
+  save(date,pending.reportedCost!);
+  const assess = () => loadMoonshotCostIncidentAssessment(f.db,pending,anomalyReady);
+  f.sql.exec("UPDATE connections SET generation=1; UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='one'");
+  f.sql.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,
+    pending_token,pending_at,pending_billing_account_key,pending_source_record_key,pending_reported_cost)
+    VALUES ('one',?,'CNY',?,1,'live',?,?,?,?)`).run(metric,date,at,payer,pending.sourceRecordKey,pending.reportedCost!);
+  const assessment = await assess();
+  assert.equal(assessment?.account.kind,'new_spend');
+  assert.equal(assessment.previousComparableAmount,'0');
+  const args = [null,null,null,null,null,null,at,null,null,null,null,null,null,assessment.proof];
+  const check = `SELECT 1 FROM cost_anomaly_progress p WHERE ${moonshotAnomalyProof}`;
+  const matches = () => Boolean(f.sql.prepare(check).get(...args));
+  const plan = f.sql.prepare('EXPLAIN QUERY PLAN '+check).all(...args).map(row=>row.detail).join('\n');
+  assert.match(plan,/SEARCH m USING (?:COVERING )?INDEX moonshot_bill_observation \(connection_id=\? AND reported_date>\? AND reported_date<\?\)/);
+  assert.match(plan,/SEARCH peer USING INDEX moonshot_bill_peer_revision \(source_record_key=\? AND observed_at>\?\)/);
+  assert.equal(matches(),true);
+  for (const wrong of [{token:'old'},{generation:2},{billingAccountKey:'b'},{reportedCost:'2'},{currency:'USD'},
+    {observedThrough:'2026-12-02T23:00:00.001Z'},{sourceRecordKey:null}]) {
+    assert.equal(await loadMoonshotCostIncidentAssessment(f.db,{...pending,...wrong},anomalyReady),null);
+  }
+  assert.equal(await loadMoonshotCostIncidentAssessment(f.db,pending,new Date('2026-12-03T23:00:00Z')),null);
+  const change = (mutate:()=>void,expected:boolean) => {
+    f.sql.exec('SAVEPOINT mutation'); mutate(); assert.equal(matches(),expected);
+    f.sql.exec('ROLLBACK TO mutation; RELEASE mutation');
+  };
+  change(()=>save(dayFrom(date,-29),'5'),true);
+  change(()=>save(dayFrom(date,-28),'5'),false);
+  change(()=>save(previous,'2'),false);
+  change(()=>save(previous,null),false);
+  change(()=>save(date,'1'),false);
+  change(()=>save(previous,'3','peer'),false);
+  change(()=>save(date,null,'peer'),false);
+  change(()=>save(previous,'invalid','peer'),true);
+  change(()=>save(dayFrom(date,-28),'5','peer'),true);
+  change(()=>f.receipt('one',previous,null,{...cny,payer:'a'.repeat(64)}),false);
+  change(()=>f.receipt('one',previous,'0',{...cny,observedAt:'2026-12-02T23:00:00.001Z'}),false);
+  save(previous,null,'peer');
+  assert.equal((await assess())?.previousComparableAmount,null);
+  save(date,'0','peer');
+  assert.equal(await assess(),null);
+});
 
 test('Moonshot anomaly cutoff uses the Shanghai publication boundary and permits older saved dates',() => {
   const early = new Date(anomalyReady.getTime() - 1);

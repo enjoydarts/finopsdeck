@@ -139,6 +139,20 @@
     <p class="page-description" id="openrouter-anomaly-explanation">{t(locale, 'alertRules.openRouterAnomalyDescription')}</p>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
+  <form method="POST" action="?/saveMoonshotAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.moonshotAnomalyConnection')}>
+    <label class="field">
+      <span>{t(locale, 'alertRules.moonshotAnomalyConnection')}</span>
+      <select name="moonshotConnection" aria-describedby="moonshot-anomaly-explanation">
+        <option value="" selected={data.moonshotConnectionId === null}>{t(locale, 'alertRules.moonshotAnomalyNone')}</option>
+        {#each data.moonshotChoices as connection (connection.id)}
+          <option value={connection.id} selected={data.moonshotConnectionId === connection.id}>{connection.label}</option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="moonshot-anomaly-explanation">{t(locale, 'alertRules.moonshotAnomalyDescription')}</p>
+    <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
+  </form>
 </section>
 
 <section class="panel form-panel" aria-labelledby="anomaly-thresholds">

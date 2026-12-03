@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrouter-cost-anomalies.ts';
+import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
@@ -245,6 +246,131 @@ test('a corrected or withdrawn first healthy OpenRouter day cannot resolve an in
     assert.equal((await loadCostAnomalyIncidents(f.db))[0]?.resolvedDay,null);
     assert.equal(await score(dateAfter(start,3),'0'),'resolved');
   }
+});
+
+const moonshotMetric = 'moonshot.daily_billed_fee';
+const moonshotPayer = 'e'.repeat(64);
+const moonshotAt = (date:string) => moonshotReportingDay(date).readyAt;
+
+function moonshotFixture() {
+  const f = fixture();
+  for (const id of ['ks-first','ks-second']) {
+    f.connect(id);
+    f.sqlite.prepare("UPDATE connections SET provider_id='moonshot' WHERE id=?").run(id);
+  }
+  const select = (id:string) => f.sqlite.prepare(`UPDATE cost_anomaly_notification_settings SET moonshot_connection_id=?
+    WHERE id=1`).run(id);
+  function receipt(id:string,date:string,amount:string|null,observedAt = moonshotAt(date)) {
+    const {periodStart,periodEnd} = moonshotReportingDay(date);
+    const key = JSON.stringify([moonshotMetric,moonshotPayer,date]);
+    f.sqlite.prepare(`INSERT OR REPLACE INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
+      source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,
+      metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,?,'provider_api','https://platform.kimi.com/docs/admin-api/billing-daily-bills',
+      ?,'CNY',?,?,?,?,?,'daily','account',?,?)`)
+      .run(id,key,amount===null ? 'moonshot/empty_daily_bill' : 'moonshot/1',moonshotPayer,periodStart,periodEnd,date,amount,
+        moonshotMetric,amount===null ? 'unknown' : 'complete',observedAt);
+    return key;
+  }
+  function marker(id:string,date:string,amount:string) {
+    const key = receipt(id,date,amount);
+    f.sqlite.prepare(`INSERT INTO cost_anomaly_progress(connection_id,metric_id,currency,pending_day,pending_generation,
+      pending_token,pending_at,pending_source_record_key,pending_reported_cost,pending_billing_account_key)
+      VALUES (?,?,'CNY',?,0,?,?,?,?,?)
+      ON CONFLICT(connection_id,metric_id,currency) DO UPDATE SET pending_day=excluded.pending_day,
+        pending_generation=excluded.pending_generation,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
+        pending_source_record_key=excluded.pending_source_record_key,pending_reported_cost=excluded.pending_reported_cost,
+        pending_billing_account_key=excluded.pending_billing_account_key`)
+      .run(id,moonshotMetric,date,`token-${id}-${date}`,moonshotAt(date),key,amount,moonshotPayer);
+    return key;
+  }
+  return {...f,select,receipt,marker};
+}
+
+test('Moonshot Cron admits the newly published Shanghai date even when it equals the current UTC date',async () => {
+  using f = moonshotFixture();
+  const amount = '15.00001';
+  const key = f.marker('ks-first',start,amount);
+  const at = moonshotAt(start);
+  assert.equal(at,start+'T23:00:00.000Z');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(at)),null);
+  f.select('ks-first');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(Date.parse(at)-1)),null);
+  assert.deepEqual({...await nextCostAnomalyPending(f.db,new Date(at))},{
+    connectionId:'ks-first',generation:0,date:start,token:`token-ks-first-${start}`,observedThrough:at,provider:'moonshot',
+    currency:'CNY',metricId:moonshotMetric,sourceRecordKey:key,billingAccountKey:moonshotPayer,reportedCost:amount
+  });
+});
+
+test('Moonshot shares the payer watermark and active incident across selected keys',async () => {
+  using f = moonshotFixture();
+  const {loadMoonshotCostIncidentAssessment} = await import('../src/lib/server/moonshot-cost-anomalies.ts');
+  for (const id of ['ks-first','ks-second']) {
+    for (let days=-7; days<0; days++) f.receipt(id,dateAfter(start,days),'10');
+  }
+  async function score(id:string,date:string,amount:string) {
+    const at = moonshotAt(date);
+    const now = new Date(at);
+    f.marker(id,date,amount);
+    const pending = await nextCostAnomalyPending(f.db,now);
+    assert.ok(pending);
+    const evidence = await loadMoonshotCostIncidentAssessment(f.db,pending,now);
+    assert.ok(evidence);
+    return applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:at,moonshotEvidence:evidence});
+  }
+  f.select('ks-first');
+  assert.equal(await score('ks-first',start,'25.00001'),'opened');
+  const [opened] = await loadCostAnomalyIncidents(f.db);
+  assert.ok(opened);
+  assert.deepEqual([opened.provider,opened.connectionId,opened.delta],['moonshot','ks-first','15.00001']);
+  assert.deepEqual({...f.sqlite.prepare('SELECT last_assessed_day FROM moonshot_cost_anomaly_assessed_days WHERE billing_account_key=? AND currency=?')
+    .get(moonshotPayer,'CNY')},{last_assessed_day:start});
+
+  f.select('ks-second');
+  f.marker('ks-second',start,'25.00001');
+  assert.equal(await nextCostAnomalyPending(f.db,new Date(moonshotAt(start))),null);
+  assert.equal(await score('ks-second',dateAfter(start,1),'0'),'assessed');
+  assert.equal(await score('ks-second',dateAfter(start,2),'0'),'resolved');
+  const [resolved] = await loadCostAnomalyIncidents(f.db);
+  assert.equal(resolved?.id,opened.id);
+  assert.equal(resolved?.resolvedDay,dateAfter(start,2));
+});
+
+test('Moonshot rechecks a competing organization bill before committing an incident',async () => {
+  using f = moonshotFixture();
+  const {loadMoonshotCostIncidentAssessment} = await import('../src/lib/server/moonshot-cost-anomalies.ts');
+  f.select('ks-first');
+  for (let days=-7;days<0;days++) f.receipt('ks-first',dateAfter(start,days),'10');
+  f.marker('ks-first',start,'28.00001');
+  const at = moonshotAt(start);
+  const now = new Date(at);
+  const pending = await nextCostAnomalyPending(f.db,now);
+  assert.ok(pending);
+  const evidence = await loadMoonshotCostIncidentAssessment(f.db,pending,now);
+  assert.ok(evidence);
+  f.beforeNextBatch(()=>f.receipt('ks-second',start,null,at));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:at,moonshotEvidence:evidence}),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM moonshot_cost_anomaly_assessed_days').get()?.count,0);
+  assert.equal(await loadMoonshotCostIncidentAssessment(f.db,pending,now),null);
+});
+
+test('Moonshot rejects an in-flight incident when a current-generation wallet proves another payer',async () => {
+  using f = moonshotFixture();
+  const {loadMoonshotCostIncidentAssessment} = await import('../src/lib/server/moonshot-cost-anomalies.ts');
+  f.select('ks-first');
+  for (let days=-7;days<0;days++) f.receipt('ks-first',dateAfter(start,days),'10');
+  f.marker('ks-first',start,'28.00001');
+  const now = new Date(Date.parse(moonshotAt(start))+60_000);
+  const pending = await nextCostAnomalyPending(f.db,now);
+  assert.ok(pending);
+  const evidence = await loadMoonshotCostIncidentAssessment(f.db,pending,now);
+  assert.ok(evidence);
+  f.beforeNextBatch(() => f.sqlite.prepare(`INSERT INTO moonshot_wallet_receipts
+    (connection_id,generation,billing_account_key,currency,observed_at,latest_bill_day) VALUES ('ks-first',0,?,'CNY',?,?)`)
+    .run('f'.repeat(64),now.toISOString(),start));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),moonshotEvidence:evidence}),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
 });
 
 const cloudflarePayer = 'a'.repeat(64);

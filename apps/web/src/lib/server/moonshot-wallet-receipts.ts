@@ -5,6 +5,7 @@ import { costRecordWrites } from './cost-records.ts';
 import type { CollectionJob } from './collector.ts';
 import { historyDate } from './history.ts';
 import { moonshotEmptyDailyBillVersion } from './moonshot-bill-coverage.ts';
+import { moonshotCostAnomalyPendingWrite, revokeMismatchedMoonshotPending } from './moonshot-cost-anomaly-tracking.ts';
 
 function sourceStatus(page: CollectionPage, id: string): CollectionSource['status'] | undefined {
   const matches = page.sources?.filter(source => source.id === id);
@@ -43,6 +44,9 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
     'https://platform.kimi.com/docs/admin-api/billing-daily-bills';
   const sourceRecordKey = JSON.stringify([moonshotDailyCharge,billingAccountKey,reportedDate]);
   const writes: D1PreparedStatement[] = [];
+  if (job.historyDate === undefined) {
+    writes.push(revokeMismatchedMoonshotPending(db,job,billingAccountKey,currency,observedAt));
+  }
   const balanceRows = page.observations.filter(point => point.metricId === 'moonshot.admin_available_balance');
   const balance = balanceRows.length === 1 ? balanceRows[0] : undefined;
   if (!job.historyDate && sourceStatus(page,'moonshot-admin-account') === 'available' && balance &&
@@ -68,13 +72,24 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
   const record = records.length === 1 ? records[0] : undefined;
   if (daily === 'available' && charge?.costEvidence?.billingAccountId === billingAccountId &&
       Object.keys(charge.costEvidence).length === 1 && charge.resetAt === undefined && record &&
+      charge.source === 'api' && charge.kind === 'cost' && charge.quality === 'actual' && charge.unit === 'money' &&
+      charge.coverage === 'account' && charge.resourceId === 'account' && charge.completeness === 'complete' &&
+      charge.reportedDate === reportedDate && charge.observedAt === observedAt && charge.currency === currency &&
+      charge.periodStart === native.periodStart && charge.periodEnd === native.periodEnd &&
+      record.connectionId === job.connectionId && record.metricId === moonshotDailyCharge && record.mappingVersion === 'moonshot/1' &&
+      record.grain === 'daily' && record.scope === 'account' && record.completeness === 'complete' &&
+      record.serviceName === null && record.resourceId === null && record.focusInputVersion === null &&
+      record.estimatedCost === null && record.manualCost === null && record.billingPeriodStart === null && record.billingPeriodEnd === null &&
       record.billingAccountKey === billingAccountKey && record.reportedDate === reportedDate && record.sourceRecordKey === sourceRecordKey &&
       record.sourceType === 'provider_api' && record.sourceRef === sourceRef && record.billingCurrency === currency &&
       record.sourceRevision === null && record.observedAt === observedAt && nativeMoney(record.reportedCost) &&
-      record.reportedCost === charge.value && record.billedCost === null && record.effectiveCost === null &&
+      !record.reportedCost.startsWith('-') && record.reportedCost === charge.value && record.billedCost === null && record.effectiveCost === null &&
       record.listCost === null && record.contractedCost === null && record.chargePeriodStart === native.periodStart &&
       record.chargePeriodEnd === native.periodEnd) {
     writes.push(...costRecordWrites(db,job,[record]));
+    if (job.historyDate === undefined && reportedDate === moonshotDailyPeriod(observedAt).reportedDate) {
+      writes.push(moonshotCostAnomalyPendingWrite(db,job,record));
+    }
   } else if (daily === 'no_data' && !charges.length && !records.length) {
     // The same source key lets an explicit empty revision supersede a charge without manufacturing zero.
     writes.push(...costRecordWrites(db,job,[{

@@ -188,6 +188,26 @@ test('OpenRouter account anomalies link to saved Activity evidence for the openi
   assert.deepEqual((await f.load()).items,[]);
 });
 
+test('Moonshot account anomalies link to reported charges for the opening day', async () => {
+  using f = fixture();
+  f.connect('moon',{providerId:'moonshot'});
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents
+    (id,connection_id,metric_id,currency,opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day,
+      billing_account_key) VALUES (?,'moon',?,'CNY','2026-01-24',?,
+      '{"kind":"spike","expected":"1","observed":"3.000000000000000001"}','1','2026-01-26','payer')`);
+  insert.run('usage','moonshot.daily_billed_fee',observedAt);
+  insert.run('wrong-metric','moonshot.daily_cost',observedAt);
+  const {items} = await f.load();
+  assert.deepEqual(items,[{
+    id:'anomaly:usage',category:'anomaly',severity:'warning',label:'moon',providerId:'moonshot',
+    href:'/costs?moonshotAnomaly=1&moonshotConnection=moon&moonshotDate=2026-01-24#moonshot-cost-anomaly-title',
+    at:'2026-01-24',atKind:'date',metricId:'moonshot.daily_billed_fee',
+    amount:{value:'3.000000000000000001',currency:'CNY',unit:'money'},limit:{value:'1',currency:'CNY',unit:'money'}
+  }]);
+  f.sqlite.prepare('UPDATE cost_anomaly_incidents SET acknowledged_at=? WHERE id=?').run(observedAt,'usage');
+  assert.deepEqual((await f.load()).items,[]);
+});
+
 test('Cloudflare account anomalies link only open unacknowledged incidents of eligible connections', async () => {
   using f = fixture();
   f.connect('cloudflare',{providerId:'cloudflare'});

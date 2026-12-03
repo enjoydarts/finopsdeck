@@ -156,12 +156,13 @@ function deliveryMessage(job: ClaimedDelivery): string {
       details.push(job.cloudflareZoneLabel ? scope + ' · ' + webhookLabel(job.kind, job.cloudflareZoneLabel) : scope);
     }
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
+    const reportingTimeZone = job.providerId === 'moonshot' ? 'Asia/Shanghai' : 'UTC';
     return [
       t(job.locale, 'brand.name') + ' · ' + t(job.locale, 'anomaly.title'),
       service, ...details, t(job.locale, anomalyLabels[job.anomalyKind]),
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
       t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
-      formatCalendarDate(job.locale, job.anomalyDay) + ' (UTC)',
+      formatCalendarDate(job.locale, job.anomalyDay) + ' (' + reportingTimeZone + ')',
       anomalyLink(job.origin, job.anomalyId)
     ].join('\n');
   }

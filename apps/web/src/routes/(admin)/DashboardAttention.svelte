@@ -14,6 +14,7 @@
   } = $props();
 
   const calendarTimeZone = 'UTC';
+  const moonshotReportingTimeZone = 'Asia/Shanghai';
   const headings = {
     collection: 'alerts.connectionFailed',
     stale: 'dashboard.attentionStale',
@@ -136,7 +137,7 @@
               <p class="table-secondary">
                 {#if dateLabel}{t(locale, dateLabel)} · {/if}
                 {#if item.atKind === 'date'}
-                  <time datetime={item.at}>{formatCalendarDate(locale, item.at)}</time> · {calendarTimeZone}
+                  <time datetime={item.at}>{formatCalendarDate(locale, item.at)}</time> · {item.category === 'anomaly' && item.providerId === 'moonshot' ? moonshotReportingTimeZone : calendarTimeZone}
                 {:else}
                   <time datetime={item.at}>{formatDateTime(locale, timeZone, item.at)}</time>
                 {/if}
@@ -144,7 +145,7 @@
             {/if}
           </div>
           <a class="button button-secondary button-compact" href={item.href}
-            data-sveltekit-preload-data={item.category === 'anomaly' && item.providerId === 'openrouter' ? 'false' : undefined}
+            data-sveltekit-preload-data={item.category === 'anomaly' && (item.providerId === 'openrouter' || item.providerId === 'moonshot') ? 'false' : undefined}
             id={'attention-action-' + index} aria-labelledby={'attention-action-' + index + ' attention-subject-' + index}
             aria-describedby={zone && item.detailLabel ? 'attention-detail-' + index : undefined}>
             {t(locale, actions[item.category])}

@@ -346,6 +346,31 @@ test('anomaly opt-in sends fresh incidents once through both existing channels w
   await drainNotificationOutbox(env,3,()=>assert.fail('incident enqueued again'),()=>when);
 });
 
+test('Moonshot anomaly delivery labels the Shanghai reporting day on Slack and Discord', async () => {
+  const {env,sqlite} = fixture('moonshot');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  assert.equal(await saveNotificationChannel(env,'slack','',slack,true),'saved');
+  assert.equal(await saveNotificationChannel(env,'discord','',discord,true),'saved');
+  await setCostAnomalyNotifications(env.DB,true);
+  const day = '2026-11-30';
+  const openedAt = day + 'T23:00:00.000Z';
+  sqlite.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,
+    opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES ('moonshot-incident','c','moonshot.daily_billed_fee','CNY',?,?,?,?,?,'fixture-payer')`)
+    .run(day,openedAt,JSON.stringify(anomalyAssessment),anomalyAssessment.expected,day);
+
+  const messages: string[] = [];
+  await drainNotificationOutbox(env,3,async (_url,init) => {
+    const payload = JSON.parse(String(init?.body));
+    messages.push(payload.text ?? payload.content);
+    return new Response(null,{status:204});
+  },() => Date.parse(openedAt));
+  assert.equal(messages.length,2);
+  for (const message of messages) {
+    assert.ok(message.includes(`${formatCalendarDate('ja',day)} (Asia/Shanghai)`));
+  }
+});
+
 test('Cloudflare zone anomaly delivery identifies the named zone and links to its incident', async () => {
   const {env,sqlite} = fixture('cloudflare');
   using close = {[Symbol.dispose]:() => sqlite.close()};

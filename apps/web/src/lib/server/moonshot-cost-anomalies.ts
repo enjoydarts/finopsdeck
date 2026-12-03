@@ -1,7 +1,10 @@
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
+import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import type { CostAnomalyPending } from './cost-anomaly-incidents.ts';
 import { defaultCostAnomalyThresholds, loadCostAnomalyThresholds } from './cost-anomaly-thresholds.ts';
 import { historyDate, latestHistoryDate } from './history.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
+import { moonshotAnomalyEligible, moonshotAnomalySnapshot } from './moonshot-cost-anomaly-tracking.ts';
 
 const reportingTimeZone = 'Asia/Shanghai';
 const dayMs = 86_400_000;
@@ -30,6 +33,12 @@ export function moonshotCostAnomalyDate(value:unknown,now:Date):string|null {
   return historyDate(date) && date >= '0000-01-29' && date <= latest ? date : null;
 }
 
+async function assess(db:D1Database,date:string,currency:string,readings:MoonshotCostAnomalySeries['readings']) {
+  const [rule] = await loadCostAnomalyThresholds(db,[currency]);
+  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps} = rule ?? defaultCostAnomalyThresholds;
+  return evaluateDailyCostAnomaly({date,currency,minimumAbsoluteIncrease,minimumRelativeIncreaseBps,samples:readings});
+}
+
 export async function loadMoonshotCostAnomalies(db:D1Database,now = new Date(),
   {connectionId,date:requested}: {connectionId?:string;date?:string} = {}):Promise<MoonshotCostAnomalyReport> {
   const date = moonshotCostAnomalyDate(requested,now);
@@ -44,13 +53,33 @@ export async function loadMoonshotCostAnomalies(db:D1Database,now = new Date(),
   const currency = evidence.currencies[0];
   if (currency !== 'USD' && currency !== 'CNY') return {...report,state:'unavailable',sourceRef:null,series:[]};
 
-  const [rule] = await loadCostAnomalyThresholds(db,[currency]);
-  const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps} = rule ?? defaultCostAnomalyThresholds;
   const readings = evidence.rows.map(({date,amount,observedAt})=>({date,amount,observedAt}));
-  const assessment = evaluateDailyCostAnomaly({date,currency,minimumAbsoluteIncrease,minimumRelativeIncreaseBps,samples:readings});
+  const assessment = await assess(db,date,currency,readings);
   const sourceRef = currency === 'CNY'
     ? 'https://platform.kimi.com/docs/admin-api/billing-daily-bills'
     : 'https://platform.kimi.ai/docs/admin-api/billing-daily-bills';
   const candidate = evidence.candidate ?? {receiptState:'missing',observedAt:null} as const;
   return {...report,state:'assessed',sourceRef,series:[{...candidate,readings,assessment}]};
+}
+
+export async function loadMoonshotCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending,now:Date):
+Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null}|null> {
+  const {date,currency,observedThrough} = pending;
+  const cutoff = now.toISOString();
+  if (pending.provider !== 'moonshot' || date !== moonshotDailyPeriod(cutoff).reportedDate ||
+      observedThrough > cutoff || !pending.reportedCost) return null;
+  const result = await db.prepare(`SELECT ${moonshotAnomalySnapshot} AS proof
+    FROM cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
+    WHERE p.connection_id=? AND p.metric_id=? AND p.currency=? AND p.pending_day=? AND p.pending_token=?
+      AND p.pending_generation=? AND p.pending_at=? AND p.pending_billing_account_key=?
+      AND p.pending_source_record_key=? AND p.pending_reported_cost=? AND ${moonshotAnomalyEligible}`)
+    .bind(pending.connectionId,pending.metricId,currency,date,pending.token,pending.generation,observedThrough,
+      pending.billingAccountKey,pending.sourceRecordKey,pending.reportedCost).first<{proof:string|null}>();
+  if (!result?.proof) return null;
+  const bills: Array<[string,string,string|null,number|null]> = JSON.parse(result.proof);
+  const readings = bills.flatMap(([date,observedAt,amount,active]) => active && amount!==null ? [{date,amount,observedAt}] : []);
+  const account = await assess(db,date,currency,readings);
+  if (account.kind==='unavailable') return null;
+  const previous = new Date(Date.parse(date)-dayMs).toISOString().slice(0,10);
+  return {account,proof:result.proof,previousComparableAmount:readings.find(row=>row.date===previous)?.amount ?? null};
 }

@@ -50,7 +50,15 @@ In **Costs**, open the Moonshot usage cost anomaly review and select a saved con
 
 The review uses the reported daily usage fee, including its cash and voucher portions once. A zero counts as an available reading. A missing, withdrawn or conflicting amount stays unavailable. Another key for the same payer can invalidate the selected connection's copy but its amount stays outside the calculation. Open the verified daily bills disclosure to see the same readings in a chart and table. The chart retains Shanghai calendar dates across display time zones.
 
-The review reads the existing indexed ledger for the chosen period and reads thresholds for the original currency. It adds no provider requests, data writes, migrations, schedules or Queue operations. The synthetic comparison is **Experimental**. Model and product attribution, automatic incidents and live reconciliation remain open. The separate model details can omit charges included in the organization total.
+The review reads the existing indexed ledger for the chosen period and reads thresholds for the original currency. It adds no provider requests, data writes, migrations, schedules or Queue operations. The synthetic comparison is **Experimental**. Model and product attribution and live reconciliation remain open. The separate model details can omit charges included in the organization total.
+
+### Automatic organization incident monitoring
+
+In **Alerts → Alert rules**, select one Moonshot connection to monitor. The initial selection is empty. A normal collection, including **Refresh now**, can reserve the latest published Asia/Shanghai bill from that connection for the existing Cron. A routine collection must establish the organization payer and exact nonnegative native usage fee. A regular collection that verifies a different payer or currency cancels older pending work even if its billing and balance reads fail. The incident write rechecks the saved candidate, 28-day baseline, selected connection and original-currency thresholds. History imports can change the saved evidence, while new evaluations originate from regular collection.
+
+Each region-qualified payer and original currency has at most one unresolved incident and one assessment per Shanghai date. The processed date survives a switch to a different key for the same payer. Costs and Overview link to the opening evidence. Acknowledgment removes the incident from Overview attention. Two consecutive comparable dates on the selected connection at or below the opening baseline resolve the incident. Switching keys, missing days, withdrawals and corrections can interrupt recovery.
+
+Anomaly notifications and Slack or Discord destinations use the existing opt-in outbox. A selection change clears pending work from the former connection. Migration 0087 records the selection and processed payer dates using existing incident data. The feature adds no provider calls, Cron triggers or Queue operations. The lifecycle is **Experimental**. Live organization reconciliation and external deliveries remain unverified. [Global daily bill](https://platform.kimi.ai/docs/admin-api/billing-daily-bills) · [China daily bill](https://platform.kimi.com/docs/admin-api/billing-daily-bills)
 
 ## Month-end organization cost forecast
 
@@ -67,6 +75,7 @@ The canonical record preserves the source currency, native report date, exact UT
 | Balance | Experimental | Currency bound to regional origin, exact decimal balances, and signed cash or available funding. |
 | Billing | Experimental | Explicit zero, missing dates, inconsistent fee splits and account identity, reporting-time boundaries, duplicate keys and finance-axis isolation. Issued invoices remain Planned. |
 | Usage cost anomaly review | Experimental | Original USD or CNY amount, published Shanghai day selection, threshold assessment, scope isolation and missing, withdrawn and conflicting evidence. |
+| Usage cost anomaly incidents | Experimental | Opt-in organization monitoring, payer/date deduplication across keys, acknowledgment, recovery and optional notifications. |
 | Usage and historical usage | Experimental | Closed regional days, independent permission failures, missing cache figures, repeated rows and bounded pagination. |
 | Resources and quotas | Experimental | Project and model usage scopes, account rate caps, project windows, and unlimited or finite limits without invented usage. |
 | Pricing and native FOCUS | Planned | No reviewed account-specific pricing or native FOCUS report. |

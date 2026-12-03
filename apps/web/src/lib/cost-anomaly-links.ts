@@ -4,3 +4,10 @@ export function openRouterAnomalyEvidenceHref(connectionId: string, openedDay: s
   });
   return '/costs?' + query + '#openrouter-cost-anomaly-title';
 }
+
+export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: string): string {
+  const query = new URLSearchParams({
+    moonshotAnomaly: '1', moonshotConnection: connectionId, moonshotDate: openedDay
+  });
+  return '/costs?' + query + '#moonshot-cost-anomaly-title';
+}

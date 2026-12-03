@@ -172,3 +172,55 @@ test('Kimi binds wallet evidence to one actual, unbounded admin reading with mat
   assert.equal(f.wallet()?.observed_at,observedAt);
   assert.equal(f.cost()?.reported_cost,'0');
 });
+
+test('Kimi queues only the selected normal collection’s winning daily bill while its Shanghai day is current',async()=>{
+  using f = fixture();
+  const page = await read('global',[positive],requestedAt);
+  const key = await accountKey('moonshot','global/readable-account-id');
+  const current = () => f.sql.prepare('SELECT * FROM cost_anomaly_progress').get();
+  await f.write(page,requestedAt);
+  assert.equal(current(),undefined);
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='wallet'");
+  await f.write(page,requestedAt,history);
+  await f.write(page,requestedAt,{...lease,leaseToken:'stale'});
+  await f.write(page,requestedAt,{...lease,generation:2});
+  await f.write({...page,sources:page.sources?.filter(source=>source.id!=='moonshot-admin-organization')},requestedAt);
+  await f.write(await read('global',[],observedAt),observedAt);
+  assert.equal(current(),undefined);
+  // A newer empty revision won the ledger. The older positive copy cannot reserve it.
+  await f.write(page,requestedAt);
+  assert.equal(current(),undefined);
+  await f.write(await read('global',[zero],correction),correction);
+  assert.equal(f.cost()?.reported_cost,'0');
+  assert.equal(current(),undefined);
+  // Replay a fresh independent fixture's normal bill before the next Shanghai release.
+  using live = fixture();
+  live.sql.exec("UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='wallet'");
+  await live.write(page,requestedAt);
+  const marker = () => live.sql.prepare('SELECT * FROM cost_anomaly_progress').get();
+  const first = marker()!;
+  assert.deepEqual([first.pending_day,first.pending_reported_cost,first.pending_at,first.currency,first.pending_billing_account_key,
+    first.pending_source_record_key],[day,'1.23456',requestedAt,'USD',key,JSON.stringify(['moonshot.daily_billed_fee',key,day])]);
+  await live.write(page,requestedAt);
+  assert.equal(marker()?.pending_token,first.pending_token);
+});
+
+test('a verified new organization revokes an old pending bill even when balance and billing are unavailable',async()=>{
+  using f = fixture();
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET moonshot_connection_id='wallet'");
+  await f.write(await read('global',[positive],requestedAt),requestedAt);
+  const marker = () => f.sql.prepare('SELECT pending_token FROM cost_anomaly_progress').get()?.pending_token;
+  const original = marker();
+  assert.ok(original);
+
+  const later = '2026-12-03T22:59:59.999Z';
+  const failure = () => new Response(null,{status:403});
+  const otherPayer = await read('global',[],later,{overrides:{organizations:{id:'different-account-id'},
+    account:failure(),daily_bills:failure()}});
+  await f.write(otherPayer,later,{...lease,leaseToken:'expired'});
+  assert.equal(marker(),original);
+  await f.write(otherPayer,later);
+  assert.equal(marker(),null);
+  assert.equal(f.cost()?.reported_cost,'1.23456');
+  assert.equal(f.wallet()?.billing_account_key,await accountKey('moonshot','global/readable-account-id'));
+});
