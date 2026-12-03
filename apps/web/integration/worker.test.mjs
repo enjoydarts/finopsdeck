@@ -112,12 +112,14 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         ...worker,
         async fetch(request,env,ctx) {
           const url = new URL(request.url);
-          if (url.pathname === '/costs/imports/focus/export' ||
+          const awsReconciliation = url.pathname.startsWith('/costs/imports/aws/') && url.pathname.endsWith('/reconcile');
+          if (awsReconciliation || url.pathname === '/costs/imports/focus/export' ||
             (url.pathname === '/costs/imports/focus' && url.searchParams.has('/prepareExport'))) {
             const before = upstreamRequestCount;
             const upstream = await worker.fetch(request,env,ctx);
             const response = new Response(upstream.body,upstream);
-            response.headers.set('x-fixture-focus-export-upstream-requests',String(upstreamRequestCount-before));
+            const header = awsReconciliation ? 'x-fixture-aws-reconciliation-upstream-requests' : 'x-fixture-focus-export-upstream-requests';
+            response.headers.set(header,String(upstreamRequestCount-before));
             return response;
           }
           if (!url.pathname.endsWith('/openai-costs')) return worker.fetch(request,env,ctx);
@@ -1092,8 +1094,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       InvoiceId:'FOCUS-FIXTURE',InvoiceIssueDate:'2026-12-01T00:00:00Z',InvoiceIssuerName:'Synthetic FOCUS Issuer',InvoiceIssueStatus:'Issued',
       PaymentDueDate:'2026-12-31T00:00:00Z',PaymentTerms:'Net 30',ReferenceInvoiceId:'FOCUS-EARLIER'
     };
-    const focusCsv = row => '\uFEFF' + Object.keys(row).join(',') + '\r\n' +
-      Object.values(row).map(value => '"' + value.replaceAll('"','""') + '"').join(',') + '\r\n';
+    const focusCsv = (first,...rows) => '\uFEFF' + Object.keys(first).join(',') + '\r\n' +
+      [first,...rows].map(row => Object.values(row).map(value => '"' + value.replaceAll('"','""') + '"').join(',') + '\r\n').join('');
     const focusDelivery = new Date(Date.now()-60_000).toISOString();
     function focusUpload(csv,delivery=focusDelivery,complete=true) {
       const uploaded = new FormData();
@@ -1327,15 +1329,20 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       BillingPeriodStart:'2026-10-01T00:00:00Z',BillingPeriodEnd:'2026-11-01T00:00:00Z',
       ChargePeriodStart:'2026-10-01T00:00:00Z',ChargePeriodEnd:'2026-10-02T00:00:00Z',
       BillingAccountId:'123456789012',BillingAccountType:'Management Account',SubAccountId:'123456789013',
-      BillingCurrency:'USD',InvoiceId:'synthetic-aws-invoice',ChargeCategory:'Usage',ChargeClass:'',
+      BillingCurrency:'USD',InvoiceId:'synthetic-aws-invoice',InvoiceIssuerName:'Synthetic AWS Issuer',ChargeCategory:'Usage',ChargeClass:'',
       ServiceName:'Amazon EC2',ResourceId:'i-fixture',CapacityReservationStatus:'',x_ServiceCode:'AmazonEC2'
     };
-    const awsCsv = (first,...lines) => focusCsv(first) + lines.map(line => focusCsv(line).split('\r\n').slice(1).join('\r\n')).join('');
+    const zeroAws = {...awsLine,InvoiceId:'synthetic-aws-zero',BillingCurrency:'JPY',BilledCost:'0',EffectiveCost:'0',ContractedCost:'0',ListCost:'0'};
+    const unknownIssuerAws = {...awsLine,InvoiceId:'synthetic-aws-issuer-unknown',InvoiceIssuerName:'',BillingCurrency:'EUR',BilledCost:'1.25'};
+    const sharedInvoiceIdAws = {...unknownIssuerAws,InvoiceId:'synthetic-aws-shared-invoice-id',InvoiceIssuerName:awsLine.InvoiceIssuerName};
     const awsParts = [
-      {name:'billing-00001.csv.gz',text:awsCsv(awsLine,{...awsLine,BillingCurrency:'JPY',BilledCost:'0',EffectiveCost:'0',ContractedCost:'0',ListCost:'0'})},
-      {name:'billing-00002.csv.gz',text:awsCsv({...awsLine,BilledCost:'-4.25',EffectiveCost:'-4.11',ContractedCost:'0',ListCost:'0',
-        ChargeCategory:'Credit',ResourceId:'=1+1'})},
-      {name:'billing-00003.csv.gz',text:awsCsv({...awsLine,BillingCurrency:'EUR',BilledCost:'1.25'})}
+      {name:'billing-00001.csv.gz',text:focusCsv(awsLine,zeroAws)},
+      {name:'billing-00002.csv.gz',text:focusCsv(
+        {...awsLine,BilledCost:'-4.25',EffectiveCost:'-4.11',ContractedCost:'0',ListCost:'0',
+          ChargeCategory:'Credit',ResourceId:'=1+1'},
+        {...awsLine,BilledCost:'1.000000000000000001',ChargeCategory:'Tax'})},
+      {name:'billing-00003.csv.gz',text:focusCsv(unknownIssuerAws,sharedInvoiceIdAws,
+        {...sharedInvoiceIdAws,InvoiceIssuerName:'Separate Synthetic AWS Issuer'})}
     ].map(part => ({...part,gzip:gzipSync(part.text)}));
     const namedPart = awsParts[2];
     const header = Buffer.from(namedPart.gzip.subarray(0,10));
@@ -1345,7 +1352,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       exportArn:'arn:aws:bcm-data-exports:us-east-1:111122223333:export/billing-12345678-1234-1234-1234-123456789012',
       columns:Object.keys(awsLine).map(name => ({name,type:name.endsWith('Cost') ? 'double' : name.includes('Period') ? 'timestamp_milliseconds' : 'string'})),
       dataFiles:awsParts.map(part => `s3://billing-fixture/prefix/billing/data/BILLING_PERIOD=2026-10/${part.name}`),
-      additionalOutputFiles:[],additionalInfo:{rowCount:4}
+      additionalOutputFiles:[],additionalInfo:{rowCount:7}
     }) + '\r\n';
     function awsUpload(parts = awsParts,complete = true) {
       const upload = new FormData();
@@ -1372,7 +1379,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(awsPreviewHtml,/data-aws-focus-currency="USD"/);
     assert.match(awsPreviewHtml,/data-aws-focus-currency="JPY"/);
     assert.match(awsPreviewHtml,/data-aws-focus-billing-account="123456789012"/);
-    assert.ok(awsPreviewHtml.includes(formatNumber('ja','9842.75000075',{maximumFractionDigits:8})));
+    assert.ok(awsPreviewHtml.includes(formatNumber('ja','9843.75000075',{maximumFractionDigits:8})));
     const awsToken = awsPreviewHtml.match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
     assert.ok(awsToken);
     assert.doesNotMatch(await (await request(awsImportPath)).text(),/synthetic-aws-invoice/);
@@ -1404,7 +1411,132 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const awsReplay = await request(awsImportPath+'?/confirm',{data:{preview:awsToken}});
     assert.equal(awsReplay.status,303);
     assert.equal(awsReplay.headers.get('location'),awsConfirmation.headers.get('location'));
+
+    const awsInvoiceDetail = {
+      ...earlierFocusSample,BillingAccountId:awsLine.BillingAccountId,InvoiceIssuerName:awsLine.InvoiceIssuerName,
+      InvoiceId:awsLine.InvoiceId,ReferenceInvoiceId:awsLine.InvoiceId,InvoiceDetailId:'aws-usage',
+      BilledCost:'9842.750000750000000002',ChargeCategory:'Usage'
+    };
+    const awsInvoiceLine = (line,detailId,billedCost) => ({
+      ...awsInvoiceDetail,InvoiceId:line.InvoiceId,ReferenceInvoiceId:line.InvoiceId,InvoiceDetailId:detailId,
+      BillingCurrency:line.BillingCurrency,BilledCost:billedCost
+    });
+    const invoicePaginationRows = Array.from({length:23},(_,index) => {
+      const invoiceId = 'synthetic-aws-zz-' + String(index+1).padStart(2,'0');
+      return {...awsInvoiceDetail,InvoiceId:invoiceId,ReferenceInvoiceId:invoiceId,BilledCost:'0'};
+    });
+    const awsInvoiceCsv = (usage) => focusCsv(usage,
+      {...awsInvoiceDetail,InvoiceDetailId:'aws-tax',BilledCost:'1',ChargeCategory:'Tax'},
+      awsInvoiceLine(zeroAws,'aws-zero','0'),
+      awsInvoiceLine(unknownIssuerAws,'aws-unknown-issuer','1.25'),
+      awsInvoiceLine(sharedInvoiceIdAws,'aws-shared-invoice-id','1.25'),
+      ...invoicePaginationRows.toReversed());
+    const awsInvoiceId = await importFocus(awsInvoiceCsv(awsInvoiceDetail));
+    const differentPayerInvoiceId = await importFocus(focusCsv({...awsInvoiceDetail,BillingAccountId:awsLine.SubAccountId}));
+    const differentPeriodInvoiceId = await importFocus(focusCsv({...awsInvoiceDetail,
+      BillingPeriodStart:'2026-10-01T00:00:01Z'}));
+    const awsReconcilePath = awsImportPath + '/' + awsId + '/reconcile';
+    const reconciliationUrl = (invoiceId) => awsReconcilePath + '?invoice=' + invoiceId;
+    const selectedReconciliation = reconciliationUrl(awsInvoiceId);
+    const guestReconciliation = await request(selectedReconciliation,{authenticated:false});
+    assert.equal(guestReconciliation.status,303);
+    assert.equal(guestReconciliation.headers.get('location'),'/login');
+    const absentImportId = '13000000-0000-4000-8000-000000000001';
+    for (const [path,status] of [
+      [awsReconcilePath,400],[reconciliationUrl('invalid'),400],[selectedReconciliation+'&invoice='+awsInvoiceId,400],
+      [awsImportPath+'/invalid/reconcile?invoice='+awsInvoiceId,404],
+      [awsImportPath+'/'+absentImportId+'/reconcile?invoice='+awsInvoiceId,409],[reconciliationUrl(absentImportId),409]
+    ]) {
+      assert.equal((await request(path)).status,status,path);
+    }
+
+    const snapshotReconciliationSources = async () => {
+      const tables = await DB.batch([
+        DB.prepare('SELECT * FROM aws_focus_batches ORDER BY id'),
+        DB.prepare('SELECT * FROM focus_invoice_batches ORDER BY id'),
+        DB.prepare('SELECT * FROM focus_invoice_scopes ORDER BY scope_key'),
+        DB.prepare('SELECT * FROM cost_records ORDER BY connection_id,source_record_key')
+      ]);
+      return tables.map(table => table.results);
+    };
+    const beforeReconciliation = await snapshotReconciliationSources();
+    const archiveHtml = await (await request(awsDetailPath)).text();
+    const compareLink = archiveHtml.match(new RegExp(`href="(${focusPath}\\?compareAws=${awsId}(?:#[^"]*)?)"`))?.[1];
+    assert.ok(compareLink);
+    const pickerHtml = await (await request(compareLink)).text();
+    assert.match(pickerHtml,new RegExp(`href="${awsReconcilePath}\\?invoice=${awsInvoiceId}"`));
+
+    const reconciliationRows = html => html.match(/<tr\b[^>]*\bdata-aws-invoice-row\b[^>]*>[\s\S]*?<\/tr>/g) ?? [];
+    async function checkAwsReconciliation() {
+      const reconciliation = await request(selectedReconciliation);
+      assert.equal(reconciliation.status,200);
+      assert.match(reconciliation.headers.get('cache-control'),/no-store/);
+      assert.equal(reconciliation.headers.get('x-fixture-aws-reconciliation-upstream-requests'),'0');
+      const html = await reconciliation.text();
+      assert.match(html,/data-aws-invoice-reconciliation/);
+      const rows = reconciliationRows(html);
+      assert.equal(rows.length,25);
+      const invoiceRow = (invoice) => {
+        const row = rows.find(entry => entry.includes(invoice));
+        assert.ok(row,invoice);
+        return row;
+      };
+      const usd = invoiceRow(awsLine.InvoiceId);
+      assert.match(usd,/data-reconcile-state="different"/);
+      const values = [...usd.matchAll(/<bdi>([^<]*)<\/bdi>/g)].map(match => match[1]);
+      for (const amount of ['9843.750000750000000001','9843.750000750000000002','1.000000000000000001',
+        '-0.000000000000000001','0.000000000000000001']) {
+        assert.ok(values.includes(formatAlertValue('ja',amount,'USD','money')),amount);
+      }
+      assert.match(invoiceRow(zeroAws.InvoiceId),/data-reconcile-state="matched"/);
+      assert.match(invoiceRow(unknownIssuerAws.InvoiceId),/data-reconcile-state="identityUnknown"/);
+      assert.match(invoiceRow(sharedInvoiceIdAws.InvoiceId),/data-reconcile-state="matched"/);
+      assert.match(rows.at(-1),/>synthetic-aws-zz-21</);
+      return html;
+    }
+    const firstReconciliationPage = await checkAwsReconciliation();
+    const nextReconciliationPage = [...firstReconciliationPage.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)]
+      .map(([,href]) => new URL(href.replaceAll('&amp;','&'),base))
+      .find(url => url.pathname === awsReconcilePath && url.searchParams.get('page') === '2');
+    assert.ok(nextReconciliationPage);
+    assert.deepEqual(nextReconciliationPage.searchParams.getAll('invoice'),[awsInvoiceId]);
+    const secondReconciliation = await request(nextReconciliationPage.pathname + nextReconciliationPage.search);
+    assert.equal(secondReconciliation.status,200);
+    const lastRows = reconciliationRows(await secondReconciliation.text());
+    assert.equal(lastRows.length,2);
+    assert.match(lastRows[0],/>synthetic-aws-zz-22</);
+    assert.match(lastRows[1],/>synthetic-aws-zz-23</);
+    const clippedReconciliation = await request(selectedReconciliation+'&page=9999');
+    assert.equal(clippedReconciliation.status,200);
+    assert.deepEqual(reconciliationRows(await clippedReconciliation.text()),lastRows);
+    for (const differentScope of [differentPayerInvoiceId,differentPeriodInvoiceId]) {
+      const response = await request(reconciliationUrl(differentScope));
+      assert.equal(response.status,200);
+      const scopeHtml = await response.text();
+      assert.match(scopeHtml,/<section\b(?=[^>]*\bdata-aws-invoice-reconciliation\b)[^>]*\bdata-reconcile-state="scope"/);
+      assert.doesNotMatch(scopeHtml,/\bdata-aws-invoice-row\b/);
+    }
+    assert.deepEqual(await snapshotReconciliationSources(),beforeReconciliation);
+
+    const archivedAwsReport = await DB.prepare('SELECT report FROM aws_focus_batches WHERE id=?').bind(awsId).first('report');
+    const legacyAwsReport = JSON.parse(archivedAwsReport);
+    delete legacyAwsReport.invoiceEvidenceVersion;
+    for (const row of legacyAwsReport.rows) delete row.invoiceIssuerName;
+    await DB.prepare('UPDATE aws_focus_batches SET report=? WHERE id=?').bind(JSON.stringify(legacyAwsReport),awsId).run();
+    const beforeLegacyReconciliation = await snapshotReconciliationSources();
+    await checkAwsReconciliation();
+    assert.deepEqual(await snapshotReconciliationSources(),beforeLegacyReconciliation);
+
+    const replacementAwsInvoiceId = await importFocus(awsInvoiceCsv({...awsInvoiceDetail,BilledCost:'9842.75'}),
+      new Date(Date.now()-30_000).toISOString());
+    assert.equal((await request(selectedReconciliation)).status,409);
+    assert.equal((await request(reconciliationUrl(replacementAwsInvoiceId))).status,200);
+    assert.equal((await request(focusPath+'?/undo',{data:{batchId:replacementAwsInvoiceId}})).status,303);
+    assert.equal((await request(reconciliationUrl(replacementAwsInvoiceId))).status,409);
+    assert.equal((await request(selectedReconciliation)).status,200);
+
     assert.equal((await request(awsImportPath+'?/undo',{data:{batchId:awsId}})).status,303);
+    assert.equal((await request(selectedReconciliation)).status,409);
     assert.equal((await request(awsExport)).status,404);
     assert.doesNotMatch(await (await request(awsDetailPath)).text(),/synthetic-aws-invoice/);
     assert.equal((await request(awsImportPath+'?/confirm',{data:{preview:awsToken}})).status,409);

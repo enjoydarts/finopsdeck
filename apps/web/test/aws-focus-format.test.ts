@@ -61,7 +61,7 @@ test('keeps every signed line and totals four independent costs per paying accou
   assert.equal(data.executionId,executionId);
   assert.equal(data.dataVersion,'1.2');
   assert.equal(data.rows.length,5);
-  assert.deepEqual(data.rows[2],{file:name1,row:4,billingAccountId:'000000000001',subAccountId:null,invoiceId:'inv-42',
+  assert.deepEqual(data.rows[2],{file:name1,row:4,billingAccountId:'000000000001',subAccountId:null,invoiceId:'inv-42',invoiceIssuerName:null,
     currency:'USD',chargeCategory:'Credit',chargeClass:'Correction',service:'Amazon EC2',resourceId:null,billingStart,billingEnd,
     chargeStart:'2026-09-01T00:00:00Z',chargeEnd:'2026-10-01T00:00:00Z', billed:'-0.05',effective:'-0.01',
     contracted:'-0.002',list:'9007199254740993.00000001'});
@@ -70,6 +70,17 @@ test('keeps every signed line and totals four independent costs per paying accou
     currency:'USD',billingAccountId:'000000000001',billingStart,billingEnd,lines:3,billed:'0.15',effective:'-0.03',
     contracted:'0.002',list:'27021597764222979.00000003'});
   assert.deepEqual(data.parts,[{name:name1,csvSafe:true},{name:name2,csvSafe:true}]);
+});
+
+test('keeps exact invoice identity and treats blank or unprojected identity as unknown', () => {
+  const names = [...headers,'InvoiceIssuerName','ProviderName'];
+  const rows = [
+    {...base,InvoiceIssuerName:' Seller, Inc. ',InvoiceId:' 42 ',ProviderName:'AWS'},
+    {...base,InvoiceIssuerName:'  ',InvoiceId:' ',ProviderName:'AWS'}
+  ];
+  const parsed = ready(source([{name:name1,rows}],names));
+  assert.deepEqual(parsed.rows.map(r => [r.invoiceIssuerName,r.invoiceId]),[[' Seller, Inc. ',' 42 '],[null,null]]);
+  assert.equal(ready(source()).rows[0]!.invoiceIssuerName,null);
 });
 
 test('accepts create-new execution folders, quoted delimiters, embedded newlines and an empty header-only part', () => {

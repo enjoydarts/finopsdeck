@@ -6,6 +6,7 @@
   let { data, form }: PageProps = $props();
   const importsPath = '/costs/imports';
   const focusPath = importsPath + '/focus';
+  const awsPath = importsPath + '/aws';
   type Batch = NonNullable<PageProps['data']['batch']>['batch'];
   type Preview = NonNullable<NonNullable<PageProps['form']>['preview']>;
   const errors = {
@@ -58,6 +59,7 @@
     const query = new URLSearchParams();
     if (batch) query.set('batch', batch);
     if (before) query.set('before', before);
+    if (data.compareAws) query.set('compareAws', data.compareAws);
     return query;
   }
 
@@ -70,6 +72,10 @@
   function actionHref(action: 'preview' | 'confirm' | 'undo' | 'prepareExport') {
     const query = selectionQuery(selectedId, data.history.before);
     return '?/' + action + (query.size ? '&' + query : '');
+  }
+
+  function reconcileHref(awsBatch: string, invoiceBatch: string) {
+    return awsPath + '/' + awsBatch + '/reconcile?' + new URLSearchParams({invoice: invoiceBatch});
   }
 
   function selectExportBatch(id: string, checked: boolean) {
@@ -200,6 +206,15 @@
       {/if}
     </div>
   </header>
+  {#if data.compareAws}
+    <div class="action-row panel-actions">
+      <p>{t(locale, 'awsReconcile.chooseHelp')}</p>
+      <a class="button button-secondary"
+        href={awsPath + '?' + new URLSearchParams({batch: data.compareAws}) + '#aws-focus-batch'}>
+        {t(locale, 'common.cancel')}
+      </a>
+    </div>
+  {/if}
   {#if data.history.items.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby="focus-invoice-history" tabindex="0">
@@ -213,6 +228,7 @@
           <th scope="col">{t(locale, 'focusInvoice.delivery')}</th>
           <th scope="col">{t(locale, 'focusInvoice.rows')}</th>
           <th scope="col">{t(locale, 'common.status')}</th>
+          {#if data.compareAws}<th scope="col">{t(locale, 'common.actions')}</th>{/if}
         </tr></thead>
         <tbody>
           {#each data.history.items as batch (batch.id)}
@@ -240,12 +256,24 @@
                   {@render utc(batch.createdAt)}
                 </a>
               </th>
-              <td>{batch.issuer}</td>
-              <td>{batch.accountId}</td>
-              <td>{@render utc(batch.periodStart)} – {@render utc(batch.periodEnd)}</td>
+              <td id={data.compareAws ? 'issuer-' + batch.id : undefined}>{batch.issuer}</td>
+              <td id={data.compareAws ? 'account-' + batch.id : undefined}>{batch.accountId}</td>
+              <td id={data.compareAws ? 'period-' + batch.id : undefined}>
+                {@render utc(batch.periodStart)} – {@render utc(batch.periodEnd)}
+              </td>
               <td>{@render utc(batch.deliveredAt)}</td>
               <td>{formatNumber(locale, batch.rowCount)}</td>
               <td>{t(locale, batchStatus(batch))}</td>
+              {#if data.compareAws}
+                <td>
+                  {#if batch.active && !batch.undoneAt}
+                    <a href={reconcileHref(data.compareAws, batch.id)} data-sveltekit-preload-data="off"
+                      aria-describedby={'issuer-' + batch.id + ' account-' + batch.id + ' period-' + batch.id}>
+                      {t(locale, 'awsReconcile.compare')}
+                    </a>
+                  {/if}
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>
@@ -338,6 +366,14 @@
     {#if batch.undoneAt}
       <p class="panel-note" role="status">{t(locale, 'invoiceImport.undoneAt', { date: batch.undoneAt })}</p>
     {:else}
+      {#if data.compareAws && batch.active}
+        <div class="action-row panel-actions">
+          <a class="button button-secondary" href={reconcileHref(data.compareAws, batch.id)}
+            data-sveltekit-preload-data="off">
+            {t(locale, 'awsReconcile.compare')}
+          </a>
+        </div>
+      {/if}
       {@render detailRows(data.batch, 'focus-invoice-batch')}
       <div class="action-row panel-actions">
         <a class="button button-secondary" href={focusPath + '/' + batch.id + '/export?format=source'} download>

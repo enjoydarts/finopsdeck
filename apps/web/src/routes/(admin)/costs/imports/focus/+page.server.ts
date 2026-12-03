@@ -13,10 +13,17 @@ function parseId(input:unknown) {
   return id.success ? id.data.toLowerCase() : undefined;
 }
 
+function comparisonId(url:URL) {
+  const [id,...extras] = url.searchParams.getAll('compareAws');
+  return extras.length ? undefined : parseId(id);
+}
+
 function detailUrl(id:string,url:URL) {
   const query = new URLSearchParams({batch:id});
   const before = parseId(url.searchParams.get('before'));
   if (before) query.set('before',before);
+  const compareAws = comparisonId(url);
+  if (compareAws) query.set('compareAws',compareAws);
   return '/costs/imports/focus?' + query + '#focus-invoice-batch';
 }
 
@@ -27,7 +34,8 @@ export const load:PageServerLoad = async ({locals,url}) => {
     listFocusInvoiceImports(DB,parseId(url.searchParams.get('before'))),id ? loadFocusInvoiceImport(DB,id) : null
   ]);
   const focusExportSelection = readFocusInvoiceExportSelection(url.searchParams.getAll('exportBatch')) ?? [];
-  return {limits:focusInvoiceLimits,exportLimits:focusInvoiceExportLimits,history,batch,focusExportSelection};
+  return {limits:focusInvoiceLimits,exportLimits:focusInvoiceExportLimits,history,batch,focusExportSelection,
+    compareAws:comparisonId(url) ?? null};
 };
 
 export const actions:Actions = {

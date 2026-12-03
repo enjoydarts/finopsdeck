@@ -8,6 +8,8 @@ import {
   awsFocusPreviewFormLimit, confirmAwsFocusImport, createAwsFocusPreview, listAwsFocusImports,
   loadAwsFocusImport, loadAwsFocusSource, undoAwsFocusImport
 } from '../src/lib/server/aws-focus-imports.ts';
+import {loadAwsInvoiceReconciliation} from '../src/lib/server/aws-invoice-reconciliation.ts';
+import {confirmFocusInvoiceImport,createFocusInvoicePreview,undoFocusInvoiceImport} from '../src/lib/server/focus-invoice-imports.ts';
 
 const origin = 'https://admin.example';
 const now = '2026-12-03T00:00:00.000Z';
@@ -21,15 +23,16 @@ const row = {
   ContractedCost:'0.1', ListCost:'0.2'
 };
 
-function exportRun(executionId = 'run-1', groups = [['Amazon EC2']], exportArn = arn, month = '2026-11') {
-  const columns = Object.keys(row).map(name => ({
+function exportRun(executionId = 'run-1', groups = [['Amazon EC2']], exportArn = arn, month = '2026-11', fields:Record<string,string> = {}) {
+  const sourceRow = {...row,...fields};
+  const columns = Object.keys(sourceRow).map(name => ({
     name,type:name.endsWith('Cost') ? 'double' : /(?:Start|End)$/.test(name) ? 'timestamp_milliseconds' : 'string'
   }));
   const parts = groups.map((group,index) => {
     const name = 'demo-' + String(index+1).padStart(5,'0') + '.csv.gz';
     const periodEnd = new Date(month+'-01T00:00:00Z');
     periodEnd.setUTCMonth(periodEnd.getUTCMonth()+1);
-    const lines = group.map(ServiceName => Object.values({...row,ServiceName,
+    const lines = group.map(ServiceName => Object.values({...sourceRow,ServiceName,
       BillingPeriodStart:month+'-01T00:00:00Z',BillingPeriodEnd:periodEnd.toISOString().replace('.000Z','Z'),
       ChargePeriodStart:month+'-01T00:00:00Z',ChargePeriodEnd:month+'-02T00:00:00Z'
     }).join(','));
@@ -46,6 +49,7 @@ function exportRun(executionId = 'run-1', groups = [['Amazon EC2']], exportArn =
 function fixture() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0071_aws_focus_imports.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0063_focus_invoice_detail.sql',import.meta.url),'utf8'));
   function prepare(query:string, args:SQLInputValue[] = []) {
     const statement = sql.prepare(query);
     return {
@@ -72,6 +76,70 @@ function fixture() {
   return {db,key,sql,tryPreview,preview,confirm,save,[Symbol.dispose]:() => sql.close()};
 }
 
+test('reconciles active invoices using the archived AWS originals for legacy data and performing no writes', async () => {
+  using f = fixture();
+  const issuer = 'Synthetic AWS issuer';
+  const aws = await f.save(exportRun('reconcile-run',undefined,arn,'2026-11',{InvoiceId:'AWS-1',InvoiceIssuerName:issuer,ChargeCategory:'Credit'}));
+  const month = row.BillingPeriodStart;
+  const invoiceData = {
+    BilledCost:'-0.03000',BillingAccountId:row.BillingAccountId,BillingCurrency:row.BillingCurrency,
+    BillingPeriodStart:month,BillingPeriodEnd:row.BillingPeriodEnd,ChargeCategory:'Credit',InvoiceDetailCreated:'2026-12-01T02:00:00Z',
+    InvoiceDetailDescription:'Reported credit',InvoiceDetailGrain:'{}',InvoiceDetailId:'d1',InvoiceDetailLastUpdated:'2026-12-01T02:00:00Z',
+    InvoiceId:'AWS-1',InvoiceIssueDate:'2026-12-01T02:00:00Z',InvoiceIssuerName:issuer,InvoiceIssueStatus:'Issued',
+    PaymentDueDate:'',PaymentTerms:'Net 30',ReferenceInvoiceId:'AWS-1'
+  };
+  const archiveInvoice = async (billed:string,delivered:string,fields:Partial<typeof invoiceData> = {},
+    additionalRows:Partial<typeof invoiceData>[] = []) => {
+    const lines = [fields,...additionalRows].map(line=>Object.values({...invoiceData,BilledCost:billed,...line}).join(','));
+    const csv = [Object.keys(invoiceData).join(','),...lines,''].join('\n');
+    const preview = await createFocusInvoicePreview(f.db,f.key,origin,csv,delivered,now);
+    if (preview.state !== 'ready') assert.fail(JSON.stringify(preview));
+    const confirmed = await confirmFocusInvoiceImport(f.db,f.key,origin,preview.preview.token,now);
+    if (confirmed.state !== 'saved') assert.fail(JSON.stringify(confirmed));
+    return confirmed.id;
+  };
+  const invoice = await archiveInvoice('-0.03000','2026-12-02T23:30:00Z');
+  const getWrites = () => f.sql.prepare('SELECT total_changes() AS n').get()!.n;
+  const before = getWrites();
+  const modern = await loadAwsInvoiceReconciliation(f.db,aws,invoice);
+  assert.equal(getWrites(),before);
+  if (modern.state !== 'ready' || modern.comparison.result.state !== 'ready') assert.fail(JSON.stringify(modern));
+  assert.equal(modern.comparison.result.rows[0]?.state,'matched');
+  assert.deepEqual(modern.comparison.result.rows[0]?.delta,{total:'0',nonTax:'0',tax:null});
+
+  const blankIssuer = await archiveInvoice('-0.03000','2026-12-02T23:35:00Z',{InvoiceIssuerName:'  '});
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,blankIssuer),{state:'invalidEvidence'});
+  const blankInvoice = await archiveInvoice('-0.03000','2026-12-02T23:40:00Z',{},[
+    {InvoiceId:'  ',ReferenceInvoiceId:'  ',InvoiceDetailId:'d2',BilledCost:'2'}
+  ]);
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,blankInvoice),{state:'invalidEvidence'});
+  assert.equal(await undoFocusInvoiceImport(f.db,blankInvoice,now),true);
+
+  const original = f.sql.prepare('SELECT source_manifest AS manifest, report FROM aws_focus_batches WHERE id=?').get(aws)!;
+  f.sql.prepare('UPDATE aws_focus_batches SET source_manifest=? WHERE id=?').run('not needed for version 1',aws);
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),modern);
+  const legacy = JSON.parse(String(original.report));
+  delete legacy.invoiceEvidenceVersion;
+  for (const item of legacy.rows) delete item.invoiceIssuerName;
+  f.sql.prepare('UPDATE aws_focus_batches SET report=?,source_manifest=? WHERE id=?').run(JSON.stringify(legacy),String(original.manifest),aws);
+  const beforeFallback = getWrites();
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),modern);
+  assert.equal(getWrites(),beforeFallback);
+  f.sql.prepare('UPDATE aws_focus_batches SET source_manifest=? WHERE id=?').run('not a valid archive',aws);
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),{state:'invalidEvidence'});
+  f.sql.prepare('UPDATE aws_focus_batches SET source_manifest=? WHERE id=?').run(String(original.manifest),aws);
+
+  const updated = await archiveInvoice('0','2026-12-02T23:45:00Z');
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),{state:'unavailable'});
+  const superseded = await loadAwsInvoiceReconciliation(f.db,aws,updated);
+  if (superseded.state !== 'ready' || superseded.comparison.result.state !== 'ready') assert.fail(JSON.stringify(superseded));
+  assert.equal(superseded.comparison.result.rows[0]?.delta?.total,'-0.03');
+  assert.equal(await undoFocusInvoiceImport(f.db,updated,now),true);
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),modern);
+  assert.equal(await undoAwsFocusImport(f.db,aws,now),true);
+  assert.deepEqual(await loadAwsInvoiceReconciliation(f.db,aws,invoice),{state:'unavailable'});
+});
+
 test('preview is read-only and confirmation retains exact original files, costs, and paged rows',async () => {
   using f = fixture();
   const source = exportRun('run-1',[Array(50).fill('Amazon EC2'),['=formula','Amazon EC2']]);
@@ -83,6 +151,8 @@ test('preview is read-only and confirmation retains exact original files, costs,
   const [saved,retry] = await Promise.all([f.confirm(draft.token),f.confirm(draft.token)]);
   if (saved.state !== 'saved') assert.fail(JSON.stringify(saved));
   assert.deepEqual(retry,saved);
+  const report = f.sql.prepare("SELECT report ->> '$.invoiceEvidenceVersion' AS version FROM aws_focus_batches WHERE id=?").get(saved.id);
+  assert.equal(report?.version,1);
   const first = await loadAwsFocusImport(f.db,saved.id);
   assert.deepEqual(first?.rows,draft.rows);
   assert.deepEqual(first?.totals,draft.totals);

@@ -12,7 +12,7 @@ export interface AwsFocusIssue {
 interface Costs {billed:string; effective:string; contracted:string; list:string}
 interface BillingPeriod {billingAccountId:string; currency:string; billingStart:string; billingEnd:string}
 export interface AwsFocusRow extends BillingPeriod, Costs {
-  file:string; row:number; subAccountId:string | null; invoiceId:string | null;
+  file:string; row:number; subAccountId:string | null; invoiceId:string | null; invoiceIssuerName:string | null;
   service:string | null; resourceId:string | null; chargeStart:string; chargeEnd:string;
   chargeCategory:string; chargeClass:string | null;
 }
@@ -236,7 +236,9 @@ function normalizeRow(fields:Record<string,string>, columns:string[], file:strin
     }
   }
   const normalized:AwsFocusRow = {
-    file,row,billingAccountId:fields.BillingAccountId!,subAccountId:fields.SubAccountId || null,invoiceId:fields.InvoiceId || null,
+    file,row,billingAccountId:fields.BillingAccountId!,subAccountId:fields.SubAccountId || null,
+    invoiceId:fields.InvoiceId?.trim() ? fields.InvoiceId : null,
+    invoiceIssuerName:fields.InvoiceIssuerName?.trim() ? fields.InvoiceIssuerName : null,
     currency:fields.BillingCurrency!,service:fields.ServiceName!,resourceId:fields.ResourceId || null,
     billingStart:fields.BillingPeriodStart!.replace('.000Z','Z'),billingEnd:fields.BillingPeriodEnd!.replace('.000Z','Z'),
     chargeStart:fields.ChargePeriodStart!.replace('.000Z','Z'),chargeEnd:fields.ChargePeriodEnd!.replace('.000Z','Z'),

@@ -29,7 +29,7 @@ An eight-period synthetic export with 500 rows, 64 columns, and 257,672 source b
 
 ## Scope of verification
 
-The workflow validates evidence available inside the file. Complete delivery, issuer-specific capabilities and monetary fields, invoice balances, external reference invoices and reconciliation to Cost and Usage depend on outside evidence. This archive has independent totals. Adding its amounts to provider reports or forecast inputs requires verified billing-account identity and reconciliation.
+The workflow validates evidence available inside the file. Complete delivery, issuer-specific capabilities and monetary fields, invoice balances and external reference invoices depend on outside evidence. An active delivery can be compared to a selected archived AWS Data Exports execution using exact billing and invoice identity and original-currency `BilledCost`. This archive has independent totals. Adding its amounts to provider reports or forecast inputs requires verified billing-account identity and reconciliation. [AWS reconciliation workflow](aws-focus-imports.md#reconcile-an-archived-execution-with-invoice-detail)
 
 The supported import workflow covers single-scope replacement CSVs. The combined export preserves validated Invoice Detail fields from the issuer's archived files. Issuer capability declarations, completeness outside the explicitly selected scope, and cross-dataset conformance require separate evidence. Other FOCUS datasets, importing multi-scope deliveries, additive and ledger corrections, and creating Cost and Usage records from stored observations remain separate work. [Delivery handling](https://focus.finops.org/docs/specification/v1-4/attributes/delivery-handling/)
 

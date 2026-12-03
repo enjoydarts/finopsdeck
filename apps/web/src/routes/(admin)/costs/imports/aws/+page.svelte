@@ -228,6 +228,7 @@
   {@const detail = data.batch}
   {@const batch = detail.batch}
   {@const exportPath = awsPath + '/' + batch.id + '/export'}
+  {@const comparePath = importsPath + '/focus?' + new URLSearchParams({compareAws: batch.id}) + '#focus-invoice-history'}
   <section class="panel" aria-labelledby={batchHeading} data-aws-focus-batch>
     <header class="panel-heading">
       <div>
@@ -241,6 +242,9 @@
         date: formatDateTime(locale, reportingTimeZone, batch.undoneAt) + ' ' + reportingTimeZone
       })}</p>
     {:else}
+      <div class="action-row panel-actions">
+        <a class="button button-secondary" href={comparePath}>{t(locale, 'awsReconcile.chooseInvoice')}</a>
+      </div>
       {@render detailRows(detail, batchHeading)}
       {#if detail.totalPages > 1}
         <nav class="action-row panel-actions" aria-labelledby="aws-focus-row-pages">

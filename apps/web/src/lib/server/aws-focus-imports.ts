@@ -85,7 +85,7 @@ async function archive(source:AwsFocusUpload) {
   for (const part of parts) if (decoded.textOnly.includes(part.name)) part.csvSafe = false;
   const safety = new Map(parts.map(part => [part.name,part.csvSafe]));
   const sourceParts = JSON.stringify(source.parts.map(part => ({...part,csvSafe:safety.get(part.name) ?? false})));
-  const report = JSON.stringify({rows,totals,parts});
+  const report = JSON.stringify({invoiceEvidenceVersion:1,rows,totals,parts});
   // Validated part names, base64 and identity fields are ASCII. Only the manifest and report may contain UTF-8.
   const bytes = sourceParts.length + scope.exportArn.length + scope.billingMonth.length + executionId.length
     + encoder.encode(source.manifest).byteLength + encoder.encode(report).byteLength;
