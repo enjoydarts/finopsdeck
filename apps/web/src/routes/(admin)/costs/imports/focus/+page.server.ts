@@ -2,6 +2,8 @@ import {fail,isHttpError,redirect} from '@sveltejs/kit';
 import {z} from 'zod';
 import {readForm} from '$lib/server/forms';
 import {focusInvoiceLimits} from '$lib/server/focus-invoice-format';
+import {focusInvoiceExportErrorStatus,focusInvoiceExportLimits,loadFocusInvoiceExport,
+  readFocusInvoiceExportSelection} from '$lib/server/focus-invoice-export';
 import {confirmFocusInvoiceImport,createFocusInvoicePreview,focusPreviewFormLimit,listFocusInvoiceImports,
   loadFocusInvoiceImport,undoFocusInvoiceImport} from '$lib/server/focus-invoice-imports';
 import type {Actions,PageServerLoad} from './$types';
@@ -24,10 +26,24 @@ export const load:PageServerLoad = async ({locals,url}) => {
   const [history,batch] = await Promise.all([
     listFocusInvoiceImports(DB,parseId(url.searchParams.get('before'))),id ? loadFocusInvoiceImport(DB,id) : null
   ]);
-  return {limits:focusInvoiceLimits,history,batch};
+  const focusExportSelection = readFocusInvoiceExportSelection(url.searchParams.getAll('exportBatch')) ?? [];
+  return {limits:focusInvoiceLimits,exportLimits:focusInvoiceExportLimits,history,batch,focusExportSelection};
 };
 
 export const actions:Actions = {
+  prepareExport:async ({locals,request}) => {
+    const form = await readForm(request,locals.locale,4096);
+    const inputs = form.getAll('exportBatch');
+    if (inputs.length > focusInvoiceExportLimits.batches) return fail(413,{focusExportError:'limit' as const});
+    const selection = readFocusInvoiceExportSelection(inputs);
+    if (!selection) return fail(400,{focusExportError:'selection' as const});
+    const result = await loadFocusInvoiceExport(locals.env.DB,selection);
+    if (result.state !== 'ready') {
+      return fail(focusInvoiceExportErrorStatus(result.state),{focusExportError:result.state,focusExportSelection:selection});
+    }
+    const query = new URLSearchParams(result.summary.periods.map(({id})=>['batch',id]));
+    return {focusExport:{href:'/costs/imports/focus/export?'+query,summary:result.summary},focusExportSelection:selection};
+  },
   preview:async ({locals,request,url}) => {
     if (!/^multipart\/form-data\s*;/i.test(request.headers.get('content-type') ?? '')) {
       return fail(415,{fileError:'badFile' as const});

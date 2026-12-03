@@ -5,6 +5,7 @@ import {test} from 'node:test';
 import {createToken} from '../../../packages/core/src/security.ts';
 import {confirmFocusInvoiceImport,createFocusInvoicePreview,listFocusInvoiceImports,loadFocusInvoiceImport,
   loadFocusInvoiceSource,undoFocusInvoiceImport} from '../src/lib/server/focus-invoice-imports.ts';
+import {loadFocusInvoiceExport,readFocusInvoiceExportSelection} from '../src/lib/server/focus-invoice-export.ts';
 
 const now = '2026-12-02T12:00:00.000Z';
 const delivered = (hour:number) => `2026-12-02T${String(hour).padStart(2,'0')}:00:00.000Z`;
@@ -48,6 +49,63 @@ function fixture() {
     [Symbol.dispose]:() => sql.close()
   };
 }
+
+test('validates bounded unique batch UUIDs before exporting any archive rows',async () => {
+  const batch = 'f3f79490-8aa7-4380-a337-80687a40f766';
+  assert.deepEqual(readFocusInvoiceExportSelection([batch.toUpperCase()]),[batch]);
+  for (const invalid of [[],[batch,batch.toUpperCase()],['not-an-id'],[new Blob(['x'])],
+    Array.from({length:9},()=>crypto.randomUUID())]) {
+    assert.equal(readFocusInvoiceExportSelection(invalid),null);
+  }
+  const database = {prepare:()=>assert.fail('Invalid selection touched the archive')} as unknown as D1Database;
+  assert.deepEqual(await loadFocusInvoiceExport(database,[batch,batch]),{state:'selection'});
+  assert.deepEqual(await loadFocusInvoiceExport(database,Array.from({length:9},()=>crypto.randomUUID())),{state:'limit'});
+});
+
+test('consolidated export resolves exact active revisions and withholds an outdated or undone selection',async () => {
+  using f = fixture();
+  const oldPeriod = {BillingPeriodStart:'2026-10-01T00:00:00Z',BillingPeriodEnd:'2026-11-01T00:00:00Z',
+    InvoiceId:'INV-OCT',ReferenceInvoiceId:'INV-OCT',BilledCost:'9007199254740993.1000'};
+  const first = await f.confirm((await f.preview(source([oldPeriod]),8)).token);
+  const current = await f.confirm((await f.preview(source([{BilledCost:'-1.05',ChargeCategory:'Credit'}]),8)).token);
+  if (first.state !== 'saved' || current.state !== 'saved') assert.fail('Expected two independently scoped archived batches');
+  const original = await loadFocusInvoiceExport(f.db,[current.id,first.id]);
+  if (original.state !== 'ready') assert.fail(JSON.stringify(original));
+  assert.deepEqual(original.summary.periods.map(period=>period.id),[first.id,current.id]);
+  assert.deepEqual(original.summary.totals,[{currency:'USD',amount:'9007199254740992.05'}]);
+  assert.match(original.csv,/9007199254740993\.1000/);
+  assert.ok(original.csv.indexOf('INV-OCT') < original.csv.indexOf('INV-1'));
+
+  const replacement = await f.confirm((await f.preview(source([{BilledCost:'1.00'}]),9)).token);
+  if (replacement.state !== 'saved') assert.fail('Expected a newer revision');
+  assert.deepEqual(await loadFocusInvoiceExport(f.db,[first.id,current.id]),{state:'stale'});
+  assert.deepEqual(await loadFocusInvoiceExport(f.db,[first.id,crypto.randomUUID()]),{state:'stale'});
+  const fresh = await loadFocusInvoiceExport(f.db,[first.id,replacement.id]);
+  if (fresh.state !== 'ready') assert.fail(JSON.stringify(fresh));
+  assert.deepEqual(fresh.summary.totals,[{currency:'USD',amount:'9007199254740994.1'}]);
+  assert.equal(await undoFocusInvoiceImport(f.db,replacement.id,now),true);
+  assert.deepEqual(await loadFocusInvoiceExport(f.db,[first.id,replacement.id]),{state:'stale'});
+  assert.deepEqual(await loadFocusInvoiceExport(f.db,[first.id,current.id]),original);
+});
+
+test('consolidated archive budgets reject large selections, even when each batch can be imported',async () => {
+  for (const size of ['rows','bytes'] as const) {
+    using f = fixture();
+    const ids:string[] = [];
+    for (const month of ['08','09','10']) {
+      const after = String(Number(month)+1).padStart(2,'0');
+      const rows = Array.from({length:size === 'rows' ? 170 : 6},(_,position)=>({
+        BillingPeriodStart:`2026-${month}-01T00:00:00Z`,BillingPeriodEnd:`2026-${after}-01T00:00:00Z`,
+        InvoiceId:'INV-'+month,ReferenceInvoiceId:'INV-'+month,InvoiceDetailId:`detail-${position}`,BilledCost:'0',
+        ...(size === 'bytes' && {InvoiceDetailDescription:'x'.repeat(16_000)})
+      }));
+      const saved = await f.confirm((await f.preview(source(rows),8)).token);
+      if (saved.state !== 'saved') assert.fail(JSON.stringify(saved));
+      ids.push(saved.id);
+    }
+    assert.deepEqual(await loadFocusInvoiceExport(f.db,ids),{state:'limit'},size);
+  }
+});
 
 test('replacement saves exact source, retains revisions and restores the prior version only when the latest is undone',async () => {
   using f = fixture();

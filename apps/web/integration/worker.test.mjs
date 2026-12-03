@@ -62,7 +62,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       const originalFetch = globalThis.fetch.bind(globalThis);
       const requests = [];
       const daySeconds = 86400;
+      let upstreamRequestCount = 0;
       globalThis.fetch = (input, init) => {
+        upstreamRequestCount++;
         const url = new URL(input instanceof Request ? input.url : input);
         if (url.origin !== 'https://api.openai.com') return originalFetch(input, init);
         requests.push({path:url.pathname,params:Object.fromEntries(url.searchParams)});
@@ -109,7 +111,16 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       export default {
         ...worker,
         async fetch(request,env,ctx) {
-          if (!new URL(request.url).pathname.endsWith('/openai-costs')) return worker.fetch(request,env,ctx);
+          const url = new URL(request.url);
+          if (url.pathname === '/costs/imports/focus/export' ||
+            (url.pathname === '/costs/imports/focus' && url.searchParams.has('/prepareExport'))) {
+            const before = upstreamRequestCount;
+            const upstream = await worker.fetch(request,env,ctx);
+            const response = new Response(upstream.body,upstream);
+            response.headers.set('x-fixture-focus-export-upstream-requests',String(upstreamRequestCount-before));
+            return response;
+          }
+          if (!url.pathname.endsWith('/openai-costs')) return worker.fetch(request,env,ctx);
           const before = requests.length;
           const upstream = await worker.fetch(request,env,ctx);
           const response = new Response(upstream.body,upstream);
@@ -1076,10 +1087,10 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await request(focusPath,{authenticated:false})).status,303);
     const focusSample = {
       BilledCost:'12.00000075',BillingAccountId:'focus-fixture',BillingCurrency:'USD',BillingPeriodEnd:'2026-12-01T00:00:00Z',
-      BillingPeriodStart:'2026-11-01T00:00:00Z',ChargeCategory:'Usage',InvoiceDetailCreated:'2026-12-01T01:00:00Z',
+      BillingPeriodStart:'2026-11-01T00:00:00Z',ChargeCategory:'Adjustment',InvoiceDetailCreated:'2026-12-01T01:00:00Z',
       InvoiceDetailDescription:'Synthetic hosting line',InvoiceDetailGrain:'{}',InvoiceDetailId:'line-1',InvoiceDetailLastUpdated:'2026-12-01T01:00:00Z',
       InvoiceId:'FOCUS-FIXTURE',InvoiceIssueDate:'2026-12-01T00:00:00Z',InvoiceIssuerName:'Synthetic FOCUS Issuer',InvoiceIssueStatus:'Issued',
-      PaymentDueDate:'2026-12-31T00:00:00Z',PaymentTerms:'Net 30',ReferenceInvoiceId:'FOCUS-FIXTURE'
+      PaymentDueDate:'2026-12-31T00:00:00Z',PaymentTerms:'Net 30',ReferenceInvoiceId:'FOCUS-EARLIER'
     };
     const focusCsv = row => '\uFEFF' + Object.keys(row).join(',') + '\r\n' +
       Object.values(row).map(value => '"' + value.replaceAll('"','""') + '"').join(',') + '\r\n';
@@ -1115,13 +1126,116 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal(rawFocus.status,200);
     assert.deepEqual(Buffer.from(await rawFocus.arrayBuffer()),Buffer.from(originalFocus));
     assert.equal((await request(focusPath+'?/preview',{body:focusUpload(originalFocus)})).status,409);
+
+    // Adapt the FOCUS 1.4 correction example to synthetic records and differently ordered columns.
+    // https://focus.finops.org/docs/specification/v1-4/sections/appendix/invoice-detail/#8723-scenario-3-billing-error-correction
+    const earlierFocusSample = {
+      ...focusSample,InvoiceId:'FOCUS-EARLIER',ReferenceInvoiceId:'FOCUS-EARLIER',InvoiceDetailId:'0007',
+      BilledCost:'-00025E-8',ChargeCategory:'Credit',InvoiceDetailDescription:'Earlier, "synthetic" credit',
+      BillingPeriodStart:'2026-10-01T00:00:00Z',BillingPeriodEnd:'2026-11-01T00:00:00Z',
+      InvoiceDetailCreated:'2026-11-01T01:00:00Z',InvoiceDetailLastUpdated:'2026-11-01T01:00:00Z',
+      InvoiceIssueDate:'2026-11-01T00:00:00Z',PaymentDueDate:'2026-12-01T00:00:00Z'
+    };
+    const earlierFocusCsv = focusCsv(Object.fromEntries(Object.entries(earlierFocusSample).reverse()));
+    async function importFocus(csv,deliveredAt) {
+      const {token} = await focusPreviewToken(csv,deliveredAt);
+      const confirmed = await request(focusPath+'?/confirm',{data:{preview:token}});
+      assert.equal(confirmed.status,303);
+      const id = new URL(confirmed.headers.get('location'),base).searchParams.get('batch');
+      assert.match(id,/^[a-f0-9-]{36}$/);
+      return id;
+    }
+    const earlierFocusId = await importFocus(earlierFocusCsv);
+    const prepareFocusExport = (ids, headers) => request(focusPath+'?/prepareExport',{
+      data:new URLSearchParams(ids.map(id => ['exportBatch',id])), headers
+    });
+    const bundleUrl = ids => focusPath+'/export?'+new URLSearchParams(ids.map(id => ['batch',id]));
+    const selectedFocusIds = [firstFocusId,earlierFocusId];
+    const focusExportPage = await request(focusPath);
+    assert.equal(focusExportPage.status,200);
+    const focusExportPageHtml = await focusExportPage.text();
+    for (const id of selectedFocusIds) {
+      assert.match(focusExportPageHtml,new RegExp(`<input[^>]*name="exportBatch"[^>]*value="${id}"`));
+    }
+    const focusBundlePreview = await prepareFocusExport(selectedFocusIds);
+    assert.equal(focusBundlePreview.status,200);
+    assert.match(focusBundlePreview.headers.get('cache-control'),/no-store/);
+    assert.equal(focusBundlePreview.headers.get('x-fixture-focus-export-upstream-requests'),'0');
+    const focusBundleHtml = await focusBundlePreview.text();
+    assert.match(focusBundleHtml,/data-focus-invoice-export-preview/);
+    const focusBundleHref = focusBundleHtml.match(/href="(\/costs\/imports\/focus\/export\?[^"]+)"/)?.[1]?.replaceAll('&amp;','&');
+    assert.ok(focusBundleHref);
+    assert.deepEqual(new URL(focusBundleHref,base).searchParams.getAll('batch'),[earlierFocusId,firstFocusId]);
+    const enhancedFocusPreview = await (await prepareFocusExport(selectedFocusIds,actionHeaders)).json();
+    assert.equal(enhancedFocusPreview.type,'success');
+    const {focusExport,focusExportSelection} = parseActionData(enhancedFocusPreview.data);
+    assert.deepEqual([...focusExportSelection].sort(),[...selectedFocusIds].sort());
+    assert.equal(focusExport.href,focusBundleHref);
+    assert.deepEqual(focusExport.summary,{
+      issuer:'Synthetic FOCUS Issuer',accountId:'focus-fixture',rowCount:2,
+      periods:[
+        {id:earlierFocusId,periodStart:'2026-10-01T00:00:00Z',periodEnd:'2026-11-01T00:00:00Z'},
+        {id:firstFocusId,periodStart:'2026-11-01T00:00:00Z',periodEnd:'2026-12-01T00:00:00Z'}
+      ],
+      totals:[{currency:'USD',amount:'12.00000050'}]
+    });
+    const unauthedBundle = await request(focusBundleHref,{authenticated:false});
+    assert.equal(unauthedBundle.status,303);
+    assert.equal(unauthedBundle.headers.get('location'),'/login');
+    const focusBundle = await request(focusBundleHref);
+    assert.equal(focusBundle.status,200);
+    assert.match(focusBundle.headers.get('content-type'),/^text\/csv\b/);
+    assert.match(focusBundle.headers.get('content-disposition'),/^attachment;.*\.csv"$/);
+    assert.match(focusBundle.headers.get('cache-control'),/no-store/);
+    assert.equal(focusBundle.headers.get('x-fixture-focus-export-upstream-requests'),'0');
+    const bundleBody = await focusBundle.text();
+    const bundleLines = bundleBody.trimEnd().split(/\r?\n/);
+    assert.equal(bundleLines.length,3);
+    const [bundleHeader,earlierLine,laterLine] = bundleLines;
+    assert.deepEqual(bundleHeader.split(','),[
+      'BilledCost','BillingAccountId','BillingCurrency','BillingPeriodEnd','BillingPeriodStart','ChargeCategory',
+      'InvoiceDetailCreated','InvoiceDetailDescription','InvoiceDetailGrain','InvoiceDetailId','InvoiceDetailLastUpdated',
+      'InvoiceId','InvoiceIssueDate','InvoiceIssuerName','InvoiceIssueStatus','PaymentDueDate','PaymentTerms','ReferenceInvoiceId'
+    ]);
+    assert.match(earlierLine,/^"?-00025E-8"?,/);
+    assert.match(earlierLine,/"Earlier, ""synthetic"" credit"/);
+    assert.match(earlierLine,/,"?0007"?,/);
+    assert.match(earlierLine,/,"?FOCUS-EARLIER"?,/);
+    assert.match(laterLine,/^"?12\.00000075"?,/);
+    assert.match(laterLine,/,"?line-1"?,/);
+    assert.match(laterLine,/,"?FOCUS-FIXTURE"?,/);
+    assert.match(laterLine,/,"?FOCUS-EARLIER"?$/);
+    for (const invalid of [[],['invalid'],[firstFocusId,firstFocusId]]) {
+      assert.equal((await request(bundleUrl(invalid))).status,400);
+      assert.equal((await prepareFocusExport(invalid)).status,400);
+    }
+    const excessiveIds = Array.from({length:9},(_,i) => `10000000-0000-4000-8000-00000000000${i}`);
+    assert.equal((await prepareFocusExport(excessiveIds)).status,413);
+    assert.equal((await request(bundleUrl(excessiveIds))).status,413);
+    assert.equal((await prepareFocusExport(selectedFocusIds,{origin:'https://unrelated.example'})).status,403);
+
+    const otherAccountFocusId = await importFocus(focusCsv({...earlierFocusSample,BillingAccountId:'other-focus-account'}));
+    const overlappingFocusId = await importFocus(focusCsv({...earlierFocusSample,
+      BillingPeriodStart:'2026-10-15T00:00:00Z',BillingPeriodEnd:'2026-11-15T00:00:00Z'}));
+    for (const incompatible of [otherAccountFocusId,overlappingFocusId]) {
+      const invalidBundle = await prepareFocusExport([firstFocusId,incompatible]);
+      assert.equal(invalidBundle.status,409);
+      assert.match(await invalidBundle.text(),/data-focus-invoice-export-error/);
+      assert.equal((await request(bundleUrl([firstFocusId,incompatible]))).status,409);
+    }
+
     const alternateFocus = focusCsv({...focusSample,InvoiceDetailDescription:'=1+1',BilledCost:'19.000003'});
-    const revisedFocus = await focusPreviewToken(alternateFocus,new Date(Date.now()-30_000).toISOString());
-    const confirmedRevision = await request(focusPath+'?/confirm',{data:{preview:revisedFocus.token}});
-    assert.equal(confirmedRevision.status,303);
-    const secondFocusId = new URL(confirmedRevision.headers.get('location'),base).searchParams.get('batch');
-    assert.ok(secondFocusId && secondFocusId !== firstFocusId);
+    const secondFocusId = await importFocus(alternateFocus,new Date(Date.now()-30_000).toISOString());
+    assert.notEqual(secondFocusId,firstFocusId);
     const revisedExport = focusPath + '/' + secondFocusId + '/export?format=';
+    assert.equal((await request(focusBundleHref)).status,409);
+    const supersededFocusSource = await request(firstFocusExport+'csv');
+    assert.equal(supersededFocusSource.status,200);
+    assert.deepEqual(Buffer.from(await supersededFocusSource.arrayBuffer()),Buffer.from(originalFocus));
+    const unsafeFocusBundle = await prepareFocusExport([earlierFocusId,secondFocusId]);
+    assert.equal(unsafeFocusBundle.status,409);
+    assert.match(await unsafeFocusBundle.text(),/data-focus-invoice-export-error/);
+    assert.equal((await request(bundleUrl([earlierFocusId,secondFocusId]))).status,409);
     assert.equal((await request(revisedExport+'csv')).status,409);
     const revisedSource = await request(revisedExport+'source');
     assert.equal(revisedSource.status,200);
@@ -1129,7 +1243,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual(Buffer.from(await revisedSource.arrayBuffer()),Buffer.from(alternateFocus));
     assert.equal((await request(focusPath+'?/undo',{data:{batchId:secondFocusId}})).status,303);
     assert.equal((await request(revisedExport+'source')).status,404);
-    assert.equal((await request(firstFocusExport+'csv')).status,200);
+    const restoredFocusSource = await request(firstFocusExport+'csv');
+    assert.equal(restoredFocusSource.status,200);
+    assert.deepEqual(Buffer.from(await restoredFocusSource.arrayBuffer()),Buffer.from(originalFocus));
+    const restoredBundle = await request(focusBundleHref);
+    assert.equal(restoredBundle.status,200);
+    assert.equal(await restoredBundle.text(),bundleBody);
 
     const azureSubscription = '88888888-7777-4888-8888-999999999999';
     const azureRun = 'ba000000-0000-4000-8000-000000000001';

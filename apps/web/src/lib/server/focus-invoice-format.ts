@@ -58,10 +58,15 @@ function readRecords(text: string): RecordLine[] | Invalid {
       cell.lastIndex = position;
       const match = cell.exec(text);
       if (!match) return invalid(records.length ? 'value' : 'header', row);
-      cells.push(match[1] === undefined ? match[2]! : match[1].replaceAll('""', '"'));
-      position = cell.lastIndex;
-      line += match[0].split('\n').length - 1;
+      const quoted = match[1];
+      if (quoted === undefined) cells.push(match[2]!);
+      else {
+        cells.push(quoted.replaceAll('""', '"'));
+        for (let i = quoted.indexOf('\n'); i >= 0; i = quoted.indexOf('\n', i + 1)) line++;
+      }
       delimiter = match[3]!;
+      position = cell.lastIndex;
+      if (delimiter === '\n' || delimiter === '\r\n') line++;
       if (delimiter === ',' && cells.length >= 64) return invalid('limit', row);
     } while (delimiter === ',');
     records.push({row, cells});
@@ -105,10 +110,15 @@ function headerError(headers: string[]): Invalid | undefined {
     (names.has('PaymentCurrencyInvoiceDetailId') && !names.has('PaymentCurrency'))) return invalid('header', 1, 'PaymentCurrency');
 }
 
-function validValue(column: string, value: string): boolean {
-  if (!known.has(column)) return true;
+function validValue(column: string, value: string, instants: Map<string, boolean>): boolean {
   if (value === '') return nullable.has(column);
-  if (dates.has(column)) return validInstant(value);
+  if (dates.has(column)) {
+    const cached = instants.get(value);
+    if (cached !== undefined) return cached;
+    const valid = validInstant(value);
+    instants.set(value, valid);
+    return valid;
+  }
   switch (column) {
     case 'InvoiceIssueStatus': return value === 'Open' || value === 'Issued' || value === 'Voided';
     case 'ChargeCategory': return categories.has(value);
@@ -119,7 +129,9 @@ function validValue(column: string, value: string): boolean {
   }
 }
 
-export function parseFocusInvoiceCsv(text: string): Result {
+export function parseFocusInvoiceSource(text: string, formulaPattern: RegExp): Invalid | {
+  state: 'ready'; dataset: Omit<FocusInvoiceDataset,'semanticKey'>; headers: string[]; records: RecordLine[]
+} {
   if (text.length > focusInvoiceLimits.bytes || new TextEncoder().encode(text).length > focusInvoiceLimits.bytes) return invalid('limit');
   const body = text.replace(/^\uFEFF/, '');
   if (!body.trim()) return invalid('empty');
@@ -133,8 +145,9 @@ export function parseFocusInvoiceCsv(text: string): Result {
   const issues: FocusInvoiceIssue[] = [];
   const rows: FocusInvoiceDataset['rows'] = [];
   const totals = new Map<string, string>();
-  const sortedColumns = [...headers].sort();
-  const semanticRows: string[][] = [];
+  const standardColumns = headers.map(name => known.has(name));
+  const amountColumns = headers.map(name => numericColumns.has(name));
+  const instants = new Map<string, boolean>();
   const invoiceHeaders = new Map<string, Record<string, string>>();
   const details = new Map<string, {row: number; invoice: string; id: string; billedCost: string;
     sameCurrency: boolean; reference?: string; paymentCost?: string}>();
@@ -146,17 +159,22 @@ export function parseFocusInvoiceCsv(text: string): Result {
       issues.push({row, code: 'value'});
       continue;
     }
-    const fields: Record<string, string> = Object.fromEntries(headers.map((name, i) => [name, cells[i]!]));
+    const fields: Record<string, string> = {};
     const issue = (column: string, code: FocusInvoiceIssue['code'] = 'value') => issues.push({row, column, code});
     const before = issues.length;
-    for (const [name, value] of Object.entries(fields)) {
-      if (numericColumns.has(name)) {
+    for (let index = 0; index < headers.length; index++) {
+      const name = headers[index]!;
+      const value = cells[index]!;
+      if (amountColumns[index]) {
         const parsed = parseAmount(value);
         if ('issueCode' in parsed) issue(name, parsed.issueCode);
         else fields[name] = parsed.amount;
       } else {
-        if (!validValue(name, value)) issue(name);
-        if (formula.test(value)) csvSafe = false;
+        if (standardColumns[index]) {
+          fields[name] = value;
+          if (!validValue(name, value, instants)) issue(name);
+        }
+        if (csvSafe && formulaPattern.test(value)) csvSafe = false;
       }
     }
     if (issues.length !== before) continue;
@@ -192,7 +210,6 @@ export function parseFocusInvoiceCsv(text: string): Result {
     rows.push({row, invoiceId: invoice, detailId: id, status: fields.InvoiceIssueStatus as Status,
       category: fields.ChargeCategory!, currency, billedCost: fields.BilledCost!,
       paymentCurrency: fields.PaymentCurrency ?? null, paymentCost: fields.PaymentCurrencyBilledCost ?? null});
-    semanticRows.push(sortedColumns.map(name => fields[name]!));
   }
 
   const sameCurrencyGroups = new Map<string, string>();
@@ -221,10 +238,26 @@ export function parseFocusInvoiceCsv(text: string): Result {
     }
   }
   if (issues.length) return {state: 'invalid', issues: issues.slice(0, maxIssues)};
+  return {state: 'ready', headers, records, dataset: {scope: scope!, rows, csvSafe,
+    totals: [...totals.keys()].sort().map(currency => ({currency, amount: totals.get(currency)!}))}};
+}
+
+export function parseFocusInvoiceCsv(text: string): Result {
+  const result = parseFocusInvoiceSource(text, formula);
+  if (result.state === 'invalid') return result;
+  const {headers, records, dataset} = result;
+  const sortedColumns = [...headers].sort();
+  const indexes = sortedColumns.map(name => headers.indexOf(name));
+  const billed = sortedColumns.indexOf('BilledCost');
+  const payment = sortedColumns.indexOf('PaymentCurrencyBilledCost');
+  const semanticRows = records.map(({cells}, i) => {
+    const values = indexes.map(index => cells[index]!);
+    values[billed] = dataset.rows[i]!.billedCost;
+    if (payment >= 0) values[payment] = dataset.rows[i]!.paymentCost!;
+    return values;
+  });
   const invoices = sortedColumns.indexOf('InvoiceId');
   const lineItems = sortedColumns.indexOf('InvoiceDetailId');
   semanticRows.sort((a,b) => a[invoices] === b[invoices] ? (a[lineItems]! < b[lineItems]! ? -1 : 1) : (a[invoices]! < b[invoices]! ? -1 : 1));
-  return {state: 'ready', dataset: {scope: scope!, rows, csvSafe,
-    totals: [...totals.keys()].sort().map(currency => ({currency, amount: totals.get(currency)!})),
-    semanticKey: JSON.stringify([sortedColumns, semanticRows])}};
+  return {state: 'ready', dataset: {...dataset, semanticKey: JSON.stringify([sortedColumns, semanticRows])}};
 }

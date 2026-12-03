@@ -32,8 +32,27 @@
     Issued: 'focusInvoice.statusIssued',
     Voided: 'focusInvoice.statusVoided'
   } as const;
+  const exportErrors = {
+    selection: 'focusInvoice.exportSelection',
+    stale: 'focusInvoice.exportStale',
+    invalid: 'focusInvoice.exportInvalid',
+    scope: 'focusInvoice.exportScope',
+    overlap: 'focusInvoice.exportOverlap',
+    columns: 'focusInvoice.exportColumns',
+    invoiceConflict: 'focusInvoice.exportInvoiceConflict',
+    unsafe: 'focusInvoice.exportUnsafe',
+    limit: 'focusInvoice.exportLimit'
+  } as const;
   let locale = $derived(data.locale);
   let selectedId = $derived(data.batch?.batch.id ?? null);
+  let exportBatchIds = $derived(form?.focusExportSelection ?? data.focusExportSelection);
+  let visibleExportIds = $derived(new Set(data.history.items
+    .filter((batch) => batch.active && !batch.undoneAt)
+    .map((batch) => batch.id)));
+  let showExportResult = $derived(!form?.focusExportSelection || (
+    form.focusExportSelection.length === exportBatchIds.length &&
+    form.focusExportSelection.every((id) => exportBatchIds.includes(id))
+  ));
 
   function selectionQuery(batch: string | null, before: string | null) {
     const query = new URLSearchParams();
@@ -44,12 +63,21 @@
 
   function historyHref(batch: string | null, before: string | null, section: string) {
     const query = selectionQuery(batch, before);
+    for (const id of exportBatchIds) query.append('exportBatch', id);
     return focusPath + (query.size ? '?' + query : '') + '#' + section;
   }
 
-  function actionHref(action: 'preview' | 'confirm' | 'undo') {
+  function actionHref(action: 'preview' | 'confirm' | 'undo' | 'prepareExport') {
     const query = selectionQuery(selectedId, data.history.before);
     return '?/' + action + (query.size ? '&' + query : '');
+  }
+
+  function selectExportBatch(id: string, checked: boolean) {
+    if (!checked) {
+      exportBatchIds = exportBatchIds.filter((selected) => selected !== id);
+    } else if (!exportBatchIds.includes(id) && exportBatchIds.length < data.exportLimits.batches) {
+      exportBatchIds = [...exportBatchIds, id];
+    }
   }
 
   function batchStatus(batch: Batch) {
@@ -159,12 +187,25 @@
 {/if}
 
 <section class="panel" aria-labelledby="focus-invoice-history">
-  <header class="panel-heading"><h2 id="focus-invoice-history">{t(locale, 'invoiceImport.history')}</h2></header>
+  <header class="panel-heading">
+    <div>
+      <h2 id="focus-invoice-history">{t(locale, 'invoiceImport.history')}</h2>
+      {#if data.history.items.length || exportBatchIds.length}
+        <p id="focus-invoice-export-help">{t(locale, 'focusInvoice.exportHelp')}</p>
+        <p id="focus-invoice-export-limits">{t(locale, 'focusInvoice.exportLimits', {
+          batches: formatNumber(locale, data.exportLimits.batches),
+          rows: formatNumber(locale, data.exportLimits.rows),
+          size: formatQuantity(locale, data.exportLimits.bytes, 'bytes')
+        })}</p>
+      {/if}
+    </div>
+  </header>
   {#if data.history.items.length}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
     <div class="table-scroll" role="region" aria-labelledby="focus-invoice-history" tabindex="0">
       <table>
         <thead><tr>
+          <th scope="col">{t(locale, 'focusInvoice.exportSelect')}</th>
           <th scope="col">{t(locale, 'focusInvoice.importedAt')}</th>
           <th scope="col">{t(locale, 'invoiceImport.issuer')}</th>
           <th scope="col">{t(locale, 'invoiceImport.billingAccountId')}</th>
@@ -176,6 +217,23 @@
         <tbody>
           {#each data.history.items as batch (batch.id)}
             <tr>
+              <td>
+                {#if visibleExportIds.has(batch.id)}
+                  {@const checked = exportBatchIds.includes(batch.id)}
+                  <input
+                    type="checkbox"
+                    name="exportBatch"
+                    value={batch.id}
+                    form="focus-invoice-export"
+                    {checked}
+                    disabled={!checked && exportBatchIds.length >= data.exportLimits.batches}
+                    onchange={(event) => selectExportBatch(batch.id, event.currentTarget.checked)}
+                    aria-label={t(locale, 'focusInvoice.exportSelectBatch', {
+                      issuer: batch.issuer, account: batch.accountId, start: batch.periodStart, end: batch.periodEnd
+                    })}
+                  />
+                {/if}
+              </td>
               <th scope="row">
                 <a href={historyHref(batch.id, data.history.before, 'focus-invoice-batch')}
                   aria-current={batch.id === selectedId ? 'true' : undefined}>
@@ -195,6 +253,61 @@
     </div>
   {:else}
     <p class="panel-empty">{t(locale, 'invoiceImport.emptyHistory')}</p>
+  {/if}
+  {#if data.history.items.length || exportBatchIds.length}
+    <form
+      id="focus-invoice-export"
+      class="action-row panel-actions"
+      method="POST"
+      action={actionHref('prepareExport') + '#focus-invoice-export-result'}
+      aria-describedby="focus-invoice-export-help focus-invoice-export-limits"
+    >
+      {#each exportBatchIds.filter((id) => !visibleExportIds.has(id)) as id (id)}
+        <input type="hidden" name="exportBatch" value={id} />
+      {/each}
+      <button class="button button-primary" type="submit">{t(locale, 'focusInvoice.exportPreview')}</button>
+      {#if exportBatchIds.length}
+        <button class="button button-secondary" type="button" onclick={() => { exportBatchIds = []; }}>
+          {t(locale, 'focusInvoice.exportClear')}
+        </button>
+      {/if}
+      <span class="export-count" role="status">{t(locale, 'focusInvoice.exportCount', {
+        count: formatNumber(locale, exportBatchIds.length)
+      })}</span>
+    </form>
+  {/if}
+  {#if showExportResult && form?.focusExportError}
+    <div id="focus-invoice-export-result" class="panel-actions">
+      <p class="feedback feedback-error" role="alert" data-focus-invoice-export-error>
+        {t(locale, exportErrors[form.focusExportError])}
+      </p>
+    </div>
+  {:else if showExportResult && form?.focusExport}
+    {@const { summary, href } = form.focusExport}
+    <section id="focus-invoice-export-result" class="export-result" aria-labelledby="focus-invoice-export-preview"
+      data-focus-invoice-export-preview>
+      <h3 id="focus-invoice-export-preview" class="totals-heading">{t(locale, 'focusInvoice.exportPreviewTitle')}</h3>
+      <dl class="overview-facts">
+        <div><dt>{t(locale, 'invoiceImport.issuer')}</dt><dd>{summary.issuer}</dd></div>
+        <div><dt>{t(locale, 'invoiceImport.billingAccountId')}</dt><dd>{summary.accountId}</dd></div>
+        <div><dt>{t(locale, 'focusInvoice.rows')}</dt><dd>{formatNumber(locale, summary.rowCount)}</dd></div>
+        <div class="export-periods">
+          <dt>{t(locale, 'focusInvoice.exportPeriods')}</dt>
+          <dd>
+            <ul>
+              {#each summary.periods as period (period.id)}
+                <li>{@render utc(period.periodStart)} – {@render utc(period.periodEnd)}</li>
+              {/each}
+            </ul>
+          </dd>
+        </div>
+      </dl>
+      <h4 class="totals-heading">{t(locale, 'focusInvoice.totals')}</h4>
+      {@render issuedTotals(summary.totals)}
+      <div class="panel-actions">
+        <a class="button button-primary" {href} download>{t(locale, 'focusInvoice.exportDownload')}</a>
+      </div>
+    </section>
   {/if}
   {#if data.history.before || data.history.next}
     <nav class="action-row panel-actions" aria-labelledby="focus-invoice-history">
@@ -266,18 +379,22 @@
   </dl>
 {/snippet}
 
-{#snippet detailRows(result: NonNullable<PageProps['data']['batch']> | Preview, heading: string)}
-  {@const hasPayments = result.rows.some((row) => row.paymentCurrency !== null && row.paymentCost !== null)}
-  <h3 class="totals-heading">{t(locale, 'focusInvoice.totals')}</h3>
-  {#if result.totals.length}
+{#snippet issuedTotals(totals: Preview['totals'])}
+  {#if totals.length}
     <dl class="overview-facts">
-      {#each result.totals as total (total.currency)}
+      {#each totals as total (total.currency)}
         <div><dt>{total.currency}</dt><dd>{formatAlertValue(locale, total.amount, total.currency, 'money')}</dd></div>
       {/each}
     </dl>
   {:else}
     <p class="panel-note">{t(locale, 'focusInvoice.noIssued')}</p>
   {/if}
+{/snippet}
+
+{#snippet detailRows(result: NonNullable<PageProps['data']['batch']> | Preview, heading: string)}
+  {@const hasPayments = result.rows.some((row) => row.paymentCurrency !== null && row.paymentCost !== null)}
+  <h3 class="totals-heading">{t(locale, 'focusInvoice.totals')}</h3>
+  {@render issuedTotals(result.totals)}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
   <div class="table-scroll" role="region" aria-labelledby={heading} tabindex="0">
     <table>
@@ -351,6 +468,23 @@
 
   .totals-heading {
     padding: 1rem 1rem 0;
+  }
+
+  .export-count {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+
+  .export-result {
+    border-block: 1px solid var(--border);
+  }
+
+  .export-periods {
+    grid-column: 1 / -1;
+  }
+
+  .export-periods ul {
+    padding-inline-start: 1.25rem;
   }
 
   .undo {

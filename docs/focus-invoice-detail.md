@@ -17,10 +17,20 @@ Issued `BilledCost` is totaled by `BillingCurrency`. Open and Voided lines retai
 
 The archive retains the original bytes, including the issuer's decimal spelling and extensions. CSV download is available after the spreadsheet safety check. When a field could be interpreted as a formula, the original remains available as a `.txt` attachment for inspection in a text editor.
 
+## Export multiple archived periods
+
+In the Invoice Detail history, select the active batches to export and choose **Preview consolidated CSV**. Confirm the periods, row count, and Issued `BilledCost` totals in each original `BillingCurrency`, then download the combined CSV. Select up to eight snapshots for one issuer and account. The CSV contains the selected periods in chronological order. Gaps between those periods are allowed. The preview lists the periods included so a gap is visible.
+
+The export checks the 1.4 Invoice Detail fields and file-local rules again. Batches must have identical sets of standard and extension columns. Overlapping periods, an invoice ID repeated across different periods, and cells that a spreadsheet may interpret as formulas block the export. The file retains signed numbers, original number spelling, statuses, invoice references, payment fields, and extension values. Standard headers appear alphabetically, followed by alphabetically ordered `x_` headers. The export keeps line items separate and adds no summary rows to the CSV. [Invoice Detail ID and relationship rules](https://focus.finops.org/docs/specification/v1-4/datasets/invoice-detail/) · [Invoice identity](https://focus.finops.org/docs/specification/v1-4/columns/invoice-detail/invoice-id/) · [Column ordering and completeness](https://focus.finops.org/docs/specification/v1-4/attributes/dataset-completeness/)
+
+The preview and download each read the exact selected revisions. If a revision is replaced or undone before download, select the currently active batch and preview again. Re-export the same delivery scope as a replacement if you use an earlier consolidated file downstream. The single-period import continues to accept one complete delivery per upload. Cross-period output is for downstream analysis. The export is limited to 500 rows and 256 KiB of combined data and performs no archive writes or external requests. [Overwrite delivery](https://focus.finops.org/docs/specification/v1-4/attributes/delivery-handling/)
+
+An eight-period synthetic export with 500 rows, 64 columns, and 257,672 source bytes took about 5.6 ms at the 95th percentile in 100 warmed Node 26 formatter runs. The measurement excludes authorization, D1, and rendering. Hosted CPU usage remains unmeasured against the Workers Free plan allowance. [Workers CPU limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
+
 ## Scope of verification
 
 The workflow validates evidence available inside the file. Complete delivery, issuer-specific capabilities and monetary fields, invoice balances, external reference invoices and reconciliation to Cost and Usage depend on outside evidence. This archive has independent totals. Adding its amounts to provider reports or forecast inputs requires verified billing-account identity and reconciliation.
 
-The supported workflow covers single-scope replacement CSVs. Other FOCUS datasets, multi-scope deliveries, additive and ledger corrections, provider-specific exports, and creating new FOCUS datasets from stored observations remain separate work. [Delivery handling](https://focus.finops.org/docs/specification/v1-4/attributes/delivery-handling/)
+The supported import workflow covers single-scope replacement CSVs. The combined export preserves validated Invoice Detail fields from the issuer's archived files. Issuer capability declarations, completeness outside the explicitly selected scope, and cross-dataset conformance require separate evidence. Other FOCUS datasets, importing multi-scope deliveries, additive and ledger corrections, and creating Cost and Usage records from stored observations remain separate work. [Delivery handling](https://focus.finops.org/docs/specification/v1-4/attributes/delivery-handling/)
 
 Preview reads the scope and uses a short-lived authenticated encrypted payload. Confirmation and undo each use a guarded database write. This workflow adds no scheduled work or provider API requests.
