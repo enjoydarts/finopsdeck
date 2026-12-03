@@ -68,6 +68,18 @@ async function fixture(provider: string, credentials: Record<string, string> = {
     globalThis.fetch = async (input, init) => {
       if (typeof response === 'function') return response(input, init);
       const path = new URL(String(input)).pathname;
+      if (provider === 'openai' && path.startsWith('/v1/organization/') && path !== '/v1/organization/costs') {
+        if (path.endsWith('/spend_alerts')) return Response.json({ object: 'list', has_more: false, data: [] });
+        if (path.endsWith('/spend_limit')) {
+          return Response.json({ object: 'organization.spend_limit', interval: 'month', currency: 'USD',
+            enforcement: { status: 'inactive' } });
+        }
+        const params = new URL(String(input)).searchParams;
+        const start = Number(params.get('start_time'));
+        const end = Number(params.get('end_time'));
+        return Response.json({ object:'page',has_more:false,next_page:null,data:end-start === 86_400
+          ? [{object:'bucket',start_time:start,end_time:end,results:[]}] : [] });
+      }
       if (provider === 'cloudflare' && path === '/client/v4/graphql') {
         return Response.json({ data: { viewer: { accounts: [{
           accountTag: credentials.accountId, workers: [], d1: [], r2: [], kv: []
@@ -707,6 +719,73 @@ function openaiCost(date: string, value: string, currency = 'usd') {
   };
 }
 
+function openaiCostDays(...days: Array<[date: string, amount: string, currency?: string]>) {
+  return { object: 'page', has_more: false, next_page: null, data: days.flatMap(day => openaiCost(...day).data) };
+}
+
+test('OpenAI budget rejects a day withdrawn by the same collection and uses restored or revised amounts once', async () => {
+  const { sqlite, db, collect, all } = await fixture('openai');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  await collect('2026-11-02T10:00:00.000Z', openaiCost('2026-11-01', '100'));
+  const [target] = await budgetRuleSettings(db);
+  assert.equal(await saveBudgetRule(db, target, '', '101', false), 'saved');
+
+  await collect('2026-11-03T10:00:00.000Z', openaiCost('2026-11-02', '10'));
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'), []);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'), []);
+
+  await collect('2026-11-03T10:10:00.000Z', openaiCostDays(['2026-11-01', '0'], ['2026-11-02', '10']));
+  assert.deepEqual(all('SELECT amount FROM budget_observations'), [{ amount: '10' }]);
+  await collect('2026-11-03T10:20:00.000Z', openaiCostDays(['2026-11-01', '100', 'eur'], ['2026-11-02', '10']));
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'), []);
+  await collect('2026-11-03T10:30:00.000Z', openaiCostDays(['2026-11-01', '91.000000000000000001'], ['2026-11-02', '10']));
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'), [{ amount: '101.000000000000000001' }]);
+});
+
+test('OpenRouter cannot commit a daily budget if historical Activity was withdrawn after assessment', async () => {
+  const { sqlite, db, collect, all } = await fixture('openrouter');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const reports = (date: string, amount: string) => (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/api/v1/credits') return Response.json({ data: { total_credits: '1000', total_usage: '500' } });
+    assert.equal(url.searchParams.get('date'), date);
+    return Response.json({ data: [{ date, model: 'test/model', model_permaslug: 'test/model-v1', endpoint_id: 'fixture',
+      provider_name: 'Fixture', usage: amount, byok_usage_inference: '0', requests: '1', prompt_tokens: '1',
+      completion_tokens: '0', reasoning_tokens: '0', cached_tokens: '0' }] });
+  };
+  await collect('2026-11-02T10:00:00.000Z', reports('2026-11-01', '100'));
+  const target = (await budgetRuleSettings(db)).find(row => row.metricId === 'openrouter.daily_inference_cost')!;
+  assert.ok(target);
+  assert.equal(await saveBudgetRule(db, target, '', '110', false), 'saved');
+  await collect('2026-11-03T10:00:00.000Z', reports('2026-11-02', '5'));
+  assert.deepEqual(all('SELECT amount FROM budget_observations'), [{ amount: '105' }]);
+
+  const observedAt = '2026-11-03T10:20:00.000Z';
+  const job = {connectionId:'c',generation:0,leaseToken:'race',observedAt};
+  const point = { resourceId:'account',metricId:target.metricId,currency:'USD',kind:'cost',unit:'money',source:'api',
+    quality:'actual',completeness:'complete',coverage:'account',value:'15',observedAt,
+    periodStart:'2026-11-02T00:00:00.000Z',periodEnd:'2026-11-03T00:00:00.000Z' } as const;
+  const writes = await thresholdAlertWrites(db,job,'openrouter',[point]);
+  assert.ok(writes.length);
+  // Simulate the final current-point write and ledger rows in the transaction, after an independent
+  // correction of the older day. The cached budget must never advance from the earlier calculation.
+  sqlite.exec("UPDATE connections SET lease_token='race'");
+  sqlite.prepare("UPDATE metric_current SET value='15', observed_at=? WHERE metric_id=?").run(observedAt, target.metricId);
+  sqlite.prepare("UPDATE cost_records SET reported_cost='15', observed_at=? WHERE charge_period_start=? AND metric_id=?")
+    .run(observedAt,point.periodStart,target.metricId);
+  sqlite.prepare("UPDATE openrouter_activity_receipts SET credit_amount='15', observed_at=? WHERE charge_date='2026-11-02'")
+    .run(observedAt);
+  sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+    charge_period_start,charge_period_end,metric_id,scope,grain,completeness,observed_at)
+    VALUES ('c',json_array('openrouter/activity_absence','2026-11-01'),'openrouter/activity_absence','provider_api',
+      'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint','USD',
+      '2026-11-01T00:00:00.000Z','2026-11-02T00:00:00.000Z',?,'account','daily','unknown','2026-11-03T10:19:00.000Z')`)
+    .run(target.metricId);
+  await db.batch(writes);
+  assert.deepEqual(all('SELECT amount FROM threshold_alerts'), []);
+  assert.deepEqual(all('SELECT amount FROM budget_observations'), [{ amount: '105' }]);
+});
+
 test('a missing personal GitHub day on another connection withdraws active readings and cached monthly budgets', async () => {
   const {db,sqlite,collect} = await fixture('github',{username:'reader',githubUserId:'55',apiKey:'synthetic-token'});
   using close = {[Symbol.dispose]:() => sqlite.close()};
@@ -794,19 +873,17 @@ test('dashboard budget uses the collector assessment as of its receipt and keeps
   assert.deepEqual(await reading(dayOne),['waiting',null,null,null]);
   assert.deepEqual(await reading('2026-11-02T13:00:00.000Z'),['stale',null,null,zeroAt]);
   const next = '2026-11-03T10:00:00.000Z';
-  await collect(next,openaiCost('2026-11-02','7.000000000000000002'));
+  await collect(next,openaiCostDays(['2026-11-01','0'],['2026-11-02','7.000000000000000002']));
   assert.deepEqual(await reading(next),['ready','7.000000000000000002','-6.000000000000000001',next]);
   const [{revision}] = all('SELECT revision FROM budget_rules');
   assert.equal(await saveBudgetRule(db,target,String(revision),'20',false),'saved');
   assert.deepEqual(await reading(next),['ready','7.000000000000000002','12.999999999999999998',next]);
-  // An independent historical correction arrives after this assessment.
+  // The independent historical correction updates the normalized ledger, without waiting for a snapshot.
   const correction = '2026-11-03T10:05:00.000Z', refreshed = '2026-11-03T10:10:00.000Z';
-  sqlite.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,currency,kind,value,unit,source,quality,
-    coverage,completeness,observed_at,period_start,period_end)
-    SELECT connection_id,resource_id,metric_id,currency,kind,'2',unit,source,quality,coverage,completeness,?,period_start,period_end
-    FROM observations WHERE kind='cost' AND observed_at=?`).run(correction,zeroAt);
-  assert.deepEqual(await reading(correction),['ready','7.000000000000000002','12.999999999999999998',next]);
-  await collect(refreshed,openaiCost('2026-11-02','7.000000000000000002'));
+  assert.equal(await queueBackfill(db,'c',{first:'2026-11-01',last:'2026-11-01'}),true);
+  await collect(correction,openaiCost('2026-11-01','2'),undefined,correction,'2026-11-01');
+  assert.deepEqual(await reading(correction),['ready','9.000000000000000002','10.999999999999999998',next]);
+  await collect(refreshed,openaiCostDays(['2026-11-01','2'],['2026-11-02','7.000000000000000002']));
   assert.deepEqual(await reading(refreshed),['ready','9.000000000000000002','10.999999999999999998',refreshed]);
   assert.deepEqual(await reading('2026-12-01T00:00:00.000Z'),['waiting',null,null,null]);
   sqlite.exec("UPDATE connections SET status='paused'");
@@ -873,16 +950,10 @@ test('an entire previous UTC month received on day one cannot supply a current-m
   await collect('2026-11-02T10:00:00.000Z',openaiCost('2026-11-01','1'));
   const [target] = await budgetRuleSettings(db);
   assert.equal(await saveBudgetRule(db,target,'','100',false),'saved');
-  const history = sqlite.prepare(`INSERT INTO observations(connection_id,resource_id,metric_id,currency,kind,value,unit,source,
-    quality,coverage,completeness,observed_at,period_start,period_end)
-    VALUES ('c',?,?,'USD','cost','1','money','api','actual','account','complete',?,?,?)`);
-  for (let day = 2; day < 30; day++) {
-    const start = new Date(Date.UTC(2026,10,day)).toISOString();
-    const end = new Date(Date.UTC(2026,10,day + 1)).toISOString();
-    history.run(target.resourceId,target.metricId,end,start,end);
-  }
   const received = '2026-12-01T09:00:00.000Z';
-  await collect(received,openaiCost('2026-11-30','1'));
+  const closed = Array.from({length:30},(_,index): [string,string] =>
+    [new Date(Date.UTC(2026,10,index + 1)).toISOString().slice(0,10),'1']);
+  await collect(received,openaiCostDays(...closed));
   assert.deepEqual(all('SELECT period_start,observed_at,amount FROM budget_observations'),[
     {period_start:'2026-11-01T00:00:00.000Z',observed_at:received,amount:'30'}]);
   const {rows:[rule]} = await loadDashboardBudget(db,{now:new Date(received)});
@@ -949,7 +1020,7 @@ test('daily billing replaces repeat samples and stops at a missing day, independ
 
     await collect('2026-12-02T10:00:00.000Z', openaiCost('2026-12-01', '40'));
     await collect('2026-12-02T11:00:00.000Z', openaiCost('2026-12-01', '45'));
-    await collect('2026-12-03T10:00:00.000Z', openaiCost('2026-12-02', '36'));
+    await collect('2026-12-03T10:00:00.000Z', openaiCostDays(['2026-12-01','45'],['2026-12-02','36']));
     assert.deepEqual(all('SELECT currency, amount, period_start AS periodStart FROM threshold_alerts'), [
       { currency: 'USD', amount: '81', periodStart: '2026-12-01T00:00:00.000Z' }
     ]);

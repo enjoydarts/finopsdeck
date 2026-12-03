@@ -1,6 +1,7 @@
+import { budgetDailyLedgerAmount, budgetDailyLedgerMetrics } from './budget-daily-evidence.ts';
 import { githubPersonalAbsence, githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
-import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 
 export type DashboardBudgetRow = {
@@ -25,50 +26,109 @@ const previewLimit = 8;
 const graceMs = new Map(providerCatalog.filter(provider => !provider.synthetic).flatMap(provider =>
   provider.jobs.filter(job => job.id === 'snapshot').map(job => [provider.id,2_000 * job.intervalSeconds] as const)));
 const providers = JSON.stringify([...graceMs.keys()]);
-type BudgetReading = Omit<DashboardBudgetRow,'difference'|'state'|'periodStart'|'periodEnd'> & {
-  status: string; lastError: string | null; lastAttemptAt: number | null; currentCostAt: string | null
+const ledgerMetric = `(r.metric_id IN (${budgetDailyLedgerMetrics.map(metric => `'${metric}'`).join(',')})
+  AND r.measurement = 'daily' AND r.resource_id = 'account' AND r.coverage = 'account')`;
+type BudgetReading = Omit<DashboardBudgetRow,'amount'|'difference'|'state'|'periodStart'|'periodEnd'|'observedAt'> & {
+  status: string;
+  lastError: string | null;
+  lastAttemptAt: number | null;
+  currentCostAt: string | null;
+  cachedAmount: string | null;
+  cachedAt: string | null;
+  verifiedLedger: number;
+  snapshotAt: string | null;
+  dailyAmounts: string | null;
 };
+
+function totalDailyAmounts(days: string | null): string | null {
+  if (days === null) return null;
+  const amounts = JSON.parse(days) as (string | null)[];
+  if (!amounts.length) return null;
+  let total = '0';
+  for (const amount of amounts) {
+    if (amount === null) return null;
+    total = addDecimal(total,amount);
+  }
+  return total;
+}
 
 export async function loadDashboardBudget(db: D1Database, {now}: {now: Date}): Promise<DashboardBudgetReport> {
   const asOf = now.toISOString();
   const month = utcCalendarMonth(asOf);
-  // The cached daily budget includes all earlier days in its month. A peer can withdraw a constituent day
-  // after assessment, including when an older receipt commits late.
+  const dailyAmount = budgetDailyLedgerAmount({metricId:'p.metricId',connectionId:'p.connectionId',
+    currency:'p.currency',start:'d.start',end:'d.end',asOf:'?3'});
+  // The same-generation assessment establishes that the saved rule has been collected.
+  // An OpenRouter backfill can move metric_current forward without refreshing the snapshot.
+  // A GitHub peer can withdraw any constituent day, including when an older receipt commits late.
   const {results} = await db.prepare(`
-    SELECT r.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId, c.status,
-      r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold,
-      c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt, m.observed_at AS currentCostAt,
-      a.amount, a.observed_at AS observedAt
-    FROM budget_rules r CROSS JOIN connections c ON c.id = r.connection_id
-    LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
-      AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
-      AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
-    LEFT JOIN budget_observations a ON a.connection_id = m.connection_id AND a.resource_id = m.resource_id
-      AND a.metric_id = m.metric_id AND a.currency = m.currency AND a.coverage = m.coverage AND a.measurement = r.measurement
-      AND a.generation = c.generation AND a.period_start = ?1 AND a.period_end = ?2 AND a.observed_at BETWEEN ?1 AND ?3
-      AND m.observed_at = a.observed_at AND m.value = a.point_value AND m.period_start = a.point_period_start
-      AND m.period_end = a.point_period_end AND m.provider_updated_at IS a.point_provider_updated_at
-      AND (m.metric_id <> '${githubPersonalMeteredMetric}' OR m.resource_id NOT GLOB 'user/*' OR m.coverage <> 'account' OR m.currency <> 'USD' OR NOT EXISTS (
-        SELECT 1 FROM cost_records absent WHERE ${githubPersonalAbsence('absent')}
-          AND absent.resource_id = m.resource_id AND absent.charge_period_start BETWEEN a.period_start AND a.point_period_start
-          AND absent.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',absent.charge_period_start,'+1 day')
-          AND absent.observed_at <= ?3 AND (absent.observed_at >= a.observed_at OR
-            (absent.charge_period_start < a.point_period_start AND NOT EXISTS (
-              SELECT 1 FROM observations day WHERE day.connection_id = m.connection_id AND day.resource_id = m.resource_id
-                AND day.metric_id = m.metric_id AND day.currency = m.currency AND day.coverage = m.coverage
-                AND day.period_start = absent.charge_period_start AND day.period_end = absent.charge_period_end
-                AND day.kind = 'cost' AND day.unit = 'money' AND day.source = 'api' AND day.quality = 'actual'
-                AND day.completeness = 'complete' AND day.observed_at > absent.observed_at AND day.observed_at < a.observed_at)))))
-    WHERE c.provider_id IN (SELECT value FROM json_each(?4))
-    ORDER BY r.connection_id, r.resource_id, r.metric_id, r.currency LIMIT ?5
+    WITH RECURSIVE days(start,end) AS (
+      VALUES (?1,strftime('%Y-%m-%dT%H:%M:%fZ',?1,'+1 day'))
+      UNION ALL
+      SELECT end,strftime('%Y-%m-%dT%H:%M:%fZ',end,'+1 day') FROM days WHERE end < ?2
+      LIMIT 31
+    ), candidates AS MATERIALIZED (
+      SELECT r.connection_id AS connectionId, c.label AS connectionLabel, c.provider_id AS providerId, c.status,
+        r.resource_id AS resourceId, r.metric_id AS metricId, r.currency, r.threshold,
+        c.last_error AS lastError, c.last_attempt_at AS lastAttemptAt,
+        CASE WHEN NOT (${ledgerMetric}) OR m.observed_at = c.last_collected_at THEN m.observed_at END AS currentCostAt,
+        a.amount AS cachedAmount, a.observed_at AS cachedAt, m.period_start AS pointStart, m.period_end AS pointEnd,
+        ${ledgerMetric} AS verifiedLedger,
+        CASE WHEN ${ledgerMetric} AND a.observed_at <= m.observed_at
+          AND m.period_start >= ?1 AND m.period_start < ?2
+          AND m.period_start = strftime('%Y-%m-%dT00:00:00.000Z',m.period_start,'+0 days')
+          AND m.period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.period_start,'+1 day')
+          THEN CASE WHEN c.last_collected_at BETWEEN a.observed_at AND m.observed_at
+            AND (c.last_collected_at = m.observed_at OR EXISTS (
+              SELECT 1 FROM observations snapshot INDEXED BY observations_snapshot_period WHERE snapshot.connection_id = m.connection_id
+                AND snapshot.resource_id = m.resource_id AND snapshot.metric_id = m.metric_id AND snapshot.currency = m.currency
+                AND snapshot.observed_at = c.last_collected_at AND snapshot.period_start = m.period_start AND snapshot.period_end = m.period_end
+                AND snapshot.source = 'api' AND snapshot.kind = 'cost' AND snapshot.unit = 'money'
+                AND snapshot.coverage = 'account' AND snapshot.quality = 'actual' AND snapshot.completeness = 'complete'
+            )) THEN c.last_collected_at
+            WHEN m.period_start = a.point_period_start AND m.period_end = a.point_period_end THEN a.observed_at END
+          END AS snapshotAt
+      FROM budget_rules r CROSS JOIN connections c ON c.id = r.connection_id
+      LEFT JOIN metric_current m ON m.connection_id = r.connection_id AND m.resource_id = r.resource_id
+        AND m.metric_id = r.metric_id AND m.currency = r.currency AND m.coverage = r.coverage AND c.status <> 'paused' AND m.observed_at <= ?3
+        AND m.source = 'api' AND m.kind = 'cost' AND m.unit = 'money' AND m.quality = 'actual' AND m.completeness = 'complete'
+      LEFT JOIN budget_observations a ON a.connection_id = m.connection_id AND a.resource_id = m.resource_id
+        AND a.metric_id = m.metric_id AND a.currency = m.currency AND a.coverage = m.coverage AND a.measurement = r.measurement
+        AND a.generation = c.generation AND a.observed_at <= ?3
+        AND (${ledgerMetric} OR (a.period_start = ?1 AND a.period_end = ?2 AND a.observed_at >= ?1
+          AND m.observed_at = a.observed_at AND m.value = a.point_value AND m.period_start = a.point_period_start
+          AND m.period_end = a.point_period_end AND m.provider_updated_at IS a.point_provider_updated_at
+          AND (m.metric_id <> '${githubPersonalMeteredMetric}' OR m.resource_id NOT GLOB 'user/*' OR m.coverage <> 'account' OR m.currency <> 'USD' OR NOT EXISTS (
+            SELECT 1 FROM cost_records absent WHERE ${githubPersonalAbsence('absent')}
+              AND absent.resource_id = m.resource_id AND absent.charge_period_start BETWEEN a.period_start AND a.point_period_start
+              AND absent.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',absent.charge_period_start,'+1 day')
+              AND absent.observed_at <= ?3 AND (absent.observed_at >= a.observed_at OR
+                (absent.charge_period_start < a.point_period_start AND NOT EXISTS (
+                  SELECT 1 FROM observations day WHERE day.connection_id = m.connection_id AND day.resource_id = m.resource_id
+                    AND day.metric_id = m.metric_id AND day.currency = m.currency AND day.coverage = m.coverage
+                    AND day.period_start = absent.charge_period_start AND day.period_end = absent.charge_period_end
+                    AND day.kind = 'cost' AND day.unit = 'money' AND day.source = 'api' AND day.quality = 'actual'
+                    AND day.completeness = 'complete' AND day.observed_at > absent.observed_at AND day.observed_at < a.observed_at)))))))
+      WHERE c.provider_id IN (SELECT value FROM json_each(?4))
+      ORDER BY r.connection_id, r.resource_id, r.metric_id, r.currency LIMIT ?5
+    )
+    SELECT p.connectionId, p.connectionLabel, p.providerId, p.status, p.resourceId, p.metricId, p.currency, p.threshold,
+      p.lastError, p.lastAttemptAt, p.currentCostAt, p.cachedAmount, p.cachedAt, p.verifiedLedger, p.snapshotAt,
+      CASE WHEN p.pointEnd = substr(p.snapshotAt,1,10) || 'T00:00:00.000Z'
+        AND p.snapshotAt = strftime('%Y-%m-%dT%H:%M:%fZ',p.snapshotAt,'+0 seconds')
+        THEN (SELECT json_group_array(${dailyAmount}) FROM days d WHERE d.start <= p.pointStart) END AS dailyAmounts
+    FROM candidates p ORDER BY p.connectionId, p.resourceId, p.metricId, p.currency
   `).bind(month.periodStart,month.periodEnd,asOf,providers,previewLimit + 1).all<BudgetReading>();
-  const rows = results.map(({status,lastError,lastAttemptAt,currentCostAt,amount,observedAt,...rule}): DashboardBudgetRow => {
+  const rows = results.map(({status,lastError,lastAttemptAt,currentCostAt,cachedAmount,cachedAt,verifiedLedger,snapshotAt,dailyAmounts,...rule}): DashboardBudgetRow => {
+    const live = verifiedLedger === 1;
+    const amount = live ? totalDailyAmounts(dailyAmounts) : cachedAmount;
+    const observedAt = live ? amount === null ? null : snapshotAt : cachedAt;
+    const currentReceipt = snapshotAt ?? currentCostAt;
     let state: DashboardBudgetRow['state'] = 'waiting';
     if (status === 'paused') state = 'paused';
     // A partial snapshot can successfully measure this cost while an unrelated API fails.
     else if ((status === 'partial' || status === 'pending') && lastError &&
       (lastAttemptAt === null || (lastAttemptAt <= now.getTime() &&
-        (currentCostAt === null || Date.parse(currentCostAt) < lastAttemptAt)))) {
+        (currentReceipt === null || Date.parse(currentReceipt) < lastAttemptAt)))) {
       state = 'collection_error';
     }
     else if (observedAt !== null && amount !== null) {

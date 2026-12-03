@@ -732,7 +732,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ? [...Map.groupBy(points,point => point.observedAt)] : [[job.observedAt,points] as const];
   const alertWrites = await Promise.all(alertInputs.flatMap(([observedAt,measured]) => [
     balanceAlertWrites(DB,{...job,observedAt},measured),
-    thresholdAlertWrites(DB,{...job,observedAt},target.providerId,measured)
+    thresholdAlertWrites(DB,{...job,observedAt},target.providerId,measured,records)
   ]));
   writes.push(...alertWrites.flat());
   for (const encoded of jsonBatches(resources ?? [],resource => resource)) {

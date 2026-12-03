@@ -8,6 +8,7 @@ Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account
 | Balance depletion forecast | Experimental | Conditional USD runway from the current Credits snapshot and seven complete UTC days of matched account Activity on the same connection. |
 | Reported spend and usage | Experimental | OpenRouter credit spend, external-provider BYOK inference, request count and four token counts for the previous completed UTC day. |
 | Cost changes | Experimental | Saved daily USD credit spend for one connection, with inference-provider, model-version and project contributions where evidence is available. |
+| Monthly budget progress and alerts | Experimental | Saved account Activity credit spend in USD, using the same daily ledger evidence as cost comparison. |
 | History | Experimental | Activity import for a selected date in the latest 30 completed UTC days. |
 | Invoice reconciliation, allowances, pricing and native FOCUS | Planned | The two collected reports supply neither payable invoice lines nor configured allowance quantities. |
 
@@ -45,6 +46,12 @@ Costs, Overview, REST and MCP compare the reported USD credit usage for one save
 Migration `0083` stores one replaceable receipt per connection and requested UTC day. A successful empty response or conflicting amounts at the same receipt timestamp write a compact ledger marker without an amount. It supersedes the earlier active daily evidence in the ledger, charts, project costs and monthly budget calculations. Partial HTTP responses, duplicated JSON members and explicit continuation indicators are rejected. Evidence exports retain the original observations. A failed read preserves the earlier receipt. A later complete response can restore the day, including a reported zero. Backfill updates a same-date current snapshot and retains older dates in history. Signed amounts and differences retain their precision. [Migration](../../packages/db/migrations/0083_openrouter_activity_receipts.sql)
 
 Each dimension groups the same Activity `usage` by either `provider_name` or `model_permaslug`. The saved detail must match the amount and receipt time for every day before it supplies contributions. Collection limits daily detail to 128 items per dimension and 16 KiB of serialized detail. Missing detail or report limits can withhold either breakdown while preserving eligible account totals and project contributions. Project contributions use the existing effective-dated rules. Collection continues to use only the existing Credits and Activity reads. [Activity fields](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint.md)
+
+### Monthly budget evidence
+
+After the first complete assessment for the current connection credentials, Overview uses one eligible USD credit spend amount per UTC day for the saved connection, from the start of the month through the latest eligible snapshot's Activity date. A corrected historical reading updates the budget amount and difference on the next page load. An empty receipt withholds both values and keeps the rule's limit visible. A later report of zero restores coverage. The cost metric represents Activity `usage`, which measures OpenRouter credits spent.
+
+Normal collection rechecks each day's eligible USD amount in the D1 transaction before saving the assessment and any new threshold alert. The local Worker exercises exact corrections, withholding, explicit-zero restoration and the next normal collection through the history and manual collection routes with synthetic Credits and Activity responses. [Monthly budget Worker integration](../../apps/web/integration/monthly-budget-ledger.test.mjs)
 
 ## Balance depletion forecast
 

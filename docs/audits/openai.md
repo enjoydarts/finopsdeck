@@ -17,6 +17,7 @@ At 13:03 UTC an authenticated snapshot requested 31 complete UTC days. The ledge
 | Historical date selection | Experimental | Tests request specific closed UTC days, preserve precision and reject wrong-day responses. |
 | Project and line-item cost breakdown | Experimental | An administrator can request a dated comparison on a saved connection. Tests use synthetic OpenAI responses. An authorized organization-level comparison remains open. |
 | Saved organization cost comparison | Experimental | Uses two complete UTC windows of ungrouped, saved daily costs for one connection and each original currency. Fixture evidence covers revisions, empty days, exact amounts and connection isolation. |
+| Monthly budget progress and alerts | Experimental | One saved organization connection and original currency, using the same daily cost revisions and absences as cost comparison. |
 
 The organization's billing plan was unavailable. Scale Tier can produce model usage with zero project spend because the subscription charge is attributed to the organization. To compare values, use **Organization analytics → Spend** or **Usage**, select the same UTC date and clear project and API-source filters. Each organization has its own reports, and recent activity can arrive late. [Usage and Spend dashboard](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)
 
@@ -54,6 +55,12 @@ Reviewed on 2026-12-03. In **Costs → Compare cost changes**, select OpenAI and
 An explicit zero participates in calculations. Every compared day must have one complete amount in the selected original currency. If results switch currency for a date, the older currency becomes unavailable. An equally recent conflict leaves a gap. A successfully read window that leaves a previously measured date without an amount records that absence for the comparison. A failed read preserves earlier evidence. The comparison uses recognized legacy daily ledger values where no newer absence or replacement is available. Local project weights apply at each daily cutoff. OpenAI's project and line-item groups remain available on the connection's on-demand report. [Cost comparison rules](../billing-coverage.md#cost-changes)
 
 The comparison stores no separate amounts and leaves issued-invoice posting and FOCUS cost axes to their existing sources. Migration `0072` adds a bounded UTC day index and sparse missing-day receipts. A completed snapshot supplies up to 31 dates to one guarded D1 statement. An absence already covering the stored amount needs no further write. The day-range query reads the selected connection and both windows, with the existing 512-row report limit. There are no new OpenAI requests, collection jobs, or Cloudflare products. Reconciliation with an authorized OpenAI organization remains open.
+
+### Monthly budget evidence
+
+After the first complete assessment for the current connection credentials, Overview uses the daily organization cost ledger from the UTC month start through the latest eligible snapshot's charge day. For each day, it selects the latest eligible revision before checking the rule's original currency, ties and recorded absences. Signed adjustments and explicit zero retain their exact values. A corrected amount can change the displayed remainder immediately. When a withdrawal or a currency change removes a day's eligible amount, the limit stays visible and the amount and difference become unavailable.
+
+During collection, a historical day returned in the same snapshot can supply a budget amount. The existing D1 batch rechecks every day's currency and exact amount before saving the assessment and any new threshold alert. History imports can change the Overview without generating a threshold alert. The local Worker exercises the saved rule, history correction, withdrawal, explicit-zero restoration and full snapshot assessment with synthetic organization responses. [Monthly budget Worker integration](../../apps/web/integration/monthly-budget-ledger.test.mjs)
 
 ## Month-end reported cost forecast
 
