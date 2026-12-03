@@ -571,7 +571,7 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
@@ -1369,7 +1369,8 @@
           "enum": [
             "oci",
             "anthropic",
-            "cloudflare"
+            "cloudflare",
+            "openrouter"
           ],
           "default": "oci"
         },
@@ -1382,7 +1383,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI or Cloudflare connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter."
+        "description": "Select one saved OCI, Cloudflare, or OpenRouter connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter."
       },
       "CostAnomalyDate": {
         "name": "date",
@@ -1391,7 +1392,7 @@
           "type": "string",
           "format": "date"
         },
-        "description": "Cloudflare only. Select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day."
+        "description": "For Cloudflare or OpenRouter, select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -3050,6 +3051,197 @@
         },
         "additionalProperties": false
       },
+      "OpenRouterAnomalyGroupReport": {
+        "type": "object",
+        "required": [
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenRouterCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "observedAt",
+          "assessment",
+          "details"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "adjustment",
+              "withdrawn",
+              "unverified",
+              "missing"
+            ]
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When FinOpsDeck received the candidate Activity evidence, when available."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly"
+          },
+          "details": {
+            "type": "object",
+            "required": [
+              "state",
+              "providers",
+              "models"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "unavailable",
+                  "not_applicable"
+                ]
+              },
+              "providers": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenRouterAnomalyGroupReport"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "models": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OpenRouterAnomalyGroupReport"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "OpenRouterCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "openrouter"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenRouterCostAnomalySeries"
+            },
+            "maxItems": 1,
+            "description": "One USD credit usage series for the selected connection."
+          }
+        },
+        "additionalProperties": false
+      },
       "CostAnomalyReport": {
         "oneOf": [
           {
@@ -3060,6 +3252,9 @@
           },
           {
             "$ref": "#/components/schemas/CloudflareCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/OpenRouterCostAnomalyReport"
           }
         ]
       },

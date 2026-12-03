@@ -13,6 +13,7 @@ import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/ser
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
+import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../../../packages/pricing/src/cost-changes.ts';
 
@@ -45,13 +46,16 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
       const [dateInput,...extraDates] = query.getAll('date');
       if (extraProviders.length || extraDates.length || query.getAll('connectionId').length > 1 ||
         [...query.keys()].some(key => !['provider','connectionId','date'].includes(key)) ||
-        provider !== 'cloudflare' && dateInput !== undefined ||
         !z.uuid().optional().safeParse(connectionId).success) return invalid();
-      if (provider === 'cloudflare') {
-        const date = cloudflareCostAnomalyDate(dateInput,now);
+      if (provider === 'openrouter' || provider === 'cloudflare') {
+        const [parseDate, load] = provider === 'openrouter'
+          ? [openRouterCostAnomalyDate, loadOpenRouterCostAnomalies] as const
+          : [cloudflareCostAnomalyDate, loadCloudflareCostAnomalies] as const;
+        const date = parseDate(dateInput, now);
         if (!date) return invalid();
-        return json({ data: await loadCloudflareCostAnomalies(db,now,{connectionId:connectionId?.toLowerCase(),date}), meta: {asOf} });
+        return json({ data: await load(db, now, { connectionId: connectionId?.toLowerCase(), date }), meta: { asOf } });
       }
+      if (dateInput !== undefined) return invalid();
       if (provider === 'oci') {
         return json({ data: await loadOciCostAnomalies(db, now, connectionId?.toLowerCase()), meta: { asOf } });
       }

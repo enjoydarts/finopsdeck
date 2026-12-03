@@ -46,6 +46,13 @@
   });
   let cloudflareAnomalyHref = $derived('/costs?' +
     new URLSearchParams([['cloudflareAnomaly','1'],...cloudflareScopeParams]) + '#cloudflare-cost-anomaly-title');
+  let openrouterScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    for (const field of ['openrouterAnomaly','openrouterConnection','openrouterDate']) params.delete(field);
+    return [...params];
+  });
+  let openrouterAnomalyHref = $derived(data.openrouterPanel ? '#openrouter-cost-anomaly-title' : '/costs?' +
+    new URLSearchParams([['openrouterAnomaly','1'],...openrouterScopeParams]) + '#openrouter-cost-anomaly-title');
 
   function incidentPageHref(index: number, cursor?: string | null) {
     const query = new URLSearchParams(costsQuery);
@@ -81,6 +88,8 @@
   <div class="action-row">
     <a class="button button-secondary" href={cloudflareAnomalyHref}
       data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.cloudflareTitle')}</a>
+    <a class="button button-secondary" href={openrouterAnomalyHref}
+      data-openrouter-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.openRouterTitle')}</a>
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
@@ -92,6 +101,11 @@
     {@const {report,choices,selected,...scope} = data.cloudflarePanel}
     <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
       cloudflare={{...scope,scopeParams:cloudflareScopeParams}} />
+  {/if}
+  {#if data.openrouterPanel}
+    {@const {report,choices,selected,...scope} = data.openrouterPanel}
+    <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
+      openrouter={{...scope,scopeParams:openrouterScopeParams}} />
   {/if}
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />

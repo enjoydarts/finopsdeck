@@ -1,6 +1,6 @@
 # OpenRouter provider audit
 
-Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account-wide collection, cost comparison and balance forecasting. An authenticated comparison with OpenRouter Activity, credit balances and billing documents remains pending. Plan coverage and the publication timing of completed daily reports remain unverified. [Verification criteria](README.md)
+Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account-wide collection, cost comparison, anomaly review and balance forecasting. An authenticated comparison with OpenRouter Activity, credit balances and billing documents remains pending. Plan coverage and the publication timing of completed daily reports remain unverified. [Verification criteria](README.md)
 
 | Capability | Stage | Coverage |
 | --- | --- | --- |
@@ -8,6 +8,7 @@ Reviewed 2026-12-03. **Experimental.** Synthetic HTTP responses exercise account
 | Balance depletion forecast | Experimental | Conditional USD runway from the current Credits snapshot and seven complete UTC days of matched account Activity on the same connection. |
 | Reported spend and usage | Experimental | OpenRouter credit spend, external-provider BYOK inference, request count and four token counts for the previous completed UTC day. |
 | Cost changes | Experimental | Saved daily USD credit spend for one connection, with inference-provider, model-version and project contributions where evidence is available. |
+| Credit spend anomaly review | Experimental | Saved daily USD credit spend for one connection, with separate inference-provider and model-version assessments when matching evidence covers the baseline. |
 | Monthly budget progress and alerts | Experimental | Saved account Activity credit spend in USD, using the same daily ledger evidence as cost comparison. |
 | History | Experimental | Activity import for a selected date in the latest 30 completed UTC days. |
 | Invoice reconciliation, allowances, pricing and native FOCUS | Planned | The two collected reports supply neither payable invoice lines nor configured allowance quantities. |
@@ -52,6 +53,16 @@ Each dimension groups the same Activity `usage` by either `provider_name` or `mo
 After the first complete assessment for the current connection credentials, Overview uses one eligible USD credit spend amount per UTC day for the saved connection, from the start of the month through the latest eligible snapshot's Activity date. A corrected historical reading updates the budget amount and difference on the next page load. An empty receipt withholds both values and keeps the rule's limit visible. A later report of zero restores coverage. The cost metric represents Activity `usage`, which measures OpenRouter credits spent.
 
 Normal collection rechecks each day's eligible USD amount in the D1 transaction before saving the assessment and any new threshold alert. The local Worker exercises exact corrections, withholding, explicit-zero restoration and the next normal collection through the history and manual collection routes with synthetic Credits and Activity responses. [Monthly budget Worker integration](../../apps/web/integration/monthly-budget-ledger.test.mjs)
+
+## Credit spend anomaly review
+
+In **Costs**, open **OpenRouter credit spend anomalies** and choose a saved connection and completed UTC date. The default is the previous UTC day. The review uses the preceding 28 UTC dates and needs at least seven comparable daily amounts. The selected day and baseline use the same connection and exact original USD `usage` values. The saved Activity receipt and normalized cost record must agree on scope, interval, amount and observation time. A reported zero qualifies. A missing, withdrawn or unverified amount leaves a gap. A verified negative amount stays visible and is excluded as an adjustment. [Activity fields](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint.md) · [REST and MCP](../api.md)
+
+The assessment uses the saved USD absolute and relative thresholds, the baseline median and median absolute deviation. The evidence link opens the dashboard with the selected source UTC dates preserved across display time zones. It reports expected spend, observed spend, the difference and dates supporting a new expense, spike or sustained increase. Inference-provider and model-version amounts are assessed independently. Each group needs an explicit amount on every comparable account date. A group can show an increase while total account spend is stable. Findings identify the affected reported group. The cause needs further evidence.
+
+The review reads up to 29 date keys from the saved receipts and cost ledger. It reads up to 64 KiB of matching breakdowns when the account is assessable, and scores up to 32 candidate groups and returns up to five findings per dimension. Missing or exceeded detail leaves the account assessment available. The group query returns at most 64 KiB of matching evidence from D1 to the Worker. Older saved dates remain reviewable. OpenRouter's 30-day window applies to new Activity requests. The review adds no collection requests, writes, schedules, migrations or Queue operations. [Activity retention](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint.md)
+
+OpenRouter's Activity contract specifies USD credit consumption and a completed UTC date. The report has no publication watermark or positive adjustment classification. A later revision can change the evaluation. Credit purchases, invoice charges, separate external-provider BYOK spend and remaining balances are outside the assessed amount. Automated incident delivery and live reconciliation remain open. [Activity schema](https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint.md) · [OpenRouter billing support](https://openrouter.ai/support/#credit-and-billing-systems)
 
 ## Balance depletion forecast
 

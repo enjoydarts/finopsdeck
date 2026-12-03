@@ -141,7 +141,8 @@ export function openRouterActivityWrites(db:D1Database,job:{connectionId:string;
   return statements;
 }
 
-export async function loadOpenRouterActivityBreakdowns(db:D1Database,connectionId:string,receipts:readonly DailyCostReading[]) {
+export async function loadOpenRouterActivityBreakdowns(db:D1Database,connectionId:string,
+  receipts:readonly Pick<DailyCostReading,'currency'|'date'|'observedAt'|'amount'>[],maxBytes = maximumComparisonBytes) {
   const empty = {providers:null,models:null};
   if (!receipts.length || receipts.length > 62 || receipts.some(row=>row.currency !== 'USD' || !validAmount(row.amount))) return empty;
   const {results} = await db.prepare(`WITH requested AS (
@@ -153,7 +154,7 @@ export async function loadOpenRouterActivityBreakdowns(db:D1Database,connectionI
     ), total AS (SELECT count(*) AS rows,sum(length(CAST(breakdowns AS BLOB))) AS bytes FROM matched)
     SELECT position,breakdowns FROM matched CROSS JOIN total WHERE rows=?3 AND bytes<=?4 ORDER BY position`)
     .bind(JSON.stringify(receipts.map(({date,observedAt,amount})=>[date,observedAt,addDecimal(amount,'0')])),connectionId,
-      receipts.length,maximumComparisonBytes).all<{position:number;breakdowns:string|null}>();
+      receipts.length,maxBytes).all<{position:number;breakdowns:string|null}>();
   if (results.length !== receipts.length) return empty;
   const dimensions = (dimension:Dimension,index:0|1):Detail[][]|null => {
     const prefix = dimension === 'providers' ? 'provider/' : 'model/';

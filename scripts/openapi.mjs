@@ -50,6 +50,8 @@ const dtoFiles = {
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
     'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
+  'apps/web/src/lib/server/openrouter-cost-anomalies.ts': ['OpenRouterCostAnomalyReport', 'OpenRouterCostAnomalySeries',
+    'OpenRouterAnomalyGroupReport'],
   'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
@@ -304,7 +306,21 @@ const cloudflareCostAnomalyReport = refine(cloudflareCostAnomaly, {
   date, sourceRef: { ...text, format: 'uri' },
   series: { ...cloudflareCostAnomaly.properties.series, maxItems: 16 }
 });
-const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'), ref('CloudflareCostAnomalyReport')] };
+const openRouterGroups = dtoSchemas.OpenRouterAnomalyGroupReport;
+const openRouterAnomalyGroupReport = refine(openRouterGroups, {
+  present: integers(0, 32), comparable: integers(0, 32), anomalous: integers(0, 32),
+  findings: { ...openRouterGroups.properties.findings, maxItems: 5 }
+});
+const openRouterCostAnomalySeries = refine(dtoSchemas.OpenRouterCostAnomalySeries, {
+  observedAt: { ...nullable(utc), description: 'When FinOpsDeck received the candidate Activity evidence, when available.' }
+});
+const openRouterCostAnomaly = dtoSchemas.OpenRouterCostAnomalyReport;
+const openRouterCostAnomalyReport = refine(openRouterCostAnomaly, {
+  date, sourceRef: { ...text, format: 'uri' },
+  series: { ...openRouterCostAnomaly.properties.series, maxItems: 1, description: 'One USD credit usage series for the selected connection.' }
+});
+const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
+  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport')] };
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -408,6 +424,9 @@ const schema = {
   CloudflareCostAnomalyZoneReport: cloudflareCostAnomalyZoneReport,
   CloudflareCostAnomalySeries: cloudflareCostAnomalySeries,
   CloudflareCostAnomalyReport: cloudflareCostAnomalyReport,
+  OpenRouterAnomalyGroupReport: openRouterAnomalyGroupReport,
+  OpenRouterCostAnomalySeries: openRouterCostAnomalySeries,
+  OpenRouterCostAnomalyReport: openRouterCostAnomalyReport,
   CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
@@ -476,7 +495,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
@@ -555,16 +574,16 @@ const document = {
         description: 'Select historical allocations for this project. Requires from and to.'
       },
       CostAnomalyProvider: {
-        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic', 'cloudflare'), default: 'oci' },
+        name: 'provider', in: 'query', schema: { ...choices('oci', 'anthropic', 'cloudflare', 'openrouter'), default: 'oci' },
         description: 'Provider whose stored costs are evaluated.'
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI or Cloudflare connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI, Cloudflare, or OpenRouter connection. Omit to evaluate the sole saved connection for that provider. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'Cloudflare only. Select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day.'
+        description: 'For Cloudflare or OpenRouter, select a closed UTC date in YYYY-MM-DD form. Defaults to the previous UTC day.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

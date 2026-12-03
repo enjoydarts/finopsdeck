@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
 import { encryptCredentials } from '../../../packages/core/src/security.ts';
 
@@ -20,8 +21,19 @@ const selected = '0a000000-0000-4000-8000-000000000001';
 const other = '0a000000-0000-4000-8000-000000000002';
 const apiKey = 'synthetic-openrouter-management-key';
 const exactAmount = '6.250000000000000001';
+const anomalyBaselineDates = ['2026-02-23','2026-02-24','2026-02-25','2026-02-26'];
+const zeroDate = '2026-02-27';
+const offsetRows = [
+  ['vendor/chat-202611','Inference North','4.000000000000000001'],
+  ['vendor/embed-202612','Inference/West','0.25']
+];
 const reportRows = {
   [previousMonth]: [['vendor/chat-202611', 'Inference North', '0.25']],
+  ...Object.fromEntries(anomalyBaselineDates.map(date=>[date,[
+    ['vendor/chat-202611', 'Inference North', '1.25'],
+    ['vendor/embed-202612', 'Inference/West', '3']
+  ]])),
+  [zeroDate]: [['vendor/chat-202611', 'Inference North', '0']],
   [previous]: [['vendor/chat-202611', 'Inference North', '1.25']],
   [current]: [['vendor/chat-202611', 'Inference North', exactAmount],
     ['vendor/chat-202611', 'Inference/West', '0.25'], ['vendor/embed-202612', 'Inference/West', '0.5']]
@@ -39,9 +51,9 @@ function workerFixture(entrypoint) {
       static now() { return now; }
     };
     const clocked = handler => async (event,env,ctx) => {
-      const fixture = await env.DB.prepare('SELECT at_ms,empty FROM fixture_state').first();
+      const fixture = await env.DB.prepare('SELECT at_ms,activity_mode FROM fixture_state').first();
       now = fixture.at_ms;
-      return binding.run({db:env.DB,empty:fixture.empty},()=>worker[handler](event,env,ctx));
+      return binding.run({db:env.DB,activityMode:fixture.activity_mode},()=>worker[handler](event,env,ctx));
     };
     export default {...worker,fetch:clocked('fetch'),queue:clocked('queue')};
 
@@ -49,7 +61,7 @@ function workerFixture(entrypoint) {
     globalThis.fetch = async (input,init) => {
       const request = new Request(input,init);
       const url = new URL(request.url);
-      const {db,empty} = binding.getStore();
+      const {db,activityMode} = binding.getStore();
       await db.prepare('INSERT INTO fixture_reads VALUES (?)').bind(url.pathname+url.search).run();
       if (request.method !== 'GET' || url.origin !== 'https://openrouter.ai' ||
           request.headers.get('authorization') !== ${JSON.stringify('Bearer '+apiKey)}) {
@@ -62,8 +74,12 @@ function workerFixture(entrypoint) {
       if (url.pathname !== '/api/v1/activity' || url.search !== '?date='+date || !reportRows[date]) {
         throw new Error('Unexpected OpenRouter Activity date or scope');
       }
-      if (empty && date === ${JSON.stringify(current)}) return Response.json({data:[]});
-      const rows = reportRows[date].map(([version,provider,usage],index) => {
+      let activity = reportRows[date];
+      if (date === ${JSON.stringify(current)}) {
+        if (activityMode === 'withdrawn') activity = [];
+        if (activityMode === 'offset') activity = ${JSON.stringify(offsetRows)};
+      }
+      const rows = activity.map(([version,provider,usage],index) => {
         const row = {date:date+' 00:00:00', model:version.replace(/-\\d+$/,''), model_permaslug:version,
           endpoint_id:'synthetic-'+index, provider_name:provider, byok_usage_inference:20,
           requests:1, prompt_tokens:2, completion_tokens:3, reasoning_tokens:4, cached_tokens:5};
@@ -75,7 +91,7 @@ function workerFixture(entrypoint) {
   `;
 }
 
-test('OpenRouter Activity history compares exact USD on Costs, Overview, REST and MCP and applies empty reimports', {timeout:45_000}, async () => {
+test('OpenRouter Activity history compares exact USD on Costs, Overview, REST and MCP and applies empty reimports', {timeout:45_000}, async t => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-openrouter-compare-'));
@@ -98,10 +114,10 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
       await DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
     }
     await DB.batch([
-      DB.prepare('CREATE TABLE fixture_state (at_ms INTEGER NOT NULL,empty INTEGER NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_state (at_ms INTEGER NOT NULL,activity_mode TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_reads (path TEXT NOT NULL)')
     ]);
-    await DB.prepare('INSERT INTO fixture_state VALUES (?,0)').bind(Date.parse(fixtureNow)).run();
+    await DB.prepare("INSERT INTO fixture_state VALUES (?,'initial')").bind(Date.parse(fixtureNow)).run();
     const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
     const setup = await request('/setup',{method:'POST',headers:{origin:base,accept:'text/html'},
       body:new URLSearchParams({setupToken,password:token(),locale:'en',timeZone:'UTC',displayCurrency:'USD'})});
@@ -202,8 +218,8 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     assert.equal((await rest({...args,connectionId:other})).state,'unavailable');
     assert.match(await browser('/costs/changes'+query),/<select name="connectionId"/);
 
-    const changeFixture = empty => DB.prepare('UPDATE fixture_state SET at_ms=at_ms+60000,empty=?').bind(empty).run();
-    await changeFixture(1);
+    const changeFixture = mode => DB.prepare('UPDATE fixture_state SET at_ms=at_ms+60000,activity_mode=?').bind(mode).run();
+    await changeFixture('withdrawn');
     await importDay(current);
     const gap = await rest();
     assert.equal(gap.state,'unavailable');
@@ -214,17 +230,145 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     assert.deepEqual(await currentCosts('exports'), [['openrouter.daily_byok_inference_cost','60'], ...reportedSpend]);
     assert.doesNotMatch(await browser('/costs/changes'+query),/vendor\/embed-202612/);
 
-    await changeFixture(0);
+    await changeFixture('initial');
     await importDay(current);
     assert.deepEqual(await rest(), initial);
     assert.deepEqual(await mcp(), initial);
     assert.deepEqual(await currentCosts(), reportedSpend);
 
-    await changeFixture(0);
+    await changeFixture('initial');
     await importDay(current);
     assert.deepEqual(await currentCosts(), reportedSpend);
     assert.deepEqual((await DB.prepare('SELECT path FROM fixture_reads ORDER BY rowid').all()).results.map(row=>row.path),
       [previousMonth,previous,current,current,current,current].flatMap(date=>['/api/v1/credits','/api/v1/activity?date='+date]));
+
+    await t.test('saved OpenRouter Activity supports daily spend assessment across Costs, REST and MCP',async () => {
+      for (const date of [...anomalyBaselineDates,zeroDate]) await importDay(date);
+      const anomalyArgs = {provider:'openrouter',connectionId:selected,date:current};
+      const anomalyPath = '/api/v1/cost-anomalies';
+      const anomalyApi = args => anomalyPath+'?'+new URLSearchParams(args);
+      const reviewPath = (date = current,connectionId = selected) => '/costs?'+new URLSearchParams({
+        openrouterAnomaly:'1',openrouterConnection:connectionId,openrouterDate:date
+      });
+      const openapi = JSON.parse(await readFile(new URL('../../../docs/openapi.json',import.meta.url),'utf8'));
+      const schema = openapi.paths[anomalyPath].get.responses['200'].content['application/json'].schema;
+      const validate = new AjvJsonSchemaValidator().getValidator({...schema,components:openapi.components});
+      const anomalyRest = async (selection = anomalyArgs) => {
+        const response = await request(anomalyApi(selection),{headers:bearer});
+        if (response.status !== 200) assert.equal(response.status,200,await response.text());
+        const payload = await response.json();
+        const checked = validate(payload);
+        assert.ok(checked.valid,checked.errorMessage);
+        return payload.data;
+      };
+      const anomalyMcp = async (selection = anomalyArgs) => {
+        const response = await request('/mcp',{method:'POST',
+          headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+          body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'get_cost_anomalies',arguments:selection}})});
+        assert.equal(response.status,200);
+        return (await response.json()).result;
+      };
+      const savedState = async () => (await DB.batch([
+        DB.prepare('SELECT path FROM fixture_reads ORDER BY rowid'),
+        DB.prepare('SELECT * FROM queue_budget ORDER BY day'),
+        DB.prepare('SELECT * FROM connection_backfills ORDER BY connection_id'),
+        DB.prepare('SELECT * FROM openrouter_activity_receipts ORDER BY connection_id,charge_date'),
+        DB.prepare('SELECT * FROM cost_records WHERE connection_id=? ORDER BY source_record_key').bind(selected),
+        DB.prepare('SELECT * FROM observations WHERE connection_id=? ORDER BY rowid').bind(selected),
+        DB.prepare('SELECT count(*) AS incidents FROM cost_anomaly_incidents'),
+        DB.prepare('SELECT count(*) AS notifications FROM notification_outbox')
+      ])).map(result=>result.results);
+      const before = await savedState();
+      const getReport = async () => {
+        const data = await anomalyRest();
+        assert.deepEqual((await anomalyMcp()).structuredContent.data,data);
+        assert.equal(data.provider,'openrouter');
+        assert.equal(data.state,'assessed');
+        assert.equal(data.date,current);
+        assert.equal(data.connection.id,selected);
+        assert.equal(data.sourceRef,'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint');
+        assert.equal(data.series.length,1);
+        return data.series[0];
+      };
+      const series = await getReport();
+      assert.ok(openapi.components.parameters.CostAnomalyProvider.schema.enum.includes('openrouter'));
+      assert.equal(series.receiptState,'comparable');
+      assert.equal(series.observedAt,'2026-03-02T12:03:00.000Z');
+      assert.deepEqual(series.assessment,{
+        date:current,currency:'USD',kind:'spike',reason:'thresholds_exceeded',
+        thresholds:{minimumAbsoluteIncrease:'1',minimumRelativeIncreaseBps:5000},
+        observed:'7.000000000000000001',expected:'4.25',delta:'2.750000000000000001',mad:'0',
+        baseline:{start:'2026-02-01',end:current,usableDays:7},
+        evidence:[{date:current,amount:'7.000000000000000001'}]
+      });
+      const checkFindings = (details,providerDelta,modelDelta) => {
+        assert.equal(details.state,'ready');
+        const groups = [
+          [details.providers,'provider/Inference%20North','Inference North',providerDelta],
+          [details.models,'model/vendor%2Fchat-202611','vendor/chat-202611',modelDelta]
+        ];
+        for (const [group,id,label,delta] of groups) {
+          assert.deepEqual([group.present,group.comparable,group.anomalous],[2,1,1]);
+          assert.deepEqual(group.findings.map(finding=>[finding.id,finding.label,finding.assessment.kind,finding.assessment.delta]),
+            [[id,label,'spike',delta]]);
+        }
+      };
+      checkFindings(series.details,'5.000000000000000001','5.250000000000000001');
+      const html = await browser(reviewPath());
+      assert.match(html,/data-openrouter-cost-anomaly="assessed"/);
+      assert.match(html,/data-openrouter-anomaly-currency="USD"[^>]*data-openrouter-anomaly-receipt="comparable"/);
+      assert.match(html,/data-openrouter-anomaly-reason="thresholds_exceeded"/);
+      assert.match(html,/7\.000000000000000001/);
+      assert.match(html,/<select name="openrouterConnection"/);
+      assert.match(html,/name="openrouterDate" value="2026-03-01"/);
+      const sourceQuery = new URLSearchParams({connection:selected,from:'2026-02-01',to:current,currency:'USD'});
+      assert.ok(html.includes('href="/dashboards/openrouter?'+sourceQuery.toString().replaceAll('&','&amp;')+'"'));
+      assert.match(html,/data-openrouter-anomaly-finding="provider\/Inference%20North"/);
+      assert.match(html,/data-openrouter-anomaly-finding="model\/vendor%2Fchat-202611"/);
+      const unopened = await browser('/costs');
+      const launcher = unopened.match(/<a\b[^>]*data-openrouter-anomaly-link[^>]*>/)?.[0];
+      assert.match(launcher ?? '',/data-sveltekit-preload-data="false"/);
+      assert.doesNotMatch(unopened,/data-openrouter-cost-anomaly=/);
+      assert.equal((await anomalyRest({provider:'openrouter',connectionId:selected})).date,current);
+      assert.equal((await anomalyRest({provider:'openrouter',date:current})).state,'ambiguous_scope');
+      const otherReport = await anomalyRest({...anomalyArgs,connectionId:other});
+      assert.equal(otherReport.connection.id,other);
+      assert.equal(otherReport.series[0].receiptState,'missing');
+      const zero = (await anomalyRest({...anomalyArgs,date:zeroDate})).series[0];
+      assert.deepEqual([zero.receiptState,zero.assessment.observed,zero.assessment.reason],['comparable','0','insufficient_baseline']);
+      assert.match(await browser(reviewPath(zeroDate)),/data-openrouter-anomaly-receipt="comparable"/);
+
+      assert.equal((await request(anomalyApi(anomalyArgs))).status,401);
+      for (const date of ['2026-02-30','2026-03-02']) {
+        const invalid = {...anomalyArgs,date};
+        assert.equal((await request(anomalyApi(invalid),{headers:bearer})).status,400);
+        assert.equal((await anomalyMcp(invalid)).isError,true);
+        assert.match(await browser(reviewPath(date)),/data-openrouter-cost-anomaly="invalid_date"/);
+      }
+      assert.equal((await request(anomalyApi(anomalyArgs)+'&date='+current,{headers:bearer})).status,400);
+      assert.deepEqual(await savedState(),before);
+
+      await changeFixture('offset');
+      await importDay(current);
+      const beforeOffset = await savedState();
+      const offset = await getReport();
+      assert.deepEqual([offset.assessment.kind,offset.assessment.observed],['normal','4.250000000000000001']);
+      checkFindings(offset.details,'2.750000000000000001','2.750000000000000001');
+      assert.match(await browser(reviewPath()),/data-openrouter-anomaly-finding="provider\/Inference%20North"/);
+      assert.deepEqual(await savedState(),beforeOffset);
+
+      await changeFixture('withdrawn');
+      await importDay(current);
+      const beforeWithdrawal = await savedState();
+      const withdrawn = await getReport();
+      assert.deepEqual([withdrawn.receiptState,withdrawn.assessment.kind,withdrawn.assessment.reason,withdrawn.assessment.observed],
+        ['withdrawn','unavailable','missing_candidate',null]);
+      assert.deepEqual(withdrawn.details,{state:'not_applicable',providers:null,models:null});
+      assert.equal(withdrawn.observedAt,'2026-03-02T12:05:00.000Z');
+      assert.match(await browser(reviewPath()),/data-openrouter-anomaly-receipt="withdrawn"/);
+      assert.deepEqual(await currentCosts(),[]);
+      assert.deepEqual(await savedState(),beforeWithdrawal);
+    });
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

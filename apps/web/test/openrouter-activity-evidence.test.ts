@@ -8,7 +8,10 @@ import { budgetRuleSettings } from '../src/lib/server/alert-thresholds.ts';
 import { loadCostChanges } from '../src/lib/server/cost-changes.ts';
 import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
+import { measurementWindow } from '../src/lib/server/measurement-window.ts';
 import { openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
+import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from '../src/lib/server/openrouter-cost-anomalies.ts';
+import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 
 const date = '2026-12-02';
 const left = '2026-12-01';
@@ -32,7 +35,8 @@ function fixture() {
     VALUES (?,'openrouter',?,'connected','2026-01-01',0,1,'test-lease')`).run(id,id);
   connect();
   async function receipt(day:string, value:string|null, receivedAt=at, options:{legacy?:boolean;model?:string;
-    connectionId?:string;leaseToken?:string;history?:boolean}={}) {
+    connectionId?:string;leaseToken?:string;history?:boolean;
+    split?:NonNullable<NonNullable<ProviderObservation['costEvidence']>['openRouterActivityBreakdown']>}={}) {
     const start = day+'T00:00:00.000Z';
     const end = ending(day);
     const current = {...job,observedAt:receivedAt,connectionId:options.connectionId ?? job.connectionId,
@@ -42,7 +46,7 @@ function fixture() {
     const points:ProviderObservation[] = value === null ? [] : [{
       kind:'cost',metricId:'openrouter.daily_inference_cost',resourceId:'account',currency:'USD',value,unit:'money',source:'api',
       coverage:'account',completeness:'complete',quality:'actual',observedAt:receivedAt,periodStart:start,periodEnd:end,
-      costEvidence:{openRouterActivityBreakdown:{providers:[{label:'Provider A',amount:value}],
+      costEvidence:{openRouterActivityBreakdown:options.split ?? {providers:[{label:'Provider A',amount:value}],
         models:[{label:options.model ?? 'labs/model-v1',amount:value}]}}
     }];
     const page:CollectionPage = {observations:points,openRouterActivityDate:day,
@@ -62,6 +66,133 @@ function fixture() {
   const compare = (connectionId?:string) => loadCostChanges(db,{provider:'openrouter',period:'day',now,connectionId});
   return {sql,db,connect,receipt,compare,[Symbol.dispose]:()=>sql.close()};
 }
+
+const anomalyDays = Array.from({length:7},(_,i)=>new Date(Date.parse(date)-(7-i)*86_400_000).toISOString().slice(0,10));
+
+test('OpenRouter reviews exact closed-day credit spend with independent verified Activity dimensions', async () => {
+  using f = fixture();
+  for (const day of anomalyDays) await f.receipt(day,'10',at,{split:{
+    providers:[{label:'Provider A',amount:'1'},{label:'Provider B',amount:'9'}],
+    models:[{label:'labs/model-v1',amount:'10'}]
+  }});
+  await f.receipt(date,'10',at,{split:{
+    providers:[{label:'Provider A',amount:'4.000000000000000001'},{label:'Provider B',amount:'5.999999999999999999'}],
+    models:[{label:'labs/model-v1',amount:'8'},{label:'labs/new-model',amount:'2'}]
+  }});
+  const before = f.sql.prepare('SELECT total_changes() AS count').get();
+  const result = await loadOpenRouterCostAnomalies(f.db,now);
+  assert.deepEqual(f.sql.prepare('SELECT total_changes() AS count').get(),before);
+  assert.equal(result.state,'assessed');
+  assert.equal(result.date,date);
+  const series = result.series[0]!;
+  assert.equal(series.receiptState,'comparable');
+  assert.equal(series.observedAt,at);
+  assert.deepEqual([series.assessment.kind,series.assessment.observed,series.assessment.expected,series.assessment.delta],
+    ['normal','10','10','0']);
+  assert.equal(series.details.state,'ready');
+  const providers = series.details.providers!;
+  assert.deepEqual([providers.present,providers.comparable,providers.anomalous],[2,2,1]);
+  assert.equal(providers.findings[0]?.id,'provider/Provider%20A');
+  assert.deepEqual([providers.findings[0]?.assessment.kind,providers.findings[0]?.assessment.delta],['spike','3.000000000000000001']);
+  assert.deepEqual([series.details.models?.present,series.details.models?.comparable,series.details.models?.anomalous],[2,1,0]);
+  await f.receipt(date,'21.000000000000000001',later);
+  const compared = (await loadOpenRouterCostAnomalies(f.db,now)).series[0]!;
+  assert.deepEqual([compared.assessment.kind,compared.assessment.delta],['spike','11.000000000000000001']);
+  f.connect('two');
+  assert.equal((await loadOpenRouterCostAnomalies(f.db,now)).state,'ambiguous_scope');
+  assert.equal((await loadOpenRouterCostAnomalies(f.db,now,{connectionId:'one'})).series[0]?.assessment.delta,'11.000000000000000001');
+  assert.equal((await loadOpenRouterCostAnomalies(f.db,now,{connectionId:'other'})).state,'no_connection');
+  f.sql.exec("INSERT OR REPLACE INTO cost_anomaly_thresholds VALUES ('USD','25',5000,'rule')");
+  assert.equal((await loadOpenRouterCostAnomalies(f.db,now,{connectionId:'one'})).series[0]?.assessment.kind,'normal');
+});
+
+test('OpenRouter leaves missing, legacy, mismatched and withdrawn days unscored and retains explicit zero',async () => {
+  using f = fixture();
+  for (const day of anomalyDays) await f.receipt(day,'0');
+  const read = async () => (await loadOpenRouterCostAnomalies(f.db,now)).series[0]!;
+  assert.equal((await read()).receiptState,'missing');
+  await f.receipt(date,'10',at,{legacy:true});
+  assert.equal((await read()).receiptState,'unverified');
+  await f.receipt(date,'12',later);
+  assert.equal((await read()).assessment.kind,'new_spend');
+  f.sql.prepare("UPDATE cost_records SET reported_cost='13' WHERE reported_cost='12'").run();
+  const inconsistent = await read();
+  assert.equal(inconsistent.receiptState,'unverified');
+  assert.equal(inconsistent.assessment.observed,null);
+  await f.receipt(date,null,'2026-12-03T11:00:00.000Z');
+  assert.equal((await read()).receiptState,'withdrawn');
+  await f.receipt(date,'0','2026-12-03T12:00:00.000Z');
+  assert.deepEqual([(await read()).assessment.kind,(await read()).assessment.observed],['normal','0']);
+  await f.receipt(date,'-2','2026-12-03T13:00:00.000Z');
+  const adjustment = await read();
+  assert.deepEqual([adjustment.receiptState,adjustment.assessment.kind,adjustment.assessment.reason,adjustment.assessment.observed],
+    ['adjustment','unavailable','excluded_adjustment','-2']);
+  await f.receipt(date,'5','2026-12-03T16:00:00.000Z');
+  const future = await read();
+  assert.equal(future.receiptState,'unverified');
+  assert.equal(future.observedAt,null);
+});
+
+test('OpenRouter review rejects open and malformed dates, uses an exact 28-day UTC baseline and preserves older captures',async () => {
+  const leap = new Date('2028-03-01T00:00:00.000Z');
+  assert.equal(openRouterCostAnomalyDate(undefined,leap),'2028-02-29');
+  assert.equal(openRouterCostAnomalyDate('2028-02-30',leap),null);
+  assert.equal(openRouterCostAnomalyDate('2028-03-01',leap),null);
+  assert.equal(openRouterCostAnomalyDate('2026-01-01',leap),'2026-01-01');
+  using f = fixture();
+  for (const day of anomalyDays.slice(1)) await f.receipt(day,'1');
+  await f.receipt('2026-11-03','10000');
+  await f.receipt(date,'8');
+  const load = () => loadOpenRouterCostAnomalies(f.db,new Date('2027-02-01T01:00:00Z'),{date});
+  const insufficient = (await load()).series[0]?.assessment;
+  assert.equal(insufficient?.reason,'insufficient_baseline');
+  assert.deepEqual(insufficient?.baseline,{start:'2026-11-04',end:date,usableDays:6});
+  await f.receipt('2026-11-04','1');
+  await f.receipt('2026-11-30','2','2026-12-03T09:01:00.000Z');
+  await f.receipt('2026-12-01','3','2026-12-03T09:01:00.000Z');
+  assert.equal((await load()).series[0]?.assessment.kind,'spike');
+  await f.receipt('2026-11-05','1');
+  await f.receipt('2026-11-06','1');
+  const assessment = (await load()).series[0]?.assessment;
+  assert.equal(assessment?.kind,'sustained_increase');
+  assert.deepEqual(assessment?.evidence.map(row=>row.date),['2026-11-30','2026-12-01',date]);
+});
+
+test('OpenRouter withholds over-limit or changed group evidence without losing the account assessment',async () => {
+  using f = fixture();
+  const many = Array.from({length:33},(_,index)=>({label:'Provider '+ index,amount:'0'}));
+  const split = {providers:many,models:[{label:'labs/model-v1',amount:'0'}]};
+  for (const day of anomalyDays) await f.receipt(day,'0',at,{split});
+  many[0] = {...many[0]!,amount:'8'};
+  await f.receipt(date,'8',at,{split:{providers:many,models:[{label:'labs/model-v1',amount:'8'}]}});
+  const read = async () => (await loadOpenRouterCostAnomalies(f.db,now)).series[0]!;
+  const capped = await read();
+  assert.equal(capped.assessment.kind,'new_spend');
+  assert.equal(capped.details.providers,null);
+  assert.equal(capped.details.models?.findings[0]?.assessment.delta,'8');
+
+  await f.receipt(date,'8',at,{split:{providers:many,models:[{label:'labs/other-version',amount:'8'}]}});
+  const conflicting = await read();
+  assert.equal(conflicting.assessment.kind,'new_spend');
+  assert.deepEqual(conflicting.details,{state:'unavailable',providers:null,models:null});
+});
+
+test('OpenRouter credit spend evidence charts keep the selected UTC period in other display time zones',async () => {
+  using f = fixture();
+  await f.receipt('2026-11-30','58');
+  await f.receipt(left,'1');
+  await f.receipt(date,'1.2345000000000000001');
+  await f.receipt('2026-12-03','99','2026-12-04T01:00:00.000Z');
+  for (const zone of ['America/Los_Angeles','Asia/Tokyo']) {
+    const bounds = measurementWindow(left,date,zone);
+    assert.ok(bounds?.from && bounds.to);
+    const result = await loadDashboardSeries(f.db,{connectionId:'one',sections:[],page:1,
+      interval:{fromDate:left,toDate:date,from:bounds.from,to:bounds.to}});
+    const series = result.series.find(row=>row.metricId === 'openrouter.daily_inference_cost');
+    assert.deepEqual(series?.samples.map(({at,calendarDate,value})=>[at,calendarDate,value]),
+      [[left+'T00:00:00.000Z',true,'1'],[date+'T00:00:00.000Z',true,'1.2345000000000000001']],zone);
+  }
+});
 
 test('OpenRouter compares original daily credit amounts and both exact dimensions on one connection', async () => {
   using f = fixture();
