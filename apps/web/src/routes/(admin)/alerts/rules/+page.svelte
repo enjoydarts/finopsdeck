@@ -1,11 +1,21 @@
 <script lang="ts">
-  import { formatMoney, t } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, formatMoney, t } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import FormFeedback from '$lib/ui/FormFeedback.svelte';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
   let locale = $derived(data.locale);
+  let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
+  const billingTimeZone = 'UTC';
+  const cloudflareBillingStates = {
+    running: 'history.pending',
+    recorded: 'alertRules.cloudflareDailyBillingRecorded',
+    no_data: 'history.noData',
+    partial: 'metric.partial',
+    failed: 'alertRules.cloudflareDailyBillingFailed',
+    canceled: 'history.canceled'
+  } as const;
   let availableThresholdCurrencies = $derived.by(() => {
     const configured = new Set(data.anomalyThresholds.map(({ currency }) => currency));
     return data.anomalyThresholdCurrencies.filter((currency) => !configured.has(currency));
@@ -79,15 +89,42 @@
     <p class="page-description" id="cloudflare-anomaly-explanation">{t(locale, 'alertRules.cloudflareAnomalyDescription')}</p>
     <label class="field">
       <span>{t(locale, 'alertRules.cloudflareAnomalyConnection')}</span>
-      <select name="cloudflareConnection" aria-describedby="cloudflare-anomaly-explanation">
-        <option value="" selected={data.cloudflareConnectionId === null}>{t(locale, 'alertRules.cloudflareAnomalyNone')}</option>
+      <select name="cloudflareConnection" bind:value={cloudflareConnection} aria-describedby="cloudflare-anomaly-explanation">
+        <option value="">{t(locale, 'alertRules.cloudflareAnomalyNone')}</option>
         {#each data.cloudflareChoices as connection (connection.id)}
-          <option value={connection.id} selected={data.cloudflareConnectionId === connection.id}>{connection.label}</option>
+          <option value={connection.id}>{connection.label}</option>
         {/each}
       </select>
     </label>
+    <input type="hidden" name="cloudflareDailyBillingField" value="1" />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="cloudflareDailyBilling" checked={data.cloudflareDailyBilling.enabled}
+          disabled={!cloudflareConnection} aria-describedby="cloudflare-daily-billing-description" />
+        <span>{t(locale, 'alertRules.cloudflareDailyBilling')}</span>
+      </label>
+      <p class="page-description" id="cloudflare-daily-billing-description">{t(locale, 'alertRules.cloudflareDailyBillingDescription')}</p>
+    </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
+  {#if data.cloudflareDailyBilling.lastAttempt && cloudflareConnection === data.cloudflareDailyBilling.connectionId}
+    {@const attempt = data.cloudflareDailyBilling.lastAttempt}
+    {@const updatedAt = attempt.finishedAt ?? attempt.startedAt}
+    <dl class="data-facts" data-cloudflare-daily-billing-state={attempt.state}>
+      <div>
+        <dt>{t(locale, 'alertRules.cloudflareDailyBillingLastAttempt')}</dt>
+        <dd>{t(locale, cloudflareBillingStates[attempt.state])}</dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'alertRules.cloudflareDailyBillingChargeDate')}</dt>
+        <dd><time datetime={attempt.chargeDate}>{formatCalendarDate(locale, attempt.chargeDate)}</time></dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'common.updated')}</dt>
+        <dd><time datetime={updatedAt}>{formatDateTime(locale, billingTimeZone, updatedAt)}</time> · {billingTimeZone}</dd>
+      </div>
+    </dl>
+  {/if}
 </section>
 
 <section class="panel form-panel" aria-labelledby="anomaly-thresholds">

@@ -2,6 +2,7 @@ import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { anthropicAnalyticsCostRef, fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { collectCloudflareHistoricalBilling } from '../../../../../packages/providers/cloudflare/adapter.ts';
 import { previousUtcDay, previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
@@ -23,6 +24,7 @@ import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './verc
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
 import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
+import { claimCloudflareDailyBilling, cloudflareDailyBillingDate, finishCloudflareDailyBilling, type CloudflareDailyBillingRun } from './cloudflare-daily-billing.ts';
 import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
   applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardCostAnomalyPending, discardOciCostAnomalyPending,
@@ -58,6 +60,7 @@ interface CollectionTarget {
   sources: string | null;
   inventoryAt: string | null;
   retryCount: number;
+  cloudflareDailyBilling: number;
 }
 type EnqueueResult = 'queued' | 'unavailable' | 'budget';
 const providerFailure = (cause: unknown) => cause instanceof ProviderError ? cause.code : 'upstream_error';
@@ -476,6 +479,38 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   ]);
 }
 
+async function collectCloudflareDailyBilling(db: D1Database, completed: CollectionJob, credentials: Record<string,string>,
+  receiptClock: () => string) {
+  let run: CloudflareDailyBillingRun | null = null;
+  try {
+    run = await claimCloudflareDailyBilling(db,completed,Date.now());
+    if (!run) return;
+    const dayEnd = new Date(Date.parse(run.historyDate)+86_400_000).toISOString();
+    const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,dayEnd,fetch);
+    const receivedAt = receiptClock();
+    const page = observeAtReceipt({
+      observations:points,
+      sources:[{id:'billing',status:points.length ? 'available' : 'no_data'}]
+    },receivedAt);
+    const {connectionId,generation,leaseToken} = run;
+    const lease = {connectionId,generation,leaseToken,observedAt:receivedAt};
+    const records = await mapCostRecords('cloudflare',connectionId,page.observations);
+    await db.batch([
+      ...persistMetrics(db,lease,page.observations,'archive'),
+      ...costRecordWrites(db,lease,records),
+      ...cloudflareBillingReceiptWrites(db,run,page,records,receivedAt,true),
+      ...cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true),
+      ...finishCloudflareDailyBilling(db,run,receivedAt,false)
+    ]);
+  } catch {
+    // Billing-only errors leave the already committed connection status and schedule intact.
+    if (run) {
+      await db.batch(finishCloudflareDailyBilling(db,run,new Date().toISOString(),true))
+        .catch(()=>console.warn('cloudflare_daily_billing_status_failed'));
+    } else console.warn('cloudflare_daily_billing_claim_failed');
+  }
+}
+
 export async function runCollection(env: Env, input: unknown, snapshotClock = () => new Date().toISOString()): Promise<void> {
   if (!isJob(input)) return;
   let job = input;
@@ -493,10 +528,15 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const target = await DB.prepare(`
     SELECT c.provider_id AS providerId, k.encrypted, c.collection_cursor AS cursor,
       c.collection_started_at AS scanStartedAt, c.last_error AS lastError, c.collection_sources AS sources,
-      c.resource_inventory_at AS inventoryAt, c.retry_count AS retryCount
+      c.resource_inventory_at AS inventoryAt, c.retry_count AS retryCount,
+      CASE WHEN c.provider_id='cloudflare' AND ?4 IS NOT NULL THEN
+        EXISTS (SELECT 1 FROM cost_anomaly_notification_settings s WHERE s.id=1 AND s.cloudflare_connection_id=c.id
+          AND s.cloudflare_daily_billing_enabled=1)
+        AND NOT EXISTS (SELECT 1 FROM cloudflare_daily_billing_run r WHERE r.id=1 AND r.charge_date>=?4)
+        ELSE 0 END AS cloudflareDailyBilling
     FROM connections c JOIN credentials k ON k.connection_id = c.id
-    WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
-  `).bind(job.connectionId, job.generation, job.leaseToken).first<CollectionTarget>();
+    WHERE c.id = ?1 AND c.generation = ?2 AND c.lease_token = ?3 AND c.status <> 'paused'
+  `).bind(job.connectionId,job.generation,job.leaseToken,job.historyDate ? null : cloudflareDailyBillingDate(now)).first<CollectionTarget>();
   if (!target) return;
   if(target.providerId==='postmark'&&/^inventory:\d+$/.test(target.cursor??'')){
     target.cursor=null;
@@ -510,8 +550,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   let scanStartedAt: string;
   let resourceCollection: ReturnType<typeof accountResourceCollection>;
   let page: CollectionPage;
+  let dailyBillingCredentials: Record<string,string> | undefined;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
+    if (target.cloudflareDailyBilling) dailyBillingCredentials = values;
     const adapter = outboundProviders.get(target.providerId);
     resourceCollection = accountResourceCollection(target.providerId,values);
     // Free Tier always reports the live month, including when the queue delivered an older job.
@@ -796,5 +838,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       (resourceCollection?.inventoryPrefixes ? historyInventory : resources !== undefined) ? job.observedAt : null,
       sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
-  await DB.batch(writes);
+  const committed = await DB.batch(writes);
+  if (dailyBillingCredentials && committed.at(-1)?.meta.changes && !retry.notBefore) {
+    const billing = (sources ? JSON.parse(sources) as CollectionSource[] : []).find(source=>source.id==='billing');
+    if (billing && billing.status !== 'unavailable' && !billing.error) {
+      await collectCloudflareDailyBilling(DB,job,dailyBillingCredentials,snapshotClock);
+    }
+  }
 }

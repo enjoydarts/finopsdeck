@@ -50,7 +50,7 @@ function monthlyCostTestDatabase(sql: DatabaseSync, reads?: {standalone:number;b
 
 test('Kimi assigns closed charge days to the published UTC+8 calendar and deduplicates verified organizations', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -337,7 +337,7 @@ test('fal calendar totals count a shared FOCUS billing partition once and retain
 
 test('fal a successful unreconciled or empty export retires only older confirmed charges it covers',async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -432,7 +432,7 @@ test('Bright Data billing, Aircloud usage, and MatMul ledger postings keep diffe
 test('audited billed totals replace legacy readings and deduplicate account revisions without adding posting dates',async () => {
   using sql = new DatabaseSync(':memory:');
   const migrate = (name:string) => sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) migrate(name);
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) migrate(name);
   const db = monthlyCostTestDatabase(sql);
   const add = sql.prepare(`INSERT OR IGNORE INTO connections (id,provider_id,label,status,created_at,due_at,lease_token)
     VALUES (?,?,?,'connected',?,0,'fixture-lease')`);
@@ -505,7 +505,7 @@ test('Railway active resource fees and Better Stack source dates preserve only c
 
 test('active workspace totals deduplicate IDs and date-only spend uses the provider calendar',async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -590,7 +590,7 @@ test('audited invoice and usage reports preserve their evidenced cost axes and p
 
 test('a Novita cancellation hides the same account invoice across credentials and is reversible by a later issued revision',async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = {prepare(query: string) {
@@ -832,7 +832,7 @@ test('a legacy GitHub organization can only overlap connections without verified
 
 test('withdrawing the only personal GitHub day preserves independent legacy organization spend in both monthly views', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const reads = {standalone:0,batchSizes:[] as number[]};
@@ -880,6 +880,7 @@ test('OpenRouter migration retains legacy readings and excludes unconfirmed acco
   migrate('0014_collection_history');
   migrate('0015_cost_records');
   migrate('0037_reported_cost_dates');
+  migrate('0070_cloudflare_daily_billing_receipts');
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
     ('old','openrouter','OpenRouter','connected','2026-11-01',0),('another','other','Other','connected','2026-11-01',0)`);
   const metric = 'openrouter.daily_inference_cost';
@@ -1059,7 +1060,7 @@ test('Vercel FOCUS counts each billed organization and Pacific day once, indepen
 
 test('Vercel self-billed team days persist independently of organizations and deduplicate replacement credentials', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1094,7 +1095,7 @@ test('Vercel self-billed team days persist independently of organizations and de
 
 test('Vercel parent payer correction retires only the matching team day and retains raw observation history', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1336,7 +1337,7 @@ test('Fastly invoice identity migration selects the latest document revision and
 
 test('the calendar-month overview deduplicates account meters and excludes closed provider reports and ambiguous Qdrant accounts', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const reads = {standalone:0,batchSizes:[]};
@@ -1391,7 +1392,7 @@ test('the calendar-month overview deduplicates account meters and excludes close
 
 test('provider spend reconciles duplicate database credentials, daily overlap, and scoped snapshots', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1502,7 +1503,7 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
 
 test('current billing cycle uses one account snapshot and is kept separate from calendar-month charges', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates']) {
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);
@@ -1609,4 +1610,40 @@ test('provider provenance migration separates older issue-date totals from spend
   ]);
   assert.equal(db.prepare('SELECT quality FROM metric_current').get()?.quality,'unavailable');
   assert.deepEqual({...db.prepare('SELECT value,quality FROM observations').get()},{value:'10',quality:'actual'});
+});
+
+test('Cloudflare dated daily charges survive newer snapshot rows, partition changes and peer currencies', async () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
+  }
+  const db=monthlyCostTestDatabase(sql);
+  for (const id of ['one','peer']) sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token)
+    VALUES (?,'cloudflare',?,'connected',?,0,'test')`).run(id,id,start);
+  const point = (amount:string,at:string,options:Partial<ProviderObservation>={}):ProviderObservation =>
+    ({...cloud,value:amount,observedAt:at,costEvidence:{billingAccountId:'scope',billedCost:amount},...options});
+  const later = '2026-11-24T01:00:00.000Z', corrected='2026-11-24T02:00:00.000Z';
+  const write = async (id:string,points:ProviderObservation[]) => {
+    const rows=await mapCostRecords('cloudflare',id,points);
+    for (const s of costRecordWrites(db,{connectionId:id,generation:0,leaseToken:'test'},rows)) await s.run();
+    return rows;
+  };
+  const [dated] = await write('one',[point('5',observedAt,{completeness:'complete'})]);
+  const receipt = (at:string,charges:unknown[]) => sql.prepare('INSERT OR REPLACE INTO cloudflare_daily_billing_receipts VALUES (?,?,?,?,?)')
+    .run('one',start.slice(0,10),at,dated!.billingAccountKey,JSON.stringify(charges));
+  receipt(observedAt,[['USD',cloud.metricId,'5',null,false]]);
+  await write('one',[point('70',later),point('80',later,{currency:'EUR'})]);
+  await write('one',[point('12',observedAt,{metricId:'cloudflare.daily_other_billed_usage_cost',completeness:'complete'})]);
+  assert.deepEqual((await loadConnectionCostRecords(db,'one')).map(r=>[r.billingCurrency,r.billedCost]),[['USD','5']]);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM cost_records WHERE connection_id='one'").get()?.n,1);
+  await write('peer',[point('70',later),point('80',later,{currency:'EUR'})]);
+  const monthly = async () => (await loadMonthlyCosts(db,{now:new Date(corrected)})).byProvider.cloudflare;
+  assert.deepEqual(await monthly(),[{currency:'USD',amount:'5'}]);
+  const product='cloudflare.daily_r2_billed_usage_cost';
+  await write('one',[point('0',corrected,{metricId:product,currency:'JPY',completeness:'partial'})]);
+  receipt(corrected,[['JPY',product,null,null,null]]);
+  assert.deepEqual((await loadConnectionCostRecords(db,'one')).map(r=>[r.billingCurrency,r.billedCost,r.completeness]),[['JPY','0','partial']]);
+  assert.deepEqual(await monthly(),[{currency:'JPY',amount:'0'}]);
+  receipt(corrected,[]);
+  assert.deepEqual(await loadConnectionCostRecords(db,'one'),[]);
 });

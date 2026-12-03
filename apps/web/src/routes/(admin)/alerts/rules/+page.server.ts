@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalanceRule } from '$lib/server/balance-rules';
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
-import { getCloudflareCostAnomalyConnection, getCostAnomalyNotificationSettings,
+import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings,
   setCloudflareCostAnomalyConnection, setCostAnomalyNotifications } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
 import { providerConnections } from '$lib/server/data';
@@ -15,16 +15,16 @@ function decimalMark(locale: string) {
 
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
-  const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareConnectionId, cloudflareConnections] = await Promise.all([
+  const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
-    getCloudflareCostAnomalyConnection(DB), providerConnections(DB, 'cloudflare')
+    getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare')
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
     anomalyThresholdDefaults: defaultCostAnomalyThresholds,
     ociChoices: ociConnections.map(({ id, label }) => ({ id, label })),
-    cloudflareConnectionId,
+    cloudflareDailyBilling,
     cloudflareChoices: cloudflareConnections.map(({ id, label }) => ({ id, label })),
     decimalMark: decimalMark(locals.locale)
   };
@@ -34,9 +34,16 @@ export const actions: Actions = {
   saveCloudflareAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicate] = form.getAll('cloudflareConnection');
+    const [presence, ...duplicatePresence] = form.getAll('cloudflareDailyBillingField');
+    const [automatic, ...duplicateAutomatic] = form.getAll('cloudflareDailyBilling');
+    if (duplicatePresence.length || duplicateAutomatic.length || (presence !== undefined && presence !== '1') ||
+      (automatic !== undefined && (presence !== '1' || automatic !== 'on'))) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const dailyBilling = presence === '1' ? automatic === 'on' : undefined;
     const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
     if (duplicate.length || !selection.success ||
-      !await setCloudflareCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setCloudflareCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, dailyBilling)) {
       return fail(400, { error: 'alertRules.cloudflareAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

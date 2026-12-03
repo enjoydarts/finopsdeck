@@ -1,3 +1,5 @@
+import { cloudflareReceiptLease } from './cloudflare-daily-billing.ts';
+
 export const cloudflareAnomalyMetric = 'cloudflare.daily_billed_usage_cost';
 
 const selectedCloudflare = `c.provider_id='cloudflare' AND c.status <> 'paused' AND c.id = (
@@ -30,16 +32,15 @@ export const cloudflareAnomalyEligible = `p.metric_id='${cloudflareAnomalyMetric
 
 export function cloudflareCostAnomalyPendingWrites(db:D1Database, job:{
   connectionId:string;generation:number;leaseToken:string;historyDate:string;
-}, receivedAt:string):D1PreparedStatement[] {
+}, receivedAt:string, automatic = false):D1PreparedStatement[] {
   const timestamp=Date.parse(receivedAt);
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== receivedAt ||
       new Date(timestamp-86_400_000).toISOString().slice(0,10) !== job.historyDate) return [];
 
   return [db.prepare(`WITH receipt AS MATERIALIZED (
-      SELECT r.* FROM connections c JOIN connection_backfills h ON h.connection_id=c.id
-      JOIN cloudflare_daily_billing_receipts r ON r.connection_id=c.id AND r.charge_date=h.next_date
+      SELECT r.* FROM connections c JOIN cloudflare_daily_billing_receipts r ON r.connection_id=c.id AND r.charge_date=?4
       WHERE ${selectedCloudflare} AND c.id=?1 AND c.generation=?2 AND c.lease_token=?3
-        AND h.status='pending' AND h.next_date=?4 AND r.observed_at=?5 AND length(r.billing_account_key)>0
+        AND ${cloudflareReceiptLease('?4',automatic)} AND r.observed_at=?5 AND length(r.billing_account_key)>0
     ), currencies AS MATERIALIZED (
       SELECT DISTINCT ${currencyOfLine} AS currency FROM receipt r CROSS JOIN json_each(r.charges) line LIMIT 17
     ), candidates AS (

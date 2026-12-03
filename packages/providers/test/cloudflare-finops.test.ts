@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {collectProviderPage,findProvider} from '../src/index.ts'
-import {collectCloudflareHistorical} from '../cloudflare/adapter.ts'
+import {collectCloudflareHistorical,collectCloudflareHistoricalBilling} from '../cloudflare/adapter.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
 
 const accountId = 'a'.repeat(32)
@@ -155,6 +155,29 @@ test('Cloudflare historical billing reads an anchor window and only imports matc
   assert.deepEqual(page.observations.map(point => [point.metricId,point.value,point.currency,point.periodStart,point.periodEnd,point.completeness]),[
     ['cloudflare.daily_r2_billed_usage_cost','0.15','USD',selectedStart,selectedEnd,'partial']
   ])
+})
+
+test('Cloudflare billing-only history makes one authenticated read for just the selected day', async () => {
+  const manifest = findProvider('cloudflare')!
+  const calls: string[] = []
+  const points = await collectCloudflareHistoricalBilling(manifest,{...credentials,databaseId:'legacy'},periodEnd,async (input,init) => {
+    calls.push(String(input))
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.redirect,'manual')
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture')
+    return billing([
+      {...billingRow,ServiceName:'Workers',BilledCost:'2.000000000000000001'},
+      {...billingRow,ServiceName:'Workers',BilledCost:'99',ChargePeriodStart:'2026-11-28T00:00:00.000Z',ChargePeriodEnd:periodStart}
+    ])
+  })
+  assert.deepEqual(calls,['https://api.cloudflare.com/client/v4/accounts/'+accountId+'/billable-usage?from=2026-10-29&to=2026-11-30'])
+  assert.deepEqual(points.map(point => [point.metricId,point.periodStart,point.periodEnd,point.value,point.completeness,point.costEvidence?.adjustment]),[
+    ['cloudflare.daily_workers_billed_usage_cost',periodStart,periodEnd,'2.000000000000000001','complete',false]
+  ])
+  await assert.rejects(collectCloudflareHistoricalBilling(manifest,credentials,asOf,async ()=>assert.fail()),
+    {code:'invalid_timestamp'})
+  await assert.rejects(collectCloudflareHistoricalBilling(manifest,{...credentials,accountId:'bad'},periodEnd,async ()=>assert.fail()),
+    {code:'invalid_credentials'})
 })
 
 test('Cloudflare preserves every completed UTC charge day returned by its regular billing read', async () => {

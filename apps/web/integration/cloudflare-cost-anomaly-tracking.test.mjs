@@ -14,6 +14,8 @@ const workspace = fileURLToPath(new URL('..',import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
 const token = () => randomBytes(32).toString('base64url');
 const chargeDay = '2026-11-21';
+const automaticChargeDay = '2026-11-24';
+const failedAutomaticDay = '2026-11-25';
 const fixtureNow = '2026-11-22T14:00:00.000Z';
 const cycleStart = '2026-11-01T00:00:00.000Z';
 const workers = 'cloudflare.daily_workers_billed_usage_cost';
@@ -27,6 +29,8 @@ const other = {id:'cf100000-0000-4000-8000-000000000002',label:'Untracked Cloudf
 function workerFixture(entrypoint) {
   return `
     import worker from ${JSON.stringify('./'+basename(entrypoint))};
+    import {AsyncLocalStorage} from 'node:async_hooks';
+    const fixtureBindings = new AsyncLocalStorage();
     const RealDate = Date;
     let now = RealDate.parse(${JSON.stringify(fixtureNow)});
     globalThis.Date = class extends RealDate {
@@ -37,11 +41,19 @@ function workerFixture(entrypoint) {
     // even if the harness puts them in different isolates.
     const clocked = handler => async (event,env,ctx) => {
       now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
-      return worker[handler](event,env,ctx);
+      const outcome = await fixtureBindings.run(env.DB,()=>worker[handler](event,env,ctx));
+      if (handler === 'queue') {
+        for (const {body} of event.messages) {
+          await env.DB.prepare('INSERT INTO fixture_finished_jobs VALUES (?,?)').bind(body.connectionId,body.observedAt).run();
+        }
+      }
+      return outcome;
     };
     export default {...worker,fetch:clocked('fetch'),queue:clocked('queue'),scheduled:clocked('scheduled')};
 
     const accounts = new Map(${JSON.stringify([selected,other].map(({apiKey,accountId}) => ['Bearer '+apiKey,accountId]))});
+    const recordRequest = (accountId,kind) => fixtureBindings.getStore().prepare('INSERT INTO fixture_requests VALUES (?,?)')
+      .bind(accountId,kind).run();
     globalThis.fetch = async (input,init) => {
       const request = new Request(input,init);
       const url = new URL(request.url);
@@ -51,32 +63,47 @@ function workerFixture(entrypoint) {
       if (request.method === 'POST' && url.pathname === '/client/v4/graphql') {
         const {variables} = await request.json();
         if (variables.accountId !== accountId) throw new Error('Unexpected GraphQL account');
+        await recordRequest(accountId,'analytics');
         return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[]}]}}});
+      }
+      if (request.method === 'GET' && url.pathname === '/client/v4/accounts/'+accountId+'/d1/database') {
+        await recordRequest(accountId,'inventory');
+        return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}});
       }
       if (request.method !== 'GET' || url.pathname !== '/client/v4/accounts/'+accountId+'/billable-usage') {
         throw new Error('Unexpected Cloudflare billing path');
       }
       const to = url.searchParams.get('to');
+      if (!url.search) {
+        await recordRequest(accountId,'snapshot-billing');
+        return Response.json({success:true,errors:[],result:[{
+          BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:${JSON.stringify(cycleStart)},
+          ChargeCategory:'Usage',ServiceName:'Workers',BilledCost:'3.25'
+        }]});
+      }
       const end = RealDate.parse(to + 'T00:00:00.000Z');
       const start = end - dayMs;
       const date = new RealDate(start).toISOString().slice(0,10);
-      if (!['2026-11-20','2026-11-21','2026-11-22','2026-11-23'].includes(date) ||
+      if (!['2026-11-20','2026-11-21','2026-11-22','2026-11-23',${JSON.stringify(automaticChargeDay)},${JSON.stringify(failedAutomaticDay)}].includes(date) ||
           url.searchParams.get('from') !== new RealDate(start - 31*dayMs).toISOString().slice(0,10)) {
         throw new Error('Unexpected Cloudflare history window');
       }
+      await recordRequest(accountId,'dated-billing');
+      if (date === ${JSON.stringify(failedAutomaticDay)}) return new Response(null,{status:503});
       const row = {
         BillingAccountId:accountId, BillingCurrency:'USD', BillingPeriodStart:${JSON.stringify(cycleStart)},
         ChargeCategory:'Usage', ServiceName:'Workers',
         ChargePeriodStart:new RealDate(start).toISOString(), ChargePeriodEnd:new RealDate(end).toISOString()
       };
-      const amount = date === ${JSON.stringify(chargeDay)} ? ${JSON.stringify(spike)} : ${JSON.stringify(baseline)};
+      const amount = [${JSON.stringify(chargeDay)},${JSON.stringify(automaticChargeDay)}].includes(date)
+        ? ${JSON.stringify(spike)} : ${JSON.stringify(baseline)};
       return new Response('{"success":true,"errors":[],"result":[' + JSON.stringify(row).slice(0,-1) +
         ',"BilledCost":' + amount + '}]}',{headers:{'content-type':'application/json'}});
     };
   `;
 }
 
-test('Cloudflare history and Cron track one selected account through acknowledgment and recovery', {timeout:45_000}, async () => {
+test('Cloudflare history, automatic billing and Cron track only the selected account', {timeout:60_000}, async () => {
   const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
   const config = JSON.parse(await readFile(built,'utf8'));
   const root = await mkdtemp(join(tmpdir(),'finopsdeck-cloudflare-anomaly-'));
@@ -101,7 +128,11 @@ test('Cloudflare history and Cron track one selected account through acknowledgm
       const sql = await readFile(new URL(file,migrations),'utf8');
       await DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
     }
-    await DB.prepare('CREATE TABLE fixture_clock (at_ms INTEGER NOT NULL)').run();
+    await DB.batch([
+      DB.prepare('CREATE TABLE fixture_clock (at_ms INTEGER NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_requests (account_id TEXT NOT NULL,kind TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL)')
+    ]);
     await DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(fixtureNow)).run();
     const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
     const setup = await request('/setup',{method:'POST',headers:{origin:base,accept:'text/html'},
@@ -214,6 +245,76 @@ test('Cloudflare history and Cron track one selected account through acknowledgm
       assert.equal(rows[0].resolved_day,index ? date : null);
       assert.equal(rows[0].resolved_at,index ? nextClock : null);
     }
+
+    const normalSnapshot = async (at) => {
+      await DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(at)).run();
+      await action('/connections?/collect',{connectionId:selected.id});
+      const finished = DB.prepare('SELECT 1 FROM fixture_finished_jobs WHERE connection_id=? AND observed_at=?').bind(selected.id,at);
+      let completed;
+      for (let attempt=0;attempt<80;attempt++) {
+        completed = await finished.first();
+        if (completed) break;
+        await delay(100);
+      }
+      assert.ok(completed,'normal Cloudflare queue job completed');
+      const normal = await DB.prepare(`SELECT status,last_error,last_collected_at,collection_sources,retry_not_before
+        FROM connections WHERE id=?`).bind(selected.id).first();
+      assert.deepEqual([normal.status,normal.last_error,normal.last_collected_at,normal.retry_not_before],['connected',null,at,0]);
+      assert.deepEqual(JSON.parse(normal.collection_sources),[
+        {id:'inventory',status:'no_data'},{id:'analytics',status:'no_data'},{id:'billing',status:'available'}
+      ]);
+      assert.equal(await DB.prepare('SELECT value FROM metric_current WHERE connection_id=? AND metric_id=?')
+        .bind(selected.id,'cloudflare.workers_billed_usage_cost').first('value'),'3.25');
+    };
+    const requests = async () => Object.fromEntries((await DB.prepare(`SELECT kind,count(*) AS count FROM fixture_requests
+      WHERE account_id=? GROUP BY kind`).bind(selected.accountId).all()).results.map(({kind,count})=>[kind,count]));
+    const normalRequests = ({inventory,analytics,...counts}) =>
+      [inventory ?? 0,analytics ?? 0,counts['snapshot-billing'] ?? 0,counts['dated-billing'] ?? 0];
+    const startCounts = normalRequests(await requests());
+
+    await normalSnapshot('2026-11-25T06:00:00.000Z');
+    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+Number(index!==3)));
+    assert.equal(await readReceipt(selected.id,automaticChargeDay),null);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM cloudflare_daily_billing_run').first('count'),0);
+
+    await action('/alerts/rules?/saveCloudflareAnomaly',{
+      cloudflareConnection:selected.id,cloudflareDailyBillingField:'1',cloudflareDailyBilling:'on'
+    });
+    const automaticAt = '2026-11-25T06:10:00.000Z';
+    await normalSnapshot(automaticAt);
+    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:2)));
+    const autoReceipt = await readReceipt(selected.id,automaticChargeDay);
+    assert.equal(autoReceipt.payer,payer);
+    assert.equal(autoReceipt.observedAt,automaticAt);
+    assert.deepEqual(JSON.parse(autoReceipt.charges),[['USD',workers,spike,cycleStart,false]]);
+    assert.deepEqual(await pending(),[{connection_id:selected.id,pending_day:automaticChargeDay}]);
+    const run = () => DB.prepare(`SELECT connection_id,charge_date,finished_at,state
+      FROM cloudflare_daily_billing_run WHERE id=1`).first();
+    const firstAttempt = await run();
+    assert.equal(firstAttempt.connection_id,selected.id);
+    assert.equal(firstAttempt.charge_date,automaticChargeDay);
+    assert.ok(firstAttempt.finished_at);
+    assert.equal(firstAttempt.state,'recorded');
+
+    await normalSnapshot('2026-11-25T06:20:00.000Z');
+    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:3)));
+    assert.deepEqual(await run(),firstAttempt);
+    await runCron('2026-11-25T06:20:00.000Z');
+    const autoIncidents = (await incidentRows()).filter(row=>row.opened_day===automaticChargeDay);
+    assert.equal(autoIncidents.length,1);
+    assert.equal(JSON.parse(autoIncidents[0].opening_assessment).observed,spike);
+
+    await normalSnapshot('2026-11-26T05:50:00.000Z');
+    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?1:4)));
+    assert.deepEqual(await run(),firstAttempt);
+    await normalSnapshot('2026-11-26T06:00:00.000Z');
+    assert.deepEqual(normalRequests(await requests()),startCounts.map((count,index)=>count+(index===3?2:5)));
+    assert.equal(await readReceipt(selected.id,failedAutomaticDay),null);
+    const failedAttempt = await run();
+    assert.equal(failedAttempt.charge_date,failedAutomaticDay);
+    assert.ok(failedAttempt.finished_at);
+    assert.equal(failedAttempt.state,'failed');
+    assert.deepEqual(await pending(),[]);
     assert.equal(await DB.prepare('SELECT count(*) AS count FROM notification_outbox').first('count'),0);
   } finally {
     await server.close();

@@ -31,11 +31,39 @@ export async function getCloudflareCostAnomalyConnection(db: D1Database): Promis
   return row?.connectionId ?? null;
 }
 
-export async function setCloudflareCostAnomalyConnection(db: D1Database, id: string | null): Promise<boolean> {
+type CloudflareDailyBillingState = 'running' | 'recorded' | 'no_data' | 'partial' | 'failed' | 'canceled';
+
+export async function getCloudflareDailyBillingSettings(db: D1Database, now = Date.now()) {
+  const row = await db.prepare(`
+    SELECT s.cloudflare_connection_id AS connectionId, s.cloudflare_daily_billing_enabled AS enabled,
+      r.state, r.charge_date AS chargeDate, r.started_at AS startedAt, r.finished_at AS finishedAt
+    FROM cost_anomaly_notification_settings s
+    LEFT JOIN cloudflare_daily_billing_run r ON r.id = 1 AND r.connection_id = s.cloudflare_connection_id
+    WHERE s.id = 1
+  `).first<{
+    connectionId: string | null; enabled: number; state: CloudflareDailyBillingState | null;
+    chargeDate: string | null; startedAt: string | null; finishedAt: string | null;
+  }>();
+  const lastAttempt = row?.state && row.chargeDate && row.startedAt ? {
+    state: row.state === 'running' && Date.parse(row.startedAt) <= now - 10 * 60_000 ? 'failed' as const : row.state,
+    chargeDate: row.chargeDate,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt
+  } : null;
+  return { connectionId: row?.connectionId ?? null, enabled: Boolean(row?.connectionId && row.enabled === 1), lastAttempt };
+}
+
+export async function setCloudflareCostAnomalyConnection(db: D1Database, id: string | null, dailyBilling?: boolean): Promise<boolean> {
   const saved = await db.prepare(`
-    UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id = ?1
+    UPDATE cost_anomaly_notification_settings SET cloudflare_connection_id = ?1,
+      cloudflare_daily_billing_enabled = CASE
+        WHEN ?1 IS NULL THEN 0
+        WHEN ?2 IS NOT NULL THEN ?2
+        WHEN cloudflare_connection_id = ?1 THEN cloudflare_daily_billing_enabled
+        ELSE 0
+      END
     WHERE id = 1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'cloudflare'))
     RETURNING id
-  `).bind(id).first<{ id: number }>();
+  `).bind(id, dailyBilling === undefined ? null : Number(dailyBilling)).first<{ id: number }>();
   return saved !== null;
 }

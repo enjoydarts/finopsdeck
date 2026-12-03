@@ -1,6 +1,7 @@
 import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import type { DailyCostReading } from './daily-cost-evidence.ts';
+import { cloudflareReceiptLease } from './cloudflare-daily-billing.ts';
 
 export const cloudflareBillingSourceRef = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/';
 const aggregateMetric = 'cloudflare.daily_billed_usage_cost';
@@ -28,7 +29,7 @@ type Receipt = { date:string; observedAt:string; account:string|null; charges:st
 
 export function cloudflareBillingReceiptWrites(db: D1Database, job: {
   connectionId:string; generation:number; leaseToken:string; historyDate:string;
-}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string) {
+}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string, automatic = false) {
   const billing = page.sources?.find(source => source.id === 'billing');
   if (!billing || billing.error || billing.status === 'unavailable') return [];
   const start = midnight(job.historyDate);
@@ -64,9 +65,9 @@ export function cloudflareBillingReceiptWrites(db: D1Database, job: {
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,4)));
   return [db.prepare(`INSERT INTO cloudflare_daily_billing_receipts
       (connection_id,charge_date,observed_at,billing_account_key,charges)
-    SELECT c.id,?,?,?,? FROM connections c JOIN connection_backfills h ON h.connection_id = c.id
+    SELECT c.id,?,?,?,? FROM connections c
     WHERE c.id = ? AND c.provider_id = 'cloudflare' AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused'
-      AND h.status = 'pending' AND h.next_date = ?
+      AND ${cloudflareReceiptLease('?',automatic)}
     ON CONFLICT (connection_id,charge_date) DO UPDATE SET observed_at = excluded.observed_at,
       billing_account_key = excluded.billing_account_key, charges = excluded.charges
     WHERE excluded.observed_at > cloudflare_daily_billing_receipts.observed_at`)

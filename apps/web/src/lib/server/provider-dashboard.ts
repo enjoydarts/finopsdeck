@@ -1,7 +1,7 @@
 import { activeVercelTeamObservation } from './vercel-billing-coverage.ts';
 import { activeGitHubPersonalDay } from './github-cost-coverage.ts';
 import type { DashboardSectionDefinition } from '../../../../../packages/plugin-sdk/src/dashboard.ts';
-import { activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
+import { activeCloudflareDailyObservation, activeCloudflareLedger, cloudflareReceiptJoin, activeLeasewebAmounts, activeNovitaAmounts, activeNovitaInvoice, auditedCostObservations, currentNorthflankDailyCurrency, latestFastlyInvoice } from './cost-records.ts';
 import { openaiSnapshotDays } from '../../../../../packages/providers/openai/collection.ts';
 import { cloudflareDailyMetric, dashboardReportingDay } from './dashboard-reporting-day.ts';
 import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
@@ -190,8 +190,8 @@ function cloudflareDailyCosts(allowedIds: string, byCurrency = false) {
       DENSE_RANK() OVER (PARTITION BY m.connection_id,m.billing_currency,m.charge_period_start
       ORDER BY COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC,
         (m.metric_id = 'cloudflare.daily_billed_usage_cost') DESC) AS snapshot_rank
-    FROM cost_records m
-    WHERE m.connection_id IN (${allowedIds}) AND m.resource_id IS NULL AND m.billing_account_key IS NOT NULL
+    FROM cost_records m ${cloudflareReceiptJoin}
+    WHERE ${activeCloudflareLedger} AND m.connection_id IN (${allowedIds}) AND m.resource_id IS NULL AND m.billing_account_key IS NOT NULL
       AND m.source_type = 'provider_api' AND m.mapping_version = 'cloudflare/1'
       AND m.scope = 'account' AND m.grain = 'daily' AND ${cloudflareDailyMetric}
       AND m.charge_period_start >= ? || 'T00:00:00.000Z' AND m.charge_period_start <= ? || 'T00:00:00.000Z'
@@ -212,7 +212,7 @@ function cloudflareDailyCosts(allowedIds: string, byCurrency = false) {
 
 // Manual history can have an observation for the same day. Keep legacy dates where no ledger
 // report exists and replace duplicates or obsolete product partitions for authoritative days.
-const withoutDailyBills = `AND NOT (${cloudflareDailyMetric} AND m.kind = 'cost' AND m.coverage = 'account'
+const withoutDailyBills = `AND ${activeCloudflareDailyObservation} AND NOT (${cloudflareDailyMetric} AND m.kind = 'cost' AND m.coverage = 'account'
   AND m.quality = 'actual' AND m.source = 'api' AND EXISTS (
     SELECT 1 FROM daily_bills d WHERE d.connection_id = m.connection_id AND d.currency = m.currency
       AND (d.reported_date = m.reported_date OR (m.reported_date IS NULL

@@ -507,3 +507,23 @@ test('cancelled Leaseweb documents and earlier affected month totals are absent 
   const explicit = await loadDashboardSeries(db,{connectionId:'one',resourceId:cancelled,sections:[],interval,page:1});
   assert.deepEqual(explicit.series,[]);
 });
+
+test('Cloudflare charts use the dated receipt partition and withhold stale observations on an empty day',async()=>{
+  const {db,sql,bill,record}=fixture();
+  using close={[Symbol.dispose]:()=>sql.close()};
+  const day='2026-11-11',seen='2026-11-15T10:00:00.000Z',later='2026-11-16T10:00:00.000Z';
+  bill({key:'dated',value:'7',observed:seen});
+  sql.exec("UPDATE cost_records SET completeness='complete' WHERE source_record_key='dated'");
+  bill({key:'later',value:'22',observed:later});
+  bill({key:'other-currency',value:'15',currency:'EUR',observed:later});
+  record({resource:'account',coverage:'account',currency:'EUR',value:'40',observed:later});
+  record({resource:'account',coverage:'account',value:'77',reportedDate:'2026-11-12'});
+  const receipt=sql.prepare('INSERT INTO cloudflare_daily_billing_receipts VALUES (?,?,?,?,?)');
+  receipt.run('one',day,seen,'billing-one',JSON.stringify([['USD',metric,'7',null,false]]));
+  receipt.run('one','2026-11-12',later,null,'[]');
+  const resources=await loadProviderDashboardResources(db,'cloudflare',[{id:'one'}]);
+  const query={resources,includeCloudflareDailyCosts:true,sections,interval,page:1};
+  const {series}=await loadDashboardSeries(db,query);
+  assert.deepEqual(series.map(r=>[r.currency,r.samples.map(s=>s.value)]),[['USD',['7']]]);
+  assert.deepEqual((await loadDashboardSeries(db,{...query,currency:'EUR'})).series,[]);
+});

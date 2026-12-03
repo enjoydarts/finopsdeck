@@ -3,6 +3,7 @@ import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcCalendarMonth, type CollectionPage, type CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
 import { aimlapiWalletCharge, calendarMonthSnapshotMetrics, elevenlabsWorkspaceCharge, falInvoiceAccountKeys, falInvoiceCharge, fastlyProductRegionCost, invoiceDocumentMetrics, moonshotDailyCharge, nanogptKeyCharge, plivoAccountCharge, twilioAccountCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { cloudflareDailyMetric } from './dashboard-reporting-day.ts';
 import { providerResourceKey } from './provider-resource.ts';
 import { activeGitHubPersonalLedgerDay, githubPersonalAbsenceVersion } from './github-cost-coverage.ts';
 
@@ -19,6 +20,28 @@ const fields = {
 const fieldEntries = Object.entries(fields);
 const columns = fieldEntries.map(([field]) => field);
 const select = fieldEntries.map(([field, key]) => `m.${field} AS ${key}`).join(', ');
+
+const datedCloudflareLedger = `${cloudflareDailyMetric} AND m.grain='daily' AND m.scope='account' AND m.source_type='provider_api'`;
+export const cloudflareReceiptJoin = `LEFT JOIN cloudflare_daily_billing_receipts cfReceipt
+  ON ${datedCloudflareLedger} AND cfReceipt.connection_id=m.connection_id
+  AND cfReceipt.charge_date=substr(m.charge_period_start,1,10)`;
+
+function receiptCharge(currency:string,amount:string) {
+  return `EXISTS (SELECT 1 FROM json_each(cfReceipt.charges) line WHERE CASE WHEN line.type='array' THEN
+    line.value ->> '$[0]' = ${currency} AND line.value ->> '$[1]' = m.metric_id
+    AND (line.value ->> '$[2]' IS NULL OR line.value ->> '$[2]' = ${amount}) END)`;
+}
+
+export const activeCloudflareLedger = `(cfReceipt.connection_id IS NULL OR (
+  m.observed_at=cfReceipt.observed_at AND m.billing_account_key=cfReceipt.billing_account_key
+  AND m.completeness IN ('complete','partial') AND ${receiptCharge('m.billing_currency','m.billed_cost')}))`;
+
+export const activeCloudflareDailyObservation = `(NOT (${cloudflareDailyMetric} AND m.coverage='account' AND m.kind='cost'
+  AND m.source='api' AND m.quality='actual') OR NOT EXISTS (
+    SELECT 1 FROM cloudflare_daily_billing_receipts cfReceipt WHERE cfReceipt.connection_id=m.connection_id
+      AND cfReceipt.charge_date=COALESCE(m.reported_date,substr(m.period_start,1,10))
+      AND NOT (cfReceipt.observed_at=m.observed_at AND cfReceipt.billing_account_key IS NOT NULL
+        AND m.completeness IN ('complete','partial') AND ${receiptCharge('m.currency','m.value')})))`;
 
 const fastlyDetailResource = `substr(m.resource_id,length('invoice-product-region/') + 1)`;
 export const fastlyInvoiceResource = `CASE m.metric_id WHEN 'fastly.invoiced_amount' THEN m.resource_id
@@ -135,13 +158,26 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
     if (rows.length === 0) continue;
     const historyGuard = job.historyDate ? `AND EXISTS (SELECT 1 FROM connection_backfills h
       WHERE h.connection_id = c.id AND h.status = 'pending' AND h.next_date = ?)` : '';
+    // A dated report and a current-cycle snapshot can describe the same product and day.
+    // Keep the receipt's revision, even when the next snapshot introduces a different currency or product.
+    const cloudflare = batch.some(record => record.metricId.startsWith('cloudflare.daily_') &&
+      record.metricId.endsWith('billed_usage_cost') && record.grain === 'daily' && record.scope === 'account');
+    const input = (column:keyof typeof fields) => `r.value ->> '$[${columns.indexOf(column)}]'`;
+    const inputCharge = `${input('metric_id')} GLOB 'cloudflare.daily_*billed_usage_cost'
+      AND ${input('scope')}='account' AND ${input('grain')}='daily'`;
+    const allowCharge = cloudflare ? `AND (NOT (${inputCharge}) OR NOT EXISTS (
+      SELECT 1 FROM cloudflare_daily_billing_receipts receipt WHERE receipt.connection_id=c.id
+        AND receipt.charge_date=substr(${input('charge_period_start')},1,10)
+        AND (${input('completeness')}='unknown' OR receipt.observed_at>=${input('observed_at')})))` : '';
     statements.push(db.prepare(`INSERT INTO cost_records (connection_id, ${columns.join(', ')})
       SELECT c.id, ${columns.map((_,index) => `r.value ->> '$[${index}]'`).join(', ')}
       FROM connections c CROSS JOIN json_each(?) r
-      WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard}
+      WHERE c.id = ? AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused' ${historyGuard} ${allowCharge}
       ON CONFLICT (connection_id, source_record_key) DO UPDATE SET
         ${columns.slice(1).map(column => `${column} = excluded.${column}`).join(', ')}
-      WHERE COALESCE(excluded.source_revision,excluded.observed_at) > COALESCE(cost_records.source_revision,cost_records.observed_at)
+      WHERE ${cloudflare ? `(excluded.metric_id GLOB 'cloudflare.daily_*billed_usage_cost' AND excluded.scope='account'
+          AND excluded.grain='daily' AND excluded.completeness IN ('complete','partial') AND cost_records.completeness='unknown') OR` : ''}
+        COALESCE(excluded.source_revision,excluded.observed_at) > COALESCE(cost_records.source_revision,cost_records.observed_at)
         OR (COALESCE(excluded.source_revision,excluded.observed_at) = COALESCE(cost_records.source_revision,cost_records.observed_at)
           AND excluded.observed_at > cost_records.observed_at)
     `).bind(JSON.stringify(rows),job.connectionId,job.generation,job.leaseToken,...(job.historyDate ? [job.historyDate] : [])));
@@ -186,8 +222,8 @@ export async function retireFalInvoiceCharges(db: D1Database,
 
 export async function loadConnectionCostRecords(db: D1Database, connectionId: string, options: {resourceId?:string;limit?:number} = {}) {
   const scoped = options.resourceId !== undefined;
-  const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m
-    WHERE m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
+  const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m ${cloudflareReceiptJoin}
+    WHERE ${activeCloudflareLedger} AND m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded','${githubPersonalAbsenceVersion}')
@@ -201,7 +237,7 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   return response.results.map(({billingAccountKey: _account, sourceRecordKey: _key, ...record}) => record);
 }
 
-export interface MonthlyRow extends CostRecord {providerId:string;possibleGitHubOrganizations?:number|null}
+export interface MonthlyRow extends CostRecord {providerId:string;cloudflareDated?:number;possibleGitHubOrganizations?:number|null}
 interface ConnectedScope {id:string;providerId:string}
 type Totals = {currency:string; amount:string}[];
 type CostAxis = 'billedCost' | 'reportedCost';
@@ -237,6 +273,22 @@ export function selectMonthlyCostRows(rows: readonly MonthlyRow[], connections: 
       (calendarMonthSnapshotMetrics.has(row.metricId) || row.metricId === 'aircloud.daily_cost' || row.metricId === plivoAccountCharge)),
     row => JSON.stringify([row.metricId,row.billingAccountKey,row.billingPeriodStart ?? row.chargePeriodStart]));
   const superseded = new Set<MonthlyRow>();
+  // A dated account receipt covers the whole day, including its original currency partition.
+  const cloudflareDayKey = (row:MonthlyRow) => JSON.stringify([row.billingAccountKey,row.chargePeriodStart]);
+  const cloudflareDays = new Map<string,MonthlyRow>();
+  for (const row of rows) {
+    if (!row.cloudflareDated) continue;
+    const key = cloudflareDayKey(row);
+    const previous = cloudflareDays.get(key);
+    if (!previous || row.observedAt > previous.observedAt ||
+        row.observedAt === previous.observedAt && row.connectionId < previous.connectionId) cloudflareDays.set(key,row);
+  }
+  if (cloudflareDays.size) for (const row of rows) {
+    if (row.providerId !== 'cloudflare' || row.scope !== 'account' || row.grain !== 'daily' ||
+        row.sourceType !== 'provider_api' || !/^cloudflare\.daily_.*billed_usage_cost$/.test(row.metricId)) continue;
+    const active = cloudflareDays.get(cloudflareDayKey(row));
+    if (active && (!row.cloudflareDated || row.observedAt !== active.observedAt || row.connectionId !== active.connectionId)) superseded.add(row);
+  }
   for (const group of snapshots.values()) {
     const latest = group.sort(latestFirst)[0]!;
     for (const row of group) {
@@ -427,22 +479,24 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
   )` : '';
   const githubPeers = github ? `, CASE WHEN c.provider_id = 'github' AND m.billing_account_key IS NULL
     THEN (SELECT possible FROM github_organizations) END AS possibleGitHubOrganizations` : '';
-  const projection = `SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select}${githubPeers} FROM cost_records m
-    JOIN connections c ON c.id = m.connection_id`;
+  const cloudflare = !byResource && (!scope || scope.providerId === 'cloudflare');
+  const projection = (receipt:boolean) => `SELECT m.connection_id AS connectionId, c.provider_id AS providerId, ${select}${githubPeers},
+    ${receipt ? 'cfReceipt.connection_id IS NOT NULL' : '0'} AS cloudflareDated FROM cost_records m
+    JOIN connections c ON c.id = m.connection_id ${receipt ? cloudflareReceiptJoin+' AND cfReceipt.observed_at <= ?' : ''}`;
   // The date expression matches the reported-cost window index and skips past months and billing cycles.
   const reportedWindow = reported ? `AND m.metric_id <> '${moonshotDailyCharge}' AND (CASE m.grain WHEN 'daily' THEN m.charge_period_start
     WHEN 'month_to_date' THEN m.billing_period_start END) BETWEEN ? AND ? AND ${activeGitHubPersonalLedgerDay('?')}` : '';
   const vercel = !reported && !byResource && (!scope || scope.providerId === 'vercel');
-  const dated = reported ? `UNION ALL ${projection}
+  const dated = reported ? `UNION ALL ${projection(false)}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.charge_period_start IS NULL AND m.reported_date >= ? AND m.reported_date < ? AND m.observed_at <= ?
       AND c.provider_id <> 'fixture' ${commonScope}
-    UNION ALL ${projection}
+    UNION ALL ${projection(false)}
     WHERE m.reported_cost IS NOT NULL AND m.reported_date IS NOT NULL AND m.grain = 'daily'
       AND m.metric_id = '${moonshotDailyCharge}' AND c.provider_id = 'moonshot'
       AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ? ${commonScope}` : '';
-  return db.prepare(`${githubScopes} ${projection}
-    WHERE ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
+  return db.prepare(`${githubScopes} ${projection(cloudflare)}
+    WHERE ${cloudflare ? activeCloudflareLedger+' AND' : ''} ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
         'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day',
@@ -450,7 +504,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
       (((m.grain = 'daily' OR m.metric_id = '${falInvoiceCharge}') AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${vercel ? 'AND '+activeVercelTeamLedgerDay('?') : ''} ${commonScope} ${dated} LIMIT 5001`)
-    .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),
+    .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),...(cloudflare ? [asOf] : []),
       asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf] : []),...(vercel ? [asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,
         periodStart.slice(0,10),asOf.slice(0,10),asOf,asOf,...scopeArgs] : []));

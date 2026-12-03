@@ -122,17 +122,33 @@ function retryAtFor(...results: PromiseSettledResult<unknown>[]) {
     ? result.reason.retryAt ?? 0 : 0)) || undefined
 }
 
+function historicalDayEnd(asOf: string) {
+  const end = instant(asOf,true)
+  if (end.slice(11) !== '00:00:00.000Z') throw new ProviderError('invalid_timestamp')
+  return end
+}
+
+async function readHistoricalBilling(manifest: Manifest, credentials: Record<string,string>, end: string, fetcher: typeof fetch) {
+  const http = createProviderHttp(manifest,cloudflareHistoricalBillingEndpoint(end),credentials,fetcher,undefined,end)
+  return cloudflareHistoricalBillableUsage(await http.get(),credentials.accountId!,{manifest,asOf:end,resourceId:'account'})
+}
+
+export async function collectCloudflareHistoricalBilling(
+  manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch
+): Promise<ProviderObservation[]> {
+  return readHistoricalBilling(manifest,cloudflareCredentials(credentials),historicalDayEnd(asOf),fetcher)
+}
+
 export async function collectCloudflareHistorical(
   manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch
 ): Promise<CollectionPage> {
-  const now = instant(asOf,true)
-  if (now.slice(11) !== '00:00:00.000Z') throw new ProviderError('invalid_timestamp')
+  const now = historicalDayEnd(asOf)
   const values = cloudflareCredentials(credentials)
   const ctx = {manifest,asOf:now,resourceId:'account'}
-  const get = (endpoint: Endpoint) => createProviderHttp(manifest,endpoint,values,fetcher,undefined,now).get()
+  const getAnalytics = () => createProviderHttp(manifest,cloudflareAnalyticsEndpoint,values,fetcher,undefined,now).get()
   const [analytics,billing] = await Promise.allSettled([
-    get(cloudflareAnalyticsEndpoint).then(value => cloudflareAnalytics(value,values.accountId!,ctx)),
-    get(cloudflareHistoricalBillingEndpoint(now)).then(value => cloudflareHistoricalBillableUsage(value,values.accountId!,ctx))
+    getAnalytics().then(value => cloudflareAnalytics(value,values.accountId!,ctx)),
+    readHistoricalBilling(manifest,values,now,fetcher)
   ])
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
   const billingPoints = billing.status === 'fulfilled' ? billing.value : []
