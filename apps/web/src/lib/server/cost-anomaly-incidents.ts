@@ -12,7 +12,9 @@ import type { CloudflareProductAssessment, CloudflareScheduledZones } from './cl
 import { cloudflareProductIncidentWrites } from './cloudflare-product-incidents.ts';
 import { cloudflareZoneIncidentWrites } from './cloudflare-zone-incidents.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
-import { githubPersonalAnomalyEligible, githubPersonalAnomalyProof, githubPersonalAnomalyProofCtes } from './github-personal-cost-anomaly-tracking.ts';
+import { githubPersonalAnomalyEligible, githubPersonalAnomalyProof, githubPersonalAnomalyProofCtes,
+  isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
+import { githubOrganizationAnomalyProof, githubOrganizationAnomalyProofCtes } from './github-organization-cost-anomaly-tracking.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
@@ -339,7 +341,7 @@ const moonshotPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_
   AND p.pending_reported_cost=?11 AND ${moonshotAnomalyEligible} AND ${moonshotAnomalyProof}`;
 
 const githubPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
-  AND p.pending_reported_cost=?11 AND ${githubPersonalAnomalyEligible} AND ${githubPersonalAnomalyProof}`;
+  AND p.pending_reported_cost=?11 AND ${githubPersonalAnomalyEligible}`;
 
 // Materialize the evidence separately from the write and its triggers. Provider-specific
 // receipt proofs stay out of the existing OCI and Cloudflare dimension query plans.
@@ -417,7 +419,10 @@ export async function applyCostAnomalyAssessment(
   const activeScope = pending.provider === 'anthropic' || openrouter
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
-  const guardedPending = github ? guardPending(githubPendingEvidence,githubPersonalAnomalyProofCtes + ', ')
+  const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
+  const guardedPending = github ? guardPending(
+    `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
+    (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
     : guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
   const state = await db.prepare(`
     ${guardedPending}

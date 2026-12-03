@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { costRecordWrites } from '../src/lib/server/cost-records.ts';
 import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrouter-cost-anomalies.ts';
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
-import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
 import {
@@ -377,28 +377,33 @@ test('Moonshot rejects an in-flight incident when a current-generation wallet pr
 const githubMetric = 'github.daily_metered_cost';
 const githubUser = 'user/123';
 const githubPayer = await accountKey('github',githubUser);
+const githubOrg = 'organization-id/123';
+const githubOrgPayer = await accountKey('github','123');
 const githubAt = (date:string) => stamp(date,0);
 
-function githubIncidentFixture() {
+function githubIncidentFixture(organization = false) {
   const f = fixture();
+  const account = organization ? githubOrg : githubUser;
+  const payer = organization ? githubOrgPayer : githubPayer;
+  const source = organization ? githubOrganizationSummaryUrl : githubPersonalSummaryUrl;
+  const absence = organization ? 'github/organization-absence' : 'github/personal-absence';
   for (const id of ['gh-first','gh-second']) {
     f.connect(id);
     f.sqlite.prepare("UPDATE connections SET provider_id='github' WHERE id=?").run(id);
   }
   const select = (id:string) => f.sqlite.prepare(`UPDATE cost_anomaly_notification_settings SET github_connection_id=?
     WHERE id=1`).run(id);
-  function receipt(id:string,date:string,amount:string|null,observedAt = githubAt(date)) {
+  function receipt(id:string,date:string,amount:string|null,observedAt = githubAt(date),resource = account) {
     const begins = date+'T00:00:00.000Z', ends = githubAt(date);
-    const key = JSON.stringify(amount === null ? ['github/personal-absence',githubPayer,begins]
-      : [githubMetric,githubUser,'USD',begins,ends]);
+    const key = JSON.stringify(amount === null ? [absence,payer,begins] : [githubMetric,resource,'USD',begins,ends]);
     f.sqlite.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,
       source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
       resource_id,metric_id,grain,scope,completeness,observed_at)
       VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,?,'daily','account',?,?)
       ON CONFLICT(connection_id,source_record_key) DO UPDATE SET reported_cost=excluded.reported_cost,
         observed_at=excluded.observed_at`)
-      .run(id,key,amount===null ? 'github/personal-absence' : 'github/1',githubPersonalSummaryUrl,githubPayer,
-        begins,ends,amount,amount===null ? githubUser : null,githubMetric,amount===null ? 'unknown' : 'complete',observedAt);
+      .run(id,key,amount===null ? absence : 'github/1',source,payer,
+        begins,ends,amount,amount===null ? resource : null,githubMetric,amount===null ? 'unknown' : 'complete',observedAt);
     return key;
   }
   function marker(id:string,date:string,amount:string) {
@@ -410,7 +415,7 @@ function githubIncidentFixture() {
         pending_generation=excluded.pending_generation,pending_token=excluded.pending_token,pending_at=excluded.pending_at,
         pending_source_record_key=excluded.pending_source_record_key,pending_reported_cost=excluded.pending_reported_cost,
         pending_billing_account_key=excluded.pending_billing_account_key`)
-      .run(id,githubMetric,date,`token-${id}-${date}`,githubAt(date),key,amount,githubPayer);
+      .run(id,githubMetric,date,`token-${id}-${date}`,githubAt(date),key,amount,payer);
   }
   return {...f,select,receipt,marker};
 }
@@ -446,6 +451,32 @@ test('GitHub rechecks late peer evidence even when it committed after the assess
   assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),githubEvidence:evidence}),'stale');
   assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
   assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM github_personal_cost_anomaly_assessed_days').get()?.count,0);
+});
+
+test('GitHub App organization incident rejects a newer same-value sibling receipt at commit',async () => {
+  using f = githubIncidentFixture(true);
+  const {loadGitHubOrganizationCostIncidentAssessment} = await import('../src/lib/server/github-organization-cost-anomaly-tracking.ts');
+  f.select('gh-first');
+  for (let offset=-7;offset<0;offset++) {
+    const date = dateAfter(start,offset);
+    f.receipt('gh-first',date,'10',githubAt(date),'organization/legacy');
+  }
+  f.marker('gh-first',start,'42.000000000000000003');
+  const now = new Date(Date.parse(githubAt(start)) + 60_000);
+  const pending = await nextCostAnomalyPending(f.db,now);
+  assert.ok(pending);
+  assert.equal(pending.billingAccountKey,githubOrgPayer);
+  assert.notEqual(pending.billingAccountKey,githubPayer);
+  const evidence = await loadGitHubOrganizationCostIncidentAssessment(f.db,pending,now);
+  assert.equal(evidence?.account.kind,'spike');
+  assert.ok(evidence);
+  const late = new Date(now.getTime()+1).toISOString();
+  f.beforeNextBatch(()=>f.receipt('gh-second',start,'42.000000000000000003',late));
+  assert.equal(await applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:now.toISOString(),githubEvidence:evidence}),'stale');
+  assert.deepEqual(await loadCostAnomalyIncidents(f.db),[]);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM notification_outbox').get()?.count,0);
+  assert.equal((await nextCostAnomalyPending(f.db,now))?.token,pending.token);
+  assert.equal(await loadGitHubOrganizationCostIncidentAssessment(f.db,pending,new Date(late)),null);
 });
 
 test('GitHub recovery stays payer-scoped and ignores a first healthy day that was later corrected',async () => {

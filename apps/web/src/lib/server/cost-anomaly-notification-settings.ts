@@ -1,4 +1,5 @@
-import { githubPersonalAccountEvidence } from './github-cost-comparison.ts';
+import type { Connection } from './data.ts';
+import { githubCostAccountCtes } from './github-cost-comparison.ts';
 
 export async function getCostAnomalyNotificationSettings(db: D1Database) {
   const row = await db.prepare(`
@@ -58,24 +59,34 @@ export async function setMoonshotCostAnomalyConnection(db: D1Database, id: strin
   return saved !== null;
 }
 
-export async function getGitHubCostAnomalyConnection(db: D1Database): Promise<string | null> {
-  const row = await db.prepare(`
-    SELECT github_connection_id AS connectionId FROM cost_anomaly_notification_settings WHERE id = 1
-  `).first<{ connectionId: string | null }>();
-  return row?.connectionId ?? null;
+type GitHubAnomalyChoice = Pick<Connection,'id'|'label'|'status'>;
+
+export async function getGitHubCostAnomalySettings(db: D1Database, observedThrough = new Date().toISOString()) {
+  const { results } = await db.prepare(`
+    WITH ${githubCostAccountCtes(false,true)}
+    SELECT s.github_connection_id AS connectionId, a.id, a.label, a.status
+      FROM cost_anomaly_notification_settings s
+      LEFT JOIN accounts a ON a.personal <> a.organization AND (a.status <> 'paused' OR a.id = s.github_connection_id)
+      WHERE s.id = 1 ORDER BY a.label,a.id
+  `).bind(observedThrough).all<{ connectionId: string | null } &
+    (GitHubAnomalyChoice | { id: null; label: null; status: null })>();
+  return {
+    connectionId: results[0]?.connectionId ?? null,
+    choices: results.flatMap(({ id, label, status }) => id === null ? [] : [{ id, label, status }])
+  };
 }
 
 export async function setGitHubCostAnomalyConnection(
   db: D1Database, id: string | null, observedThrough = new Date().toISOString()
 ): Promise<boolean> {
   const saved = await db.prepare(`
-    UPDATE cost_anomaly_notification_settings SET github_connection_id = ?1
-    WHERE id = 1 AND (?1 IS NULL OR EXISTS (
-      SELECT 1 FROM connections c WHERE c.id = ?1 AND c.provider_id = 'github' AND c.status <> 'paused'
-        AND ${githubPersonalAccountEvidence('c','?2')}
+    WITH ${githubCostAccountCtes(true,true)}
+    UPDATE cost_anomaly_notification_settings SET github_connection_id = ?2
+    WHERE id = 1 AND (?2 IS NULL OR EXISTS (
+      SELECT 1 FROM accounts WHERE status <> 'paused' AND personal <> organization
     ))
     RETURNING id
-  `).bind(id,observedThrough).first<{ id: number }>();
+  `).bind(observedThrough,id).first<{ id: number }>();
   return saved !== null;
 }
 

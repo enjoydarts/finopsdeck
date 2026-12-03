@@ -73,7 +73,15 @@ Open the GitHub anomaly review in Costs or choose an eligible connection in REST
 
 The candidate requires evidence on the selected connection. A conflicting receipt at the same observation time, partial report or empty report can withhold the amount. A strictly newer complete receipt seen only through another connection with the same payer makes the selected receipt unverified. A missing local day stays missing. Product findings require exact amounts from the same eligible daily receipts. Missing product receipts leave the account assessment available.
 
-This read uses stored evidence and is **Experimental** pending live organization reconciliation. Automatic GitHub collection assessment and incident notifications still use eligible personal billing. The organization review adds no provider requests, data writes, migrations, schedules or Queue operations.
+This read uses stored evidence and is **Experimental** pending live organization reconciliation. The organization review adds no provider requests, data writes, migrations, schedules or Queue operations.
+
+### Automatic organization incident monitoring
+
+In **Alerts → Alert rules**, choose a verified GitHub App organization or personal billing connection for automatic monitoring. One GitHub connection can be selected. GitHub monitoring starts opt-in, and delivery also requires enabled anomaly notifications and a configured channel. The regular snapshot can reserve the previous closed UTC day when it retains a complete, nonnegative net metered USD amount for the selected payer. History imports can update the saved evidence used during evaluation.
+
+The existing scheduled evaluator checks the pending generation, token, payer, amount, receipt time, thresholds and 28-date baseline again before persisting a result. A revised day can invalidate a pending assessment even if its numeric amount stayed the same. GitHub consumes one UTC date per payer across saved credentials. It opens one active incident per payer and currency. Acknowledgment and two consecutive comparable days at or below the opening baseline use the existing incident workflow. Switching credentials interrupts a recovery streak. The scope selector and outlet use the existing settings, schedule and notification outbox.
+
+The fixture verification covers ordinary collection, replay, late corrections, a synthetic notification, and recovery. This capability remains **Experimental** pending reconciliation against a live organization and authorized delivery verification. [Organization Worker fixture](../../apps/web/integration/github-organization.test.mjs)
 
 ## Personal billing scope
 

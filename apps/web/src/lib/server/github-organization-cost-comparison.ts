@@ -4,7 +4,8 @@ import { loadDailyProjectRules, type DailyCostEvidenceReport, type DailyCostRead
 import { activeGitHubOrganizationLedgerDay, githubOrganizationAbsence, githubOrganizationMarkerKey, organizationEvidence,
   verifiedGitHubOrganizationAmount } from './github-organization-cost-coverage.ts';
 
-const reportLimit = 512;
+export const githubOrganizationReportLimit = 512;
+const reportLimit = githubOrganizationReportLimit;
 
 export function githubOrganizationAccountEvidence(connection:string,observedThrough:string) {
   return `EXISTS (SELECT 1 FROM cost_records org WHERE org.connection_id=${connection}.id
@@ -31,17 +32,21 @@ function includedWindows({start,end,exclude}:Options):Window[] {
 
 // Bounded by the selected connection's candidate receipt. Payer-only days supply no anchor.
 // Use the same amount and absence predicates as the ledger's current-revision check.
-function candidateCtes(date:string) {
-  return `, candidate_anchor AS MATERIALIZED (
+export function githubOrganizationCandidateInputsCtes(date:string,observedThrough:string) {
+  return `candidate_anchor AS MATERIALIZED (
     SELECT m.billing_account_key,m.observed_at FROM checked c CROSS JOIN cost_records m
     WHERE m.rowid=c.receipt AND substr(m.charge_period_start,1,10)=${date}
     ORDER BY m.observed_at DESC LIMIT 1
   ), candidate_inputs AS MATERIALIZED (
     SELECT p.rowid AS receipt FROM candidate_anchor a CROSS JOIN cost_records p
     WHERE ${organizationEvidence('p')} AND p.billing_account_key=a.billing_account_key
-      AND p.charge_period_start=${date}||'T00:00:00.000Z' AND p.observed_at BETWEEN a.observed_at AND ?2
+      AND p.charge_period_start=${date}||'T00:00:00.000Z' AND p.observed_at BETWEEN a.observed_at AND ${observedThrough}
     LIMIT ${reportLimit+1}
-  ), candidate_evidence AS MATERIALIZED (
+  )`;
+}
+
+function candidateCtes(date:string) {
+  return `, ${githubOrganizationCandidateInputsCtes(date,'?2')}, candidate_evidence AS MATERIALIZED (
     SELECT p.observed_at,CASE WHEN ${verifiedGitHubOrganizationAmount('p')} THEN p.reported_cost END AS amount,
       CASE WHEN ${githubOrganizationAbsence('p')} THEN CASE
         WHEN p.source_record_key=${githubOrganizationMarkerKey('p',true)} THEN 'conflicting'
@@ -60,19 +65,13 @@ function candidateCtes(date:string) {
   )`;
 }
 
-export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:Options):Promise<DailyCostEvidenceReport & {candidate?:Candidate}> {
-  const {connectionId,observedThrough,includeProjects,candidateDate}=options;
-  const windows=includedWindows(options);
+export function githubOrganizationWindowReceiptsCtes(ranges:readonly Window[],observedThrough:string) {
   // The compound LIMIT applies to both index seeks together. Classify rows, look up peers and
   // load allocation history only after establishing the selected connection's input bound.
-  const seeks=windows.map((_,index)=>`SELECT m.rowid AS receipt FROM scope s CROSS JOIN cost_records m
-    WHERE m.connection_id=s.id AND ${organizationEvidence('m')} AND m.observed_at<=?2
-      AND m.charge_period_start>=?${3+2*index} AND m.charge_period_start<?${4+2*index}`);
-  const candidateBind=candidateDate===undefined ? null : `?${3+2*windows.length}`;
-  const {results}=await db.prepare(`WITH scope AS MATERIALIZED (
-      SELECT c.id,c.label FROM connections c WHERE c.id=?1 AND c.provider_id='github'
-        AND ${githubOrganizationAccountEvidence('c','?2')}
-    ), inputs AS MATERIALIZED (
+  const seeks=ranges.map(({start,end})=>`SELECT m.rowid AS receipt FROM scope s CROSS JOIN cost_records m
+    WHERE m.connection_id=s.id AND ${organizationEvidence('m')} AND m.observed_at<=${observedThrough}
+      AND m.charge_period_start>=${start} AND m.charge_period_start<${end}`);
+  return `inputs AS MATERIALIZED (
       ${seeks.join(' UNION ALL ') || 'SELECT NULL AS receipt WHERE 0'} LIMIT ${reportLimit+1}
     ), stats AS MATERIALIZED (SELECT count(*) AS total FROM inputs),
     checked AS MATERIALIZED (
@@ -90,10 +89,20 @@ export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:O
         CASE WHEN length(CAST(m.billing_account_key AS BLOB))=64 THEN m.billing_account_key END AS payer,
         CASE c.kind WHEN 'money' THEN m.source_record_key ->> 1 WHEN 'absence' THEN m.resource_id END AS resource,
         c.kind IS NULL AND m.observed_at=c.latest AS damagedLatest,
-        CASE WHEN c.kind='money' AND m.observed_at=c.latest AND ${activeGitHubOrganizationLedgerDay('?2','m')}
+        CASE WHEN c.kind='money' AND m.observed_at=c.latest AND ${activeGitHubOrganizationLedgerDay(observedThrough,'m')}
           THEN m.reported_cost END AS amount
       FROM checked c CROSS JOIN cost_records m WHERE m.rowid=c.receipt
-    )
+    )`;
+}
+
+export async function loadGitHubOrganizationCostEvidence(db:D1Database,options:Options):Promise<DailyCostEvidenceReport & {candidate?:Candidate}> {
+  const {connectionId,observedThrough,includeProjects,candidateDate}=options;
+  const windows=includedWindows(options);
+  const candidateBind=candidateDate===undefined ? null : `?${3+2*windows.length}`;
+  const {results}=await db.prepare(`WITH scope AS MATERIALIZED (
+      SELECT c.id,c.label FROM connections c WHERE c.id=?1 AND c.provider_id='github'
+        AND ${githubOrganizationAccountEvidence('c','?2')}
+    ), ${githubOrganizationWindowReceiptsCtes(windows.map((_,i)=>({start:`?${3+2*i}`,end:`?${4+2*i}`})),'?2')}
     ${candidateBind ? candidateCtes(candidateBind) : ''}
     SELECT s.id,s.label,stats.total,r.*${candidateBind ? ', d.*' : ''} FROM scope s CROSS JOIN stats LEFT JOIN receipts r ON 1
     ${candidateBind ? 'LEFT JOIN candidate d ON 1' : ''} ORDER BY r.date`)

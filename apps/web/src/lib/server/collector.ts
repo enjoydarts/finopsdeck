@@ -27,8 +27,9 @@ import { activeGitHubPersonalDay, githubPersonalCoverageWrites } from './github-
 import { githubOrganizationCoverageWrites } from './github-organization-cost-coverage.ts';
 import { githubOrganizationBudgetRuleWrites, githubOrganizationBudgetScope } from './github-organization-budget.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
-import { githubPersonalCostAnomalyPendingWrites } from './github-personal-cost-anomaly-tracking.ts';
+import { githubPersonalCostAnomalyPendingWrites, isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
 import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost-anomalies.ts';
+import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
@@ -196,7 +197,9 @@ export async function runScheduler(env: Env): Promise<void> {
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,moonshotEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
       } else if (pending.provider === 'github') {
-        const report = await loadGitHubPersonalCostIncidentAssessment(env.DB,pending,scheduledAt);
+        const loadAssessment = isGitHubOrganizationAnomalyKey(pending.sourceRecordKey)
+          ? loadGitHubOrganizationCostIncidentAssessment : loadGitHubPersonalCostIncidentAssessment;
+        const report = await loadAssessment(env.DB,pending,scheduledAt);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,githubEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
       } else {
@@ -728,6 +731,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
+  const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')
+    ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
@@ -738,7 +743,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...(target.providerId === 'github' ? await githubOrganizationCoverageWrites(DB,job,page,records) : []),
     ...githubOrganizationBudgetRuleWrites(DB,job,organizationBudget),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
-    ...(target.providerId === 'github' ? await githubPersonalCostAnomalyPendingWrites(DB,job,page,records,job.observedAt) : []),
+    ...(target.providerId === 'github' ? await githubAnomalyWrites(DB,job,page,records,job.observedAt) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'oci' ? [
       ...ociCostDetailReceiptWrites(DB,job,records,costPoints),

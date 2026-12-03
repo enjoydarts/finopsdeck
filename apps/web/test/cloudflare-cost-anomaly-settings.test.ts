@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import * as settings from '../src/lib/server/cost-anomaly-notification-settings.ts';
 
@@ -11,6 +12,7 @@ function fixture() {
   for (const file of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
     sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'));
   }
+  sqlite.limits.exprDepth = 100;
   const connect = sqlite.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
     VALUES (?,?,?,'connected','2026-11-01',0)`);
   connect.run('cf-a', 'cloudflare', 'Cloudflare A');
@@ -21,7 +23,10 @@ function fixture() {
       const statement = sqlite.prepare(query);
       return {
         first: async () => statement.get() ?? null,
-        bind: (...values: SQLInputValue[]) => ({ first: async () => statement.get(...values) ?? null })
+        bind: (...values: SQLInputValue[]) => ({
+          first: async () => statement.get(...values) ?? null,
+          all: async () => ({ results: statement.all(...values) })
+        })
       };
     }
   } as unknown as D1Database;
@@ -175,37 +180,56 @@ test('changing notification settings leaves the Cloudflare monitor selected unti
   });
 });
 
-test('GitHub monitoring accepts only an unpaused connection with saved personal billing evidence', async () => {
+test('GitHub monitoring offers and saves only one verified personal or App organization scope', async () => {
   using f = fixture();
   f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('app','github','App organization','connected','2026-11-01',0),
+    ('app-empty','github','App without usage','connected','2026-11-01',0),
+    ('future','github','Future evidence','connected','2026-11-01',0),
+    ('mixed','github','Mixed','connected','2026-11-01',0),
+    ('pat','github','PAT organization','connected','2026-11-01',0),
     ('personal','github','Personal','connected','2026-11-01',0),
     ('paused','github','Paused','paused','2026-11-01',0),
-    ('organization','github','Organization','connected','2026-11-01',0),
     ('unverified','github','Unverified','connected','2026-11-01',0)`);
   const from = '2026-11-01T00:00:00.000Z';
   const to = '2026-11-02T00:00:00.000Z';
+  const metric = 'github.daily_metered_cost';
   const receipt = f.sqlite.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,
     source_type,source_ref,billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,
-    metric_id,grain,scope,completeness,observed_at)
-    VALUES (?,?,'github/1','provider_api',?,?,'USD',?,?,'0','github.daily_metered_cost','daily','account','complete',?)`);
-  const add = async (id: string, scope: string, endpoint: string) => receipt.run(id,
-    JSON.stringify(['github.daily_metered_cost',scope,'USD',from,to]),
-    'https://docs.github.com/en/rest/billing/usage#get-billing-usage-summary-for-' + endpoint,
-    await accountKey('github',scope),from,to,to);
-  await add('personal','user/7','a-user');
-  await add('paused','user/8','a-user');
-  await add('organization','organization/example','an-organization');
-  await add('oci','user/7','a-user');
-  const read = () => settings.getGitHubCostAnomalyConnection(f.db);
+    metric_id,grain,scope,completeness,observed_at,resource_id)
+    VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,'daily','account',?,?,?)`);
+  const personal = await accountKey('github','user/7');
+  const organization = await accountKey('github','7');
+  const add = (id: string, resource: string, source: string, payer: string | null, at = to) => receipt.run(id,
+    JSON.stringify([metric,resource,'USD',from,to]),'github/1',source,payer,from,to,'0',metric,'complete',at,null);
+  for (const id of ['personal','mixed','oci']) add(id,'user/7',githubPersonalSummaryUrl,personal);
+  for (const id of ['app','mixed','paused']) add(id,'organization-id/7',githubOrganizationSummaryUrl,organization);
+  add('pat','organization/example',githubOrganizationSummaryUrl,null);
+  add('future','organization-id/7',githubOrganizationSummaryUrl,organization,'2026-11-02T00:00:00.001Z');
+  receipt.run('app-empty',JSON.stringify(['github/organization-absence',organization,from]),'github/organization-absence',
+    githubOrganizationSummaryUrl,organization,from,to,null,metric,'unknown',to,'organization-id/7');
+  const read = () => settings.getGitHubCostAnomalySettings(f.db,to);
   const select = (id: string | null) => settings.setGitHubCostAnomalyConnection(f.db,id,to);
-  assert.equal(await read(),null);
+  const active = [
+    { id:'app', label:'App organization', status:'connected' },
+    { id:'app-empty', label:'App without usage', status:'connected' },
+    { id:'personal', label:'Personal', status:'connected' }
+  ];
+  assert.deepEqual(await read(),{ connectionId:null, choices:active });
   assert.equal(await select('personal'),true);
-  for (const id of ['missing','oci','organization','unverified','paused']) {
+  assert.equal(await select('app-empty'),true);
+  assert.equal(await select('app'),true);
+  assert.deepEqual(await read(),{ connectionId:'app', choices:active });
+  for (const id of ['missing','oci','pat','mixed','unverified','future','paused']) {
     assert.equal(await select(id),false,id);
-    assert.equal(await read(),'personal');
+    assert.equal((await read()).connectionId,'app');
   }
+  f.sqlite.exec("UPDATE connections SET status='paused' WHERE id='app'");
+  assert.deepEqual((await read()).choices,[{ ...active[0], status:'paused' }, ...active.slice(1)]);
+  assert.equal(await select('app'),false);
+  assert.equal((await read()).connectionId,'app');
   assert.equal(await select(null),true);
-  assert.equal(await read(),null);
+  assert.deepEqual(await read(),{ connectionId:null, choices:active.slice(1) });
 });
 
 test('switching GitHub monitors preserves history while resetting queued work and recovery continuity', async () => {
@@ -254,7 +278,7 @@ test('switching GitHub monitors preserves history while resetting queued work an
     .all().map(row => Object.values(row)),[['first','discord','sent'],['other','slack','pending']]);
   assert.equal(f.sqlite.prepare("SELECT acknowledged_at FROM cost_anomaly_incidents WHERE id='first'").get()?.acknowledged_at,'2026-11-05');
   f.sqlite.exec("DELETE FROM connections WHERE id='github-b'");
-  assert.equal(await settings.getGitHubCostAnomalyConnection(f.db),null);
+  assert.equal((await settings.getGitHubCostAnomalySettings(f.db)).connectionId,null);
   assert.deepEqual(watermark.all().map(row => Object.values(row)),[['payer-a','2026-11-03']]);
 });
 

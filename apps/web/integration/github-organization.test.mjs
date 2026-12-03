@@ -12,6 +12,7 @@ import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const origin = 'https://finopsdeck-fixture.example';
+const slack = 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/github-organization-cost';
 const metric = 'github.daily_metered_cost';
 const organization = 'organization-id/123';
 const day = '2026-12-02';
@@ -45,7 +46,7 @@ function fixtureWorker(main, pem) {
       }
       return context.run({db:env.DB,now,receipt,queue:name === 'queue'}, () => worker[name](event,env,ctx));
     };
-    export default { ...worker, fetch:clocked('fetch'), queue:clocked('queue') };
+    export default { ...worker, fetch:clocked('fetch'), queue:clocked('queue'), scheduled:clocked('scheduled') };
 
     const apps = {
       'fixture-original': {id:201,installation:301},
@@ -58,8 +59,14 @@ function fixtureWorker(main, pem) {
       const request = new Request(input,init);
       const url = new URL(request.url);
       const path = url.pathname;
-      if (url.origin !== 'https://api.github.com') throw new Error('Unexpected fixture upstream origin');
       const store = context.getStore();
+      if (url.href === ${JSON.stringify(slack)} && request.method === 'POST') {
+        const {text} = await request.json();
+        if (typeof text !== 'string') throw new Error('Fixture notification is missing text');
+        await store.db.prepare('INSERT INTO fixture_deliveries VALUES (?)').bind(text).run();
+        return new Response('ok');
+      }
+      if (url.origin !== 'https://api.github.com') throw new Error('Unexpected fixture upstream origin');
       await store.db.prepare('INSERT INTO fixture_requests VALUES (?,?)').bind(request.method,path+url.search).run();
       const authorization = request.headers.get('authorization');
       const parts = path.split('/');
@@ -133,7 +140,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
   const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:token()}}]});
   try {
     const base = (await server.listen()).url.origin;
-    const {DB} = await server.getWorker().getEnv();
+    const worker = server.getWorker();
+    const {DB} = await worker.getEnv();
     for (const file of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
       const sql = await readFile(new URL(file,migrations),'utf8');
       await DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
@@ -141,6 +149,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     await DB.batch([
       DB.prepare('CREATE TABLE fixture_clock (now INTEGER NOT NULL, receipt INTEGER NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_requests (method TEXT NOT NULL, path TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_summaries (login TEXT, date TEXT, items TEXT, PRIMARY KEY (login,date))'),
       DB.prepare('INSERT INTO fixture_clock VALUES (?,?)').bind(Date.parse(initialAt),Date.parse(initialReceipt))
     ]);
@@ -434,6 +443,60 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     assert.deepEqual([restored.receiptState,restored.assessment.observed],['comparable','0']);
     assert.deepEqual(await all('SELECT id FROM cost_anomaly_incidents'),[]);
     assert.deepEqual(await history(individual),[['user/123','16.75',individualAt]]);
+
+    const future = Date.parse('2027-01-01T00:00:00.000Z');
+    const cron = async at => {
+      await setClock(at);
+      assert.equal((await worker.scheduled({cron:'*/5 * * * *',scheduledTime:new Date(at)})).outcome,'ok');
+    };
+    async function refresh(at) {
+      await DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(Date.parse(at),primary).run();
+      await cron(at);
+      await snapshot(primary,at);
+      await DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(future,primary).run();
+    }
+    await DB.prepare('UPDATE connections SET due_at=?').bind(future).run();
+    assert.equal((await post('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:slack,enabled:'on'})).status,200);
+    assert.equal((await post('/alerts/rules?/saveAnomaly',{notify:'on'})).status,200);
+    await writeSummary('fixture-renamed',day,amountRows('7655.321000000000000003','-1'));
+    await refresh('2026-12-03T14:48:00.000Z');
+    assert.deepEqual(await all('SELECT pending_day FROM cost_anomaly_progress WHERE pending_token IS NOT NULL'),[]);
+    const selection = await post('/alerts/rules?/saveGitHubAnomaly',{githubConnection:primary});
+    assert.equal(selection.status,200,'a verified App organization is eligible for opt-in');
+    assert.match(await browser('/alerts/rules'),/name="githubConnection"/);
+    await backfill(primary,day,'2026-12-03T14:49:00.000Z');
+    assert.deepEqual(await all('SELECT pending_day FROM cost_anomaly_progress WHERE pending_token IS NOT NULL'),[]);
+    await refresh('2026-12-03T14:50:00.000Z');
+    const pending = await first(`SELECT connection_id AS connection,pending_day AS day,pending_billing_account_key AS payer,
+      pending_reported_cost AS amount FROM cost_anomaly_progress WHERE pending_token IS NOT NULL AND metric_id=?`,metric);
+    assert.deepEqual(pending,{connection:primary,day,payer,amount:exactAmount});
+    await cron('2026-12-03T14:55:00.000Z');
+    const incidents = () => all(`SELECT id,connection_id AS connection,opened_day AS openedDay,healthy_days AS healthyDays,
+      resolved_day AS resolvedDay,recovery_threshold AS threshold FROM cost_anomaly_incidents WHERE metric_id=?`,metric);
+    const [opened] = await incidents();
+    assert.ok(opened);
+    assert.deepEqual({...opened,id:undefined},{id:undefined,connection:primary,openedDay:day,healthyDays:0,resolvedDay:null,threshold:'2.25'});
+    await cron('2026-12-03T15:00:00.000Z');
+    const delivered = await all('SELECT message FROM fixture_deliveries');
+    assert.equal(delivered.length,1);
+    assert.match(delivered[0].message,/GitHub/);
+    assert.match(delivered[0].message,/\(UTC\)/);
+    assert.ok(delivered[0].message.includes('USD') && delivered[0].message.replaceAll(',','').includes(exactAmount));
+    assert.ok(delivered[0].message.includes(origin+'/costs?incident='+opened.id+'#cost-anomaly-'+opened.id));
+    await cron('2026-12-03T15:05:00.000Z');
+    assert.equal((await incidents()).length,1);
+    assert.deepEqual(await all('SELECT message FROM fixture_deliveries'),delivered);
+    assert.equal((await post('/costs?/acknowledgeAnomaly&incident='+opened.id,{id:opened.id})).status,200);
+    assert.deepEqual(await first('SELECT acknowledged_at AS at FROM cost_anomaly_incidents WHERE id=?',opened.id),
+      {at:'2026-12-03T15:05:00.000Z'});
+    for (const [collectionDate,reportedDate,healthyDays] of [['2026-12-04','2026-12-03',1],['2026-12-05','2026-12-04',2]]) {
+      await writeSummary('fixture-renamed',reportedDate,amountRows('2'));
+      await refresh(collectionDate+'T00:00:00.000Z');
+      await cron(collectionDate+'T00:05:00.000Z');
+      const [incident] = await incidents();
+      assert.equal(incident.healthyDays,healthyDays);
+      assert.equal(incident.resolvedDay,healthyDays===2 ? reportedDate : null);
+    }
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

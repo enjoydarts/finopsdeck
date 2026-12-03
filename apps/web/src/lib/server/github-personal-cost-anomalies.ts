@@ -80,7 +80,7 @@ Promise<GitHubPersonalCostAnomalySeries['details']> {
     ? {state:'ready',products} : {state:'unavailable',products:null};
 }
 
-async function assessAccount(db:D1Database,date:string,samples:Array<{date:string;amount:string}>) {
+export async function assessGitHubCostAccount(db:D1Database,date:string,samples:Array<{date:string;amount:string}>) {
   const [rule] = await loadCostAnomalyThresholds(db,['USD']);
   const {minimumAbsoluteIncrease,minimumRelativeIncreaseBps} = rule ?? defaultCostAnomalyThresholds;
   return evaluateDailyCostAnomaly({date,currency:'USD',samples,minimumAbsoluteIncrease,minimumRelativeIncreaseBps});
@@ -104,7 +104,7 @@ async function buildGitHubAnomalyReport(db:D1Database,{candidateDate:date,observ
   if (evidence.state !== 'ready') return {...base,state:evidence.state,series:[]};
 
   const readings = evidence.rows.map(({date,amount,observedAt}) => ({date,amount,observedAt}));
-  const assessment = await assessAccount(db,date,readings);
+  const assessment = await assessGitHubCostAccount(db,date,readings);
   const candidate = evidence.candidate ?? {receiptState:'missing',observedAt:null} as const;
   const details = await assessProducts(db,evidence.connection.id,assessment,evidence.rows,observedThrough);
   return {...base,state:'assessed',series:[{...candidate,readings,assessment,details}]};
@@ -151,7 +151,7 @@ Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|n
   if (!candidate || candidate.start!==date+'T00:00:00.000Z' || candidate.observedAt!==observedThrough ||
       candidate.sourceKey!==sourceRecordKey || candidate.amount!==reportedCost) return null;
   const readings = rows.flatMap(({start,amount})=>validGitHubCostAmount(amount) ? [{date:start.slice(0,10),amount}] : []);
-  const account = await assessAccount(db,date,readings);
+  const account = await assessGitHubCostAccount(db,date,readings);
   if (account.kind==='unavailable') return null;
   const previous = new Date(Date.parse(date)-dayMs).toISOString().slice(0,10);
   const previousAmount = readings.find(row=>row.date===previous)?.amount;
