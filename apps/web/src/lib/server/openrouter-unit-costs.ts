@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { addDecimal, divideDecimal, multiplyDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { historyDate } from './history.ts';
 import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount } from './openrouter-activity-evidence.ts';
@@ -5,6 +6,8 @@ import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount }
 const dayLength = 86_400_000;
 const maxDays = 31;
 const count = /^(?:0|[1-9]\d{0,227})$/;
+
+export const openRouterUnitCostScope = z.strictObject({connectionId:z.uuid(),from:z.iso.date(),to:z.iso.date()});
 
 export type OpenRouterUnitCostDay = {
   date: string;
@@ -84,4 +87,11 @@ export async function loadOpenRouterUnitCosts(db: D1Database, input: {
   }));
   const missing = dates.length-days.filter(day=>day.amount!==null).length;
   return {days:dates.length,missing,result:missing === 0 ? summarizeOpenRouterUnitCosts(days) : null};
+}
+
+export async function readOpenRouterUnitCostReport(db:D1Database,scope:z.infer<typeof openRouterUnitCostScope>,now:Date) {
+  const connectionId = scope.connectionId.toLowerCase();
+  const report = await loadOpenRouterUnitCosts(db,{...scope,connectionId,now});
+  return report ? {provider:'openrouter' as const,...scope,connectionId,currency:'USD' as const,
+    reportingTimeZone:'UTC' as const,...report} : null;
 }

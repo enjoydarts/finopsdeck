@@ -688,6 +688,217 @@
         }
       }
     },
+    "/api/v1/openrouter-unit-costs": {
+      "get": {
+        "operationId": "getOpenRouterUnitCosts",
+        "summary": "Get saved OpenRouter unit costs",
+        "description": "Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.",
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact credit spend and ratios with coverage.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "provider",
+                        "connectionId",
+                        "from",
+                        "to",
+                        "currency",
+                        "reportingTimeZone",
+                        "days",
+                        "missing",
+                        "result"
+                      ],
+                      "properties": {
+                        "provider": {
+                          "const": "openrouter"
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "from": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "to": {
+                          "type": "string",
+                          "format": "date"
+                        },
+                        "currency": {
+                          "const": "USD"
+                        },
+                        "reportingTimeZone": {
+                          "const": "UTC"
+                        },
+                        "days": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 31
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 31
+                        },
+                        "result": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "total",
+                                "perRequest",
+                                "perThousandTokens"
+                              ],
+                              "properties": {
+                                "total": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "perRequest": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "quantity",
+                                        "value"
+                                      ],
+                                      "properties": {
+                                        "quantity": {
+                                          "type": "string",
+                                          "pattern": "^(?:0|[1-9]\\d*)$"
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                              "description": "Exact decimal string without exponent notation."
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "perThousandTokens": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "required": [
+                                        "quantity",
+                                        "value"
+                                      ],
+                                      "properties": {
+                                        "quantity": {
+                                          "type": "string",
+                                          "pattern": "^(?:0|[1-9]\\d*)$"
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                              "description": "Exact decimal string without exponent notation."
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": [
+                        "asOf"
+                      ],
+                      "properties": {
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidInput"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/v1/balances": {
       "get": {
         "operationId": "listBalances",

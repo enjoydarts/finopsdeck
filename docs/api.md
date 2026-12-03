@@ -132,7 +132,15 @@ Set `displayCurrency` to a supported uppercase currency code to add `data.fx` fo
 
 `GET /api/v1/health` reports this instance's UTC Queue reservation limit, reserves, reset time, and aggregate collection state.
 
+### OpenRouter unit costs
+
+`GET /api/v1/openrouter-unit-costs` accepts one `connectionId` UUID and inclusive `from` and `to` UTC dates. Select up to 31 completed dates. Each saved charge and each quantity must match the same account and active collection receipt. The report returns its date range, native USD amount and coverage counts. An unmatched connection yields missing dates and a null result. Empty, withdrawn and conflicting cost evidence withholds the period result.
+
+The result contains `total`, `perRequest` and `perThousandTokens`. Amounts and counts are decimal strings. A missing quantity yields a null rate entry. Explicit zero quantities have a null rate value. A zero charge divided by a positive quantity yields zero. The calculation uses saved OpenRouter credits and excludes spending charged outside OpenRouter. [Provider scope and formulas](audits/openrouter.md#unit-costs)
+
 ## MCP
+
+`get_openrouter_unit_costs` uses the same connection UUID, date range, coverage checks and precise output as the REST report. The tool is read-only and works with the same authenticated MCP access used by the other financial reports. [REST contract](#openrouter-unit-costs)
 
 Use Streamable HTTP at `/mcp` in a client that supports a configured Bearer token. The server exposes `list_providers`, `list_connections`, `get_usage`, `get_quotas`, `get_costs`, `get_cost_changes`, `get_balances`, `get_forecast`, `get_alerts`, `get_project_costs`, `get_cost_history`, and `get_connection_health`. Call `get_project_costs` with `projectId`, `from`, and `to`. Call `get_cost_changes` with the REST endpoint's optional `provider`, `period`, `displayCurrency`, and `connectionId`. The connection parameter applies to Cloudflare, OpenAI, GitHub, OpenRouter, and Moonshot. Its structured result contains the same report in `data` and its evaluation time in `asOf`. Tools read stored provider data. An exchange-rate comparison can refresh the shared public ECB cache. Starting collections and changing account state require the authenticated application UI.
 

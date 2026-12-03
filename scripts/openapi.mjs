@@ -40,6 +40,7 @@ const instantInput = {
   pattern: '^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z)?$',
   description: 'UTC date or UTC timestamp ending in Z, with milliseconds optional. A date means midnight UTC.'
 };
+const unitCostRate = nullable(object({quantity:{type:'string',pattern:'^(?:0|[1-9]\\d*)$'},value:nullable(decimal)}));
 
 function parse(path) {
   const url = new URL(path, root);
@@ -554,6 +555,19 @@ const document = {
       [parameter('CostChangeProvider'), parameter('CostChangeConnectionId'), parameter('CostChangePeriod'), parameter('CostChangeDisplayCurrency')],
       jsonResponse('Cost comparison with windows, amounts and coverage gaps.',
         object({ data: ref('CostChangeReport'), meta: object({ asOf: utc }) })), [400]),
+    '/api/v1/openrouter-unit-costs': operation('getOpenRouterUnitCosts','Get saved OpenRouter unit costs',
+      'Returns one unpaginated USD report for a saved OpenRouter connection and up to 31 completed UTC dates. Both dates are inclusive. Costs and quantities must come from the same active Activity receipt. A missing cost withholds the period result. A missing quantity yields a null rate entry. A zero quantity yields a null rate value.',
+      [
+        {name:'connectionId',in:'query',required:true,schema:{type:'string',format:'uuid'}},
+        {name:'from',in:'query',required:true,schema:date},
+        {name:'to',in:'query',required:true,schema:date}
+      ],
+      jsonResponse('Exact credit spend and ratios with coverage.',
+        object({data:object({
+          provider:literal('openrouter'),connectionId:{type:'string',format:'uuid'},from:date,to:date,
+          currency:literal('USD'),reportingTimeZone:literal('UTC'),days:integers(1,31),missing:integers(0,31),
+          result:nullable(object({total:decimal,perRequest:unitCostRate,perThousandTokens:unitCostRate}))
+        }),meta:object({asOf:utc})})),[400]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current reporting month',
       'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare and GitHub each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',

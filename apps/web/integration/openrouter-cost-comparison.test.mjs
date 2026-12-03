@@ -160,6 +160,34 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     };
     for (const date of [previousMonth,previous,current]) await importDay(date);
 
+    const unitPath = '/api/v1/openrouter-unit-costs';
+    const unitArgs = {connectionId:selected,from:current,to:current};
+    const unitUrl = unitPath+'?'+new URLSearchParams(unitArgs);
+    assert.equal((await request(unitUrl)).status,401);
+    const unitResponse = await request(unitUrl,{headers:bearer});
+    assert.equal(unitResponse.status,200);
+    const unitReport = (await unitResponse.json()).data;
+    assert.deepEqual(unitReport,{
+      provider:'openrouter',connectionId:selected,from:current,to:current,currency:'USD',reportingTimeZone:'UTC',
+      days:1,missing:0,result:{total:'7.000000000000000001',
+        perRequest:{quantity:'3',value:'2.333333333333333334'},
+        perThousandTokens:{quantity:'15',value:'466.666666666666666733'}}
+    });
+    const requestUnitTool = input => request('/mcp',{method:'POST',
+      headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'get_openrouter_unit_costs',arguments:input}})});
+    const unitTool = await requestUnitTool(unitArgs);
+    assert.equal(unitTool.status,200);
+    assert.deepEqual((await unitTool.json()).result.structuredContent.data,unitReport);
+    assert.equal((await request(unitUrl+'&to='+current,{headers:bearer})).status,400);
+    assert.equal((await request(unitPath+'?'+new URLSearchParams({...unitArgs,to:'2026-03-02'}),{headers:bearer})).status,400);
+    const invalidUnitTool = await requestUnitTool({...unitArgs,to:'2026-03-02'});
+    assert.equal(invalidUnitTool.status,200);
+    assert.equal((await invalidUnitTool.json()).result.isError,true);
+    const unitOther = await request(unitPath+'?'+new URLSearchParams({...unitArgs,connectionId:other}),{headers:bearer});
+    assert.equal(unitOther.status,200);
+    assert.deepEqual((await unitOther.json()).data.result,null);
+
     const args = {provider:'openrouter',period:'day',connectionId:selected};
     const api = '/api/v1/cost-changes';
     const query = '?' + new URLSearchParams(args);
@@ -226,6 +254,9 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     assert.deepEqual(gap.comparisons,[]);
     assert.deepEqual(gap.gaps,[{currency:'USD',currentObservedDays:0,previousObservedDays:1}]);
     assert.deepEqual(await mcp(), gap);
+    const emptyUnit = await request(unitUrl,{headers:bearer});
+    assert.equal(emptyUnit.status,200);
+    assert.equal((await emptyUnit.json()).data.result,null);
     assert.deepEqual(await currentCosts(), []);
     assert.deepEqual(await currentCosts('exports'), [['openrouter.daily_byok_inference_cost','60'], ...reportedSpend]);
     assert.doesNotMatch(await browser('/costs/changes'+query),/vendor\/embed-202612/);
