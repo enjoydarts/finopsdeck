@@ -103,6 +103,29 @@ function charges(sqlite: DatabaseSync) {
   sqlite.exec("UPDATE cost_records SET billing_account_key='known payer ' || connection_id");
 }
 
+test('metered Cloudflare charges cannot satisfy a fixed-fee renewal', async () => {
+  const {sqlite,db} = fixture();
+  try {
+    const {saveContract,listEligibleCharges,linkContractCharge,loadContractLinkForRenewal,unlinkContractCharge} =
+      await import('../src/lib/server/contracts.ts');
+    const date = '2026-02-15';
+    sqlite.exec("UPDATE connections SET provider_id = 'cloudflare' WHERE id = 'c'");
+    charges(sqlite);
+    const contract = await saveContract(db,input);
+    assert.equal(contract.status,'saved');
+    const candidate = (await listEligibleCharges(db,contract.id,date)).find(row=>row.sourceRecordKey === 'actual')!;
+    assert.ok(await linkContractCharge(db,contract.id,1,date,candidate.sourceRecordKey,candidate.evidence));
+    sqlite.exec(`UPDATE cost_records SET metric_id='cloudflare.daily_workers_billed_usage_cost',mapping_version='cloudflare/1'
+      WHERE source_record_key IN ('actual','billed-period');
+      UPDATE contract_charge_links SET snapshot=replace(replace(snapshot,'service.fee',
+        'cloudflare.daily_workers_billed_usage_cost'),'service/1','cloudflare/1') WHERE source_record_key='actual'`);
+    const link = await loadContractLinkForRenewal(db,contract.id,date);
+    assert.equal(link?.status,'changed');
+    assert.ok(await unlinkContractCharge(db,contract.id,2,link!.id));
+    assert.ok(!(await listEligibleCharges(db,contract.id,date)).some(row=>['actual','billed-period'].includes(row.sourceRecordKey)));
+  } finally {sqlite.close();}
+});
+
 test('only exact, complete billed charges with applicable date evidence can pay one renewal of one contract', async () => {
   const {sqlite,db} = fixture();
   try {

@@ -64,6 +64,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const scope = z.uuid().safeParse(url.searchParams.get('ociConnection'));
   const { selected: forecastConnection, invalid: invalidForecastConnection } = readForecastScope(url.searchParams, 'forecastConnection');
   const openaiForecastScope = readForecastScope(url.searchParams, 'openaiForecastConnection');
+  const cloudflareForecastScope = readForecastScope(url.searchParams, 'cloudflareForecastConnection');
   const linkedIncident = z.uuid().safeParse(url.searchParams.get('incident'));
   const incidentCursor = historical ? undefined : readIncidentCursor(url.searchParams.get('incidentCursor'));
   const requestedIncidentPage = Number(url.searchParams.get('incidentPage') ?? 1);
@@ -77,7 +78,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
     showCurrent ? loadMonthlyForecastWithContracts(DB, {
       now, ociConnectionId: invalidForecastConnection ? null : forecastConnection,
-      openaiConnectionId: openaiForecastScope.invalid ? null : openaiForecastScope.selected
+      openaiConnectionId: openaiForecastScope.invalid ? null : openaiForecastScope.selected,
+      cloudflareConnectionId: cloudflareForecastScope.invalid ? null : cloudflareForecastScope.selected
     }) : null,
     showCurrent ? loadCurrentCostAnomalies(DB,now) : null,
     showCurrent || (!historical && ociConnection) ? loadOciCostAnomalies(DB,now,ociConnection) : null,
@@ -92,18 +94,41 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openaiState = forecasts?.openaiCoverage.state;
   const showOpenaiChoices = openaiState &&
     (openaiForecastScope.selected || openaiForecastScope.invalid || openaiState === 'ambiguous_scope');
-  const [ociAccounts, openaiAccounts] = await Promise.all([
+  const cloudflareCoverage = forecasts?.cloudflareCoverage;
+  const cloudflareState = cloudflareCoverage?.state;
+  const showCloudflareChoices = cloudflareCoverage &&
+    (cloudflareForecastScope.selected || cloudflareForecastScope.invalid || cloudflareState === 'ambiguous_scope');
+  const [ociAccounts, openaiAccounts, cloudflareAccounts] = await Promise.all([
     showAnomalyChoices || showForecastChoices ? providerConnections(DB,'oci') : [],
-    showOpenaiChoices ? providerConnections(DB,'openai') : []
+    showOpenaiChoices ? providerConnections(DB,'openai') : [],
+    showCloudflareChoices ? providerConnections(DB,'cloudflare') : []
   ]);
   const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
     openaiState === 'ambiguous_scope' || openaiState === 'no_connection'
     ? openaiAccounts.map(({id,label}) => ({id,label})) : [];
+  const cloudflareForecastChoices = cloudflareAccounts.length > 1 || cloudflareForecastScope.invalid ||
+    cloudflareState === 'no_connection' ? cloudflareAccounts.map(({id,label}) => ({id,label})) : [];
+  let cloudflareForecastHistoryHref: string | null = null;
+  if (forecasts && !forecasts.truncated && cloudflareCoverage?.connection && cloudflareCoverage.expectedThrough &&
+    ((cloudflareState === 'unavailable' && !cloudflareCoverage.misalignedCurrencies.length) ||
+      cloudflareCoverage.unavailableCurrencies.some(currency => !cloudflareCoverage.misalignedCurrencies.includes(currency)) ||
+      forecasts.rows.some(row => row.providerId === 'cloudflare' &&
+        (row.reason === 'incomplete_history' || row.reason === 'stale_history')))) {
+    const latestExpected = new Date(Date.parse(cloudflareCoverage.expectedThrough) - 86_400_000).toISOString().slice(0,10);
+    if (historyRange(forecasts.periodStart,latestExpected,'cloudflare',now.getTime())) {
+      const { id } = cloudflareCoverage.connection;
+      const account = cloudflareAccounts.find(account => account.id === id) ?? await connection(DB,id);
+      if (account && account.status !== 'paused' && (await loadConnectionCapabilities(DB,id))?.historicalUsage !== 'plan_required') {
+        cloudflareForecastHistoryHref = '/connections/' + encodeURIComponent(id) + '#history-import-title';
+      }
+    }
+  }
   const rows = await addDisplayConversions(locals.env.DB, data.rows, locals.settings.displayCurrency);
   const incidents = showCurrent ? incidentList.items : incidentList.items.filter(item => item.id === linkedIncident.data?.toLowerCase());
   return { ...data, rows, filterState, projectCosts, forecasts, forecastConnection, invalidForecastConnection,
-    forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices, anomalies, ociAnomalies,
+    forecastChoices: showForecastChoices ? ociChoices : [], openaiForecastScope, openaiForecastChoices,
+    cloudflareForecastScope, cloudflareForecastChoices, cloudflareForecastHistoryHref, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel };

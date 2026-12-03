@@ -152,6 +152,7 @@ const validBilledRecord = `m.billed_cost IS NOT NULL AND m.source_type IN ('prov
   AND m.billed_cost NOT GLOB '*[^0-9.]*' AND m.billed_cost NOT GLOB '.*' AND m.billed_cost NOT GLOB '*.'
   AND m.billed_cost NOT LIKE '%.%.%' AND ${activeNovitaInvoice('m')}
   AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
+  AND (m.mapping_version <> 'cloudflare/1' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost')
   AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
     'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
     'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded')`;

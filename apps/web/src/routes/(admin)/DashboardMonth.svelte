@@ -41,6 +41,16 @@
     unavailable: 'forecast.openaiUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const cloudflareForecastStates = {
+    ambiguous_scope: 'forecast.cloudflareAmbiguous',
+    unavailable: 'forecast.cloudflareUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
+  const forecastMethodKeys = {
+    utc_daily_usage_run_rate: 'dashboard.forecastVariable',
+    utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
+    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate'
+  } as const;
   const breakdownDimensions = ['services', 'projects'] as const;
   const breakdownLabels = {
     services: ['costChanges.services', 'costChanges.service', 'costChanges.residual'],
@@ -347,7 +357,7 @@
 
   <section class="panel" id="dashboard-month-forecast" aria-labelledby="dashboard-month-forecast-title"
     data-forecast-state={forecast ? 'ready' : 'unavailable'} data-oci-forecast-state={forecast?.ociCoverage.state}
-    data-openai-forecast-state={forecast?.openaiCoverage.state}>
+    data-openai-forecast-state={forecast?.openaiCoverage.state} data-cloudflare-forecast-state={forecast?.cloudflareCoverage.state}>
     <header class="panel-heading">
       <div>
         <h2 id="dashboard-month-forecast-title">{t(locale, 'dashboard.monthEndForecast')}</h2>
@@ -363,6 +373,9 @@
     {:else}
       {@const ociCoverage = forecast.ociCoverage}
       {@const openaiCoverage = forecast.openaiCoverage}
+      {@const cloudflareCoverage = forecast.cloudflareCoverage}
+      {@const cloudflareUnavailable = cloudflareCoverage.unavailableCurrencies.filter(currency =>
+        !cloudflareCoverage.misalignedCurrencies.includes(currency))}
       <div class="month-group">
         {#if !forecast.truncated && ociCoverage.unavailableCurrencies.length}
           <p class="secondary" role="status" data-oci-unavailable-currencies={ociCoverage.unavailableCurrencies.join(',')}>
@@ -411,11 +424,46 @@
             </p>
           {/if}
         {/if}
+        {#if !forecast.truncated && cloudflareCoverage.state !== 'no_connection'}
+          {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
+            (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}
+            <p class="secondary" role="status">{t(locale, cloudflareForecastStates[cloudflareCoverage.state])}</p>
+          {/if}
+          {#if cloudflareUnavailable.length}
+            <p class="secondary" role="status" data-cloudflare-unavailable-currencies={cloudflareUnavailable.join(',')}>
+              {t(locale, 'forecast.cloudflareUnavailableCurrencies')} · {currencyList.format(cloudflareUnavailable)}
+            </p>
+          {/if}
+          {#if cloudflareCoverage.misalignedCurrencies.length}
+            <p class="secondary" role="status" data-cloudflare-misaligned-currencies={cloudflareCoverage.misalignedCurrencies.join(',')}>
+              {t(locale, 'forecast.cloudflareMisalignedCurrencies')} · {currencyList.format(cloudflareCoverage.misalignedCurrencies)}
+            </p>
+          {/if}
+          <p class="secondary" role={cloudflareCoverage.state === 'waiting_for_period' ? 'status' : undefined}>
+            {t(locale, 'forecast.cloudflarePolicy')}
+          </p>
+          {#if cloudflareCoverage.connection}
+            <p class="secondary">
+              <a href={'/costs?cloudflareForecastConnection=' + encodeURIComponent(cloudflareCoverage.connection.id) + '#forecast-title'}>
+                {t(locale, 'forecast.cloudflareConnection')} · {cloudflareCoverage.connection.label}
+              </a>
+            </p>
+          {:else if cloudflareCoverage.state === 'ambiguous_scope'}
+            <p class="secondary"><a href="/costs#forecast-title">{t(locale, 'forecast.cloudflareConnection')}</a></p>
+          {/if}
+          {#if cloudflareCoverage.expectedThrough}
+            {@const expectedDay = inclusiveEnd(cloudflareCoverage.expectedThrough)}
+            <p class="secondary">
+              {t(locale, 'forecast.cloudflareExpectedDay')} · <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+            </p>
+          {/if}
+        {/if}
         {#if forecast.truncated}
           <p class="secondary">{t(locale, 'forecast.tooMany')}</p>
         {:else if !forecast.rows.length}
           {#if (ociCoverage.state === 'ready' || ociCoverage.state === 'no_connection') &&
-            (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection')}
+            (openaiCoverage.state === 'ready' || openaiCoverage.state === 'no_connection') &&
+            (cloudflareCoverage.state === 'ready' || cloudflareCoverage.state === 'no_connection')}
             <p class="secondary">{t(locale, 'forecast.empty')}</p>
           {/if}
         {:else}
@@ -437,7 +485,7 @@
                 </div>
                 <dl class="fact-grid figures">
                   <div>
-                    <dt>{t(locale, row.method === 'utc_daily_reported_cost_run_rate' ? 'forecast.reportedCostEstimate' : 'dashboard.forecastVariable')}</dt>
+                    <dt>{t(locale, forecastMethodKeys[row.method])}</dt>
                     <dd>
                       {row.forecast ? amount(row.forecast.amount, row.forecast.currency) : t(locale, forecastReasons[row.reason])}
                       {#if row.scenarioRange}{@render range(row.scenarioRange)}{/if}

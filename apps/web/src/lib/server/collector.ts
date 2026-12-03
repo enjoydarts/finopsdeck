@@ -366,8 +366,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   let receivedAt = job.observedAt;
   let requestedAt = job.observedAt;
   let page: CollectionPage = {observations:[]};
+  let cloudflareAccountId:string|undefined;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, job.connectionId, target.encrypted);
+    if (target.providerId === 'cloudflare') cloudflareAccountId = values.accountId;
     const outbound = outboundProviders.get(target.providerId);
     const resourceCollection = accountResourceCollection(target.providerId,values);
     if (outbound && values.transport === outbound.transport) {
@@ -449,7 +451,8 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
   }
-  const cloudflareReceipts = target.providerId === 'cloudflare' ? cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt) : [];
+  const cloudflareReceipts = target.providerId === 'cloudflare'
+    ? await cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt,false,cloudflareAccountId) : [];
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
     ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
@@ -502,7 +505,7 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
     await db.batch([
       ...persistMetrics(db,lease,page.observations,'archive'),
       ...costRecordWrites(db,lease,records),
-      ...cloudflareBillingReceiptWrites(db,run,page,records,receivedAt,true),
+      ...await cloudflareBillingReceiptWrites(db,run,page,records,receivedAt,true,credentials.accountId),
       ...cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true),
       ...finishCloudflareDailyBilling(db,run,receivedAt,false)
     ]);

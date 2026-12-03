@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {cp,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {basename,dirname,join,resolve} from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {createTestHarness,unstable_splitSqlQuery} from 'wrangler';
+import {cloudflareBillingSourceRef} from '../src/lib/server/cloudflare-cost-evidence.ts';
+import {accountKey} from '../../../packages/providers/src/cost-mapping.ts';
+
+const workspace = fileURLToPath(new URL('..',import.meta.url));
+const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+const secret = () => randomBytes(32).toString('base64url');
+const now = '2026-12-04T08:00:00.000Z';
+const monthStart = '2026-12-01T00:00:00.000Z';
+const otherAnchor = '2026-11-15T00:00:00.000Z';
+const metric = 'cloudflare.daily_billed_usage_cost';
+const method = 'utc_daily_metered_cost_run_rate';
+const primary = {id:'cf200000-0000-4000-8000-000000000001',label:'Synthetic Cloudflare forecast',account:'a'.repeat(32)};
+const secondary = {id:'cf200000-0000-4000-8000-000000000002',label:'Synthetic Cloudflare second account',account:'b'.repeat(32)};
+const nativeMonth = '193.750000000000000031';
+const combinedMonth = '201.000000000000000031';
+const forecasts = ({data}) => data.filter(row => row.providerId === 'cloudflare');
+const scopeUrl = id => '/costs?cloudflareForecastConnection='+id;
+
+function assertForecastRow(html,id,currency,amount) {
+  const rows = html.match(/<[^>]*data-forecast-provider="cloudflare"[^>]*>/g) ?? [];
+  assert.equal(rows.length,1);
+  const [row] = rows;
+  assert.ok(row.includes('data-forecast-connection="'+id+'"'));
+  assert.ok(row.includes('data-forecast-currency="'+currency+'"'));
+  assert.ok(row.includes('data-forecast-method="'+method+'"'));
+  if (amount === null) assert.doesNotMatch(row,/data-forecast-amount=/);
+  else assert.ok(row.includes('data-forecast-amount="'+amount+'"'));
+}
+
+test('Cloudflare calendar-month forecasts use saved metered evidence across Costs, Overview, REST and MCP', {timeout:30_000}, async () => {
+  const built = join(workspace,'.svelte-kit/cloudflare/worker/wrangler.json');
+  const config = JSON.parse(await readFile(built,'utf8'));
+  config.assets.directory = resolve(dirname(built),config.assets.directory);
+  const root = await mkdtemp(join(tmpdir(),'finopsdeck-cloudflare-forecast-'));
+  const bundle = join(root,'worker');
+  const configPath = join(root,'wrangler.json');
+  await cp(dirname(built),bundle,{recursive:true});
+  const fixture = join(bundle,'fixed-clock.mjs');
+  await writeFile(fixture,`
+    export { default } from ${JSON.stringify('./'+basename(config.main))};
+    const RealDate = Date;
+    const fixtureNow = RealDate.parse(${JSON.stringify(now)});
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
+      static now() { return fixtureNow; }
+    };
+    globalThis.fetch = async () => { throw new Error('Unexpected upstream fetch in Cloudflare forecast integration'); };
+  `);
+  config.main = fixture;
+  const setupToken = secret();
+  await writeFile(configPath,JSON.stringify(config));
+  const server = createTestHarness({root,workers:[{configPath,secrets:{SETUP_TOKEN:setupToken,DATA_ENCRYPTION_KEY_V1:secret()}}]});
+  try {
+    const base = (await server.listen()).url.origin;
+    const {DB} = await server.getWorker().getEnv();
+    const files = (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort();
+    for (const file of files) {
+      const sql = await readFile(new URL(file,migrations),'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
+    }
+    const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
+    const setup = await request('/setup',{method:'POST',headers:{origin:base,accept:'text/html'},
+      body:new URLSearchParams({setupToken,password:secret(),locale:'en',timeZone:'Asia/Tokyo',displayCurrency:'EUR'})});
+    assert.equal(setup.status,303);
+    const cookie = setup.headers.getSetCookie().map(line => line.split(';',1)[0]).join('; ');
+    assert.match(cookie,/finopsdeck_session=/);
+    const issued = await request('/settings?/createToken',{method:'POST',
+      headers:{origin:base,cookie,'x-sveltekit-action':'true',accept:'application/json'},
+      body:new URLSearchParams({label:'Worker integration',days:'1'})});
+    assert.equal(issued.status,200);
+    const action = await issued.json();
+    assert.equal(action.type,'success');
+    const values = JSON.parse(action.data);
+    const readToken = values[values[0].token];
+    assert.match(readToken,/^[A-Za-z0-9_-]{43}$/);
+    const bearer = {authorization:'Bearer '+readToken};
+    const readForecast = async id => {
+      const response = await request('/api/v1/forecast'+(id ? '?connectionId='+id : ''),{headers:bearer});
+      assert.equal(response.status,200);
+      return response.json();
+    };
+    const forecastHtml = async path => {
+      const response = await request(path,{headers:{cookie,accept:'text/html'}});
+      assert.equal(response.status,200);
+      return response.text();
+    };
+    const mcpForecast = async id => {
+      const response = await request('/mcp',{method:'POST',
+        headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+          params:{name:'get_forecast',arguments:{connectionId:id}}})});
+      assert.equal(response.status,200);
+      return (await response.json()).result.structuredContent.data;
+    };
+    const seedConnection = ({id,label}) => DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'cloudflare',?,'connected',?,?)`).bind(id,label,monthStart,Date.parse('2027-01-01'));
+    const seedReceipt = (id,payer,day,receipt,charges) => DB.prepare(`INSERT INTO cloudflare_daily_billing_receipts
+      (connection_id,charge_date,observed_at,billing_account_key,charges) VALUES (?,?,?,?,?)`)
+      .bind(id,'2026-12-0'+day,receipt,payer,JSON.stringify(charges));
+    const payer = await accountKey('cloudflare',primary.account);
+    const secondPayer = await accountKey('cloudflare',secondary.account);
+    await DB.batch([
+      seedConnection(primary),
+      ...['0','6.250000000000000001','12.500000000000000002'].map((amount,index) => seedReceipt(primary.id,payer,index+1,
+        '2026-12-0'+(index+2)+'T06:00:00.000Z',[
+          ['USD',metric,amount,monthStart,false],['EUR',metric,'9921',otherAnchor,false]
+        ])),
+      DB.prepare(`INSERT INTO fixed_contracts
+        (id,name,billing_mode,connection_id,cadence,starts_on,first_renewal_on,amount,currency,tax_treatment)
+        VALUES ('cf200000-0000-4000-8000-000000000003','Synthetic fixed fee','connection',?,
+          'monthly','2026-12-01','2026-12-20','7.25','USD','included')`).bind(primary.id)
+    ]);
+
+    const report = await readForecast();
+    assert.equal(report.meta.periodStart,'2026-12-01');
+    assert.equal(report.meta.periodEnd,'2027-01-01');
+    const {cloudflareCoverage} = report.meta;
+    assert.equal(cloudflareCoverage?.state,'ready');
+    assert.deepEqual(cloudflareCoverage.connection,{id:primary.id,label:primary.label});
+    assert.equal(cloudflareCoverage.expectedThrough,'2026-12-04');
+    assert.deepEqual(cloudflareCoverage.unavailableCurrencies,['EUR']);
+    assert.deepEqual(cloudflareCoverage.misalignedCurrencies,['EUR']);
+    const rows = forecasts(report);
+    assert.equal(rows.length,1);
+    const [row] = rows;
+    assert.deepEqual([row.connectionId,row.metricId,row.sourceRef,row.method,row.observedDays,row.observedThrough,row.lastObservedAt],[
+      primary.id,metric,cloudflareBillingSourceRef,method,3,'2026-12-04','2026-12-04T06:00:00.000Z'
+    ]);
+    assert.deepEqual(row.forecast,{amount:nativeMonth,currency:'USD'});
+    assert.deepEqual(row.scenarioRange,{
+      low:{amount:'18.750000000000000003',currency:'USD'},
+      high:{amount:'368.750000000000000059',currency:'USD'}
+    });
+    assert.deepEqual(row.fixedCosts.scheduled,{amount:'7.25',currency:'USD'});
+    assert.deepEqual(row.fixedCosts.monthEndTotal,{amount:combinedMonth,currency:'USD'});
+
+    for (const path of ['/','/costs']) {
+      const html = await forecastHtml(path);
+      assert.match(html,/data-cloudflare-forecast-state="ready"/);
+      assert.match(html,/data-cloudflare-misaligned-currencies="EUR"/);
+      assertForecastRow(html,primary.id,'USD',nativeMonth);
+    }
+
+    await DB.batch([seedConnection(secondary),...[1,2,3].map(day => seedReceipt(secondary.id,secondPayer,day,
+      '2026-12-0'+(day+1)+'T06:00:00.000Z',[['EUR',metric,'2.5',monthStart,false]]))]);
+    const ambiguous = await readForecast();
+    assert.equal(ambiguous.meta.cloudflareCoverage.state,'ambiguous_scope');
+    assert.deepEqual(forecasts(ambiguous),[]);
+    for (const path of ['/','/costs']) {
+      const html = await forecastHtml(path);
+      assert.match(html,/data-cloudflare-forecast-state="ambiguous_scope"/);
+      assert.doesNotMatch(html,/data-forecast-provider="cloudflare"/);
+    }
+    const secondaryReport = await readForecast(secondary.id);
+    assert.deepEqual(forecasts(secondaryReport).map(({connectionId,forecast}) => [connectionId,forecast]),
+      [[secondary.id,{amount:'77.5',currency:'EUR'}]]);
+    const selection = await forecastHtml(scopeUrl(secondary.id)+'&cloudflareConnection='+primary.id+'&cloudflareDate=2026-12-03');
+    assert.match(selection,/name="cloudflareForecastConnection"/);
+    assert.match(selection,new RegExp('name="cloudflareConnection" value="'+primary.id+'"'));
+    assert.match(selection,/name="cloudflareDate" value="2026-12-03"/);
+    assertForecastRow(selection,secondary.id,'EUR','77.5');
+
+    const mcp = await mcpForecast(primary.id.toUpperCase());
+    assert.deepEqual(mcp.cloudflareCoverage,cloudflareCoverage);
+    assert.deepEqual(mcp.rows,report.data);
+
+    await DB.prepare(`UPDATE cloudflare_daily_billing_receipts
+      SET charges='[]',observed_at='2026-12-04T07:00:00.000Z'
+      WHERE connection_id=? AND charge_date='2026-12-03'`).bind(primary.id).run();
+    const gapReport = await readForecast(primary.id);
+    assert.deepEqual(forecasts(gapReport).map(({observedDays,reason,forecast}) => [observedDays,reason,forecast]),
+      [[2,'incomplete_history',null]]);
+    const gapMcp = await mcpForecast(primary.id);
+    assert.deepEqual(gapMcp.cloudflareCoverage,gapReport.meta.cloudflareCoverage);
+    assert.deepEqual(gapMcp.rows,gapReport.data);
+    assertForecastRow(await forecastHtml(scopeUrl(primary.id)),primary.id,'USD',null);
+    assert.deepEqual(forecasts(await readForecast(secondary.id)),forecasts(secondaryReport));
+  } finally {
+    await server.close();
+    await rm(root,{recursive:true,force:true});
+  }
+});

@@ -3,6 +3,7 @@ import { addDecimal, subtractDecimal, type Money } from '../../../../../packages
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
 import { loadCurrentForecasts, type ForecastOptions, type ReportedForecastCoverage } from './forecasts.ts';
+import type { CloudflareForecastCoverage } from './cloudflare-cost-forecast.ts';
 
 export const fixedCostStates = ['scheduled','billed','review','unknown_tax','payer_missing'] as const;
 type State = typeof fixedCostStates[number];
@@ -55,6 +56,7 @@ export interface DashboardForecastReport {
   more: boolean;
   ociCoverage: ReportedForecastCoverage;
   openaiCoverage: ReportedForecastCoverage;
+  cloudflareCoverage: CloudflareForecastCoverage;
   fixed: { totals: Total[]; truncated: boolean; more: boolean };
 }
 
@@ -62,6 +64,8 @@ const linkLimit = 1000;
 const dashboardLimit = 6;
 const key = (id: string, date: string) => id + '/' + date;
 const money = (currency: string, amount = '0'): Money => ({ currency, amount });
+const supportsFixedCosts = (row:CurrentForecastRow) =>
+  row.method === 'utc_daily_usage_run_rate' || row.method === 'utc_daily_metered_cost_run_rate';
 
 function totalsFor(currency: string, rows: Occurrence[]): Total {
   let billed = '0';
@@ -139,11 +143,11 @@ export async function loadFixedCostForecast(db: D1Database, now = new Date()) {
 export async function loadMonthlyForecastWithContracts(db: D1Database, options: ForecastOptions = {}) {
   const now = options.now ?? new Date();
   const report = await loadCurrentForecasts(db,{...options,now});
-  const fixedCosts = report.rows.some(row=>row.method === 'utc_daily_usage_run_rate') ? await loadFixedCostForecast(db,now) : null;
+  const fixedCosts = report.rows.some(supportsFixedCosts) ? await loadFixedCostForecast(db,now) : null;
   const byPayer = Map.groupBy(fixedCosts?.rows ?? [],row => key(row.connectionId ?? '',row.quoted.currency));
   return { ...report,rows:report.rows.map(row => ({
     ...row,
-    fixedCosts: fixedCosts && row.method === 'utc_daily_usage_run_rate'
+    fixedCosts: fixedCosts && supportsFixedCosts(row)
       ? addFixedCosts(row,{...fixedCosts,rows:byPayer.get(key(row.connectionId,row.currency)) ?? []}) : null
   })) };
 }
@@ -167,11 +171,11 @@ export async function loadDashboardForecast(db: D1Database, { now }: { now: Date
     currency: row.currency, method:row.method, sourceRef:row.sourceRef, forecast: row.forecast,
     scenarioRange: row.scenarioRange, observedDays: row.observedDays,
     observedThrough: row.observedThrough, lastObservedAt: row.lastObservedAt, reason: row.reason,
-    fixedCosts: row.method === 'utc_daily_usage_run_rate' ? addFixedCosts(row,fixed) : null
+    fixedCosts: supportsFixedCosts(row) ? addFixedCosts(row,fixed) : null
   }));
   return {
     periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows, ociCoverage:variable.ociCoverage,
-    openaiCoverage: variable.openaiCoverage,
+    openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
     fixed: {
       totals: fixed.totals.slice(0, dashboardLimit), truncated: fixed.truncated, more: fixed.totals.length > dashboardLimit

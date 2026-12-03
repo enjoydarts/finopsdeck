@@ -29,6 +29,11 @@
     params.delete('openaiForecastConnection');
     return [...params];
   });
+  let cloudflareForecastScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    params.delete('cloudflareForecastConnection');
+    return [...params];
+  });
   let cloudflareScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
     for (const field of ['cloudflareAnomaly','cloudflareConnection','cloudflareDate']) params.delete(field);
@@ -99,7 +104,9 @@
   {#if data.forecasts}
     <CostForecasts locale={data.locale} report={data.forecasts} choices={data.forecastChoices}
       selected={data.forecastConnection} invalidSelection={data.invalidForecastConnection} scopeParams={forecastScopeParams}
-      openaiScope={{...data.openaiForecastScope, choices: data.openaiForecastChoices, params: openaiForecastScopeParams}} />
+      openaiScope={{...data.openaiForecastScope, choices: data.openaiForecastChoices, params: openaiForecastScopeParams}}
+      cloudflareScope={{...data.cloudflareForecastScope, choices: data.cloudflareForecastChoices,
+        params: cloudflareForecastScopeParams, historyHref: data.cloudflareForecastHistoryHref}} />
   {/if}
   {#if data.balanceForecasts}
     <ResourceForecasts kind="balance" locale={data.locale} timeZone={data.settings.timeZone} report={data.balanceForecasts} />

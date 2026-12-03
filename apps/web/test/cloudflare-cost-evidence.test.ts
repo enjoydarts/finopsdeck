@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { CollectionPage, CostRecord } from '../../../packages/plugin-sdk/src/index.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { cloudflareBillingReceiptWrites, loadCloudflareCostEvidence } from '../src/lib/server/cloudflare-cost-evidence.ts';
 
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '../src/lib/server/cloudflare-cost-anomalies.ts';
@@ -59,12 +60,12 @@ function fixture() {
     sql.prepare("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('one',?,?,'pending')")
       .run(date,date);
   }
-  async function write(report: CollectionPage, records: CostRecord[], at: string, lease = job, emitted = records) {
+  async function write(report: CollectionPage, records: CostRecord[], at: string, lease = job, emitted = records, accountId?:string) {
     const observations: CollectionPage['observations'] = report.observations.length ? report.observations : emitted.map(record => ({
       kind:'cost',metricId:record.metricId,resourceId:'account',value:record.billedCost ?? '0',unit:'money',currency:record.billingCurrency,
       source:'api',quality:'actual',coverage:'account',completeness:record.completeness,observedAt:record.observedAt
     }));
-    for (const statement of cloudflareBillingReceiptWrites(db,lease,{...report,observations},records,at)) await statement.run();
+    for (const statement of await cloudflareBillingReceiptWrites(db,lease,{...report,observations},records,at,false,accountId)) await statement.run();
   }
   const read = (options: Partial<Parameters<typeof loadCloudflareCostEvidence>[1]> = {}) => loadCloudflareCostEvidence(db,{...window,...options});
   const assess = (options?: Parameters<typeof loadCloudflareCostAnomalies>[2]) =>
@@ -106,6 +107,24 @@ test('a successful empty historical response replaces a day with a gap, and fail
   await f.write(page('available'),[bill()],firstReceipt);
   assert.deepEqual((await f.read()).rows,[]);
   assert.deepEqual((await f.read({observedThrough:firstReceipt})).rows,[]);
+});
+
+test('a successful account-scoped empty response withdraws the older value for the same payer on another connection', async () => {
+  using f = fixture();
+  f.connect();
+  f.connect('peer');
+  f.beginBackfill();
+  const accountId = '0'.repeat(31) + 'a';
+  const payer = await accountKey('cloudflare',accountId);
+  await f.write(page('available'),[bill({billingAccountKey:payer})],firstReceipt);
+  f.sql.exec(`INSERT INTO cloudflare_daily_billing_receipts VALUES
+    ('peer','${date}','${firstReceipt}','${payer}',(SELECT charges FROM cloudflare_daily_billing_receipts WHERE connection_id='one'))`);
+  assert.deepEqual((await f.read({connectionId:'peer',rejectConflictingPeers:true})).rows.map(row=>row.amount),['8']);
+  await f.write(page('no_data'),[],secondReceipt,job,[],accountId.toUpperCase());
+  const receipt = f.sql.prepare("SELECT billing_account_key,charges FROM cloudflare_daily_billing_receipts WHERE connection_id='one'").get()!;
+  assert.equal(receipt.billing_account_key,payer);
+  assert.equal(receipt.charges,'[]');
+  assert.deepEqual((await f.read({connectionId:'peer',rejectConflictingPeers:true})).rows,[]);
 });
 
 test('the latest receipt removes stale currencies and partial or contracted-only partitions remain gaps', async () => {

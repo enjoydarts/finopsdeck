@@ -80,7 +80,8 @@ function fixture() {
     async load(at = now) {
       const before = reads;
       const report = await forecasts.loadDashboardForecast(db, { now:at });
-      assert.equal(reads - before, 5);
+      // Three existing usage feeds, one bounded Cloudflare receipt query, and two contract lookups.
+      assert.equal(reads - before, 6);
       return report;
     },
     [Symbol.dispose]: () => sqlite.close()
@@ -98,7 +99,8 @@ test('shows original-currency manual renewals even when the month has no eligibl
     periodStart: '2028-02-01', periodEnd: '2028-03-01',
     rows: [], truncated: false, more: false, fixed: { totals: [], truncated: false, more: false },
     ociCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
-    openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]}
+    openaiCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[]},
+    cloudflareCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],misalignedCurrencies:[]}
   });
   await f.manual('EUR', { amount: '9007199254740993.123456789' });
   await f.manual('EUR', { amount: '0.000000001' });

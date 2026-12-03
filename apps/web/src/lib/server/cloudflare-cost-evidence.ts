@@ -1,5 +1,6 @@
 import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { addDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import type { DailyCostReading } from './daily-cost-evidence.ts';
 import { cloudflareReceiptLease } from './cloudflare-daily-billing.ts';
 
@@ -25,11 +26,11 @@ const midnight = (date: string) => date + 'T00:00:00.000Z';
 const dayAfter = (date: string) => new Date(Date.parse(date) + 86_400_000).toISOString();
 
 type Charge = [currency:string, metric:string, amount:string|null, anchor:string|null, adjustment?:boolean|null, productOnlyAmount?:string];
-type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null };
+type Receipt = { date:string; observedAt:string; account:string|null; charges:string|null; conflictedCurrencies:string };
 
-export function cloudflareBillingReceiptWrites(db: D1Database, job: {
+export async function cloudflareBillingReceiptWrites(db: D1Database, job: {
   connectionId:string; generation:number; leaseToken:string; historyDate:string;
-}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string, automatic = false) {
+}, page: CollectionPage, records: readonly CostRecord[], receivedAt: string, automatic = false, accountId?:string) {
   const billing = page.sources?.find(source => source.id === 'billing');
   if (!billing || billing.error || billing.status === 'unavailable') return [];
   const start = midnight(job.historyDate);
@@ -56,7 +57,11 @@ export function cloudflareBillingReceiptWrites(db: D1Database, job: {
       ? {adjustment,productOnly,amount:point.costEvidence?.billedCost} : null);
   }
   const accounts = new Set(evidence.map(record => record.billingAccountKey));
-  const account = accounts.size === 1 ? evidence[0]?.billingAccountKey ?? null : null;
+  const emptyAccount = billing.status === 'no_data' && !reportedCharges.length && !accounts.size &&
+    accountId && /^[a-f0-9]{32}$/i.test(accountId);
+  // A successful request to the account-specific path can replace that payer's prior day even when it has no charges.
+  const account = emptyAccount ? await accountKey('cloudflare',accountId.toLowerCase())
+    : accounts.size === 1 ? evidence[0]!.billingAccountKey : null;
   // If the ledger mapper drops a line, the remaining rows cannot establish a partition.
   const charges = evidence.length === reportedCharges.length ? evidence.map((record): Charge => {
     const complete = record.completeness === 'complete';
@@ -156,11 +161,30 @@ function reading(partition:Charge[], date:string, observedAt:string, includeServ
   };
 }
 
+// Keep duplicate lines while comparing the partition independently of provider order.
+function orderedCurrencyCharges(receipt:'p'|'r') {
+  return `(SELECT json_group_array(line) FROM (
+    SELECT point.value AS line FROM json_each(${receipt}.charges) point
+    WHERE (CASE WHEN point.type='array' THEN point.value ->> '$[0]' END)=currency.code ORDER BY point.value
+  ))`;
+}
+
+const conflictedCurrencies = `(SELECT json_group_array(currency.code) FROM (
+  SELECT DISTINCT value ->> '$[0]' AS code FROM json_each(r.charges) WHERE type='array'
+) currency WHERE EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts p
+  WHERE p.billing_account_key=r.billing_account_key AND p.charge_date=r.charge_date AND p.connection_id<>r.connection_id
+    AND p.observed_at BETWEEN r.observed_at AND ?6 AND CASE
+      WHEN p.charges IS r.charges THEN 0 WHEN p.charges IS NULL THEN 1
+      ELSE ${orderedCurrencyCharges('p')} IS NOT ${orderedCurrencyCharges('r')}
+    END))`;
+
 export async function loadCloudflareCostEvidence(db: D1Database, options: {
   start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string;
-  includeServices?:boolean; includeIndependentProducts?:boolean;
+  includeServices?:boolean; includeIndependentProducts?:boolean; rejectConflictingPeers?:boolean; expectedBillingAnchor?:string;
 }) {
-  const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeIndependentProducts = false} = options;
+  const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeIndependentProducts = false,
+    rejectConflictingPeers = false,expectedBillingAnchor} = options;
+  const conflicted = rejectConflictingPeers ? conflictedCurrencies : "'[]'";
   const {results} = await db.prepare(`
     WITH accounts AS (
       SELECT id,label FROM connections WHERE provider_id = 'cloudflare'
@@ -168,7 +192,8 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     ), scope AS (
       SELECT count(*) AS connectionCount,min(id) AS id,min(label) AS label FROM accounts
     )
-    SELECT s.*,r.charge_date AS date,r.observed_at AS observedAt,r.billing_account_key AS account,r.charges
+    SELECT s.*,r.charge_date AS date,r.observed_at AS observedAt,r.billing_account_key AS account,r.charges,
+      ${conflicted} AS conflictedCurrencies
     FROM scope s LEFT JOIN cloudflare_daily_billing_receipts r
       ON s.connectionCount = 1 AND r.connection_id = s.id AND r.charge_date >= ?2 AND r.charge_date < ?3
       AND (r.charge_date < ?4 OR r.charge_date >= ?5) AND r.observed_at <= ?6
@@ -177,7 +202,7 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     .all<Receipt & {connectionCount:number;id:string;label:string}>();
 
   const scope = results[0]!;
-  const empty = {connection:null,rows:[],currencies:[],products:[]};
+  const empty = {connection:null,rows:[],currencies:[],products:[],misalignedCurrencies:[],latestDate:null};
   if (!scope.connectionCount) return {...empty,state:'no_connection' as const};
   if (scope.connectionCount > 1) return {...empty,state:'ambiguous_scope' as const};
   const connection = {id:scope.id,label:scope.label};
@@ -186,21 +211,29 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   if (accounts.size > 1) return {...empty,state:'ambiguous_scope' as const};
 
   const currencies = new Set<string>();
+  const misaligned = new Set<string>();
   const rows:CloudflareCostReading[] = [];
   const products:CloudflareProductReading[] = [];
+  let latestDate:string|null = null;
   for (const receipt of results) {
     if (!receipt.date || !receipt.charges || !storedInstant(midnight(receipt.date)) || !storedInstant(receipt.observedAt)) continue;
+    if (dayAfter(receipt.date) > receipt.observedAt) continue;
+    if (!latestDate || receipt.date > latestDate) latestDate = receipt.date;
     const charges = JSON.parse(receipt.charges) as Charge[];
+    const conflicts = new Set<string>(JSON.parse(receipt.conflictedCurrencies));
     if (!charges.every(row => Array.isArray(row) && row.length >= 4 && row.length <= 6 && typeof row[0] === 'string')) continue;
     for (const [currency,partition] of Map.groupBy(charges,([code]) => code)) {
       if (!/^[A-Z]{3}$/.test(currency)) continue;
       currencies.add(currency);
-      if (!receipt.account || dayAfter(receipt.date) > receipt.observedAt) continue;
+      if (conflicts.has(currency) || !receipt.account) continue;
+      if (expectedBillingAnchor && partition.some(([,,,anchor]) => storedInstant(anchor) &&
+        anchor <= midnight(receipt.date) && anchor !== expectedBillingAnchor)) misaligned.add(currency);
       const result = reading(partition,receipt.date,receipt.observedAt,includeServices);
       if (result) rows.push(result);
       if (includeIndependentProducts) products.push(...productReadings(partition,receipt.date,receipt.observedAt));
     }
   }
   rows.sort((a,b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
-  return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,currencies:[...currencies].sort()};
+  return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,
+    currencies:[...currencies].sort(),misalignedCurrencies:[...misaligned].sort(),latestDate};
 }

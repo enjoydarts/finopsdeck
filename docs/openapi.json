@@ -788,7 +788,7 @@
       "get": {
         "operationId": "listForecasts",
         "summary": "Get forecasts for the current UTC month",
-        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, and OpenAI Organization Costs. OCI and OpenAI each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
+        "description": "Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, and Cloudflare Pay-as-you-go metered BilledCost. OCI, OpenAI and Cloudflare each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every mature day since the month began. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. The Cloudflare forecast is an experimental metered usage estimate. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Limit"
@@ -827,7 +827,8 @@
                         "periodEnd",
                         "truncated",
                         "ociCoverage",
-                        "openaiCoverage"
+                        "openaiCoverage",
+                        "cloudflareCoverage"
                       ],
                       "properties": {
                         "asOf": {
@@ -863,6 +864,9 @@
                         },
                         "openaiCoverage": {
                           "$ref": "#/components/schemas/OpenAIForecastCoverage"
+                        },
+                        "cloudflareCoverage": {
+                          "$ref": "#/components/schemas/CloudflareForecastCoverage"
                         }
                       },
                       "additionalProperties": false
@@ -1312,7 +1316,7 @@
         "schema": {
           "type": "string"
         },
-        "description": "Filter by connection identifier. Without a filter, OCI and OpenAI each require a single saved connection for that provider."
+        "description": "Filter by connection identifier. Without a filter, OCI, OpenAI and Cloudflare each require a single saved connection for that provider."
       },
       "ForecastConnectionId": {
         "name": "connectionId",
@@ -3542,7 +3546,8 @@
             "type": "string",
             "enum": [
               "utc_daily_usage_run_rate",
-              "utc_daily_reported_cost_run_rate"
+              "utc_daily_reported_cost_run_rate",
+              "utc_daily_metered_cost_run_rate"
             ]
           },
           "fixedCosts": {
@@ -3628,7 +3633,7 @@
                 "type": "null"
               }
             ],
-            "description": "Contract amounts for eligible usage forecasts. Reported cost forecasts have null because charge overlap is unresolved."
+            "description": "Contract amounts for eligible Anthropic usage and Cloudflare metered usage forecasts. OCI and OpenAI reported cost forecasts have null because charge overlap is unresolved."
           }
         },
         "additionalProperties": false
@@ -3765,6 +3770,83 @@
             },
             "maxItems": 512,
             "description": "Recorded currencies with no eligible daily amount in the mature range."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloudflareForecastCoverage": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "expectedThrough",
+          "unavailableCurrencies",
+          "misalignedCurrencies"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "no_connection",
+              "ambiguous_scope",
+              "waiting_for_period",
+              "unavailable",
+              "too_many"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expectedThrough": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End-exclusive UTC date of the expected mature range in the current month. The previous UTC day becomes expected at 06:00 UTC or earlier when a dated daily receipt is already saved. Null when there is no selected report scope or no mature day this month."
+          },
+          "unavailableCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "description": "Recorded currencies with no eligible daily amount in the mature range."
+          },
+          "misalignedCurrencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "description": "ISO currency code in which the amount was reported."
+            },
+            "description": "Recorded currencies with a billing-period start different from the UTC month start. Sorted by currency code."
           }
         },
         "additionalProperties": false

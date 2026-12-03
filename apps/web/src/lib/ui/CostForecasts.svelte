@@ -11,7 +11,7 @@
     params: [string, string][];
   };
 
-  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope }: {
+  let { locale, report, choices, selected, invalidSelection, scopeParams, openaiScope, cloudflareScope }: {
     locale: Locale;
     report: Awaited<ReturnType<typeof loadMonthlyForecastWithContracts>>;
     choices: { id: string; label: string }[];
@@ -19,6 +19,7 @@
     invalidSelection: boolean;
     scopeParams: [string, string][];
     openaiScope: ScopePicker;
+    cloudflareScope: ScopePicker & { historyHref: string | null };
   } = $props();
 
   const reasonKeys = {
@@ -40,8 +41,21 @@
     unavailable: 'forecast.openaiUnavailable',
     too_many: 'forecast.tooMany'
   } as const;
+  const cloudflareStates = {
+    ambiguous_scope: 'forecast.cloudflareAmbiguous',
+    unavailable: 'forecast.cloudflareUnavailable',
+    too_many: 'forecast.tooMany'
+  } as const;
+  const methodKeys = {
+    utc_daily_usage_run_rate: 'dashboard.forecastVariable',
+    utc_daily_reported_cost_run_rate: 'forecast.reportedCostEstimate',
+    utc_daily_metered_cost_run_rate: 'forecast.meteredCostEstimate'
+  } as const;
   let ociCoverage = $derived(report.ociCoverage);
   let openaiCoverage = $derived(report.openaiCoverage);
+  let cloudflareCoverage = $derived(report.cloudflareCoverage);
+  let cloudflareUnavailable = $derived(cloudflareCoverage.unavailableCurrencies.filter(currency =>
+    !cloudflareCoverage.misalignedCurrencies.includes(currency)));
   let showExpectedDay = $derived(ociCoverage.state === 'unavailable' || ociCoverage.unavailableCurrencies.length > 0 ||
     report.rows.some(row => row.providerId === 'oci' && row.forecast === null));
   let currencyList = $derived(new Intl.ListFormat(locale));
@@ -51,7 +65,8 @@
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
 </script>
 
-{#snippet scopePicker(parameter: 'forecastConnection' | 'openaiForecastConnection', label: 'forecast.ociConnection' | 'forecast.openaiConnection', scope: ScopePicker)}
+{#snippet scopePicker(parameter: 'forecastConnection' | 'openaiForecastConnection' | 'cloudflareForecastConnection',
+  label: 'forecast.ociConnection' | 'forecast.openaiConnection' | 'forecast.cloudflareConnection', scope: ScopePicker)}
   {#if scope.choices.length || scope.selected || scope.invalid}
     {@const retainedQuery = new URLSearchParams(scope.params).toString()}
     <form method="GET" action="/costs#forecast-title" class="scope-picker">
@@ -79,7 +94,7 @@
 {/snippet}
 
 <section class="panel" aria-labelledby="forecast-title" data-oci-forecast-state={ociCoverage.state}
-  data-openai-forecast-state={openaiCoverage.state}>
+  data-openai-forecast-state={openaiCoverage.state} data-cloudflare-forecast-state={cloudflareCoverage.state}>
   <header class="panel-heading">
     <h2 id="forecast-title">{t(locale, 'forecast.title')}</h2>
     <time datetime={report.periodStart}>{monthFormat.format(new Date(report.periodStart))}</time>
@@ -142,11 +157,53 @@
   {:else if !report.truncated && openaiScope.selected}
     <p class="panel-note" role="status">{t(locale, openaiStates.no_connection)}</p>
   {/if}
+  {@render scopePicker('cloudflareForecastConnection', 'forecast.cloudflareConnection', cloudflareScope)}
+  {#if cloudflareScope.invalid}
+    <p class="panel-note" role="status">{t(locale, 'forecast.cloudflareInvalidSelection')}</p>
+  {/if}
+  {#if !report.truncated && cloudflareCoverage.state !== 'no_connection'}
+    {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
+      (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}
+      <p class="panel-note" role="status">{t(locale, cloudflareStates[cloudflareCoverage.state])}</p>
+    {/if}
+    {#if cloudflareUnavailable.length}
+      <p class="panel-note" role="status" data-cloudflare-unavailable-currencies={cloudflareUnavailable.join(',')}>
+        {t(locale, 'forecast.cloudflareUnavailableCurrencies')} · {currencyList.format(cloudflareUnavailable)}
+      </p>
+    {/if}
+    {#if cloudflareCoverage.misalignedCurrencies.length}
+      <p class="panel-note" role="status" data-cloudflare-misaligned-currencies={cloudflareCoverage.misalignedCurrencies.join(',')}>
+        {t(locale, 'forecast.cloudflareMisalignedCurrencies')} · {currencyList.format(cloudflareCoverage.misalignedCurrencies)}
+      </p>
+    {/if}
+    {#if cloudflareCoverage.connection && (cloudflareScope.historyHref || cloudflareCoverage.state === 'unavailable')}
+      <p class="panel-note">
+        {#if cloudflareScope.historyHref}
+          <a href={cloudflareScope.historyHref}>{t(locale, 'history.title')} · {cloudflareCoverage.connection.label}</a>
+        {:else}
+          <a href={'/connections/' + encodeURIComponent(cloudflareCoverage.connection.id)}>{cloudflareCoverage.connection.label}</a>
+        {/if}
+      </p>
+    {/if}
+    <p class="panel-note" role={cloudflareCoverage.state === 'waiting_for_period' ? 'status' : undefined}>
+      {t(locale, 'forecast.cloudflarePolicy')}
+    </p>
+    {#if cloudflareCoverage.expectedThrough}
+      {@const expectedDay = lastIncludedDay(cloudflareCoverage.expectedThrough)}
+      <p class="panel-note">{t(locale, 'forecast.cloudflareExpectedDay')} ·
+        <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
+      </p>
+    {/if}
+  {:else if !report.truncated && cloudflareScope.selected}
+    <p class="panel-note" role="status">{t(locale, 'forecast.cloudflareConnectionMissing')}</p>
+  {/if}
   {#if report.truncated}
     <p class="panel-empty">{t(locale, 'forecast.tooMany')}</p>
   {:else if !report.rows.length}
     {#if (ociCoverage.state === 'ready' || (ociCoverage.state === 'no_connection' && !selected)) &&
-      (openaiCoverage.state === 'ready' || (openaiCoverage.state === 'no_connection' && !openaiScope.selected && !openaiScope.invalid))}
+      (openaiCoverage.state === 'ready' || (openaiCoverage.state === 'no_connection' && !openaiScope.selected && !openaiScope.invalid)) &&
+      (cloudflareCoverage.state === 'ready' ||
+        (cloudflareCoverage.state === 'no_connection' && !cloudflareScope.selected && !cloudflareScope.invalid))}
       <p class="panel-empty">{t(locale, 'forecast.empty')}</p>
     {/if}
   {:else}
@@ -175,7 +232,7 @@
               <td>
                 {providerText(locale, row.providerId, row.metricId)}
                 <span class="table-secondary">{row.currency} ·
-                  {t(locale, row.method === 'utc_daily_reported_cost_run_rate' ? 'forecast.reportedCostEstimate' : 'dashboard.forecastVariable')}
+                  {t(locale, methodKeys[row.method])}
                 </span>
                 <span class="table-secondary">
                   <a href={row.sourceRef} aria-label={t(locale, 'common.docs') + ' · ' + providerText(locale, row.providerId, 'name')}>
