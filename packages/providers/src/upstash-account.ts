@@ -1,20 +1,13 @@
-import {createProviderHttp,instant,object,ProviderError,validateCredentials,type CollectionPage,type CollectionResource,
+import {createProviderHttp,instant,object,ProviderError,type CollectionPage,type CollectionResource,
   type CollectionSource,type Manifest,type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {adapters} from './collectors.ts'
 import {collectReports} from './collection-reports.ts'
 import {supplementalAdapters} from './supplemental-adapters.ts'
+import {collectUpstashProductStats,upstashAccountCredentials} from './upstash-products.ts'
 
 const databaseId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 export const upstashPageSize = 4
 export const upstashHistoryDays = 7
-
-function accountCredentials(manifest: Manifest,credentials: Record<string,string>) {
-  if (manifest.id !== 'upstash' || manifest.allowedOrigins[0] !== 'https://api.upstash.com') throw new ProviderError('invalid_manifest')
-  // Connections saved before account-wide discovery can still contain a database ID.
-  const {databaseId: _priorDatabase,...account} = credentials
-  validateCredentials(manifest,account)
-  return account
-}
 
 export function upstashResourceManifest(manifest: Manifest): Manifest {
   return {...manifest,fields:[...manifest.fields,{id:'databaseId',kind:'text',labelKey:'databaseId',required:true}]}
@@ -22,7 +15,7 @@ export function upstashResourceManifest(manifest: Manifest): Manifest {
 
 export async function listUpstashResources(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
   fetcher: typeof fetch = fetch): Promise<CollectionResource[]> {
-  const account = accountCredentials(manifest,credentials)
+  const account = upstashAccountCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   const response = await createProviderHttp(manifest,{auth:'basic',path:'/v2/redis/databases'},account,fetcher,undefined,now).get()
   if (!Array.isArray(response)) throw new ProviderError('invalid_response')
@@ -39,7 +32,7 @@ export async function listUpstashResources(manifest: Manifest,credentials: Recor
 
 export async function collectUpstashResourcePage(manifest: Manifest,credentials: Record<string,string>,resourceIds: readonly string[],
   observedAt: string,options: {date?:string; fetcher?:typeof fetch} = {}): Promise<CollectionPage> {
-  const account = accountCredentials(manifest,credentials)
+  const account = upstashAccountCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   const scoped = upstashResourceManifest(manifest)
   if (resourceIds.length > upstashPageSize || new Set(resourceIds).size !== resourceIds.length ||
@@ -80,13 +73,35 @@ export async function collectUpstashResourcePage(manifest: Manifest,credentials:
   return {observations,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
 }
 
+export async function readUpstashSnapshotSources(manifest:Manifest,credentials:Record<string,string>,observedAt:string,
+  fetcher:typeof fetch,includeProducts:boolean) {
+  const [inventory,products] = await Promise.allSettled([
+    listUpstashResources(manifest,credentials,observedAt,fetcher),
+    includeProducts ? collectUpstashProductStats(manifest,credentials,observedAt,{fetcher}) : {observations:[]}
+  ] as const)
+  if (products.status === 'rejected') throw products.reason
+  const report:CollectionPage = products.value
+  if (inventory.status === 'fulfilled') return {resources:inventory.value,report}
+  if (!report.observations.length) throw inventory.reason
+  const failure = inventory.reason instanceof ProviderError ? inventory.reason : new ProviderError('upstream_error')
+  const error = failure.code === 'rate_limited' ? failure.code : report.error ?? failure.code
+  const retryAt = Math.max(report.retryAt ?? 0,failure.retryAt ?? 0)
+  return {resources:[],report:{...report,error,...(retryAt ? {retryAt} : {}),sources:[
+    ...(report.sources ?? []),{id:'redis_inventory',status:'unavailable',error:failure.code} as const
+  ]}}
+}
+
 /** SDK callers can page by the last database ID. Queue consumers persist inventory once per run. */
 export async function collectUpstashAccountPage(manifest: Manifest,credentials: Record<string,string>,observedAt: string,
   fetcher: typeof fetch,cursor?:string,date?:string): Promise<CollectionPage> {
   if (cursor !== undefined && (!cursor.startsWith('redis/') || !databaseId.test(cursor.slice(6)))) throw new ProviderError('unsupported_cursor')
-  const inventory = await listUpstashResources(manifest,credentials,observedAt,fetcher)
+  const {resources:inventory,report} = await readUpstashSnapshotSources(manifest,credentials,observedAt,fetcher,
+    cursor === undefined && date === undefined)
   const remaining = cursor ? inventory.filter(resource => resource.id > cursor) : inventory
   const resources = remaining.slice(0,upstashPageSize)
   const result = await collectUpstashResourcePage(manifest,credentials,resources.map(resource => resource.id),observedAt,{fetcher,date})
-  return {...result,resources,...(remaining.length > resources.length ? {nextCursor:resources.at(-1)!.id} : {})}
+  const error = result.error === 'rate_limited' ? result.error : report.error ?? result.error
+  const retryAt = Math.max(result.retryAt ?? 0,report.retryAt ?? 0)
+  return {observations:[...report.observations,...result.observations],sources:[...(report.sources ?? []),...(result.sources ?? [])],resources,
+    ...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),...(remaining.length > resources.length ? {nextCursor:resources.at(-1)!.id} : {})}
 }

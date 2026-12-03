@@ -57,6 +57,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     await cp(dirname(config.main),fixtureBundle,{recursive:true});
     const upstreamFixture = join(fixtureBundle, 'upstream-fixture.mjs');
     const openaiFixtureKey = 'synthetic-worker-openai-cost-report-key';
+    const upstashFixture = {email:'upstash-fixture@example.com',apiKey:'synthetic-upstash-developer-key'};
     await writeFile(upstreamFixture,`
       import worker from ${JSON.stringify('./' + basename(config.main))};
       const originalFetch = globalThis.fetch.bind(globalThis);
@@ -66,6 +67,28 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       globalThis.fetch = (input, init) => {
         upstreamRequestCount++;
         const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin === 'https://api.upstash.com') {
+          if (init?.method !== 'GET' || new Headers(init.headers).get('authorization') !==
+              ${JSON.stringify('Basic ' + btoa(upstashFixture.email + ':' + upstashFixture.apiKey))}) {
+            return Promise.resolve(new Response(null,{status:403}));
+          }
+          if (url.pathname === '/v2/redis/databases' && !url.search) {
+            return Promise.resolve(Response.json(['one','two'].map(id=>({database_id:id,database_name:'Redis fixture '+id}))));
+          }
+          if (['/v2/redis/stats/one','/v2/redis/stats/two'].includes(url.pathname) && url.search === '?period=1h') {
+            return Promise.resolve(Response.json({daily_net_commands:25,total_monthly_billing:1.25}));
+          }
+          if (['/v2/redis/database/one','/v2/redis/database/two'].includes(url.pathname) && url.search === '?credentials=hide') {
+            return Promise.resolve(Response.json({database_id:url.pathname.split('/').at(-1)}));
+          }
+          if (url.pathname === '/v2/vector/index/stats' && !url.search) {
+            return Promise.resolve(Response.json({record_count:3,request:6,bandwidth:0,storage:2048,billing:7.25,rerank_count:0}));
+          }
+          if (url.pathname === '/v2/search/stats' && !url.search) {
+            return Promise.resolve(Response.json({record_count:0,request:2,bandwidth:0,storage:0,billing:0,rerank_count:0}));
+          }
+          throw new Error('Unexpected upstream request in Upstash fixture');
+        }
         if (url.origin !== 'https://api.openai.com') return originalFetch(input, init);
         requests.push({path:url.pathname,params:Object.fromEntries(url.searchParams)});
         if (url.pathname !== '/v1/organization/costs' || init?.method !== 'GET' ||
@@ -653,6 +676,42 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(redisCard?.includes(formatMoney('ja','USD','12.34')));
     assert.match(redisCard, /プロバイダー報告額/);
     assert.match(redisCard, /tag-neutral/);
+
+    const upstashAccount = 'e9000000-0000-4000-8000-000000000008';
+    await DB.batch([
+      DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+        VALUES (?,'upstash','Upstash product test','connected',?,?)`).bind(upstashAccount,observedAt,Date.now()+3600000),
+      DB.prepare('INSERT INTO credentials (connection_id,encrypted) VALUES (?,?)')
+        .bind(upstashAccount,await encryptCredentials(encryptionKey,upstashAccount,upstashFixture))
+    ]);
+    const collectUpstash = await request('/connections?/collect',{data:{connectionId:upstashAccount}});
+    assert.equal(collectUpstash.status,200);
+    const readyUpstash = DB.prepare('SELECT status,last_error AS error,last_collected_at AS collected FROM connections WHERE id=?').bind(upstashAccount);
+    for (let attempt=0;attempt<100 && !(await readyUpstash.first()).collected;attempt++) await delay(100);
+    const {status:upstashStatus,error:upstashError,collected:upstashCollected} = await readyUpstash.first();
+    assert.equal(upstashStatus,'connected');
+    assert.equal(upstashError,null);
+    assert.ok(upstashCollected);
+    const productCosts = await DB.prepare(`SELECT resource_id AS resourceId,metric_id AS metricId,value,currency,coverage,
+      period_start AS periodStart,period_end AS periodEnd FROM metric_current
+      WHERE connection_id=? AND kind='cost' AND coverage='account' ORDER BY resource_id`).bind(upstashAccount).all();
+    assert.deepEqual(productCosts.results,[
+      {resourceId:'search/account',metricId:'upstash.search_reported_cost',value:'0',currency:'USD',coverage:'account',periodStart:null,periodEnd:null},
+      {resourceId:'vector/account',metricId:'upstash.vector_reported_cost',value:'7.25',currency:'USD',coverage:'account',periodStart:null,periodEnd:null}
+    ]);
+    const upstashLedger = await DB.prepare(`SELECT resource_id AS resourceId,reported_cost AS amount,billed_cost AS billed
+      FROM cost_records WHERE connection_id=? ORDER BY resource_id`).bind(upstashAccount).all();
+    assert.deepEqual(upstashLedger.results,['one','two'].map(id=>({resourceId:'redis/'+id,amount:'1.25',billed:null})));
+    for (const [product,label] of [['vector','Vector'],['search','Search']]) {
+      const dashboard = await request('/dashboards/upstash?connection='+upstashAccount+'&section='+product);
+      assert.equal(dashboard.status,200);
+      const markup = await dashboard.text();
+      assert.ok(markup.includes('data-metric-id="upstash.'+product+'_reported_cost"'));
+      assert.ok(markup.includes(label+' · 報告料金（対象期間不明）'));
+      assert.ok(markup.includes(formatMoney('ja','USD','2.50')));
+    }
+    await DB.prepare('DELETE FROM connections WHERE id=?').bind(upstashAccount).run();
+
     const restrictedHistory = await request('/connections/neon-fixture?/history', {data:{from:fxDate,to:fxDate}});
     assert.equal(restrictedHistory.status,409);
     assert.doesNotMatch(dashboardList, /data-dashboard-provider="openrouter"/);

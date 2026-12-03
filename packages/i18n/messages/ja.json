@@ -1335,6 +1335,8 @@
   "providerDashboard.quotaRate": "レート制限",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
+  "providerDashboard.upstashVector": "Upstash Vector",
+  "providerDashboard.upstashSearch": "Upstash Search",
   "providerDashboard.reported": "プロバイダー報告額",
   "providerDashboard.resourceMissing": "リソースが見つかりません。",
   "providerDashboard.resourceSpend": "リソース別の費用",

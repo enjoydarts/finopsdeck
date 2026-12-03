@@ -46,15 +46,23 @@ test('Cloudflare puts overall billing first and groups metrics by Cloudflare ser
   assert.ok(sections[3]?.metrics.some(({id}) => id === 'cloudflare.r2_standard_included_storage'))
 })
 
-test('Upstash separates Redis activity, spend, storage and limits', () => {
+test('Upstash separates Redis metrics from account-wide Vector and Search charts', () => {
   const {sections} = findProviderDashboard('upstash')!
-  assert.deepEqual(sections.map(({label}) => label), ['redis', 'billing', 'resources', 'limits'])
+  assert.deepEqual(sections.map(({label}) => label), ['redis', 'billing', 'resources', 'limits', 'upstashVector', 'upstashSearch'])
   assert.deepEqual(sections[0]?.metrics.slice(0, 2).map(({id, chart}) => [id, chart]),
     [['upstash.daily_commands', 'line'], ['upstash.previous_day_requests', 'bar']])
   assert.deepEqual(sections[1]?.metrics.map(({id, chart}) => [id, chart]),
     [['upstash.previous_day_cost', 'bar'], ['upstash.monthly_cost', 'line']])
   assert.ok(sections[2]?.metrics.some(({id}) => id === 'upstash.current_storage_bytes'))
   assert.ok(sections[3]?.metrics.some(({id}) => id === 'upstash.monthly_budget'))
+  for (const id of ['vector','search']) {
+    const section = sections.find(section => section.id === id)!
+    assert.deepEqual(section.metrics[0],{id:`upstash.${id}_reported_cost`,chart:'point',grain:'unknown'})
+    assert.equal(section.metrics.length,6)
+    const metrics = findProviderContract('upstash')!.metrics.filter(metric => metric.serviceKey === id)
+    assert.equal(metrics.length,6)
+    assert.ok(metrics.every(metric => metric.scope === 'account' && !metric.capabilities.history && !metric.capabilities.forecast && !metric.capabilities.alert))
+  }
 })
 
 test('OpenRouter shows daily activity before credit balances and lifetime counters', () => {

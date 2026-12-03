@@ -1,17 +1,21 @@
-# Upstash Redis provider audit
+# Upstash provider audit
 
-Reviewed on 2026-11-30. One native Upstash account connection discovers the Redis databases visible to its read-only key.
+Reviewed on 2026-12-03. One native Upstash account connection discovers all Redis databases visible to its read-only key and reads account-wide Vector and Search statistics.
 
 ## Status and evidence
 
 | Capability | Stage | Evidence and coverage |
 | --- | --- | --- |
-| Current usage and configured limits | Beta | A fresh authenticated collection saved 70 usage and 40 limit readings across five databases. The connection had no last error. These counts do not identify every individual field or establish plan parity. |
-| Provider-reported cost | Beta | A real connection returned daily and monthly statistics by database. FinOpsDeck displays them in USD as provider-reported costs. |
+| Redis current usage and configured limits | Beta | A fresh authenticated collection saved 70 usage and 40 limit readings across five databases. The connection had no last error. This covers one account and does not establish plan parity. |
+| Redis provider-reported cost | Beta | A real connection returned daily and monthly statistics by database. FinOpsDeck displays them in USD as provider-reported costs. |
 | Connections, REST connections and key count | Beta | A fresh authenticated collection returned all three series. |
 | Historical daily requests | Beta | An authenticated import for 2026-11-26 (UTC) persisted dated request readings. Daily cost samples from that import use the same reported USD mapping. |
+| Vector account usage | Experimental | Five measured fields from the documented account report were validated with fixtures. No authenticated Vector account coverage has been verified. |
+| Vector account reported cost | Experimental | The same report supplies a decimal amount. The reporting period and reconciliation to an invoice are unverified. |
+| Search account usage | Experimental | Five measured fields from the documented account report were validated with fixtures. No authenticated Search account coverage has been verified. |
+| Search account reported cost | Experimental | The same report supplies a decimal amount. The reporting period and reconciliation to an invoice are unverified. |
 
-The dashboard groups Redis usage, billing, resources and limits. It shows complete-day request counts and the latest daily command total as separate series. The resource section assigns a line chart to each new connection and key count gauge. [Dashboard tests](../../packages/providers/test/dashboard.test.ts)
+The dashboard groups Redis usage, billing, resources and limits. It shows complete-day request counts and the latest daily command total as separate series. Vector and Search each have a chart section, with the reported amount first. [Dashboard tests](../../packages/providers/test/dashboard.test.ts)
 
 ## API contract
 
@@ -22,6 +26,8 @@ Authentication uses HTTP Basic over HTTPS to api.upstash.com, with the account e
 | GET /v2/redis/databases | The list is an array with no documented upstream cursor. FinOpsDeck keeps only database ID and name, validates unique identifiers and locally pages four databases at a time. [List Databases](https://upstash.com/docs/devops/developer-api/redis/list_databases) |
 | GET /v2/redis/stats/{id} | A snapshot requests period=1h. History requests period=7d and selects a matching completed UTC day. Supported time windows run from an hour to 30 days, with 30d restricted to Pro or Production Pack. [Get Database Stats](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
 | GET /v2/redis/database/{id} | The request includes credentials=hide and verifies the returned ID. The adapter extracts numeric limits and plan evidence. Passwords, data-plane endpoints and REST tokens are excluded from inventory and observations. [Get Database](https://upstash.com/docs/devops/developer-api/redis/get_database) |
+| GET /v2/vector/index/stats | All visible Vector indexes. The endpoint takes no index ID or date and returns one object with no documented cursor. [Get Vector Stats](https://upstash.com/docs/api-reference/vector/get-vector-stats) |
+| GET /v2/search/stats | All visible Search indexes. The endpoint takes no index ID or date and returns one object with no documented cursor. [Get Search Stats](https://upstash.com/docs/api-reference/search/get-search-stats) |
 
 ## Metrics and financial mapping
 
@@ -35,10 +41,14 @@ FinOpsDeck reads `total_monthly_billing` and `dailybilling` as decimal USD amoun
 
 The overview includes the calendar-month USD figures in collected costs and gives billed records precedence where the periods and scopes can overlap. The connected-provider card and the cost records retain the reported amount's provenance. [FOCUS Billed Cost](https://focus.finops.org/docs/specification/v1-4/columns/cost-and-usage/billed-cost/)
 
+Vector and Search report integer `record_count`, `request`, `rerank_count`, `bandwidth` and `storage`. Bandwidth and storage use bytes. The collector preserves the exact values and observes them at receipt time. The API references provide neither counter reset dates nor time zones. FinOpsDeck therefore plots successive readings and never sums them as period usage. The decimal `billing` field is shown in USD, the pricing currency for both products. Its period is unspecified, so it stays out of the calendar-month sum and FOCUS mapping. Neither reference documents free allowance fields, a minimum plan, a numeric polling limit, or a historical window. [Vector statistics](https://upstash.com/docs/api-reference/vector/get-vector-stats) · [Search statistics](https://upstash.com/docs/api-reference/search/get-search-stats) · [Vector pricing](https://upstash.com/pricing/vector) · [Search pricing](https://upstash.com/pricing/search)
+
 ## Failure handling and tests
 
 The resource collector fetches at most two databases concurrently and issues two snapshot reads per database. Partial failures preserve successful databases and readings. A 429 propagates the latest Retry-After deadline across successful and failed database reports. The cited Redis Developer API methods publish no numeric endpoint polling quota. A missing field or series yields no point, while an explicit zero survives. Fixture tests cover permission failures, stable pagination, wrong and duplicate resource IDs, successful zero, newest valid timestamp, expired history, invalid optional samples and rate-limit deadlines. [Resource tests](../../packages/providers/test/upstash-account.test.ts) · [Stats, limits and history tests](../../packages/providers/test/platform-finops.test.ts)
 
+The existing first snapshot page adds one GET each for Vector and Search alongside the Redis inventory read. Redis continuations and history run without these two requests. A rejected or partial response affects its own source and preserves readings from the others. HTTP 429 keeps its retry deadline. Missing fields yield no observation. Duplicate keys, non-JSON responses and explicit pagination signals fail validation. [Account statistic tests](../../packages/providers/test/upstash-products.test.ts)
+
 ## Open findings
 
-Invoice reconciliation and confirmation of the provider's billing cutoff in other accounts remain open. This connection covers Redis. QStash, Vector, Search, balance, invoice detail and per-command time series remain outside its current coverage. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)
+Invoice reconciliation and confirmation of billing cutoffs remain open. The Vector and Search reports need real-account validation. Per-index Vector and Search statistics, QStash, balance, invoice detail and per-command time series remain open. [Redis metrics and chart coverage](https://upstash.com/docs/redis/howto/metrics-and-charts)

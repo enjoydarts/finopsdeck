@@ -98,7 +98,7 @@ Each row starts with the adapter’s declared scope. **Pending** means the offic
 | Twilio Segment | Experimental | [Batch 25](segment.md) | [Vendor documentation](https://docs.segmentapis.com/tag/API-Calls/) |
 | Twilio SendGrid | Experimental | [Batch 26](sendgrid.md) | [Vendor documentation](https://www.twilio.com/docs/sendgrid/api-reference/users-api/retrieve-your-credit-balance) |
 | UpCloud | Experimental | [Batch 9](upcloud.md) | [Vendor documentation](https://developers.upcloud.com/api/1.3/account#get-monthly-billing-summary-with-resource-details) |
-| Upstash Redis | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/redis/get_database_stats) |
+| Upstash | Beta | [Batch 1](upstash.md) | [Vendor documentation](https://upstash.com/docs/devops/developer-api/introduction) |
 | Vast.ai | Experimental | [Batch 1](vast_ai.md) | [Vendor documentation](https://docs.vast.ai/api-reference/accounts/show-user) |
 | Venice | Experimental | [Batch 11](venice.md) | [Vendor documentation](https://docs.venice.ai/api-reference/endpoint/billing/balance) |
 | Vercel | Experimental | [Batch 3](vercel.md) | [Vendor documentation](https://vercel.com/docs/rest-api/billing/list-focus-billing-charges) |

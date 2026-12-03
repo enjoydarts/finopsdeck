@@ -7,7 +7,7 @@ export type DashboardChart = typeof chartTypes[number]
 const standardSections = ['billing', 'balance', 'usage', 'resources', 'limits'] as const
 const sectionLabels = [
   ...standardSections, 'other', 'workers', 'd1', 'r2', 'kv', 'workersAi',
-  'vectorize', 'images', 'stream', 'redis', 'activity'
+  'vectorize', 'images', 'stream', 'redis', 'upstashVector', 'upstashSearch', 'activity'
 ] as const
 export type DashboardSectionLabel = typeof sectionLabels[number]
 

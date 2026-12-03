@@ -1,12 +1,12 @@
 {
-  "description": "Usage, monthly costs and configured limits for each Redis database accessible to your Upstash account.",
+  "description": "Usage, reported charges, and limits for every accessible Redis database, plus account-wide Vector and Search statistics.",
   "permissions": "Use a read-only Developer API key from a native Upstash account.",
   "apiKey": "API key",
   "email": "Account email",
   "daily_commands": "Commands today",
   "daily_reads": "Read requests today",
   "daily_writes": "Write requests today",
-  "name": "Upstash Redis",
+  "name": "Upstash",
   "daily_bandwidth_bytes": "Daily bandwidth",
   "monthly_bandwidth_bytes": "Monthly bandwidth",
   "monthly_requests": "Monthly requests",
@@ -28,5 +28,17 @@
   "previous_day_requests": "Previous day requests",
   "connections": "Connections",
   "rest_connections": "Open REST connections",
-  "keys": "Keys in database"
+  "keys": "Keys in database",
+  "vector_reported_cost": "Vector · Reported cost (period unspecified)",
+  "vector_records": "Vector · Records",
+  "vector_requests": "Vector · Requests",
+  "vector_bandwidth_bytes": "Vector · Bandwidth",
+  "vector_storage_bytes": "Vector · Storage",
+  "vector_reranks": "Vector · Reranks",
+  "search_reported_cost": "Search · Reported cost (period unspecified)",
+  "search_records": "Search · Records",
+  "search_requests": "Search · Requests",
+  "search_bandwidth_bytes": "Search · Bandwidth",
+  "search_storage_bytes": "Search · Storage",
+  "search_reranks": "Search · Reranks"
 }

@@ -103,7 +103,9 @@ const layouts = new Map<string, ProviderDashboardLayout>([
       {id:'usage', label:'redis', metricIds:['upstash.daily_commands', 'upstash.previous_day_requests']},
       {id:'billing', label:'billing', metricIds:['upstash.previous_day_cost', 'upstash.monthly_cost']},
       {id:'resources', label:'resources', metricIds:['upstash.current_storage_bytes', 'upstash.monthly_storage_bytes']},
-      {id:'limits', label:'limits'}
+      {id:'limits', label:'limits'},
+      {id:'vector', label:'upstashVector', serviceKeys:['vector'], metricIds:['upstash.vector_reported_cost']},
+      {id:'search', label:'upstashSearch', serviceKeys:['search'], metricIds:['upstash.search_reported_cost']}
     ],
     charts: {'upstash.monthly_cost':'line'}
   }],

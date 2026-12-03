@@ -1335,6 +1335,8 @@
   "providerDashboard.quotaRate": "Limite di frequenza",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
+  "providerDashboard.upstashVector": "Upstash Vector",
+  "providerDashboard.upstashSearch": "Upstash Search",
   "providerDashboard.reported": "Costo comunicato dal provider",
   "providerDashboard.resourceMissing": "Risorsa non trovata.",
   "providerDashboard.resourceSpend": "Costi per risorsa",

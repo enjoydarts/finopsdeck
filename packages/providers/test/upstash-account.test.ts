@@ -88,8 +88,13 @@ test('unusable optional Redis samples leave the other snapshot measurements inta
 
 test('snapshot and history cursors cover all database IDs across pages of four', async () => {
   const {syncProviderPage} = await import('../src/index.ts')
+  const productCalls: string[] = []
   const fetcher: typeof fetch = async input => {
     const url = new URL(String(input))
+    if (['/v2/search/stats','/v2/vector/index/stats'].includes(url.pathname)) {
+      productCalls.push(url.pathname)
+      return new Response(null,{status:403})
+    }
     const id = url.pathname.split('/').at(-1)
     if (id === 'databases') return reply(['e','a','c','d','b'].map(database_id => ({database_id,database_name:database_id})))
     if (url.pathname.includes('/stats/')) return reply(url.searchParams.get('period') === '7d'
@@ -99,8 +104,10 @@ test('snapshot and history cursors cover all database IDs across pages of four',
   for (const request of [{kind:'snapshot' as const},{kind:'history' as const,date:'2026-11-28'}]) {
     const first = await syncProviderPage('upstash',credentials,{...request,observedAt:at},fetcher)
     assert.equal(first.nextCursor,'redis/d')
+    if (request.kind === 'snapshot') assert.equal(first.error,'unauthorized')
     const last = await syncProviderPage('upstash',credentials,{...request,observedAt:at,cursor:first.nextCursor},fetcher)
     assert.equal(last.nextCursor,undefined)
     assert.deepEqual([...first.observations,...last.observations].map(row => row.resourceId),['redis/a','redis/b','redis/c','redis/d','redis/e'])
   }
+  assert.deepEqual(productCalls.sort(),['/v2/search/stats','/v2/vector/index/stats'])
 })

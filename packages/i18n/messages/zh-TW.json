@@ -1335,6 +1335,8 @@
   "providerDashboard.quotaRate": "速率限制",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
+  "providerDashboard.upstashVector": "Upstash Vector",
+  "providerDashboard.upstashSearch": "Upstash Search",
   "providerDashboard.reported": "供應商回報費用",
   "providerDashboard.resourceMissing": "找不到資源。",
   "providerDashboard.resourceSpend": "按資源查看費用",

@@ -5,7 +5,7 @@ The audit queue covers existing adapters in batches of up to three. The number o
 <!-- provider-coverage:start -->
 ## Registry coverage
 
-The registry contains 100 external providers and 2,247 metric definitions. Provider-level verification summaries include 0 Planned, 96 Experimental, 4 Beta, 0 Verified.
+The registry contains 100 external providers and 2,259 metric definitions. Provider-level verification summaries include 0 Planned, 96 Experimental, 4 Beta, 0 Verified.
 
 Each row counts providers by declared capability and evidence level. An unspecified level has no stage recorded.
 
@@ -45,7 +45,7 @@ Start with erroneous billed amounts and double counting, then issues that preven
 | Batch | Provider | Findings and evidence |
 | --- | --- | --- |
 | 1 | Cloudflare | [Audit](cloudflare.md) |
-| 1 | Upstash Redis | [Audit](upstash.md) |
+| 1 | Upstash | [Audit](upstash.md) |
 | 1 | Vast.ai | [Audit](vast_ai.md) |
 | 2 | Anthropic | [Audit](anthropic.md) |
 | 2 | OpenAI | [Audit](openai.md) |

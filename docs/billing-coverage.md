@@ -94,7 +94,7 @@ The reference multiplier is the eligible rate for the last charge day of the pre
 
 For uploaded OCI proprietary cost reports, the file comparison separates usage volume and unit price if both periods have compatible billable lines. Corrections and charges that cannot be reconciled to quantity and price remain in the difference. This comparison applies to the files supplied. The regular OCI and Anthropic comparison continues to use saved account reports. [OCI cost report comparison](providers/oci.md#compare-proprietary-cost-reports)
 
-Upstash's Redis statistics lack a verified account-wide daily scope and billing cutoff. Its provider dashboard has the existing reported cost views.
+The Upstash dashboard shows Redis reported costs by database and account-wide Vector and Search USD readings. The Redis statistics lack a verified account-wide daily cutoff. The Vector and Search reports supply no billing period. Only eligible Redis amounts with a supported date range contribute to the calendar-month collected spend. [Upstash audit](audits/upstash.md)
 
 ### Month-end forecasts
 

@@ -22,8 +22,9 @@ import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManif
 export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
 import {collectSupabaseAccountPage,supabaseResourceManifest} from './supabase-account.ts'
 export {collectSupabaseResourcePage,listSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
-import {collectUpstashAccountPage,collectUpstashResourcePage,listUpstashResources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
+import {collectUpstashAccountPage,collectUpstashResourcePage,readUpstashSnapshotSources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
 export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from './upstash-account.ts'
+export {collectUpstashProductStats} from './upstash-products.ts'
 export {listSentryResources,collectSentryResourcePage,collectSentryAccountReports,sentryPageSize,
   listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
 export {listPostmarkResources,collectPostmarkResourcePage,postmarkPageSize} from './postmark-account.ts'
@@ -569,16 +570,16 @@ export async function collectProviderHistory(
 export async function collectProvider(id: string, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch = fetch): Promise<readonly ProviderObservation[]> {
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) {
     const manifest = findProvider(id)!
-    const resources = await listUpstashResources(manifest,credentials,asOf,fetcher)
-    const points: ProviderObservation[] = []
-    let error: CollectionPage['error']
+    const {resources,report} = await readUpstashSnapshotSources(manifest,credentials,asOf,fetcher,true)
+    const points: ProviderObservation[] = [...report.observations]
+    let error = report.error
     for (let index = 0; index < resources.length; index += upstashPageSize) {
       const ids = resources.slice(index,index + upstashPageSize).map(resource => resource.id)
       const page = await collectUpstashResourcePage(manifest,credentials,ids,asOf,{fetcher})
       error ??= page.error
       points.push(...page.observations)
     }
-    if (!points.length && error) throw new ProviderError(error)
+    if (!points.length && error) throw new ProviderError(error,report.retryAt)
     return points
   }
   if (id === 'openai') {

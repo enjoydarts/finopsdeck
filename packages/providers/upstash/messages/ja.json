@@ -1,12 +1,12 @@
 {
-  "description": "Upstash アカウントで参照できる各 Redis データベースの使用量、月額費用、設定済みの上限を確認できます。",
+  "description": "参照できるすべての Redis データベースの使用量・報告料金・上限と、Vector・Search のアカウント全体の統計を確認できます。",
   "permissions": "Upstash で直接作成したアカウントの読み取り専用 Developer API キーを使います。",
   "apiKey": "API キー",
   "email": "アカウントのメールアドレス",
   "daily_commands": "当日のコマンド数",
   "daily_reads": "当日の読み取りリクエスト数",
   "daily_writes": "当日の書き込みリクエスト数",
-  "name": "Upstash Redis",
+  "name": "Upstash",
   "daily_bandwidth_bytes": "日次 帯域幅",
   "monthly_bandwidth_bytes": "月間 帯域幅",
   "monthly_requests": "月間 リクエスト数",
@@ -28,5 +28,17 @@
   "previous_day_requests": "前日 リクエスト数",
   "connections": "接続数",
   "rest_connections": "REST 接続数",
-  "keys": "データベース内のキー数"
+  "keys": "データベース内のキー数",
+  "vector_reported_cost": "Vector · 報告料金（対象期間不明）",
+  "vector_records": "Vector · レコード数",
+  "vector_requests": "Vector · リクエスト数",
+  "vector_bandwidth_bytes": "Vector · 帯域幅",
+  "vector_storage_bytes": "Vector · ストレージ",
+  "vector_reranks": "Vector · 再ランキング数",
+  "search_reported_cost": "Search · 報告料金（対象期間不明）",
+  "search_records": "Search · レコード数",
+  "search_requests": "Search · リクエスト数",
+  "search_bandwidth_bytes": "Search · 帯域幅",
+  "search_storage_bytes": "Search · ストレージ",
+  "search_reranks": "Search · 再ランキング数"
 }

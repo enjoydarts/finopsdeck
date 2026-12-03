@@ -1,12 +1,12 @@
 {
-  "description": "Nutzung, monatliche Kosten und konfigurierte Limits für jede Redis-Datenbank, auf die dein Upstash-Konto zugreifen kann.",
+  "description": "Nutzung, gemeldete Kosten und Limits aller erreichbaren Redis-Datenbanken sowie kontoweite Statistiken für Vector und Search.",
   "permissions": "Einen schreibgeschützten Developer-API-Schlüssel eines nativen Upstash-Kontos verwenden.",
   "apiKey": "API-Schlüssel",
   "email": "E-Mail des Kontos",
   "daily_commands": "Befehle heute",
   "daily_reads": "Leseanfragen heute",
   "daily_writes": "Schreibanfragen heute",
-  "name": "Upstash Redis",
+  "name": "Upstash",
   "daily_bandwidth_bytes": "Täglich Bandbreite",
   "monthly_bandwidth_bytes": "Monatlich Bandbreite",
   "monthly_requests": "Monatlich Anfragen",
@@ -28,5 +28,17 @@
   "previous_day_requests": "Vortag Anfragen",
   "connections": "Verbindungen",
   "rest_connections": "Offene REST-Verbindungen",
-  "keys": "Schlüssel in der Datenbank"
+  "keys": "Schlüssel in der Datenbank",
+  "vector_reported_cost": "Vector · Gemeldete Kosten (Zeitraum unbekannt)",
+  "vector_records": "Vector · Datensätze",
+  "vector_requests": "Vector · Anfragen",
+  "vector_bandwidth_bytes": "Vector · Bandbreite",
+  "vector_storage_bytes": "Vector · Speicher",
+  "vector_reranks": "Vector · Neusortierungen",
+  "search_reported_cost": "Search · Gemeldete Kosten (Zeitraum unbekannt)",
+  "search_records": "Search · Datensätze",
+  "search_requests": "Search · Anfragen",
+  "search_bandwidth_bytes": "Search · Bandbreite",
+  "search_storage_bytes": "Search · Speicher",
+  "search_reranks": "Search · Neusortierungen"
 }

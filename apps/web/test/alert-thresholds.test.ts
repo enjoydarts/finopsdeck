@@ -344,17 +344,23 @@ test('history imports spend queue budget and populate reporting days without rep
   }
 });
 
-test('Upstash discovers the account inventory and collects all Redis databases across jobs', async () => {
+test('Upstash collects account products once and all Redis databases across jobs', async () => {
   const now = new Date().toISOString();
   const {all,collect,env,queued,sqlite} = await fixture('upstash',{email:'example@example.com',apiKey:'fixture',databaseId:'legacy-db'});
   const ids = ['redis-a','redis-b','redis-c','redis-d','redis-e','redis-f'];
+  const firstPageRequests: string[] = [];
   const list = async (input: RequestInfo | URL) => {
-    assert.equal(new URL(String(input)).pathname,'/v2/redis/databases');
+    const {pathname} = new URL(String(input));
+    firstPageRequests.push(pathname);
+    if (pathname === '/v2/vector/index/stats') return Response.json({billing:5.125,storage:1024});
+    if (pathname === '/v2/search/stats') return Response.json({request:0});
+    assert.equal(pathname,'/v2/redis/databases');
     return Response.json(ids.map(database_id => ({database_id,database_name:database_id,rest_token:'discarded'})));
   };
   const fetcher = globalThis.fetch;
   try {
     await collect(now,list);
+    assert.deepEqual(firstPageRequests.sort(),['/v2/redis/databases','/v2/search/stats','/v2/vector/index/stats']);
     assert.equal(queued.length,1);
     globalThis.fetch = async input => {
       const path = new URL(String(input)).pathname;
@@ -371,6 +377,12 @@ test('Upstash discovers the account inventory and collects all Redis databases a
       ids.map(id => ({resource_id:'redis/' + id,value:'0',currency:'USD'})));
     assert.deepEqual(all('SELECT reported_cost,billed_cost,billing_currency FROM cost_records'),
       ids.map(() => ({reported_cost:'0',billed_cost:null,billing_currency:'USD'})));
+    assert.deepEqual(all(`SELECT metric_id,value,currency FROM metric_current
+      WHERE coverage='account' ORDER BY metric_id`),[
+      {metric_id:'upstash.search_requests',value:'0',currency:''},
+      {metric_id:'upstash.vector_reported_cost',value:'5.125',currency:'USD'},
+      {metric_id:'upstash.vector_storage_bytes',value:'1024',currency:''}
+    ]);
     assert.deepEqual(all('SELECT status,collection_cursor FROM connections'),[{status:'connected',collection_cursor:null}]);
     assert.equal(all("SELECT * FROM collection_resources WHERE name = 'discarded'").length,0);
     const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0,10);

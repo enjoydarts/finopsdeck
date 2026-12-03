@@ -28,6 +28,7 @@ import {source as getblockSource} from '../getblock/definition.ts'
 import {bitlySources} from '../bitly/definition.ts'
 import {inventories as bannerbearInventories,inventorySource as bannerbearInventorySource} from '../bannerbear/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
+import {upstashProducts} from './upstash-products.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -588,6 +589,9 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       history:!balance,aggregation:key.startsWith('daily_category_') || group || metric.kind === 'cost' ? 'none' : 'last',sourceDocsUrl:source}
   }
   if (provider.id === 'upstash') {
+    const product = upstashProducts.find(({id}) => key.startsWith(id + '_'))
+    if (product) return {...fallback,scope:'account',serviceKey:product.id,
+      grain:metric.kind === 'cost' ? 'unknown' : 'instant',aggregation:'last',history:false,sourceDocsUrl:product.docs}
     const completed = key.startsWith('previous_day_')
     const grain = completed || key.startsWith('daily_') ? 'daily' : key.startsWith('monthly_') ? 'monthly' : 'instant'
     return {...fallback,scope:'resource',serviceKey:'redis',grain,aggregation:completed ? 'sum' : 'last',
@@ -619,8 +623,9 @@ function definition(provider: Manifest,metric: Metric): MetricDefinition {
     metric.kind === 'cost' || metric.kind === 'balance' ? 'money' : metric.unit === 'percent' ? 'ratio' : 'gauge'
   const display = metric.kind === 'limit' ? 'quota' : ['money','money_per_hour','money_per_minute','money_per_unit'].includes(metric.unit) ? 'currency' :
     metric.kind === 'gauge' || metric.kind === 'balance' ? 'gauge' : 'counter'
+  const unboundedUpstashCost = provider.id === 'upstash' && upstashProducts.some(({id}) => metric.id === 'upstash.' + id + '_reported_cost')
   const result: MetricDefinition = {key:metric.id,labelKey:metric.id,semantic,unit:metric.unit,display,...meta,
-    capabilities:{history,forecast:forecastMetrics.has(metric.id),alert:metric.kind === 'cost'}}
+    capabilities:{history,forecast:forecastMetrics.has(metric.id),alert:metric.kind === 'cost' && !unboundedUpstashCost}}
   validateMetricDefinition(result)
   return result
 }

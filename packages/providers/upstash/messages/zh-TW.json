@@ -1,12 +1,12 @@
 {
-  "description": "查看你的 Upstash 帳戶可存取的每個 Redis 資料庫的用量、每月費用及已設定的限額。",
+  "description": "查看所有可存取的 Redis 資料庫的用量、回報費用與上限，以及 Vector 和 Search 的帳戶層級統計資料。",
   "permissions": "請使用直接在 Upstash 建立的帳戶的唯讀 Developer API 金鑰。",
   "apiKey": "API 金鑰",
   "email": "帳戶電子郵件",
   "daily_commands": "今日命令數",
   "daily_reads": "今日讀取請求數",
   "daily_writes": "今日寫入請求數",
-  "name": "Upstash Redis",
+  "name": "Upstash",
   "daily_bandwidth_bytes": "每日 頻寬",
   "monthly_bandwidth_bytes": "每月 頻寬",
   "monthly_requests": "每月 請求數",
@@ -28,5 +28,17 @@
   "previous_day_requests": "前一天 請求數",
   "connections": "連線數",
   "rest_connections": "開啟的 REST 連線數",
-  "keys": "資料庫鍵數"
+  "keys": "資料庫鍵數",
+  "vector_reported_cost": "Vector · 回報費用（期間未知）",
+  "vector_records": "Vector · 記錄數",
+  "vector_requests": "Vector · 請求數",
+  "vector_bandwidth_bytes": "Vector · 頻寬",
+  "vector_storage_bytes": "Vector · 儲存空間",
+  "vector_reranks": "Vector · 重新排序次數",
+  "search_reported_cost": "Search · 回報費用（期間未知）",
+  "search_records": "Search · 記錄數",
+  "search_requests": "Search · 請求數",
+  "search_bandwidth_bytes": "Search · 頻寬",
+  "search_storage_bytes": "Search · 儲存空間",
+  "search_reranks": "Search · 重新排序次數"
 }

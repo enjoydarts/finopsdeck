@@ -1,12 +1,12 @@
 {
-  "description": "Upstash 계정으로 조회할 수 있는 각 Redis 데이터베이스의 사용량, 월별 비용 및 설정된 한도를 확인합니다.",
+  "description": "접근할 수 있는 모든 Redis 데이터베이스의 사용량, 보고 비용, 한도와 계정 전체의 Vector 및 Search 통계를 확인할 수 있습니다.",
   "permissions": "Upstash에서 직접 만든 계정의 읽기 전용 Developer API 키를 사용하세요.",
   "apiKey": "API 키",
   "email": "계정 이메일",
   "daily_commands": "오늘 명령 수",
   "daily_reads": "오늘 읽기 요청 수",
   "daily_writes": "오늘 쓰기 요청 수",
-  "name": "Upstash Redis",
+  "name": "Upstash",
   "daily_bandwidth_bytes": "일일 대역폭",
   "monthly_bandwidth_bytes": "월간 대역폭",
   "monthly_requests": "월간 요청",
@@ -28,5 +28,17 @@
   "previous_day_requests": "전일 요청",
   "connections": "연결 수",
   "rest_connections": "열린 REST 연결 수",
-  "keys": "데이터베이스 키 수"
+  "keys": "데이터베이스 키 수",
+  "vector_reported_cost": "Vector · 보고 비용(기간 미지정)",
+  "vector_records": "Vector · 레코드 수",
+  "vector_requests": "Vector · 요청 수",
+  "vector_bandwidth_bytes": "Vector · 대역폭",
+  "vector_storage_bytes": "Vector · 저장 공간",
+  "vector_reranks": "Vector · 재정렬 횟수",
+  "search_reported_cost": "Search · 보고 비용(기간 미지정)",
+  "search_records": "Search · 레코드 수",
+  "search_requests": "Search · 요청 수",
+  "search_bandwidth_bytes": "Search · 대역폭",
+  "search_storage_bytes": "Search · 저장 공간",
+  "search_reranks": "Search · 재정렬 횟수"
 }

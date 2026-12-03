@@ -1335,6 +1335,8 @@
   "providerDashboard.quotaRate": "Limite de débit",
   "providerDashboard.r2": "R2",
   "providerDashboard.redis": "Redis",
+  "providerDashboard.upstashVector": "Upstash Vector",
+  "providerDashboard.upstashSearch": "Upstash Search",
   "providerDashboard.reported": "Coût déclaré par le fournisseur",
   "providerDashboard.resourceMissing": "Ressource introuvable.",
   "providerDashboard.resourceSpend": "Coûts par ressource",
