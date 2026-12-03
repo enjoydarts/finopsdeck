@@ -354,13 +354,14 @@ test('Upstash collects account products once and all Redis databases across jobs
     firstPageRequests.push(pathname);
     if (pathname === '/v2/vector/index/stats') return Response.json({billing:5.125,storage:1024});
     if (pathname === '/v2/search/stats') return Response.json({request:0});
+    if (pathname === '/v2/qstash/users') return Response.json([]);
     assert.equal(pathname,'/v2/redis/databases');
     return Response.json(ids.map(database_id => ({database_id,database_name:database_id,rest_token:'discarded'})));
   };
   const fetcher = globalThis.fetch;
   try {
     await collect(now,list);
-    assert.deepEqual(firstPageRequests.sort(),['/v2/redis/databases','/v2/search/stats','/v2/vector/index/stats']);
+    assert.deepEqual(firstPageRequests.sort(),['/v2/qstash/users','/v2/redis/databases','/v2/search/stats','/v2/vector/index/stats']);
     assert.equal(queued.length,1);
     globalThis.fetch = async input => {
       const path = new URL(String(input)).pathname;

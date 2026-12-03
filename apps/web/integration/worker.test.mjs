@@ -58,6 +58,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const upstreamFixture = join(fixtureBundle, 'upstream-fixture.mjs');
     const openaiFixtureKey = 'synthetic-worker-openai-cost-report-key';
     const upstashFixture = {email:'upstash-fixture@example.com',apiKey:'synthetic-upstash-developer-key'};
+    const qstashRegions = [
+      {id:'e9000000-0000-4000-8000-000000000011',region:'us-east-1'},
+      {id:'e9000000-0000-4000-8000-000000000012',region:'eu-central-1'}
+    ];
+    const priorQstashDate = new Date(Date.now()-86_400_000).toISOString().slice(0,10);
     await writeFile(upstreamFixture,`
       import worker from ${JSON.stringify('./' + basename(config.main))};
       const originalFetch = globalThis.fetch.bind(globalThis);
@@ -86,6 +91,17 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
           }
           if (url.pathname === '/v2/search/stats' && !url.search) {
             return Promise.resolve(Response.json({record_count:0,request:2,bandwidth:0,storage:0,billing:0,rerank_count:0}));
+          }
+          const qstashRegions = ${JSON.stringify(qstashRegions)};
+          if (url.pathname === '/v2/qstash/users' && !url.search) {
+            return Promise.resolve(Response.json(qstashRegions.map(region=>({...region,token:'synthetic-qstash-secret',max_message_size:1024}))));
+          }
+          const qstashIndex = qstashRegions.findIndex(({id})=>url.pathname==='/v2/qstash/stats/'+id);
+          if (qstashIndex >= 0 && url.search === '?period=1h') {
+            return Promise.resolve(Response.json({
+              total_monthly_billing:8,dlq_message_count:0,
+              daily_billings:[{x:${JSON.stringify(priorQstashDate+' 12:00:00.123 +0000 UTC')},y:qstashIndex===0 ? 1.75 : 0}]
+            }));
           }
           throw new Error('Unexpected upstream request in Upstash fixture');
         }
@@ -701,15 +717,25 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     ]);
     const upstashLedger = await DB.prepare(`SELECT resource_id AS resourceId,reported_cost AS amount,billed_cost AS billed
       FROM cost_records WHERE connection_id=? ORDER BY resource_id`).bind(upstashAccount).all();
-    assert.deepEqual(upstashLedger.results,['one','two'].map(id=>({resourceId:'redis/'+id,amount:'1.25',billed:null})));
+    assert.deepEqual(upstashLedger.results,[
+      ...qstashRegions.map(({id},index)=>({resourceId:'qstash/'+id,amount:index===0?'1.75':'0',billed:null})),
+      ...['one','two'].map(id=>({resourceId:'redis/'+id,amount:'1.25',billed:null}))
+    ]);
+    const currentQstash = priorQstashDate.startsWith(fxDate.slice(0,7));
     for (const [product,label] of [['vector','Vector'],['search','Search']]) {
       const dashboard = await request('/dashboards/upstash?connection='+upstashAccount+'&section='+product);
       assert.equal(dashboard.status,200);
       const markup = await dashboard.text();
       assert.ok(markup.includes('data-metric-id="upstash.'+product+'_reported_cost"'));
       assert.ok(markup.includes(label+' · 報告料金（対象期間不明）'));
-      assert.ok(markup.includes(formatMoney('ja','USD','2.50')));
+      assert.ok(markup.includes(formatMoney('ja','USD',currentQstash?'4.25':'2.50')));
     }
+    const qstashDashboard = await request('/dashboards/upstash?connection='+upstashAccount+'&section=qstash');
+    assert.equal(qstashDashboard.status,200);
+    const qstashMarkup = await qstashDashboard.text();
+    assert.match(qstashMarkup,/data-metric-id="upstash.qstash_daily_cost"/);
+    assert.match(qstashMarkup,/us-east-1|eu-central-1/);
+    assert.doesNotMatch(qstashMarkup,/synthetic-qstash-secret/);
     await DB.prepare('DELETE FROM connections WHERE id=?').bind(upstashAccount).run();
 
     const restrictedHistory = await request('/connections/neon-fixture?/history', {data:{from:fxDate,to:fxDate}});

@@ -360,7 +360,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const githubRepositoryUsage = auth === 'github' && requestUrl.origin === 'https://api.github.com' &&
         /^\/organizations\/[A-Za-z0-9-]+\/settings\/billing\/usage$/.test(requestUrl.pathname)
       const upstashProductStats = auth === 'basic' && requestUrl.origin === 'https://api.upstash.com' &&
-        ['/v2/vector/index/stats','/v2/search/stats'].includes(requestUrl.pathname)
+        (['/v2/vector/index/stats','/v2/search/stats','/v2/qstash/users'].includes(requestUrl.pathname) ||
+          /^\/v2\/qstash\/stats\/[a-f\d-]{36}$/i.test(requestUrl.pathname))
       const auditedAccountReport=isSearchReportAuth(auth)||isScrapingUsageAuth(auth)||isAccountReportAuth(auth)||isWorkspaceReportAuth(auth)||isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
       if ((auditedAccountReport || githubRepositoryUsage || upstashProductStats)&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']

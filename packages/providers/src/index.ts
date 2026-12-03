@@ -22,8 +22,10 @@ import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManif
 export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
 import {collectSupabaseAccountPage,supabaseResourceManifest} from './supabase-account.ts'
 export {collectSupabaseResourcePage,listSupabaseResourcePage,listSupabaseResources,supabasePageSize} from './supabase-account.ts'
-import {collectUpstashAccountPage,collectUpstashResourcePage,readUpstashSnapshotSources,upstashPageSize,upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
-export {listUpstashResources,collectUpstashResourcePage,upstashPageSize} from './upstash-account.ts'
+import {collectUpstashAccountPage,collectUpstashAccountResourcePage,readUpstashSnapshotSources,upstashPageSize,
+  upstashHistoryDays,upstashResourceManifest} from './upstash-account.ts'
+export {listUpstashResources,collectUpstashResourcePage,listUpstashAccountResources,collectUpstashAccountResourcePage,
+  upstashResourcePrefixes,upstashPageSize} from './upstash-account.ts'
 export {collectUpstashProductStats} from './upstash-products.ts'
 export {listSentryResources,collectSentryResourcePage,collectSentryAccountReports,sentryPageSize,
   listHetznerResources,collectHetznerResourcePage,hetznerPageSize} from './project-resources.ts'
@@ -575,7 +577,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
     let error = report.error
     for (let index = 0; index < resources.length; index += upstashPageSize) {
       const ids = resources.slice(index,index + upstashPageSize).map(resource => resource.id)
-      const page = await collectUpstashResourcePage(manifest,credentials,ids,asOf,{fetcher})
+      const page = await collectUpstashAccountResourcePage(manifest,credentials,ids,asOf,{fetcher})
       error ??= page.error
       points.push(...page.observations)
     }

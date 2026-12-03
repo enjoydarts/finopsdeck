@@ -1337,6 +1337,7 @@
   "providerDashboard.redis": "Redis",
   "providerDashboard.upstashVector": "Upstash Vector",
   "providerDashboard.upstashSearch": "Upstash Search",
+  "providerDashboard.qstash": "QStash",
   "providerDashboard.reported": "Coût déclaré par le fournisseur",
   "providerDashboard.resourceMissing": "Ressource introuvable.",
   "providerDashboard.resourceSpend": "Coûts par ressource",

@@ -1461,6 +1461,17 @@ test('provider spend reconciles duplicate database credentials, daily overlap, a
   assert.equal(total.periodEnd,last);
   assert.equal(total.partial,true);
   assert.deepEqual((await loadProviderSpend(db,'upstash',['a'],{resourceId:'redis/two',now})).reportedTotals,[{currency:'USD',amount:'2.01'}]);
+  const qstashId = 'qstash/f1000000-0000-4000-8000-000000000001';
+  const qstash = sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,reported_cost,charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at)
+    VALUES (?,'qstash-daily','upstash/2','provider_api','provider-api','USD',?,?,?,?,'upstash.qstash_daily_cost','daily','resource','complete',?)`);
+  qstash.run('a','19',start,end,qstashId,end);
+  qstash.run('b','0.005',start,end,qstashId,observedAt);
+  const upstashWithQstash = await loadProviderSpend(db,'upstash',['a','b'],{now});
+  assert.deepEqual(upstashWithQstash.reportedTotals,[{currency:'USD',amount:'3.245000000000000019'}]);
+  assert.deepEqual(upstashWithQstash.resources.filter(row=>row.resourceId===qstashId).map(row=>[row.connectionId,row.totals[0]?.amount]),
+    [['b','0.005']]);
+  sql.prepare('DELETE FROM cost_records WHERE metric_id=?').run('upstash.qstash_daily_cost');
   const insertReading = sql.prepare(`INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,currency,
     source,quality,coverage,completeness,observed_at,period_start,period_end) VALUES ('c',?,?,?,?,'money','USD','api',?,?,'complete',?,?,?)`);
   insertReading.run('sensitive-account','example.spend','cost','7','actual','account',observedAt,start,end);

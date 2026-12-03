@@ -29,6 +29,7 @@ import {bitlySources} from '../bitly/definition.ts'
 import {inventories as bannerbearInventories,inventorySource as bannerbearInventorySource} from '../bannerbear/definition.ts'
 import {quotaSources,sumoSources} from '../sumologic/definition.ts'
 import {upstashProducts} from './upstash-products.ts'
+import {qstashInventoryDocs,qstashStatsDocs} from './upstash-qstash.ts'
 
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
@@ -592,6 +593,12 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     const product = upstashProducts.find(({id}) => key.startsWith(id + '_'))
     if (product) return {...fallback,scope:'account',serviceKey:product.id,
       grain:metric.kind === 'cost' ? 'unknown' : 'instant',aggregation:'last',history:false,sourceDocsUrl:product.docs}
+    if (key.startsWith('qstash_')) {
+      const daily = metric.kind === 'period_total' || key === 'qstash_daily_cost'
+      return {...fallback,scope:'resource',serviceKey:'qstash',grain:daily ? 'daily' :
+        metric.kind === 'cost' ? 'unknown' : 'instant',aggregation:daily ? 'sum' : 'last',
+        history:daily,sourceDocsUrl:metric.kind === 'limit' ? qstashInventoryDocs : qstashStatsDocs}
+    }
     const completed = key.startsWith('previous_day_')
     const grain = completed || key.startsWith('daily_') ? 'daily' : key.startsWith('monthly_') ? 'monthly' : 'instant'
     return {...fallback,scope:'resource',serviceKey:'redis',grain,aggregation:completed ? 'sum' : 'last',
@@ -623,7 +630,7 @@ function definition(provider: Manifest,metric: Metric): MetricDefinition {
     metric.kind === 'cost' || metric.kind === 'balance' ? 'money' : metric.unit === 'percent' ? 'ratio' : 'gauge'
   const display = metric.kind === 'limit' ? 'quota' : ['money','money_per_hour','money_per_minute','money_per_unit'].includes(metric.unit) ? 'currency' :
     metric.kind === 'gauge' || metric.kind === 'balance' ? 'gauge' : 'counter'
-  const unboundedUpstashCost = provider.id === 'upstash' && upstashProducts.some(({id}) => metric.id === 'upstash.' + id + '_reported_cost')
+  const unboundedUpstashCost = provider.id === 'upstash' && metric.id.endsWith('_reported_cost')
   const result: MetricDefinition = {key:metric.id,labelKey:metric.id,semantic,unit:metric.unit,display,...meta,
     capabilities:{history,forecast:forecastMetrics.has(metric.id),alert:metric.kind === 'cost' && !unboundedUpstashCost}}
   validateMetricDefinition(result)

@@ -48,7 +48,7 @@ test('Cloudflare puts overall billing first and groups metrics by Cloudflare ser
 
 test('Upstash separates Redis metrics from account-wide Vector and Search charts', () => {
   const {sections} = findProviderDashboard('upstash')!
-  assert.deepEqual(sections.map(({label}) => label), ['redis', 'billing', 'resources', 'limits', 'upstashVector', 'upstashSearch'])
+  assert.deepEqual(sections.map(({label}) => label), ['redis', 'billing', 'resources', 'limits', 'upstashVector', 'upstashSearch', 'qstash'])
   assert.deepEqual(sections[0]?.metrics.slice(0, 2).map(({id, chart}) => [id, chart]),
     [['upstash.daily_commands', 'line'], ['upstash.previous_day_requests', 'bar']])
   assert.deepEqual(sections[1]?.metrics.map(({id, chart}) => [id, chart]),
@@ -63,6 +63,12 @@ test('Upstash separates Redis metrics from account-wide Vector and Search charts
     assert.equal(metrics.length,6)
     assert.ok(metrics.every(metric => metric.scope === 'account' && !metric.capabilities.history && !metric.capabilities.forecast && !metric.capabilities.alert))
   }
+  const qstash = sections.find(section => section.id === 'qstash')!
+  assert.deepEqual(qstash.metrics.slice(0,2),[
+    {id:'upstash.qstash_daily_cost',chart:'bar',grain:'daily'},
+    {id:'upstash.qstash_monthly_reported_cost',chart:'point',grain:'unknown'}
+  ])
+  assert.ok(findProviderContract('upstash')!.metrics.filter(metric=>metric.serviceKey==='qstash').every(metric=>metric.scope==='resource'))
 })
 
 test('OpenRouter shows daily activity before credit balances and lifetime counters', () => {

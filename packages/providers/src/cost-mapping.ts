@@ -3,6 +3,7 @@ import {currency, decimal, instant, pacificDay, ProviderError, utcCalendarMonth,
 import {tavilyLatestDate} from '../tavily/adapter.ts'
 import {moonshotOrgId,moonshotReportingDay} from '../../plugin-sdk/src/ai-account-reads.ts'
 import {githubAccountIdPattern,githubOrganizationSummaryUrl,githubPersonalSummaryUrl,isGitHubOrganizationId} from '../github/billing.ts'
+import {isQstashResourceId,qstashStatsDocs} from './upstash-qstash.ts'
 
 export const anthropicAnalyticsCostRef = 'https://platform.claude.com/docs/en/api/beta/organization/analytics/cost/list'
 export const ociCostAnalysisRef = 'https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm'
@@ -78,6 +79,7 @@ export const aimlapiWalletCharge = 'aimlapi.daily_reported_model_cost'
 export const tavilyOrganizationCharge = 'tavily.daily_org_paygo_cost'
 
 const costMetricRefs: Readonly<Record<string,string>> = {
+  'upstash.qstash_daily_cost':qstashStatsDocs,
   'aiven.marketplace_cost':'https://api.aiven.io/doc/#operation/BillingGroupFeeBreakdownAggregate',
   'digitalocean.invoice_total':'https://docs.digitalocean.com/reference/api/reference/billing/#invoices_list',
   'datadog.estimated_cost':'https://docs.datadoghq.com/api/latest/usage-metering/get-estimated-cost-across-your-account/',
@@ -151,7 +153,8 @@ const recordedGrains = new Map<string,CostRecord['grain']>([
   ['posthog.invoice_total','billing_cycle'], ['posthog.current_period_spend','billing_cycle'], ['posthog.daily_spend','daily'],
   ['qdrant.monthly_metered_cost','month_to_date'],
   ['scaleway.current_month_consumption','month_to_date'], ['scaleway.invoice_taxed_total','billing_cycle'],
-  ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['vercel.daily_billed_cost','daily']
+  ['upstash.previous_day_cost','daily'], ['upstash.monthly_cost','month_to_date'], ['upstash.qstash_daily_cost','daily'],
+  ['vercel.daily_billed_cost','daily']
 ])
 
 function grainOf(providerId: string, key: string): CostRecord['grain'] | undefined {
@@ -286,6 +289,12 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
             end > observedAt) continue
       }
       const nativeUtcDayBoundary = /^\d{4}-\d{2}-\d{2}T00:00:00(?:\.0{1,9})?Z$/
+      const qstashDay = point.metricId === 'upstash.qstash_daily_cost'
+      if (qstashDay && (
+        point.coverage !== 'resource' || !isQstashResourceId(point.resourceId) || billingCurrency !== 'USD' ||
+        point.quality !== 'actual' || point.completeness !== 'complete' || !start || !end ||
+        !nativeUtcDayBoundary.test(start) || Date.parse(end)-Date.parse(start) !== 86_400_000 || end > observedAt
+      )) continue
       if (plivoDay && (!evidence?.billingAccountId || !/^MA[A-Za-z0-9]{8,126}$/.test(evidence.billingAccountId) ||
           point.resourceId !== 'organization/'+evidence.billingAccountId || point.completeness!=='complete' ||
           !nativeUtcDayBoundary.test(point.periodStart??'') || !nativeUtcDayBoundary.test(point.periodEnd??''))) continue
@@ -348,7 +357,7 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
       }
       const actual = point.quality === 'actual'
       const elasticPayment = point.metricId === 'elastic_cloud.paid_invoice_total'
-      const reportedOnly = reportedOnlyProviders.has(providerId) || elasticPayment
+      const reportedOnly = reportedOnlyProviders.has(providerId) || elasticPayment || qstashDay
       const amount = (value: string | undefined) => actual && !reportedOnly && value !== undefined ? decimal(value) : null
       const billedCost = amount(evidence?.billedCost)
       const billedAxisOnly = invoiceDocument || brightDay
@@ -397,7 +406,8 @@ export async function mapCostRecords(providerId: string, connectionId: string, p
         reportedCost:actual && billedCost === null ? reported : null,
         estimatedCost:point.quality === 'estimated' ? reported : null,
         manualCost:point.quality === 'manual' ? reported : null,
-        serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? 'Redis' : providerId === 'openrouter' ? 'Inference' : null),
+        serviceName:evidence?.serviceName ?? (providerId === 'upstash' ? qstashDay ? 'QStash' : 'Redis' :
+          providerId === 'openrouter' ? 'Inference' : null),
         resourceId,metricId:point.metricId,grain,scope:invoiceDocument ? 'resource' : point.coverage,
         completeness:elevenlabsDay ? 'partial' : point.completeness,observedAt
       })

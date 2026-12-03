@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "cc499864d4ffa9ac43625a71117620a9f51edcd093e81e4796800ac6d161fb4f",
+    "revision": "a3999ef240b291fc30f68232bdc942b76d7a4be53e6c71fbc532450129a1666b",
     "locales": [
       "de",
       "es",
@@ -168,7 +168,7 @@
     ]
   },
   "provider/upstash": {
-    "revision": "3d7b07ad63e0c2acc84ff400610381292e3e26d12cb0c7825418da32407a5f00",
+    "revision": "fad16fd8357e36c20dab7bf1cb023f924db469816e4446aa00369b85fe371bba",
     "locales": [
       "de",
       "es",

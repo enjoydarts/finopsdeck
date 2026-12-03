@@ -22,7 +22,7 @@
     workers:'providerDashboard.workers', d1:'providerDashboard.d1', r2:'providerDashboard.r2', kv:'providerDashboard.kv',
     workersAi:'providerDashboard.workersAi', vectorize:'providerDashboard.vectorize', images:'providerDashboard.images',
     stream:'providerDashboard.stream', redis:'providerDashboard.redis', activity:'providerDashboard.activity',
-    upstashVector:'providerDashboard.upstashVector', upstashSearch:'providerDashboard.upstashSearch'
+    upstashVector:'providerDashboard.upstashVector', upstashSearch:'providerDashboard.upstashSearch', qstash:'providerDashboard.qstash'
   } as const;
   let filters = $derived(state.filters);
   let selected = $derived(state.accounts.find(account => account.id === (hidden.connection ?? filters.connection)));
