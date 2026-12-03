@@ -1,4 +1,5 @@
-import { githubPersonalAbsence } from './github-cost-coverage.ts';
+import { githubPersonalAbsence, githubPersonalAbsenceVersion, githubPersonalMarkerCompletenessTie,
+  githubPersonalMarkerKey } from './github-cost-coverage.ts';
 import { vercelTeamScopeChanged } from './vercel-billing-coverage.ts';
 
 /** A sibling with saved evidence can still depend on a receipt after the originating credential is removed. */
@@ -8,7 +9,9 @@ export function preserveBillingDayMarkers(db: D1Database, connectionId: string) 
       SELECT peer.id FROM connections peer WHERE peer.provider_id = origin.provider_id AND peer.id <> absent.connection_id
         AND EXISTS (SELECT 1 FROM cost_records evidence WHERE evidence.connection_id=peer.id
           AND evidence.source_record_key IN (absent.source_record_key,
-            json_array(absent.metric_id,absent.resource_id,absent.billing_currency,absent.charge_period_start,absent.charge_period_end))
+            json_array(absent.metric_id,absent.resource_id,absent.billing_currency,absent.charge_period_start,absent.charge_period_end),
+            CASE WHEN absent.mapping_version='${githubPersonalAbsenceVersion}' THEN ${githubPersonalMarkerKey('absent')} END,
+            CASE WHEN absent.mapping_version='${githubPersonalAbsenceVersion}' THEN ${githubPersonalMarkerKey('absent',true)} END)
           AND evidence.billing_account_key=absent.billing_account_key AND evidence.source_ref=absent.source_ref)
       ORDER BY peer.id LIMIT 1
     ) AS keeper FROM connections origin JOIN cost_records absent ON absent.connection_id=origin.id
@@ -20,5 +23,5 @@ export function preserveBillingDayMarkers(db: D1Database, connectionId: string) 
     charge_period_start,charge_period_end,resource_id,metric_id,grain,scope,completeness,observed_at
   FROM receipts WHERE keeper IS NOT NULL
   ON CONFLICT (connection_id,source_record_key) DO UPDATE SET observed_at=excluded.observed_at,completeness=excluded.completeness
-    WHERE excluded.observed_at > cost_records.observed_at`).bind(connectionId);
+  WHERE excluded.observed_at > cost_records.observed_at OR (${githubPersonalMarkerCompletenessTie})`).bind(connectionId);
 }

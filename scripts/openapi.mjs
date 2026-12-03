@@ -54,6 +54,8 @@ const dtoFiles = {
   'apps/web/src/lib/server/openrouter-cost-anomalies.ts': ['OpenRouterCostAnomalyReport', 'OpenRouterCostAnomalySeries',
     'OpenRouterAnomalyGroupReport'],
   'apps/web/src/lib/server/moonshot-cost-anomalies.ts': ['MoonshotCostAnomalyReport', 'MoonshotCostAnomalySeries'],
+  'apps/web/src/lib/server/github-personal-cost-anomalies.ts': ['GitHubPersonalCostAnomalyReport', 'GitHubPersonalCostAnomalySeries',
+    'GitHubPersonalAnomalyGroupReport'],
   'apps/web/src/lib/server/forecasts.ts': ['ReportedForecastCoverage'],
   'packages/plugin-sdk/src/types.ts': ['Capability', 'MetricKind', 'Unit', 'CredentialField', 'ConnectionDefinition', 'JobDefinition', 'Manifest', 'ProviderObservation'],
   'packages/pricing/src/anomalies.ts': ['DailyCostAnomaly', 'DailyCostAnomalyThresholds'],
@@ -338,8 +340,28 @@ const moonshotCostAnomalyReport = refine(moonshotCostAnomaly, {
   sourceRef: { ...nullable({ ...text, format: 'uri' }), description: 'Regional daily bills documentation for the verified payer and currency.' },
   series: { ...moonshotCostAnomaly.properties.series, maxItems: 1, description: 'One native-currency series for the selected organization connection when its scope and currency are verified.' }
 });
+const githubGroups = dtoSchemas.GitHubPersonalAnomalyGroupReport;
+const githubPersonalAnomalyGroupReport = refine(githubGroups, {
+  present: integers(0, 32), comparable: integers(0, 32), anomalous: integers(0, 32),
+  findings: { ...githubGroups.properties.findings, maxItems: 5 }
+});
+const githubSeries = dtoSchemas.GitHubPersonalCostAnomalySeries;
+const githubPersonalCostAnomalySeries = refine(githubSeries, {
+  observedAt: { ...nullable(utc), description: 'Time of the saved candidate evidence, when available.' },
+  assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } },
+  readings: { ...githubSeries.properties.readings, maxItems: 29,
+    description: 'Verified personal net metered amounts, including explicit zero and signed adjustments, in chronological UTC date order. Gaps are omitted.',
+    items: refine(githubSeries.properties.readings.items,{date,amount:{ ...decimal, maxLength:228 },observedAt:utc})
+  }
+});
+const githubPersonalCostAnomaly = dtoSchemas.GitHubPersonalCostAnomalyReport;
+const githubPersonalCostAnomalyReport = refine(githubPersonalCostAnomaly, {
+  date, sourceRef: { ...text, format: 'uri' },
+  series: { ...githubPersonalCostAnomaly.properties.series, maxItems: 1,
+    description: 'One USD net metered series for the eligible personal billing scope. Product findings require saved matching receipts.' }
+});
 const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
-  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport')] };
+  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport'), ref('GitHubPersonalCostAnomalyReport')] };
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -448,6 +470,9 @@ const schema = {
   OpenRouterCostAnomalyReport: openRouterCostAnomalyReport,
   MoonshotCostAnomalySeries: moonshotCostAnomalySeries,
   MoonshotCostAnomalyReport: moonshotCostAnomalyReport,
+  GitHubPersonalAnomalyGroupReport: githubPersonalAnomalyGroupReport,
+  GitHubPersonalCostAnomalySeries: githubPersonalCostAnomalySeries,
+  GitHubPersonalCostAnomalyReport: githubPersonalCostAnomalyReport,
   CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
@@ -600,11 +625,11 @@ const document = {
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection, or a GitHub connection with verified personal billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'Use YYYY-MM-DD. Cloudflare and OpenRouter accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
+        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and GitHub accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

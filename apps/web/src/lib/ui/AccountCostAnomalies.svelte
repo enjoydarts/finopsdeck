@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
+  import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale, type PlainMessageKey } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import { metricName } from '$lib/ui/measurements';
   import type { CloudflareCostAnomalyReport } from '$lib/server/cloudflare-cost-anomalies';
+  import type { GitHubPersonalCostAnomalyReport } from '$lib/server/github-personal-cost-anomalies';
   import type { MoonshotCostAnomalyReport } from '$lib/server/moonshot-cost-anomalies';
   import type { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
   import type { OpenRouterAnomalyGroupReport, OpenRouterCostAnomalyReport } from '$lib/server/openrouter-cost-anomalies';
@@ -12,6 +13,12 @@
   type Assessment = OciReport['series'][number]['assessment'];
   type Dimension = OciReport['series'][number]['details']['services'];
   type CloudflareZones = CloudflareCostAnomalyReport['series'][number]['zones'];
+  type GitHubProducts = NonNullable<GitHubPersonalCostAnomalyReport['series'][number]['details']['products']>;
+  type ReceiptIssue = Exclude<
+    CloudflareCostAnomalyReport['series'][number]['receiptState'] |
+    GitHubPersonalCostAnomalyReport['series'][number]['receiptState'] |
+    MoonshotCostAnomalyReport['series'][number]['receiptState'] |
+    OpenRouterCostAnomalyReport['series'][number]['receiptState'], 'comparable'>;
   type ManualScope = {
     date: string | null;
     latestDate: string;
@@ -20,18 +27,24 @@
     historyHref: string | null;
   };
 
-  let {locale,report,choices,selected,cloudflare,openrouter,moonshot}: {
+  let {locale,timeZone = 'UTC',report,choices,selected,cloudflare,openrouter,moonshot,github}: {
     locale: Locale;
-    report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | MoonshotCostAnomalyReport | null;
+    timeZone?: string;
+    report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | MoonshotCostAnomalyReport |
+      GitHubPersonalCostAnomalyReport | null;
     choices: readonly {id:string;label:string}[];
     selected?: string;
     cloudflare?: ManualScope;
     openrouter?: ManualScope;
     moonshot?: ManualScope;
+    github?: Omit<ManualScope,'historyHref'>;
   } = $props();
 
-  let manualScope = $derived(moonshot ?? openrouter ?? cloudflare);
-  let scopeName = $derived(moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
+  let manualScope = $derived(github ?? moonshot ?? openrouter ?? cloudflare);
+  let scopeName = $derived(github ? 'github' : moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
+  let dateKey: PlainMessageKey = $derived(github ? 'anomaly.githubDate' : moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate');
+  let reportedAmountKey: PlainMessageKey = $derived(github ? 'anomaly.githubReportedAmount' : moonshot ? 'anomaly.moonshotReportedUsage'
+    : openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed');
   let titleId = $derived((manualScope ? scopeName : 'oci') + '-cost-anomaly-title');
   let date = $derived(report?.date ?? manualScope?.date);
   let reportingTimeZone = $derived(report?.provider === 'moonshot' ? report.reportingTimeZone : moonshot ? 'Asia/Shanghai' : 'UTC');
@@ -60,34 +73,40 @@
     'costChanges.services': 'costChanges.service',
     'costChanges.resources': 'metric.resource',
     'providerDashboard.billingProducts': 'costChanges.product',
+    'anomaly.githubProducts': 'costChanges.product',
     'costChanges.cloudflareZones': 'costChanges.cloudflareZone',
     'costChanges.openRouterProviders': 'costChanges.openRouterProvider',
     'costChanges.openRouterModels': 'costChanges.openRouterModel'
   } as const;
-  const receiptKeys = {
-    adjustment: 'anomaly.cloudflareAdjustment',
-    missing: 'anomaly.cloudflareMissing',
-    unverified: 'anomaly.cloudflareUnverified'
-  } as const;
-  const openRouterReceiptKeys = {
-    adjustment: 'anomaly.adjustment',
-    missing: 'anomaly.openRouterMissing',
-    unverified: 'anomaly.openRouterUnverified',
-    withdrawn: 'anomaly.openRouterWithdrawn'
-  } as const;
-  const moonshotReceiptKeys = {
-    missing: 'anomaly.moonshotMissing',
-    withdrawn: 'anomaly.moonshotWithdrawn',
-    conflicting: 'anomaly.moonshotConflicting'
-  } as const;
-
-  function receiptLabel(reason: Assessment['reason'],
-    receipt: keyof typeof receiptKeys | keyof typeof openRouterReceiptKeys | keyof typeof moonshotReceiptKeys | 'comparable' | undefined) {
-    if (!receipt || receipt === 'comparable') return reasonKeys[reason];
-    if (receipt === 'conflicting' || (moonshot && (receipt === 'missing' || receipt === 'withdrawn'))) {
-      return moonshotReceiptKeys[receipt];
+  const receiptKeys: Record<typeof scopeName,Partial<Record<ReceiptIssue,PlainMessageKey>>> = {
+    cloudflare: {
+      adjustment: 'anomaly.cloudflareAdjustment',
+      missing: 'anomaly.cloudflareMissing',
+      unverified: 'anomaly.cloudflareUnverified'
+    },
+    openrouter: {
+      adjustment: 'anomaly.adjustment',
+      missing: 'anomaly.openRouterMissing',
+      unverified: 'anomaly.openRouterUnverified',
+      withdrawn: 'anomaly.openRouterWithdrawn'
+    },
+    moonshot: {
+      missing: 'anomaly.moonshotMissing',
+      withdrawn: 'anomaly.moonshotWithdrawn',
+      conflicting: 'anomaly.moonshotConflicting'
+    },
+    github: {
+      adjustment: 'anomaly.githubAdjustment',
+      missing: 'anomaly.githubMissing',
+      empty: 'anomaly.githubEmpty',
+      partial: 'anomaly.githubPartial',
+      conflicting: 'anomaly.githubConflicting',
+      unverified: 'anomaly.githubUnverified'
     }
-    return openrouter || receipt === 'withdrawn' ? openRouterReceiptKeys[receipt] : receiptKeys[receipt];
+  };
+
+  function receiptLabel(reason: Assessment['reason'], receipt: ReceiptIssue | 'comparable' | undefined) {
+    return (receipt && receipt !== 'comparable' ? receiptKeys[scopeName][receipt] : undefined) ?? reasonKeys[reason];
   }
 
   function baseline(result: Assessment) {
@@ -115,7 +134,8 @@
 
 {#snippet evidence(result: Assessment)}
   {#if result.evidence.length > 1}
-    <ul class="evidence" aria-label={t(locale,manualScope ? 'anomaly.cloudflareEvidenceDates' : 'anomaly.evidence')}>
+    <ul class="evidence" aria-label={t(locale,github ? 'anomaly.githubReadings'
+      : manualScope ? 'anomaly.cloudflareEvidenceDates' : 'anomaly.evidence')}>
       {#each result.evidence as reading (reading.date)}
         <li>
           <time datetime={reading.date}>{formatCalendarDate(locale,reading.date)}</time> ·
@@ -126,7 +146,7 @@
   {/if}
 {/snippet}
 
-{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | null,
+{#snippet dimension(group: Dimension | CloudflareZones | OpenRouterAnomalyGroupReport | GitHubProducts | null,
   key: keyof typeof columnKeys, currency: string, openRouterGroup?: (typeof openRouterGroups)[number][0])}
   {@const heading = report?.provider + '-anomaly-' + currency + '-' + key}
   {@const zoneState = group && 'state' in group ? group.state : undefined}
@@ -134,7 +154,7 @@
     data-openrouter-anomaly-group={openRouterGroup}>
     <h4 id={heading}>{t(locale,key)}</h4>
     {#if !group}
-      <p>{t(locale,'anomaly.openRouterDetailUnavailable')}</p>
+      <p>{t(locale,github ? 'costChanges.githubProductsUnavailable' : 'anomaly.openRouterDetailUnavailable')}</p>
     {:else if zoneState && zoneState !== 'ready'}
       <p>{t(locale,zoneState === 'too_many' ? 'anomaly.cloudflareZoneLimit' : 'anomaly.cloudflareZoneUnavailable')}</p>
     {:else if zoneState && !group.present}
@@ -160,7 +180,7 @@
                 <th scope="col">{t(locale,columnKeys[key])}</th>
                 <th scope="col">{t(locale,'common.status')}</th>
                 <th scope="col">{t(locale,'anomaly.expected')}</th>
-                <th scope="col">{t(locale,openRouterGroup ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed')}</th>
+                <th scope="col">{t(locale,reportedAmountKey)}</th>
                 <th scope="col">{t(locale,'anomaly.ociReportedIncrease')}</th>
               </tr>
             </thead>
@@ -168,7 +188,8 @@
               {#each group.findings as item (item.id)}
                 <tr data-cloudflare-anomaly-zone={zoneState ? item.id : undefined}
                   data-cloudflare-anomaly-product={key === 'providerDashboard.billingProducts' ? item.id : undefined}
-                  data-openrouter-anomaly-finding={openRouterGroup ? item.id : undefined}>
+                  data-openrouter-anomaly-finding={openRouterGroup ? item.id : undefined}
+                  data-github-anomaly-product={github ? item.id : undefined}>
                   <th scope="row">
                     {#if zoneState}
                       {@const zoneId = item.id.replace(/^zone\//,'')}
@@ -178,7 +199,7 @@
                       {/if}
                     {:else if cloudflare}
                       {metricName(locale,{providerId:'cloudflare',metricId:item.id})}
-                    {:else if openRouterGroup}
+                    {:else if openRouterGroup || github}
                       <bdi>{item.label}</bdi>
                     {:else}
                       <a href={source(item.assessment,item.id)}>{item.label}</a>
@@ -197,7 +218,7 @@
           </table>
         </div>
       {:else}
-        <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : openRouterGroup ? 'anomaly.openRouterDetailNoBaseline'
+        <p>{t(locale,group.comparable ? 'anomaly.ociNoFindings' : openRouterGroup || github ? 'anomaly.openRouterDetailNoBaseline'
           : zoneState ? 'anomaly.cloudflareZoneNoBaseline' : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
       {/if}
     {/if}
@@ -206,12 +227,13 @@
 
 <section class="panel" aria-labelledby={titleId} data-cloudflare-anomaly-state={cloudflare ? panelState : undefined}
   data-openrouter-cost-anomaly={openrouter ? panelState : undefined}
-  data-moonshot-cost-anomaly={moonshot ? panelState : undefined}>
+  data-moonshot-cost-anomaly={moonshot ? panelState : undefined}
+  data-github-cost-anomaly={github ? panelState : undefined}>
   <header class="panel-heading">
     <div>
-      <h2 id={titleId}>{t(locale,moonshot ? 'anomaly.moonshotTitle'
+      <h2 id={titleId}>{t(locale,github ? 'anomaly.githubTitle' : moonshot ? 'anomaly.moonshotTitle'
         : openrouter ? 'anomaly.openRouterTitle' : cloudflare ? 'anomaly.cloudflareTitle' : 'anomaly.ociTitle')}</h2>
-      <p>{t(locale,moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
+      <p>{t(locale,github ? 'anomaly.githubDescription' : moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
         : cloudflare ? 'anomaly.cloudflareDescription' : 'anomaly.ociDescription')}</p>
     </div>
     {#if date}<time datetime={date}>{formatCalendarDate(locale,date)} · <span>{reportingTimeZone}</span></time>{/if}
@@ -238,12 +260,17 @@
         <input type="hidden" name="cloudflareConnection" value={selected} />
       {/if}
       <label class="field">
-        <span>{t(locale,moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate')}</span>
+        <span>{t(locale,dateKey)}</span>
         <input type="date" name={scopeName + 'Date'} value={manualScope.date ?? ''} max={manualScope.latestDate} required />
       </label>
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
-    {#if moonshot}
+    {#if github}
+      <p class="panel-note">
+        {t(locale,'anomaly.githubEvidenceHelp')}
+        {#if report?.provider === 'github'}<a href={report.sourceRef}>{t(locale,'anomaly.githubSource')}</a>{/if}
+      </p>
+    {:else if moonshot}
       <p class="panel-note">
         {t(locale,'anomaly.moonshotEvidenceHelp')}
         {#if report?.provider === 'moonshot' && report.sourceRef}
@@ -273,7 +300,21 @@
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
   {/if}
-  {#if moonshot}
+  {#if github}
+    {#if github.invalid}
+      <p class="panel-empty" role="alert">{t(locale,github.invalid === 'scope'
+        ? 'anomaly.githubChooseConnection' : 'anomaly.cloudflareInvalidDate')}</p>
+    {:else if report?.state === 'no_connection'}
+      <p class="panel-empty" role="status">
+        {t(locale,choices.length ? 'anomaly.githubChooseConnection' : 'anomaly.githubNoConnection')}
+      </p>
+    {:else if report?.state === 'ambiguous_scope'}
+      <p class="panel-empty" role="status">{t(locale,selected
+        ? 'anomaly.githubChangedScope' : 'anomaly.githubChooseConnection')}</p>
+    {:else if report?.state === 'too_many'}
+      <p class="panel-empty" role="status">{t(locale,'anomaly.githubAccountLimit')}</p>
+    {/if}
+  {:else if moonshot}
     {#if moonshot.invalid}
       <p class="panel-empty" role="alert">{t(locale,moonshot.invalid === 'scope'
         ? 'anomaly.moonshotChooseConnection' : 'anomaly.moonshotInvalidDate')}</p>
@@ -354,10 +395,14 @@
         data-openrouter-anomaly-details={openrouter && 'details' in series ? series.details.state : undefined}
         data-moonshot-anomaly-currency={moonshot ? currency : undefined}
         data-moonshot-anomaly-receipt={moonshot ? receiptState : undefined}
-        data-moonshot-anomaly-reason={moonshot ? assessment.reason : undefined}>
+        data-moonshot-anomaly-reason={moonshot ? assessment.reason : undefined}
+        data-github-anomaly-currency={github ? currency : undefined}
+        data-github-anomaly-receipt={github ? receiptState : undefined}
+        data-github-anomaly-reason={github ? assessment.reason : undefined}
+        data-github-anomaly-details={github && 'details' in series ? series.details.state : undefined}>
         <h3 id={id}>{currency}</h3>
         <div class="summary">
-          {#if moonshot}
+          {#if moonshot || github}
             <bdi>{report.connection.label}</bdi>
           {:else}
             <a href={source(assessment)}>{report.connection.label} · {t(locale,cloudflare
@@ -386,10 +431,11 @@
             </dl>
           {/if}
         {/if}
-        {#if (openrouter || moonshot) && 'observedAt' in series && series.observedAt}
+        {#if (openrouter || moonshot || github) && 'observedAt' in series && series.observedAt}
+          {@const observationTimeZone = github ? timeZone : reportingTimeZone}
           <p>{t(locale,'metric.observed')} ·
-            <time datetime={series.observedAt}>{formatDateTime(locale,reportingTimeZone,series.observedAt)}</time> ·
-            <span>{reportingTimeZone}</span>
+            <time datetime={series.observedAt}>{formatDateTime(locale,observationTimeZone,series.observedAt)}</time> ·
+            <span>{observationTimeZone}</span>
           </p>
         {/if}
         <p>{baseline(assessment)}</p>
@@ -397,17 +443,17 @@
           assessment.thresholds.minimumRelativeIncreaseBps)}</p>
         <dl class="totals">
           <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{amount(assessment.expected,currency)}</dd></div>
-          <div><dt>{t(locale,moonshot ? 'anomaly.moonshotReportedUsage'
-            : openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed')}</dt>
+          <div><dt>{t(locale,reportedAmountKey)}</dt>
             <dd>{amount(assessment.observed,currency)}</dd></div>
           <div><dt>{t(locale,'metric.delta')}</dt><dd>{amount(assessment.delta,currency)}</dd></div>
         </dl>
         {@render evidence(assessment)}
         {#if 'readings' in series && series.readings.length}
-          {@const chartLabel = [t(locale,'anomaly.moonshotReadings'),currency,reportingTimeZone].join(' · ')}
-          <div data-moonshot-anomaly-readings>
+          {@const chartLabel = [t(locale,github ? 'anomaly.githubReadings' : 'anomaly.moonshotReadings'),currency,reportingTimeZone].join(' · ')}
+          <div data-moonshot-anomaly-readings={moonshot ? '' : undefined}
+            data-github-anomaly-readings={github ? '' : undefined}>
             <MetricTimeSeries {locale} timeZone={reportingTimeZone} label={chartLabel} disclosureLabel={chartLabel}
-              dateLabel={t(locale,'anomaly.moonshotDate')} mode="bar" grain="daily"
+              dateLabel={t(locale,dateKey)} mode="bar" grain="daily"
               samples={series.readings.map(({date,amount}) => ({at:date + 'T00:00:00.000Z',calendarDate:true,value:amount}))}
               formatValue={(value) => amount(value,currency)}
               formatAxisValue={(value) => formatNumber(locale,value,{style:'currency',currency,currencyDisplay:'code',maximumSignificantDigits:3})} />
@@ -424,6 +470,12 @@
             {:else if details.state === 'unavailable'}
               <p>{t(locale,'anomaly.openRouterDetailUnavailable')}</p>
             {/if}
+          {:else if github && 'products' in details}
+            {#if details.state === 'ready'}
+              {@render dimension(details.products,'anomaly.githubProducts',currency)}
+            {:else if details.state === 'unavailable'}
+              <p>{t(locale,'costChanges.githubProductsUnavailable')}</p>
+            {/if}
           {:else if details.state === 'ready'}
             {#if 'products' in details}
               {@render dimension(details.products,'providerDashboard.billingProducts',currency)}
@@ -433,7 +485,7 @@
                 {@render dimension(details[kind],key,currency)}
               {/each}
             {/if}
-          {:else if receiptState !== 'unverified'}
+          {:else if receiptState !== 'unverified' && details.state !== 'not_applicable'}
             <p>{t(locale,details.state === 'too_many'
               ? cloudflare ? 'anomaly.cloudflareDetailLimit' : 'anomaly.ociDetailLimit'
               : cloudflare ? 'anomaly.cloudflareNoDetails' : 'anomaly.ociNoDetails')}</p>
@@ -457,5 +509,5 @@
   .totals dd { margin:0; font-variant-numeric:tabular-nums; }
   .evidence { display:flex; flex-wrap:wrap; gap:.35rem .75rem; list-style:none; padding:0; color:var(--text-muted); }
   .table-scroll { margin-inline:-1rem; }
-  [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th { overflow-wrap:anywhere; }
+  [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th,[data-github-anomaly-product] th { overflow-wrap:anywhere; }
 </style>

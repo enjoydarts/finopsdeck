@@ -60,6 +60,13 @@
   });
   let moonshotAnomalyHref = $derived(data.moonshotPanel ? '#moonshot-cost-anomaly-title' : '/costs?' +
     new URLSearchParams([['moonshotAnomaly','1'],...moonshotScopeParams]) + '#moonshot-cost-anomaly-title');
+  let githubScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    for (const field of ['githubAnomaly','githubConnection','githubDate']) params.delete(field);
+    return [...params];
+  });
+  let githubAnomalyHref = $derived(data.githubPanel ? '#github-cost-anomaly-title' : '/costs?' +
+    new URLSearchParams([['githubAnomaly','1'],...githubScopeParams]) + '#github-cost-anomaly-title');
 
   function incidentPageHref(index: number, cursor?: string | null) {
     const query = new URLSearchParams(costsQuery);
@@ -99,6 +106,8 @@
       data-openrouter-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.openRouterTitle')}</a>
     <a class="button button-secondary" href={moonshotAnomalyHref}
       data-moonshot-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.moonshotTitle')}</a>
+    <a class="button button-secondary" href={githubAnomalyHref}
+      data-github-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.githubTitle')}</a>
     <a class="button button-secondary" href="/costs/changes">{t(data.locale, 'costChanges.title')}</a>
     <a class="button button-secondary" href="/costs/contracts">{t(data.locale, 'contracts.title')}</a>
     <a class="button button-secondary" href="/costs/imports">{t(data.locale, 'invoiceImport.title')}</a>
@@ -120,6 +129,11 @@
     {@const {report,choices,selected,...scope} = data.moonshotPanel}
     <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
       moonshot={{...scope,scopeParams:moonshotScopeParams}} />
+  {/if}
+  {#if data.githubPanel}
+    {@const {report,choices,selected,...scope} = data.githubPanel}
+    <AccountCostAnomalies locale={data.locale} timeZone={data.settings.timeZone} {report} {choices} {selected}
+      github={{...scope,scopeParams:githubScopeParams}} />
   {/if}
   {#if data.anomalies}
     <CostAnomalies locale={data.locale} report={data.anomalies} />

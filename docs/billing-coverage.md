@@ -44,6 +44,8 @@ Select a Cloudflare connection in **Alerts → Alert rules → Daily cost anomal
 
 The same settings offer an opt-in for automatic previous-day billing. After an eligible normal Cloudflare collection at or after 06:00 UTC, FinOpsDeck can request the previous UTC day once. The time is an application policy. A saved dated receipt or pending history import takes priority. Check the last attempted date and outcome in Alert Rules. Use **Import history** for missing days, corrections or early baseline coverage. The authoritative dated receipt supplies the account chart and cost totals, while current-cycle totals retain their own scope. [Automatic Cloudflare billing](audits/cloudflare.md#automatic-daily-billing)
 
+The **GitHub personal cost anomalies** panel compares saved net metered USD for one selected personal account and completed UTC date. It distinguishes complete zero, adjustments, empty and partial reports, and contradictory receipts. Reconciled product readings can show what contributed to the increase. Organization charges and the independent AI credit report keep their own sources. [GitHub personal anomaly review](audits/github.md#personal-cost-anomaly-review)
+
 ### Uploaded invoices
 
 Use **Costs → Invoice imports** for a separate record of issued invoice totals from the FinOpsDeck CSV or JSON template. Review each invoice's billing period, issue date and original currency before confirming the batch. [Invoice import guide](invoice-imports.md)

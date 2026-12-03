@@ -10,6 +10,8 @@ import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
+import { githubPersonalCostAnomalyDate, loadGitHubPersonalCostAnomalies } from '$lib/server/github-personal-cost-anomalies';
+import { githubPersonalCostConnections } from '$lib/server/github-cost-comparison';
 import { moonshotCostAnomalyDate, loadMoonshotCostAnomalies } from '$lib/server/moonshot-cost-anomalies';
 import { openRouterCostAnomalyDate, loadOpenRouterCostAnomalies } from '$lib/server/openrouter-cost-anomalies';
 import { connection, providerConnections } from '$lib/server/data';
@@ -117,6 +119,25 @@ async function loadMoonshotPanel(db: D1Database, params: URLSearchParams, now: D
   return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
 }
 
+async function loadGitHubPanel(db: D1Database, params: URLSearchParams, now: Date) {
+  const intent = params.getAll('githubAnomaly');
+  if (!intent.includes('1')) return null;
+
+  const {selected,invalid: invalidConnection} = readForecastScope(params,'githubConnection');
+  const dateValues = params.getAll('githubDate');
+  const date = dateValues.length <= 1 ? githubPersonalCostAnomalyDate(dateValues[0],now) : null;
+  const latestDate = githubPersonalCostAnomalyDate(undefined,now)!;
+  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const [accounts,report] = await Promise.all([
+    githubPersonalCostConnections(db,now.toISOString()),
+    !invalid && date !== null ? loadGitHubPersonalCostAnomalies(db,now,{connectionId:selected,date}) : null
+  ]);
+  const choices = accounts.map(({id,label}) => ({id,label}));
+  const account = report?.connection;
+  if (account && !choices.some(({id}) => id === account.id)) choices.push(account);
+  return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id};
+}
+
 export const load: PageServerLoad = async ({ locals, url }) => {
   const { DB } = locals.env;
   const filterState = await loadDashboardFilterState(DB, url.searchParams);
@@ -135,7 +156,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const ociConnection = scope.success ? scope.data.toLowerCase() : undefined;
   const now = new Date();
   const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts,
-    cloudflarePanel, openrouterPanel, moonshotPanel] = await Promise.all([
+    cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
@@ -153,7 +174,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     showCurrent ? loadBalanceForecasts(DB) : null,
     loadCloudflarePanel(DB,url.searchParams,now),
     loadOpenRouterPanel(DB,url.searchParams,now),
-    loadMoonshotPanel(DB,url.searchParams,now)
+    loadMoonshotPanel(DB,url.searchParams,now),
+    loadGitHubPanel(DB,url.searchParams,now)
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
@@ -206,7 +228,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     moonshotForecastScope, moonshotForecastChoices, anomalies, ociAnomalies,
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
-    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel };
+    incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel };
 };
 
 export const actions: Actions = {

@@ -23,7 +23,7 @@ import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
 import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
 import { loadMoonshotCostIncidentAssessment } from './moonshot-cost-anomalies.ts';
-import { activeGitHubPersonalDay, githubPersonalAbsenceWrites } from './github-cost-coverage.ts';
+import { activeGitHubPersonalDay, githubPersonalCoverageWrites } from './github-cost-coverage.ts';
 import { githubCostProductReceiptWrites } from './github-cost-product-receipts.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
@@ -472,7 +472,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
     ...(target.providerId === 'openrouter' ? openRouterActivityWrites(DB,{...job,observedAt:receivedAt},page,records) : []),
-    ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'github' ? await githubPersonalCoverageWrites(DB,job,page,records) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...cloudflareReceipts,
@@ -719,7 +719,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ...(target.providerId === 'openrouter' ? [
       ...openRouterActivityWrites(DB,job,page,records),...openRouterCostAnomalyPendingWrites(DB,job,page)
     ] : []),
-    ...(target.providerId === 'github' ? await githubPersonalAbsenceWrites(DB,job,page) : []),
+    ...(target.providerId === 'github' ? await githubPersonalCoverageWrites(DB,job,page,records) : []),
     ...(target.providerId === 'github' ? await githubCostProductReceiptWrites(DB,job,records,page.observations) : []),
     ...(target.providerId === 'vercel' ? await vercelTeamScopeChangeWrites(DB,job,page) : []),
     ...(target.providerId === 'oci' ? [

@@ -1371,7 +1371,8 @@
             "anthropic",
             "cloudflare",
             "openrouter",
-            "moonshot"
+            "moonshot",
+            "github"
           ],
           "default": "oci"
         },
@@ -1384,7 +1385,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
+        "description": "Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection, or a GitHub connection with verified personal billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
       },
       "CostAnomalyDate": {
         "name": "date",
@@ -1393,7 +1394,7 @@
           "type": "string",
           "format": "date"
         },
-        "description": "Use YYYY-MM-DD. Cloudflare and OpenRouter accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date."
+        "description": "Use YYYY-MM-DD. Cloudflare, OpenRouter, and GitHub accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -3395,6 +3396,225 @@
         },
         "additionalProperties": false
       },
+      "GitHubPersonalAnomalyGroupReport": {
+        "type": "object",
+        "required": [
+          "present",
+          "comparable",
+          "anomalous",
+          "findings"
+        ],
+        "properties": {
+          "present": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "comparable": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "anomalous": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "assessment"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "assessment": {
+                  "$ref": "#/components/schemas/DailyCostAnomaly"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 5
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitHubPersonalCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "observedAt",
+          "readings",
+          "assessment",
+          "details"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "adjustment",
+              "missing",
+              "empty",
+              "partial",
+              "conflicting",
+              "unverified"
+            ]
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time of the saved candidate evidence, when available."
+          },
+          "readings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "amount",
+                "observedAt"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "amount": {
+                  "type": "string",
+                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                  "description": "Exact decimal string without exponent notation.",
+                  "maxLength": 228
+                },
+                "observedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 29,
+            "description": "Verified personal net metered amounts, including explicit zero and signed adjustments, in chronological UTC date order. Gaps are omitted."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly",
+            "properties": {
+              "currency": {
+                "const": "USD"
+              }
+            }
+          },
+          "details": {
+            "type": "object",
+            "required": [
+              "state",
+              "products"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "unavailable",
+                  "not_applicable"
+                ]
+              },
+              "products": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GitHubPersonalAnomalyGroupReport"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "GitHubPersonalCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "github"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "too_many",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitHubPersonalCostAnomalySeries"
+            },
+            "maxItems": 1,
+            "description": "One USD net metered series for the eligible personal billing scope. Product findings require saved matching receipts."
+          }
+        },
+        "additionalProperties": false
+      },
       "CostAnomalyReport": {
         "oneOf": [
           {
@@ -3411,6 +3631,9 @@
           },
           {
             "$ref": "#/components/schemas/MoonshotCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/GitHubPersonalCostAnomalyReport"
           }
         ]
       },

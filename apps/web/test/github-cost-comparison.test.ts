@@ -3,11 +3,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
+import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
 import { githubPersonalCostConnections, loadGitHubPersonalCostEvidence } from '../src/lib/server/github-cost-comparison.ts';
 
 const range = {start:'2026-11-01',end:'2026-12-01',observedThrough:'2026-12-02T12:00:00.000Z'};
 const metric = 'github.daily_metered_cost', absence = 'github/personal-absence';
 const amountAt = '2026-11-12T00:00:00.000Z', changedAt = '2026-11-13T00:00:00.000Z';
+const payer123 = await accountKey('github','user/123');
+const payer456 = await accountKey('github','user/456');
 
 function fixture() {
   const sql = new DatabaseSync(':memory:');
@@ -26,10 +29,10 @@ function fixture() {
   }} as unknown as D1Database;
   const connect = (id:string) => sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
     VALUES (?,'github',?,'connected','2026-01-01',0)`).run(id,id);
-  function receipt(id:string, amount:string|null, {date='2026-11-10',observedAt=amountAt,payer='f'.repeat(64),
-    key,source=githubPersonalSummaryUrl}: {date?:string;observedAt?:string;payer?:string;key?:string;source?:string} = {}) {
+  function receipt(id:string, amount:string|null, {date='2026-11-10',observedAt=amountAt,payer=payer123,
+    key,source=githubPersonalSummaryUrl,resource='user/123'}:
+    {date?:string;observedAt?:string;payer?:string;key?:string;source?:string;resource?:string} = {}) {
     const start = date+'T00:00:00.000Z', end = new Date(Date.parse(start)+86400000).toISOString();
-    const resource = 'user/123';
     sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_account_key,
       billing_currency,charge_period_start,charge_period_end,reported_cost,resource_id,metric_id,grain,scope,completeness,observed_at)
       VALUES (?,?,?,'provider_api',?,?,'USD',?,?,?,?,?,'daily','account',?,?)`)
@@ -85,7 +88,7 @@ test('GitHub withholds tied daily evidence and rejects multiple payer identities
   using f = fixture();
   f.connect('one'); f.receipt('one','0'); f.receipt('one','1',{key:'other-receipt'});
   assert.deepEqual((await loadGitHubPersonalCostEvidence(f.db,range)).rows,[]);
-  f.receipt('one','3',{payer:'a'.repeat(64),date:'2026-11-11'});
+  f.receipt('one','3',{payer:payer456,resource:'user/456',date:'2026-11-11'});
   assert.equal((await loadGitHubPersonalCostEvidence(f.db,range)).state,'ambiguous_scope');
   f.sql.exec("DELETE FROM cost_records WHERE reported_cost='3'");
   for (let i=0;i<511;i++) f.receipt('one','1',{key:'overflow-'+i});
@@ -134,4 +137,106 @@ test('GitHub withholds a newer damaged amount without reviving an earlier valid 
     assert.deepEqual(report.rows,[],JSON.stringify(amount));
     assert.deepEqual(report.currencies,['USD']);
   }
+});
+
+test('GitHub includes absence-only payer changes when selecting a comparable personal window', async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('one','9');
+  f.receipt('one',null,{payer:payer456,resource:'user/456',date:'2026-11-11'});
+  const report = await loadGitHubPersonalCostEvidence(f.db,{...range,connectionId:'one',candidateDate:'2026-11-10'});
+  assert.equal(report.state,'ambiguous_scope');
+  assert.deepEqual(report.rows,[]);
+});
+
+test('GitHub personal anomaly reviews preserve exact USD, negative adjustments and product reconciliation', async () => {
+  const {githubPersonalCostAnomalyDate,loadGitHubPersonalCostAnomalies} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  using f = fixture();
+  f.connect('one');
+  const now = new Date('2026-11-19T11:00:00.000Z');
+  assert.equal(githubPersonalCostAnomalyDate(undefined,now),'2026-11-18');
+  assert.equal(githubPersonalCostAnomalyDate('2026-11-19',now),null);
+  assert.equal(githubPersonalCostAnomalyDate('2026-10-32',now),null);
+  const date = '2026-11-18';
+  const observedAt = '2026-11-19T00:00:00.000Z';
+  const detail = f.sql.prepare(`INSERT INTO github_cost_product_receipts
+    SELECT connection_id,source_record_key,observed_at,? FROM cost_records
+    WHERE connection_id='one' AND charge_period_start=? AND reported_cost IS NOT NULL`);
+  for (let day=9;day<=18;day++) {
+    const label = '2026-11-'+String(day).padStart(2,'0');
+    const total = day === 18 ? '9007199254740993.0001' : day === 9 ? '0' : day === 10 ? '-4' : '5';
+    f.receipt('one',total,{date:label,observedAt});
+    if (day !== 10) detail.run(JSON.stringify([['product/actions','Actions',total]]),label+'T00:00:00.000Z');
+  }
+  const report = async (day=date) => loadGitHubPersonalCostAnomalies(f.db,now,{date:day,connectionId:'one'});
+  const initial = await report();
+  const [series] = initial.series;
+  assert.ok(series);
+  assert.equal(initial.provider,'github');
+  assert.equal(initial.sourceRef,githubPersonalSummaryUrl);
+  assert.equal(series.receiptState,'comparable');
+  assert.equal(series.assessment.expected,'5');
+  assert.equal(series.assessment.observed,'9007199254740993.0001');
+  assert.equal(series.assessment.baseline.usableDays,8);
+  assert.equal(series.assessment.kind,'spike');
+  assert.equal(series.details.products?.findings[0]?.assessment.observed,'9007199254740993.0001');
+  assert.equal((await report('2026-11-10')).series[0]?.assessment.reason,'excluded_adjustment');
+  assert.equal((await report('2026-11-08')).series[0]?.receiptState,'missing');
+  f.sql.exec("UPDATE github_cost_product_receipts SET details='[]' WHERE source_record_key LIKE '%2026-11-14%'");
+  const revised = (await report()).series[0];
+  assert.equal(revised?.details.state,'unavailable');
+  assert.deepEqual(revised?.assessment,series.assessment);
+});
+
+test('GitHub labels partial, empty and same-time conflicts without padding the baseline',async () => {
+  const {loadGitHubPersonalCostAnomalies} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  using f = fixture();
+  f.connect('one'); f.connect('peer');
+  const now = new Date('2026-11-15T10:00:00.000Z');
+  const date = '2026-11-10';
+  const local = () => loadGitHubPersonalCostAnomalies(f.db,now,{date,connectionId:'one'});
+  f.receipt('one','9');
+  f.receipt('peer',null,{observedAt:changedAt});
+  let series = (await local()).series[0];
+  assert.deepEqual([series?.receiptState,series?.assessment.observed,series?.observedAt],['empty',null,changedAt]);
+  f.sql.exec("UPDATE cost_records SET completeness='partial' WHERE connection_id='peer'");
+  assert.equal((await local()).series[0]?.receiptState,'partial');
+
+  const key = JSON.stringify([absence,payer123,date+'T00:00:00.000Z','github/personal-conflict']);
+  f.receipt('one',null,{observedAt:changedAt,key});
+  series = (await local()).series[0];
+  assert.deepEqual([series?.receiptState,series?.assessment.reason,series?.observedAt],['conflicting','missing_candidate',changedAt]);
+  f.sql.prepare("UPDATE cost_records SET reported_cost='0',observed_at=? WHERE connection_id='one' AND reported_cost IS NOT NULL")
+    .run('2026-11-14T00:00:00.000Z');
+  series = (await local()).series[0];
+  assert.deepEqual([series?.receiptState,series?.assessment.observed,series?.assessment.reason],['comparable','0','insufficient_baseline']);
+  assert.equal((await loadGitHubPersonalCostAnomalies(f.db,now,{date})).state,'ambiguous_scope');
+});
+
+test('GitHub cannot compare different user IDs sharing a stale payer key or be vetoed by an unverified peer',async () => {
+  using f = fixture();
+  f.connect('one'); f.connect('peer');
+  f.receipt('one','9');
+  f.receipt('peer','100',{resource:'user/456',observedAt:changedAt});
+  f.receipt('peer',null,{resource:'user/456',observedAt:changedAt});
+  const selected = () => loadGitHubPersonalCostEvidence(f.db,{...range,connectionId:'one'});
+  assert.deepEqual((await selected()).rows.map(r=>r.amount),['9']);
+  f.receipt('peer','NaN',{observedAt:changedAt});
+  assert.deepEqual((await selected()).rows.map(r=>r.amount),['9']);
+  f.receipt('one','9',{resource:'user/456',date:'2026-11-11'});
+  assert.equal((await selected()).state,'ambiguous_scope');
+  assert.equal((await loadGitHubPersonalCostEvidence(f.db,{...range,connectionId:'peer',start:'2026-11-10'})).state,'ambiguous_scope');
+});
+
+test('GitHub gives peer conflicts their actual observation time and a later empty receipt its own reason',async () => {
+  using f = fixture();
+  f.connect('one'); f.connect('peer');
+  f.receipt('one','5');
+  f.receipt('peer','8',{observedAt:changedAt});
+  const candidate = async () => (await loadGitHubPersonalCostEvidence(f.db,
+    {...range,connectionId:'one',candidateDate:'2026-11-10'})).candidate;
+  assert.deepEqual(await candidate(),{receiptState:'conflicting',observedAt:changedAt});
+  const newer = '2026-11-14T00:00:00.000Z';
+  f.receipt('peer',null,{observedAt:newer});
+  assert.deepEqual(await candidate(),{receiptState:'empty',observedAt:newer});
 });
