@@ -714,6 +714,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const whatIfPath = '/costs/what-if';
     assert.equal((await request(whatIfPath,{authenticated:false})).status,303);
     assert.match(await (await request('/costs')).text(),/href="\/costs\/what-if"/);
+    const scenarioForm = await request(whatIfPath);
+    assert.equal(scenarioForm.status,200);
+    assert.ok((await scenarioForm.text()).includes('pattern="[A-Za-z]{3}"'));
     const whatIfInputs = {currency:'USD',unit:'requests',
       baseline_quantity:'133.75',baseline_freeUnits:'10',baseline_includedUnits:'20',
       baseline_minimumUsageCharge:'12',baseline_fixedFee:'4',baseline_price:'0.1',baseline_through0:'100',baseline_nextPrice0:'0.2',

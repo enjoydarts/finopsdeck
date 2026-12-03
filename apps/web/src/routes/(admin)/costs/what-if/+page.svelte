@@ -39,7 +39,7 @@
   <div class="comparison-fields">
     <label class="field">
       <span>{t(locale,'common.currency')}</span>
-      <input name="currency" type="text" maxlength="3" pattern="[A-Za-z]{3}" value={input.currency} required />
+      <input name="currency" type="text" maxlength="3" pattern={'[A-Za-z]{3}'} value={input.currency} required />
     </label>
     <label class="field">
       <span>{t(locale,'whatIf.unit')}</span>
