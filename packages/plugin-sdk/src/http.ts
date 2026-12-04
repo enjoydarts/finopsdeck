@@ -45,7 +45,7 @@ import {isSearchReport,isSearchReportAuth,searchReportRead,SerpexRateLimitError,
 import {validateAlgoliaCredentials} from './algolia-reads.ts'
 import {isOpenAIReport,openaiReportError} from './openai-report-errors.ts'
 import { previousEstDay, previousPacificDay, previousUtcDay, previousUtcMonth } from './time.ts'
-import { currency, instant, object, parseLosslessJson } from './validation.ts'
+import { currency, instant, object, parseLosslessJson, validateManifests } from './validation.ts'
 
 export interface Endpoint {
   readonly segmentRead?:SegmentRead
@@ -362,7 +362,7 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
 }
 
 async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
-  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer', format?: ResponseFormat,
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer' | 'cloudflare-zone-billing', format?: ResponseFormat,
   externalSignal?: AbortSignal) {
   if (externalSignal?.aborted) throw new ProviderError('timeout')
   const controller = new AbortController()
@@ -383,6 +383,23 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       if (controller.signal.aborted) throw new ProviderError('timeout')
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      if (auth === 'cloudflare-zone-billing') {
+        const {status} = response
+        if (response.redirected || ((response.ok || status === 404) &&
+          ((response.ok && status !== 200) || ['content-range','link','x-next-page','x-next-cursor','x-has-more',
+            'x-total-count','x-total-pages','x-pagination'].some(name => responseHeaders.has(name))))) {
+          throw new ProviderError('invalid_response')
+        }
+        if (status === 429) throw new ProviderError('rate_limited',retryTimestamp(response),429)
+        if (status === 503) throw new ProviderError('upstream_error',retryTimestamp(response),503)
+        if (status === 404 && requestUrl.pathname.startsWith('/client/v4/accounts/')) {
+          return {payload:null,headers:responseHeaders,status}
+        }
+        const payload = await readJson(response,controller.signal,undefined,{
+          rejectDuplicateKeys:true,readErrorBody:status === 404 && requestUrl.pathname.endsWith('/subscription')
+        })
+        return {payload,headers:responseHeaders,status}
+      }
       if (auth === 'aws-cost-explorer') {
         if (response.ok && (response.status !== 200 ||
           ['content-range','link','x-next-page','x-next-cursor'].some(name => responseHeaders.has(name)))) {
@@ -579,6 +596,59 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     controller.abort()
     if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {})
   }
+}
+
+export const cloudflareZonePageLimit = 10_000
+export const cloudflareZonePageSize = 50
+const cloudflareApiOrigin = 'https://api.cloudflare.com'
+const cloudflareId = /^[a-f\d]{32}$/i
+const cloudflareSubscriptionId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/
+
+type CloudflareZoneBillingRead =
+  | {kind:'zones'; page:number}
+  | {kind:'zone' | 'zone-subscription'; zoneId:string}
+  | {kind:'account-subscription'; subscriptionId:string}
+
+export async function fetchCloudflareZoneBilling(manifest:Manifest, credentials:Record<string,string>,
+  read:CloudflareZoneBillingRead, fetcher:typeof fetch) {
+  validateManifests([manifest])
+  if (manifest.id !== 'cloudflare' || manifest.allowedOrigins.length !== 1 ||
+      manifest.allowedOrigins[0] !== cloudflareApiOrigin ||
+      !['accountId','apiKey'].every(id => manifest.fields.some(field => field.id === id && field.required))) {
+    throw new ProviderError('invalid_manifest')
+  }
+  validateCredentials(manifest,credentials)
+  const accountId = credentials.accountId!
+  let url: URL
+  switch (read.kind) {
+    case 'zones':
+      if (!Number.isSafeInteger(read.page) || read.page < 1 || read.page > cloudflareZonePageLimit) {
+        throw new ProviderError('unsupported_cursor')
+      }
+      url = new URL('/client/v4/zones',cloudflareApiOrigin)
+      url.search = new URLSearchParams({
+        'account.id':accountId, page:String(read.page), per_page:String(cloudflareZonePageSize),
+        order:'name', direction:'asc', type:'full,partial,secondary,internal'
+      }).toString()
+      break
+    case 'zone':
+    case 'zone-subscription':
+      if (typeof read.zoneId !== 'string' || !cloudflareId.test(read.zoneId)) throw new ProviderError('invalid_response')
+      url = new URL('/client/v4/zones/' + read.zoneId + (read.kind === 'zone-subscription' ? '/subscription' : ''),cloudflareApiOrigin)
+      break
+    case 'account-subscription':
+      if (typeof read.subscriptionId !== 'string' || !cloudflareSubscriptionId.test(read.subscriptionId)) {
+        throw new ProviderError('invalid_response')
+      }
+      url = new URL('/client/v4/accounts/' + accountId + '/subscriptions/' + read.subscriptionId,cloudflareApiOrigin)
+      break
+    default:
+      throw new ProviderError('invalid_response')
+  }
+  const {payload,status} = await fetchProviderJson(url,() => ({
+    method:'GET',headers:{accept:'application/json',authorization:'Bearer ' + credentials.apiKey}
+  }),fetcher,timeoutMs,'cloudflare-zone-billing')
+  return {payload,status}
 }
 
 export async function fetchAwsCostExplorerPage(credentials: Record<string,string>, input: AwsCostExplorerInput, now: Date,

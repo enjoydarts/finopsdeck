@@ -128,7 +128,7 @@ function invoiceRow(row:Record<string,unknown>, id:string | null):InvoiceRow {
 const states = new Set<unknown>(['Trial','Provisioned','Paid','AwaitingPayment','Cancelled','Failed','Expired'])
 const frequencies = new Set<unknown>(['weekly','monthly','quarterly','yearly'])
 
-function subscriptionRow(row:Record<string,unknown>, id:string | null):SubscriptionRow {
+export function cloudflareSubscriptionFields(row:Record<string,unknown>, id:string | null, scope:'zone' | 'account' = 'account'):SubscriptionRow {
   const plan = optional(object,row.rate_plan)
   // Cloudflare specifies USD for price. Explicit currencies must agree with that unit.
   const hasUsdPrice = (row.rate_plan === undefined || plan !== null) &&
@@ -136,7 +136,7 @@ function subscriptionRow(row:Record<string,unknown>, id:string | null):Subscript
   const amount = hasUsdPrice ? money(row.price) : null
   return {
     id, plan:tag(plan?.id), state:states.has(row.state) ? row.state as string : null,
-    frequency:frequencies.has(row.frequency) ? row.frequency as string : null,
+    frequency:frequencies.has(row.frequency) || (scope === 'zone' && row.frequency === 'not-applicable') ? row.frequency as string : null,
     periodStart:optional(instant,row.current_period_start), periodEnd:optional(instant,row.current_period_end),
     currency:amount === null ? null : 'USD', amount
   }
@@ -234,7 +234,7 @@ export async function readCloudflareBillingEvidence(
   if (!Array.isArray(values)) throw new ProviderError('invalid_response')
   const hasNext = hasAnotherPage(payload.result_info,page,values.length)
   if (source === 'subscriptions') {
-    const rows = reviewedRows(values,subscriptionRow,32)
+    const rows = reviewedRows(values,cloudflareSubscriptionFields,32)
     if (rows.length !== values.length) throw new ProviderError('invalid_response')
     return {source,page,rows,hasNext}
   }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, formatDateTime, formatMoney, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { collectionError, lookup } from '$lib/ui/measurements';
+  import type { CloudflareZoneSubscription } from '../../../../../../../../packages/providers/cloudflare/zone-subscriptions.ts';
   import type { PageProps } from './$types';
 
   let { data, form }: PageProps = $props();
@@ -30,8 +31,15 @@
       label: 'cloudflareBilling.registrar',
       empty: 'cloudflareBilling.noRegistrarDomains',
       reference: 'https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/list/'
+    },
+    zones: {
+      label: 'cloudflareBilling.zones',
+      empty: 'cloudflareBilling.noZones',
+      reference: 'https://developers.cloudflare.com/api/resources/zones/methods/list/'
     }
   } as const;
+  const zoneSubscriptionReference = 'https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/get/';
+  const accountSubscriptionReference = 'https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/';
   const subscriptionStates = {
     Trial: 'cloudflareBilling.stateTrial',
     Provisioned: 'cloudflareBilling.stateProvisioned',
@@ -54,7 +62,20 @@
     weekly: 'scheduledReports.weekly',
     monthly: 'contracts.monthly',
     quarterly: 'vercelUsage.cadenceQuarter',
-    yearly: 'contracts.yearly'
+    yearly: 'contracts.yearly',
+    'not-applicable': 'cloudflareBilling.zoneNotApplicable'
+  } as const;
+  const zoneStatuses = {
+    initializing: 'cloudflareBilling.zoneStatusInitializing',
+    pending: 'cloudflareBilling.zoneStatusPending',
+    active: 'cloudflareBilling.registrarStatusActive',
+    moved: 'cloudflareBilling.zoneStatusMoved'
+  } as const;
+  const zoneTypes = {
+    full: 'cloudflareBilling.zoneTypeFull',
+    partial: 'cloudflareBilling.zoneTypePartial',
+    secondary: 'cloudflareBilling.zoneTypeSecondary',
+    internal: 'cloudflareBilling.zoneTypeInternal'
   } as const;
 
   const locale = $derived(data.locale);
@@ -65,6 +86,7 @@
     ? form.cursor : undefined);
   const selectedPage = $derived(selectedSource === 'registrar' && !retryCursor ? 1 : retryPage);
   const report = $derived(form?.report);
+  const zoneFailure = $derived(form?.error && form.source === 'zones' && 'zoneOperation' in form ? form : null);
 
   function errorMessage(code: string): string {
     switch (code) {
@@ -72,6 +94,7 @@
       case 'credentialsChanged': return t(locale, 'cloudflareBilling.credentialsChanged');
       case 'unsupported_cursor':
         if (form?.source === 'registrar') return t(locale, 'cloudflareBilling.registrarCursorExpired');
+        if (form?.source === 'zones') return t(locale, 'cloudflareBilling.zoneSelectionExpired');
         return collectionError(locale, code);
       default: return collectionError(locale, code);
     }
@@ -109,6 +132,10 @@
       style: 'unit', unit: 'percent', maximumFractionDigits: value.split('.')[1]?.length ?? 0
     });
   }
+
+  function flag(value: boolean | null): string {
+    return t(locale, value === null ? 'common.unknown' : value ? 'common.yes' : 'common.no');
+  }
 </script>
 
 <svelte:head>
@@ -142,6 +169,8 @@
   </form>
   {#if selectedSource === 'registrar'}
     <p class="billing-source-hint">{t(locale, 'connectionPreview.cloudflareRegistrar')}</p>
+  {:else if selectedSource === 'zones'}
+    <p class="billing-source-hint">{t(locale, 'cloudflareBilling.zonePermissionNote')}</p>
   {/if}
   {#if form?.error}
     <p class="request-error" role="alert">
@@ -150,7 +179,21 @@
         {t(locale, 'cloudflareBilling.retryAfter', { when: timestampWithZone(form.retryAt) })}
       {/if}
     </p>
-    {#if selectedSource === 'registrar' && selectedPage > 1}
+    {#if zoneFailure}
+      {#if zoneFailure.zoneOperation === 'compareZone'}
+        <p class="billing-source-hint">{t(locale, 'cloudflareBilling.zoneOverlapUnconfirmed')}</p>
+      {/if}
+      <div class="page-controls zone-recovery">
+        {@render backToZones(zoneFailure.page ?? 1)}
+        {#if zoneFailure.zoneToken}
+          {#if zoneFailure.zoneOperation === 'readZone' && 'zoneId' in zoneFailure && zoneFailure.zoneId}
+            {@render retryZoneDetail(zoneFailure.zoneToken, zoneFailure.zoneId, zoneFailure.page ?? 1)}
+          {:else if zoneFailure.zoneOperation === 'compareZone'}
+            {@render compareZone(zoneFailure.zoneToken, zoneFailure.page ?? 1, t(locale, 'cloudflareBilling.zoneRetry'))}
+          {/if}
+        {/if}
+      </div>
+    {:else if selectedSource === 'registrar' && selectedPage > 1}
       <form class="page-controls" method="POST" action="?/read">
         <input type="hidden" name="source" value="registrar" />
         <button type="submit" name="page" value="1" class="button button-secondary">
@@ -169,22 +212,94 @@
   <bdi>{label ? t(locale, label) : value ?? t(locale, 'common.unavailable')}</bdi>
 {/snippet}
 
-{#snippet timestamp(value: string | null)}
+{#snippet timestamp(value: string | null, showTimeZone = false)}
   {#if value}
     <time datetime={value}>
-      {value.length === 10 ? formatCalendarDate(locale, value) : formatDateTime(locale, timeZone, value)}
+      {value.length === 10 ? formatCalendarDate(locale, value)
+        : showTimeZone ? timestampWithZone(value) : formatDateTime(locale, timeZone, value)}
     </time>
   {:else}
     {t(locale, 'common.unavailable')}
   {/if}
 {/snippet}
 
+{#snippet retryZoneDetail(zoneToken: string, zoneId: string, page: number)}
+  <form method="POST" action="?/readZone">
+    <input type="hidden" name="zoneToken" value={zoneToken} />
+    <input type="hidden" name="zoneId" value={zoneId} />
+    <input type="hidden" name="page" value={page} />
+    <button type="submit" class="button button-secondary zone-action">
+      {t(locale, 'cloudflareBilling.zoneRetry')}
+    </button>
+  </form>
+{/snippet}
+
+{#snippet compareZone(zoneToken: string, page: number, buttonText: string)}
+  <form method="POST" action="?/compareZone">
+    <input type="hidden" name="zoneToken" value={zoneToken} />
+    <input type="hidden" name="page" value={page} />
+    <button type="submit" class="button button-secondary zone-action">{buttonText}</button>
+  </form>
+{/snippet}
+
+{#snippet backToZones(page: number)}
+  <form method="POST" action="?/read">
+    <input type="hidden" name="source" value="zones" />
+    <input type="hidden" name="page" value={page} />
+    <button type="submit" class="button button-secondary zone-action">{t(locale, 'cloudflareBilling.zoneBack')}</button>
+  </form>
+{/snippet}
+
+{#snippet subscriptionFacts(subscription: CloudflareZoneSubscription)}
+  <dl class="overview-facts">
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneSubscriptionId')}</dt>
+      <dd>{@render field(subscription.id)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.plan')}</dt>
+      <dd>{@render field(subscription.plan)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneSubscriptionState')}</dt>
+      <dd>{@render field(subscription.state, subscriptionStates)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.frequency')}</dt>
+      <dd>{@render field(subscription.frequency, billingFrequencies)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneCurrentPeriodStart')}</dt>
+      <dd>{@render timestamp(subscription.periodStart, true)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneCurrentPeriodEnd')}</dt>
+      <dd>{@render timestamp(subscription.periodEnd, true)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneCyclePrice')}</dt>
+      <dd><bdi>{money(subscription.amount, subscription.currency)}</bdi></dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneExternallyManaged')}</dt>
+      <dd>{flag(subscription.externallyManaged)}</dd>
+    </div>
+    <div>
+      <dt>{t(locale, 'cloudflareBilling.zoneContractPlan')}</dt>
+      <dd>{flag(subscription.isContract)}</dd>
+    </div>
+  </dl>
+  <p class="panel-note">{t(locale, 'cloudflareBilling.zonePriceNote')}</p>
+{/snippet}
+
 {#if report}
-  {@const definition = sources[report.source]}
+  {@const definition = report.source === 'zoneSubscription' || report.source === 'zoneComparison' ? sources.zones : sources[report.source]}
+  {@const reportLabel = report.source === 'zoneSubscription' ? 'cloudflareBilling.zoneSubscription'
+    : report.source === 'zoneComparison' ? 'cloudflareBilling.zoneComparison' : definition.label}
   <section class="panel" aria-labelledby="cloudflare-billing-result">
     <header class="panel-heading">
       <div>
-        <h2 id="cloudflare-billing-result">{t(locale, definition.label)}</h2>
+        <h2 id="cloudflare-billing-result">{t(locale, reportLabel)}</h2>
         {#if form?.observedAt}
           <p>{t(locale, 'cloudflareBilling.retrieved', { when: timestampWithZone(form.observedAt) })}</p>
         {/if}
@@ -209,7 +324,54 @@
       </div>
     {/if}
 
-    {#if report.source === 'credits'}
+    {#if report.source === 'zoneSubscription'}
+      <dl class="overview-facts zone-identity">
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneName')}</dt>
+          <dd>{@render field(report.zone.name)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneStatus')}</dt>
+          <dd>{@render field(report.zone.status, zoneStatuses)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneType')}</dt>
+          <dd>{@render field(report.zone.type, zoneTypes)}</dd>
+        </div>
+      </dl>
+      {#if report.subscription}
+        {@render subscriptionFacts(report.subscription)}
+      {:else}
+        <p class="panel-empty">{t(locale, 'cloudflareBilling.zoneNoSubscription')}</p>
+      {/if}
+      <div class="report-pagination zone-result-actions">
+        <p>{t(locale, 'cloudflareBilling.zoneOverlapUnconfirmed')}</p>
+        <div class="page-controls">
+          {@render backToZones(report.page)}
+          {#if report.comparisonToken}
+            {@render compareZone(report.comparisonToken, report.page, t(locale, 'cloudflareBilling.zoneCompare'))}
+          {/if}
+          <a href={zoneSubscriptionReference} target="_blank" rel="noreferrer">{t(locale, 'common.docs')}</a>
+        </div>
+      </div>
+    {:else if report.source === 'zoneComparison'}
+      {@const matched = report.subscription?.id === report.subscriptionId}
+      <dl class="overview-facts">
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneName')}</dt>
+          <dd>{@render field(report.zoneName)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneSubscriptionId')}</dt>
+          <dd>{@render field(report.subscriptionId)}</dd>
+        </div>
+      </dl>
+      <p class="panel-note">{t(locale, matched ? 'cloudflareBilling.zoneOverlapMatched' : 'cloudflareBilling.zoneOverlapNotConfirmed')}</p>
+      <div class="report-pagination page-controls">
+        {@render backToZones(report.page)}
+        <a href={accountSubscriptionReference} target="_blank" rel="noreferrer">{t(locale, 'common.docs')}</a>
+      </div>
+    {:else if report.source === 'credits'}
       {@const credits = report.credits}
       {#if credits.hasRecord === false}
         <p class="panel-empty">{t(locale, definition.empty)}</p>
@@ -264,9 +426,44 @@
         {/if}
       </dl>
     {:else if report.rows.length}
+      {#if report.source === 'zones' && report.zoneToken}
+        <form id="cloudflare-zone-inventory" method="POST" action="?/readZone">
+          <input type="hidden" name="zoneToken" value={report.zoneToken} />
+          <input type="hidden" name="page" value={report.page} />
+        </form>
+      {/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
       <div class="table-scroll" role="region" aria-labelledby="cloudflare-billing-result" tabindex="0">
-        {#if report.source === 'subscriptions'}
+        {#if report.source === 'zones'}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale, 'cloudflareBilling.zoneName')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.zoneStatus')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.zoneType')}</th>
+                <th scope="col">{t(locale, 'common.actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each report.rows as row (row.id)}
+                <tr>
+                  <th scope="row" class="domain-name">{@render field(row.name)}</th>
+                  <td>{@render field(row.status, zoneStatuses)}</td>
+                  <td>{@render field(row.type, zoneTypes)}</td>
+                  <td>
+                    {#if report.zoneToken}
+                      <button type="submit" form="cloudflare-zone-inventory" name="zoneId" value={row.id}
+                        class="button button-secondary zone-action"
+                        aria-label={t(locale, 'cloudflareBilling.zoneDetailsFor', { zone: row.name })}>
+                        {t(locale, 'common.details')}
+                      </button>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else if report.source === 'subscriptions'}
           <table>
             <thead>
               <tr>
@@ -313,7 +510,7 @@
             <tbody>
               {#each report.rows as row (row.domainName)}
                 <tr>
-                  <th scope="row" class="registrar-domain"><bdi>{row.domainName}</bdi></th>
+                  <th scope="row" class="domain-name"><bdi>{row.domainName}</bdi></th>
                   <td>{t(locale, registrarStatuses[row.status])}</td>
                   <td>{@render timestamp(row.createdAt)}</td>
                   <td>{@render timestamp(row.expiresAt)}</td>
@@ -392,7 +589,7 @@
           </form>
         {/if}
       </nav>
-    {:else if report.page > 1 || report.hasNext}
+    {:else if 'hasNext' in report && (report.page > 1 || report.hasNext)}
       <nav class="report-pagination" aria-label={t(locale, definition.label)}>
         <form class="page-controls" method="POST" action="?/read">
           <input type="hidden" name="source" value={report.source} />
@@ -435,6 +632,15 @@
     font-size: 0.86rem;
   }
 
+  .zone-recovery,
+  .zone-result-actions .page-controls {
+    margin-block-start: 0.75rem;
+  }
+
+  .zone-identity {
+    border-block-end: 1px solid var(--border);
+  }
+
   .balance-summary,
   .report-pagination {
     padding: 0.75rem 1rem;
@@ -463,12 +669,13 @@
     overflow-wrap: anywhere;
   }
 
-  .registrar-domain bdi {
+  .domain-name :global(bdi) {
     display: block;
     max-inline-size: 21rem;
   }
 
-  .registrar-contract {
+  .registrar-contract,
+  .zone-action {
     display: inline-flex;
     align-items: center;
     min-block-size: 2.75rem;

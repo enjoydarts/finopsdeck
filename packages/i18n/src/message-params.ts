@@ -25,6 +25,7 @@ export const messageParamNames = {
   "businessCost.costGaps": ["count"],
   "cloudflareBilling.retrieved": ["when"],
   "cloudflareBilling.retryAfter": ["when"],
+  "cloudflareBilling.zoneDetailsFor": ["zone"],
   "connectionGuide.assign": ["value"],
   "connectionGuide.choose": ["value"],
   "connectionGuide.copy": ["field","value"],

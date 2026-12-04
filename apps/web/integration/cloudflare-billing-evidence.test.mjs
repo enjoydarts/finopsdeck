@@ -23,6 +23,14 @@ const creditsRequest = {method: 'GET', url: 'https://api.cloudflare.com' + accou
 const registrarCursor = 'registrar-fixture+/=continuation';
 const registrarUrl = 'https://api.cloudflare.com' + accountPath + '/registrar/registrations?per_page=50&sort_by=name';
 const quotaKey = 'admin:cloudflare-billing-evidence';
+const zoneId = '1'.repeat(32);
+const otherZoneId = '2'.repeat(32);
+const zoneSubscriptionId = 'd'.repeat(32);
+const zonePath = '/client/v4/zones/' + zoneId;
+const zoneList = {method:'GET',url:'https://api.cloudflare.com/client/v4/zones'};
+const zoneDetails = {method:'GET',url:'https://api.cloudflare.com' + zonePath};
+const zoneSubscription = {method:'GET',url:zoneDetails.url + '/subscription'};
+const accountSubscription = {method:'GET',url:'https://api.cloudflare.com' + accountPath + '/subscriptions/' + zoneSubscriptionId};
 
 function fixtureWorker(entry) {
   return `
@@ -44,9 +52,47 @@ function fixtureWorker(entry) {
       await db.prepare('INSERT INTO fixture_requests VALUES (?, ?)').bind(request.method, url.href).run();
       const endpoint = url.pathname.slice(${accountPath.length});
       if (request.method !== 'GET' || url.origin !== 'https://api.cloudflare.com' ||
-          !url.pathname.startsWith(${JSON.stringify(accountPath + '/')}) ||
           request.headers.get('authorization') !== ${JSON.stringify('Bearer ' + apiKey)}) {
         throw new Error('Unexpected upstream billing request in Worker fixture');
+      }
+      if (url.pathname === '/client/v4/zones') {
+        const page = Number(url.searchParams.get('page'));
+        if (url.searchParams.get('account.id') !== ${JSON.stringify(accountId)} ||
+            url.searchParams.get('order') !== 'name' || url.searchParams.get('direction') !== 'asc' ||
+            url.searchParams.get('type') !== 'full,partial,secondary,internal' || url.searchParams.get('per_page') !== '50' ||
+            ![1,2].includes(page)) throw new Error('Unexpected zone inventory request');
+        const account = {id:${JSON.stringify(accountId)},name:${JSON.stringify(rawValue)}};
+        const result = page === 1 ? [{id:${JSON.stringify(zoneId)},name:'a-zone.example',status:'active',type:'full',account},
+          ...Array.from({length:49},(_,index)=>({id:(index+10).toString(16).padStart(32,'0'),
+            name:'b-zone-'+String(index).padStart(2,'0')+'.example',status:'active',type:'full',account}))]
+          : [{id:${JSON.stringify(otherZoneId)},name:'z-zone.example',status:'active',type:'internal',account}];
+        return Response.json({success:true,errors:[],result,result_info:{page,per_page:50,count:result.length,total_pages:2}});
+      }
+      if (url.href === ${JSON.stringify(zoneDetails.url)}) {
+        const {mode} = await db.prepare('SELECT mode FROM fixture_upstream').first();
+        if (mode === 'zone-transferred-during-read') {
+          await db.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(${JSON.stringify(connectionId)}).run();
+        }
+        return Response.json({success:true,errors:[],result:{id:${JSON.stringify(zoneId)},name:'a-zone.example',status:'active',
+          type:'full',account:{id:mode === 'zone-transferred' ? 'b'.repeat(32) : ${JSON.stringify(accountId)}}}});
+      }
+      if (url.href === ${JSON.stringify(zoneSubscription.url)} || url.href === ${JSON.stringify(accountSubscription.url)}) {
+        const {mode} = await db.prepare('SELECT mode FROM fixture_upstream').first();
+        if (mode === 'zone-no-subscription' && url.href === ${JSON.stringify(zoneSubscription.url)}) {
+          return Response.json({success:false,errors:[{code:1207,message:${JSON.stringify(rawValue)}}],result:null},{status:404});
+        }
+        if (mode === 'zone-no-match' && url.href === ${JSON.stringify(accountSubscription.url)}) {
+          return Response.json({success:false,errors:[{code:10000,message:${JSON.stringify(rawValue)}}],result:null},{status:404});
+        }
+        if (mode === 'zone-denied') return Response.json({success:false,errors:[{message:${JSON.stringify(rawValue)}}]},{status:403});
+        return new Response('{"success":true,"errors":[],"result":{"id":"' + ${JSON.stringify(zoneSubscriptionId)} +
+          '","price":123.00000000000000001,"currency":"USD","state":"Paid","frequency":"monthly",' +
+          '"current_period_start":"2026-12-01T00:00:00Z","current_period_end":"2027-01-01T00:00:00Z",' +
+          '"rate_plan":{"id":"pro","currency":"USD","externally_managed":false,"is_contract":false},' +
+          '"private_field":"' + ${JSON.stringify(rawValue)} + '"}}',{headers:{'content-type':'application/json'}});
+      }
+      if (!url.pathname.startsWith(${JSON.stringify(accountPath + '/')})) {
+        throw new Error('Unexpected upstream billing path in Worker fixture');
       }
       if (endpoint === '/billing/history' && url.search === '?per_page=50&page=2') {
         return Response.json({success: true, result: [{id: 'synthetic-history', amount: 4, currency: 'CAD'}]});
@@ -400,6 +446,93 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     assert.equal(registrarThrottle.error,'rate_limited');
     assert.equal(registrarThrottle.cursor,continuation.cursor);
     assert.ok(Date.parse(registrarThrottle.retryAt) > Date.now()+60_000);
+
+    await DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(quotaKey + ':' + connectionId + ':0').run();
+    await expireLocalQuota();
+    await mode('zone-ok');
+    const zoneForm = {source:'zones',page:'1'};
+    const zoneAction = {query:'?/readZone'};
+    const compareAction = {query:'?/compareZone'};
+    const beforeZones = (await requests()).length;
+    const list = await action(zoneForm);
+    const listText = await list.clone().text();
+    const {report:inventory} = await posted(list,'success',200);
+    assert.equal(inventory.rows.length,50);
+    assert.equal(inventory.hasNext,true);
+    assert.deepEqual(inventory.rows[0],{id:zoneId,name:'a-zone.example',status:'active',type:'full'});
+    for (const value of [apiKey,encrypted,rawValue]) assert.ok(!listText.includes(value));
+    const {report:secondPage} = await posted(await action({...zoneForm,page:'2'}),'success',200);
+    assert.equal(secondPage.hasNext,false);
+    assert.deepEqual(secondPage.rows,[{id:otherZoneId,name:'z-zone.example',status:'active',type:'internal'}]);
+    assert.deepEqual((await requests()).slice(beforeZones).map(({method,url})=>({method,url:url.split('?')[0]})),[zoneList,zoneList]);
+
+    const inspect = {zoneToken:inventory.zoneToken,zoneId,page:'1'};
+    assert.equal((await action(inspect,{...zoneAction,cookie:viewerCookie})).status,403);
+    assert.equal((await action(inspect,{...zoneAction,origin:'https://untrusted.example'})).status,403);
+    assert.equal((await action(inspect,{...zoneAction,query:'?/readZone&zone=1'})).status,400);
+    assert.equal((await posted(await action(inspect,{...zoneAction,cookie:adminCookie}),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await posted(await action({...inspect,zoneId:otherZoneId},zoneAction),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await posted(await action({...inspect,page:'2'},zoneAction),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await posted(await action({zoneToken:inspect.zoneToken,page:'1'},compareAction),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await requests()).length,beforeZones+2);
+
+    const detail = await action(inspect,zoneAction);
+    const detailText = await detail.clone().text();
+    const {report:zone} = await posted(detail,'success',200);
+    assert.equal(zone.zone.name,'a-zone.example');
+    assert.deepEqual(zone.subscription,{
+      id:zoneSubscriptionId,plan:'pro',state:'Paid',frequency:'monthly',periodStart:'2026-12-01T00:00:00.000Z',
+      periodEnd:'2027-01-01T00:00:00.000Z',currency:'USD',amount:'123.00000000000000001',externallyManaged:false,isContract:false
+    });
+    for (const value of [apiKey,encrypted,rawValue]) assert.ok(!detailText.includes(value));
+    const compare = {zoneToken:zone.comparisonToken,page:'1'};
+    const {report:same} = await posted(await action(compare,compareAction),'success',200);
+    assert.equal(same.zoneName,'a-zone.example');
+    assert.equal(same.subscriptionId,zoneSubscriptionId);
+    assert.equal(same.subscription.id,zoneSubscriptionId);
+    assert.deepEqual((await requests()).slice(beforeZones+2),[zoneDetails,zoneSubscription,accountSubscription]);
+    const limited = await posted(await action(inspect,zoneAction),'failure',429);
+    assert.equal(limited.zoneToken,inspect.zoneToken);
+    assert.deepEqual((await requests()).slice(beforeZones+5),[zoneDetails]);
+
+    await expireLocalQuota();
+    await mode('zone-no-match');
+    const {report:unknown} = await posted(await action(compare,compareAction),'success',200);
+    assert.equal(unknown.subscription,null);
+    await mode('zone-transferred');
+    const {error:transferred} = await posted(await action(inspect,zoneAction),'failure',502);
+    assert.equal(transferred,'invalid_response');
+    assert.deepEqual((await requests()).at(-1),zoneDetails);
+    await mode('zone-transferred-during-read');
+    const staleZone = await posted(await action(inspect,zoneAction),'failure',409);
+    assert.equal(staleZone.error,'credentialsChanged');
+    assert.deepEqual((await requests()).at(-1),zoneDetails);
+    await DB.prepare('UPDATE connections SET generation = generation - 1 WHERE id = ?').bind(connectionId).run();
+
+    await mode('zone-no-subscription');
+    const {report:withoutSubscription} = await posted(await action(inspect,zoneAction),'success',200);
+    assert.equal(withoutSubscription.subscription,null);
+    assert.equal(withoutSubscription.comparisonToken,null);
+    await expireLocalQuota();
+    await mode('zone-denied');
+    const denied = await posted(await action(inspect,zoneAction),'failure',422);
+    assert.equal(denied.error,'unauthorized');
+    await mode('zone-ok');
+    const zoneBrowser = await action(inspect,{...zoneAction,enhanced:false});
+    assert.equal(zoneBrowser.status,200);
+    const zoneHtml = await zoneBrowser.text();
+    assert.match(zoneHtml,/a-zone\.example/);
+    assert.match(zoneHtml.replace(/<!--[\s\S]*?-->/g,''),
+      /<dt>Quoted price per billing cycle \(USD\)<\/dt>\s*<dd><bdi>\$123\.00000000000000001<\/bdi><\/dd>/);
+    assert.match(zoneHtml,/action="\?\/compareZone"/);
+    assert.doesNotMatch(zoneHtml,/href="[^"]*zoneId/);
+    const inventoryBrowser = await action(zoneForm,{enhanced:false});
+    assert.equal(inventoryBrowser.status,200);
+    const inventoryHtml = await inventoryBrowser.text();
+    assert.equal(inventoryHtml.match(/name="zoneToken"/g)?.length,1);
+    assert.equal(inventoryHtml.match(/form="cloudflare-zone-inventory"/g)?.length,50);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixed_contracts').first('count'),0);
+    assert.deepEqual(await localState(),prior);
   } finally {
     await server.close();
     await rm(root, {recursive: true, force: true});

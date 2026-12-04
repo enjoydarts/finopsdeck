@@ -2,22 +2,32 @@ import { decryptCredentials, encryptCredentials } from '../../../../../packages/
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { cloudflareBillingSources, readCloudflareBillingEvidence } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
 import { isCloudflareRegistrarCursor, readCloudflareRegistrar, type CloudflareRegistrarRegistration } from '../../../../../packages/providers/cloudflare/registrar.ts';
+import {
+  readCloudflareAccountSubscription, readCloudflareZone, readCloudflareZones, readCloudflareZoneSubscription,
+  type CloudflareZone, type CloudflareZoneSubscription
+} from '../../../../../packages/providers/cloudflare/zone-subscriptions.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
 import { findWorkspaceSession } from './auth.ts';
+import {
+  openCloudflareZoneReview, sealCloudflareZoneComparison, sealCloudflareZonePage, type CloudflareZoneRequest
+} from './cloudflare-zone-review.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
 
 const cloudflare = findProvider('cloudflare')!;
 const quotaKey = 'admin:cloudflare-billing-evidence';
 const readsPerMinute = 6;
 const registrarPageLifetime = 30 * 60_000;
-export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar'] as const;
+export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones'] as const;
 type AccountReportSource = typeof cloudflareAccountReportSources[number];
 const activeBillingConnection = "c.id = ? AND c.provider_id = 'cloudflare' AND c.status <> 'paused'";
 type Grant = {generation: number; encrypted: string; retry_not_before: number; manualRetrySeconds: number | null};
 type ReadError = ProviderErrorCode | 'connectionNotFound' | 'credentialsChanged' | 'forbidden';
 type Failure = {error: ReadError; status: number; retryAt: number | null};
 type RegistrarReport = {source:'registrar';page:number;hasNext:boolean;nextPageToken:string|null;rows:CloudflareRegistrarRegistration[]};
-type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport;
+type ZoneReport = {source:'zones';page:number;hasNext:boolean;rows:CloudflareZone[];zoneToken:string|null}
+  | {source:'zoneSubscription';page:number;zone:CloudflareZone;subscription:CloudflareZoneSubscription|null;comparisonToken:string|null}
+  | {source:'zoneComparison';page:number;zoneName:string;subscriptionId:string;subscription:CloudflareZoneSubscription|null};
+type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport;
 type RegistrarPageScope = {connectionId:string;generation:number;memberId:string};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null): Failure {
@@ -63,7 +73,7 @@ export function cloudflareBillingConnection(db: D1Database, id: string) {
 }
 
 export async function runCloudflareBillingReport(env: Env, id: string, source: AccountReportSource, page: number,
-  options: {sessionToken: string | undefined; memberId: string; now: Date; signal: AbortSignal; cursor?:string}
+  options: {sessionToken:string|undefined;memberId:string;now:Date;signal:AbortSignal;cursor?:string;zoneRequest?:CloudflareZoneRequest}
 ): Promise<{report: Report; observedAt: string} | Failure> {
   const {DB} = env;
   const {now, signal} = options;
@@ -75,12 +85,16 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
   const current = await loadGrant();
   if (!current) return failure('connectionNotFound', 404);
   const registrarScope = {connectionId:id,generation:current.generation,memberId:options.memberId};
+  const zoneScope = {...registrarScope,encrypted:current.encrypted,page};
   let registrarCursor: string | undefined;
   if (source === 'registrar' && page > 1) {
     const cursor = await openRegistrarPageToken(env.DATA_ENCRYPTION_KEY_V1,registrarScope,page,options.cursor,now);
     if (cursor === null) return failure('unsupported_cursor',400);
     registrarCursor = cursor;
   }
+  const zoneSelection = options.zoneRequest && await openCloudflareZoneReview(
+    env.DATA_ENCRYPTION_KEY_V1,zoneScope,options.zoneRequest,now);
+  if (zoneSelection === null) return failure('unsupported_cursor',400);
   const deadline = activeDeadline(current, now);
   if (deadline !== null) return failure('rate_limited', 429, deadline);
 
@@ -91,8 +105,6 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
     return failure('invalid_credentials', 422);
   }
   if (signal.aborted) return failure('timeout', 504);
-  const retryAt = await reserveReportRead(DB, quotaKey, now, readsPerMinute);
-  if (retryAt !== null) return failure('rate_limited', 429, retryAt);
 
   const checkGrant = async () => {
     const [row, member] = await Promise.all([loadGrant(), findWorkspaceSession(DB, options.sessionToken)]);
@@ -100,13 +112,18 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
     if (!row || row.generation !== current.generation || row.encrypted !== current.encrypted) {
       return failure('credentialsChanged', 409);
     }
-    const deadline = activeDeadline(row, now);
+    const deadline = activeDeadline(row, new Date());
     if (deadline !== null) return failure('rate_limited', 429, deadline);
     return null;
   };
 
   let blocked: Failure | null = null;
   const guardedFetch: typeof fetch = async (input, init) => {
+    const retryAt = await reserveReportRead(DB, quotaKey, new Date(), readsPerMinute);
+    if (retryAt !== null) {
+      blocked = failure('rate_limited',429,retryAt);
+      throw new ProviderError('rate_limited');
+    }
     blocked = await checkGrant();
     if (blocked) throw new ProviderError('unauthorized');
     const combined = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
@@ -122,6 +139,26 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
       const nextPageToken = nextCursor === null ? null : await sealRegistrarPageToken(
         env.DATA_ENCRYPTION_KEY_V1,registrarScope,page + 1,nextCursor,received);
       result = {report:{source,page,rows,hasNext:nextPageToken !== null,nextPageToken},observedAt:received.toISOString()};
+    } else if (source === 'zones') {
+      let report:ZoneReport;
+      if (zoneSelection?.operation === 'readZone') {
+        const zone = await readCloudflareZone(cloudflare,credentials,zoneSelection.zoneId,guardedFetch);
+        const subscription = await readCloudflareZoneSubscription(cloudflare,credentials,zone.id,guardedFetch);
+        const comparisonToken = subscription?.id ? await sealCloudflareZoneComparison(env.DATA_ENCRYPTION_KEY_V1,zoneScope,{
+          zoneName:zone.name,subscriptionId:subscription.id
+        },new Date()) : null;
+        report = {source:'zoneSubscription',page,zone,subscription,comparisonToken};
+      } else if (zoneSelection?.operation === 'compareZone') {
+        const {zoneName,subscriptionId} = zoneSelection;
+        const subscription = await readCloudflareAccountSubscription(cloudflare,credentials,subscriptionId,guardedFetch);
+        report = {source:'zoneComparison',page,zoneName,subscriptionId,subscription};
+      } else {
+        const {rows,hasNext} = await readCloudflareZones(cloudflare,credentials,page,guardedFetch);
+        const zoneToken = rows.length ? await sealCloudflareZonePage(
+          env.DATA_ENCRYPTION_KEY_V1,zoneScope,rows.map(row=>row.id),new Date()) : null;
+        report = {source,page,hasNext,rows,zoneToken};
+      }
+      result = {report,observedAt:new Date().toISOString()};
     } else {
       const report = await readCloudflareBillingEvidence(cloudflare, credentials, source, page, guardedFetch);
       result = {report, observedAt: new Date().toISOString()};
@@ -138,7 +175,7 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
   const stale = blocked ?? await checkGrant();
   if (stale) return stale;
   if ('error' in result && (result.error === 'rate_limited' || result.error === 'upstream_error') &&
-      result.retryAt !== null && result.retryAt > now.getTime()) {
+      result.retryAt !== null && result.retryAt > Date.now()) {
     await saveReportDeadline(DB, deadlinePrefix + current.generation, result.retryAt);
   }
   if (signal.aborted) return failure('timeout', 504);
