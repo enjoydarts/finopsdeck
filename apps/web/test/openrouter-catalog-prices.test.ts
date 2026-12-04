@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync,type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { loadOpenRouterCatalogPrices,readOpenRouterCatalogQuote,refreshOpenRouterCatalogPrice } from '../src/lib/server/openrouter-catalog-prices.ts';
+import {
+  loadOpenRouterCatalogPrices, readOpenRouterCatalogQuote, refreshOpenRouterCatalogPrice,
+  runOpenRouterCatalogMonitor, setOpenRouterCatalogMonitor
+} from '../src/lib/server/openrouter-catalog-prices.ts';
 
 const model = 'openai/example';
 const pricing = {prompt:'0.000000000000000001',completion:'0'};
@@ -33,16 +36,23 @@ test('OpenRouter catalog prices fail closed on redirects, versionless data, omis
   await assert.rejects(readOpenRouterCatalogQuote('openai/../private',async()=>assert.fail('must not fetch the invalid URL')));
 });
 
-test('OpenRouter catalog retains previous prices only for the same model version and throttles parallel reads',async()=>{
-  using sql = new DatabaseSync(':memory:');
-  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0092_openrouter_catalog_prices.sql',import.meta.url),'utf8'));
+function catalogDatabase(sql: DatabaseSync): D1Database {
+  for (const file of ['0092_openrouter_catalog_prices', '0093_openrouter_catalog_monitor']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+file+'.sql',import.meta.url),'utf8'));
+  }
   const prepare=(query:string,args:SQLInputValue[] = [])=>({
     bind:(...values:SQLInputValue[])=>prepare(query,values),
     first:async()=>sql.prepare(query).get(...args) ?? null,
     all:async()=>({results:sql.prepare(query).all(...args)}),
     run:async()=>({meta:{changes:Number(sql.prepare(query).run(...args).changes)}})
   });
-  const db={prepare} as unknown as D1Database;
+  const fixture = {prepare,batch:async (statements: Array<ReturnType<typeof prepare>>)=>Promise.all(statements.map(s=>s.run()))};
+  return fixture as unknown as D1Database;
+}
+
+test('OpenRouter catalog retains previous prices only for the same model version and throttles parallel reads',async()=>{
+  using sql = new DatabaseSync(':memory:');
+  const db=catalogDatabase(sql);
   let now = Date.parse('2026-12-03T18:00:00.000Z');
   let calls = 0;
   let prompt = '0.00000125';
@@ -84,4 +94,53 @@ test('OpenRouter catalog retains previous prices only for the same model version
   assert.deepEqual(await loadOpenRouterCatalogPrices(db),beforeRetry);
   now=retry;
   assert.equal(await update(),'saved');
+});
+
+test('OpenRouter monitor is opt-in, spreads due models across slots and preserves evidence when paused', async()=>{
+  using sql = new DatabaseSync(':memory:');
+  const db = catalogDatabase(sql);
+  let now = Date.parse('2026-12-04T00:00:00.000Z');
+  const clock = () => new Date(now);
+  const secondModel = 'openai/second';
+  let price = '0.000001';
+  let calls = 0;
+  const fixture: typeof fetch = async input => {
+    calls++;
+    const id = new URL(String(input)).pathname.split('/').slice(-2).join('/');
+    return Response.json({data:{id,canonical_slug:id,pricing:{prompt:price,completion:'0'}}});
+  };
+  assert.equal(await setOpenRouterCatalogMonitor(db,model,true,now),false);
+  assert.equal(await refreshOpenRouterCatalogPrice(db,model,fixture,clock),'saved');
+  now += 60_000;
+  assert.equal(await refreshOpenRouterCatalogPrice(db,secondModel,fixture,clock),'saved');
+  now += 60_000;
+  assert.equal(await runOpenRouterCatalogMonitor(db,fixture,clock),false);
+  assert.equal(await setOpenRouterCatalogMonitor(db,model,true,now),true);
+  now += 60_000;
+  assert.equal(await setOpenRouterCatalogMonitor(db,secondModel,true,now),true);
+  price='0.000002';
+  const results = await Promise.all([runOpenRouterCatalogMonitor(db,fixture,clock),runOpenRouterCatalogMonitor(db,fixture,clock)]);
+  assert.deepEqual(results.toSorted(),[false,true]);
+  assert.equal(calls,3);
+  const [first,second] = await loadOpenRouterCatalogPrices(db);
+  assert.equal(first?.change?.prompt,'1');
+  assert.equal(first?.monitorDue,now+86_400_000);
+  assert.equal(second?.change,null);
+
+  now += 1_800_000;
+  const failed = new Response(null,{status:503});
+  assert.equal(await runOpenRouterCatalogMonitor(db,async()=>failed,clock),true);
+  const [,failedModel] = await loadOpenRouterCatalogPrices(db);
+  assert.equal(failedModel?.monitorError,true);
+  assert.deepEqual(failedModel?.current,second?.current);
+
+  now += 86_400_000;
+  const pausedFetcher: typeof fetch = async input => {
+    assert.equal(await setOpenRouterCatalogMonitor(db,model,false,now),true);
+    return fixture(input);
+  };
+  assert.equal(await runOpenRouterCatalogMonitor(db,pausedFetcher,clock),true);
+  const [paused] = await loadOpenRouterCatalogPrices(db);
+  assert.equal(paused?.monitorDue,null);
+  assert.deepEqual(paused?.current,first?.current);
 });

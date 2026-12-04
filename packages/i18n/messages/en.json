@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "Enter one OpenRouter model ID in author/model format.",
   "catalogPrice.limited": "Wait before fetching another price. Saved prices remain available to view.",
   "catalogPrice.unavailable": "OpenRouter did not return a usable public price. Check the model ID and try again later.",
-  "catalogPrice.saved": "Public prices saved."
+  "catalogPrice.saved": "Public prices saved.",
+  "catalogPrice.monitorHelp": "Enable daily checks on a saved model to monitor its public prices.",
+  "catalogPrice.enableMonitor": "Enable daily checks",
+  "catalogPrice.disableMonitor": "Pause daily checks",
+  "catalogPrice.monitorDue": "Next eligible check",
+  "catalogPrice.monitorFailed": "The last daily check failed. The latest saved prices are still displayed.",
+  "catalogPrice.monitorInvalid": "Select a saved model and a valid monitoring setting.",
+  "catalogPrice.monitorEnabled": "Daily checks enabled.",
+  "catalogPrice.monitorDisabled": "Daily checks paused."
 }

@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "請輸入一個採用作者/模型格式的 OpenRouter 模型 ID。",
   "catalogPrice.limited": "請稍候再查詢其他價格。仍可檢視已儲存的價格。",
   "catalogPrice.unavailable": "OpenRouter 未傳回有效的公開價格。請檢查模型 ID，稍後再試。",
-  "catalogPrice.saved": "公開價格已儲存。"
+  "catalogPrice.saved": "公開價格已儲存。",
+  "catalogPrice.monitorHelp": "為已儲存的模型啟用每日檢查，即可追蹤其公開價格。",
+  "catalogPrice.enableMonitor": "啟用每日檢查",
+  "catalogPrice.disableMonitor": "暫停每日檢查",
+  "catalogPrice.monitorDue": "最早可再次檢查的時間",
+  "catalogPrice.monitorFailed": "上次每日檢查失敗。頁面仍顯示上次儲存的價格。",
+  "catalogPrice.monitorInvalid": "請選擇已儲存的模型和有效的監控設定。",
+  "catalogPrice.monitorEnabled": "已啟用每日檢查。",
+  "catalogPrice.monitorDisabled": "已暫停每日檢查。"
 }

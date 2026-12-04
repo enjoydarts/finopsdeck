@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "OpenRouter のモデル ID を author/model 形式で1件入力してください。",
   "catalogPrice.limited": "単価を取得するには少し待ってください。保存済みの単価は引き続き表示できます。",
   "catalogPrice.unavailable": "OpenRouter から有効な公開単価を取得できませんでした。モデル ID を確認し、時間をおいて再試行してください。",
-  "catalogPrice.saved": "公開単価を保存しました。"
+  "catalogPrice.saved": "公開単価を保存しました。",
+  "catalogPrice.monitorHelp": "保存済みモデルで毎日の確認を有効にすると、公開単価の変更を追跡できます。",
+  "catalogPrice.enableMonitor": "毎日の確認を有効にする",
+  "catalogPrice.disableMonitor": "毎日の確認を停止する",
+  "catalogPrice.monitorDue": "次回確認の予定",
+  "catalogPrice.monitorFailed": "前回の定期確認に失敗しました。最後に取得できた単価を表示しています。",
+  "catalogPrice.monitorInvalid": "保存済みモデルと有効な監視設定を選んでください。",
+  "catalogPrice.monitorEnabled": "毎日の確認を有効にしました。",
+  "catalogPrice.monitorDisabled": "毎日の確認を停止しました。"
 }

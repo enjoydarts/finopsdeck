@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "Saisissez un identifiant de modèle OpenRouter au format auteur/modèle.",
   "catalogPrice.limited": "Patientez avant de consulter un autre tarif. Les tarifs enregistrés restent consultables.",
   "catalogPrice.unavailable": "OpenRouter n’a renvoyé aucun tarif public exploitable. Vérifiez l’identifiant du modèle, puis réessayez plus tard.",
-  "catalogPrice.saved": "Tarifs publics enregistrés."
+  "catalogPrice.saved": "Tarifs publics enregistrés.",
+  "catalogPrice.monitorHelp": "Activez les vérifications quotidiennes d’un modèle enregistré pour suivre ses tarifs publics.",
+  "catalogPrice.enableMonitor": "Activer les vérifications quotidiennes",
+  "catalogPrice.disableMonitor": "Suspendre les vérifications quotidiennes",
+  "catalogPrice.monitorDue": "Prochaine vérification possible",
+  "catalogPrice.monitorFailed": "La dernière vérification quotidienne a échoué. Les derniers tarifs enregistrés sont toujours affichés.",
+  "catalogPrice.monitorInvalid": "Sélectionnez un modèle enregistré et un réglage de suivi valide.",
+  "catalogPrice.monitorEnabled": "Vérifications quotidiennes activées.",
+  "catalogPrice.monitorDisabled": "Vérifications quotidiennes suspendues."
 }

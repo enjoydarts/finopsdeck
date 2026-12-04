@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "请输入一个采用作者/模型格式的 OpenRouter 模型 ID。",
   "catalogPrice.limited": "请稍等片刻再查询其他价格。已保存的价格仍可查看。",
   "catalogPrice.unavailable": "OpenRouter 未返回有效的公开价格。请检查模型 ID，稍后再试。",
-  "catalogPrice.saved": "公开价格已保存。"
+  "catalogPrice.saved": "公开价格已保存。",
+  "catalogPrice.monitorHelp": "为已保存的模型启用每日检查，即可跟踪其公开价格。",
+  "catalogPrice.enableMonitor": "启用每日检查",
+  "catalogPrice.disableMonitor": "暂停每日检查",
+  "catalogPrice.monitorDue": "最早可再次检查的时间",
+  "catalogPrice.monitorFailed": "上次每日检查失败。页面仍显示上次保存的价格。",
+  "catalogPrice.monitorInvalid": "请选择已保存的模型和有效的监控设置。",
+  "catalogPrice.monitorEnabled": "已启用每日检查。",
+  "catalogPrice.monitorDisabled": "已暂停每日检查。"
 }

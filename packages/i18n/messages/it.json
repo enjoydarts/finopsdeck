@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "Inserisci un ID modello OpenRouter nel formato autore/modello.",
   "catalogPrice.limited": "Attendi prima di recuperare un altro prezzo. I prezzi salvati restano consultabili.",
   "catalogPrice.unavailable": "OpenRouter non ha restituito un prezzo pubblico valido. Verifica l’ID del modello e riprova più tardi.",
-  "catalogPrice.saved": "Prezzi pubblici salvati."
+  "catalogPrice.saved": "Prezzi pubblici salvati.",
+  "catalogPrice.monitorHelp": "Attiva i controlli giornalieri di un modello salvato per monitorarne i prezzi pubblici.",
+  "catalogPrice.enableMonitor": "Attiva i controlli giornalieri",
+  "catalogPrice.disableMonitor": "Sospendi i controlli giornalieri",
+  "catalogPrice.monitorDue": "Prossimo controllo possibile",
+  "catalogPrice.monitorFailed": "L’ultimo controllo giornaliero non è riuscito. Sono ancora visibili gli ultimi prezzi salvati.",
+  "catalogPrice.monitorInvalid": "Seleziona un modello salvato e un’impostazione di monitoraggio valida.",
+  "catalogPrice.monitorEnabled": "Controlli giornalieri attivati.",
+  "catalogPrice.monitorDisabled": "Controlli giornalieri sospesi."
 }

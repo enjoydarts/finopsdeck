@@ -24,7 +24,7 @@
 </header>
 
 <section class="panel">
-  <form method="POST" class="filter-bar">
+  <form method="POST" action="?/refresh" class="filter-bar">
     <label class="field">
       <span>{t(data.locale, 'catalogPrice.model')}</span>
       <input name="model" maxlength="161" value={form?.model ?? ''}
@@ -34,9 +34,10 @@
   </form>
   <FormFeedback locale={data.locale} feedback={form} />
   <p class="muted">{t(data.locale, 'catalogPrice.scope')} <a href={data.source}>{t(data.locale, 'catalogPrice.source')}</a></p>
+  <p class="muted">{t(data.locale, 'catalogPrice.monitorHelp')}</p>
 </section>
 
-{#each data.prices as { model, current, prior, change } (model)}
+{#each data.prices as { model, current, prior, change, monitorDue, monitorError } (model)}
   <section class="panel" data-catalog-model={model}>
     <h2>{model}</h2>
     <p class="muted version">{current.version}</p>
@@ -61,6 +62,19 @@
       {/if}
     </p>
     {#if !prior}<p class="muted">{t(data.locale, 'catalogPrice.noPrevious')}</p>{/if}
+    <form method="POST" action="?/monitor" class="filter-bar" data-catalog-monitor={monitorDue === null ? 'off' : 'on'}>
+      <input type="hidden" name="model" value={model} />
+      <button class="button button-secondary" type="submit" name="mode" value={monitorDue === null ? 'enable' : 'disable'}>
+        {t(data.locale, monitorDue === null ? 'catalogPrice.enableMonitor' : 'catalogPrice.disableMonitor')}
+      </button>
+      {#if monitorDue !== null}
+        <small class="muted">
+          {t(data.locale, 'catalogPrice.monitorDue')}
+          <time datetime={new Date(monitorDue).toISOString()}>{formatDateTime(data.locale, data.settings.timeZone, monitorDue)}</time>
+        </small>
+      {/if}
+    </form>
+    {#if monitorError}<p class="muted">{t(data.locale, 'catalogPrice.monitorFailed')}</p>{/if}
   </section>
 {:else}
   <p class="panel" data-catalog-empty>{t(data.locale, 'catalogPrice.empty')}</p>

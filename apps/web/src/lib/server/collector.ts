@@ -20,6 +20,7 @@ import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
+import { runOpenRouterCatalogMonitor } from './openrouter-catalog-prices.ts';
 import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
 import { openRouterCostAnomalyPendingWrites } from './openrouter-cost-anomaly-tracking.ts';
 import { loadMoonshotCostIncidentAssessment } from './moonshot-cost-anomalies.ts';
@@ -211,6 +212,9 @@ export async function runScheduler(env: Env): Promise<void> {
     } catch {
       console.warn('cost_anomaly_evaluation_failed');
     }
+  }
+  if (results.length < 9 && !pending && !scheduledReport) {
+    await runOpenRouterCatalogMonitor(env.DB).catch(() => console.warn('openrouter_catalog_monitor_failed'));
   }
 }
 

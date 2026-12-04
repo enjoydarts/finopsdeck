@@ -1534,5 +1534,13 @@
   "catalogPrice.invalid": "Geben Sie eine OpenRouter-Modell-ID im Format Autor/Modell ein.",
   "catalogPrice.limited": "Warten Sie mit dem nächsten Preisabruf. Gespeicherte Preise bleiben einsehbar.",
   "catalogPrice.unavailable": "OpenRouter hat keinen verwendbaren öffentlichen Preis geliefert. Prüfen Sie die Modell-ID und versuchen Sie es später erneut.",
-  "catalogPrice.saved": "Öffentliche Preise gespeichert."
+  "catalogPrice.saved": "Öffentliche Preise gespeichert.",
+  "catalogPrice.monitorHelp": "Aktivieren Sie tägliche Prüfungen für ein gespeichertes Modell, um seine öffentlichen Preise zu verfolgen.",
+  "catalogPrice.enableMonitor": "Tägliche Prüfungen aktivieren",
+  "catalogPrice.disableMonitor": "Tägliche Prüfungen pausieren",
+  "catalogPrice.monitorDue": "Früheste nächste Prüfung",
+  "catalogPrice.monitorFailed": "Die letzte tägliche Prüfung ist fehlgeschlagen. Die zuletzt gespeicherten Preise werden weiterhin angezeigt.",
+  "catalogPrice.monitorInvalid": "Wählen Sie ein gespeichertes Modell und eine gültige Überwachungseinstellung aus.",
+  "catalogPrice.monitorEnabled": "Tägliche Prüfungen aktiviert.",
+  "catalogPrice.monitorDisabled": "Tägliche Prüfungen pausiert."
 }
