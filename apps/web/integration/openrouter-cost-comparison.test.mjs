@@ -205,6 +205,20 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     assert.deepEqual([currency,total,prior,delta],['USD','7.000000000000000001','1.25','5.750000000000000001']);
     assert.equal(openRouterProviderCoverage,'complete');
     assert.equal(openRouterModelCoverage,'complete');
+    const drivers = initial.comparisons[0].openRouterSpendDrivers;
+    assert.equal(drivers?.state,'ready');
+    for (const [dimension,previousQuantity,currentQuantity,previousUnitCost] of [
+      ['requests','1','3','1.25'],['tokens','5','15','250']
+    ]) {
+      const row = drivers[dimension];
+      assert.deepEqual([row.state,row.previousQuantity,row.currentQuantity,row.previousUnitCost,row.volumeEffect,row.unitCostEffect,row.residual],
+        ['ready',previousQuantity,currentQuantity,previousUnitCost,'2.5','3.250000000000000001','0']);
+    }
+    const openapi = JSON.parse(await readFile(new URL('../../../docs/openapi.json',import.meta.url),'utf8'));
+    const schema = openapi.paths[api].get.responses['200'].content['application/json'].schema;
+    const validateComparison = new AjvJsonSchemaValidator().getValidator({...schema,components:openapi.components});
+    const validation = validateComparison(await (await request(api+query,{headers:bearer})).json());
+    assert.equal(validation.valid,true,JSON.stringify(validation));
     const residual = {current:'0',previous:'0',delta:'0'};
     assert.deepEqual(services,{items:[
       {id:'provider/Inference%20North',label:'Inference North',current:exactAmount,previous:'1.25',delta:'5.000000000000000001'},
@@ -240,6 +254,18 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
     assert.match(comparison,/Synthetic OpenRouter account/);
     assert.match(comparison,/Inference\/West/);
     assert.match(comparison,/vendor\/embed-202612/);
+    assert.match(comparison,/data-openrouter-spend-drivers="ready"/);
+    const requestSamples = DB.prepare(`UPDATE observations SET completeness=?1 WHERE connection_id=?2
+      AND metric_id='openrouter.daily_requests' AND period_start=?3`);
+    const incomplete = await requestSamples.bind('partial',selected,current+'T00:00:00.000Z').run();
+    assert.ok(incomplete.meta.changes>0);
+    const partial = await rest();
+    assert.equal(partial.comparisons[0].delta,delta);
+    assert.equal(partial.comparisons[0].openRouterSpendDrivers.requests.state,'missing_quantity');
+    assert.deepEqual(partial.comparisons[0].openRouterSpendDrivers.tokens,drivers.tokens);
+    assert.deepEqual(await mcp(),partial);
+    await requestSamples.bind('complete',selected,current+'T00:00:00.000Z').run();
+    assert.deepEqual(await rest(),initial);
 
     await seedConnection(other,'Another synthetic OpenRouter account').run();
     assert.equal((await rest({provider:'openrouter',period:'day'})).state,'ambiguous_scope');
@@ -384,6 +410,9 @@ test('OpenRouter Activity history compares exact USD on Costs, Overview, REST an
       const beforeOffset = await savedState();
       const offset = await getReport();
       assert.deepEqual([offset.assessment.kind,offset.assessment.observed],['normal','4.250000000000000001']);
+      const corrected = (await rest()).comparisons[0].openRouterSpendDrivers.requests;
+      assert.deepEqual([corrected.currentQuantity,corrected.volumeEffect,corrected.unitCostEffect],
+        ['2','1.25','1.750000000000000001']);
       checkFindings(offset.details,'2.750000000000000001','2.750000000000000001');
       assert.match(await browser(reviewPath()),/data-openrouter-anomaly-finding="provider\/Inference%20North"/);
       assert.deepEqual(await savedState(),beforeOffset);

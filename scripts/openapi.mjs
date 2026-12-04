@@ -430,6 +430,14 @@ const costChangeComparisonFields = {
     description: 'Cloudflare lists verified billing zones as zone/<lowercase 32-hex zone ID> when daily zone evidence is complete. Charges without a verified zone remain in the signed residual. OpenRouter lists model versions as model/<encodeURIComponent(model_permaslug)> when daily model evidence is complete.'
   }
 };
+const driverQuantity = {type:'string',pattern:'^(?:0|[1-9]\\d*)$'};
+const driverQuantities = {previousQuantity:driverQuantity,currentQuantity:driverQuantity};
+const openRouterSpendUnitDrivers = {oneOf:[
+  object({state:literal('missing_quantity')}),
+  object({state:literal('zero_quantity'),...driverQuantities}),
+  object({state:literal('ready'),...driverQuantities,previousUnitCost:decimal,currentUnitCost:decimal,
+    volumeEffect:decimal,unitCostEffect:decimal,residual:decimal})
+]};
 const costChangeComparison = object({
   ...costChangeComparisonFields,
   cloudflareZoneCoverage: {
@@ -447,6 +455,11 @@ const costChangeComparison = object({
   openRouterProjectCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),
     description: 'Optional for OpenRouter. Complete means saved allocation rules were evaluated on all compared days. When details are unavailable or exceed the budget, the account total remains comparable and the project residual indicates missing detail rather than unassigned spend.'
+  },
+  openRouterSpendDrivers: {
+    description: 'Optional OpenRouter credit spend effects in USD from matching active receipts. Requests and tokens are alternative explanations of the same delta. Token unit costs are per 1,000 reported input and output tokens. The unit cost effect reflects a change in blended credit spend, including mix. Volume, unit cost and rounding residual add to the native delta for each ready basis.',
+    oneOf:[object({state:choices('unavailable','adjustment','too_many')}),
+      object({state:literal('ready'),requests:openRouterSpendUnitDrivers,tokens:openRouterSpendUnitDrivers})]
   }
 }, Object.keys(costChangeComparisonFields));
 const costChangeExchange = object({

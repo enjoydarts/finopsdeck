@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { addDecimal, divideDecimal, multiplyDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import type { DailyCostReading } from './daily-cost-evidence.ts';
 import { historyDate } from './history.ts';
 import { isOpenRouterLedgerAmount, openRouterDayJoins, openRouterMatchedAmount } from './openrouter-activity-evidence.ts';
 
@@ -34,12 +35,19 @@ function sumCounts(values: readonly (string|null)[]): string | null {
   return values.every((value):value is string => value !== null && count.test(value)) ? sum(values) : null;
 }
 
-export function summarizeOpenRouterUnitCosts(days: readonly OpenRouterUnitCostDay[]) {
+export function sumOpenRouterUnitCostDays(days: readonly OpenRouterUnitCostDay[]) {
   const amounts = days.map(day=>day.amount);
   if (!amounts.length || !amounts.every((value):value is string=>value !== null)) return null;
   const total = sum(amounts);
   const requests = sumCounts(days.map(day=>day.requests));
   const tokens = sumCounts(days.flatMap(day=>[day.prompt,day.completion]));
+  return {total,requests,tokens};
+}
+
+export function summarizeOpenRouterUnitCosts(days: readonly OpenRouterUnitCostDay[]) {
+  const sums = sumOpenRouterUnitCostDays(days);
+  if (!sums) return null;
+  const {total,requests,tokens} = sums;
   function unitCost(quantity: string|null, per: string) {
     return quantity === null ? null : {
       quantity,value:quantity === '0' ? null : divideDecimal(multiplyDecimal(total,per),quantity)
@@ -49,25 +57,29 @@ export function summarizeOpenRouterUnitCosts(days: readonly OpenRouterUnitCostDa
 }
 
 type RawDay = OpenRouterUnitCostDay & {observedAt:string|null};
+type OpenRouterUnitCostReceipt = Pick<DailyCostReading,'date'|'amount'|'observedAt'>;
 const unitMetrics = "('openrouter.daily_requests','openrouter.daily_prompt_tokens','openrouter.daily_completion_tokens')";
 
 /** Match numerator and denominator to the same full account-day retrieval. */
-export async function loadOpenRouterUnitCosts(db: D1Database, input: {
-  connectionId:string;from:string;to:string;now?:Date;
-}) {
-  const now = input.now ?? new Date();
-  const dates = openRouterUnitCostDates(input.from,input.to,now);
-  if (!dates) return null;
+export async function readOpenRouterUnitCostDays(db:D1Database,connectionId:string,now:Date,
+  selection:{dates:readonly string[]}|{receipts:readonly OpenRouterUnitCostReceipt[]}): Promise<OpenRouterUnitCostDay[]> {
+  const matchReceipt = 'receipts' in selection;
+  const days = matchReceipt ? selection.receipts.map(({date,observedAt,amount})=>[date,observedAt,amount]) : selection.dates;
   const {results} = await db.prepare(`
     WITH selected AS (
       SELECT id FROM connections WHERE provider_id='openrouter' AND id=?1
-    ), days AS (SELECT value AS day FROM json_each(?2)),
+    ), days AS (
+      SELECT ${matchReceipt ? 'value ->> 0 AS day,value ->> 1 AS observedAt,value ->> 2 AS amount' : 'value AS day'} FROM json_each(?2)
+    ),
     matched AS MATERIALIZED (
       SELECT d.day,a.id,r.observed_at AS observedAt,${openRouterMatchedAmount('d.day')} AS amount
       FROM selected a CROSS JOIN days d ${openRouterDayJoins('a.id','d.day','?3')}
-      WHERE r.observed_at IS NULL OR r.observed_at BETWEEN (date(d.day,'+1 day') || 'T00:00:00.000Z') AND ?3
+      WHERE (r.observed_at IS NULL OR r.observed_at BETWEEN (date(d.day,'+1 day') || 'T00:00:00.000Z') AND ?3)
+        ${matchReceipt ? 'AND r.observed_at=d.observedAt AND r.credit_amount=d.amount' : ''}
     ), quantities AS (
-      SELECT d.day,o.metric_id,CASE WHEN COUNT(DISTINCT o.value)=1 THEN MIN(o.value) END AS amount
+      SELECT d.day,o.metric_id,CASE WHEN ${matchReceipt ? 'COUNT(*)' : 'COUNT(DISTINCT o.value)'}=1
+        ${matchReceipt ? 'AND MAX(COALESCE(o.reported_date,d.day) <> d.day)=0' : ''}
+        AND LENGTH(MIN(o.value))<=228 THEN MIN(o.value) END AS amount
       FROM matched d CROSS JOIN observations o INDEXED BY observations_by_connection_time
       WHERE d.amount IS NOT NULL AND o.connection_id=d.id AND o.observed_at=d.observedAt
         AND o.period_start=d.day || 'T00:00:00.000Z' AND o.period_end=date(d.day,'+1 day') || 'T00:00:00.000Z'
@@ -81,10 +93,19 @@ export async function loadOpenRouterUnitCosts(db: D1Database, input: {
       MAX(CASE WHEN q.metric_id='openrouter.daily_prompt_tokens' THEN q.amount END) AS prompt,
       MAX(CASE WHEN q.metric_id='openrouter.daily_completion_tokens' THEN q.amount END) AS completion
     FROM matched d LEFT JOIN quantities q ON q.day=d.day GROUP BY d.day ORDER BY d.day
-  `).bind(input.connectionId,JSON.stringify(dates),now.toISOString()).all<RawDay>();
-  const days = results.map(({amount,observedAt,...day})=>({
+  `).bind(connectionId,JSON.stringify(days),now.toISOString()).all<RawDay>();
+  return results.map(({amount,observedAt,...day})=>({
     ...day,amount:isOpenRouterLedgerAmount(amount,observedAt) ? amount : null
   }));
+}
+
+export async function loadOpenRouterUnitCosts(db: D1Database, input: {
+  connectionId:string;from:string;to:string;now?:Date;
+}) {
+  const now = input.now ?? new Date();
+  const dates = openRouterUnitCostDates(input.from,input.to,now);
+  if (!dates) return null;
+  const days = await readOpenRouterUnitCostDays(db,input.connectionId,now,{dates});
   const missing = dates.length-days.filter(day=>day.amount!==null).length;
   return {days:dates.length,missing,result:missing === 0 ? summarizeOpenRouterUnitCosts(days) : null};
 }

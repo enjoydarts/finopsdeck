@@ -4536,6 +4536,222 @@
                     "too_many"
                   ],
                   "description": "Optional for OpenRouter. Complete means saved allocation rules were evaluated on all compared days. When details are unavailable or exceed the budget, the account total remains comparable and the project residual indicates missing detail rather than unassigned spend."
+                },
+                "openRouterSpendDrivers": {
+                  "description": "Optional OpenRouter credit spend effects in USD from matching active receipts. Requests and tokens are alternative explanations of the same delta. Token unit costs are per 1,000 reported input and output tokens. The unit cost effect reflects a change in blended credit spend, including mix. Volume, unit cost and rounding residual add to the native delta for each ready basis.",
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "state"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "adjustment",
+                            "too_many"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "state",
+                        "requests",
+                        "tokens"
+                      ],
+                      "properties": {
+                        "state": {
+                          "const": "ready"
+                        },
+                        "requests": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "state"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "missing_quantity"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "state",
+                                "previousQuantity",
+                                "currentQuantity"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "zero_quantity"
+                                },
+                                "previousQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "currentQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "state",
+                                "previousQuantity",
+                                "currentQuantity",
+                                "previousUnitCost",
+                                "currentUnitCost",
+                                "volumeEffect",
+                                "unitCostEffect",
+                                "residual"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "ready"
+                                },
+                                "previousQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "currentQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "previousUnitCost": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "currentUnitCost": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "volumeEffect": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "unitCostEffect": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "residual": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        "tokens": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "state"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "missing_quantity"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "state",
+                                "previousQuantity",
+                                "currentQuantity"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "zero_quantity"
+                                },
+                                "previousQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "currentQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "required": [
+                                "state",
+                                "previousQuantity",
+                                "currentQuantity",
+                                "previousUnitCost",
+                                "currentUnitCost",
+                                "volumeEffect",
+                                "unitCostEffect",
+                                "residual"
+                              ],
+                              "properties": {
+                                "state": {
+                                  "const": "ready"
+                                },
+                                "previousQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "currentQuantity": {
+                                  "type": "string",
+                                  "pattern": "^(?:0|[1-9]\\d*)$"
+                                },
+                                "previousUnitCost": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "currentUnitCost": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "volumeEffect": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "unitCostEffect": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                },
+                                "residual": {
+                                  "type": "string",
+                                  "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                  "description": "Exact decimal string without exponent notation."
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               },
               "additionalProperties": false

@@ -9,6 +9,7 @@ import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
 import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
+import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
 import { addDisplayConversions } from './fx.ts';
 export const costChangeProviders = ['oci','anthropic','cloudflare','openai','github','openrouter','moonshot'] as const;
 export const costChangeConnectionProviders = new Set<string>(['cloudflare','openai','github','openrouter','moonshot']);
@@ -31,6 +32,7 @@ type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][num
   openRouterProviderCoverage?:DetailCoverage;
   openRouterModelCoverage?:DetailCoverage;
   openRouterProjectCoverage?:DetailCoverage;
+  openRouterSpendDrivers?:OpenRouterSpendDrivers;
 };
 type NativeSummary = ReturnType<typeof compareNativeCostChanges>;
 type CoverageGap = NativeSummary['gaps'][number];
@@ -401,9 +403,10 @@ export async function loadCostChanges(db: D1Database, options: {
     }
   }
   if (openrouter && report.comparisons[0]) {
-    const [activity,[projects]] = await Promise.all([
+    const [activity,[projects],drivers] = await Promise.all([
       loadOpenRouterActivityBreakdowns(db,connection.id,rows).catch(()=>({providers:null,models:null})),
-      projectDimensions(db,connection.id,windows,[rows])
+      projectDimensions(db,connection.id,windows,[rows]),
+      loadOpenRouterSpendDrivers(db,connection.id,windows,rows,now).catch(():OpenRouterSpendDrivers=>({state:'unavailable'}))
     ]);
     const base = report.comparisons[0];
     const withProjects:NativeComparison = projects?.state === 'ready' ? {...base,projects:projects.dimension,openRouterProjectCoverage:'complete'} :
@@ -424,6 +427,12 @@ export async function loadCostChanges(db: D1Database, options: {
         const limited = {...base,[status]:'too_many'} satisfies NativeComparison;
         if (reportFits({...report,comparisons:[limited]})) report.comparisons[0] = limited;
       }
+    }
+    const withDrivers = {...report.comparisons[0]!,openRouterSpendDrivers:drivers};
+    if (reportFits({...report,comparisons:[withDrivers]})) report.comparisons[0] = withDrivers;
+    else {
+      const limited = {...report.comparisons[0]!,openRouterSpendDrivers:{state:'too_many' as const}};
+      if (reportFits({...report,comparisons:[limited]})) report.comparisons[0] = limited;
     }
   }
   return report;

@@ -40,6 +40,7 @@ export const messageParamNames = {
   "connections.retryScheduled": ["when"],
   "costChanges.fxHeading": ["currency"],
   "costChanges.fxUnavailable": ["date"],
+  "costChanges.openRouterDriversTokenAverage": ["count"],
   "dashboard.attentionLimit": ["count"],
   "dashboard.billingCoverage": ["all","covered"],
   "dashboard.chartShowing": ["count"],

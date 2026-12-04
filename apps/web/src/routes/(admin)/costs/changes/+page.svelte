@@ -3,6 +3,7 @@
   import { formatCalendarDate, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
+  import OpenRouterSpendDrivers from './OpenRouterSpendDrivers.svelte';
   import type { PageProps } from './$types';
 
   let { data }: PageProps = $props();
@@ -331,6 +332,9 @@
         <dd class="numeric-value">{amount(comparison.delta, currency)}</dd>
       </div>
     </dl>
+    {#if openRouter && currency === 'USD' && 'openRouterSpendDrivers' in comparison && comparison.openRouterSpendDrivers}
+      <OpenRouterSpendDrivers {locale} drivers={comparison.openRouterSpendDrivers} />
+    {/if}
     {#if !data.focus && displayCurrency !== currency}
       {@const fxHeading = headingId + '-fx'}
       <section class="comparison-breakdown" aria-labelledby={fxHeading}>
