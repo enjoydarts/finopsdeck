@@ -28,13 +28,14 @@ test('workspace routes enforce read, financial administration and owner authorit
     assert.equal(allowed(role,'/(admin)/settings','POST','?/createToken'),role==='owner');
     assert.equal(allowed(role,'/authorize','GET'),role==='owner');
     assert.equal(allowed(role,'/(admin)/settings/passkeys/ceremony','POST'),role==='owner');
-    assert.equal(allowed(role,'/(admin)/settings','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings','GET'),true);
+    assert.equal(allowed(role,'/(admin)/settings','POST','?/save'),true);
   }
 });
 
 test('an additional owner cannot act as the bootstrap identity on legacy account routes', () => {
   assert.equal(allowed('owner','/(admin)/settings','POST','?/createToken',false),true);
-  assert.equal(allowed('owner','/(admin)/settings','POST','?/save',false),false);
+  assert.equal(allowed('owner','/(admin)/settings','POST','?/save',false),true);
   assert.equal(allowed('owner','/(admin)/settings/passkeys','GET','',false),false);
   assert.equal(allowed('owner','/(admin)/settings/passkeys/ceremony','POST','',false),false);
   assert.equal(allowed('owner','/authorize','POST','',false),false);

@@ -66,7 +66,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/projects',page('viewer',adminActions('create','assign','removeAssignment'))],
   ['/(admin)/providers',page('viewer')],
   ['/(admin)/providers/[provider]',page('viewer')],
-  ['/(admin)/settings',page('owner',{save:'bootstrap',createToken:'owner',revokeToken:'owner'})],
+  ['/(admin)/settings',page('viewer',{save:'viewer',createToken:'owner',revokeToken:'owner'})],
   ['/(admin)/settings/diagnostics',page('admin',adminActions('save'))],
   ['/(admin)/settings/fx',page('admin',adminActions('save','remove'))],
   ['/(admin)/settings/mcp',page('bootstrap',{register:'bootstrap',revoke:'bootstrap'})],

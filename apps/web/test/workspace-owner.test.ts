@@ -43,16 +43,18 @@ test('the additive workspace migration preserves old sessions, passkey identity 
   const previousPasskey = sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get();
   sql.exec(readFileSync(new URL(bootstrapMigration,migrations),'utf8'));
   sql.exec(readFileSync(new URL('0096_workspace_member_sessions.sql',migrations),'utf8'));
+  sql.exec(readFileSync(new URL('0097_workspace_member_theme.sql',migrations),'utf8'));
   const db = binding(sql);
   assert.deepEqual({...await findWorkspaceSession(db,session)}, {
-    id:bootstrapMemberId,role:'owner',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'
+    id:bootstrapMemberId,role:'owner',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY',theme:null
   });
   assert.deepEqual(sql.prepare('SELECT * FROM sessions').get(),previousSession);
   assert.deepEqual(sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get(),previousPasskey);
 
-  sql.exec("UPDATE admin SET locale='en',time_zone='UTC',display_currency='USD' WHERE id=1");
+  sql.exec(`UPDATE workspace_members SET theme='dark' WHERE id='bootstrap-owner';
+    UPDATE admin SET locale='en',time_zone='UTC',display_currency='USD' WHERE id=1`);
   assert.deepEqual({...await findWorkspaceSession(db,session)}, {
-    id:bootstrapMemberId,role:'owner',locale:'en',timeZone:'UTC',displayCurrency:'USD'
+    id:bootstrapMemberId,role:'owner',locale:'en',timeZone:'UTC',displayCurrency:'USD',theme:'dark'
   });
   sql.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now()-1,hash);
   assert.equal(await findWorkspaceSession(db,session),null);

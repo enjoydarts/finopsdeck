@@ -48,7 +48,9 @@
       timeZones={data.timeZones} currencyCodes={data.currencies} />
     <div><button class="button button-primary" type="submit">{t(locale, 'common.save')}</button></div>
   </form>
-  <div class="mt-4"><a href="/settings/fx">{t(locale, 'fx.title')}</a></div>
+  {#if data.canManageWorkspace}
+    <div class="mt-4"><a href="/settings/fx">{t(locale, 'fx.title')}</a></div>
+  {/if}
 </section>
 
 <div class="settings-tools">
@@ -68,23 +70,30 @@
   </form>
 </section>
 
+{#if data.usesBootstrapAccount}
 <section class="panel form-panel" aria-labelledby="passkeys-heading">
   <h2 id="passkeys-heading">{t(locale, 'passkeys.title')}</h2>
   <p>{t(locale, 'passkeys.description')}</p>
   <a class="button button-secondary" href="/settings/passkeys">{t(locale, 'passkeys.title')}</a>
 </section>
+{/if}
 
+{#if data.canManageWorkspace}
 <section class="panel form-panel" aria-labelledby="diagnostics-heading">
   <h2 id="diagnostics-heading">{t(locale, 'diagnostics.title')}</h2>
   <p>{t(locale, 'settings.diagnosticsHelp')}</p>
   <a class="button button-secondary" href="/settings/diagnostics">{t(locale, 'diagnostics.title')}</a>
 </section>
+{/if}
 
 </div>
+{#if data.canManageTokens}
 <section class="panel form-panel token-panel" aria-labelledby="tokens-heading">
   <h2 id="tokens-heading">{t(locale, 'settings.tokens')}</h2>
   <p class="page-description">{t(locale, 'settings.tokensDescription')}</p>
-  <a class="button button-secondary" href="/settings/mcp">{t(locale, 'mcpOAuth.title')}</a>
+  {#if data.usesBootstrapAccount}
+    <a class="button button-secondary" href="/settings/mcp">{t(locale, 'mcpOAuth.title')}</a>
+  {/if}
   {#if form?.token}
     <div class="new-token">
       <label class="field">
@@ -135,6 +144,7 @@
     <p class="token-empty">{t(locale, 'settings.noTokens')}</p>
   {/if}
 </section>
+{/if}
 </div>
 
 <style>

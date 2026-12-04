@@ -33,6 +33,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   const member = admin ? await findWorkspaceSession(env.DB,cookies.get(sessionCookie)) : null;
   const session = Boolean(member);
   locals.member = member;
+  if (member) locals.theme = member.theme ?? (member.id === bootstrapMemberId ? locals.theme : 'system');
   const machineRoute = url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp';
   const mcpOAuth = Boolean(admin && hasOAuthStorage(env) && url.origin === admin.canonicalOrigin);
   if (url.pathname === '/authorize') {

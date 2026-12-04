@@ -421,6 +421,43 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await asMember(viewerToken,'/projects?/create',{name:'Restricted team fixture'})).status,403);
     assert.equal((await asMember(adminToken,'/projects?/create',{name:'Restricted team fixture'})).status,200);
     assert.equal((await asMember(adminToken,'/settings?/createToken',{label:'Forbidden token',days:'30'})).status,403);
+    const viewerSettings=await asMember(viewerToken,'/settings',undefined,{
+      cookie:'finopsdeck_session='+viewerToken+'; finopsdeck_theme=dark'
+    });
+    assert.equal(viewerSettings.status,200);
+    const viewerSettingsHtml=await viewerSettings.text();
+    assert.match(viewerSettingsHtml,/<html lang="es" data-theme="system">/);
+    assert.match(viewerSettingsHtml,/action="\?\/save"/);
+    assert.doesNotMatch(viewerSettingsHtml,/action="\?\/createToken"|href="\/settings\/(fx|diagnostics|passkeys|mcp)"/);
+    const adminSettings=await asMember(adminToken,'/settings');
+    assert.equal(adminSettings.status,200);
+    assert.match(await adminSettings.text(),/href="\/settings\/fx"/);
+    const preferences={locale:'ko',timeZone:'Europe/Paris',displayCurrency:'CAD',memberId:'bootstrap-owner'};
+    assert.equal((await asMember(viewerToken,'/settings?/save',{...preferences,displayCurrency:'---'})).status,400);
+    assert.equal((await asMember(viewerToken,'/settings?/save',preferences,{origin:'https://other.example'})).status,403);
+    assert.equal((await asMember(viewerToken,'/settings?/save',preferences)).status,200);
+    assert.equal((await asMember(viewerToken,'/theme',{theme:'light',returnTo:'/settings'},{origin:'https://other.example'})).status,403);
+    assert.equal((await asMember(viewerToken,'/theme',{theme:'light',returnTo:'/settings'})).status,303);
+    const [ownerSettings,memberPreferences]=await Promise.all([
+      DB.prepare(`SELECT locale, time_zone AS timeZone, display_currency AS displayCurrency, theme
+        FROM workspace_members WHERE id='bootstrap-owner'`).first(),
+      DB.prepare(`SELECT locale, time_zone AS timeZone, display_currency AS displayCurrency, theme
+        FROM workspace_members WHERE id='fixture-viewer'`).first()
+    ]);
+    assert.deepEqual(ownerSettings,{locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY',theme:null});
+    assert.deepEqual(memberPreferences,{locale:'ko',timeZone:'Europe/Paris',displayCurrency:'CAD',theme:'light'});
+    assert.equal((await request('/settings?/save',{data:{locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'}})).status,200);
+    assert.match(await (await request('/settings')).text(),/<html lang="ja" data-theme="dark">/);
+    const separateSession=token();
+    await DB.prepare(`INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
+      VALUES (?,'fixture-viewer',?)`).bind(await digestToken(separateSession),Date.now()+60*60_000).run();
+    const savedSettings=await asMember(separateSession,'/settings');
+    assert.equal(savedSettings.status,200);
+    assert.match(await savedSettings.text(),/<html lang="ko" data-theme="light">/);
+    await DB.prepare("UPDATE workspace_members SET status='suspended' WHERE id='fixture-viewer'").run();
+    assert.equal((await asMember(separateSession,'/settings?/save',{...preferences,locale:'pt'})).status,303);
+    assert.equal((await DB.prepare("SELECT locale FROM workspace_members WHERE id='fixture-viewer'").first('locale')),'ko');
+    await DB.prepare("UPDATE workspace_members SET status='active' WHERE id='fixture-viewer'").run();
     assert.equal((await asMember(adminToken,'/oauth/callback/github/install')).status,403);
     assert.equal((await asMember(viewerToken,'/costs/what-if',{currency:'USD'}, {origin:'https://other.example'})).status,403);
     assert.equal((await asMember(viewerToken,'/costs/what-if',{currency:'USD'})).status,400);

@@ -1,6 +1,7 @@
 import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
 import type { Locale } from '$lib/i18n';
+import type { ThemePreference } from './theme.ts';
 import type { WorkspaceRole } from './workspace-permissions.ts';
 
 export const sessionCookie = 'finopsdeck_session';
@@ -24,6 +25,7 @@ export interface WorkspaceSession {
   locale: Locale;
   timeZone: string;
   displayCurrency: string;
+  theme: ThemePreference | null;
 }
 
 const activeBootstrap = "m.id=?1 AND m.role='owner' AND m.status='active'";
@@ -35,11 +37,11 @@ export function findAdmin(db: D1Database): Promise<Admin | null> {
 
 export async function findWorkspaceSession(db: D1Database, token: unknown): Promise<WorkspaceSession | null> {
   if (!isToken(token)) return null;
-  return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency
+  return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency,m.theme
     FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id
     WHERE ${activeBootstrap} AND s.token_hash=?2 AND s.expires_at>?3
     UNION ALL
-    SELECT m.id,m.role,m.locale,m.time_zone,m.display_currency
+    SELECT m.id,m.role,m.locale,m.time_zone,m.display_currency,m.theme
     FROM workspace_member_sessions s JOIN workspace_members m ON m.id=s.member_id
     WHERE m.bootstrap_admin_id IS NULL AND m.status='active' AND s.token_hash=?2 AND s.expires_at>?3
     LIMIT 1`).bind(bootstrapMemberId,await digestToken(token),Date.now()).first<WorkspaceSession>();
