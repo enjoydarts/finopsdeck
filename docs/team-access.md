@@ -4,11 +4,11 @@ One FinOpsDeck installation is one workspace. The initial setup administrator is
 
 | Role | Access |
 | --- | --- |
-| Owner | Manage the workspace, invite admins or viewers, cancel unused invitations and issue or revoke read-only API tokens. |
+| Owner | Manage the workspace, invite admins or viewers, cancel unused invitations, manage read-only API tokens and authorize MCP clients. |
 | Admin | View reports, manage connections, collections, imports, budgets and notifications, and download original imported invoice files. |
 | Viewer | View reports and dashboards and run read-only calculations. |
 
-The initial owner can use their installation access key, enroll a passkey in **Settings → Passkeys**, and authorize MCP clients through the existing consent flow. Provider credentials stay in encrypted storage. [Operations](operations.md) · [REST and MCP](api.md) · [MCP authorization](mcp-oauth.md)
+The initial owner can use their installation access key and enroll a passkey in **Settings → Passkeys**. Any active owner can approve an MCP client on an instance with OAuth enabled. Provider credentials stay in encrypted storage. [Operations](operations.md) · [REST and MCP](api.md) · [MCP authorization](mcp-oauth.md)
 
 ## Invite a teammate
 
@@ -28,4 +28,4 @@ Suspension invalidates the member’s browser sessions. After access is restored
 
 The **Audit history** link on the team page shows the past 90 days of invitation and member changes. Events include the actor, target, time and, for member changes, the roles and statuses before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation codes and session tokens.
 
-Individual recovery, additional passkeys, transfer of the initial installation ownership, and MCP issuer migration are follow-up work. [Team access architecture](decisions/0005-team-access.md)
+Individual recovery, additional passkeys and transfer of the initial installation ownership are follow-up work. [Team access architecture](decisions/0005-team-access.md)

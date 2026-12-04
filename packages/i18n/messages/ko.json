@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "승인 후 브라우저가 돌아갈 주소",
   "mcpOAuth.clientId": "클라이언트 ID",
   "mcpOAuth.disabled": "OAuth 클라이언트 등록을 활성화하려면 OAUTH_KV 네임스페이스를 바인딩하세요.",
+  "mcpOAuth.issuerInactive": "워크스페이스 권한이 더 이상 유효하지 않습니다. 클라이언트를 다시 승인하세요.",
   "mcpOAuth.local": "이 콜백은 기기의 앱을 엽니다. 직접 연결을 시작한 경우에만 계속하세요.",
   "mcpOAuth.name": "클라이언트 이름",
   "mcpOAuth.redirect": "리디렉션 URI",

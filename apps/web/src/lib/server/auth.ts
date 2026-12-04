@@ -47,10 +47,6 @@ export async function findWorkspaceSession(db: D1Database, token: unknown): Prom
     LIMIT 1`).bind(bootstrapMemberId,await digestToken(token),Date.now()).first<WorkspaceSession>();
 }
 
-export async function hasBootstrapOwner(db: D1Database): Promise<boolean> {
-  return Boolean(await db.prepare(`SELECT 1 FROM workspace_members m WHERE ${activeBootstrap}`).bind(bootstrapMemberId).first());
-}
-
 export async function newWorkspaceSession() {
   const token = createToken();
   return { token, hash: await digestToken(token), expiresAt: Date.now() + sessionSeconds * 1000 };

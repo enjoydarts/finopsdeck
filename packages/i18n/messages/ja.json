@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "許可後のリダイレクト先",
   "mcpOAuth.clientId": "クライアントID",
   "mcpOAuth.disabled": "OAuthクライアント登録を有効にするには、OAUTH_KV 名前空間をバインドしてください。",
+  "mcpOAuth.issuerInactive": "ワークスペースの認可が無効になりました。もう一度認可してください。",
   "mcpOAuth.local": "端末上のアプリに戻ります。自分でこの接続を開始した場合のみ続行してください。",
   "mcpOAuth.name": "クライアント名",
   "mcpOAuth.redirect": "リダイレクトURI",

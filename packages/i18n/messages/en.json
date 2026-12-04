@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "After approval, the browser will return to",
   "mcpOAuth.clientId": "Client ID",
   "mcpOAuth.disabled": "Bind an OAUTH_KV namespace to enable OAuth client registration.",
+  "mcpOAuth.issuerInactive": "The workspace authorization is no longer active. Authorize the client again.",
   "mcpOAuth.local": "This callback opens an app on your device. Continue only if you started this connection.",
   "mcpOAuth.name": "Client name",
   "mcpOAuth.redirect": "Redirect URI",

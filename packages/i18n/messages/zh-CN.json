@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "授权后浏览器将返回至",
   "mcpOAuth.clientId": "客户端 ID",
   "mcpOAuth.disabled": "绑定 OAUTH_KV 命名空间以启用 OAuth 客户端注册。",
+  "mcpOAuth.issuerInactive": "工作区授权已失效。请重新授权客户端。",
   "mcpOAuth.local": "此回调将打开设备上的应用。请仅在由你发起此连接时继续。",
   "mcpOAuth.name": "客户端名称",
   "mcpOAuth.redirect": "重定向 URI",

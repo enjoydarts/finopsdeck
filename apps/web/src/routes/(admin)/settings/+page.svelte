@@ -99,9 +99,7 @@
 <section class="panel form-panel token-panel" aria-labelledby="tokens-heading">
   <h2 id="tokens-heading">{t(locale, 'settings.tokens')}</h2>
   <p class="page-description">{t(locale, 'settings.tokensDescription')}</p>
-  {#if data.usesBootstrapAccount}
-    <a class="button button-secondary" href="/settings/mcp">{t(locale, 'mcpOAuth.title')}</a>
-  {/if}
+  <a class="button button-secondary" href="/settings/mcp">{t(locale, 'mcpOAuth.title')}</a>
   {#if form?.token}
     <div class="new-token">
       <label class="field">

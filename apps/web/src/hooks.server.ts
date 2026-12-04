@@ -3,8 +3,8 @@ import { error, json, redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
-import { bootstrapMemberId, findAdmin, findWorkspaceSession, hasBootstrapOwner, hasReadToken, localeCookie, sessionCookie } from '$lib/server/auth';
-import { authorizationServer, hasOAuthStorage, readChallenge, readScope } from '$lib/server/mcp-oauth';
+import { bootstrapMemberId, findAdmin, findWorkspaceSession, hasReadToken, localeCookie, sessionCookie } from '$lib/server/auth';
+import { authorizationServer, hasOAuthStorage, mcpIssuerAuthorized, readChallenge, readScope } from '$lib/server/mcp-oauth';
 import { themeCookie, themePreference } from '$lib/server/theme';
 import { workspaceRouteAllowed } from '$lib/server/workspace-permissions';
 
@@ -61,8 +61,8 @@ export const handle: Handle = async ({ event, resolve }) => {
         const { insufficientScope } = await import('@cloudflare/workers-oauth-provider');
         return insufficientScope({ ...validated, token: bearer }, [readScope]);
       }
-      authenticated = Boolean(validated && validated.userId === 'admin' && validated.expiresAt > Date.now() / 1000 &&
-        await hasBootstrapOwner(env.DB));
+      authenticated = Boolean(validated && validated.audience === url.origin + '/mcp' && validated.expiresAt > Date.now() / 1000 &&
+        await mcpIssuerAuthorized(env.DB,validated.userId,validated.props));
     }
   }
   locals.authenticated = authenticated;

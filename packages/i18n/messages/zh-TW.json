@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "授權後瀏覽器將返回至",
   "mcpOAuth.clientId": "用戶端 ID",
   "mcpOAuth.disabled": "繫結 OAUTH_KV 命名空間以啟用 OAuth 用戶端註冊。",
+  "mcpOAuth.issuerInactive": "工作區授權已失效。請重新授權用戶端。",
   "mcpOAuth.local": "此回呼會開啟裝置上的應用程式。請僅在你主動發起此連線時繼續。",
   "mcpOAuth.name": "用戶端名稱",
   "mcpOAuth.redirect": "重新導向 URI",

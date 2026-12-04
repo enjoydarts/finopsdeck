@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "Après autorisation, le navigateur reviendra à",
   "mcpOAuth.clientId": "Identifiant du client",
   "mcpOAuth.disabled": "Associez un espace de noms OAUTH_KV pour activer l’enregistrement des clients OAuth.",
+  "mcpOAuth.issuerInactive": "L’autorisation de l’espace de travail n’est plus active. Autorisez de nouveau le client.",
   "mcpOAuth.local": "Cette redirection ouvre une application sur votre appareil. Continuez uniquement si vous avez lancé cette connexion.",
   "mcpOAuth.name": "Nom du client",
   "mcpOAuth.redirect": "URI de redirection",

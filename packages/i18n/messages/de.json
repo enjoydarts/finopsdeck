@@ -1061,6 +1061,7 @@
   "mcpOAuth.callback": "Nach der Freigabe kehrt der Browser hierhin zurück",
   "mcpOAuth.clientId": "Client-ID",
   "mcpOAuth.disabled": "Binden Sie einen OAUTH_KV-Namensraum ein, um die Registrierung von OAuth-Clients zu aktivieren.",
+  "mcpOAuth.issuerInactive": "Die Autorisierung für den Arbeitsbereich ist nicht mehr aktiv. Autorisieren Sie den Client erneut.",
   "mcpOAuth.local": "Diese Weiterleitung öffnet eine Anwendung auf Ihrem Gerät. Fahren Sie nur fort, wenn Sie die Verbindung selbst gestartet haben.",
   "mcpOAuth.name": "Clientname",
   "mcpOAuth.redirect": "Weiterleitungs-URI",
