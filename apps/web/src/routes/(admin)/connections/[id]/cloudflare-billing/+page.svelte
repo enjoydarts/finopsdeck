@@ -20,6 +20,11 @@
       label: 'cloudflareBilling.history',
       empty: 'cloudflareBilling.noHistory',
       reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/history/methods/list/'
+    },
+    credits: {
+      label: 'cloudflareBilling.credits',
+      empty: 'cloudflareBilling.noCreditRecord',
+      reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/credits/methods/get/'
     }
   } as const;
   const subscriptionStates = {
@@ -65,6 +70,24 @@
 
   function timestampWithZone(value: string): string {
     return formatDateTime(locale, timeZone, value) + ' (' + timeZone + ')';
+  }
+
+  function creditValidity(observedAt: string | undefined, validFrom: string | null, validTo: string | null): PlainMessageKey {
+    const observed = observedAt ? Date.parse(observedAt) : NaN;
+    const start = validFrom ? Date.parse(validFrom) : NaN;
+    const end = validTo ? Date.parse(validTo) : NaN;
+    if (start >= end) return 'common.unknown';
+    if (observed >= end) return 'cloudflareBilling.creditExpired';
+    if (observed < start) return 'cloudflareBilling.creditStartsLater';
+    if (start <= observed && observed < end) return 'cloudflareBilling.creditValid';
+    return 'common.unknown';
+  }
+
+  function creditPercentage(value: string | null): string {
+    if (value === null) return t(locale, 'common.unavailable');
+    return formatNumber(locale, value, {
+      style: 'unit', unit: 'percent', maximumFractionDigits: value.split('.')[1]?.length ?? 0
+    });
   }
 </script>
 
@@ -151,7 +174,61 @@
       </div>
     {/if}
 
-    {#if report.rows.length}
+    {#if report.source === 'credits'}
+      {@const credits = report.credits}
+      {#if credits.hasRecord === false}
+        <p class="panel-empty">{t(locale, definition.empty)}</p>
+      {:else if credits.hasRecord === null}
+        <p class="panel-empty">{t(locale, 'cloudflareBilling.creditRecordUnknown')}</p>
+      {/if}
+      <dl class="overview-facts">
+        {#if credits.hasRecord !== false}
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditConfirmedBalance')}</dt>
+            <dd><bdi>{money(credits.confirmedBalance, credits.currency)}</bdi></dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditOriginalAmount')}</dt>
+            <dd><bdi>{money(credits.originalAmount, credits.currency)}</bdi></dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'common.currency')}</dt>
+            <dd>{@render field(credits.currency)}</dd>
+          </div>
+        {/if}
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.creditEligibility')}</dt>
+          <dd>{t(locale, credits.eligible === null ? 'common.unknown' : credits.eligible
+            ? 'cloudflareBilling.creditEligible' : 'cloudflareBilling.creditIneligible')}</dd>
+        </div>
+        {#if credits.hasRecord !== false}
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditValidity')}</dt>
+            <dd>{t(locale, creditValidity(form?.observedAt, credits.validFrom, credits.validTo))}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditValidFrom')}</dt>
+            <dd>{@render timestamp(credits.validFrom)}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditExpiresAt')}</dt>
+            <dd>{@render timestamp(credits.validTo)}</dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditDaysRemaining')}</dt>
+            <dd><bdi>{credits.daysRemaining === null ? t(locale, 'common.unavailable') : formatNumber(locale, credits.daysRemaining)}</bdi></dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditConsumed')}</dt>
+            <dd><bdi>{creditPercentage(credits.percentConsumed)}</bdi></dd>
+          </div>
+          <div>
+            <dt>{t(locale, 'cloudflareBilling.creditProjectedDepletion')}</dt>
+            <dd>{@render timestamp(credits.projectedDepletionAt)}</dd>
+          </div>
+        {/if}
+      </dl>
+    {:else if report.rows.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
       <div class="table-scroll" role="region" aria-labelledby="cloudflare-billing-result" tabindex="0">
         {#if report.source === 'subscriptions'}

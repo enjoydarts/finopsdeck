@@ -4,7 +4,7 @@ import {
 } from '../../plugin-sdk/src/index.ts'
 import {cloudflareCredentials} from './adapter.ts'
 
-export const cloudflareBillingSources = ['unpaid','subscriptions','history'] as const
+export const cloudflareBillingSources = ['unpaid','subscriptions','history','credits'] as const
 export type CloudflareBillingSource = typeof cloudflareBillingSources[number]
 export const cloudflareBillingPageLimit = 10_000
 
@@ -13,8 +13,13 @@ const perPage = 50
 const paths = {
   unpaid:'/billing/unpaid-invoice',
   subscriptions:'/subscriptions',
-  history:'/billing/history'
+  history:'/billing/history',
+  credits:'/billing/credits'
 } as const
+
+export function cloudflareBillingSourceHasPages(source:CloudflareBillingSource):boolean {
+  return source === 'subscriptions' || source === 'history'
+}
 
 interface InvoiceRow {
   id:string | null
@@ -39,12 +44,26 @@ interface SubscriptionRow {
   amount:string | null
 }
 
+interface CreditEvidence {
+  hasRecord:boolean | null
+  eligible:boolean | null
+  currency:string | null
+  confirmedBalance:string | null
+  originalAmount:string | null
+  validFrom:string | null
+  validTo:string | null
+  daysRemaining:string | null
+  percentConsumed:string | null
+  projectedDepletionAt:string | null
+}
+
 type Page<Row> = {page:number; hasNext:boolean; rows:Row[]}
 
 export type CloudflareBillingEvidence =
   | ({source:'unpaid'; totals:{currency:string; value:string}[] | null} & Page<InvoiceRow>)
   | ({source:'subscriptions'} & Page<SubscriptionRow>)
   | ({source:'history'} & Page<InvoiceRow>)
+  | {source:'credits'; page:1; hasNext:false; credits:CreditEvidence}
 
 function optional<T>(parse:(value:unknown) => T, value:unknown):T | null {
   if (value === undefined || value === null) return null
@@ -66,6 +85,36 @@ function label(value:unknown) {
 
 function money(value:unknown) {
   return value instanceof JsonNumber ? optional(decimal,value) : null
+}
+
+function creditInteger(value:unknown) {
+  const amount = money(value)
+  if (amount === null || !/^-?\d{1,19}$/.test(amount)) return null
+  const exact = BigInt(amount)
+  return exact >= -9_223_372_036_854_775_808n && exact <= 9_223_372_036_854_775_807n ? amount : null
+}
+
+function creditAmount(value:unknown) {
+  const cents = creditInteger(value)
+  return cents === null ? null : decimal(cents + 'e-2')
+}
+
+function accountCredits(row:Record<string,unknown>):CreditEvidence {
+  const hasRecord = typeof row.has_record === 'boolean' ? row.has_record : null
+  const eligible = typeof row.eligible === 'boolean' ? row.eligible : null
+  const details = hasRecord === false ? {} : row
+  const code = optional(currency,details.currency)
+  const percentage = money(details.percent_consumed)
+  // Intl.NumberFormat accepts up to 100 fractional digits.
+  const percentConsumed = percentage !== null && (percentage.split('.')[1]?.length ?? 0) <= 100 ? percentage : null
+  return {
+    hasRecord, eligible, currency:code,
+    confirmedBalance:code === null ? null : creditAmount(details.confirmed_balance_cents),
+    originalAmount:code === null ? null : creditAmount(details.original_amount_cents),
+    validFrom:optional(instant,details.valid_from), validTo:optional(instant,details.valid_to),
+    daysRemaining:creditInteger(details.days_remaining), percentConsumed,
+    projectedDepletionAt:optional(instant,details.projected_depletion_date)
+  }
 }
 
 function invoiceRow(row:Record<string,unknown>, id:string | null):InvoiceRow {
@@ -155,14 +204,14 @@ export function readCloudflareBillingEvidence<Source extends CloudflareBillingSo
 export async function readCloudflareBillingEvidence(
   manifest:Manifest, credentials:Record<string,string>, source:CloudflareBillingSource, page:number, fetcher:typeof fetch = fetch
 ):Promise<CloudflareBillingEvidence> {
+  const paginated = cloudflareBillingSourceHasPages(source)
   if (!cloudflareBillingSources.includes(source) || !Number.isSafeInteger(page) || page < 1 ||
-      page > cloudflareBillingPageLimit || (source === 'unpaid' && page !== 1)) throw new ProviderError('unsupported_cursor')
+      page > cloudflareBillingPageLimit || (!paginated && page !== 1)) throw new ProviderError('unsupported_cursor')
   validateManifests([manifest])
   if (manifest.id !== 'cloudflare' || manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== origin ||
       !['accountId','apiKey'].every(id => manifest.fields.some(field => field.id === id && field.required))) {
     throw new ProviderError('invalid_manifest')
   }
-  const paginated = source !== 'unpaid'
   const path = '/client/v4/accounts/{accountId}' + paths[source] + (paginated ? '?per_page=' + perPage : '')
   const http = createProviderHttp(manifest,{
     auth:'bearer', origin, path, ...(paginated && {pageParameter:'page'})
@@ -170,9 +219,13 @@ export async function readCloudflareBillingEvidence(
   const payload = object(await http.get(paginated ? page : undefined))
   if (payload.success !== true || (payload.errors !== undefined &&
       (!Array.isArray(payload.errors) || payload.errors.length > 0))) throw new ProviderError('invalid_response')
+  if (!paginated && payload.result_info !== undefined) throw new ProviderError('invalid_response')
+  if (source === 'credits') {
+    return {source,page:1,hasNext:false,credits:accountCredits(object(payload.result))}
+  }
   if (source === 'unpaid') {
     const values = object(payload.result).invoices
-    if (!Array.isArray(values) || payload.result_info !== undefined) throw new ProviderError('invalid_response')
+    if (!Array.isArray(values)) throw new ProviderError('invalid_response')
     const rows = reviewedRows(values,invoiceRow)
     if (values.length > 0 && rows.length === 0) throw new ProviderError('invalid_response')
     return {source,page,rows,hasNext:false,totals:rows.length === values.length ? unpaidTotals(rows) : null}

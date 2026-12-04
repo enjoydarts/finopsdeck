@@ -69,6 +69,71 @@ test('unpaid confirms empty only when the invoice list is explicitly empty', asy
   }
 })
 
+const emptyCredits = {hasRecord:null,eligible:null,currency:null,confirmedBalance:null,originalAmount:null,
+  daysRemaining:null,percentConsumed:null,validFrom:null,validTo:null,projectedDepletionAt:null}
+
+test('credits use one account GET and preserve signed int64 cents and provider dates', async () => {
+  let requests = 0
+  const data = await readCloudflareBillingEvidence(manifest,credentials,'credits',1,async (url,init) => {
+    requests++
+    assert.equal(String(url),accountUrl + '/billing/credits')
+    assert.equal(init?.method,'GET')
+    assert.equal(init?.body,undefined)
+    assert.equal(init?.redirect,'manual')
+    assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture-token')
+    return new Response(`{"success":true,"errors":[],"result":{"has_record":true,"eligible":true,"currency":"eur",
+      "confirmed_balance_cents":-9223372036854775808,"original_amount_cents":9223372036854775807,
+      "percent_consumed":200.125,"days_remaining":-1,"valid_from":"2026-10-10T09:00:00+09:00",
+      "valid_to":"2026-11-10T00:00:00Z","projected_depletion_date":"2026-11-01T00:00:00Z",
+      "unused":"private diagnostic"}}`,{headers:{'content-type':'application/json'}})
+  })
+  assert.equal(requests,1)
+  assert.deepEqual(data,{source:'credits',page:1,hasNext:false,credits:{hasRecord:true,eligible:true,currency:'EUR',
+    confirmedBalance:'-92233720368547758.08',originalAmount:'92233720368547758.07',daysRemaining:'-1',
+    percentConsumed:'200.125',validFrom:'2026-10-10T00:00:00.000Z',validTo:'2026-11-10T00:00:00.000Z',
+    projectedDepletionAt:'2026-11-01T00:00:00.000Z'}})
+})
+
+test('credits distinguish no record, missing fields and a reported zero', async () => {
+  assert.deepEqual((await read('credits',{})).credits,emptyCredits)
+  assert.deepEqual((await read('credits',{has_record:false,eligible:true,currency:'USD',confirmed_balance_cents:1500,
+    valid_to:'2026-11-10T00:00:00Z'})).credits,{...emptyCredits,hasRecord:false,eligible:true})
+  assert.deepEqual((await read('credits',{has_record:true,eligible:false,currency:'USD',confirmed_balance_cents:0,
+    original_amount_cents:0,days_remaining:0,percent_consumed:0})).credits,{...emptyCredits,hasRecord:true,eligible:false,
+    currency:'USD',confirmedBalance:'0',originalAmount:'0',daysRemaining:'0',percentConsumed:'0'})
+  assert.deepEqual((await read('credits',{currency:'USD',confirmed_balance_cents:42})).credits,
+    {...emptyCredits,currency:'USD',confirmedBalance:'0.42'})
+})
+
+test('credits require a valid currency and int64 for money and keep separately reported dates', async () => {
+  assert.deepEqual((await read('credits',{has_record:true,currency:'not a currency',confirmed_balance_cents:0,
+    original_amount_cents:100,valid_from:'2026-11-02T00:00:00Z',valid_to:'2026-11-01T00:00:00Z',
+    projected_depletion_date:'2026-11-01T00:00:00Z'})).credits,{...emptyCredits,hasRecord:true,
+    validFrom:'2026-11-02T00:00:00.000Z',validTo:'2026-11-01T00:00:00.000Z',projectedDepletionAt:'2026-11-01T00:00:00.000Z'})
+  assert.deepEqual((await read('credits',{currency:'USD',confirmed_balance_cents:1.5,original_amount_cents:1e19,
+    percent_consumed:'1',days_remaining:null,valid_from:'2026-02-30T00:00:00Z',valid_to:'2026-11-01T00:00:00Z',
+    projected_depletion_date:'2026-11-02T00:00:00Z'})).credits,
+  {...emptyCredits,currency:'USD',validTo:'2026-11-01T00:00:00.000Z',projectedDepletionAt:'2026-11-02T00:00:00.000Z'})
+})
+
+test('credits reject pagination, partial responses and duplicate financial evidence', async () => {
+  const readResponse = (response:Response) => readCloudflareBillingEvidence(manifest,credentials,'credits',1,async () => response)
+  await assert.rejects(readCloudflareBillingEvidence(manifest,credentials,'credits',2,async () => assert.fail('unexpected fetch')),
+    {code:'unsupported_cursor'})
+  for (const result of [null,[],0]) await assert.rejects(read('credits',result),{code:'invalid_response'})
+  await assert.rejects(read('credits',{},1,{count:1}),{code:'invalid_response'})
+  await assert.rejects(readResponse(Response.json({success:true,result:{}},{status:206})),{code:'invalid_response'})
+  await assert.rejects(readResponse(Response.json({success:true,result:{}},{headers:{'x-next-page':'2'}})),{code:'invalid_response'})
+  await assert.rejects(readResponse(new Response(`{"success":true,"result":{"has_record":true,"currency":"USD",
+    "confirmed_balance_cents":5,"confirmed_balance_cents":1}}`,{headers:{'content-type':'application/json'}})),
+  {code:'invalid_response'})
+  await assert.rejects(readResponse(new Response(null,{status:503,headers:{'retry-after':'60'}})),(error:unknown) => {
+    assert.equal((error as {code:string}).code,'upstream_error')
+    assert.ok(Number.isFinite((error as {retryAt:number}).retryAt))
+    return true
+  })
+})
+
 test('unpaid suppresses totals when invoice identity, currency or remaining amount is incomplete', async () => {
   for (const extra of [
     {...invoice,invoice_id:'invoice-2'},

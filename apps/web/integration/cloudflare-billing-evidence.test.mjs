@@ -19,6 +19,7 @@ const apiKey = 'synthetic-cloudflare-billing-token';
 const rawValue = 'synthetic-private-provider-field';
 const path = '/connections/' + connectionId + '/cloudflare-billing';
 const accountPath = '/client/v4/accounts/' + accountId;
+const creditsRequest = {method: 'GET', url: 'https://api.cloudflare.com' + accountPath + '/billing/credits'};
 const quotaKey = 'admin:cloudflare-billing-evidence';
 
 function fixtureWorker(entry) {
@@ -29,7 +30,9 @@ function fixtureWorker(entry) {
     export default {
       ...worker,
       fetch(request, env, ctx) {
-        return database.run(env.DB, () => worker.fetch(request, env, ctx));
+        const recordQueueWrite = () => env.DB.prepare('INSERT INTO fixture_queue_writes DEFAULT VALUES').run();
+        const fixtureEnv = {...env, COLLECT_QUEUE: {send: recordQueueWrite, sendBatch: recordQueueWrite}};
+        return database.run(env.DB, () => worker.fetch(request, fixtureEnv, ctx));
       }
     };
     globalThis.fetch = async (input, init) => {
@@ -51,15 +54,25 @@ function fixtureWorker(entry) {
           id: 'fixturesubscription', price: 9, rate_plan: {id: 'fixtureplan', currency: 'USD'}, frequency: 'monthly'
         }]});
       }
-      if (endpoint !== '/billing/unpaid-invoice' || url.search) throw new Error('Unexpected fixture source or page');
+      if ((endpoint !== '/billing/unpaid-invoice' && endpoint !== '/billing/credits') || url.search) {
+        throw new Error('Unexpected fixture source or page');
+      }
       const state = await db.prepare('SELECT mode, replacement FROM fixture_upstream').first();
+      if (state.mode === 'throttle') return Response.json({errors: [{message: ${JSON.stringify(rawValue)}}]}, {
+        status: 429, headers: {'retry-after': '120'}
+      });
+      if (endpoint === '/billing/credits') {
+        return Response.json({success: true, result: {
+          has_record: state.mode !== 'credits-none', eligible: true, currency: 'EUR',
+          confirmed_balance_cents: 0, original_amount_cents: 120005, days_remaining: 12, percent_consumed: 37.5,
+          valid_from: '2026-11-01T00:00:00Z', valid_to: '2026-12-16T00:00:00Z',
+          projected_depletion_date: '2026-12-11T00:00:00Z', private_field: ${JSON.stringify(rawValue)}
+        }});
+      }
       if (state.mode === 'empty') return Response.json({success: true, result: {invoices: []}});
       if (state.mode === 'replace') await db.prepare('UPDATE credentials SET encrypted = ? WHERE connection_id = ?')
         .bind(state.replacement, ${JSON.stringify(connectionId)}).run();
       if (state.mode === 'revoke') await db.prepare("UPDATE workspace_members SET status = 'suspended' WHERE id = 'admin'").run();
-      if (state.mode === 'throttle') return Response.json({errors: [{message: ${JSON.stringify(rawValue)}}]}, {
-        status: 429, headers: {'retry-after': '120'}
-      });
       return Response.json({success: true, result: {invoices: [{
         id: 'synthetic-row', invoice_id: 'synthetic-invoice', currency: 'USD', amount_to_pay: 23.75,
         payment_details: ${JSON.stringify(rawValue)}
@@ -103,6 +116,7 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     const replacement = await encryptCredentials(encryptionKey, connectionId, {accountId, apiKey: token()});
     await DB.batch([
       DB.prepare('CREATE TABLE fixture_requests (method TEXT NOT NULL, url TEXT NOT NULL)'),
+      DB.prepare('CREATE TABLE fixture_queue_writes (id INTEGER PRIMARY KEY)'),
       DB.prepare('CREATE TABLE fixture_upstream (mode TEXT NOT NULL, replacement TEXT NOT NULL)'),
       DB.prepare('INSERT INTO fixture_upstream VALUES (?, ?)').bind('empty', replacement),
       DB.prepare(`INSERT INTO connections (id, provider_id, label, status, created_at, due_at)
@@ -141,6 +155,7 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     };
     const expireLocalQuota = () => DB.prepare('UPDATE login_attempts SET window_start = 0 WHERE key = ?').bind(quotaKey).run();
     const mode = name => DB.prepare('UPDATE fixture_upstream SET mode = ?').bind(name).run();
+    const creditsForm = {source: 'credits', page: '1'};
 
     const screen = await get(path + '?source=history&page=2');
     assert.equal(screen.status, 200);
@@ -148,6 +163,8 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     assert.match(await screen.text(), /Billing evidence fixture/);
     assert.equal((await get(path, adminCookie)).status, 200);
     assert.equal((await get(path, viewerCookie)).status, 403);
+    assert.equal((await get(path + '?source=credits&page=1', adminCookie)).status, 200);
+    assert.equal((await get(path + '?source=credits&page=1', viewerCookie)).status, 403);
     assert.equal((await get(path, '')).status, 303);
     assert.equal((await get('/connections/other-provider/cloudflare-billing')).status, 404);
     for (const source of ['/connections/' + connectionId, '/dashboards/cloudflare?connection=' + connectionId]) {
@@ -156,10 +173,12 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
       assert.ok(!(await (await get(source, viewerCookie)).text()).includes(href), source);
     }
     assert.equal((await action(undefined, {cookie: viewerCookie})).status, 403);
+    assert.equal((await action(creditsForm, {cookie: viewerCookie})).status, 403);
     assert.equal((await action(undefined, {origin: 'https://untrusted.example'})).status, 403);
     assert.equal((await action(undefined, {url: '/connections/other-provider/cloudflare-billing'})).status, 404);
     for (const body of [
       {source: 'unpaid', page: '2'}, {source: 'invoice', page: '1'}, {source: 'history', page: '1.0'},
+      {...creditsForm, page: '2'},
       {source: 'history', page: '10001'}, {source: 'history', page: '1', unknown: 'x'},
       [['source', 'unpaid'], ['page', '1'], ['page', '1']]
     ]) {
@@ -180,7 +199,8 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
         DB.prepare('SELECT * FROM observations'),
         DB.prepare('SELECT * FROM cost_records'),
         DB.prepare('SELECT * FROM invoice_import_batches'),
-        DB.prepare('SELECT * FROM queue_budget')
+        DB.prepare('SELECT * FROM queue_budget'),
+        DB.prepare('SELECT * FROM fixture_queue_writes')
       ]);
       return rows.map(result => result.results);
     };
@@ -205,7 +225,23 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     const subscriptions = await posted(await action({source: 'subscriptions', page: '1'}), 'success', 200);
     assert.deepEqual([subscriptions.source, subscriptions.page, subscriptions.report.rows[0].id],
       ['subscriptions', 1, 'fixturesubscription']);
-    await posted(await action(), 'success', 200);
+    const beforeCredits = (await requests()).length;
+    const creditsRead = await action(creditsForm, {cookie: adminCookie});
+    assert.match(creditsRead.headers.get('cache-control'), /no-store/);
+    const creditsText = await creditsRead.clone().text();
+    const credits = await posted(creditsRead, 'success', 200);
+    assert.equal(credits.source, 'credits');
+    assert.equal(credits.page, 1);
+    assert.deepEqual(credits.report, {
+      source: 'credits', page: 1, hasNext: false,
+      credits: {
+        hasRecord: true, eligible: true, currency: 'EUR', confirmedBalance: '0', originalAmount: '1200.05',
+        daysRemaining: '12', percentConsumed: '37.5', validFrom: '2026-11-01T00:00:00.000Z',
+        validTo: '2026-12-16T00:00:00.000Z', projectedDepletionAt: '2026-12-11T00:00:00.000Z'
+      }
+    });
+    assert.deepEqual((await requests()).slice(beforeCredits), [creditsRequest]);
+    for (const value of [apiKey, encrypted, rawValue]) assert.ok(!creditsText.includes(value));
     const browserRead = await action(undefined, {enhanced: false});
     assert.equal(browserRead.status, 200);
     assert.match(browserRead.headers.get('cache-control'), /no-store/);
@@ -213,12 +249,13 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     const rate = await posted(await action(), 'failure', 429);
     assert.equal(rate.error, 'rate_limited');
     assert.ok(Date.parse(rate.retryAt) > Date.now());
+    assert.equal((await posted(await action(creditsForm), 'failure', 429)).retryAt, rate.retryAt);
     assert.equal((await requests()).length, 6);
     assert.deepEqual(await localState(), prior);
 
     await expireLocalQuota();
     await mode('throttle');
-    const throttled = await action();
+    const throttled = await action(creditsForm);
     const throttleText = await throttled.clone().text();
     const retry = await posted(throttled, 'failure', 429);
     assert.equal(retry.error, 'rate_limited');
@@ -227,6 +264,7 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     await expireLocalQuota();
     assert.equal((await posted(await action(), 'failure', 429)).error, 'rate_limited');
     assert.equal((await requests()).length, 7);
+    assert.deepEqual((await requests()).at(-1), creditsRequest);
 
     await DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(quotaKey + ':' + connectionId + ':0').run();
     await mode('replace');
@@ -242,6 +280,26 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     assert.equal(revoked.status, 403);
     assert.doesNotMatch(await revoked.text(), /synthetic-invoice/);
     assert.equal((await requests()).length, 9);
+    assert.deepEqual(await localState(), prior);
+
+    await mode('credits');
+    const creditsBrowser = await action(creditsForm, {enhanced: false});
+    assert.equal(creditsBrowser.status, 200);
+    const creditsHtml = await creditsBrowser.text();
+    assert.match(creditsHtml, /Confirmed balance/);
+    assert.match(creditsHtml, /€0\.00/);
+    await mode('credits-none');
+    const noRecord = await posted(await action(creditsForm), 'success', 200);
+    assert.deepEqual(noRecord.report.credits, {
+      hasRecord: false, eligible: true, currency: null, confirmedBalance: null, originalAmount: null,
+      daysRemaining: null, percentConsumed: null, validFrom: null, validTo: null, projectedDepletionAt: null
+    });
+    const noRecordBrowser = await action(creditsForm, {enhanced: false});
+    assert.equal(noRecordBrowser.status, 200);
+    const noRecordHtml = await noRecordBrowser.text();
+    assert.match(noRecordHtml, /Cloudflare returned no credit record for this account\./);
+    assert.doesNotMatch(noRecordHtml, /Confirmed balance|€0\.00/);
+    assert.deepEqual((await requests()).slice(9), [creditsRequest, creditsRequest, creditsRequest]);
     assert.deepEqual(await localState(), prior);
   } finally {
     await server.close();

@@ -4,7 +4,7 @@ import { sessionCookie } from '$lib/server/auth';
 import { cloudflareBillingConnection, runCloudflareBillingReport } from '$lib/server/cloudflare-billing-evidence';
 import { readForm } from '$lib/server/forms';
 import {
-  cloudflareBillingPageLimit, cloudflareBillingSources
+  cloudflareBillingPageLimit, cloudflareBillingSourceHasPages, cloudflareBillingSources
 } from '../../../../../../../../packages/providers/cloudflare/billing-evidence.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -22,7 +22,8 @@ export const actions: Actions = {
     const source = cloudflareBillingSources.find(value => value === form.get('source'));
     const pageField = form.get('page');
     const page = typeof pageField === 'string' && /^[1-9]\d*$/.test(pageField) ? Number(pageField) : 0;
-    if ([...form].length !== 2 || !source || page < 1 || page > cloudflareBillingPageLimit || (source === 'unpaid' && page !== 1)) {
+    if ([...form].length !== 2 || !source || page < 1 || page > cloudflareBillingPageLimit ||
+        (!cloudflareBillingSourceHasPages(source) && page !== 1)) {
       return fail(400, {error: 'cloudflareBilling.invalidRequest' as const});
     }
 
