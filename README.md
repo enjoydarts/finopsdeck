@@ -72,7 +72,7 @@ Archive issued invoice totals and review native FOCUS, Azure, and Google Cloud b
 
 Create an expiring read-only token in **Settings** to query costs, usage, quotas and balances through `/api/v1`, or connect an MCP client at `/mcp`. REST and MCP read the observations already stored in your instance. Eligible daily usage charges can also support a current-month forecast. [REST and MCP guide](docs/api.md) · [OpenAPI contract](docs/openapi.json) · [MCP client authorization](docs/mcp-oauth.md)
 
-The UI ships in ten languages and supports light, dark and system themes. Display-currency conversions use ECB reference rates. Provider credentials are encrypted, and administrators can enroll a passkey under **Settings → Passkeys**. [Operations and security](docs/operations.md) · [Security policy](SECURITY.md)
+The UI ships in ten languages and supports light, dark and system themes. Display-currency conversions use ECB reference rates. Provider credentials are encrypted. The workspace owner can invite admins and viewers to sign in with individual passkeys and choose their own display settings. [Team access](docs/team-access.md) · [Operations and security](docs/operations.md) · [Security policy](SECURITY.md)
 
 ## Contribute
 

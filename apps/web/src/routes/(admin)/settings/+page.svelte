@@ -78,6 +78,14 @@
 </section>
 {/if}
 
+{#if data.canManageTeam}
+<section class="panel form-panel" aria-labelledby="team-heading">
+  <h2 id="team-heading">{t(locale, 'team.title')}</h2>
+  <p>{t(locale, 'team.description')}</p>
+  <a class="button button-secondary" href="/settings/team">{t(locale, 'team.manage')}</a>
+</section>
+{/if}
+
 {#if data.canManageWorkspace}
 <section class="panel form-panel" aria-labelledby="diagnostics-heading">
   <h2 id="diagnostics-heading">{t(locale, 'diagnostics.title')}</h2>

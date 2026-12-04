@@ -80,6 +80,7 @@ export const messageParamNames = {
   "scheduledReports.messageTitle": ["cadence"],
   "scheduledReports.period": ["end","start","timeZone"],
   "scheduledReports.renewalPeriod": ["end","start"],
+  "team.shareInvite": ["url"],
   "unitCost.missingDays": ["count"],
   "unitCost.requests": ["count"],
   "unitCost.tokens": ["count"],

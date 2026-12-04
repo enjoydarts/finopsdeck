@@ -11,6 +11,7 @@ export const load: PageServerLoad = async ({ locals }) => {
   return {
     ...preferenceCodes(locals.settings.timeZone, locals.settings.displayCurrency),
     canManageTokens,
+    canManageTeam: locals.member?.role === 'owner',
     canManageWorkspace: canManageTokens || locals.member?.role === 'admin',
     usesBootstrapAccount: locals.member?.id === bootstrapMemberId,
     tokens: canManageTokens ? (await locals.env.DB.prepare(`

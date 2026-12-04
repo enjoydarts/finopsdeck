@@ -51,13 +51,33 @@ export async function hasBootstrapOwner(db: D1Database): Promise<boolean> {
   return Boolean(await db.prepare(`SELECT 1 FROM workspace_members m WHERE ${activeBootstrap}`).bind(bootstrapMemberId).first());
 }
 
-export async function startSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<boolean> {
+export async function newWorkspaceSession() {
   const token = createToken();
+  return { token, hash: await digestToken(token), expiresAt: Date.now() + sessionSeconds * 1000 };
+}
+
+export function persistSession(cookies: Cookies, token: string, secure: boolean): void {
+  cookies.set(sessionCookie, token, { path: '/', httpOnly: true, secure, sameSite: 'lax', maxAge: sessionSeconds });
+}
+
+export async function startSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<boolean> {
+  const session = await newWorkspaceSession();
   const {meta}=await db.prepare(`INSERT INTO sessions (token_hash,admin_id,expires_at)
     SELECT ?2,m.bootstrap_admin_id,?3 FROM workspace_members m WHERE ${activeBootstrap}`)
-    .bind(bootstrapMemberId,await digestToken(token),Date.now()+sessionSeconds*1000).run();
+    .bind(bootstrapMemberId,session.hash,session.expiresAt).run();
   if (meta.changes!==1) return false;
-  cookies.set(sessionCookie, token, { path: '/', httpOnly: true, secure, sameSite: 'lax', maxAge: sessionSeconds });
+  persistSession(cookies,session.token,secure);
+  return true;
+}
+
+export async function startPasskeySession(db: D1Database, cookies: Cookies, secure: boolean, memberId: string): Promise<boolean> {
+  if (memberId === bootstrapMemberId) return startSession(db,cookies,secure);
+  const session = await newWorkspaceSession();
+  const saved = await db.prepare(`INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
+    SELECT ?,id,? FROM workspace_members WHERE id=? AND bootstrap_admin_id IS NULL AND status='active'
+    RETURNING member_id`).bind(session.hash,session.expiresAt,memberId).first();
+  if (!saved) return false;
+  persistSession(cookies,session.token,secure);
   return true;
 }
 

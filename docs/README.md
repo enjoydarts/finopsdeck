@@ -5,6 +5,7 @@ FinOpsDeck collects provider-reported usage, quotas, balances and costs into a s
 | I want to… | Guide |
 | --- | --- |
 | Deploy an instance, configure secrets, manage collection or restore a backup | [Operations](operations.md) |
+| Invite teammates and choose workspace roles | [Team access](team-access.md) |
 | Check which provider reports are implemented and how they were verified | [Provider audits](audits/README.md) |
 | Look up provider endpoints and credential requirements | [Provider matrix](provider-matrix.md) |
 | Understand which accounts and resources a credential can see | [Account and resource scopes](account-scopes.md) |

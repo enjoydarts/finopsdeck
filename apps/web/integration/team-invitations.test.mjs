@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+import { digestToken } from '../../../packages/core/src/security.ts';
+import { authenticator } from '../test/webauthn-fixture.ts';
+
+const random = () => randomBytes(32).toString('base64url');
+const workerConfig = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json',import.meta.url));
+const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+const teamPath = '/settings/team';
+const enrollmentPath = '/join/ceremony';
+const passkeyPath = '/login/passkey';
+
+test('owner invites a viewer who enrolls and signs in with an isolated passkey', { timeout: 60_000 }, async () => {
+  const config = JSON.parse(await readFile(workerConfig,'utf8'));
+  config.main = resolve(dirname(workerConfig),config.main);
+  config.assets.directory = resolve(dirname(workerConfig),config.assets.directory);
+  const directory = await mkdtemp(join(tmpdir(),'finopsdeck-team-'));
+  const configPath = join(directory,'wrangler.json');
+  const setupToken = random();
+  const password = random();
+  await writeFile(configPath,JSON.stringify(config));
+  const server = createTestHarness({
+    root: directory, workers: [{ configPath, secrets: { SETUP_TOKEN: setupToken, DATA_ENCRYPTION_KEY_V1: random() } }]
+  });
+  try {
+    const origin = (await server.listen()).url.origin;
+    const { DB } = await server.getWorker().getEnv();
+    for (const name of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(name,migrations),'utf8');
+      await DB.batch(unstable_splitSqlQuery(sql).map(statement=>DB.prepare(statement)));
+    }
+
+    function browser(language = 'en') {
+      const cookies = new Map();
+      async function request(path, { form, json, headers = {} } = {}) {
+        const body = form ? new URLSearchParams(form) : json ? JSON.stringify(json) : undefined;
+        const result = await server.fetch(new URL(path,origin).href,{
+          redirect:'manual', method:body ? 'POST' : 'GET', body,
+          headers:{
+            accept:'text/html',
+            'accept-language': language,
+            cookie:[...cookies].map(([key,value])=>key+'='+value).join('; '),
+            ...(body ? { origin } : {}),
+            ...(json ? { 'content-type':'application/json' } : {}),
+            ...headers
+          }
+        });
+        for (const line of result.headers.getSetCookie()) {
+          const pair=line.split(';',1)[0];
+          const i=pair.indexOf('=');
+          if (pair.slice(i+1)) cookies.set(pair.slice(0,i),pair.slice(i+1));
+          else cookies.delete(pair.slice(0,i));
+        }
+        return result;
+      }
+      return { request, cookies };
+    }
+
+    const owner = browser();
+    const viewer = browser('pt-BR,pt;q=0.9');
+    const stranger = browser();
+    const authentic = authenticator(origin);
+    assert.equal((await viewer.request('/join')).headers.get('location'),'/setup');
+    assert.equal((await owner.request('/setup',{
+      form:{ setupToken, password, locale:'ja', timeZone:'Asia/Tokyo', displayCurrency:'JPY' }
+    })).status,303);
+    assert.equal((await stranger.request(teamPath)).headers.get('location'),'/login');
+    assert.equal((await viewer.request('/join')).status,200);
+    const language = await stranger.request('/language',{form:{locale:'de',returnTo:'/join'}});
+    assert.equal(language.headers.get('location'),'/join');
+    assert.match(await (await stranger.request('/join')).text(),/<html lang="de"(?:\s|>)/);
+    const external = await stranger.request('/language',{form:{locale:'en',returnTo:'https://other.example'}});
+    assert.equal(external.headers.get('location'),'/login');
+    assert.equal((await owner.request(teamPath)).status,200);
+    assert.equal((await owner.request(teamPath+'?/invite',{form:{displayName:'Invalid fixture',role:'owner'}})).status,400);
+
+    async function invite(displayName) {
+      const issued = await owner.request(teamPath+'?/invite',{form:{displayName,role:'viewer'}});
+      assert.equal(issued.status,200);
+      const code = (await issued.text()).match(/<code[^>]+\bdata-invite-code(?:=""|(?=[\s>]))[^>]*>([A-Za-z0-9_-]{43})<\/code>/)?.[1];
+      assert.ok(code,'invitation action response contains a one-time code');
+      return code;
+    }
+    const code = await invite('Billing viewer');
+    assert.ok(!(await (await owner.request(teamPath)).text()).includes(code),'subsequent responses omit the code');
+    const claim = await DB.prepare('SELECT id,member_id AS memberId FROM workspace_invitations WHERE code_hash=?')
+      .bind(await digestToken(code)).first();
+    assert.ok(claim);
+    assert.equal((await viewer.request(enrollmentPath,{
+      json:{step:'options',code},headers:{origin:'https://other.example'}
+    })).status,403);
+    assert.equal((await owner.request(enrollmentPath,{json:{step:'options',code}})).status,403);
+    for (let attempt=0; attempt<7; attempt++) {
+      assert.equal((await viewer.request(enrollmentPath,{json:{step:'options',code:random()}})).status,400);
+    }
+    const issued = await viewer.request(enrollmentPath,{json:{step:'options',code}});
+    assert.equal(issued.status,200);
+    assert.match(issued.headers.get('set-cookie'),/HttpOnly/i);
+    const registration = await issued.json();
+    assert.equal(registration.user.id,claim.memberId);
+    const attestation = authentic.register(registration.challenge);
+    assert.equal((await stranger.request(enrollmentPath,{json:{step:'verify',response:attestation}})).status,400);
+    const accepted = await viewer.request(enrollmentPath,{json:{step:'verify',response:attestation}});
+    assert.equal(accepted.status,200);
+    assert.deepEqual(await accepted.json(),{ok:true});
+    assert.ok(viewer.cookies.has('finopsdeck_session'));
+    assert.equal(viewer.cookies.has('finopsdeck_join'),false);
+    assert.equal((await viewer.request(enrollmentPath,{json:{step:'options',code}})).status,403);
+    assert.equal((await stranger.request(enrollmentPath,{json:{step:'options',code}})).status,429);
+    await DB.prepare('DELETE FROM login_attempts').run();
+    assert.equal((await stranger.request(enrollmentPath,{json:{step:'options',code}})).status,400);
+    assert.equal((await stranger.request(enrollmentPath,{json:{step:'verify',response:attestation}})).status,400);
+    assert.equal((await viewer.request('/join')).headers.get('location'),'/');
+    assert.equal((await viewer.request('/api/v1/health')).status,200);
+    assert.equal((await viewer.request(teamPath)).status,403);
+    assert.equal((await viewer.request(teamPath+'?/invite',{form:{displayName:'Abuse fixture',role:'admin'}})).status,403);
+    assert.equal((await viewer.request('/settings?/createToken',{form:{label:'Denied fixture'}})).status,403);
+    assert.match(await (await viewer.request('/settings')).text(),/<html lang="pt"(?:\s|>)/);
+    assert.equal((await DB.prepare('SELECT locale FROM workspace_members WHERE id=?').bind(claim.memberId).first('locale')),'pt');
+
+    assert.equal((await viewer.request('/logout',{form:{}})).status,303);
+    assert.equal((await viewer.request('/settings')).headers.get('location'),'/login');
+    const getOptions = async () => {
+      const response = await viewer.request(passkeyPath,{json:{step:'options'}});
+      assert.equal(response.status,200);
+      return response.json();
+    };
+    const wrong = await getOptions();
+    assert.equal((await viewer.request(passkeyPath,{
+      json:{step:'verify',response:authentic.authenticate(wrong.challenge,random(),1)}
+    })).status,400);
+    const options = await getOptions();
+    const signed = authentic.authenticate(options.challenge,registration.user.id,1);
+    assert.equal((await viewer.request(passkeyPath,{json:{step:'verify',response:signed}})).status,200);
+    const viewerHash = await digestToken(viewer.cookies.get('finopsdeck_session'));
+    assert.equal(await DB.prepare('SELECT member_id FROM workspace_member_sessions WHERE token_hash=?').bind(viewerHash).first('member_id'),claim.memberId);
+    assert.equal(await DB.prepare('SELECT token_hash FROM sessions WHERE token_hash=?').bind(viewerHash).first(),null);
+    assert.equal((await owner.request(teamPath)).status,200);
+
+    const revokedCode = await invite('Withdrawn fixture');
+    const revokedId = await DB.prepare('SELECT id FROM workspace_invitations WHERE code_hash=?')
+      .bind(await digestToken(revokedCode)).first('id');
+    assert.equal((await owner.request(teamPath+'?/revoke',{form:{inviteId:revokedId}})).status,200);
+    assert.equal((await stranger.request(enrollmentPath,{json:{step:'options',code:revokedCode}})).status,400);
+    const { results: audit } = await DB.prepare(`SELECT actor_id AS actor,action,target_id AS target,outcome
+      FROM workspace_audit_events`).all();
+    assert.equal(audit.length,4);
+    assert.ok(audit.some(event=>event.actor===claim.memberId && event.action==='invitation.redeemed' &&
+      event.target===claim.id && event.outcome==='success'));
+    assert.ok(audit.some(event=>event.actor==='bootstrap-owner' && event.action==='invitation.revoked' &&
+      event.target===revokedId && event.outcome==='success'));
+    assert.ok(!JSON.stringify(audit).includes(code));
+    assert.ok(!JSON.stringify(audit).includes(revokedCode));
+  } finally {
+    await server.close();
+    await rm(directory,{recursive:true,force:true});
+  }
+});

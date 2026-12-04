@@ -72,6 +72,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/settings/mcp',page('bootstrap',{register:'bootstrap',revoke:'bootstrap'})],
   ['/(admin)/settings/passkeys',page('bootstrap')],
   ['/(admin)/settings/passkeys/ceremony',endpoint({POST:'bootstrap'})],
+  ['/(admin)/settings/team',page('owner',{invite:'owner',revoke:'owner'})],
   ['/(admin)/usage',page('viewer')],
   ['/api/v1/[collection]',workspaceRead],
   ['/api/v1/business-unit-costs',workspaceRead],

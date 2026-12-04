@@ -3,11 +3,12 @@
   import { localeNames, locales, t, type Locale } from '$lib/i18n';
   import Brand from './Brand.svelte';
 
-  let { locale, title, description, children }: {
+  let { locale, title, description, children, languageReturnTo }: {
     locale: Locale;
     title: string;
     description: string;
     children: Snippet;
+    languageReturnTo?: '/join';
   } = $props();
 </script>
 
@@ -21,6 +22,9 @@
   </section>
   <section class="auth-form-panel">
     <form action="/language" method="POST" class="language-picker">
+      {#if languageReturnTo}
+        <input type="hidden" name="returnTo" value={languageReturnTo} />
+      {/if}
       <label class="visually-hidden" for="public-language">{t(locale, 'common.language')}</label>
       <select id="public-language" name="locale" value={locale}>
         {#each locales as language (language)}

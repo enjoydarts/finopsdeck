@@ -48,6 +48,7 @@ import { quotaWindowWrites, retireMissingQuotaScopes, retireQuotaWindows, retire
 import { allowanceForecastProviders, allowanceSampleWrites } from './allowance-forecasts.ts';
 import { matmulEmptyDayWrites } from './balance-forecasts.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
+import { workspaceInvitationCleanup } from './workspace-invitations.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -148,7 +149,8 @@ export async function runScheduler(env: Env): Promise<void> {
     claimContractReminderScan(env.DB, now),
     scheduledReportDueQuery(env.DB, now),
     env.DB.prepare(`DELETE FROM workspace_member_sessions WHERE token_hash IN (
-      SELECT token_hash FROM workspace_member_sessions WHERE expires_at<=? LIMIT 20)`).bind(now)
+      SELECT token_hash FROM workspace_member_sessions WHERE expires_at<=? LIMIT 20)`).bind(now),
+    ...workspaceInvitationCleanup(env.DB,now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {

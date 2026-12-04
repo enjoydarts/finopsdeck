@@ -21,7 +21,13 @@ export async function listPasskeys(db: D1Database, origin: string): Promise<Pass
 }
 
 export async function hasPasskey(db: D1Database, origin: string): Promise<boolean> {
-  return Boolean(await db.prepare('SELECT 1 FROM passkeys WHERE admin_id = 1 AND origin = ? LIMIT 1').bind(origin).first());
+  return Boolean(await db.prepare(`
+    SELECT 1 FROM passkeys p JOIN workspace_members m ON m.bootstrap_admin_id=p.admin_id
+    WHERE p.origin=?1 AND m.role='owner' AND m.status='active'
+    UNION ALL
+    SELECT 1 FROM workspace_member_passkeys p JOIN workspace_members m ON m.id=p.member_id
+    WHERE p.origin=?1 AND m.status='active'
+    LIMIT 1`).bind(origin).first());
 }
 
 type Flow = 'register' | 'login';
@@ -29,7 +35,8 @@ type Flow = 'register' | 'login';
 async function issueChallenge(db: D1Database, flow: Flow, binding: string, origin: string, challenge: string, label: string | null) {
   const now = Date.now();
   await db.batch([
-    db.prepare('DELETE FROM passkey_challenges WHERE expires_at <= ?').bind(now),
+    db.prepare(`DELETE FROM passkey_challenges WHERE rowid IN (
+      SELECT rowid FROM passkey_challenges WHERE expires_at<=? ORDER BY expires_at LIMIT 20)`).bind(now),
     db.prepare(`INSERT INTO passkey_challenges (flow, binding_hash, origin, challenge, label, expires_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(flow, binding_hash) DO UPDATE SET origin = excluded.origin, challenge = excluded.challenge,
         label = excluded.label, expires_at = excluded.expires_at`)
@@ -53,14 +60,19 @@ export async function beginRegistration(db: D1Database, origin: string, session:
     .bind(createToken()).run();
   const handle = await db.prepare('SELECT user_handle FROM passkey_accounts WHERE admin_id = 1').first<string>('user_handle');
   if (!handle) return null;
-  const options = await generateRegistrationOptions({
-    rpID: new URL(origin).hostname, rpName: 'FinOpsDeck', userName: 'FinOpsDeck', userID: isoBase64URL.toBuffer(handle),
+  const options = await passkeyRegistrationOptions(origin, { id: handle, displayName: 'FinOpsDeck' }, credentials);
+  await issueChallenge(db, 'register', session, origin, options.challenge, label);
+  return options;
+}
+
+export function passkeyRegistrationOptions(origin: string, member: { id: string; displayName: string },
+  credentials: { id: string }[] = []) {
+  return generateRegistrationOptions({
+    rpID: new URL(origin).hostname, rpName: 'FinOpsDeck', userName: member.displayName, userID: isoBase64URL.toBuffer(member.id),
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     excludeCredentials: credentials.map(({ id }) => ({ id })), attestationType: 'none', supportedAlgorithmIDs: algorithms,
     timeout: ceremonySeconds * 1000
   });
-  await issueChallenge(db, 'register', session, origin, options.challenge, label);
-  return options;
 }
 
 function isBase64url(value: unknown): value is string {
@@ -80,27 +92,33 @@ function isSameOriginClient(clientDataJSON: string): boolean {
 
 export async function finishRegistration(db: D1Database, origin: string, session: unknown, value: unknown): Promise<boolean> {
   const pending = await consumeChallenge(db, 'register', session, origin);
-  if (!pending?.label || !basicCredential(value)) return false;
-  const { attestationObject, clientDataJSON } = value.response;
-  if (!isBase64url(attestationObject) || !isBase64url(clientDataJSON)) return false;
-  const response: RegistrationResponseJSON = { ...value, response: { attestationObject, clientDataJSON }, clientExtensionResults: {} };
-  let credential;
-  try {
-    if (!isSameOriginClient(clientDataJSON) || decodeAttestationObject(isoBase64URL.toBuffer(attestationObject)).get('fmt') !== 'none') return false;
-    const result = await verifyRegistrationResponse({
-      response, expectedChallenge: pending.challenge, expectedOrigin: origin, expectedRPID: new URL(origin).hostname,
-      requireUserVerification: true, requireUserPresence: true, supportedAlgorithmIDs: algorithms
-    });
-    if (!result.verified || result.registrationInfo.credential.id !== value.id) return false;
-    credential = result.registrationInfo.credential;
-  } catch {
-    return false;
-  }
+  if (!pending?.label) return false;
+  const credential = await verifyPasskeyRegistration(origin,pending.challenge,value);
+  if (!credential) return false;
   const saved = await db.prepare(`INSERT INTO passkeys (id, admin_id, origin, public_key, sign_count, label, created_at)
     SELECT ?, 1, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM passkeys WHERE admin_id = 1 AND origin = ?) < ?
-    ON CONFLICT(id) DO NOTHING`).bind(credential.id, origin, isoBase64URL.fromBuffer(credential.publicKey), credential.counter,
+    ON CONFLICT(id) DO NOTHING`).bind(credential.id, origin, credential.publicKey, credential.counter,
     pending.label, Date.now(), origin, maxPasskeys).run();
   return saved.meta.changes === 1;
+}
+
+export async function verifyPasskeyRegistration(origin: string, challenge: string, value: unknown) {
+  if (!basicCredential(value)) return null;
+  const { attestationObject, clientDataJSON } = value.response;
+  if (!isBase64url(attestationObject) || !isBase64url(clientDataJSON)) return null;
+  const response: RegistrationResponseJSON = { ...value, response: { attestationObject, clientDataJSON }, clientExtensionResults: {} };
+  try {
+    if (!isSameOriginClient(clientDataJSON) || decodeAttestationObject(isoBase64URL.toBuffer(attestationObject)).get('fmt') !== 'none') return null;
+    const result = await verifyRegistrationResponse({
+      response, expectedChallenge: challenge, expectedOrigin: origin, expectedRPID: new URL(origin).hostname,
+      requireUserVerification: true, requireUserPresence: true, supportedAlgorithmIDs: algorithms
+    });
+    if (!result.verified || result.registrationInfo.credential.id !== value.id) return null;
+    const { id, publicKey, counter } = result.registrationInfo.credential;
+    return { id, publicKey: isoBase64URL.fromBuffer(publicKey), counter };
+  } catch {
+    return null;
+  }
 }
 
 export async function beginPasskeyLogin(db: D1Database, origin: string) {
@@ -112,33 +130,42 @@ export async function beginPasskeyLogin(db: D1Database, origin: string) {
   return { options, binding };
 }
 
-export async function finishPasskeyLogin(db: D1Database, origin: string, binding: unknown, value: unknown): Promise<boolean> {
+export async function finishPasskeyLogin(db: D1Database, origin: string, binding: unknown, value: unknown): Promise<string | null> {
   const pending = await consumeChallenge(db, 'login', binding, origin);
-  if (!pending || !basicCredential(value)) return false;
+  if (!pending || !basicCredential(value)) return null;
   const { authenticatorData, clientDataJSON, signature, userHandle } = value.response;
-  if (!isBase64url(authenticatorData) || !isBase64url(clientDataJSON) || !isBase64url(signature) || !isToken(userHandle)) return false;
-  const stored = await db.prepare(`SELECT p.public_key AS publicKey, p.sign_count AS counter FROM passkeys p
-    JOIN passkey_accounts a ON a.admin_id = p.admin_id WHERE p.id = ? AND p.origin = ? AND a.admin_id = 1 AND a.user_handle = ?`)
-    .bind(value.id, origin, userHandle).first<{ publicKey: string; counter: number }>();
-  if (!stored) return false;
+  if (!isBase64url(authenticatorData) || !isBase64url(clientDataJSON) || !isBase64url(signature) || !isToken(userHandle)) return null;
+  const stored = await db.prepare(`
+    SELECT p.public_key AS publicKey,p.sign_count AS counter,m.id AS memberId,1 AS bootstrap
+    FROM passkeys p JOIN passkey_accounts a ON a.admin_id=p.admin_id
+    JOIN workspace_members m ON m.bootstrap_admin_id=p.admin_id
+    WHERE p.id=?1 AND p.origin=?2 AND a.user_handle=?3 AND m.role='owner' AND m.status='active'
+    UNION ALL
+    SELECT p.public_key,p.sign_count,m.id,0
+    FROM workspace_member_passkeys p JOIN workspace_members m ON m.id=p.member_id
+    WHERE p.id=?1 AND p.origin=?2 AND p.member_id=?3 AND m.status='active'
+    LIMIT 1`).bind(value.id,origin,userHandle)
+    .first<{ publicKey: string; counter: number; memberId: string; bootstrap: number }>();
+  if (!stored) return null;
   const response: AuthenticationResponseJSON = {
     ...value, response: { authenticatorData, clientDataJSON, signature, userHandle }, clientExtensionResults: {}
   };
   let counter;
   try {
-    if (!isSameOriginClient(clientDataJSON)) return false;
+    if (!isSameOriginClient(clientDataJSON)) return null;
     const result = await verifyAuthenticationResponse({
       response, expectedChallenge: pending.challenge, expectedOrigin: origin, expectedRPID: new URL(origin).hostname,
       requireUserVerification: true, credential: { id: value.id, publicKey: isoBase64URL.toBuffer(stored.publicKey), counter: stored.counter }
     });
-    if (!result.verified) return false;
+    if (!result.verified) return null;
     counter = result.authenticationInfo.newCounter;
   } catch {
-    return false;
+    return null;
   }
-  const updated = await db.prepare(`UPDATE passkeys SET sign_count = ? WHERE id = ? AND origin = ? AND sign_count = ? AND public_key = ?`)
-    .bind(counter, value.id, origin, stored.counter, stored.publicKey).run();
-  return updated.meta.changes === 1;
+  const table = stored.bootstrap ? 'passkeys' : 'workspace_member_passkeys';
+  const updated = await db.prepare(`UPDATE ${table} SET sign_count=? WHERE id=? AND origin=? AND sign_count=? AND public_key=? RETURNING id`)
+    .bind(counter,value.id,origin,stored.counter,stored.publicKey).first();
+  return updated ? stored.memberId : null;
 }
 
 export async function removePasskey(db: D1Database, origin: string, id: unknown, password: unknown, accessHash: string) {

@@ -5,8 +5,10 @@ import { isLocale, t } from '$lib/i18n';
 import { persistLocale } from '$lib/server/auth';
 
 export const POST: RequestHandler = async ({ request, locals, cookies, url }) => {
-  const next = (await readForm(request, locals.locale)).get('locale');
+  const form = await readForm(request, locals.locale);
+  const next = form.get('locale');
   if (!isLocale(next)) error(400, t(locals.locale, 'error.invalidForm'));
   persistLocale(cookies, next, url.protocol === 'https:');
-  redirect(303, locals.setupComplete ? '/login' : '/setup');
+  if (!locals.setupComplete) redirect(303, '/setup');
+  redirect(303, form.get('returnTo') === '/join' ? '/join' : '/login');
 };

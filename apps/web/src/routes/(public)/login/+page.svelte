@@ -55,4 +55,9 @@
   {:else}
     {@render accessKeyForm()}
   {/if}
+  <p class="join-link"><a href="/join">{t(data.locale, 'team.useInvitation')}</a></p>
 </AuthShell>
+
+<style>
+  .join-link { margin-block-start: 0.85rem; }
+</style>
