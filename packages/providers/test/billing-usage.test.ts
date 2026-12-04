@@ -70,7 +70,8 @@ for (const example of fixtures) {
       if(example.id==='algolia'&&String(url)!==example.url)return Response.json({})
       return new Response(body,{headers:{'Content-Type':'application/json'}})
     })
-    assert.equal(reads,example.id === 'railway' || example.id === 'mailjet' ? 6 : example.id==='algolia' ? 2 : 1)
+    const expectedReads = {railway:6,mailjet:8,algolia:2,grafana:1}
+    assert.equal(reads,expectedReads[example.id])
     assert.deepEqual(result.map(row => [row.metricId,row.value,row.unit,row.kind,row.currency,row.periodStart,row.periodEnd]),
       example.metrics.map(([id,...values]) => [example.id + '.' + id,...values]))
     for (const row of result) {

@@ -81,5 +81,9 @@
   "abuse_profile_duration_ui_ms": "UI 프로파일 시간 (악용)",
   "client_discard_profile_duration_ui_ms": "UI 프로파일 시간 (클라이언트에서 폐기)",
   "cardinality_limited_profile_duration_ui_ms": "UI 프로파일 시간 (카디널리티 제한)",
-  "apiRegion": "API 리전(us 또는 de, 선택 사항)"
+  "apiRegion": "API 리전(us 또는 de, 선택 사항)",
+  "api_stats_request_limit": "통계 API 요청 한도",
+  "api_stats_requests_remaining": "관측 시점의 통계 API 남은 요청 수",
+  "api_stats_concurrent_limit": "통계 API 동시 요청 한도",
+  "api_stats_concurrent_remaining": "관측 시점의 통계 API 동시 요청 여유분"
 }

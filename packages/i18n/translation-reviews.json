@@ -238,7 +238,7 @@
     ]
   },
   "provider/sentry": {
-    "revision": "a0dd71a917741597d26306f867f670186701d3330e29e93d0ea81def082e4d1d",
+    "revision": "972a344f72e51e063c5bc2799a62fabc00edf64f160e2eb3c32f0db831301fac",
     "locales": [
       "de",
       "es",
@@ -420,7 +420,7 @@
     ]
   },
   "provider/mailjet": {
-    "revision": "80930ea1ce414dd55a7c134fa93a59b0ba7d836a57a77886d7f1ae0a00fece8e",
+    "revision": "50fa5419a91ef03cdd6bcc56f1fb13e4b4e55c84565967f9ef0f0691fa507218",
     "locales": [
       "de",
       "es",

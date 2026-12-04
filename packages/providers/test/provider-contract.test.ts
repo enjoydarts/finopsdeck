@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {discoverConnectionCapabilities,findProviderContract,providerCatalog,providerLocales,providerText} from '../src/public.ts'
+import {discoverConnectionCapabilities,findProviderContract,findProviderDashboard,providerCatalog,providerLocales,providerText} from '../src/public.ts'
 import {providerHistoryCadence,providerHistoryFloor,syncProviderPage} from '../src/index.ts'
 import {counterDelta,validateMetricObservation} from '../../plugin-sdk/src/metric-definitions.ts'
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
@@ -247,6 +247,44 @@ test('email provider capabilities expose evidence by source without upgrading bi
     {id:'mailersend-domains',status:'unavailable',error:'unauthorized'},{id:'domain/sample/mailersend-domain-analytics',status:'available'}
   ]},'history')
   assert.deepEqual([mailersend.usage,mailersend.resources,mailersend.historicalUsage],['supported','permission_required','supported'])
+})
+
+test('Mailjet campaign metrics are current resource observations with separate history and billing evidence',()=>{
+  const contract=findProviderContract('mailjet')!
+  assert.equal(contract.verificationByCapability.resources,'experimental')
+  const dashboard=findProviderDashboard('mailjet')!
+  const resources=dashboard.sections.find(({id})=>id==='resources')!
+  const campaigns=contract.metrics.filter(({key})=>key.startsWith('mailjet.campaign_messages_')||key==='mailjet.sent_campaigns_count')
+  assert.equal(campaigns.length,5)
+  for(const {key,scope,grain,capabilities,sourceDocsUrl} of campaigns){
+    assert.deepEqual([scope,grain,capabilities.history,capabilities.forecast],['resource','instant',false,false])
+    assert.match(sourceDocsUrl??'',/get_v3_campaignoverview$/)
+    assert.ok(resources.metrics.some(metric=>metric.id===key))
+  }
+  const evidence=discoverConnectionCapabilities('mailjet',{observations:[],sources:[
+    {id:'mailjet-sent-campaigns-count',status:'available'},
+    {id:'mailjet-sent-campaign-activity',status:'no_data'}
+  ]})
+  assert.deepEqual([evidence.usage,evidence.resources,evidence.historicalUsage,evidence.quotas,evidence.billing],
+    ['supported','supported','unknown','unknown','unknown'])
+})
+
+test('Sentry Stats API rate samples cannot establish ingestion, resource inventory, history or product quotas',()=>{
+  const contract=findProviderContract('sentry')!
+  const dashboard=findProviderDashboard('sentry')!
+  const rateMetrics=contract.metrics.filter(({key})=>key.startsWith('sentry.api_stats_'))
+  assert.equal(rateMetrics.length,4)
+  for(const {key,scope,grain,capabilities,sourceDocsUrl} of rateMetrics){
+    assert.deepEqual([scope,grain,capabilities.history,capabilities.forecast],['resource','instant',false,false])
+    assert.equal(sourceDocsUrl,'https://docs.sentry.io/api/ratelimits/')
+    assert.equal(dashboard.sections.find(({id})=>id==='resources')?.metrics.find(({id})=>id===key)?.chart,'point')
+  }
+  const sample:ProviderObservation={metricId:'sentry.api_stats_requests_remaining',kind:'gauge',unit:'requests',
+    value:'0',resourceId:'organization/example/accessible-projects',coverage:'resource',source:'api',quality:'actual',
+    observedAt:'2026-12-04T00:00:00Z',resetAt:'2026-12-04T00:01:00Z'}
+  const evidence=discoverConnectionCapabilities('sentry',{observations:[sample],sources:[{id:'sentry-api-stats-rate',status:'available'}]})
+  assert.deepEqual([evidence.usage,evidence.resources,evidence.historicalUsage,evidence.quotas,evidence.billing],
+    ['unknown','unknown','unknown','unknown','unknown'])
 })
 
 test('CircleCI, GitLab and Sentry retain separate source outcomes and planned financial axes', () => {

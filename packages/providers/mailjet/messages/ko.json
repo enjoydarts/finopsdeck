@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "인증한 Mailjet API 키의 이메일 통계와 연락처 수입니다.",
+  "description": "이 API 키의 발송 통계와 연락처 수입니다. 발송 완료 캠페인 최대 50개의 배달 및 반응 세부 정보를 제공합니다.",
   "permissions": "공개 키와 비밀 키를 입력하세요. 미국 인프라를 사용하는 계정은 us를 입력하세요. 기본 호스트는 비워 두거나 eu를 입력하세요. 이 키로 이메일을 보낼 수도 있습니다. 하위 계정은 각각 연결하세요.",
   "keyId": "공개 API 키",
   "apiKey": "비공개 API 키",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "발송일별 최초 열람 또는 클릭까지 걸린 총시간",
   "contacts_count": "이 키로 볼 수 있는 연락처 수",
   "contact_lists_count": "이 키로 볼 수 있는 연락처 목록 수",
-  "visible_api_keys_count": "이 키로 볼 수 있는 API 키 수"
+  "visible_api_keys_count": "이 키로 볼 수 있는 API 키 수",
+  "sent_campaigns_count": "이 키로 볼 수 있는 발송 완료 캠페인 수",
+  "campaign_messages_processed": "캠페인 · 처리된 메시지 수",
+  "campaign_messages_delivered": "캠페인 · 배달된 메시지 수",
+  "campaign_messages_opened": "캠페인 · 열린 메시지 수",
+  "campaign_messages_clicked": "캠페인 · 클릭된 메시지 수"
 }

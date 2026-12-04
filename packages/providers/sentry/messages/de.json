@@ -81,5 +81,9 @@
   "abuse_profile_duration_ui_ms": "UI-Profildauer (Missbrauch)",
   "client_discard_profile_duration_ui_ms": "UI-Profildauer (vom Client verworfen)",
   "cardinality_limited_profile_duration_ui_ms": "UI-Profildauer (kardinalitätsbegrenzt)",
-  "apiRegion": "API-Region (us oder de, optional)"
+  "apiRegion": "API-Region (us oder de, optional)",
+  "api_stats_request_limit": "Anfragelimit der Statistik-API",
+  "api_stats_requests_remaining": "Verbleibende Anfragen der Statistik-API zum Messzeitpunkt",
+  "api_stats_concurrent_limit": "Limit gleichzeitiger Anfragen der Statistik-API",
+  "api_stats_concurrent_remaining": "Freie Plätze für gleichzeitige Anfragen der Statistik-API zum Messzeitpunkt"
 }

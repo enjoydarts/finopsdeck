@@ -192,3 +192,63 @@ test('an empty authorized history page records availability and a later denial r
   assert.deepEqual(JSON.parse(String(connection?.collection_sources)),['usage_cost','inference_usage_cost','credit_balances']
     .map(id => ({id,status:'unavailable',error:'unauthorized'})));
 });
+
+test('Sentry keeps the Stats API response receipt and retires headroom only after a valid replacement', async (t) => {
+  let now = morning, clock = morning;
+  t.mock.method(Date,'now',() => now);
+  const {sqlite,env,sent,add,snapshot} = fixture();
+  using close = { [Symbol.dispose]:() => sqlite.close() };
+  const encryptionKey = createToken();
+  env.DATA_ENCRYPTION_KEY_V1 = encryptionKey;
+  add('sentry');
+  sqlite.exec("UPDATE connections SET provider_id='sentry' WHERE id='sentry'");
+  const encrypted = await encryptCredentials(encryptionKey,'sentry',{organization:'fixture-org',apiKey:'fixture-key'});
+  sqlite.prepare('INSERT INTO credentials VALUES (?,?)').run('sentry',encrypted);
+  let mode = 'reported';
+  t.mock.method(globalThis,'fetch',async (input:URL) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/projects/')) {
+      const endLink = new URL(url);
+      endLink.searchParams.set('cursor','0:0:0');
+      return Response.json([],{headers:{Link:'<' + endLink.href + '>; rel="next"; results="false"'}});
+    }
+    const start = url.searchParams.get('start'), end = url.searchParams.get('end');
+    const body = {start,end,intervals:[start],groups:[]};
+    if (url.searchParams.get('category') !== 'error') return Response.json(body);
+    if (mode === 'failed') return Response.json({...body,partial:true});
+    if (mode === 'missing') return Response.json(body);
+    clock = now + 1_000;
+    const stream = new ReadableStream<Uint8Array>({pull(controller) {
+      clock = now + 15_000;
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+      controller.close();
+    }},{highWaterMark:0});
+    return new Response(stream,{headers:{'Content-Type':'application/json','X-Sentry-Rate-Limit-Limit':'100',
+      'X-Sentry-Rate-Limit-Remaining':'0','X-Sentry-Rate-Limit-Reset':'1795950060'}});
+  });
+  const collect = async () => {
+    clock = now;
+    assert.equal(await enqueueConnection(env,'sentry',true),'queued');
+    await runCollection(env,sent.shift(),() => new Date(clock).toISOString());
+  };
+  const metrics = () => snapshot(`SELECT metric_id,resource_id,observed_at,reset_at,value,coverage
+    FROM metric_current WHERE metric_id GLOB 'sentry.api_stats_*' ORDER BY metric_id`);
+  const measurements = [['sentry.api_stats_request_limit','100'],['sentry.api_stats_requests_remaining','0']]
+    .map(([metric_id,value]) => ({metric_id,resource_id:'organization/fixture-org/accessible-projects',coverage:'resource',
+      observed_at:'2026-11-29T11:00:01.000Z',reset_at:'2026-11-29T11:01:00.000Z',value}));
+  await collect();
+  assert.deepEqual(metrics(),measurements);
+  assert.deepEqual(snapshot('SELECT last_collected_at FROM connections'),[{last_collected_at:'2026-11-29T11:00:15.000Z'}]);
+  assert.deepEqual(snapshot('SELECT * FROM quota_windows'),[]);
+
+  now += 3_600_000;
+  mode = 'failed';
+  await collect();
+  assert.deepEqual(metrics(),measurements);
+
+  now += 3_600_000;
+  mode = 'missing';
+  await collect();
+  assert.deepEqual(metrics(),[]);
+  assert.deepEqual(snapshot('SELECT metric_id FROM observations ORDER BY metric_id'),measurements.map(({metric_id})=>({metric_id})));
+});

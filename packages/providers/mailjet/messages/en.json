@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "Mailjet statistics and contact counts for the authenticated API key.",
+  "description": "Statistics and contact counts for this API key. Delivery and engagement details cover up to 50 sent campaigns.",
   "permissions": "Enter the public and private keys. Set the API region to us for accounts on US infrastructure. Leave it blank or use eu for the default host. The keys can also send email. Connect each subaccount separately.",
   "keyId": "Public API key",
   "apiKey": "Private API key",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "Total first-open or first-click delay by send date",
   "contacts_count": "Contacts visible to this key",
   "contact_lists_count": "Contact lists visible to this key",
-  "visible_api_keys_count": "API keys visible to this key"
+  "visible_api_keys_count": "API keys visible to this key",
+  "sent_campaigns_count": "Sent campaigns visible to this key",
+  "campaign_messages_processed": "Campaign · Messages processed",
+  "campaign_messages_delivered": "Campaign · Messages delivered",
+  "campaign_messages_opened": "Campaign · Messages opened",
+  "campaign_messages_clicked": "Campaign · Messages clicked"
 }

@@ -81,5 +81,9 @@
   "abuse_profile_duration_ui_ms": "Profile duration UI (abuse)",
   "client_discard_profile_duration_ui_ms": "Profile duration UI (client discard)",
   "cardinality_limited_profile_duration_ui_ms": "Profile duration UI (cardinality limited)",
-  "apiRegion": "API region (us or de, optional)"
+  "apiRegion": "API region (us or de, optional)",
+  "api_stats_request_limit": "Stats API request ceiling",
+  "api_stats_requests_remaining": "Stats API requests remaining at observation",
+  "api_stats_concurrent_limit": "Stats API concurrent request ceiling",
+  "api_stats_concurrent_remaining": "Stats API concurrent requests available at observation"
 }

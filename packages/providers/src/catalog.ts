@@ -376,7 +376,7 @@ export const providerCatalog: readonly Manifest[] = [
   manifest(algoliaDefinition),
   manifest({
     id:'mailjet', name:'Mailjet', category:'email', docsUrl:'https://dev.mailjet.com/docs/email-api/statistics/key-performance-stats',
-    origin:['https://api.mailjet.com','https://api.us.mailjet.com'], capabilities:['usage'], auth:'basic', risk:'broad',maxRequests:6,
+    origin:['https://api.mailjet.com','https://api.us.mailjet.com'], capabilities:['usage'], auth:'basic', risk:'broad',maxRequests:8,
     fields:[{id:'keyId',kind:'text',labelKey:'keyId',required:true},apiKey,{id:'apiRegion',kind:'text',labelKey:'apiRegion',required:false}],
     metrics:[['lifetime_messages_sent','emails','counter']]
   }),

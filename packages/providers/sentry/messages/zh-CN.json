@@ -81,5 +81,9 @@
   "abuse_profile_duration_ui_ms": "UI 性能分析时长 (滥用)",
   "client_discard_profile_duration_ui_ms": "UI 性能分析时长 (客户端丢弃)",
   "cardinality_limited_profile_duration_ui_ms": "UI 性能分析时长 (基数限制)",
-  "apiRegion": "API 区域（us 或 de，可选）"
+  "apiRegion": "API 区域（us 或 de，可选）",
+  "api_stats_request_limit": "统计 API 请求上限",
+  "api_stats_requests_remaining": "观测时的统计 API 剩余请求数",
+  "api_stats_concurrent_limit": "统计 API 并发请求上限",
+  "api_stats_concurrent_remaining": "观测时的统计 API 剩余并发配额"
 }

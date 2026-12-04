@@ -7,6 +7,15 @@ import {clickHouseCloudMetrics} from '../clickhouse_cloud/metrics.ts'
 import {posthogHistoryMetrics} from '../posthog/history-meters.ts'
 
 const layouts = new Map<string, ProviderDashboardLayout>([
+  ['sentry',{
+    charts:{'sentry.api_stats_request_limit':'point','sentry.api_stats_requests_remaining':'point',
+      'sentry.api_stats_concurrent_limit':'point','sentry.api_stats_concurrent_remaining':'point'}
+  }],
+  ['mailjet',{
+    sections:[{id:'resources',label:'resources',metricIds:['mailjet.sent_campaigns_count',
+      'mailjet.campaign_messages_processed','mailjet.campaign_messages_delivered',
+      'mailjet.campaign_messages_opened','mailjet.campaign_messages_clicked']}]
+  }],
   ['posthog',{
     sections:[{id:'usage',label:'usage',metricIds:posthogHistoryMetrics.map(([key]) => 'posthog.' + key)}]
   }],

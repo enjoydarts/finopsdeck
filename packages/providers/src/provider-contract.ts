@@ -68,6 +68,7 @@ const hyperstackResources = ['hyperstack-active-billing-usage','hyperstack-inact
 const sentryStatsSources = ['sentry-attachment-bytes','sentry-attachment-count','sentry-event-count','sentry-profile-duration','sentry-profile-duration-ui']
 const gitlabUsageSources = ['gitlab-monthly-compute','gitlab-project-compute','gitlab-subscription-credits','gitlab-subscription-credit-days']
 const mailjetStatsSources = ['mailjet-key-lifetime','mailjet-key-event-day','mailjet-key-message-day']
+const mailjetCampaignSources = ['mailjet-sent-campaigns-count','mailjet-sent-campaign-activity']
 const birdDailySources=[
   ...['sms','call','leg','conversation','email','flow','invocation','step'].map(item=>'bird-legacy-'+item),
   ...['sms-out','sms-in','whatsapp-out','whatsapp-in','amb-out','amb-in','amb-conversations','email-out'].map(item=>'bird-workspace-'+item)
@@ -217,8 +218,8 @@ const billingSources: Readonly<Record<string,Partial<Record<CapabilityKey,readon
     usage:['/v4/account/transfer'],quotas:['/v4/account/transfer']},
   mailgun:{usage:[...mailgunSources.usage,...mailgunSources.quotas,'mailgun-subaccounts'],
     historicalUsage:mailgunSources.usage,quotas:mailgunSources.quotas},
-  mailjet:{usage:[...mailjetStatsSources,'mailjet-contacts-count','mailjet-contact-lists-count','mailjet-visible-keys-count'],
-    historicalUsage:mailjetStatsSources.slice(1)},
+  mailjet:{usage:[...mailjetStatsSources,...mailjetCampaignSources,'mailjet-contacts-count','mailjet-contact-lists-count','mailjet-visible-keys-count'],
+    historicalUsage:mailjetStatsSources.slice(1),resources:mailjetCampaignSources},
   mailersend:{usage:['mailersend-account','mailersend-api-quota','mailersend-daily-analytics','mailersend-domain-analytics'],
     quotas:['mailersend-account','mailersend-api-quota'],resources:['mailersend-domains'],
     historicalUsage:['mailersend-daily-analytics','mailersend-domain-analytics']},
@@ -354,7 +355,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       scope:key.endsWith('_event_count')||key.startsWith('vertical_')||key.startsWith('subaccount_')||key.startsWith('master_feature_')?
         'resource':'account',aggregation:historical?'sum':'last',sourceDocsUrl}
   }
-  if (provider.id === 'sentry') return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
+  if (provider.id === 'sentry') {
+    if (key.startsWith('api_stats_')) return {...fallback,scope:'resource',grain:'instant',
+      sourceDocsUrl:'https://docs.sentry.io/api/ratelimits/'}
+    return {...fallback,scope:'unknown',grain:'daily',history:true,aggregation:'none',sourceDocsUrl:provider.docsUrl}
+  }
   if (provider.id==='telnyx') {
     const daily=key.startsWith('daily_'),invoice=key==='invoice_paid'
     return {...fallback,scope:daily||invoice||key.startsWith('managed_')?'resource':'account',
@@ -371,9 +376,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
   }
   if (provider.id === 'mailjet') {
     const daily=key.startsWith('daily_')
+    const campaigns=key==='sent_campaigns_count'||key.startsWith('campaign_messages_')
     const stats=daily||key.startsWith('lifetime_')
     return {...fallback,scope:'resource',grain:daily?'daily':'instant',history:daily,aggregation:daily?'none':'last',
-      sourceDocsUrl:stats?provider.docsUrl:'https://dev.mailjet.com/docs/api-reference'}
+      sourceDocsUrl:campaigns?'https://dev.mailjet.com/openapi/openapi-mailjet/statistics/get_v3_campaignoverview':
+        stats?provider.docsUrl:'https://dev.mailjet.com/docs/api-reference'}
   }
   if (provider.id === 'mailersend') {
     const dailyAnalytics=key==='daily_event_count'||key==='domain_daily_event_count'
@@ -674,7 +681,7 @@ export function findProviderContract(id: string): ProviderContract | undefined {
   }
   if (organizationBillingProviders.has(id) || expansionById.get(id)?.resources || id==='algolia' || id==='sendgrid' ||
     ['aws','oci','qdrant','circleci','cloudflare','gitlab','heroku','supabase','upstash','neon','vercel','hetzner','sentry','postmark',
-      'betterstack','brevo','bunny','cloudinary','deepseek','elevenlabs','fal','mailersend','mistral','moonshot','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
+      'betterstack','brevo','bunny','cloudinary','deepseek','elevenlabs','fal','mailersend','mailjet','mistral','moonshot','railway','resend','turso','twilio'].includes(id)) capabilities.resources = 'supported'
   if (provider.metrics.some(metric => priceMetrics.has(metric.id))) capabilities.pricing = 'supported'
   if (id === 'vercel' || id === 'fal') capabilities.nativeFocus = 'supported'
   if (id === 'ionos_cloud' || id === 'scaleway' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') {
@@ -922,6 +929,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     if (['money','money_per_hour','money_per_minute','money_per_unit'].includes(point.unit) && !point.currency) continue
     if (point.source !== 'api' || !provider.metrics.some(metric => metric.id === point.metricId && metric.kind === point.kind)) continue
     if (point.metricId === 'vultr.pending_charges') continue
+    if (point.metricId.startsWith('sentry.api_stats_')) continue
     if (id==='compute_network'&&['model_available','catalog_model_count','remaining_credits','deposited_credits'].includes(point.metricId.slice(id.length+1))){
       if(point.coverage==='resource')states.resources='supported'
       continue

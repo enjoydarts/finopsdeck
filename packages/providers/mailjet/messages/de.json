@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "Mailjet-Statistiken und Kontaktzahlen für den verwendeten API-Schlüssel.",
+  "description": "Statistiken und Kontaktzahlen für diesen API-Schlüssel. Zustellung und Interaktionen für bis zu 50 versendete Kampagnen.",
   "permissions": "Geben Sie den öffentlichen und den privaten Schlüssel ein. Für US-Konten verwenden Sie us. Für den Standardhost lassen Sie die Region leer oder wählen eu. Die Schlüssel erlauben auch den E-Mail-Versand. Verbinden Sie jedes Unterkonto separat.",
   "keyId": "Öffentlicher API-Schlüssel",
   "apiKey": "Privater API-Schlüssel",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "Gesamtzeit bis zur ersten Öffnung oder zum ersten Klick nach Versandtag",
   "contacts_count": "Für diesen Schlüssel sichtbare Kontakte",
   "contact_lists_count": "Für diesen Schlüssel sichtbare Kontaktlisten",
-  "visible_api_keys_count": "Für diesen Schlüssel sichtbare API-Schlüssel"
+  "visible_api_keys_count": "Für diesen Schlüssel sichtbare API-Schlüssel",
+  "sent_campaigns_count": "Mit diesem Schlüssel sichtbare versendete Kampagnen",
+  "campaign_messages_processed": "Kampagne · Verarbeitete Nachrichten",
+  "campaign_messages_delivered": "Kampagne · Zugestellte Nachrichten",
+  "campaign_messages_opened": "Kampagne · Geöffnete Nachrichten",
+  "campaign_messages_clicked": "Kampagne · Nachrichten mit Klicks"
 }

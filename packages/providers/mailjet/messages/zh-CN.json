@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "当前 Mailjet API 密钥的邮件统计和联系人数。",
+  "description": "此 API 密钥的邮件统计和联系人数量。可查看最多 50 个已发送营销活动的送达与互动数据。",
   "permissions": "输入公钥和私钥。使用美国基础设施的账户请填写 us；使用默认主机请留空或填写 eu。这组密钥也可用于发送邮件。请分别连接每个子账户。",
   "keyId": "公开 API 密钥",
   "apiKey": "私有 API 密钥",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "按发送日期统计的首次打开或点击总延迟时间",
   "contacts_count": "此密钥可见的联系人数",
   "contact_lists_count": "此密钥可见的联系人列表数",
-  "visible_api_keys_count": "此密钥可见的 API 密钥数"
+  "visible_api_keys_count": "此密钥可见的 API 密钥数",
+  "sent_campaigns_count": "此密钥可见的已发送营销活动数",
+  "campaign_messages_processed": "营销活动 · 已处理的邮件数",
+  "campaign_messages_delivered": "营销活动 · 已送达的邮件数",
+  "campaign_messages_opened": "营销活动 · 已打开的邮件数",
+  "campaign_messages_clicked": "营销活动 · 被点击的邮件数"
 }

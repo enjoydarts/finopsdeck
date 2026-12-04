@@ -28,6 +28,33 @@ function quantity(value:unknown){
   return parsed
 }
 const metric=(q:Query,category:string,outcome:string)=>outcome+'_'+(q.categories[0]==='attachment'?q.suffix:category+'_'+q.suffix)
+const [requestLimit,requestsRemaining,concurrentLimit,concurrentRemaining]=[
+  'api_stats_request_limit','api_stats_requests_remaining','api_stats_concurrent_limit','api_stats_concurrent_remaining'
+] as const
+const apiRateMetricIds=[requestLimit,requestsRemaining,concurrentLimit,concurrentRemaining].map(id=>'sentry.'+id)
+const apiRateSource='sentry-api-stats-rate'
+const latestResetSecond=253_402_300_799 // 9999-12-31T23:59:59Z
+
+function rateHeader(headers:Headers,name:string):number|undefined{
+  const value=headers.get('X-Sentry-Rate-Limit-'+name)
+  if(value===null||!/^\d{1,16}$/.test(value))return undefined
+  const count=Number(value)
+  return Number.isSafeInteger(count)?count:undefined
+}
+function apiRateMetrics(headers:Headers,receivedAt:string):RawMetric[]{
+  const points:RawMetric[]=[],scope={coverage:'resource',completeness:'unknown'} as const
+  const limit=rateHeader(headers,'Limit'),remaining=rateHeader(headers,'Remaining'),reset=rateHeader(headers,'Reset')
+  if(limit!==undefined && remaining!==undefined && remaining<=limit && reset!==undefined &&
+    reset<=latestResetSecond && reset*1000>Date.parse(receivedAt)){
+    const details={...scope,resetAt:new Date(reset*1000).toISOString()}
+    points.push([requestLimit,String(limit),details],[requestsRemaining,String(remaining),details])
+  }
+  const concurrent=rateHeader(headers,'ConcurrentLimit'),slots=rateHeader(headers,'ConcurrentRemaining')
+  if(concurrent!==undefined && slots!==undefined && slots<=concurrent){
+    points.push([concurrentLimit,String(concurrent),scope],[concurrentRemaining,String(slots),scope])
+  }
+  return points
+}
 function boundary(value:unknown){
   if(typeof value!=='string'||/\.\d*[1-9]/.test(value))return invalid()
   return instant(value)
@@ -87,14 +114,30 @@ async function reportSet(manifest:Manifest,values:Credentials,resourceId:string,
   const parts:CollectionPage[]=[]
   const read=async(query:Query):Promise<CollectionPage>=>{
     const adapter=sentryReport(query,project),id=resourceId+'/'+query.id
+    const fetcher=options.fetcher??fetch
+    // The combined event-count response is the one current sample for this caller and endpoint.
+    const captureRate=!project && options.date===undefined && query.id==='sentry-event-count'
+    let receipt:{headers:Headers;observedAt:string}|undefined
+    const readResponse:typeof fetch=async(input,init)=>{
+      const response=await fetcher(input,init)
+      if(response.status===200)receipt={headers:response.headers,observedAt:instant(options.receivedAt?.()??now,true)}
+      return response
+    }
     try{
-      const data=await createProviderHttp(manifest,adapter,values,options.fetcher??fetch,undefined,asOf).get()
+      const data=await createProviderHttp(manifest,adapter,values,captureRate?readResponse:fetcher,undefined,asOf).get()
       const raw=adapter.decode(checked(data),{manifest,asOf,resourceId})
       const observedAt=instant(options.receivedAt?.()??now,true)
       const points=raw.length?observations({manifest,asOf:observedAt,resourceId},raw):[]
-      const source:CollectionSource={id,status:points.length?'available':'no_data'}
+      const sources:CollectionSource[]=[{id,status:points.length?'available':'no_data'}]
       const metricIds=query.categories.flatMap(category=>sentryOutcomes.map(outcome=>'sentry.'+metric(query,category,outcome)))
-      return {observations:points,sources:[source],refreshResourceMetrics:options.date?[]:[{resourceId,metricIds}]}
+      const refreshResourceMetrics=options.date?[]:[{resourceId,metricIds}]
+      if(receipt){
+        const rate=apiRateMetrics(receipt.headers,receipt.observedAt)
+        if(rate.length)points.push(...observations({manifest,asOf:receipt.observedAt,resourceId},rate))
+        sources.push({id:apiRateSource,status:rate.length?'available':'no_data'})
+        refreshResourceMetrics.push({resourceId,metricIds:apiRateMetricIds})
+      }
+      return {observations:points,sources,refreshResourceMetrics}
     }catch(cause){return failure(id,cause)}
   }
   for(let i=0;i<sentryQueries.length;i+=2){

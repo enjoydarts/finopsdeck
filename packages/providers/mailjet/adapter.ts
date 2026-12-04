@@ -1,7 +1,7 @@
-import {decimal,instant,object,previousUtcDay,ProviderError} from '../../plugin-sdk/src/index.ts'
-import {mailjetRoutes} from '../../plugin-sdk/src/mailjet.ts'
+import {decimal,instant,JsonNumber,object,previousUtcDay,ProviderError} from '../../plugin-sdk/src/index.ts'
+import {mailjetRoutes,mailjetSentCampaignPageLimit} from '../../plugin-sdk/src/mailjet.ts'
 import type {Adapter,RawMetric,ReadContext} from '../src/collectors.ts'
-import {messageFields} from './definition.ts'
+import {campaignMessageFields,messageFields} from './definition.ts'
 
 const events=['EventClickedCount','EventOpenedCount','EventSpamCount','EventUnsubscribedCount','EventWorkflowExitedCount']
 const delays=['EventOpenDelay','EventClickDelay']
@@ -71,16 +71,42 @@ function daily(timing:'event'|'message'):Adapter{
     history:'day',window:'previous_utc_day_mailjet',allowEmpty:true,refreshMetrics:['daily_'+timing+'_count','daily_'+timing+'_delay_seconds'],
     decode:(body,ctx)=>stats(body,ctx,timing)}
 }
-function countOnly(path:string,metric:string,source:string):Adapter{
+function campaignInteger(value:unknown):string{
+  if(!(value instanceof JsonNumber))fail()
+  return decimal(value,true)
+}
+function countOnly(path:string,metric:string,source:string,integer=(value:unknown)=>decimal(value,true)):Adapter{
   return {auth:'mailjet',path,source,refreshMetrics:[metric],optionalPermission:true,decode(body){
     keys(body,outerFields)
-    const total=decimal(body.Total,true)
-    const count=decimal(body.Count,true)
+    const total=integer(body.Total)
+    const count=integer(body.Count)
     if(!Array.isArray(body.Data)||body.Data.length||count!=='0'&&count!==total)fail()
     return [[metric,total,{coverage:'resource',resourceId:'authenticated-key'}]]
   }}
 }
+const sentCampaignActivity:Adapter={auth:'mailjet',path:mailjetRoutes.sentCampaigns,source:'mailjet-sent-campaign-activity',
+  optionalPermission:true,allowEmpty:true,refreshMetrics:campaignMessageFields.map(([,metric])=>metric),decode(body){
+    keys(body,outerFields)
+    if(!Array.isArray(body.Data)||body.Data.length>mailjetSentCampaignPageLimit)fail()
+    // Both envelope counts describe this page when countOnly is absent.
+    const length=String(body.Data.length)
+    if(campaignInteger(body.Count)!==length||campaignInteger(body.Total)!==length)fail()
+    const campaigns=new Set<string>()
+    const metrics:RawMetric[]=[]
+    for(const item of body.Data){
+      const row=object(item)
+      const id=campaignInteger(row.ID)
+      if(row.IDType!=='Campaign'||id==='0'||campaigns.has(id))fail()
+      campaigns.add(id)
+      const resourceId='campaign/'+id
+      for(const [key,metric] of campaignMessageFields){
+        if(Object.hasOwn(row,key))metrics.push([metric,campaignInteger(row[key]),{coverage:'resource',resourceId}])
+      }
+    }
+    return metrics
+  }}
 export const mailjetSupplemental=[daily('event'),daily('message'),
   countOnly(mailjetRoutes.contacts,'contacts_count','mailjet-contacts-count'),
   countOnly(mailjetRoutes.lists,'contact_lists_count','mailjet-contact-lists-count'),
-  countOnly(mailjetRoutes.keys,'visible_api_keys_count','mailjet-visible-keys-count')]
+  countOnly(mailjetRoutes.keys,'visible_api_keys_count','mailjet-visible-keys-count'),
+  countOnly(mailjetRoutes.sentCampaignsCount,'sent_campaigns_count','mailjet-sent-campaigns-count',campaignInteger),sentCampaignActivity]

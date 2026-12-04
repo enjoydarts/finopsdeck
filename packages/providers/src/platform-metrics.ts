@@ -283,6 +283,8 @@ export const platformMetrics: Record<string, readonly Metric[]> = {
     ])
   ],
   sentry:[
+    ['api_stats_request_limit','requests','gauge'],['api_stats_requests_remaining','requests','gauge'],
+    ['api_stats_concurrent_limit','count','gauge'],['api_stats_concurrent_remaining','count','gauge'],
     ...sentryOutcomes.filter(outcome => outcome !== 'accepted' && outcome !== 'rate_limited').map((outcome): Metric => [outcome + '_attachment_bytes','bytes','period_total']),
     ...sentryOutcomes.map((outcome): Metric => [outcome + '_attachments','count','period_total']),
     ...sentryEventCategories.flatMap(category => sentryOutcomes.map((outcome): Metric => [outcome + '_' + category + '_events','count','period_total'])),

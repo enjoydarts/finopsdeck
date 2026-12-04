@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "Statistiche Mailjet e conteggi dei contatti per la chiave API autenticata.",
+  "description": "Statistiche e numero di contatti per questa chiave API. Include dati di consegna e interazione per un massimo di 50 campagne inviate.",
   "permissions": "Inserisci le chiavi pubblica e privata. Usa us per gli account ospitati negli Stati Uniti. Per il server predefinito lascia vuota la regione o inserisci eu. Le chiavi consentono anche di inviare email. Collega ogni sottoaccount separatamente.",
   "keyId": "Chiave API pubblica",
   "apiKey": "Chiave API privata",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "Tempo totale fino alla prima apertura o al primo clic per data di invio",
   "contacts_count": "Contatti visibili con questa chiave",
   "contact_lists_count": "Liste di contatti visibili con questa chiave",
-  "visible_api_keys_count": "Chiavi API visibili con questa chiave"
+  "visible_api_keys_count": "Chiavi API visibili con questa chiave",
+  "sent_campaigns_count": "Campagne inviate visibili con questa chiave",
+  "campaign_messages_processed": "Campagna · Messaggi elaborati",
+  "campaign_messages_delivered": "Campagna · Messaggi consegnati",
+  "campaign_messages_opened": "Campagna · Messaggi aperti",
+  "campaign_messages_clicked": "Campagna · Messaggi con clic"
 }

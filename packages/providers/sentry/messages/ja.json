@@ -81,5 +81,9 @@
   "abuse_profile_duration_ui_ms": "UIプロファイル時間 (不正利用)",
   "client_discard_profile_duration_ui_ms": "UIプロファイル時間 (クライアントによる破棄)",
   "cardinality_limited_profile_duration_ui_ms": "UIプロファイル時間 (カーディナリティ制限)",
-  "apiRegion": "API リージョン（us または de、省略可）"
+  "apiRegion": "API リージョン（us または de、省略可）",
+  "api_stats_request_limit": "統計 API のリクエスト上限",
+  "api_stats_requests_remaining": "観測時点の統計 API リクエスト残数",
+  "api_stats_concurrent_limit": "統計 API の同時リクエスト上限",
+  "api_stats_concurrent_remaining": "観測時点の統計 API 同時リクエスト空き枠"
 }

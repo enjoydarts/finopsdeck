@@ -8,6 +8,16 @@ const manifest=findProvider('sentry')!,org={organization:'my-org',apiKey:'fixtur
 const at='2026-11-30T12:00:00.000Z',start='2026-11-29T00:00:00.000Z',end='2026-11-30T00:00:00.000Z'
 const report=(q:URLSearchParams,n=12)=>({start,end,intervals:[start],groups:[{by:{category:q.get('category'),outcome:'accepted'},
   totals:{[q.get('field')!]:n},series:{[q.get('field')!]:[n]}}]})
+const apiRateSource='sentry-api-stats-rate'
+const apiRateMetricIds=['sentry.api_stats_request_limit','sentry.api_stats_requests_remaining',
+  'sentry.api_stats_concurrent_limit','sentry.api_stats_concurrent_remaining']
+const apiRateScope='organization/my-org/accessible-projects'
+const rateHeaders={'X-Sentry-Rate-Limit-Limit':'100','X-Sentry-Rate-Limit-Remaining':'0',
+  'X-Sentry-Rate-Limit-Reset':'1796040060','X-Sentry-Rate-Limit-ConcurrentLimit':'4',
+  'X-Sentry-Rate-Limit-ConcurrentRemaining':'0'}
+const apiRatePoints=(page:Awaited<ReturnType<typeof collectSentryAccountReports>>)=>
+  page.observations.filter(o=>apiRateMetricIds.includes(o.metricId))
+
 test('Sentry queries visible organization projects independently from inventory; narrow membership is never full organization usage',async()=>{
   const calls:string[]=[]
   const page=await collectSentryAccountReports(manifest,{...org,projectId:'99',apiRegion:'de'},at,{fetcher:async(input,init)=>{
@@ -16,9 +26,79 @@ test('Sentry queries visible organization projects independently from inventory;
     assert.equal(url.searchParams.get('start'),start);assert.equal(init?.redirect,'manual')
     return Response.json(report(url.searchParams))
   }})
-  assert.equal(calls.length,5);assert.equal(page.error,undefined);assert.equal(page.sources?.length,5)
+  assert.equal(calls.length,5);assert.equal(page.error,undefined);assert.equal(page.sources?.length,6)
   assert.ok(page.observations.length>0 && page.observations.every(p=>p.resourceId==='organization/my-org/accessible-projects' &&
     p.coverage==='resource' && p.completeness==='unknown' && !p.currency))
+})
+test('Sentry measures API headroom at receipt of the existing combined event-count response',async()=>{
+  const receipt='2026-11-30T12:00:01.000Z',resetAt='2026-11-30T12:01:00.000Z'
+  let clock=receipt,calls=0
+  const page=await collectSentryAccountReports(manifest,org,at,{receivedAt:()=>clock,fetcher:async input=>{
+    const q=new URL(String(input)).searchParams
+    calls++
+    if(q.get('category')!=='error')return Response.json(report(q),{headers:{...rateHeaders,'X-Sentry-Rate-Limit-Limit':'999'}})
+    const body=new ReadableStream<Uint8Array>({pull(controller){
+      clock='2026-11-30T12:01:01.000Z'
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(report(q))))
+      controller.close()
+    }},{highWaterMark:0})
+    return new Response(body,{headers:{'Content-Type':'application/json',...rateHeaders,'X-Sentry-Rate-Limits':'0:error:organization'}})
+  }})
+  assert.equal(calls,5)
+  assert.equal(page.error,undefined)
+  assert.deepEqual(apiRatePoints(page).map(({metricId,kind,unit,value,resourceId,coverage,completeness,observedAt,resetAt,periodStart,periodEnd})=>
+    ({metricId,kind,unit,value,resourceId,coverage,completeness,observedAt,resetAt,periodStart,periodEnd})),[
+    ['requests','100',resetAt],['requests','0',resetAt],['count','4',undefined],['count','0',undefined]
+  ].map(([unit,value,resetAt],index)=>({metricId:apiRateMetricIds[index],kind:'gauge',unit,value,resourceId:apiRateScope,
+    coverage:'resource',completeness:'unknown',observedAt:receipt,resetAt,periodStart:undefined,periodEnd:undefined})))
+  assert.deepEqual(page.sources?.find(s=>s.id===apiRateSource),{id:apiRateSource,status:'available'})
+  assert.deepEqual(page.refreshResourceMetrics?.find(s=>s.metricIds.includes(apiRateMetricIds[0]!)),
+    {resourceId:apiRateScope,metricIds:apiRateMetricIds})
+})
+test('Sentry validates API rate and concurrency headers as independent sets on a valid stats response',async()=>{
+  const cases:[
+    label:string,headers:Record<string,string>,expected:string[]
+  ][]=[
+    ['missing',{'X-Sentry-Rate-Limits':'0:error:organization'},[]],
+    ['remaining exceeds limit',{...rateHeaders,'X-Sentry-Rate-Limit-Remaining':'101'},apiRateMetricIds.slice(2)],
+    ['expired reset',{...rateHeaders,'X-Sentry-Rate-Limit-Reset':'1796040000'},apiRateMetricIds.slice(2)],
+    ['unrepresentable reset',{...rateHeaders,'X-Sentry-Rate-Limit-Reset':'253402300800'},apiRateMetricIds.slice(2)],
+    ['concurrent remaining missing',{'X-Sentry-Rate-Limit-Limit':'0','X-Sentry-Rate-Limit-Remaining':'0',
+      'X-Sentry-Rate-Limit-Reset':'1796040060','X-Sentry-Rate-Limit-ConcurrentLimit':'4'},apiRateMetricIds.slice(0,2)],
+  ]
+  for(const invalid of ['1.0','+1','-0','1e2','1, 1','9007199254740992']){
+    cases.push([invalid,{...rateHeaders,'X-Sentry-Rate-Limit-ConcurrentRemaining':invalid},apiRateMetricIds.slice(0,2)])
+  }
+  for(const [label,headers,expected] of cases){
+    const page=await collectSentryAccountReports(manifest,org,at,{fetcher:async input=>{
+      const q=new URL(String(input)).searchParams
+      return Response.json({...report(q),groups:[]},{headers:q.get('category')==='error'?headers:rateHeaders})
+    }})
+    assert.equal(page.error,undefined,label)
+    assert.deepEqual(apiRatePoints(page).map(p=>p.metricId),expected,label)
+    assert.equal(page.sources?.find(s=>s.id===apiRateSource)?.status,expected.length?'available':'no_data',label)
+    assert.deepEqual(page.refreshResourceMetrics?.find(s=>s.metricIds.includes(apiRateMetricIds[0]!))?.metricIds,apiRateMetricIds,label)
+  }
+})
+test('Sentry preserves prior API rate measurements on failure and excludes them from backfill and project reports',async()=>{
+  for(const mode of ['bad-body','partial-response','throttled','backfill','project']){
+    const fetcher:typeof fetch=async input=>{
+      const q=new URL(String(input)).searchParams,b=report(q)
+      if(q.get('category')==='error'){
+        if(mode==='bad-body')return Response.json({...b,incomplete:true},{headers:rateHeaders})
+        if(mode==='partial-response')return Response.json(b,{status:206,headers:rateHeaders})
+        if(mode==='throttled')return new Response(null,{status:429,headers:rateHeaders})
+      }
+      return Response.json(b,{headers:rateHeaders})
+    }
+    const page=mode==='project'?await collectSentryResourcePage(manifest,org,['project/7'],at,{fetcher}):
+      await collectSentryAccountReports(manifest,org,at,{fetcher,...(mode==='backfill'?{date:'2026-11-29'}:{})})
+    assert.equal(page.error,['bad-body','partial-response'].includes(mode)?'invalid_response':
+      mode==='throttled'?'rate_limited':undefined,mode)
+    assert.deepEqual(apiRatePoints(page),[],mode)
+    assert.ok(!page.sources?.some(s=>s.id===apiRateSource),mode)
+    assert.ok(!page.refreshResourceMetrics?.some(s=>s.metricIds.some(id=>apiRateMetricIds.includes(id))),mode)
+  }
 })
 test('Sentry validates amount, dimensions and contradictory bodies independently for each query, preserving other sources',async()=>{
   for(const anomaly of ['wrong-total','string','unknown-outcome','other-project','isIncomplete','partial-header','duplicate-key']){

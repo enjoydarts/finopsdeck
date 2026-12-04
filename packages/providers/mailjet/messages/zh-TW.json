@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "目前 Mailjet API 金鑰的郵件統計與聯絡人數。",
+  "description": "此 API 金鑰的郵件統計與聯絡人數。可查看最多 50 個已傳送行銷活動的送達與互動資料。",
   "permissions": "輸入公開金鑰與私密金鑰。使用美國基礎架構的帳戶請填 us；使用預設主機請留白或填 eu。這組金鑰也能用來寄信。請分別連接各子帳戶。",
   "keyId": "公開 API 金鑰",
   "apiKey": "私密 API 金鑰",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "依寄送日期統計的首次開啟或點擊總延遲時間",
   "contacts_count": "此金鑰可見的聯絡人數",
   "contact_lists_count": "此金鑰可見的聯絡人清單數",
-  "visible_api_keys_count": "此金鑰可見的 API 金鑰數"
+  "visible_api_keys_count": "此金鑰可見的 API 金鑰數",
+  "sent_campaigns_count": "此金鑰可見的已傳送行銷活動數",
+  "campaign_messages_processed": "行銷活動 · 已處理的郵件數",
+  "campaign_messages_delivered": "行銷活動 · 已送達的郵件數",
+  "campaign_messages_opened": "行銷活動 · 已開啟的郵件數",
+  "campaign_messages_clicked": "行銷活動 · 被點擊的郵件數"
 }

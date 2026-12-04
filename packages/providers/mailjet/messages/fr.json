@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "Statistiques et nombre de contacts pour la clé API Mailjet utilisée.",
+  "description": "Statistiques et nombre de contacts pour cette clé API. Le suivi de la livraison et de l’engagement couvre jusqu’à 50 campagnes envoyées.",
   "permissions": "Saisissez les clés publique et privée. Choisissez us pour un compte hébergé aux États-Unis. Pour l’hôte par défaut, laissez la région vide ou saisissez eu. Ces clés permettent aussi d’envoyer des e-mails. Connectez chaque sous-compte séparément.",
   "keyId": "Clé API publique",
   "apiKey": "Clé API privée",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "Délai total avant la première ouverture ou le premier clic par date d’envoi",
   "contacts_count": "Contacts visibles avec cette clé",
   "contact_lists_count": "Listes de contacts visibles avec cette clé",
-  "visible_api_keys_count": "Clés API visibles avec cette clé"
+  "visible_api_keys_count": "Clés API visibles avec cette clé",
+  "sent_campaigns_count": "Campagnes envoyées visibles avec cette clé",
+  "campaign_messages_processed": "Campagne · Messages traités",
+  "campaign_messages_delivered": "Campagne · Messages livrés",
+  "campaign_messages_opened": "Campagne · Messages ouverts",
+  "campaign_messages_clicked": "Campagne · Messages ayant reçu un clic"
 }

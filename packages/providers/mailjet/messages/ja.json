@@ -1,6 +1,6 @@
 {
   "name": "Mailjet",
-  "description": "認証した Mailjet API キーのメール統計と連絡先件数です。",
+  "description": "この API キーの送信統計と連絡先数。送信済みキャンペーン最大50件の配信・開封・クリックを取得します。",
   "permissions": "公開キーと秘密キーを入力します。米国のインフラを使用するアカウントは us、標準ホストは空欄または eu を指定します。このキーではメール送信も可能です。サブアカウントごとに接続してください。",
   "keyId": "公開 API キー",
   "apiKey": "秘密 API キー",
@@ -26,5 +26,10 @@
   "daily_message_delay_seconds": "送信日別の初回開封・初回クリックまでの合計時間",
   "contacts_count": "このキーで参照できる連絡先数",
   "contact_lists_count": "このキーで参照できる連絡先リスト数",
-  "visible_api_keys_count": "このキーで参照できる API キー数"
+  "visible_api_keys_count": "このキーで参照できる API キー数",
+  "sent_campaigns_count": "このキーで参照できる送信済みキャンペーン数",
+  "campaign_messages_processed": "キャンペーンの処理済みメッセージ数",
+  "campaign_messages_delivered": "キャンペーンの配信済みメッセージ数",
+  "campaign_messages_opened": "キャンペーンの開封済みメッセージ数",
+  "campaign_messages_clicked": "キャンペーンのクリックされたメッセージ数"
 }
