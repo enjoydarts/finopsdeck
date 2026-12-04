@@ -1,6 +1,7 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { cloudflareBillingSources, readCloudflareBillingEvidence } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
+import { readCloudflareR2BillingReview, type CloudflareR2BillingReview } from '../../../../../packages/providers/cloudflare/r2-billing-review.ts';
 import { isCloudflareRegistrarCursor, readCloudflareRegistrar, type CloudflareRegistrarRegistration } from '../../../../../packages/providers/cloudflare/registrar.ts';
 import {
   readCloudflareAccountSubscription, readCloudflareZone, readCloudflareZones, readCloudflareZoneSubscription,
@@ -17,7 +18,7 @@ const cloudflare = findProvider('cloudflare')!;
 const quotaKey = 'admin:cloudflare-billing-evidence';
 const readsPerMinute = 6;
 const registrarPageLifetime = 30 * 60_000;
-export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones'] as const;
+export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones','r2'] as const;
 type AccountReportSource = typeof cloudflareAccountReportSources[number];
 const activeBillingConnection = "c.id = ? AND c.provider_id = 'cloudflare' AND c.status <> 'paused'";
 type Grant = {generation: number; encrypted: string; retry_not_before: number; manualRetrySeconds: number | null};
@@ -27,7 +28,8 @@ type RegistrarReport = {source:'registrar';page:number;hasNext:boolean;nextPageT
 type ZoneReport = {source:'zones';page:number;hasNext:boolean;rows:CloudflareZone[];zoneToken:string|null}
   | {source:'zoneSubscription';page:number;zone:CloudflareZone;subscription:CloudflareZoneSubscription|null;comparisonToken:string|null}
   | {source:'zoneComparison';page:number;zoneName:string;subscriptionId:string;subscription:CloudflareZoneSubscription|null};
-type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport;
+type R2Report = {source:'r2';page:1;review:CloudflareR2BillingReview};
+type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport | R2Report;
 type RegistrarPageScope = {connectionId:string;generation:number;memberId:string};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null): Failure {
@@ -159,6 +161,9 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
         report = {source,page,hasNext,rows,zoneToken};
       }
       result = {report,observedAt:new Date().toISOString()};
+    } else if (source === 'r2') {
+      const review = await readCloudflareR2BillingReview(cloudflare,credentials,now,guardedFetch);
+      result = {report:{source,page:1,review},observedAt:new Date().toISOString()};
     } else {
       const report = await readCloudflareBillingEvidence(cloudflare, credentials, source, page, guardedFetch);
       result = {report, observedAt: new Date().toISOString()};

@@ -16,9 +16,7 @@ interface Meter {
   readonly count?: true
 }
 
-const meters: readonly Meter[] = [
-  ...cloudflareWorkersPaidMeters,
-  ...cloudflareDbStorageMeters,
+export const cloudflareR2StandardMeters = [
   {
     product:'r2', name:'class_a', serviceNames:['r2 standard class a operations','r2 class a operations standard'],
     units:['operation','operations','request','requests'], meteredKey:'r2_standard_metered_class_a', count:true
@@ -31,6 +29,12 @@ const meters: readonly Meter[] = [
     product:'r2', name:'storage', serviceNames:['r2 standard storage','r2 storage standard'],
     units:['gb-month','gb-months','gigabyte-month','gigabyte-months'], meteredKey:'r2_standard_metered_storage', exponent:9
   }
+] as const satisfies readonly Meter[]
+
+const meters: readonly Meter[] = [
+  ...cloudflareWorkersPaidMeters,
+  ...cloudflareDbStorageMeters,
+  ...cloudflareR2StandardMeters
 ]
 
 export function isCloudflareDbMeter(meter: Meter) {

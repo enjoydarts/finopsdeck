@@ -67,7 +67,8 @@ export const actions: Actions = {
     if (!source || !Number.isSafeInteger(page) || page < 1 || [...form].length !== (continuingRegistrar ? 3 : 2) ||
         (continuingRegistrar ? !isRegistrarPageToken(cursor) : cursor !== null) ||
         (source === 'zones' && page > cloudflareZonePageLimit) ||
-        (source !== 'registrar' && source !== 'zones' &&
+        (source === 'r2' && page !== 1) ||
+        (source !== 'registrar' && source !== 'zones' && source !== 'r2' &&
           (page > cloudflareBillingPageLimit || (!cloudflareBillingSourceHasPages(source) && page !== 1))) ||
         form.getAll('source').length !== 1 || form.getAll('page').length !== 1) {
       return fail(400, {error: 'cloudflareBilling.invalidRequest' as const});

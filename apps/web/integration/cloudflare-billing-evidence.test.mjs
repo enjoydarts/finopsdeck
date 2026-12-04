@@ -31,6 +31,15 @@ const zoneList = {method:'GET',url:'https://api.cloudflare.com/client/v4/zones'}
 const zoneDetails = {method:'GET',url:'https://api.cloudflare.com' + zonePath};
 const zoneSubscription = {method:'GET',url:zoneDetails.url + '/subscription'};
 const accountSubscription = {method:'GET',url:'https://api.cloudflare.com' + accountPath + '/subscriptions/' + zoneSubscriptionId};
+const r2SubscriptionId = 'SYNTHETICR2SUBSCRIPTION';
+const usageRequest = {method:'GET',url:'https://api.cloudflare.com' + accountPath + '/billable-usage'};
+const usageInfoRequest = {method:'GET',url:usageRequest.url + '/info'};
+const r2TermRequest = {method:'GET',url:'https://api.cloudflare.com' + accountPath + '/subscriptions/' + r2SubscriptionId};
+const closedDay = Date.parse(new Date().toISOString().slice(0,10));
+const r2Start = new Date(closedDay - 2 * 86_400_000).toISOString();
+const r2Through = new Date(closedDay - 86_400_000).toISOString();
+const r2End = new Date(closedDay + 28 * 86_400_000).toISOString();
+const r2Anchor = '2025-02-03T00:00:00.000Z';
 
 function fixtureWorker(entry) {
   return `
@@ -93,6 +102,31 @@ function fixtureWorker(entry) {
       }
       if (!url.pathname.startsWith(${JSON.stringify(accountPath + '/')})) {
         throw new Error('Unexpected upstream billing path in Worker fixture');
+      }
+      if ([${JSON.stringify(usageInfoRequest.url)},${JSON.stringify(usageRequest.url)},${JSON.stringify(r2TermRequest.url)}].includes(url.href)) {
+        const {mode} = await db.prepare('SELECT mode FROM fixture_upstream').first();
+        if (url.href === ${JSON.stringify(usageInfoRequest.url)}) {
+          if (mode === 'r2-throttle') return Response.json({success:false,errors:[{message:${JSON.stringify(rawValue)}}]},
+            {status:429,headers:{'retry-after':'90'}});
+          const subscription = {id:${JSON.stringify(r2SubscriptionId)},billing_cycle_anchor_timestamp:${JSON.stringify(r2Anchor)},
+            start_timestamp:${JSON.stringify(r2Anchor)},private_field:${JSON.stringify(rawValue)}};
+          return Response.json({success:true,errors:[],result:{covered:mode !== 'r2-uncovered',
+            subscriptions:mode === 'r2-uncovered' ? [] : mode === 'r2-ambiguous' ? [subscription,{...subscription,id:'OTHER-R2-FIXTURE'}] : [subscription]}});
+        }
+        if (url.href === ${JSON.stringify(usageRequest.url)}) {
+          const rows = [{ServiceName:'R2 Standard Class A Operations',ConsumedUnit:'requests',ConsumedQuantity:145},
+            {ServiceName:'R2 Standard Class B Operations',ConsumedUnit:'requests',ConsumedQuantity:0}];
+          return Response.json({success:true,errors:[],result:rows.map(row=>({
+            ...row,BillingAccountId:mode === 'r2-other-account' ? 'b'.repeat(32) : ${JSON.stringify(accountId)},
+            ChargeCategory:'Usage',ChargeClass:null,BillingCurrency:'USD',SubscriptionId:${JSON.stringify(r2SubscriptionId)},
+            BillingPeriodStart:${JSON.stringify(r2Start)},ChargePeriodStart:${JSON.stringify(r2Start)},
+            ChargePeriodEnd:${JSON.stringify(r2Through)},BillingAccountName:${JSON.stringify(rawValue)}
+          }))});
+        }
+        if (mode === 'r2-term-missing') return Response.json({success:false,errors:[],result:null},{status:404});
+        return Response.json({success:true,errors:[],result:{id:${JSON.stringify(r2SubscriptionId)},state:'Paid',frequency:'monthly',
+          current_period_start:mode === 'r2-newer-term' ? ${JSON.stringify(r2Through)} : ${JSON.stringify(r2Start)},
+          current_period_end:${JSON.stringify(r2End)},private_field:${JSON.stringify(rawValue)}}});
       }
       if (endpoint === '/billing/history' && url.search === '?per_page=50&page=2') {
         return Response.json({success: true, result: [{id: 'synthetic-history', amount: 4, currency: 'CAD'}]});
@@ -531,6 +565,73 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     const inventoryHtml = await inventoryBrowser.text();
     assert.equal(inventoryHtml.match(/name="zoneToken"/g)?.length,1);
     assert.equal(inventoryHtml.match(/form="cloudflare-zone-inventory"/g)?.length,50);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixed_contracts').first('count'),0);
+    assert.deepEqual(await localState(),prior);
+
+    await expireLocalQuota();
+    await mode('r2-ok');
+    const r2Form = {source:'r2',page:'1'};
+    const beforeR2 = (await requests()).length;
+    assert.equal((await action(r2Form,{cookie:viewerCookie})).status,403);
+    assert.equal((await action(r2Form,{origin:'https://untrusted.example'})).status,403);
+    assert.equal((await posted(await action({...r2Form,page:'2'}),'failure',400)).error,'cloudflareBilling.invalidRequest');
+    assert.equal((await requests()).length,beforeR2);
+    const r2Read = await action(r2Form);
+    const r2Text = await r2Read.clone().text();
+    const {report:r2} = await posted(r2Read,'success',200);
+    assert.equal(r2.source,'r2');
+    assert.deepEqual(r2.review,{
+      state:'ready',subscriptionId:r2SubscriptionId,anchor:r2Anchor,periodStart:r2Start,periodEnd:r2End,
+      meters:[{id:'class_a',used:'145',through:r2Through},{id:'class_b',used:'0',through:r2Through},
+        {id:'storage',used:null,through:null}]
+    });
+    for (const value of [apiKey,encrypted,rawValue]) assert.ok(!r2Text.includes(value));
+    assert.deepEqual((await requests()).slice(beforeR2),[usageInfoRequest,usageRequest,r2TermRequest]);
+
+    await mode('r2-term-missing');
+    const {report:withoutTerm} = await posted(await action(r2Form),'success',200);
+    assert.equal(withoutTerm.review.periodEnd,null);
+    assert.deepEqual(withoutTerm.review.meters,r2.review.meters);
+    assert.equal((await posted(await action(r2Form),'failure',429)).error,'rate_limited');
+    assert.deepEqual((await requests()).slice(beforeR2+3),[usageInfoRequest,usageRequest,r2TermRequest]);
+
+    await expireLocalQuota();
+    for (const [modeName,state] of [['r2-uncovered','notCovered'],['r2-ambiguous','multipleCurrentSubscriptions']]) {
+      await mode(modeName);
+      const before = (await requests()).length;
+      const {report} = await posted(await action(r2Form),'success',200);
+      assert.equal(report.review.state,state);
+      assert.equal(report.review.periodEnd,null);
+      assert.deepEqual((await requests()).slice(before),[usageInfoRequest]);
+    }
+    await mode('r2-ok');
+    const r2Browser = await action(r2Form,{enhanced:false});
+    assert.equal(r2Browser.status,200);
+    const renderedR2 = await r2Browser.text();
+    const renderedTimes = [...renderedR2.matchAll(/<time[^>]*\sdatetime="([^"]+)"/g)].map(match=>match[1]);
+    assert.equal(renderedTimes.filter(value=>value === r2Through).length,2);
+    assert.equal(renderedTimes.filter(value=>value === r2End).length,1);
+
+    await expireLocalQuota();
+    await mode('r2-newer-term');
+    const {report:renewed} = await posted(await action(r2Form),'success',200);
+    assert.equal(renewed.review.state,'noMeteredPeriod');
+    assert.equal(renewed.review.periodStart,null);
+    assert.equal(renewed.review.periodEnd,null);
+    assert.ok(renewed.review.meters.every(meter=>meter.used === null && meter.through === null));
+
+    await expireLocalQuota();
+    await mode('r2-other-account');
+    const wrongAccountBefore = (await requests()).length;
+    assert.equal((await posted(await action(r2Form),'failure',502)).error,'invalid_response');
+    assert.deepEqual((await requests()).slice(wrongAccountBefore),[usageInfoRequest,usageRequest]);
+    await mode('r2-throttle');
+    const r2Throttled = await posted(await action(r2Form),'failure',429);
+    assert.ok(Date.parse(r2Throttled.retryAt)>Date.now()+60_000);
+    const afterThrottle = (await requests()).length;
+    const repeatedThrottle = await posted(await action(r2Form),'failure',429);
+    assert.equal(Date.parse(repeatedThrottle.retryAt),Math.ceil(Date.parse(r2Throttled.retryAt)/1000)*1000);
+    assert.equal((await requests()).length,afterThrottle);
     assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixed_contracts').first('count'),0);
     assert.deepEqual(await localState(),prior);
   } finally {

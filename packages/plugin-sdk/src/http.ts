@@ -415,7 +415,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const cloudflareBillingEvidence = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
         /^\/client\/v4\/accounts\/[a-f\d]{32}\/(?:subscriptions(?:\/[a-z\d][a-z\d_-]{0,31})?|billing\/(?:unpaid-invoice|history|credits))$/i.test(requestUrl.pathname)
       const cloudflareBillableUsage = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
-        /^\/client\/v4\/accounts\/[a-f\d]{32}\/billable-usage$/i.test(requestUrl.pathname)
+        /^\/client\/v4\/accounts\/[a-f\d]{32}\/billable-usage(?:\/info)?$/i.test(requestUrl.pathname)
       const cloudflareAccountMetrics = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
         (requestUrl.pathname === '/client/v4/graphql' || /^\/client\/v4\/accounts\/[a-f\d]{32}\/r2\/metrics$/i.test(requestUrl.pathname))
       const cloudflareRegistrar = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
@@ -424,7 +424,8 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         (['/v2/vector/index/stats','/v2/search/stats','/v2/qstash/users','/v2/vector/index','/v2/search'].includes(requestUrl.pathname) ||
           /^\/v2\/(?:qstash\/stats\/[a-f\d-]{36}|(?:vector\/index|search)\/[a-f\d-]{36}(?:\/stats)?)$/i.test(requestUrl.pathname))
       const auditedAccountReport=isSearchReportAuth(auth)||isScrapingUsageAuth(auth)||isAccountReportAuth(auth)||isWorkspaceReportAuth(auth)||isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
-      if ((auditedAccountReport || githubRepositoryUsage || upstashProductStats || cloudflareBillingEvidence || cloudflareAccountMetrics || cloudflareRegistrar)&&response.ok&&(response.status!==200||
+      if (cloudflareBillableUsage && response.redirected) throw new ProviderError('invalid_response')
+      if ((auditedAccountReport || githubRepositoryUsage || upstashProductStats || cloudflareBillingEvidence || cloudflareBillableUsage || cloudflareAccountMetrics || cloudflareRegistrar)&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
       const saasReport=auditedSaasOrigin(requestUrl)
@@ -571,7 +572,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       }
       if (auth==='serpex-report-read'&&response.status===503)
         throw new ProviderError('upstream_error',retryTimestamp(response),503)
-      if ((cloudflareBillingEvidence || cloudflareRegistrar) && response.status === 503)
+      if ((cloudflareBillingEvidence || cloudflareBillableUsage || cloudflareRegistrar) && response.status === 503)
         throw new ProviderError('upstream_error',retryTimestamp(response),503)
       if (cloudinary && response.status === 420) {
         const reset=Date.parse(response.headers.get('x-featureratelimit-reset') ?? '')

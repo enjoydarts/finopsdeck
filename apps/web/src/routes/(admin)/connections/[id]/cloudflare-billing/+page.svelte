@@ -1,6 +1,8 @@
 <script lang="ts">
   import { formatCalendarDate, formatDateTime, formatMoney, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { collectionError, lookup } from '$lib/ui/measurements';
+  import type { CloudflareR2BillingReview } from '../../../../../../../../packages/providers/cloudflare/r2-billing-review.ts';
+  import { cloudflareR2PublicAllowances } from '../../../../../../../../packages/providers/cloudflare/r2-public-allowances.ts';
   import type { CloudflareZoneSubscription } from '../../../../../../../../packages/providers/cloudflare/zone-subscriptions.ts';
   import type { PageProps } from './$types';
 
@@ -27,6 +29,10 @@
       empty: 'cloudflareBilling.noCreditRecord',
       reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/credits/methods/get/'
     },
+    r2: {
+      label: 'cloudflareBilling.r2',
+      reference: 'https://developers.cloudflare.com/billing/manage/billable-usage/'
+    },
     registrar: {
       label: 'cloudflareBilling.registrar',
       empty: 'cloudflareBilling.noRegistrarDomains',
@@ -40,6 +46,19 @@
   } as const;
   const zoneSubscriptionReference = 'https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/get/';
   const accountSubscriptionReference = 'https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/';
+  const r2PricingReference = 'https://developers.cloudflare.com/r2/pricing/#free-tier';
+  const r2Meters = [
+    { id: 'storage', label: 'cloudflareBilling.r2Storage' },
+    { id: 'class_a', label: 'cloudflareBilling.r2ClassA' },
+    { id: 'class_b', label: 'cloudflareBilling.r2ClassB' }
+  ] as const;
+  const r2UnavailableStates = {
+    notCovered: 'cloudflareBilling.r2NotCovered',
+    noCurrentSubscription: 'cloudflareBilling.r2NoCurrentSubscription',
+    multipleCurrentSubscriptions: 'cloudflareBilling.r2MultipleCurrentSubscriptions',
+    noMeteredPeriod: 'cloudflareBilling.r2NoMeteredPeriod',
+    ambiguousMeteredPeriod: 'cloudflareBilling.r2AmbiguousMeteredPeriod'
+  } as const satisfies Record<Exclude<CloudflareR2BillingReview['state'], 'ready'>, PlainMessageKey>;
   const subscriptionStates = {
     Trial: 'cloudflareBilling.stateTrial',
     Provisioned: 'cloudflareBilling.stateProvisioned',
@@ -84,9 +103,10 @@
   const retryPage = $derived(form?.error && form.source === selectedSource ? form.page ?? 1 : 1);
   const retryCursor = $derived(selectedSource === 'registrar' && retryPage > 1 && form && 'cursor' in form
     ? form.cursor : undefined);
-  const selectedPage = $derived(selectedSource === 'registrar' && !retryCursor ? 1 : retryPage);
+  const selectedPage = $derived(selectedSource === 'r2' || (selectedSource === 'registrar' && !retryCursor) ? 1 : retryPage);
   const report = $derived(form?.report);
   const zoneFailure = $derived(form?.error && form.source === 'zones' && 'zoneOperation' in form ? form : null);
+  const r2DateTime = $derived(new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' }));
 
   function errorMessage(code: string): string {
     switch (code) {
@@ -113,6 +133,15 @@
 
   function timestampWithZone(value: string): string {
     return formatDateTime(locale, timeZone, value) + ' (' + timeZone + ')';
+  }
+
+  function r2Quantity(id: typeof r2Meters[number]['id'], value: string): string {
+    const [whole, fraction = ''] = value.split('.');
+    // Decimal strings can have more fraction digits than Intl allows in a single call.
+    const quantity = fraction.length <= 100
+      ? formatNumber(locale, value, { maximumFractionDigits: fraction.length })
+      : formatNumber(locale, whole!) + new Intl.NumberFormat(locale).formatToParts(1.1).find(part => part.type === 'decimal')!.value + fraction;
+    return id === 'storage' ? t(locale, 'cloudflareBilling.r2GbMonth', { value: quantity }) : quantity;
   }
 
   function creditValidity(observedAt: string | undefined, validFrom: string | null, validTo: string | null): PlainMessageKey {
@@ -223,6 +252,90 @@
   {/if}
 {/snippet}
 
+{#snippet r2Timestamp(value: string | null)}
+  {#if value}
+    <time datetime={value}>{r2DateTime.format(Date.parse(value))} ({timeZone})</time>
+  {:else}
+    {t(locale, 'common.unavailable')}
+  {/if}
+{/snippet}
+
+{#snippet r2Review(review: CloudflareR2BillingReview | undefined)}
+  <section class="panel" aria-labelledby="cloudflare-r2-billing-result">
+    <header class="panel-heading">
+      <div>
+        <h2 id="cloudflare-r2-billing-result">{t(locale, 'cloudflareBilling.r2')}</h2>
+        {#if review && form?.observedAt}
+          <p>{t(locale, 'cloudflareBilling.retrieved', { when: timestampWithZone(form.observedAt) })}</p>
+        {/if}
+        {#if review && review.state !== 'ready'}
+          <p>{t(locale, r2UnavailableStates[review.state])}</p>
+        {/if}
+      </div>
+    </header>
+
+    {#if review?.subscriptionId}
+      <dl class="overview-facts">
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.zoneSubscriptionId')}</dt>
+          <dd><bdi>{review.subscriptionId}</bdi></dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.r2CycleAnchor')}</dt>
+          <dd>{@render r2Timestamp(review.anchor)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.r2MeteredPeriodStart')}</dt>
+          <dd>{@render r2Timestamp(review.periodStart)}</dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.r2NextBillingDue')}</dt>
+          <dd>{@render r2Timestamp(review.periodEnd)}</dd>
+        </div>
+      </dl>
+    {/if}
+
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+    <div class="table-scroll" role="region" aria-labelledby="cloudflare-r2-billing-result" tabindex="0">
+      <table class="r2-meter-table">
+        <thead>
+          <tr>
+            <th scope="col">{t(locale, 'metric.metric')}</th>
+            <th scope="col" class="r2-number">{t(locale, 'cloudflareBilling.r2PublicMonthlyAllowance')}</th>
+            {#if review?.state === 'ready'}
+              <th scope="col" class="r2-number">{t(locale, 'cloudflareBilling.r2MeteredUsage')}</th>
+              <th scope="col">{t(locale, 'cloudflareBilling.r2MeteredThrough')}</th>
+            {/if}
+          </tr>
+        </thead>
+        <tbody>
+          {#each r2Meters as { id, label } (id)}
+            <tr>
+              <th scope="row">{t(locale, label)}</th>
+              <td class="numeric-value"><bdi>{r2Quantity(id, cloudflareR2PublicAllowances[id])}</bdi></td>
+              {#if review?.state === 'ready'}
+                {@const meter = review.meters.find(entry => entry.id === id)}
+                <td class="numeric-value">
+                  <bdi>{meter?.used == null ? t(locale, 'common.unavailable') : r2Quantity(id, meter.used)}</bdi>
+                </td>
+                <td>{@render r2Timestamp(meter?.through ?? null)}</td>
+              {/if}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="r2-notes">
+      {#if review?.state === 'ready'}
+        <p>{t(locale, 'cloudflareBilling.r2MeteredUsageNote')}</p>
+      {/if}
+      <p>{t(locale, 'cloudflareBilling.r2AllowanceNote')}</p>
+      <a href={r2PricingReference} target="_blank" rel="noreferrer">{t(locale, 'cloudflareBilling.r2PricingReference')}</a>
+    </div>
+  </section>
+{/snippet}
+
 {#snippet retryZoneDetail(zoneToken: string, zoneId: string, page: number)}
   <form method="POST" action="?/readZone">
     <input type="hidden" name="zoneToken" value={zoneToken} />
@@ -292,7 +405,11 @@
   <p class="panel-note">{t(locale, 'cloudflareBilling.zonePriceNote')}</p>
 {/snippet}
 
-{#if report}
+{#if report?.source === 'r2' || selectedSource === 'r2'}
+  {@render r2Review(report?.source === 'r2' ? report.review : undefined)}
+{/if}
+
+{#if report && report.source !== 'r2'}
   {@const definition = report.source === 'zoneSubscription' || report.source === 'zoneComparison' ? sources.zones : sources[report.source]}
   {@const reportLabel = report.source === 'zoneSubscription' ? 'cloudflareBilling.zoneSubscription'
     : report.source === 'zoneComparison' ? 'cloudflareBilling.zoneComparison' : definition.label}
@@ -663,6 +780,36 @@
   .money-column {
     text-align: end;
     white-space: nowrap;
+  }
+
+  .r2-meter-table th {
+    white-space: normal;
+  }
+
+  .r2-meter-table tbody th {
+    min-inline-size: 0;
+  }
+
+  .r2-meter-table time {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .r2-number {
+    text-align: end;
+  }
+
+  .r2-notes {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.75rem 1rem;
+    border-block-start: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+
+  .r2-notes a {
+    justify-self: start;
   }
 
   td bdi, th bdi {

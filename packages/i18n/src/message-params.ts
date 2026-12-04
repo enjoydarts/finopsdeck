@@ -23,6 +23,7 @@ export const messageParamNames = {
   "azureFocus.rowCount": ["rows"],
   "businessCost.allocationGaps": ["count"],
   "businessCost.costGaps": ["count"],
+  "cloudflareBilling.r2GbMonth": ["value"],
   "cloudflareBilling.retrieved": ["when"],
   "cloudflareBilling.retryAfter": ["when"],
   "cloudflareBilling.zoneDetailsFor": ["zone"],
