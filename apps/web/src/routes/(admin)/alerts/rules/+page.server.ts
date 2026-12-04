@@ -4,7 +4,7 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
-  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalyConnection, setCloudflareCostAnomalyConnection,
+  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalySettings, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
   setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
@@ -18,12 +18,12 @@ function decimalMark(locale: string) {
 export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
-    openrouterConnectionId, openrouterConnections, moonshotConnectionId, moonshotConnections,
+    openrouter, openrouterConnections, moonshotConnectionId, moonshotConnections,
     github, openai] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
-    getOpenRouterCostAnomalyConnection(DB), providerConnections(DB, 'openrouter'),
+    getOpenRouterCostAnomalySettings(DB), providerConnections(DB, 'openrouter'),
     getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
     getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB)
   ]);
@@ -33,7 +33,8 @@ export const load: PageServerLoad = async ({ locals }) => {
     ociChoices: ociConnections.map(({ id, label }) => ({ id, label })),
     cloudflareDailyBilling,
     cloudflareChoices: cloudflareConnections.map(({ id, label }) => ({ id, label })),
-    openrouterConnectionId,
+    openrouterConnectionId: openrouter.connectionId,
+    openrouterGroupEnabled: openrouter.groupEnabled,
     openrouterChoices: openrouterConnections.map(({ id, label }) => ({ id, label })),
     moonshotConnectionId,
     moonshotChoices: moonshotConnections.map(({ id, label }) => ({ id, label })),
@@ -79,9 +80,16 @@ export const actions: Actions = {
   saveOpenRouterAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('openrouterConnection');
+    const [groupField, ...duplicateGroupFields] = form.getAll('openrouterGroupField');
+    const [group, ...duplicateGroups] = form.getAll('openrouterGroupEnabled');
+    if (duplicateGroupFields.length || duplicateGroups.length || (groupField !== undefined && groupField !== '1') ||
+      (group !== undefined && (groupField !== '1' || group !== '1'))) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const groupEnabled = groupField === '1' ? group === '1' : undefined;
     const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
     if (duplicates.length || !selection.success ||
-      !await setOpenRouterCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setOpenRouterCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, groupEnabled)) {
       return fail(400, { error: 'alertRules.openRouterAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

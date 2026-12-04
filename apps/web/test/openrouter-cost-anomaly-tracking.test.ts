@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { constants, DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { CollectionPage, ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import type { CostAnomalyPending } from '../src/lib/server/cost-anomaly-incidents.ts';
@@ -146,4 +146,179 @@ test('account proof covers missing UTC days, exact receipt rewrites, withdrawals
   f.sql.exec("DELETE FROM cost_records WHERE mapping_version='openrouter/activity_absence'");
   f.receipt('2026-11-05',null,later);
   assert.equal(await loadOpenRouterCostIncidentAssessment(f.db,f.marker()),null);
+});
+
+const groupBaseline = ['2026-11-24','2026-11-25','2026-11-26','2026-11-27','2026-11-28','2026-11-29','2026-11-30','2026-12-01'];
+const groupPreviousAt = '2026-12-02T09:00:00.000Z';
+const groupBaselineDetails = '[ [ ["P / X","0"], ["Other","42"] ], [ ["A/B","42"] ] ]';
+const groupCandidateDetails = '[ [ ["P / X","1.000000000000000001"], ["Other","40.999999999999999999"] ], [ ["A/B","42"] ] ]';
+
+function groupFixture() {
+  const f = fixture();
+  const details = (day:string,raw:string|null) => f.sql.prepare(
+    'UPDATE openrouter_activity_receipts SET breakdowns=? WHERE connection_id=? AND charge_date=?').run(raw,'one',day);
+  f.select();
+  for (const day of groupBaseline) {
+    f.save(day,'42.00',groupPreviousAt);
+    details(day,groupBaselineDetails);
+  }
+  f.save(date,'42');
+  details(date,groupCandidateDetails);
+  const enable = () => f.sql.exec('UPDATE cost_anomaly_notification_settings SET openrouter_group_connection_id=openrouter_connection_id');
+  const assess = () => loadOpenRouterCostIncidentAssessment(f.db,f.marker());
+  return {...f,details,enable,assess};
+}
+
+test('scheduled group assessment retains exact receipt text, explicit zero, and normal groups for recovery',async()=>{
+  using f = groupFixture();
+  f.enable();
+  const row = await f.assess();
+  assert.equal(row?.account.kind,'normal');
+  assert.ok(row.groups);
+  const proof = JSON.parse(row.groups.receiptProof);
+  assert.deepEqual(proof,[
+    ...groupBaseline.map(day=>[day,groupPreviousAt,'42.00',groupBaselineDetails]),
+    [date,at,'42',groupCandidateDetails]
+  ]);
+  const groups = row.groups.assessments;
+  const provider = groups.find(g=>g.id==='provider/P%20%2F%20X');
+  assert.ok(provider?.assessment);
+  assert.equal(provider.kind,'provider');
+  assert.equal(provider.label,'P / X');
+  assert.equal(provider.assessment.kind,'new_spend');
+  assert.equal(provider.assessment.expected,'0');
+  assert.equal(provider.assessment.observed,'1.000000000000000001');
+  assert.equal(provider.assessment.baseline.usableDays,8);
+  assert.equal(provider.previousAmount,'0');
+  assert.equal(provider.previousObservedAt,groupPreviousAt);
+  const model = groups.find(g=>g.id==='model/A%2FB');
+  assert.ok(model?.assessment);
+  assert.equal(model.kind,'model');
+  assert.equal(model.assessment.kind,'normal');
+  assert.equal(model.previousAmount,'42');
+  f.sql.exec("INSERT INTO cost_anomaly_thresholds VALUES ('USD','2',5000,'threshold')");
+  const threshold = await f.assess();
+  assert.equal(threshold?.groups?.assessments.find(g=>g.id===provider.id)?.assessment?.kind,'normal');
+});
+
+test('the default and other selected connections do not read optional details; query failure preserves the account',async()=>{
+  using f = groupFixture();
+  let denied = 0;
+  f.sql.setAuthorizer((action,table,column)=>{
+    if (action===constants.SQLITE_READ && table==='openrouter_activity_receipts' && column==='breakdowns') {
+      denied++;
+      return constants.SQLITE_DENY;
+    }
+    return constants.SQLITE_OK;
+  });
+  const off = await f.assess();
+  assert.equal(off?.account.kind,'normal');
+  assert.equal(off.groups,undefined);
+  assert.equal(denied,0);
+  f.enable();
+  f.sql.exec("UPDATE cost_anomaly_notification_settings SET openrouter_connection_id='other'");
+  await f.assess();
+  assert.equal(denied,0);
+  f.select();
+  f.enable();
+  const unavailable = await f.assess();
+  assert.equal(unavailable?.account.kind,'normal');
+  assert.equal(unavailable.groups,undefined);
+  assert.ok(denied>0);
+});
+
+test('a missing baseline group withholds openings but leaves explicit candidates available for recovery',async()=>{
+  using f = groupFixture();
+  f.enable();
+  for (const day of [groupBaseline[0]!,date]) {
+    for (const providers of [[['Other','42']],[['P / X','-1'],['Other','43']]]) {
+      f.details(day,JSON.stringify([providers,[['A/B','42']]]));
+      const result = await f.assess();
+      assert.ok(result?.groups);
+      const current = result.groups.assessments.find(g=>g.label==='P / X');
+      if (day===date) assert.equal(current,undefined);
+      else assert.deepEqual([current?.amount,current?.assessment,current?.previousAmount],['1.000000000000000001',null,'0']);
+      assert.ok(result.groups.assessments.some(g=>g.label==='A/B'));
+    }
+    f.details(day,day===date ? groupCandidateDetails : groupBaselineDetails);
+  }
+  f.details(groupBaseline[0]!,null);
+  const missingSplit = await f.assess();
+  const recovering = missingSplit?.groups?.assessments.find(g=>g.label==='P / X');
+  assert.deepEqual([recovering?.amount,recovering?.assessment,recovering?.previousAmount],['1.000000000000000001',null,'0']);
+  assert.equal(JSON.parse(missingSplit!.groups!.receiptProof)[0][3],null);
+  f.details('2026-12-01',null);
+  const missingPreviousSplit = (await f.assess())?.groups?.assessments.find(g=>g.label==='P / X');
+  assert.deepEqual([missingPreviousSplit?.previousObservedAt,missingPreviousSplit?.previousAmount],[null,null]);
+  f.details(groupBaseline[0]!,groupBaselineDetails);
+  f.sql.prepare('DELETE FROM openrouter_activity_receipts WHERE charge_date=?').run('2026-12-01');
+  const missingYesterday = await f.assess();
+  assert.ok(missingYesterday?.groups);
+  assert.equal(missingYesterday.groups.assessments.length,3);
+  for (const group of missingYesterday.groups.assessments) {
+    assert.equal(group.previousObservedAt,null);
+    assert.equal(group.previousAmount,null);
+    assert.equal(group.assessment?.baseline.usableDays,7);
+  }
+  f.sql.prepare('DELETE FROM openrouter_activity_receipts WHERE charge_date=?').run('2026-11-30');
+  assert.equal(await f.assess(),null);
+});
+
+test('scheduled limits apply to each candidate dimension and to the total UTF-8 receipt payload',async()=>{
+  using f = groupFixture();
+  f.enable();
+  const setGroups = (count:number) => {
+    const providers = Array.from({length:count},(_,i)=>['P'+i,i===0 ? '42' : '0']);
+    const raw = JSON.stringify([providers,[['A/B','42']]]);
+    f.sql.prepare('UPDATE openrouter_activity_receipts SET breakdowns=?').run(raw);
+  };
+  setGroups(16);
+  assert.equal((await f.assess())?.groups?.assessments.length,17);
+  setGroups(17);
+  assert.deepEqual((await f.assess())?.groups?.assessments.map(g=>g.kind),['model']);
+  f.sql.prepare('DELETE FROM openrouter_activity_receipts WHERE charge_date=?').run(groupBaseline[0]!);
+  const base = '[[["日本語","42"]],[["A/B","42"]]]';
+  const exact = base+' '.repeat(8192-Buffer.byteLength(base));
+  f.sql.prepare('UPDATE openrouter_activity_receipts SET breakdowns=?').run(exact);
+  assert.equal((await f.assess())?.groups?.assessments.length,2);
+  f.details(date,exact+' ');
+  const oversized = await f.assess();
+  assert.equal(oversized?.account.kind,'normal');
+  assert.equal(oversized.groups,undefined);
+});
+
+test('a rewritten baseline receipt between reads or unreadable JSON withholds optional groups',async()=>{
+  using f = groupFixture();
+  f.enable();
+  const day = groupBaseline[0]!;
+  // The fixture snapshots account rows synchronously, then yields before the optional D1 query.
+  const inFlight = f.assess();
+  f.save(day,'42',later);
+  f.details(day,groupBaselineDetails);
+  const revised = await inFlight;
+  assert.equal(revised?.account.kind,'normal');
+  assert.equal(revised.groups,undefined);
+
+  f.save(day,'42.00',groupPreviousAt);
+  f.sql.exec('PRAGMA ignore_check_constraints=ON');
+  f.details(day,'invalid JSON');
+  const invalid = await f.assess();
+  assert.equal(invalid?.account.kind,'normal');
+  assert.equal(invalid.groups,undefined);
+});
+
+test('scheduled details accept 1024 raw rows across both dimensions and withhold the 1025th',async()=>{
+  using f = groupFixture();
+  f.enable();
+  f.sql.prepare('DELETE FROM openrouter_activity_receipts WHERE charge_date=?').run(groupBaseline[0]!);
+  const dimension = Array.from({length:73},(_,i)=>['g'+i,i===0 ? '42' : '0']);
+  for (const day of groupBaseline.slice(1)) f.details(day,JSON.stringify([dimension,dimension]));
+  f.details(date,'[[["g0","42"]],[["g0","42"]]]');
+  // Seven baseline receipts with 146 rows each, then two rows on the candidate day.
+  const boundary = await f.assess();
+  assert.deepEqual(boundary?.groups?.assessments.map(g=>g.id),['provider/g0','model/g0']);
+  f.details(groupBaseline[1]!,JSON.stringify([dimension,[...dimension,['extra','0']]]));
+  const exceeded = await f.assess();
+  assert.equal(exceeded?.account.kind,'normal');
+  assert.equal(exceeded.groups,undefined);
 });

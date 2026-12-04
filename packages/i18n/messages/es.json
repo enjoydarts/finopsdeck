@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "No supervisar OpenRouter",
   "alertRules.openRouterAnomalyInvalid": "Selecciona una conexión de OpenRouter disponible o desactiva la supervisión.",
   "alertRules.openRouterAnomalyDescription": "La recopilación periódica comprueba el crédito consumido por la cuenta en USD según los datos de OpenRouter Activity del día UTC anterior. Las importaciones históricas se pueden revisar manualmente. La opción de notificaciones de anomalías de arriba controla el envío.",
+  "alertRules.openRouterGroup": "Supervisar el gasto por modelo y proveedor de inferencia",
+  "alertRules.openRouterGroupDescription": "Experimental. Usa desgloses completos de OpenRouter Activity y los mismos umbrales en USD que la supervisión de la cuenta. Se omiten los desgloses diarios con más de 16 grupos por dimensión.",
   "alertRules.cloudflareAnomalyConnection": "Conexión de Cloudflare que se supervisará",
   "alertRules.cloudflareAnomalyNone": "Supervisión desactivada",
   "alertRules.cloudflareAnomalyInvalid": "Selecciona una conexión de Cloudflare disponible o desactiva la supervisión.",

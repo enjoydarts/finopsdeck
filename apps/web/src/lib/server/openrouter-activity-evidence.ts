@@ -9,6 +9,7 @@ export const openRouterWithdrawal = 'openrouter/activity_absence';
 const maximumGroups = 128;
 const maximumDayBytes = 16_384;
 const maximumComparisonBytes = 512 * 1024;
+const maximumScheduledSplitRows = 1024;
 const labelPattern = /^[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]{1,256}$/u;
 const canonicalAmount = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const validAmount = (value:unknown): value is string => typeof value === 'string' && value.length <= 228 && canonicalAmount.test(value);
@@ -164,31 +165,36 @@ export function openRouterActivityWrites(db:D1Database,job:{connectionId:string;
 }
 
 export async function loadOpenRouterActivityBreakdowns(db:D1Database,connectionId:string,
-  receipts:readonly Pick<DailyCostReading,'currency'|'date'|'observedAt'|'amount'>[],maxBytes = maximumComparisonBytes) {
+  receipts:readonly Pick<DailyCostReading,'currency'|'date'|'observedAt'|'amount'>[],maxBytes = maximumComparisonBytes,
+  {includeReceiptProof=false}: {includeReceiptProof?:boolean} = {}):Promise<{providers:Detail[][]|null;models:Detail[][]|null;
+    scheduled?:{providers:(Detail[]|null)[];models:(Detail[]|null)[];receiptProof:string}}> {
   const empty = {providers:null,models:null};
   if (!receipts.length || receipts.length > 62 || receipts.some(row=>row.currency !== 'USD' || !validAmount(row.amount))) return empty;
+  // Scheduled account readings contain the exact ledger/receipt text. Review callers may provide normalized amounts.
+  const requested = receipts.map(({date,observedAt,amount})=>[date,observedAt,includeReceiptProof ? amount : addDecimal(amount,'0')]);
+  const countSplits = includeReceiptProof ? `,sum(coalesce(json_array_length(breakdowns,'$[0]'),0)
+    + coalesce(json_array_length(breakdowns,'$[1]'),0)) AS splitRows` : '';
   const {results} = await db.prepare(`WITH requested AS (
       SELECT CAST(key AS INTEGER) AS position,value ->> 0 AS date,value ->> 1 AS receipt,value ->> 2 AS amount
       FROM json_each(?1)
     ), matched AS MATERIALIZED (
-      SELECT q.position,r.breakdowns FROM requested q JOIN openrouter_activity_receipts r
+      SELECT q.position,r.breakdowns FROM requested q CROSS JOIN openrouter_activity_receipts r
         ON r.connection_id=?2 AND r.charge_date=q.date AND r.observed_at=q.receipt AND r.credit_amount=q.amount
-    ), total AS (SELECT count(*) AS rows,sum(length(CAST(breakdowns AS BLOB))) AS bytes FROM matched)
-    SELECT position,breakdowns FROM matched CROSS JOIN total WHERE rows=?3 AND bytes<=?4 ORDER BY position`)
-    .bind(JSON.stringify(receipts.map(({date,observedAt,amount})=>[date,observedAt,addDecimal(amount,'0')])),connectionId,
-      receipts.length,maxBytes).all<{position:number;breakdowns:string|null}>();
-  if (results.length !== receipts.length) return empty;
-  const dimensions = (dimension:Dimension,index:0|1):Detail[][]|null => {
+    ), total AS (SELECT count(*) AS rows,sum(length(CAST(breakdowns AS BLOB))) AS bytes ${countSplits} FROM matched)
+    SELECT position,breakdowns FROM matched CROSS JOIN total WHERE rows=?3 AND bytes<=?4
+      ${includeReceiptProof ? `AND splitRows<=${maximumScheduledSplitRows}` : ''} ORDER BY position`)
+    .bind(JSON.stringify(requested),connectionId,receipts.length,maxBytes).all<{position:number;breakdowns:string|null}>();
+  if (results.length !== receipts.length || results.some((entry,i)=>entry.position !== i)) return empty;
+  const parsed = results.map((entry):unknown=>entry.breakdowns===null ? null : JSON.parse(entry.breakdowns));
+  const dimensions = (dimension:Dimension,index:0|1) => {
     const prefix = dimension === 'providers' ? 'provider/' : 'model/';
-    const parts:Detail[][] = [];
-    for (const [position,entry] of results.entries()) {
-      if (!entry.breakdowns || entry.position !== position) return null;
-      const raw:unknown = JSON.parse(entry.breakdowns);
+    return parsed.map((raw,position)=>{
       const split = Array.isArray(raw) && raw.length === 2 ? normalizedSplit(raw[index],receipts[position]!.amount) : null;
-      if (!split) return null;
-      parts.push(split.map(([label,amount])=>({id:prefix+encodeURIComponent(label),label,amount})));
-    }
-    return parts;
+      return split?.map(([label,amount])=>({id:prefix+encodeURIComponent(label),label,amount})) ?? null;
+    });
   };
-  return {providers:dimensions('providers',0),models:dimensions('models',1)};
+  const providers = dimensions('providers',0), models = dimensions('models',1);
+  const details = {providers:providers.every(day=>day!==null) ? providers : null,models:models.every(day=>day!==null) ? models : null};
+  return includeReceiptProof ? {...details,scheduled:{providers,models,
+    receiptProof:JSON.stringify(results.map((entry,i)=>[...requested[i]!,entry.breakdowns]))}} : details;
 }

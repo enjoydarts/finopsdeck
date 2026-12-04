@@ -22,6 +22,14 @@
   } as const;
   const moonshotReportingTimeZone = 'Asia/Shanghai';
 
+  function incidentScopeKey(incident: CostAnomalyIncident) {
+    if (incident.provider === 'openrouter' && incident.scopeKind !== 'account') {
+      return incident.scopeKind === 'service' ? 'costChanges.openRouterProvider' : 'costChanges.openRouterModel';
+    }
+    if (incident.provider === 'cloudflare' && incident.scopeKind === 'resource') return 'costChanges.cloudflareZone';
+    return scopeKeys[incident.scopeKind];
+  }
+
   function evidenceLink(incident: CostAnomalyIncident) {
     if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'moonshot') return moonshotAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
@@ -68,17 +76,16 @@
           {@const date = incident.openedDay}
           {@const scopeLabelId = 'cost-anomaly-scope-' + incident.id}
           {@const resourceLabel = incident.resourceLabel ?? incident.resourceId}
+          {@const openrouterGroup = incident.provider === 'openrouter' && incident.scopeKind !== 'account'}
           {@const reportingTimeZone = incident.provider === 'moonshot' ? moonshotReportingTimeZone
-            : incident.provider === 'github' || incident.provider === 'openai' ? 'UTC' : null}
-          {@const scopeKey = incident.provider === 'cloudflare' && incident.scopeKind === 'resource'
-            ? 'costChanges.cloudflareZone' : scopeKeys[incident.scopeKind]}
+            : incident.provider === 'github' || incident.provider === 'openai' || openrouterGroup ? 'UTC' : null}
           <tr id={'cost-anomaly-' + incident.id}>
             <td>
               <a href={evidenceLink(incident)} aria-describedby={scopeLabelId}
                 data-sveltekit-preload-data={incident.provider === 'openrouter' || reportingTimeZone ? 'false' : undefined}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
-                {t(locale,scopeKey)}{#if resourceLabel} · {resourceLabel}{/if}
+                {t(locale,incidentScopeKey(incident))}{#if resourceLabel} · {resourceLabel}{/if}
               </span>
             </td>
             <td>

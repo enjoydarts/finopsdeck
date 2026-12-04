@@ -100,6 +100,44 @@ test('OpenRouter selection cancels only the former monitor’s pending work and 
   });
 });
 
+test('OpenRouter group tracking is opt-in for the chosen connection and supports legacy selection', async () => {
+  using f = fixture();
+  f.sqlite.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at) VALUES
+    ('router-a','openrouter','OpenRouter A','connected','2026-11-01',0),
+    ('router-b','openrouter','OpenRouter B','connected','2026-11-01',0)`);
+  const select = (id: string | null, enabled?: boolean) => settings.setOpenRouterCostAnomalyConnection(f.db, id, enabled);
+  const read = () => settings.getOpenRouterCostAnomalySettings(f.db);
+  assert.deepEqual(await read(), { connectionId: null, groupEnabled: false });
+  assert.equal(await select('router-a'), true);
+  assert.deepEqual(await read(), { connectionId: 'router-a', groupEnabled: false });
+  assert.equal(await select('router-a', true), true);
+  assert.equal(await select('router-a'), true);
+  assert.equal(await select('oci', true), false);
+  assert.deepEqual(await read(), { connectionId: 'router-a', groupEnabled: true });
+  assert.equal(await select('router-a', false), true);
+  assert.deepEqual(await read(), { connectionId: 'router-a', groupEnabled: false });
+  assert.equal(await select('router-a', true), true);
+  assert.equal(await select('router-b'), true);
+  assert.deepEqual(await read(), { connectionId: 'router-b', groupEnabled: false });
+  assert.equal(await select('router-a', true), true);
+  assert.equal(await select(null, true), true);
+  assert.deepEqual(await read(), { connectionId: null, groupEnabled: false });
+  assert.equal(await settings.getOpenRouterCostAnomalyConnection(f.db), null);
+
+  assert.equal(await select('router-a', true), true);
+  // Simulate an older Worker switching the account without the group setting.
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET openrouter_connection_id='router-b' WHERE id=1");
+  assert.deepEqual(await read(), { connectionId: 'router-b', groupEnabled: false });
+  assert.equal(await select('router-b'), true);
+  assert.deepEqual(await read(), { connectionId: 'router-b', groupEnabled: false });
+  assert.equal(await select('router-b', true), true);
+  assert.deepEqual(await read(), { connectionId: 'router-b', groupEnabled: true });
+  f.sqlite.exec("DELETE FROM connections WHERE id='router-b'");
+  assert.deepEqual(await read(), { connectionId: null, groupEnabled: false });
+  assert.equal(f.sqlite.prepare('SELECT openrouter_group_connection_id FROM cost_anomaly_notification_settings WHERE id=1')
+    .get()?.openrouter_group_connection_id, null);
+});
+
 test('Moonshot selection cancels the former monitor’s pending work while retaining payer watermarks and incidents', async () => {
   using f = fixture();
   const read = () => settings.getMoonshotCostAnomalyConnection(f.db);

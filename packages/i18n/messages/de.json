@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "OpenRouter nicht überwachen",
   "alertRules.openRouterAnomalyInvalid": "Wähle eine verfügbare OpenRouter-Verbindung oder schalte die Überwachung aus.",
   "alertRules.openRouterAnomalyDescription": "Bei der regelmäßigen Erfassung werden die in USD ausgewiesenen Guthabenausgaben des Kontos für den vorangegangenen UTC-Tag anhand von OpenRouter Activity geprüft. Historische Importe lassen sich manuell prüfen. Die obige Einstellung für Anomaliebenachrichtigungen steuert den Versand.",
+  "alertRules.openRouterGroup": "Ausgaben nach Modell und Inferenzanbieter überwachen",
+  "alertRules.openRouterGroupDescription": "Experimentell. Verwendet vollständige Aufschlüsselungen aus OpenRouter Activity und dieselben USD-Schwellenwerte wie die Kontoüberwachung. Kategorien mit mehr als 16 Gruppen am jeweiligen Tag werden übersprungen.",
   "alertRules.cloudflareAnomalyConnection": "Cloudflare-Verbindung für die Überwachung",
   "alertRules.cloudflareAnomalyNone": "Überwachung aus",
   "alertRules.cloudflareAnomalyInvalid": "Wähle eine verfügbare Cloudflare-Verbindung oder schalte die Überwachung aus.",

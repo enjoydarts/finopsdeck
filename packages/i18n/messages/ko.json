@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "OpenRouter 모니터링 끄기",
   "alertRules.openRouterAnomalyInvalid": "사용 가능한 OpenRouter 연결을 선택하거나 모니터링을 끄세요.",
   "alertRules.openRouterAnomalyDescription": "정기 수집 시 OpenRouter Activity를 기준으로 전날(UTC) 계정 전체의 크레딧 사용액(USD)을 확인합니다. 가져온 과거 데이터는 수동으로 검토할 수 있습니다. 알림 전송 여부는 위의 이상 징후 알림 설정을 따릅니다.",
+  "alertRules.openRouterGroup": "모델별 및 추론 제공업체별 지출 모니터링",
+  "alertRules.openRouterGroupDescription": "실험 기능입니다. OpenRouter Activity의 완전한 세부 내역과 계정 모니터링에 적용하는 동일한 USD 임곗값을 사용합니다. 일별 그룹이 16개를 초과하는 분류는 평가를 건너뜁니다.",
   "alertRules.cloudflareAnomalyConnection": "모니터링할 Cloudflare 연결",
   "alertRules.cloudflareAnomalyNone": "모니터링 끄기",
   "alertRules.cloudflareAnomalyInvalid": "사용 가능한 Cloudflare 연결을 선택하거나 모니터링을 끄세요.",

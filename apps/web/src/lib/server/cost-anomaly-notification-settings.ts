@@ -34,12 +34,26 @@ export async function getOpenRouterCostAnomalyConnection(db: D1Database): Promis
   return row?.connectionId ?? null;
 }
 
-export async function setOpenRouterCostAnomalyConnection(db: D1Database, id: string | null): Promise<boolean> {
+export async function getOpenRouterCostAnomalySettings(db: D1Database) {
+  const row = await db.prepare(`
+    SELECT openrouter_connection_id AS connectionId, openrouter_group_connection_id AS groupConnectionId
+    FROM cost_anomaly_notification_settings WHERE id = 1
+  `).first<{ connectionId: string | null; groupConnectionId: string | null }>();
+  const connectionId = row?.connectionId ?? null;
+  return { connectionId, groupEnabled: connectionId !== null && connectionId === row?.groupConnectionId };
+}
+
+export async function setOpenRouterCostAnomalyConnection(db: D1Database, id: string | null, groupEnabled?: boolean): Promise<boolean> {
   const saved = await db.prepare(`
-    UPDATE cost_anomaly_notification_settings SET openrouter_connection_id = ?1
+    UPDATE cost_anomaly_notification_settings SET openrouter_connection_id = ?1,
+      openrouter_group_connection_id = CASE
+        WHEN ?1 IS NULL OR ?2 = 0 THEN NULL
+        WHEN ?2 = 1 THEN ?1
+        WHEN openrouter_connection_id = ?1 THEN openrouter_group_connection_id
+      END
     WHERE id = 1 AND (?1 IS NULL OR EXISTS (SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'openrouter'))
     RETURNING id
-  `).bind(id).first<{ id: number }>();
+  `).bind(id, groupEnabled === undefined ? null : Number(groupEnabled)).first<{ id: number }>();
   return saved !== null;
 }
 

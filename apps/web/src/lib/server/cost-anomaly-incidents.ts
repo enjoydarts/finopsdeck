@@ -16,6 +16,8 @@ import { githubPersonalAnomalyEligible, githubPersonalAnomalyProof, githubPerson
   isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
 import { githubOrganizationAnomalyProof, githubOrganizationAnomalyProofCtes } from './github-organization-cost-anomaly-tracking.ts';
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
+import type { OpenRouterScheduledGroups } from './openrouter-cost-anomalies.ts';
+import { openRouterGroupIncidentWrites } from './openrouter-group-incidents.ts';
 import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
 import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
@@ -398,7 +400,7 @@ export async function applyCostAnomalyAssessment(
   {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
-    openRouterEvidence?:AccountReceiptProof;moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof;
+    openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof;
     openAIEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
@@ -498,6 +500,10 @@ export async function applyCostAnomalyAssessment(
     writes.push(...await cloudflareZoneIncidentWrites(db,pending,cloudflareZones,{
       guardedPending,binding,continuingScope:state.lastAssessedAccount === pending.billingAccountKey
     }));
+  }
+
+  if (openrouter && openRouterEvidence?.groups) {
+    writes.push(...await openRouterGroupIncidentWrites(db,pending,openRouterEvidence.groups,guardedPending,binding));
   }
 
   // A GitHub incident can belong to an earlier credential for this payer. If that

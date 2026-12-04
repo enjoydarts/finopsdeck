@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "不監控 OpenRouter",
   "alertRules.openRouterAnomalyInvalid": "請選擇可用的 OpenRouter 連線，或關閉監控。",
   "alertRules.openRouterAnomalyDescription": "定期收集時，系統會依據 OpenRouter Activity 檢查整個帳戶在前一個 UTC 日消耗的額度（美元）。匯入的歷史資料可供手動檢視。是否傳送通知取決於上方的異常通知設定。",
+  "alertRules.openRouterGroup": "依模型與推論服務供應商監控支出",
+  "alertRules.openRouterGroupDescription": "實驗功能。使用 OpenRouter Activity 的完整明細，並採用與帳戶監控相同的美元門檻。 某個維度當日超過 16 個群組時，會略過該維度。",
   "alertRules.cloudflareAnomalyConnection": "要監控的 Cloudflare 連線",
   "alertRules.cloudflareAnomalyNone": "關閉監控",
   "alertRules.cloudflareAnomalyInvalid": "請選擇可用的 Cloudflare 連線，或關閉監控。",

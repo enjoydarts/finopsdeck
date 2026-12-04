@@ -152,6 +152,18 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           AND i.cloudflare_zone_id IS NOT NULL
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
       WHERE c.provider_id = 'cloudflare'
+      UNION ALL
+      SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
+        '${openRouterActivityMetric}' AS metricId,a.openrouter_group_label AS resourceLabel,
+        a.currency,'money' AS unit,a.opening_assessment ->> '$.observed' AS amount,a.recovery_threshold AS limitValue
+      ${eligibleCollectors}
+      CROSS JOIN cost_anomaly_incidents a ON a.id = (
+        SELECT i.id FROM cost_anomaly_incidents i INDEXED BY dashboard_open_openrouter_group
+        WHERE i.connection_id = c.id AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2
+          AND i.openrouter_group_kind IS NOT NULL
+        ORDER BY i.opened_at DESC,i.id LIMIT 1)
+      WHERE c.provider_id = 'openrouter' AND c.id = (SELECT openrouter_connection_id FROM cost_anomaly_notification_settings
+        WHERE id=1 AND openrouter_group_connection_id=openrouter_connection_id)
       ORDER BY at DESC,id LIMIT ?3`).bind(allowed,now,take).all<Incident>()
   ]);
   const connectionEvidence = (id: string) => {
@@ -169,7 +181,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     const linkedId = encodeURIComponent(row.id);
     const detailLabel = row.resourceLabel && displayLabel(row.resourceLabel);
     let href = `/costs?incident=${linkedId}#cost-anomaly-${linkedId}`;
-    if (row.metricId === openRouterActivityMetric) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (row.metricId === openRouterActivityMetric && !detailLabel) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === moonshotDailyCharge) href = moonshotAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === githubPersonalMeteredMetric) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);

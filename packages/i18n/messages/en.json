@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "Do not monitor OpenRouter",
   "alertRules.openRouterAnomalyInvalid": "Select an available OpenRouter connection or turn monitoring off.",
   "alertRules.openRouterAnomalyDescription": "Regular collection checks the account’s credit spend in USD using OpenRouter Activity for the previous UTC day. Historical imports are available for manual review. The anomaly notification setting above controls delivery.",
+  "alertRules.openRouterGroup": "Monitor spend by model and serving provider",
+  "alertRules.openRouterGroupDescription": "Experimental. Uses complete OpenRouter Activity breakdowns and the same USD thresholds as account monitoring. Daily breakdowns with more than 16 groups per dimension are skipped.",
   "alertRules.cloudflareAnomalyConnection": "Cloudflare connection to monitor",
   "alertRules.cloudflareAnomalyNone": "Monitoring off",
   "alertRules.cloudflareAnomalyInvalid": "Select an available Cloudflare connection or turn monitoring off.",

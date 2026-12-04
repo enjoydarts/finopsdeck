@@ -7,6 +7,8 @@
   let { data, form }: PageProps = $props();
   let locale = $derived(data.locale);
   let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
+  let openrouterConnection = $derived(data.openrouterConnectionId ?? '');
+  let openrouterGroupEnabled = $derived(data.openrouterGroupEnabled);
   let githubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
   let openaiConnection = $derived(data.openaiChoices.find(({ id }) => id === data.openaiConnectionId));
   const billingTimeZone = 'UTC';
@@ -156,14 +158,26 @@
     aria-label={t(locale, 'alertRules.openRouterAnomalyConnection')}>
     <label class="field">
       <span>{t(locale, 'alertRules.openRouterAnomalyConnection')}</span>
-      <select name="openrouterConnection" aria-describedby="openrouter-anomaly-explanation">
-        <option value="" selected={data.openrouterConnectionId === null}>{t(locale, 'alertRules.openRouterAnomalyNone')}</option>
+      <select name="openrouterConnection" bind:value={openrouterConnection} aria-describedby="openrouter-anomaly-explanation"
+        onchange={({ currentTarget }) => {
+          openrouterGroupEnabled = currentTarget.value === data.openrouterConnectionId && data.openrouterGroupEnabled;
+        }}>
+        <option value="">{t(locale, 'alertRules.openRouterAnomalyNone')}</option>
         {#each data.openrouterChoices as connection (connection.id)}
-          <option value={connection.id} selected={data.openrouterConnectionId === connection.id}>{connection.label}</option>
+          <option value={connection.id}>{connection.label}</option>
         {/each}
       </select>
     </label>
     <p class="page-description" id="openrouter-anomaly-explanation">{t(locale, 'alertRules.openRouterAnomalyDescription')}</p>
+    <input type="hidden" name="openrouterGroupField" value="1" />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="openrouterGroupEnabled" value="1" bind:checked={openrouterGroupEnabled}
+          disabled={!openrouterConnection} aria-describedby="openrouter-group-description" />
+        <span>{t(locale, 'alertRules.openRouterGroup')}</span>
+      </label>
+      <p class="page-description" id="openrouter-group-description">{t(locale, 'alertRules.openRouterGroupDescription')}</p>
+    </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
   <form method="POST" action="?/saveMoonshotAnomaly" class="stack-form mt-6"

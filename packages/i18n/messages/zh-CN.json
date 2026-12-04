@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "不监控 OpenRouter",
   "alertRules.openRouterAnomalyInvalid": "请选择可用的 OpenRouter 连接，或关闭监控。",
   "alertRules.openRouterAnomalyDescription": "定期采集时，系统会根据 OpenRouter Activity 检查整个账户在上一个 UTC 日消耗的额度（美元）。导入的历史数据可供手动查看。是否发送通知取决于上方的异常通知设置。",
+  "alertRules.openRouterGroup": "按模型和推理服务提供商监控支出",
+  "alertRules.openRouterGroupDescription": "实验功能。使用 OpenRouter Activity 的完整明细，并采用与账户监控相同的美元阈值。 某个维度当日超过 16 个分组时，将跳过该维度。",
   "alertRules.cloudflareAnomalyConnection": "要监控的 Cloudflare 连接",
   "alertRules.cloudflareAnomalyNone": "关闭监控",
   "alertRules.cloudflareAnomalyInvalid": "请选择可用的 Cloudflare 连接，或关闭监控。",

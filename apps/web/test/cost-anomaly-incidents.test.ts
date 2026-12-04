@@ -7,7 +7,7 @@ import { loadOpenRouterCostIncidentAssessment } from '../src/lib/server/openrout
 import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../packages/providers/github/billing.ts';
 import { accountKey, mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
-import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/index.ts';
+import { evaluateDailyCostAnomaly, subtractDecimal } from '../../../packages/pricing/src/index.ts';
 import {
   acknowledgeCostAnomaly, activeCostAnomaly, applyCostAnomalyAssessment, costAnomalyPendingWrite,
   loadCostAnomalyIncidentPage, nextCostAnomalyPending, ociCostAnomalyPendingWrite, discardCostAnomalyPending,
@@ -246,6 +246,144 @@ test('a corrected or withdrawn first healthy OpenRouter day cannot resolve an in
     assert.equal(await score(secondHealthy,'0'),'assessed');
     assert.equal((await loadCostAnomalyIncidents(f.db))[0]?.resolvedDay,null);
     assert.equal(await score(dateAfter(start,3),'0'),'resolved');
+  }
+});
+
+function openRouterGroupsFixture() {
+  const f = openRouterFixture();
+  f.select();
+  f.sqlite.exec(`INSERT INTO admin VALUES (1,'hash','https://admin.example','en','UTC','USD','2026-01-01');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','fixture',1),('discord','rev','fixture',0);
+    UPDATE cost_anomaly_notification_settings SET enabled=1,openrouter_group_connection_id=openrouter_connection_id`);
+  const split = (date:string,provider:string,model:string,total:string) => {
+    const details = [[['Provider A',provider],['Other provider',subtractDecimal(total,provider)]],
+      [['org/model',model],['Other model',subtractDecimal(total,model)]]];
+    f.sqlite.prepare('UPDATE openrouter_activity_receipts SET breakdowns=? WHERE connection_id=? AND charge_date=?')
+      .run(JSON.stringify(details),openRouter,date);
+  };
+  for (let n=-10;n<0;n++) {
+    const date = dateAfter(start,n);
+    f.receipt(date,'100');
+    split(date,'0','0','100');
+  }
+  async function score(n:number,provider:string,model:string,total='100') {
+    const date = dateAfter(start,n);
+    f.marker(date,total);
+    f.sqlite.prepare(`UPDATE cost_anomaly_progress SET pending_generation=(SELECT generation FROM connections WHERE id=?)
+      WHERE connection_id=?`).run(openRouter,openRouter);
+    split(date,provider,model,total);
+    const pending = await nextCostAnomalyPending(f.db,new Date(stamp(date)));
+    assert.ok(pending);
+    const report = await loadOpenRouterCostIncidentAssessment(f.db,pending);
+    assert.ok(report);
+    const apply = () => applyCostAnomalyAssessment(f.db,pending,report.account,{assessedAt:stamp(date),openRouterEvidence:report});
+    return {result:await apply(),replay:apply};
+  }
+  const items = async () => (await loadCostAnomalyIncidents(f.db)).toSorted((a,b)=>a.scopeKind.localeCompare(b.scopeKind));
+  const notices = () => f.sqlite.prepare('SELECT anomaly_incident_id AS id FROM notification_outbox').all().map(row=>row.id);
+  return {...f,split,score,items,notices};
+}
+
+test('OpenRouter group openings preserve exact deltas and independently recover from explicit consecutive zero receipts',async()=>{
+  using f = openRouterGroupsFixture();
+  const {result,replay} = await f.score(0,'20.000000000000000001','20.000000000000000002');
+  assert.equal(result,'assessed');
+  assert.equal(await replay(),'stale');
+  const items = await f.items();
+  assert.deepEqual(items.map(i=>[i.scopeKind,i.metricId,i.resourceId,i.resourceLabel]),[
+    ['resource',openRouterMetric,'model/org%2Fmodel','org/model'],['service',openRouterMetric,'provider/Provider%20A','Provider A']]);
+  assert.deepEqual(f.notices(),[items[0]!.id]);
+  assert.equal(await acknowledgeCostAnomaly(f.db,items[0]!.id,stamp(start)),true);
+  assert.deepEqual((await f.items()).map(i=>i.acknowledgedAt),[stamp(start),null]);
+  await f.score(1,'21','20');
+  assert.equal((await f.items()).length,2);
+  await f.score(2,'0','0');
+  // An older snapshot cannot attest to the preceding healthy day.
+  const previous = dateAfter(start,2);
+  f.receipt(previous,'100',stamp(previous,11));
+  f.split(previous,'0','0','100');
+  await f.score(3,'0','20');
+  assert.deepEqual((await f.items()).map(i=>[i.healthyDays,i.resolvedDay]),[[0,null],[1,null]]);
+  f.sqlite.prepare('UPDATE connections SET generation=generation+1 WHERE id=?').run(openRouter);
+  await f.score(4,'0','0');
+  assert.deepEqual((await f.items()).map(i=>[i.healthyDays,i.resolvedDay]),[[1,null],[1,null]]);
+  await f.score(5,'0','0');
+  assert.deepEqual((await f.items()).map(i=>[i.healthyDays,i.resolvedDay]),[[2,dateAfter(start,5)],[2,dateAfter(start,5)]]);
+  assert.deepEqual(f.notices(),[]);
+});
+
+test('OpenRouter recovery counts a confirmed healthy day after refresh and rejects an upward correction',async()=>{
+  for (const hour of [12,13]) {
+    using f = openRouterGroupsFixture();
+    await f.score(0,'20','30');
+    await f.score(1,'0','0');
+    const previous = dateAfter(start,1);
+    f.receipt(previous,'100',stamp(previous,hour));
+    f.split(previous,'10','0','100');
+    await f.score(2,'0','0');
+    assert.deepEqual((await f.items()).map(i=>[i.scopeKind,i.healthyDays,i.resolvedDay]),[
+      ['resource',2,dateAfter(start,2)],['service',1,null]],'receipt hour '+hour);
+    await f.score(3,'0','0');
+    assert.equal((await f.items())[1]!.resolvedDay,dateAfter(start,3));
+  }
+});
+
+test('active OpenRouter groups recover from comparable days after older breakdowns become unavailable',async()=>{
+  using f = openRouterGroupsFixture();
+  await f.score(0,'20','0');
+  f.sqlite.prepare('UPDATE openrouter_activity_receipts SET breakdowns=NULL WHERE connection_id=? AND charge_date=?')
+    .run(openRouter,dateAfter(start,-4));
+  await f.score(1,'0','30');
+  assert.deepEqual((await f.items()).map(i=>[i.scopeKind,i.healthyDays]),[['service',1]]);
+  await f.score(2,'0','30');
+  assert.deepEqual((await f.items()).map(i=>[i.scopeKind,i.resolvedDay]),[['service',dateAfter(start,2)]]);
+});
+
+test('OpenRouter split revisions and opt-out during commit retain a simultaneous account opening',async()=>{
+  for (const race of ['baseline','candidate','opt-out','stale','none']) {
+    using f = openRouterGroupsFixture();
+    f.beforeNextBatch(()=>{
+      if (race==='opt-out') f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET openrouter_group_connection_id=NULL');
+      if (race==='stale') f.sqlite.exec("UPDATE cost_anomaly_progress SET pending_token='new'");
+      if (race==='baseline' || race==='candidate') {
+        f.sqlite.prepare('UPDATE openrouter_activity_receipts SET breakdowns=NULL WHERE charge_date=?')
+          .run(race==='candidate' ? start : dateAfter(start,-7));
+      }
+    });
+    const {result} = await f.score(0,'130','140','200');
+    const items = await f.items();
+    assert.equal(result,race==='stale' ? 'stale' : 'opened',race);
+    assert.deepEqual(items.map(i=>i.scopeKind),race==='stale' ? [] : race==='none' ? ['account','resource','service'] : ['account'],race);
+    assert.deepEqual(f.notices(),items.filter(i=>i.scopeKind==='account').map(i=>i.id),race);
+  }
+});
+
+test('an older settings writer switching the OpenRouter source cannot transfer or restore group consent',async()=>{
+  using f = openRouterGroupsFixture();
+  f.sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES ('other','openrouter','Other','connected','2026-01-01',0)`);
+  // The previous worker only writes the account selection.
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET openrouter_connection_id='other' WHERE id=1");
+  f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET openrouter_connection_id=? WHERE id=1').run(openRouter);
+  await f.score(0,'20','30');
+  assert.deepEqual(await f.items(),[]);
+  assert.deepEqual(f.notices(),[]);
+});
+
+test('OpenRouter group opt-out and source deselection cancel pending group deliveries with an active lease',async()=>{
+  for (const setting of ['openrouter_group_connection_id=NULL','openrouter_connection_id=NULL']) {
+    using f = openRouterGroupsFixture();
+    await f.score(0,'20','30');
+    assert.equal(f.notices().length,1);
+    f.sqlite.exec("UPDATE notification_outbox SET lease_token='worker'");
+    await f.score(1,'90','100','200');
+    const incidents = await f.items();
+    const account = incidents.find(i=>i.scopeKind==='account');
+    assert.ok(account);
+    assert.equal(f.notices().length,2);
+    f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET '+setting);
+    assert.deepEqual(f.notices(),setting==='openrouter_group_connection_id=NULL' ? [account.id] : []);
+    assert.deepEqual(await f.items(),incidents);
   }
 });
 

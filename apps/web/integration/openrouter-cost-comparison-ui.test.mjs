@@ -13,7 +13,7 @@ const otherId = 'e9000000-0000-4000-8000-000000000049';
 const unknownId = 'e9000000-0000-4000-8000-000000000059';
 const token = () => randomBytes(32).toString('base64url');
 
-test('OpenRouter cost comparison SSR keeps the selected account and links to its available evidence', {timeout:30_000}, async () => {
+test('OpenRouter cost comparison and alert settings SSR keep the selected account and link to its evidence', {timeout:30_000}, async () => {
   const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
   const config = JSON.parse(await readFile(built, 'utf8'));
   config.assets.directory = resolve(dirname(built), config.assets.directory);
@@ -59,6 +59,58 @@ test('OpenRouter cost comparison SSR keeps the selected account and links to its
       VALUES (?,?,?,'connected',?,0)`).bind(id,provider,label,fixtureNow);
     await DB.batch([insertConnection(connectionId,'openrouter','Synthetic OpenRouter billing account'),
       insertConnection(otherId,'openai','Other provider account')]);
+
+    const settingsPath = '/alerts/rules?/saveOpenRouterAnomaly';
+    const checkbox = async () => {
+      const html = await page('/alerts/rules');
+      const form = html.match(/<form[^>]*action="\?\/saveOpenRouterAnomaly"[^>]*>[\s\S]*?<\/form>/)?.[0];
+      assert.ok(form);
+      assert.match(form, /type="hidden" name="openrouterGroupField" value="1"/);
+      assert.match(form, /<label[^>]*>\s*<input[^>]*name="openrouterGroupEnabled"[^>]*>[\s\S]*?モデル/);
+      assert.match(form, /id="openrouter-group-description"/);
+      const input = form.match(/<input[^>]*name="openrouterGroupEnabled"[^>]*>/)?.[0];
+      assert.ok(input);
+      assert.match(input, /aria-describedby="openrouter-group-description"/);
+      return input;
+    };
+    const saveSettings = async (fields, status = 200) => {
+      const response = await server.fetch(base + settingsPath, {method:'POST',headers:{
+        cookie,origin:base,accept:'application/json','x-sveltekit-action':'true'
+      },body:new URLSearchParams(fields)});
+      const result = await response.json();
+      assert.equal(response.status,status,JSON.stringify(result));
+      assert.equal(result.type,status === 200 ? 'success' : 'failure',JSON.stringify(result));
+    };
+    const currentSelection = {openrouterConnection:connectionId};
+    const groupFields = {...currentSelection,openrouterGroupField:'1'};
+    const optedIn = {...groupFields,openrouterGroupEnabled:'1'};
+    assert.match(await checkbox(), /\bdisabled\b/);
+    assert.doesNotMatch(await checkbox(), /\bchecked\b/);
+    const unauthorized = await server.fetch(base + settingsPath, {method:'POST',redirect:'manual',
+      headers:{origin:base,accept:'text/html'},body:new URLSearchParams(optedIn)});
+    assert.equal(unauthorized.status,303);
+    assert.equal(unauthorized.headers.get('location'),'/login');
+    await saveSettings(currentSelection);
+    assert.doesNotMatch(await checkbox(), /\b(?:disabled|checked)\b/);
+    await saveSettings(optedIn);
+    assert.match(await checkbox(), /\bchecked\b/);
+    await saveSettings(currentSelection);
+    assert.match(await checkbox(), /\bchecked\b/);
+    await saveSettings({...groupFields,openrouterGroupEnabled:'on'},400);
+    await saveSettings(Object.entries(optedIn).concat([['openrouterGroupEnabled','1']]),400);
+    await saveSettings(Object.entries(optedIn).concat([['openrouterGroupField','1']]),400);
+    await saveSettings({...optedIn,openrouterGroupField:'0'},400);
+    await saveSettings({...currentSelection,openrouterGroupEnabled:'1'},400);
+    await saveSettings({...optedIn,openrouterConnection:otherId},400);
+    assert.match(await checkbox(), /\bchecked\b/);
+    await saveSettings(groupFields);
+    assert.doesNotMatch(await checkbox(), /\bchecked\b/);
+    await saveSettings(optedIn);
+    await saveSettings({...optedIn,openrouterConnection:''});
+    const disabled = await checkbox();
+    assert.match(disabled, /\bdisabled\b/);
+    assert.doesNotMatch(disabled, /\bchecked\b/);
+
     const empty = await page(changes + scope);
     assert.match(empty, /<option value="openrouter" selected(?:="")?>/);
     assert.match(empty, new RegExp('/connections/' + connectionId + '#history-import-title'));
@@ -92,6 +144,34 @@ test('OpenRouter cost comparison SSR keeps the selected account and links to its
     assert.match(ready, /<th scope="row">Example Serving Provider/);
     assert.match(ready, /id="cost-change-USD-resources"[^>]*>モデル別/);
     assert.match(ready, /<th scope="row">namespace\/model-permaslug/);
+
+    const openedDay = '2026-12-04';
+    const incidents = [
+      ['e9000000-0000-4000-8000-000000000019', 'provider', 'Serving <A>', /推論事業者\s*· Serving &lt;A(?:>|&gt;)/],
+      ['e9000000-0000-4000-8000-000000000029', 'model', 'namespace/model-permaslug', /モデル\s*· namespace\/model-permaslug/]
+    ];
+    const openingAssessment = JSON.stringify({kind:'spike',expected:'1',observed:'3.5',delta:'2.5',
+      baseline:{start:'2026-11-06',end:'2026-12-03',usableDays:7}});
+    for (const [id, kind, label] of incidents) {
+      const groupId = kind + '/' + encodeURIComponent(label);
+      await DB.prepare(`INSERT INTO cost_anomaly_incidents (id,connection_id,metric_id,currency,opened_day,opened_at,
+        opening_assessment,recovery_threshold,last_anomaly_day,openrouter_group_kind,openrouter_group_id,
+        openrouter_group_label,openrouter_group_last_day,openrouter_group_last_receipt_at,openrouter_group_generation)
+        VALUES (?,?,?,'USD',?,?,?,'1',?,?,?,?,?,?,0)`)
+        .bind(id,connectionId,metric + '/' + groupId,openedDay,fixtureNow,openingAssessment,openedDay,kind,groupId,label,
+          openedDay,fixtureNow).run();
+    }
+    const costIncidents = (await page('/costs')).replaceAll(/<!--[\s\S]*?-->/g, '');
+    for (const [id, , , scopeLabel] of incidents) {
+      const row = costIncidents.match(new RegExp('<tr id="cost-anomaly-' + id + '"[^>]*>[\\s\\S]*?</tr>'))?.[0];
+      assert.ok(row);
+      assert.match(row, scopeLabel);
+      assert.match(row, /datetime="2026-12-04"[^>]*>[^<]*<\/time>\s*· UTC/);
+      assert.ok(row.includes('/costs?openrouterAnomaly=1&amp;openrouterConnection=' + connectionId +
+        '&amp;openrouterDate=' + openedDay + '#openrouter-cost-anomaly-title'));
+      assert.ok(row.includes('aria-describedby="cost-anomaly-scope-' + id + '"'));
+      assert.doesNotMatch(row, /<A>/);
+    }
 
     const unitCostPath = '/costs/openrouter-unit-cost';
     const unitScope = '?from=2026-12-03&to=2026-12-04' + scope;

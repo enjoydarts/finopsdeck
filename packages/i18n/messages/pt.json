@@ -141,6 +141,8 @@
   "alertRules.openRouterAnomalyNone": "Não monitorizar o OpenRouter",
   "alertRules.openRouterAnomalyInvalid": "Selecione uma ligação OpenRouter disponível ou desative a monitorização.",
   "alertRules.openRouterAnomalyDescription": "A recolha periódica verifica o crédito consumido pela conta em USD com base nos dados do OpenRouter Activity do dia UTC anterior. Pode rever manualmente os dados históricos importados. A opção de notificação de anomalias acima controla o envio.",
+  "alertRules.openRouterGroup": "Monitorar gastos por modelo e provedor de inferência",
+  "alertRules.openRouterGroupDescription": "Experimental. Usa detalhamentos completos do OpenRouter Activity e os mesmos limites em USD do monitoramento da conta. Detalhamentos diários com mais de 16 grupos por dimensão são ignorados.",
   "alertRules.cloudflareAnomalyConnection": "Ligação Cloudflare a monitorizar",
   "alertRules.cloudflareAnomalyNone": "Monitorização desativada",
   "alertRules.cloudflareAnomalyInvalid": "Selecione uma ligação Cloudflare disponível ou desative a monitorização.",

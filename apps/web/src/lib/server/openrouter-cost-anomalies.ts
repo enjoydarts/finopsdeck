@@ -13,6 +13,7 @@ const lookbackDays = 28;
 const currency = 'USD';
 const maxBreakdownBytes = 64 * 1024;
 const maxCandidates = 32;
+const maxScheduledCandidates = 16;
 const maxFindings = 5;
 
 interface LedgerDay {
@@ -26,11 +27,24 @@ interface LedgerDay {
   receiptAmount: string | null;
   matchedAmount: string | null;
   withdrawnAt: string | null;
+  groupEnabled?: number;
   minimumAbsoluteIncrease: string | null;
   minimumRelativeIncreaseBps: number | null;
 }
 interface Reading { date:string; currency:string; amount:string; observedAt:string }
 interface ActivityGroup { id:string; label:string; amount:string }
+export interface OpenRouterScheduledGroups {
+  receiptProof: string;
+  assessments: Array<{
+    kind: 'provider'|'model';
+    id: string;
+    label: string;
+    amount: string;
+    assessment: DailyCostAnomaly|null;
+    previousObservedAt: string|null;
+    previousAmount: string|null;
+  }>;
+}
 export interface OpenRouterAnomalyGroupReport {
   present: number;
   comparable: number;
@@ -77,25 +91,38 @@ function readDay(row:LedgerDay, cutoff:string):{state:OpenRouterCostAnomalySerie
     reading:{date:row.date,currency,amount,observedAt},observedAt};
 }
 
-function summarizeGroups(
-  assessment:DailyCostAnomaly,readings:readonly Reading[],rows:ActivityGroup[][]|null
-):OpenRouterAnomalyGroupReport|null {
+function assessGroups(
+  assessment:DailyCostAnomaly,readings:readonly Reading[],rows:readonly (ActivityGroup[]|null)[]|null,limit:number,
+  previous:Reading|null = null
+) {
   const candidates = rows?.at(-1);
-  if (!rows || !candidates || candidates.length > maxCandidates) return null;
-  const byDay = rows.map(day=>new Map(day.map(group=>[group.id,group.amount])));
-  const comparable:OpenRouterAnomalyGroupReport['findings'] = [];
-  for (const {id,label} of candidates) {
+  if (!rows || !candidates || candidates.length > limit) return null;
+  const byDay = rows.map(day=>day && new Map(day.map(group=>[group.id,group.amount])));
+  const previousIndex = previous ? readings.findIndex(day=>day.date===previous.date) : -1;
+  const recorded: Omit<OpenRouterScheduledGroups['assessments'][number],'kind'>[] = [];
+  for (const {id,label,amount} of candidates) {
+    if (amount.startsWith('-')) continue;
     const samples = readings.map(({date},index)=>({date,amount:byDay[index]?.get(id) ?? null}));
     // An absent group has no measured value, even when the day total is complete.
-    if (samples.some(({amount})=>amount === null || amount.startsWith('-'))) continue;
-    const result = evaluateDailyCostAnomaly({date:assessment.date,currency,...assessment.thresholds,samples});
-    if (result.kind !== 'unavailable') comparable.push({id,label,assessment:result});
+    const result = samples.every(day=>day.amount!==null && !day.amount.startsWith('-'))
+      ? evaluateDailyCostAnomaly({date:assessment.date,currency,...assessment.thresholds,samples}) : null;
+    const prior = samples[previousIndex]?.amount ?? null;
+    const previousAmount = prior!==null && !prior.startsWith('-') ? prior : null;
+    recorded.push({id,label,amount,assessment:result?.kind==='unavailable' ? null : result,
+      previousObservedAt:previousAmount!==null ? previous?.observedAt ?? null : null,previousAmount});
   }
+  return {present:candidates.length,recorded};
+}
+
+function summarizeGroups(assessment:DailyCostAnomaly,readings:readonly Reading[],rows:ActivityGroup[][]|null):OpenRouterAnomalyGroupReport|null {
+  const groups = assessGroups(assessment,readings,rows,maxCandidates);
+  if (!groups) return null;
+  const comparable = groups.recorded.flatMap(({id,label,assessment})=>assessment ? [{id,label,assessment}] : []);
   const findings = comparable.filter(row=>row.assessment.kind !== 'normal').sort((a,b)=>{
     const difference = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
     return difference === '0' ? a.id.localeCompare(b.id) : difference.startsWith('-') ? -1 : 1;
   });
-  return {present:candidates.length,comparable:comparable.length,anomalous:findings.length,findings:findings.slice(0,maxFindings)};
+  return {present:groups.present,comparable:comparable.length,anomalous:findings.length,findings:findings.slice(0,maxFindings)};
 }
 
 async function loadDetails(db:D1Database,connectionId:string,assessment:DailyCostAnomaly,readings:readonly Reading[])
@@ -106,6 +133,18 @@ async function loadDetails(db:D1Database,connectionId:string,assessment:DailyCos
   const providers = summarizeGroups(assessment,readings,details.providers);
   const models = summarizeGroups(assessment,readings,details.models);
   return {state:providers || models ? 'ready' : 'unavailable',providers,models};
+}
+
+async function loadScheduledGroups(db:D1Database,connectionId:string,assessment:DailyCostAnomaly,readings:readonly Reading[],
+  previous:Reading|null):Promise<OpenRouterScheduledGroups|undefined> {
+  const {scheduled} = await loadOpenRouterActivityBreakdowns(db,connectionId,readings,maxBreakdownBytes,{includeReceiptProof:true});
+  if (!scheduled) return undefined;
+  const assessments: OpenRouterScheduledGroups['assessments'] = [];
+  for (const [kind,rows] of [['provider',scheduled.providers],['model',scheduled.models]] as const) {
+    const groups = assessGroups(assessment,readings,rows,maxScheduledCandidates,previous);
+    for (const group of groups?.recorded ?? []) assessments.push({...group,kind});
+  }
+  return assessments.length ? {receiptProof:scheduled.receiptProof,assessments} : undefined;
 }
 
 async function loadAccountDays(db:D1Database,date:string,connectionId:string|undefined,cutoff:string,scheduled=false) {
@@ -122,10 +161,12 @@ async function loadAccountDays(db:D1Database,date:string,connectionId:string|und
       ${openRouterMatchedAmount('d.date')} AS matchedAmount,
       w.observed_at AS withdrawnAt,t.minimum_absolute_increase AS minimumAbsoluteIncrease,
       t.minimum_relative_increase_bps AS minimumRelativeIncreaseBps
+      ${scheduled ? ',(settings.openrouter_group_connection_id=a.id) AS groupEnabled' : ''}
     FROM scope s LEFT JOIN accounts a ON a.id=s.id AND s.count=1
     LEFT JOIN days d ON s.count=1
     ${openRouterDayJoins('a.id','d.date',scheduled ? undefined : '?4')}
     LEFT JOIN cost_anomaly_thresholds t ON t.currency='USD' AND s.count=1
+    ${scheduled ? 'LEFT JOIN cost_anomaly_notification_settings settings ON settings.id=1 AND settings.openrouter_connection_id=a.id' : ''}
     ORDER BY d.date
   `).bind(connectionId ?? null,start,date,...(scheduled ? [] : [cutoff])).all<LedgerDay>();
 }
@@ -159,7 +200,7 @@ export async function loadOpenRouterCostAnomalies(db:D1Database,now = new Date()
 }
 
 export async function loadOpenRouterCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending):
-Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null}|null> {
+Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null;groups?:OpenRouterScheduledGroups}|null> {
   const {date,observedThrough,reportedCost} = pending;
   if (pending.provider !== 'openrouter' || pending.metricId !== openRouterActivityMetric || pending.currency !== currency ||
       pending.billingAccountKey !== null || !isOpenRouterLedgerAmount(reportedCost,observedThrough) ||
@@ -173,8 +214,13 @@ Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|n
       results.some(row=>[row.receiptAt,row.ledgerObservedAt,row.withdrawnAt].some(at=>at !== null && at > observedThrough))) return null;
   const {assessment,days} = assessAccount(results,date,observedThrough);
   if (assessment.kind === 'unavailable') return null;
-  const previous = days.at(-2);
+  const previousDay = days.at(-2);
+  const previous = previousDay?.state === 'comparable' ? previousDay.reading : null;
   const proof = JSON.stringify(results.map(row=>[row.date,row.ledgerObservedAt,row.receiptAt,row.receiptAmount,
     row.matchedAmount,row.withdrawnAt]));
-  return {account:assessment,proof,previousComparableAmount:previous?.state === 'comparable' ? previous.reading?.amount ?? null : null};
+  const account = {account:assessment,proof,previousComparableAmount:previous?.amount ?? null};
+  if (candidate.groupEnabled !== 1) return account;
+  const comparable = days.flatMap(day=>day.state === 'comparable' && day.reading ? [day.reading] : []);
+  const groups = await loadScheduledGroups(db,pending.connectionId,assessment,comparable,previous).catch(()=>undefined);
+  return groups ? {...account,groups} : account;
 }

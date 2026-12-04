@@ -14,7 +14,7 @@ const built = new URL('../.svelte-kit/cloudflare/worker/wrangler.json',import.me
 const token = () => randomBytes(32).toString('base64url');
 const metric = 'openrouter.daily_inference_cost';
 const setupAt = '2026-03-02T12:00:00.000Z';
-const future = Date.parse('2026-04-01T00:00:00Z');
+const future = Date.parse('2026-05-01T00:00:00Z');
 const selected = {id:'0a000000-0000-4000-8000-000000000001',label:'Synthetic OpenRouter account',apiKey:'fixture-openrouter-primary'};
 const other = {id:'0a000000-0000-4000-8000-000000000002',label:'Secondary OpenRouter account',apiKey:'fixture-openrouter-secondary'};
 const slack = 'https://hooks.slack.com/services/TFIXTURE/BFIXTURE/openrouter-test-endpoint';
@@ -26,6 +26,16 @@ const revisedDay = '2026-03-08';
 const revisedAt = '2026-03-09T12:02:00.000Z';
 const spike = '24.125000000000000001';
 const baselineDays = ['2026-02-23','2026-02-24','2026-02-25','2026-02-26','2026-02-27','2026-02-28','2026-03-01'];
+const groupBaselineDays = ['2026-04-10','2026-04-11','2026-04-12','2026-04-13','2026-04-14','2026-04-15','2026-04-16'];
+const groupDay = '2026-04-17';
+const groupSpike = '25.125000000000000001';
+const groupEvidence = {
+  ...Object.fromEntries(groupBaselineDays.map(date=>[date,['1','39']])),
+  [groupDay]:[groupSpike,'14.874999999999999999'],
+  '2026-04-18':['0','40'],
+  '2026-04-19':['0','40'],
+  '2026-04-20':[groupSpike,'39']
+};
 const usage = {
   ...Object.fromEntries(baselineDays.map(date=>[date,'1'])),
   [anomalyDay]:spike,
@@ -36,7 +46,8 @@ const usage = {
   '2026-03-07':'1',
   [revisedDay]:spike,
   '2026-03-09':spike,
-  '2026-03-10':spike
+  '2026-03-10':spike,
+  ...groupEvidence
 };
 
 function workerFixture(entrypoint) {
@@ -93,7 +104,13 @@ function workerFixture(entrypoint) {
         endpoint_id:'synthetic-endpoint',provider_name:'Synthetic inference',byok_usage_inference:123,
         requests:1,prompt_tokens:2,completion_tokens:3,reasoning_tokens:4,cached_tokens:5};
       // Emit the exact amount as a JSON number, without converting it to a JS number.
-      return new Response('{"data":['+JSON.stringify(row).slice(0,-1)+',"usage":'+amount+'}]}',
+      const entries = Array.isArray(amount)
+        ? [[{...row,provider_name:'Synthetic <inference>'},amount[0]],
+          [{...row,model:'synthetic/other',model_permaslug:'synthetic/other-202604',
+            endpoint_id:'synthetic-other-endpoint',provider_name:'Other inference'},amount[1]]]
+        : [[row,amount]];
+      const records = entries.map(([detail,value])=>JSON.stringify(detail).slice(0,-1)+',"usage":'+value+'}');
+      return new Response('{"data":['+records.join(',')+']}',
         {headers:{'content-type':'application/json'}});
     };
   `;
@@ -187,12 +204,12 @@ test('OpenRouter routine Activity opens a dated cost incident for the selected c
       // Prevent unrelated automatic jobs while advancing the fixture clock.
       await DB.batch(ids.map(id=>due.bind(future,id)));
     };
-    const importDay = async (date,at) => {
+    const importDay = async (date,at,connectionId = selected.id) => {
       await setClock(at);
-      await action('/connections/'+selected.id+'?/history',{from:date,to:date});
-      await finished(selected.id,at,date);
+      await action('/connections/'+connectionId+'?/history',{from:date,to:date});
+      await finished(connectionId,at,date);
       const progress = await DB.prepare('SELECT status,last_error FROM connection_backfills WHERE connection_id=?')
-        .bind(selected.id).first();
+        .bind(connectionId).first();
       assert.deepEqual(progress,{status:'completed',last_error:null});
     };
     const progress = () => DB.prepare(`SELECT connection_id,pending_day,last_assessed_day FROM cost_anomaly_progress
@@ -328,6 +345,75 @@ test('OpenRouter routine Activity opens a dated cost incident for the selected c
     assert.deepEqual(await notices(),[{incident:incident.id,state:'sent'}]);
     assert.equal((await deliveries()).length,1,'clearing selection cancels the queued notification');
     assert.equal((await incidents()).length,2);
+
+    await setClock('2026-04-17T12:00:00.000Z');
+    await DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(future,selected.id).run();
+    await action('/alerts/rules?/saveOpenRouterAnomaly',{
+      openrouterConnection:other.id,openrouterGroupField:'1',openrouterGroupEnabled:'1'
+    });
+    assert.match(await browser('/alerts/rules'),/name="openrouterGroupEnabled"[^>]*checked/);
+    for (const date of groupBaselineDays) await importDay(date,'2026-04-17T12:00:00.000Z',other.id);
+    const groups = () => DB.prepare(`SELECT id,openrouter_group_kind AS kind,openrouter_group_id AS groupId,
+      opening_assessment AS assessment,healthy_days AS healthyDays,resolved_day AS resolvedDay,acknowledged_at AS acknowledgedAt
+      FROM cost_anomaly_incidents WHERE connection_id=? AND openrouter_group_kind IS NOT NULL AND opened_day=? ORDER BY openrouter_group_kind`)
+      .bind(other.id,groupDay).all().then(({results})=>results);
+    assert.deepEqual(await groups(),[],'imports can populate the baseline without scheduling a group review');
+    const beforeGroup = await upstreamCount();
+    const collectGroups = at => routine(at,[other.id]);
+    await collectGroups('2026-04-18T12:00:00.000Z');
+    await runCron('2026-04-18T12:05:00.000Z');
+    const [model,provider,...unrelated] = await groups();
+    assert.deepEqual(unrelated,[]);
+    assert.deepEqual([model?.kind,model?.groupId,provider?.kind,provider?.groupId],
+      ['model','model/synthetic%2Fchat-202602','provider','provider/Synthetic%20%3Cinference%3E']);
+    for (const item of [model,provider]) {
+      const {observed,expected,delta,baseline} = JSON.parse(item.assessment);
+      assert.deepEqual([observed,expected,delta,baseline.usableDays],[groupSpike,'1','24.125000000000000001',7]);
+    }
+    assert.equal((await incidents()).length,2,'a composition change can open group incidents without opening an account incident');
+    const pending = (await notices()).slice(1);
+    assert.equal(pending.length,1,'both group openings share one delivery');
+    assert.ok([model.id,provider.id].includes(pending[0].incident));
+    const groupEvidenceHref = escapedEvidence.replace(anomalyDay,groupDay).replace(selected.id,other.id);
+    const groupPage = await browser('/costs?incident='+model.id);
+    const groupRow = id => groupPage.match(new RegExp('<tr\\b[^>]*id="cost-anomaly-'+id+'"[^>]*>[\\s\\S]*?</tr>'))?.[0] ?? '';
+    assert.match(groupRow(model.id),/synthetic\/chat-202602/);
+    assert.match(groupRow(provider.id),/Synthetic &lt;inference(?:&gt;|>)/);
+    assert.ok(groupRow(model.id).includes(groupEvidenceHref));
+    assert.ok(groupRow(provider.id).includes(groupEvidenceHref));
+    const groupOverview = await browser('/');
+    assert.ok([model.id,provider.id].some(id=>groupOverview.includes('data-attention-id="anomaly:'+id+'"')));
+    await action('/costs?/acknowledgeAnomaly&incident='+model.id,{id:model.id});
+    assert.ok((await groups())[0].acknowledgedAt);
+    await runCron('2026-04-18T12:10:00.000Z');
+    assert.equal(await upstreamCount(),beforeGroup+2);
+    const groupMessage = (await deliveries())[1];
+    assert.match(groupMessage,/synthetic\/chat-202602|Synthetic &lt;inference&gt;/);
+    assert.ok(groupMessage.includes(groupSpike));
+    assert.deepEqual(await notices(),[{incident:pending[0].incident,state:'sent'}]);
+    await collectGroups('2026-04-18T12:15:00.000Z');
+    await runCron('2026-04-18T12:20:00.000Z');
+    assert.equal((await groups()).length,2);
+    assert.equal((await notices()).length,1);
+
+    for (const [at,healthyDays,resolvedDay] of [['2026-04-19',1,null],['2026-04-20',2,'2026-04-19']]) {
+      await collectGroups(at+'T12:00:00.000Z');
+      await runCron(at+'T12:05:00.000Z');
+      assert.deepEqual((await groups()).map(item=>[item.healthyDays,item.resolvedDay]),
+        [[healthyDays,resolvedDay],[healthyDays,resolvedDay]]);
+      await collectGroups(at+'T12:10:00.000Z');
+      await runCron(at+'T12:15:00.000Z');
+      assert.deepEqual((await groups()).map(item=>[item.healthyDays,item.resolvedDay]),
+        [[healthyDays,resolvedDay],[healthyDays,resolvedDay]]);
+    }
+    await collectGroups('2026-04-21T12:00:00.000Z');
+    await runCron('2026-04-21T12:05:00.000Z');
+    const lastAccount = (await incidents()).at(-1);
+    assert.equal(lastAccount?.opened_day,'2026-04-20');
+    const reopenedGroups = await DB.prepare(`SELECT COUNT(*) AS count FROM cost_anomaly_incidents
+      WHERE openrouter_group_kind IS NOT NULL AND opened_day='2026-04-20'`).first('count');
+    assert.equal(reopenedGroups,2);
+    assert.deepEqual(await notices(),[{incident:pending[0].incident,state:'sent'},{incident:lastAccount.id,state:'pending'}]);
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

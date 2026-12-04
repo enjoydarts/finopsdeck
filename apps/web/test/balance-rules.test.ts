@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import { createToken, encryptCredentials } from '../../../packages/core/src/security.ts';
@@ -14,15 +14,9 @@ const start = Date.parse('2026-11-29T10:00:00.000Z');
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  for (const migration of ['0001_initial.sql', '0002_query_indexes.sql', '0005_notification_channels.sql', '0007_balance_rules.sql',
-    '0009_alert_thresholds.sql', '0013_collection_inventory.sql', '0014_collection_history.sql', '0015_cost_records.sql',
-    '0016_quota_windows.sql', '0017_upstash_account.sql', '0019_collection_retry.sql', '0037_reported_cost_dates.sql',
-    '0051_cost_anomaly_incidents.sql', '0052_cost_anomaly_notifications.sql',
-    '0055_fixed_contracts.sql', '0056_contract_renewal_notifications.sql', '0058_oci_cost_anomaly_incidents.sql',
-    '0060_oci_cost_dimension_incidents.sql', '0061_oci_cost_dimension_digest.sql', '0064_scheduled_reports.sql',
-    '0076_cloudflare_cost_anomaly_tracking.sql', '0077_cloudflare_daily_billing.sql',
-    '0078_cloudflare_product_anomalies.sql', '0085_cloudflare_zone_anomaly_incidents.sql']) {
-    sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8'));
+  const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+  for (const migration of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    sqlite.exec(readFileSync(new URL(migration, migrations), 'utf8'));
   }
   function prepare(query: string, args: SQLInputValue[] = []) {
     const stmt = sqlite.prepare(query);
