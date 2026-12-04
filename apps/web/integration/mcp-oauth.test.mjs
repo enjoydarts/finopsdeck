@@ -323,7 +323,8 @@ test('owner-issued MCP grants survive independently until owner authority or the
 test('legacy MCP grants remain usable until the bootstrap owner first loses authority', { timeout: 60_000 }, async (t) => {
   const { DB, browser, fetchPath, legacyAuthorize, mcp, newBrowser, resource, setup, token } = await oauthFixture(t, { legacy: true });
   assert.equal((await setup()).status, 303);
-  const remainingOwner = newBrowser(await memberSession(DB, random(), 'owner'));
+  const remainingId = random();
+  const remainingOwner = newBrowser(await memberSession(DB, remainingId, 'owner'));
   const flow = authorization(await registerClient(browser, 'Existing legacy client'), resource);
   const code = approvalCode(await legacyAuthorize(flow.authorize()));
   const grant = await tokenPair(await token(flow.exchange(code)));
@@ -337,6 +338,7 @@ test('legacy MCP grants remain usable until the bootstrap owner first loses auth
   const sharedToken = (await created.text()).match(/value="([A-Za-z0-9_-]{43})"[^>]*aria-describedby="token-warning"/)?.[1];
   assert.ok(sharedToken, 'the existing shared token workflow returns a token');
 
+  await DB.prepare('UPDATE workspace_installation_authority SET owner_id=? WHERE id=1').bind(remainingId).run();
   const setStatus = (status) => DB.prepare("UPDATE workspace_members SET status=? WHERE id='bootstrap-owner'").bind(status).run();
   await setStatus('suspended');
   assert.equal((await mcp(refreshedGrant.access_token)).status, 401);

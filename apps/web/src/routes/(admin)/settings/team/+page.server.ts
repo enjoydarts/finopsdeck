@@ -1,6 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
-import { bootstrapMemberId } from '$lib/server/auth';
+import { findInstallationAuthority } from '$lib/server/auth';
 import { readForm } from '$lib/server/forms';
 import { hasPasskey } from '$lib/server/passkeys';
 import {
@@ -15,17 +15,18 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const member = locals.member;
   if (member?.role !== 'owner') error(403, t(locals.locale, 'error.forbidden'));
   const db = locals.env.DB;
-  const [invitations, members, canUsePasskey] = await Promise.all([
+  const [invitations, members, canUsePasskey, authority] = await Promise.all([
     listWorkspaceInvitations(db, member.id),
     listWorkspaceMembers(db, member.id),
-    hasPasskey(db, url.origin, member.id)
+    hasPasskey(db, url.origin, member.id),
+    findInstallationAuthority(db)
   ]);
   return {
     invitations,
-    members: members.map((entry) => ({ ...entry, manageable: entry.id !== bootstrapMemberId })),
+    members: members.map((entry) => ({ ...entry, manageable: authority!==null && entry.id !== authority.ownerId })),
     joinUrl: new URL('/join', url.origin).href,
     actorId: member.id,
-    canUseAccessKey: member.id === bootstrapMemberId,
+    canUseAccessKey: member.id === authority?.ownerId,
     canUsePasskey
   };
 };

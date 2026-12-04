@@ -1,5 +1,5 @@
 export type WorkspaceRole = 'viewer' | 'admin' | 'owner';
-type Permission = WorkspaceRole | 'bootstrap';
+type Permission = WorkspaceRole;
 
 type PagePolicy = {kind:'page'; view:Permission; actions:Readonly<Record<string,Permission>>};
 type EndpointPolicy = {kind:'endpoint'; methods:Readonly<Partial<Record<string,Permission>>>};
@@ -70,10 +70,12 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/settings/fx',page('admin',adminActions('save','remove'))],
   ['/(admin)/settings/mcp',page('owner',{register:'owner',revoke:'owner'})],
   ['/(admin)/settings/passkeys',page('viewer')],
-  ['/(admin)/settings/passkeys/ceremony',endpoint({POST:'bootstrap'})],
+  ['/(admin)/settings/passkeys/ceremony',endpoint({POST:'owner'})],
   ['/(admin)/settings/passkeys/member-ceremony',endpoint({POST:'viewer'})],
   ['/(admin)/settings/team',page('owner',{invite:'owner',revoke:'owner'})],
   ['/(admin)/settings/team/audit',page('owner')],
+  ['/(admin)/settings/team/ownership',page('owner')],
+  ['/(admin)/settings/team/ownership/ceremony',endpoint({POST:'owner'})],
   ['/(admin)/settings/team/reauth',endpoint({POST:'owner'})],
   ['/(admin)/settings/team/recovery',page('owner')],
   ['/(admin)/settings/team/recovery/approval',endpoint({POST:'owner'})],
@@ -98,7 +100,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
 
 const authority: Record<WorkspaceRole,number> = {viewer:0,admin:1,owner:2};
 
-export function workspaceRouteAllowed(role: WorkspaceRole, routeId: string, method: string, params: URLSearchParams, bootstrap: boolean) {
+export function workspaceRouteAllowed(role: WorkspaceRole, routeId: string, method: string, params: URLSearchParams) {
   const policy = workspaceRoutePolicies.get(routeId);
   if (!policy) return false;
   let required: Permission | undefined;
@@ -112,6 +114,5 @@ export function workspaceRouteAllowed(role: WorkspaceRole, routeId: string, meth
     const action = selector ? selector.slice(1) : 'default';
     if (selector !== '/default' && Object.hasOwn(policy.actions,action)) required=policy.actions[action];
   }
-  if (required==='bootstrap') return role==='owner' && bootstrap;
   return required!==undefined && authority[role]>=authority[required];
 }

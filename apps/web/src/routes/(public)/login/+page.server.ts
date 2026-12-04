@@ -2,8 +2,7 @@ import { readForm } from '$lib/server/forms';
 import { hasPasskey } from '$lib/server/passkeys';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { canAttemptLogin, findAdmin, startSession } from '$lib/server/auth';
-import { sameToken } from '../../../../../../packages/core/src/security.ts';
+import { canAttemptLogin, readInstallationAccessKey, startAccessKeySession } from '$lib/server/auth';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   if (locals.authenticated) redirect(303, '/');
@@ -17,11 +16,11 @@ export const actions: Actions = {
     if (!locals.setupComplete) redirect(303, '/setup');
     if (!await canAttemptLogin(db, getClientAddress())) return fail(429, { error: 'error.rateLimited' as const });
     const form = await readForm(request, locals.locale);
-    const admin = await findAdmin(db);
-    if (!admin || !await sameToken(form.get('password'), admin.accessHash)) {
+    const authority = await readInstallationAccessKey(db,form.get('password'));
+    if (!authority) {
       return fail(400, { error: 'error.incorrectPassword' as const });
     }
-    if (!await startSession(db,cookies,url.protocol==='https:')) return fail(403,{error:'error.unauthorized' as const});
+    if (!await startAccessKeySession(db,cookies,url.protocol==='https:',authority)) return fail(403,{error:'error.unauthorized' as const});
     redirect(303, '/');
   }
 };

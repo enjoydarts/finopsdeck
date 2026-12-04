@@ -15,7 +15,10 @@
     'passkey.removed': 'team.auditPasskeyRemoved',
     'recovery.issued': 'recovery.auditIssued',
     'recovery.revoked': 'recovery.auditRevoked',
-    'recovery.completed': 'recovery.auditCompleted'
+    'recovery.completed': 'recovery.auditCompleted',
+    'ownership.proposed': 'ownership.auditProposed',
+    'ownership.canceled': 'ownership.auditCanceled',
+    'ownership.transferred': 'ownership.auditTransferred'
   } as const;
   const roleLabels = { owner: 'team.owner', admin: 'team.admin', viewer: 'team.viewer' } as const;
   const statusLabels = { active: 'team.active', suspended: 'team.suspended' } as const;

@@ -87,7 +87,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     error(403, t(locals.locale, 'error.unauthorized'));
   }
   if (member && event.route.id && !publicRoutes.has(url.pathname) &&
-      !workspaceRouteAllowed(member.role,event.route.id,request.method,url.searchParams,member.id===bootstrapMemberId)) {
+      !workspaceRouteAllowed(member.role,event.route.id,request.method,url.searchParams)) {
     error(403,t(locals.locale,'error.forbidden'));
   }
 

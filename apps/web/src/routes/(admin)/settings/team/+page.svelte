@@ -122,6 +122,7 @@
     <h1>{t(locale, 'team.title')}</h1>
     <p class="page-description">{t(locale, 'team.description')}</p>
     <div class="team-links">
+      <a href="/settings/team/ownership">{t(locale, 'ownership.title')}</a>
       <a href="/settings/team/audit">{t(locale, 'team.auditTitle')}</a>
       <a href="/settings/team/recovery">{t(locale, 'recovery.title')}</a>
     </div>

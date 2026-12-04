@@ -1,7 +1,7 @@
 import { readForm } from '$lib/server/forms';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { persistLocale, startSession } from '$lib/server/auth';
+import { bootstrapMemberId, persistLocale, startAccessKeySession } from '$lib/server/auth';
 import { digestToken, isToken, sameToken } from '../../../../../../packages/core/src/security.ts';
 import { validatePreferences } from '../../../../../../packages/core/src/preferences.ts';
 
@@ -25,12 +25,15 @@ export const actions: Actions = {
     }
     const prefs = validatePreferences(form.get('locale') ?? locals.locale, form.get('timeZone'), form.get('displayCurrency'));
     if (!prefs || !prefs.locale) return fail(400, { error: 'error.invalidForm' as const });
+    const accessHash = await digestToken(password);
     const result = await DB.prepare(`
       INSERT INTO admin (id, access_hash, canonical_origin, locale, time_zone, display_currency, created_at)
       VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
-    `).bind(await digestToken(password), url.origin, prefs.locale, prefs.timeZone, prefs.displayCurrency, new Date().toISOString()).run();
+    `).bind(accessHash, url.origin, prefs.locale, prefs.timeZone, prefs.displayCurrency, new Date().toISOString()).run();
     if (!result.meta.changes) return fail(409, { error: 'error.setupComplete' as const });
-    if (!await startSession(DB,cookies,url.protocol==='https:')) return fail(503,{error:'error.setupUnavailable' as const});
+    if (!await startAccessKeySession(DB,cookies,url.protocol==='https:',{ownerId:bootstrapMemberId,accessHash,generation:0})) {
+      return fail(503,{error:'error.setupUnavailable' as const});
+    }
     persistLocale(cookies, prefs.locale, url.protocol === 'https:');
     redirect(303, '/');
   }

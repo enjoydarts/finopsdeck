@@ -1,5 +1,5 @@
 import type { Cookies } from '@sveltejs/kit';
-import { createToken, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
+import { createToken, digestToken, isToken, sameToken } from '../../../../../packages/core/src/security.ts';
 import type { Locale } from '$lib/i18n';
 import type { VerifiedPasskey } from './passkeys.ts';
 import type { ThemePreference } from './theme.ts';
@@ -13,7 +13,6 @@ const attemptWindowSeconds = 15 * 60;
 const maxAttempts = 8;
 
 export interface Admin {
-  accessHash: string;
   canonicalOrigin: string;
   locale: Locale;
   timeZone: string;
@@ -29,10 +28,27 @@ export interface WorkspaceSession {
   theme: ThemePreference | null;
 }
 
-const activeBootstrap = "m.id=?1 AND m.role='owner' AND m.status='active'";
+export interface InstallationAuthority {
+  ownerId: string;
+  accessHash: string;
+  generation: number;
+}
+
+export function findInstallationAuthority(db: D1Database): Promise<InstallationAuthority | null> {
+  return db.prepare(`SELECT a.owner_id AS ownerId,a.access_hash AS accessHash,a.generation
+    FROM workspace_installation_authority a JOIN workspace_members m ON m.id=a.owner_id
+    WHERE a.id=1 AND m.role='owner' AND m.status='active'`).first<InstallationAuthority>();
+}
+
+export async function readInstallationAccessKey(db: D1Database, key: unknown, memberId?: string) {
+  if (!isToken(key)) return null;
+  const authority = await findInstallationAuthority(db);
+  if (!authority || (memberId !== undefined && authority.ownerId !== memberId) || !await sameToken(key,authority.accessHash)) return null;
+  return authority;
+}
 
 export function findAdmin(db: D1Database): Promise<Admin | null> {
-  return db.prepare(`SELECT access_hash AS accessHash, canonical_origin AS canonicalOrigin, locale,
+  return db.prepare(`SELECT canonical_origin AS canonicalOrigin, locale,
     time_zone AS timeZone, display_currency AS displayCurrency FROM admin WHERE id = 1`).first<Admin>();
 }
 
@@ -40,12 +56,12 @@ export async function findWorkspaceSession(db: D1Database, token: unknown): Prom
   if (!isToken(token)) return null;
   return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency,m.theme
     FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id
-    WHERE ${activeBootstrap} AND s.token_hash=?2 AND s.expires_at>?3
+    WHERE m.status='active' AND s.token_hash=?1 AND s.expires_at>?2
     UNION ALL
     SELECT m.id,m.role,m.locale,m.time_zone,m.display_currency,m.theme
     FROM workspace_member_sessions s JOIN workspace_members m ON m.id=s.member_id
-    WHERE m.bootstrap_admin_id IS NULL AND m.status='active' AND s.token_hash=?2 AND s.expires_at>?3
-    LIMIT 1`).bind(bootstrapMemberId,await digestToken(token),Date.now()).first<WorkspaceSession>();
+    WHERE m.bootstrap_admin_id IS NULL AND m.status='active' AND s.token_hash=?1 AND s.expires_at>?2
+    LIMIT 1`).bind(await digestToken(token),Date.now()).first<WorkspaceSession>();
 }
 
 export async function newWorkspaceSession() {
@@ -57,12 +73,18 @@ export function persistSession(cookies: Cookies, token: string, secure: boolean)
   cookies.set(sessionCookie, token, { path: '/', httpOnly: true, secure, sameSite: 'lax', maxAge: sessionSeconds });
 }
 
-export async function startSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<boolean> {
+export async function startAccessKeySession(db: D1Database, cookies: Cookies, secure: boolean, authority: InstallationAuthority): Promise<boolean> {
   const session = await newWorkspaceSession();
-  const {meta}=await db.prepare(`INSERT INTO sessions (token_hash,admin_id,expires_at)
-    SELECT ?2,m.bootstrap_admin_id,?3 FROM workspace_members m WHERE ${activeBootstrap}`)
-    .bind(bootstrapMemberId,session.hash,session.expiresAt).run();
-  if (meta.changes!==1) return false;
+  const storage = authority.ownerId===bootstrapMemberId
+    ? 'INSERT INTO sessions (token_hash,admin_id,expires_at,installation_generation) SELECT ?1,m.bootstrap_admin_id,?2,a.generation'
+    : 'INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at) SELECT ?1,m.id,?2';
+  // An access key checked before a transfer cannot issue a session after the transfer commits.
+  const saved = await db.prepare(`${storage}
+    FROM workspace_installation_authority a JOIN workspace_members m ON m.id=a.owner_id
+    WHERE a.id=1 AND a.owner_id=?3 AND a.access_hash=?4 AND a.generation=?5
+      AND m.status='active' AND m.role='owner' RETURNING token_hash`)
+    .bind(session.hash,session.expiresAt,authority.ownerId,authority.accessHash,authority.generation).first();
+  if (!saved) return false;
   persistSession(cookies,session.token,secure);
   return true;
 }
@@ -70,10 +92,11 @@ export async function startSession(db: D1Database, cookies: Cookies, secure: boo
 export async function startPasskeySession(db: D1Database, cookies: Cookies, secure: boolean, proof: VerifiedPasskey): Promise<boolean> {
   const session = await newWorkspaceSession();
   const sql = proof.memberId === bootstrapMemberId
-    ? `INSERT INTO sessions (token_hash,admin_id,expires_at)
-      SELECT ?1,m.bootstrap_admin_id,?2 FROM workspace_members m JOIN passkeys p ON p.admin_id=m.bootstrap_admin_id
-      WHERE m.id=?3 AND m.role='owner' AND m.status='active' AND p.origin=?4 AND p.id=?5 AND p.public_key=?6
-      AND EXISTS (SELECT 1 FROM admin WHERE id=1 AND canonical_origin=?4) RETURNING token_hash`
+    ? `INSERT INTO sessions (token_hash,admin_id,expires_at,installation_generation)
+      SELECT ?1,m.bootstrap_admin_id,?2,a.generation FROM workspace_members m JOIN passkeys p ON p.admin_id=m.bootstrap_admin_id
+      CROSS JOIN workspace_installation_authority a
+      WHERE m.id=?3 AND m.status='active' AND p.origin=?4 AND p.id=?5 AND p.public_key=?6
+      AND a.id=1 AND EXISTS (SELECT 1 FROM admin WHERE id=1 AND canonical_origin=?4) RETURNING token_hash`
     : `INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
       SELECT ?1,m.id,?2 FROM workspace_members m JOIN workspace_member_passkeys p ON p.member_id=m.id
       WHERE m.id=?3 AND m.status='active' AND p.origin=?4 AND p.id=?5 AND p.public_key=?6

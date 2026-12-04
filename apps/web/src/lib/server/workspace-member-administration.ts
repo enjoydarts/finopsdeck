@@ -1,4 +1,5 @@
 import { isToken } from '../../../../../packages/core/src/security.ts';
+import { bootstrapMemberId } from './auth.ts';
 import type { WorkspaceRole } from './workspace-permissions.ts';
 
 type EnrolledStatus = 'active' | 'suspended';
@@ -16,7 +17,8 @@ export interface WorkspaceAuditEvent {
   actorName: string | null;
   action: 'invitation.created' | 'invitation.revoked' | 'invitation.redeemed'
     | 'member.role_changed' | 'member.suspended' | 'member.resumed' | 'passkey.added' | 'passkey.removed'
-    | 'recovery.issued' | 'recovery.revoked' | 'recovery.completed';
+    | 'recovery.issued' | 'recovery.revoked' | 'recovery.completed'
+    | 'ownership.proposed' | 'ownership.canceled' | 'ownership.transferred';
   targetId: string | null;
   targetName: string | null;
   outcome: 'success';
@@ -37,7 +39,8 @@ function isRole(value: unknown): value is WorkspaceRole {
 
 export function parseWorkspaceMemberChange(input: { [K in keyof MemberChange]?: unknown }): MemberChange | null {
   const { memberId, action, role, expectedRole, expectedStatus } = input;
-  if (!isToken(memberId) || !isRole(expectedRole) || (expectedStatus !== 'active' && expectedStatus !== 'suspended')) return null;
+  if ((memberId!==bootstrapMemberId && !isToken(memberId)) || !isRole(expectedRole) ||
+      (expectedStatus !== 'active' && expectedStatus !== 'suspended')) return null;
   if (action === 'role' && expectedStatus === 'active' && isRole(role) && role !== expectedRole)
     return { memberId, action, role, expectedRole, expectedStatus };
   if (role != null) return null;
@@ -64,7 +67,8 @@ export async function applyWorkspaceMemberChange(
       WHERE actor.id=?6 AND actor.role='owner' AND actor.status='active'
       AND (EXISTS (SELECT 1 FROM sessions WHERE token_hash=?7 AND admin_id=actor.bootstrap_admin_id AND expires_at>${now})
         OR EXISTS (SELECT 1 FROM workspace_member_sessions WHERE token_hash=?7 AND member_id=actor.id AND expires_at>${now}))
-      AND target.bootstrap_admin_id IS NULL AND target.role=?8 AND target.status=?9
+      AND EXISTS (SELECT 1 FROM workspace_installation_authority WHERE id=1 AND owner_id<>target.id)
+      AND target.role=?8 AND target.status=?9
       AND (target.role<>'owner' OR target.status<>'active' OR EXISTS (
         SELECT 1 FROM workspace_members WHERE role='owner' AND status='active' AND id<>target.id))`)
       .bind(operationId, action, afterRole, afterStatus, change.memberId, actorId, sessionHash, change.expectedRole, change.expectedStatus),
@@ -72,8 +76,10 @@ export async function applyWorkspaceMemberChange(
       WHERE id=(SELECT target_id FROM workspace_audit_events WHERE id=?1)`).bind(operationId, afterRole, afterStatus)
   ];
   if (change.action === 'suspend') {
-    statements.push(db.prepare(`DELETE FROM workspace_member_sessions
-      WHERE member_id=(SELECT target_id FROM workspace_audit_events WHERE id=?)`).bind(operationId));
+    statements.push(change.memberId===bootstrapMemberId
+      ? db.prepare(`DELETE FROM sessions WHERE admin_id=1 AND EXISTS(SELECT 1 FROM workspace_audit_events WHERE id=?)`).bind(operationId)
+      : db.prepare(`DELETE FROM workspace_member_sessions
+        WHERE member_id=(SELECT target_id FROM workspace_audit_events WHERE id=?)`).bind(operationId));
   }
   const [claimed] = await db.batch(statements);
   return claimed.meta.changes === 1;
@@ -94,7 +100,9 @@ export async function listWorkspaceAudit(db: D1Database, actorId: string, cursor
       NULL AS before_role,NULL AS after_role,NULL AS before_status,NULL AS after_status FROM workspace_passkey_audit_events ${window}),
     recoveries AS (SELECT id,actor_id,action,target_id,outcome,created_at,target_name,
       NULL AS before_role,NULL AS after_role,NULL AS before_status,NULL AS after_status FROM workspace_recovery_audit_events ${window}),
-    recent AS (SELECT * FROM membership UNION ALL SELECT * FROM passkeys UNION ALL SELECT * FROM recoveries
+    ownership AS (SELECT id,actor_id,action,target_id,outcome,created_at,target_name,
+      NULL AS before_role,NULL AS after_role,NULL AS before_status,NULL AS after_status FROM workspace_installation_audit_events ${window}),
+    recent AS (SELECT * FROM membership UNION ALL SELECT * FROM passkeys UNION ALL SELECT * FROM recoveries UNION ALL SELECT * FROM ownership
       ORDER BY created_at DESC,id DESC LIMIT ${pageSize + 1})
     SELECT e.id,e.actor_id AS actorId,actor.display_name AS actorName,e.action,
     e.target_id AS targetId,COALESCE(e.target_name,target.display_name) AS targetName,e.outcome,e.created_at AS createdAt,
@@ -103,7 +111,7 @@ export async function listWorkspaceAudit(db: D1Database, actorId: string, cursor
     LEFT JOIN workspace_members actor ON actor.id=e.actor_id
     LEFT JOIN workspace_invitations i ON e.action LIKE 'invitation.%' AND i.id=e.target_id
     LEFT JOIN workspace_members target ON target.id=CASE
-      WHEN e.action LIKE 'member.%' OR e.action LIKE 'passkey.%' OR e.action LIKE 'recovery.%' THEN e.target_id
+      WHEN e.action LIKE 'member.%' OR e.action LIKE 'passkey.%' OR e.action LIKE 'recovery.%' OR e.action LIKE 'ownership.%' THEN e.target_id
       WHEN e.action='invitation.redeemed' THEN e.actor_id
       WHEN i.member_id IS NOT NULL THEN i.member_id
       WHEN e.action='invitation.created' THEN (

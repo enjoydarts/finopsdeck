@@ -2,18 +2,20 @@ import { preferenceCodes, preferredTimeZone } from '$lib/ui/preference-options';
 import { readForm } from '$lib/server/forms';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { bootstrapMemberId, persistLocale } from '$lib/server/auth';
+import { bootstrapMemberId, findInstallationAuthority, persistLocale } from '$lib/server/auth';
 import { validatePreferences } from '../../../../../../packages/core/src/preferences.ts';
 import { createToken, digestToken } from '../../../../../../packages/core/src/security.ts';
 
 export const load: PageServerLoad = async ({ locals }) => {
   const canManageTokens = locals.member?.role === 'owner';
+  const usesBootstrapAccount = locals.member?.id===bootstrapMemberId &&
+    (await findInstallationAuthority(locals.env.DB))?.ownerId===bootstrapMemberId;
   return {
     ...preferenceCodes(locals.settings.timeZone, locals.settings.displayCurrency),
     canManageTokens,
     canManageTeam: locals.member?.role === 'owner',
     canManageWorkspace: canManageTokens || locals.member?.role === 'admin',
-    usesBootstrapAccount: locals.member?.id === bootstrapMemberId,
+    usesBootstrapAccount,
     tokens: canManageTokens ? (await locals.env.DB.prepare(`
       SELECT id, label, expires_at AS expiresAt FROM access_tokens WHERE expires_at > ? ORDER BY created_at DESC LIMIT 25
     `).bind(Date.now()).all<{ id: string; label: string; expiresAt: number }>()).results : []
@@ -29,13 +31,15 @@ export const actions: Actions = {
     if (!settings || !settings.locale) return fail(400, { error: 'error.invalidForm' as const });
     settings.timeZone = preferredTimeZone(settings.timeZone);
     const bootstrap = member.id === bootstrapMemberId;
-    const sql = bootstrap
-      ? `UPDATE admin SET locale = ?, time_zone = ?, display_currency = ? WHERE id = 1
-          AND EXISTS (SELECT 1 FROM workspace_members WHERE id = ? AND role = 'owner' AND status = 'active')`
-      : `UPDATE workspace_members SET locale = ?, time_zone = ?, display_currency = ? WHERE id = ? AND status = 'active'`;
-    const saved = await locals.env.DB.prepare(sql + ' RETURNING id')
-      .bind(settings.locale, settings.timeZone, settings.displayCurrency, member.id).first();
-    if (!saved) return fail(403, { error: 'error.forbidden' as const });
+    const db = locals.env.DB;
+    const personal = db.prepare(`UPDATE workspace_members SET locale=?,time_zone=?,display_currency=? WHERE id=? AND status='active'`)
+      .bind(settings.locale,settings.timeZone,settings.displayCurrency,member.id);
+    // Preserve the first-release admin defaults until installation authority first moves.
+    const [saved] = await db.batch(bootstrap ? [personal,db.prepare(`UPDATE admin
+      SET locale=?,time_zone=?,display_currency=? WHERE id=1
+      AND EXISTS (SELECT 1 FROM workspace_installation_authority WHERE id=1 AND generation=0 AND owner_id=?)
+      AND changes()=1`).bind(settings.locale,settings.timeZone,settings.displayCurrency,member.id)] : [personal]);
+    if (saved.meta.changes!==1) return fail(403, { error: 'error.forbidden' as const });
     if (bootstrap) persistLocale(cookies, settings.locale, url.protocol === 'https:');
     locals.locale = settings.locale;
     locals.settings = settings;

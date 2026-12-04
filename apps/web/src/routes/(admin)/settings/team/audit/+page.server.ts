@@ -10,9 +10,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const cursor = url.searchParams.get('cursor');
   const { events, nextCursor } = await listWorkspaceAudit(locals.env.DB, actor.id, cursor);
   return {
-    events: events.map((event) => event.actorId === bootstrapMemberId && !event.actorName
-      ? { ...event, actorName: t(locals.locale, 'team.bootstrapOwner') }
-      : event),
+    events: events.map((event) => ({
+      ...event,
+      actorName: event.actorName ?? (event.actorId===bootstrapMemberId ? t(locals.locale,'team.bootstrapOwner') : null),
+      targetName: event.targetName ?? (event.targetId===bootstrapMemberId ? t(locals.locale,'team.bootstrapOwner') : null)
+    })),
     nextCursor,
     hasCursor: cursor !== null
   };

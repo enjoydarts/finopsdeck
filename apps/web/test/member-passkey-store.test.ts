@@ -6,7 +6,7 @@ import { workspaceInvitationFixture } from './workspace-invitation-fixture.ts';
 
 import {
   listMemberPasskeys, addMemberPasskey, removeMemberPasskey, saveMemberPasskeyChallenge,
-  consumeMemberPasskeyChallenge, expireMemberPasskeyChallenges, expirePasskeyAuditEvents, memberHasPasskeyCapacity
+  consumeMemberPasskeyChallenge, memberPasskeyAccount, expireMemberPasskeyChallenges, expirePasskeyAuditEvents, memberHasPasskeyCapacity
 } from '../src/lib/server/member-passkey-store.ts';
 import { listWorkspaceAudit } from '../src/lib/server/workspace-member-administration.ts';
 
@@ -71,9 +71,9 @@ test('challenges bind to the active actor, browser, origin and purpose, and only
   assert.equal(await saveMemberPasskeyChallenge(db,context,removal),true);
   const claims = await Promise.all([consumeMemberPasskeyChallenge(db,context,'authorize'),consumeMemberPasskeyChallenge(db,context,'authorize')]);
   assert.equal(claims.filter(Boolean).length,1);
-  assert.deepEqual({...claims.find(Boolean)}, {action:'remove',label:null,credentialId:'existing-key',challenge:'delete'});
+  assert.deepEqual({...claims.find(Boolean)}, {action:'remove',label:null,credentialId:'existing-key',challenge:'delete',authorizingPublicKey:null});
   assert.deepEqual({...await consumeMemberPasskeyChallenge(db,context,'register')},
-    {action:'add',label:'Laptop',credentialId:'existing-key',challenge:'enrollment'});
+    {action:'add',label:'Laptop',credentialId:'existing-key',challenge:'enrollment',authorizingPublicKey:'public'});
 });
 
 test('expired and suspended sessions cannot issue or consume challenges; expiry cleanup is bounded', async () => {
@@ -233,4 +233,60 @@ test('capacity counts a member’s credentials across origins before starting an
   for (let n=0;n<19;n++) insert.run(String(n),context.memberId);
   assert.equal(await memberHasPasskeyCapacity(db,context.memberId),false);
   assert.ok(await memberHasPasskeyCapacity(db,'other'));
+});
+
+test('a former bootstrap custodian manages legacy credentials through their own passkey and WebAuthn user handle', async () => {
+  using sql = new DatabaseSync(':memory:');
+  const db = fixture(sql);
+  const former = {memberId:'bootstrap-owner',sessionHash:'bootstrap-session',origin};
+  sql.prepare('INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES (?,1,?)').run(former.sessionHash,Date.now()+60000);
+  sql.exec(`INSERT INTO passkey_accounts VALUES(1,'legacy-handle');
+    INSERT INTO passkeys VALUES ('legacy',1,'https://example.test','old-public',1,'Old key',100)`);
+  assert.equal(await saveMemberPasskeyChallenge(db,former,authorization),false);
+  sql.exec("UPDATE workspace_members SET role='owner' WHERE id='other'; UPDATE workspace_installation_authority SET owner_id='other',generation=1");
+  assert.deepEqual((await listMemberPasskeys(db,former.memberId,origin)).map(key=>key.id),['legacy']);
+  assert.deepEqual({...await memberPasskeyAccount(db,former.memberId)},{id:'legacy-handle',displayName:'FinOpsDeck'});
+  assert.equal(await memberHasPasskeyCapacity(db,former.memberId),true);
+  assert.equal(await saveMemberPasskeyChallenge(db,{...former,sessionHash:context.sessionHash},authorization),false);
+  assert.ok(await saveMemberPasskeyChallenge(db,former,authorization));
+  assert.ok(await consumeMemberPasskeyChallenge(db,former,'authorize'));
+  const add = {...registration,credentialId:'legacy',authorizingPublicKey:'old-public'};
+  assert.ok(await saveMemberPasskeyChallenge(db,former,add));
+  const pending = await consumeMemberPasskeyChallenge(db,former,'register');
+  assert.equal(pending?.authorizingPublicKey,'old-public');
+  assert.equal(await addMemberPasskey(db,former,'New','legacy',credential,'wrong-public'),false);
+  assert.ok(await addMemberPasskey(db,former,'New','legacy',credential,'old-public'));
+  assert.deepEqual({...sql.prepare('SELECT admin_id,public_key,label FROM passkeys WHERE id=?').get(credential.id)},
+    {admin_id:1,public_key:credential.publicKey,label:'New'});
+  assert.equal(await removeMemberPasskey(db,former,'legacy',credential.id,'wrong-public'),false);
+  assert.ok(await removeMemberPasskey(db,former,'legacy',credential.id,credential.publicKey));
+  assert.equal(await removeMemberPasskey(db,former,credential.id,credential.id,credential.publicKey),false);
+  assert.ok(await saveMemberPasskeyChallenge(db,former,authorization));
+  sql.exec("DELETE FROM sessions WHERE token_hash='bootstrap-session'");
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM workspace_member_passkey_challenges').get()?.n,0);
+  assert.equal((await listWorkspaceAudit(db,'other',null)).events.filter(event=>event.actorId===former.memberId).length,2);
+});
+
+test('upgrade carries in-flight member registration and binds approvals written by the preceding Worker', () => {
+  using sql = new DatabaseSync(':memory:');
+  for (const name of readdirSync(migrations).filter(name=>name.endsWith('.sql') && name<'0105').sort())
+    sql.exec(readFileSync(new URL(name,migrations),'utf8'));
+  sql.exec("INSERT INTO admin VALUES (1,'hash','https://example.test','en','UTC','USD','2026-12-01')");
+  enrolled(sql,context.memberId,'existing-key',context.sessionHash);
+  const oldWorker = `INSERT INTO workspace_member_passkey_challenges
+    (session_hash,member_id,origin,purpose,action,challenge,label,credential_id,expires_at)
+    VALUES (?,'analyst','https://example.test','register','add',?,'Laptop',?,?)
+    ON CONFLICT(session_hash,purpose) DO UPDATE SET challenge=excluded.challenge,credential_id=excluded.credential_id`;
+  sql.prepare(oldWorker).run(context.sessionHash,'earlier','existing-key',Date.now()+60_000);
+  sql.exec(readFileSync(new URL('0105_legacy_member_passkeys.sql',migrations),'utf8'));
+  const challenge = (hash:string)=>sql.prepare('SELECT challenge,authorizing_public_key FROM workspace_member_passkey_challenges WHERE session_hash=?').get(hash);
+  assert.deepEqual({...challenge(context.sessionHash)},{challenge:'earlier',authorizing_public_key:'public'});
+  sql.exec("INSERT INTO workspace_member_passkeys VALUES ('backup','analyst','https://example.test','replacement',0,10,'Backup')");
+  sql.prepare(oldWorker).run(context.sessionHash,'restarted','backup',Date.now()+60_000);
+  assert.deepEqual({...challenge(context.sessionHash)},{challenge:'restarted',authorizing_public_key:'replacement'});
+  sql.prepare('INSERT INTO workspace_member_sessions VALUES (?,?,?)').run('second-session',context.memberId,Date.now()+60_000);
+  sql.prepare(oldWorker).run('second-session','new','existing-key',Date.now()+60_000);
+  assert.deepEqual({...challenge('second-session')},{challenge:'new',authorizing_public_key:'public'});
+  sql.prepare('DELETE FROM workspace_member_sessions WHERE member_id=?').run(context.memberId);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM workspace_member_passkey_challenges').get()?.n,0);
 });

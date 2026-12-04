@@ -53,6 +53,7 @@ import { expireMemberReauth } from './workspace-member-reauth.ts';
 import { expireMcpConsents, hasOAuthStorage } from './workspace-mcp-issuers.ts';
 import { expireMemberPasskeyChallenges, expirePasskeyAuditEvents } from './member-passkey-store.ts';
 import { workspaceRecoveryCleanup } from './workspace-passkey-recovery.ts';
+import { installationTransferCleanup } from './workspace-installation-transfer.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -159,7 +160,8 @@ export async function runScheduler(env: Env): Promise<void> {
     ...(hasOAuthStorage(env) ? [expireMcpConsents(env.DB,now)] : []),
     expireMemberPasskeyChallenges(env.DB,now),
     expirePasskeyAuditEvents(env.DB,now),
-    ...workspaceRecoveryCleanup(env.DB,now)
+    ...workspaceRecoveryCleanup(env.DB,now),
+    ...installationTransferCleanup(env.DB,now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {

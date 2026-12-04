@@ -7,8 +7,8 @@ import ts from 'typescript';
 import { workspaceRouteAllowed, workspaceRoutePolicies, type WorkspaceRole } from '../src/lib/server/workspace-permissions.ts';
 
 const origin = 'https://workspace.example';
-function allowed(role: WorkspaceRole, route: string, method: string, selector='', bootstrap = role==='owner') {
-  return workspaceRouteAllowed(role,route,method,new URL(origin+'/'+selector).searchParams,bootstrap);
+function allowed(role: WorkspaceRole, route: string, method: string, selector='') {
+  return workspaceRouteAllowed(role,route,method,new URL(origin+'/'+selector).searchParams);
 }
 
 test('workspace routes enforce read, financial administration and owner authority', () => {
@@ -51,13 +51,12 @@ test('workspace routes enforce read, financial administration and owner authorit
   }
 });
 
-test('an additional owner cannot act as the bootstrap identity on legacy account routes', () => {
-  assert.equal(allowed('owner','/(admin)/settings','POST','?/createToken',false),true);
-  assert.equal(allowed('owner','/(admin)/settings','POST','?/save',false),true);
-  assert.equal(allowed('owner','/(admin)/settings/passkeys','GET','',false),true);
-  assert.equal(allowed('owner','/(admin)/settings/passkeys/ceremony','POST','',false),false);
-  assert.equal(allowed('owner','/authorize','POST','',false),true);
-  assert.equal(allowed('owner','/(admin)/settings/mcp','GET','',false),true);
+test('installation recovery settings and their ceremony require an owner', () => {
+  for (const role of ['viewer','admin','owner'] as const) {
+    assert.equal(allowed(role,'/(admin)/settings/team/ownership','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/ownership/ceremony','POST'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/ownership/ceremony','GET'),false);
+  }
 });
 
 test('provider OAuth start and callback routes allow both owner session types', () => {
@@ -75,7 +74,6 @@ test('provider OAuth start and callback routes allow both owner session types', 
   ] as const;
   for (const [route, method, selector] of operations) {
     assert.equal(allowed('owner', route, method, selector), true, route);
-    assert.equal(allowed('owner', route, method, selector, false), true, `individual owner: ${route}`);
     assert.equal(allowed('admin', route, method, selector), false, `admin: ${route}`);
     assert.equal(allowed('viewer', route, method, selector), false, `viewer: ${route}`);
   }

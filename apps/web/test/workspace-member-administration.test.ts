@@ -29,8 +29,10 @@ function fixture(sql: DatabaseSync) {
 test('change parsing restricts transitions to a distinct valid role or the opposite status on an enrolled member', () => {
   for (const change of [promote, suspend, resume]) assert.deepEqual(parseWorkspaceMemberChange(change), change);
   assert.deepEqual(parseWorkspaceMemberChange({ ...suspend, role: undefined }), suspend);
+  assert.deepEqual(parseWorkspaceMemberChange({...suspend,memberId:bootstrap,expectedRole:'owner'}),
+    {...suspend,memberId:bootstrap,expectedRole:'owner'});
   for (const overrides of [
-    {memberId: bootstrap}, {memberId: 'missing'}, {action: 'delete'}, {role: 'root'}, {role: 'viewer'},
+    {memberId: 'missing'}, {action: 'delete'}, {role: 'root'}, {role: 'viewer'},
     {expectedRole: 'root'}, {expectedStatus: 'pending'}, {expectedStatus: 'suspended'}, {action: 'suspend'},
     {action: 'resume', role: null}
   ]) assert.equal(parseWorkspaceMemberChange({ ...promote, ...overrides }), null);
@@ -45,6 +47,10 @@ test('only a live session belonging to the current active owner can change the e
   assert.equal(await apply(target, memberSession), false);
   assert.equal(await apply(bootstrap, bootstrapSession, { ...promote, expectedRole: 'admin' }), false);
   assert.equal(await apply(bootstrap, bootstrapSession, { ...suspend, memberId: bootstrap, expectedRole: 'owner' }), false);
+  const currentOwner = createToken();
+  sql.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+    VALUES (?,'owner','active','en','UTC','USD','2026-12-02')`).run(currentOwner);
+  sql.prepare('UPDATE workspace_installation_authority SET owner_id=? WHERE id=1').run(currentOwner);
   sql.prepare("UPDATE workspace_members SET status='suspended' WHERE id=?").run(bootstrap);
   assert.equal(await apply(bootstrap, bootstrapSession), false);
   sql.prepare("UPDATE workspace_members SET status='active' WHERE id=?").run(bootstrap);
@@ -87,11 +93,13 @@ test('only one competing snapshot wins, and resuming membership cannot revive an
 test('even the final owner with a live session cannot demote or suspend themselves', async () => {
   using sql = new DatabaseSync(':memory:');
   const db = fixture(sql);
-  sql.prepare("UPDATE workspace_members SET status='suspended' WHERE id=?").run(bootstrap);
   sql.prepare("UPDATE workspace_members SET role='owner' WHERE id=?").run(target);
+  sql.prepare('UPDATE workspace_installation_authority SET owner_id=? WHERE id=1').run(target);
+  assert.equal(await applyWorkspaceMemberChange(db,target,memberSession,{...suspend,memberId:bootstrap,expectedRole:'owner'}),true);
   for (const change of [{...suspend, expectedRole: 'owner'}, {...promote, expectedRole:'owner',role:'admin'}] as const)
     assert.equal(await applyWorkspaceMemberChange(db,target,memberSession,change),false);
-  assert.deepEqual((await listWorkspaceAudit(db,target,null)).events,[]);
+  assert.deepEqual((await listWorkspaceAudit(db,target,null)).events.map(e=>[e.action,e.targetId]),[['member.suspended',bootstrap]]);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM sessions').get()?.n,0);
 });
 
 test('database failures roll back auditing, membership changes and session revocation', async () => {

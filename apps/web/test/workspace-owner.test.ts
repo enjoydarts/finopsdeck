@@ -4,7 +4,9 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken } from '../../../packages/core/src/security.ts';
-import { bootstrapMemberId, deleteSession, findWorkspaceSession, startSession } from '../src/lib/server/auth.ts';
+import * as auth from '../src/lib/server/auth.ts';
+
+const { bootstrapMemberId, deleteSession, findWorkspaceSession } = auth;
 
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const bootstrapMigration = '0095_workspace_owner.sql';
@@ -25,9 +27,9 @@ function binding(sql: DatabaseSync): D1Database {
   return { prepare,batch:(statements: ReturnType<typeof prepare>[])=>Promise.all(statements.map(statement=>statement.run())) } as unknown as D1Database;
 }
 
-function admin(sql: DatabaseSync) {
+function admin(sql: DatabaseSync, accessHash = 'synthetic-password-hash') {
   sql.prepare(`INSERT INTO admin(id,access_hash,canonical_origin,locale,time_zone,display_currency,created_at)
-    VALUES (1,?,'https://example.test','ja','Asia/Tokyo','JPY','2026-11-30T12:00:00.000Z')`).run('synthetic-password-hash');
+    VALUES (1,?,'https://example.test','ja','Asia/Tokyo','JPY','2026-11-30T12:00:00.000Z')`).run(accessHash);
 }
 
 test('the additive workspace migration preserves old sessions, passkey identity and preferences', async () => {
@@ -36,7 +38,7 @@ test('the additive workspace migration preserves old sessions, passkey identity 
   admin(sql);
   const session = createToken();
   const hash = await digestToken(session);
-  sql.prepare('INSERT INTO sessions VALUES (?,1,?)').run(hash,Date.now()+60_000);
+  sql.prepare('INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES (?,1,?)').run(hash,Date.now()+60_000);
   sql.exec(`INSERT INTO passkey_accounts VALUES (1,'fixture-user-handle');
     INSERT INTO passkeys VALUES ('fixture-key',1,'https://example.test','synthetic-public-key',12,'Test passkey',10);`);
   const previousSession = sql.prepare('SELECT * FROM sessions').get();
@@ -61,24 +63,43 @@ test('the additive workspace migration preserves old sessions, passkey identity 
   assert.equal(await findWorkspaceSession(db,'invalid-token'),null);
 });
 
-test('new setup binds sessions to an active bootstrap owner and refuses a disabled owner', async () => {
+test('access-key login follows current installation authority and rejects a previously checked key after transfer', async () => {
   using sql = new DatabaseSync(':memory:');
   applyMigrations(sql);
   const db = binding(sql);
   let saved: string | undefined;
   const cookies = {set: (_name: string,value: string) => { saved=value; }, get: () => saved,
     delete: () => { saved=undefined; }} as unknown as Cookies;
-  assert.equal(await startSession(db,cookies,true),false);
+  const bootstrapKey = createToken();
+  const bootstrapHash = await digestToken(bootstrapKey);
+  assert.equal(await auth.readInstallationAccessKey(db,bootstrapKey),null);
   assert.equal(saved,undefined);
-  admin(sql);
-  assert.equal(await startSession(db,cookies,true),true);
+  admin(sql,bootstrapHash);
+  const original = await auth.readInstallationAccessKey(db,bootstrapKey);
+  assert.deepEqual(original && {...original},{ownerId:bootstrapMemberId,accessHash:bootstrapHash,generation:0});
+  assert.ok(original);
+  assert.equal(await auth.startAccessKeySession(db,cookies,true,original),true);
   assert.equal((await findWorkspaceSession(db,saved))?.id,bootstrapMemberId);
-  const legacyToken = saved;
-  sql.prepare("UPDATE workspace_members SET status='suspended' WHERE id=?").run(bootstrapMemberId);
-  assert.equal(await findWorkspaceSession(db,legacyToken),null);
-  assert.equal(await startSession(db,cookies,true),false);
-  assert.equal(saved,legacyToken);
+  const previousSession = saved;
+  const nextOwner = createToken();
+  const newKey = createToken();
+  sql.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+    VALUES (?,'owner','active','en','UTC','USD','2026-12-02')`).run(nextOwner);
+  sql.prepare(`UPDATE workspace_installation_authority SET owner_id=?,access_hash=?,generation=generation+1 WHERE id=1`)
+    .run(nextOwner,await digestToken(newKey));
+  const staleHash = await digestToken(createToken());
+  const oldWorkerWrite = sql.prepare('INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES (?,1,?)')
+    .run(staleHash,Date.now()+60_000);
+  assert.equal(oldWorkerWrite.changes,0,'an old Worker cannot create a legacy session after handoff');
+  assert.equal(await auth.readInstallationAccessKey(db,bootstrapKey),null);
+  assert.equal(await auth.startAccessKeySession(db,cookies,true,original),false);
+  assert.equal(saved,previousSession);
+  const current = await auth.readInstallationAccessKey(db,newKey);
+  assert.ok(current);
+  assert.equal(await auth.startAccessKeySession(db,cookies,true,current),true);
+  assert.equal((await findWorkspaceSession(db,saved))?.id,nextOwner);
+  assert.equal((await findWorkspaceSession(db,saved))?.locale,'en');
   await deleteSession(db,cookies,true);
   assert.equal(saved,undefined);
-  assert.equal(sql.prepare('SELECT count(*) AS count FROM sessions').get()?.count,0);
+  assert.equal(sql.prepare('SELECT count(*) AS count FROM workspace_member_sessions').get()?.count,0);
 });

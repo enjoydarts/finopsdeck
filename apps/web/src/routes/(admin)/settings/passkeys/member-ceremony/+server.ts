@@ -4,46 +4,50 @@ import { bootstrapMemberId, canAttemptLogin, findAdmin, sessionCookie } from '$l
 import { passkeyAuthenticationOptions, passkeyRegistrationOptions, verifyPasskeyAssertion, verifyPasskeyRegistration } from '$lib/server/passkeys';
 import { passkeyBody, passkeyFailure } from '$lib/server/passkeys-request';
 import {
-  addMemberPasskey, consumeMemberPasskeyChallenge, listMemberPasskeys, memberHasPasskeyCapacity, removeMemberPasskey, saveMemberPasskeyChallenge
+  addMemberPasskey, consumeMemberPasskeyChallenge, listMemberPasskeys, memberHasPasskeyCapacity,
+  memberPasskeyAccount, removeMemberPasskey, saveMemberPasskeyChallenge
 } from '$lib/server/member-passkey-store';
 import { digestToken, isToken } from '../../../../../../../../packages/core/src/security.ts';
 
 export const POST: RequestHandler = async ({ locals, request, cookies, url, getClientAddress }) => {
   const actor = locals.member;
   const session = cookies.get(sessionCookie);
-  if (!actor || actor.id === bootstrapMemberId || !isToken(session)) return passkeyFailure(403);
+  if (!actor || !isToken(session)) return passkeyFailure(403);
   const db = locals.env.DB;
   const admin = await findAdmin(db);
   if (!admin || admin.canonicalOrigin !== url.origin || request.headers.get('origin') !== url.origin) return passkeyFailure(403);
+  if (actor.id === bootstrapMemberId && !await memberPasskeyAccount(db,actor.id)) return passkeyFailure(403);
   const body = await passkeyBody(request);
   if (!body) return passkeyFailure();
   const context = {memberId:actor.id,sessionHash:await digestToken(session),origin:url.origin};
 
   if (body.step === 'register') {
     const pending = await consumeMemberPasskeyChallenge(db,context,'register');
-    if (!pending?.label || !pending.credentialId) return passkeyFailure();
+    if (!pending?.label || !pending.credentialId || !pending.authorizingPublicKey) return passkeyFailure();
     const credential = await verifyPasskeyRegistration(url.origin,pending.challenge,body.response);
-    if (!credential || !await addMemberPasskey(db,context,pending.label,pending.credentialId,credential)) return passkeyFailure();
+    if (!credential || !await addMemberPasskey(db,context,pending.label,pending.credentialId,credential,pending.authorizingPublicKey)) return passkeyFailure();
     return json({ok:true});
   }
 
   if (body.step === 'approve') {
     const pending = await consumeMemberPasskeyChallenge(db,context,'authorize');
-    const proof = body.response;
-    if (!pending || !proof || typeof proof !== 'object' || !('id' in proof) || typeof proof.id !== 'string' ||
-      !await verifyPasskeyAssertion(db,url.origin,pending.challenge,proof,actor.id)) return passkeyFailure();
+    if (!pending) return passkeyFailure();
+    const proof = await verifyPasskeyAssertion(db,url.origin,pending.challenge,body.response,actor.id);
+    if (!proof) return passkeyFailure();
     if (pending.action === 'remove') {
-      if (!pending.credentialId || !await removeMemberPasskey(db,context,pending.credentialId,proof.id)) return passkeyFailure();
+      if (!pending.credentialId || !await removeMemberPasskey(db,context,pending.credentialId,proof.credentialId,proof.publicKey)) return passkeyFailure();
       return json({ok:true});
     }
     if (!await memberHasPasskeyCapacity(db,actor.id)) return passkeyFailure();
-    const [keys,displayName] = await Promise.all([
+    const [keys,account] = await Promise.all([
       listMemberPasskeys(db,actor.id,url.origin),
-      db.prepare('SELECT display_name FROM workspace_members WHERE id=?').bind(actor.id).first<string>('display_name')
+      memberPasskeyAccount(db,actor.id)
     ]);
-    const options = await passkeyRegistrationOptions(url.origin,{id:actor.id,displayName:displayName ?? 'FinOpsDeck'},keys);
+    if (!account) return passkeyFailure();
+    const options = await passkeyRegistrationOptions(url.origin,account,keys);
     if (!await saveMemberPasskeyChallenge(db,context,{
-      purpose:'register',action:'add',label:pending.label,credentialId:proof.id,challenge:options.challenge
+      purpose:'register',action:'add',label:pending.label,credentialId:proof.credentialId,
+      authorizingPublicKey:proof.publicKey,challenge:options.challenge
     })) return passkeyFailure();
     return json(options);
   }

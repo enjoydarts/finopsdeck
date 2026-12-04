@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { bootstrapMemberId, canAttemptLogin, findAdmin, sessionCookie } from '$lib/server/auth';
+import { canAttemptLogin, findAdmin, findInstallationAuthority, sessionCookie } from '$lib/server/auth';
 import { hasPasskey, passkeyAuthenticationOptions, verifyPasskeyAssertion } from '$lib/server/passkeys';
 import { passkeyBody, passkeyFailure } from '$lib/server/passkeys-request';
 import {
@@ -31,11 +31,11 @@ export const POST: RequestHandler = async ({ locals, request, cookies, url, getC
   if (body?.step !== 'options' && body?.step !== 'accessKey') return passkeyFailure();
   const operation = parseRecoveryOperation(body.operation);
   if (!operation) return json({error:'error.invalidForm'},{status:400});
-  if (body.step === 'accessKey' && actor.memberId !== bootstrapMemberId) {
-    return json({error:'error.forbidden'},{status:403});
-  }
+  const authority = body.step==='accessKey' ? await findInstallationAuthority(db) : null;
+  if (body.step === 'accessKey' && actor.memberId !== authority?.ownerId) return json({error:'error.forbidden'},{status:403});
+  if (authority && operation.targetId===actor.memberId) return json({error:'error.invalidForm'},{status:400});
   if (!await canAttemptLogin(db,'recovery-approval:' + getClientAddress())) return passkeyFailure(429);
-  if (body.step === 'accessKey' && !await sameToken(body.password,admin.accessHash)) {
+  if (authority && !await sameToken(body.password,authority.accessHash)) {
     return json({error:'error.incorrectPassword'},{status:400});
   }
   const approval = await readRecoveryApproval(db,actor,operation);

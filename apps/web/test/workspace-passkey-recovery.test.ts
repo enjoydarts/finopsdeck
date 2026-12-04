@@ -24,7 +24,7 @@ const session = {hash:createToken(),expiresAt:Date.now()+3_600_000};
 
 function fixture(sql: DatabaseSync) {
   const db = workspaceInvitationFixture(sql);
-  sql.prepare('INSERT INTO sessions VALUES (?,1,?)').run(bootstrap.sessionHash,session.expiresAt);
+  sql.prepare('INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES (?,1,?)').run(bootstrap.sessionHash,session.expiresAt);
   for (const [actor,role] of [[owner,'owner'],[member,'viewer']] as const) {
     sql.prepare(`INSERT INTO workspace_members(id,display_name,role,status,locale,time_zone,display_currency,theme,created_at)
       VALUES (?,'Display name',?,'active','ja','Asia/Tokyo','JPY','dark','2026-12-01')`).run(actor.memberId,role);
@@ -54,7 +54,7 @@ async function enrollment(db: D1Database, code: string) {
 test('approval binds an active owner session, target, operation and canonical origin and cannot be replayed', async () => {
   using sql = new DatabaseSync(':memory:');
   const db = fixture(sql);
-  for (const bad of [null,{}, {...issue, targetId:'bootstrap-owner'}, {...issue,action:'revoke'}, {...issue,recoveryId:createToken()}])
+  for (const bad of [null,{}, {...issue,action:'revoke'}, {...issue,recoveryId:createToken()}])
     assert.equal(parseRecoveryOperation(bad),null);
   assert.deepEqual(parseRecoveryOperation({action:'issue',targetId:issue.targetId}),issue);
   for (const actor of [member,{...owner,sessionHash:bootstrap.sessionHash}]) assert.equal(await readRecoveryApproval(db,actor,issue),null);
@@ -97,9 +97,12 @@ test('replacement, exact-request revocation, expiry and ownership changes perman
   assert.deepEqual(await performRecoveryOperation(db,owner,exact,ownerProof),{ok:true});
   assert.equal(await consumeRecoveryEnrollment(db,binding,origin),null);
   const stale = await issueCode(db);
+  const setOwner = sql.prepare('UPDATE workspace_installation_authority SET owner_id=? WHERE id=1');
+  setOwner.run(owner.memberId);
   sql.prepare("UPDATE workspace_members SET role='viewer' WHERE id=?").run(bootstrap.memberId);
   sql.prepare("UPDATE workspace_members SET role='owner' WHERE id=?").run(bootstrap.memberId);
   assert.equal(await startRecoveryEnrollment(db,stale,origin,binding,build),null);
+  setOwner.run(bootstrap.memberId);
   const expired = await issueCode(db);
   sql.exec('UPDATE workspace_passkey_recoveries SET expires_at=0');
   assert.equal(await startRecoveryEnrollment(db,expired,origin,binding,build),null);
@@ -283,7 +286,7 @@ test('upgrading a populated 0101 workspace preserves its settings, sessions, cre
       VALUES (1,'original-hash','https://example.test','ja','Asia/Tokyo','JPY','2026-12-01');
     INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at,theme,mcp_grant_epoch)
       VALUES ('deployed-owner','owner','active','en','Europe/Rome','EUR','2026-12-01','dark',7);
-    INSERT INTO sessions VALUES ('bootstrap-session',1,123);
+    INSERT INTO sessions(token_hash,admin_id,expires_at) VALUES ('bootstrap-session',1,123);
     INSERT INTO workspace_member_sessions VALUES ('member-session','deployed-owner',234);
     INSERT INTO passkey_accounts VALUES (1,'original-handle');
     INSERT INTO passkeys VALUES ('old-bootstrap-key',1,'https://example.test','old-bootstrap-public',3,'Key',0);
@@ -388,4 +391,65 @@ test('the five-minute enrollment deadline still applies during verification whil
   assert.equal(await completeWorkspaceRecovery(db,pending,origin,key,session),false);
   const restarted = await enrollment(db,code);
   assert.equal(await completeWorkspaceRecovery(db,restarted,origin,key,session),true);
+});
+
+test('the current custodian is protected while the previous bootstrap owner can recover the same WebAuthn identity', async () => {
+  using sql = new DatabaseSync(':memory:');
+  const db = fixture(sql);
+  const legacy = {...issue,targetId:bootstrap.memberId};
+  const makeApproval = () => readRecoveryApproval(db,owner,legacy);
+  assert.equal(await makeApproval(),null);
+  const stale = await readRecoveryApproval(db,bootstrap,{...issue,targetId:owner.memberId});
+  assert.ok(stale);
+  const previousRequest = await performRecoveryOperation(db,bootstrap,stale);
+  assert.ok(previousRequest.ok && previousRequest.code);
+  const staleEnrollment = await enrollment(db,previousRequest.code);
+  sql.prepare('UPDATE workspace_installation_authority SET owner_id=?,generation=1').run(owner.memberId);
+  assert.equal(await readRecoveryApproval(db,bootstrap,{...issue,targetId:owner.memberId}),null);
+  assert.equal(await completeWorkspaceRecovery(db,staleEnrollment,origin,key,session),false);
+  sql.exec("INSERT INTO passkey_accounts VALUES(1,'old-user-handle'); INSERT INTO passkeys VALUES('legacy',1,'https://example.test','old-key',1,'Work laptop',0)");
+  const approval = await makeApproval();
+  assert.ok(approval);
+  const request = await performRecoveryOperation(db,owner,approval,ownerProof);
+  assert.ok(request.ok && request.code);
+  const options = await startRecoveryEnrollment(db,request.code,origin,binding,async account=>({...account,challenge:'register'}));
+  assert.equal(options?.id,'old-user-handle');
+  assert.deepEqual(options?.credentialIds,['legacy']);
+  const pending = await consumeRecoveryEnrollment(db,binding,origin);
+  assert.ok(pending);
+  assert.ok(await completeWorkspaceRecovery(db,pending,origin,key,session));
+  assert.deepEqual(sql.prepare('SELECT id,public_key,label FROM passkeys').all().map(row=>({...row})),[
+    {id:key.id,public_key:key.publicKey,label:'Work laptop'}
+  ]);
+  assert.deepEqual(sql.prepare('SELECT token_hash,installation_generation FROM sessions').all().map(row=>({...row})),[
+    {token_hash:session.hash,installation_generation:1}
+  ]);
+  assert.equal(sql.prepare("SELECT user_handle FROM passkey_accounts WHERE admin_id=1").get()?.user_handle,'old-user-handle');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM workspace_member_passkeys WHERE member_id=?').get(owner.memberId)?.n,1);
+  assert.equal(sql.prepare("SELECT recovery_revision FROM workspace_members WHERE id='bootstrap-owner'").get()?.recovery_revision,1);
+  assert.equal(await completeWorkspaceRecovery(db,pending,origin,key,{...session,hash:createToken()}),false);
+});
+
+test('the former-owner recovery migration preserves live member requests and their cascading browser bindings', () => {
+  using sql = new DatabaseSync(':memory:');
+  const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+  for (const name of readdirSync(migrations).filter(name=>name.endsWith('.sql') && name<'0106').sort())
+    sql.exec(readFileSync(new URL(name,migrations),'utf8'));
+  sql.exec(`INSERT INTO admin VALUES(1,'hash','https://example.test','en','UTC','USD','2026-12-01');
+    INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+      VALUES('member','viewer','active','en','UTC','USD','2026-12-01');
+    INSERT INTO workspace_passkey_recoveries VALUES('live','member','hash','https://example.test',0,'viewer','bootstrap-owner',0,100);
+    INSERT INTO workspace_recovery_challenges VALUES('live','bound','https://example.test','challenge',90)`);
+  const snapshot = () => ['workspace_passkey_recoveries','workspace_recovery_challenges'].map(table=>sql.prepare(`SELECT * FROM ${table}`).all());
+  const before = snapshot();
+  sql.exec(readFileSync(new URL('0106_workspace_former_owner_recovery.sql',migrations),'utf8'));
+  assert.deepEqual(snapshot(),before);
+  sql.exec("DELETE FROM workspace_passkey_recoveries WHERE id='live'");
+  assert.deepEqual(snapshot(),[[],[]]);
+  // A previous Worker can only issue or complete recovery after claiming its audit row.
+  sql.exec(`UPDATE workspace_members SET role='owner' WHERE id='member';
+    UPDATE workspace_installation_authority SET owner_id='member',generation=1;
+    INSERT INTO workspace_recovery_audit_events VALUES('old-issue','bootstrap-owner','recovery.issued','member',NULL,'success',123)`);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM workspace_recovery_audit_events').get()?.n,0);
+  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(),[]);
 });

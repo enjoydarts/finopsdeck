@@ -62,6 +62,10 @@ test('only active owners can read, issue and revoke, and malformed names and rol
   assert.equal((await createWorkspaceInvitation(db, 'missing', 'Alice', 'admin')).status, 'forbidden');
   const code = await issue(db);
   const [{ id }] = await listWorkspaceInvitations(db, owner);
+  const custodian = createToken();
+  sql.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+    VALUES (?,'owner','active','en','UTC','USD','2026-12-02')`).run(custodian);
+  sql.prepare('UPDATE workspace_installation_authority SET owner_id=? WHERE id=1').run(custodian);
   for (const [role, status] of [['admin', 'active'], ['viewer', 'active'], ['owner', 'suspended']]) {
     sql.prepare('UPDATE workspace_members SET role=?,status=? WHERE id=?').run(role, status, owner);
     assert.deepEqual(await listWorkspaceInvitations(db, owner), []);
@@ -73,7 +77,7 @@ test('only active owners can read, issue and revoke, and malformed names and rol
   assert.equal(await revokeWorkspaceInvitation(db, owner, id), true);
   assert.equal(await revokeWorkspaceInvitation(db, owner, id), false);
   assert.equal(await createInviteChallenge(db, code, origin, createToken(), options), null);
-  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM workspace_members').get()?.n, 1);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM workspace_members').get()?.n, 2);
   assert.deepEqual(sql.prepare('SELECT action FROM workspace_audit_events ORDER BY created_at,action').all().map(r => r.action),
     ['invitation.created', 'invitation.revoked']);
 });

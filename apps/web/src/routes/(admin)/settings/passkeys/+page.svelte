@@ -13,17 +13,19 @@
   let { data }: PageProps = $props();
   let locale = $derived(data.locale);
   let password = $state('');
+  let useAccessKey = $state(false);
   let label = $state('');
   let pending = $state(false);
   let memberRegistration = $state.raw<PublicKeyCredentialCreationOptionsJSON>();
   let addButton: HTMLButtonElement | undefined;
   let feedback = $state<{ error?: string; success?: string }>({});
   let isLastMemberPasskey = $derived(!data.usesBootstrapAccount && data.passkeys.length === 1);
+  let installationKeyMode = $derived(data.usesBootstrapAccount || (data.canUseAccessKey && useAccessKey));
 
   type PasskeyChange = { action: 'add'; label: string } | { action: 'remove'; id: string };
   const memberCeremonyPath = '/settings/passkeys/member-ceremony';
 
-  async function changeBootstrapPasskey(change: PasskeyChange) {
+  async function changePasskeyWithAccessKey(change: PasskeyChange) {
     const path = '/settings/passkeys/ceremony';
     if (change.action === 'remove') {
       await passkeyRequest(path, { step: 'remove', password, id: change.id });
@@ -60,8 +62,8 @@
     pending = true;
     feedback = {};
     try {
-      if (data.usesBootstrapAccount) {
-        await changeBootstrapPasskey(change);
+      if (installationKeyMode) {
+        await changePasskeyWithAccessKey(change);
       } else if (memberRegistration) {
         const optionsJSON = memberRegistration;
         memberRegistration = undefined;
@@ -97,7 +99,13 @@
 </header>
 <form class="panel form-panel stack-form" method="POST" onsubmit={manage} aria-busy={pending}>
   <FormFeedback {locale} {feedback} />
-  {#if data.usesBootstrapAccount}
+  {#if data.canUseAccessKey && !data.usesBootstrapAccount}
+    <label class="field">
+      <span>{t(locale, 'passkeys.recovery')}</span>
+      <input type="checkbox" bind:checked={useAccessKey} disabled={pending || !!memberRegistration} />
+    </label>
+  {/if}
+  {#if installationKeyMode}
     <label class="field">
       <span>{t(locale, 'public.password')}</span>
       <input type="password" autocomplete="current-password" spellcheck="false" bind:value={password} required />
@@ -109,8 +117,8 @@
   </label>
   <div class="passkey-actions">
     <button class="button button-primary" type="submit" disabled={pending || !label.trim()} bind:this={addButton}
-      onclick={data.usesBootstrapAccount ? undefined : manage}
-      data-member-passkey-add={data.usesBootstrapAccount || memberRegistration ? undefined : ''}
+      onclick={installationKeyMode ? undefined : manage}
+      data-member-passkey-add={installationKeyMode || memberRegistration ? undefined : ''}
       data-member-passkey-create={memberRegistration ? '' : undefined}>
       {t(locale, memberRegistration ? 'passkeys.create' : 'passkeys.add')}
     </button>
@@ -133,9 +141,9 @@
           </div>
           {#if !isLastMemberPasskey}
             <button class="button button-danger button-compact" type="submit" name="remove" value={passkey.id}
-              disabled={pending || !!memberRegistration} onclick={data.usesBootstrapAccount ? undefined : manage}
+              disabled={pending || !!memberRegistration} onclick={installationKeyMode ? undefined : manage}
               aria-label={t(locale, 'passkeys.removeNamed', { name })}
-              data-member-passkey-remove={data.usesBootstrapAccount ? undefined : ''}>{t(locale, 'passkeys.remove')}</button>
+              data-member-passkey-remove={installationKeyMode ? undefined : ''}>{t(locale, 'passkeys.remove')}</button>
           {/if}
         </li>
       {/each}
