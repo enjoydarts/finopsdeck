@@ -1,6 +1,6 @@
 # Team access and authorization
 
-Proposed 2026-12-04. This decision covers the design and rollout of team access. The existing deployment continues to use the single administrator during design review.
+Proposed 2026-12-04. This decision covers the design and rollout of team access. The bootstrap owner migration is implemented. Invitation and member role enforcement remain part of the rollout below.
 
 ## Current authority
 
@@ -34,6 +34,8 @@ Team onboarding uses owner-created, expiring, single-use invitations. Store a ha
 4. Enable invitations, member preferences and roles after endpoint and migration verification. Add a workspace audit log for invites, role changes, session revocation, credential operations and other sensitive configuration changes. Commit audit events alongside D1 state changes. External operations record an intent and a subsequent result with the same event reference. Store actor, action, target identifier, outcome and UTC time. Use bounded reads and retention in the existing housekeeping path.
 
 Keep the existing single-owner route available through the migration until the migrated owner has a verified sign-in and recovery path. Once any second member can authenticate, an older single-owner Worker would interpret member sessions incorrectly. Recovery at that point uses the compatible authorization code and a tested database backup. Ordinary provider collection continues under its existing workspace service identity.
+
+Migration `0095` links the existing administrator to the workspace owner and copies display preferences. The existing session and passkey rows keep their schema and identifiers. Browser requests resolve an active owner through the existing session token hash, and the legacy access key and passkey routes issue sessions for that owner. The previous Worker can still perform setup and write owner preferences during deployment. The migration's triggers synchronize these writes. The REST read tokens retain their existing workspace scope. A legacy MCP OAuth grant still uses the reserved `admin` subject and requires an active bootstrap owner. Owner requests continue to use one indexed session lookup followed by one member lookup. The deployment adds no environment variables, Worker triggers, or Queue operations. [Migration](../../packages/db/migrations/0095_workspace_owner.sql) · [Upgrade tests](../../apps/web/test/workspace-owner.test.ts)
 
 ## Acceptance
 

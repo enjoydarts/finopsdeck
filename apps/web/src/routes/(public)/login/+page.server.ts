@@ -21,7 +21,7 @@ export const actions: Actions = {
     if (!admin || !await sameToken(form.get('password'), admin.accessHash)) {
       return fail(400, { error: 'error.incorrectPassword' as const });
     }
-    await startSession(db, cookies, url.protocol === 'https:');
+    if (!await startSession(db,cookies,url.protocol==='https:')) return fail(403,{error:'error.unauthorized' as const});
     redirect(303, '/');
   }
 };

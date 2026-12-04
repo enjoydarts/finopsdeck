@@ -1,4 +1,5 @@
 import type { ThemePreference } from '$lib/server/theme';
+import type { OwnerSession } from '$lib/server/auth';
 import type { Locale } from '$lib/i18n';
 import type { Preferences } from '../../../packages/core/src/preferences.ts';
 
@@ -13,6 +14,7 @@ declare global {
       locale: Locale;
       theme: ThemePreference;
       settings: Preferences;
+      member: OwnerSession | null;
       authenticated: boolean;
       setupComplete: boolean;
     }

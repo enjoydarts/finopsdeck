@@ -4,6 +4,7 @@ import type { Locale } from '$lib/i18n';
 
 export const sessionCookie = 'finopsdeck_session';
 export const localeCookie = 'finopsdeck_locale';
+export const bootstrapMemberId = 'bootstrap-owner';
 const sessionSeconds = 7 * 24 * 60 * 60;
 const attemptWindowSeconds = 15 * 60;
 const maxAttempts = 8;
@@ -16,24 +17,41 @@ export interface Admin {
   displayCurrency: string;
 }
 
+export interface OwnerSession {
+  id: typeof bootstrapMemberId;
+  role: 'owner';
+  locale: Locale;
+  timeZone: string;
+  displayCurrency: string;
+}
+
+const activeBootstrap = "m.id=?1 AND m.role='owner' AND m.status='active'";
+
 export function findAdmin(db: D1Database): Promise<Admin | null> {
   return db.prepare(`SELECT access_hash AS accessHash, canonical_origin AS canonicalOrigin, locale,
     time_zone AS timeZone, display_currency AS displayCurrency FROM admin WHERE id = 1`).first<Admin>();
 }
 
-export async function hasSession(db: D1Database, token: unknown): Promise<boolean> {
-  if (!isToken(token)) return false;
-  const session = await db.prepare(
-    'SELECT 1 AS valid FROM sessions WHERE token_hash = ? AND expires_at > ?'
-  ).bind(await digestToken(token), Date.now()).first();
-  return Boolean(session);
+export async function findOwnerSession(db: D1Database, token: unknown): Promise<OwnerSession | null> {
+  if (!isToken(token)) return null;
+  return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency
+    FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id
+    WHERE ${activeBootstrap} AND s.token_hash=?2 AND s.expires_at>?3`)
+    .bind(bootstrapMemberId,await digestToken(token),Date.now()).first<OwnerSession>();
 }
 
-export async function startSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<void> {
+export async function hasBootstrapOwner(db: D1Database): Promise<boolean> {
+  return Boolean(await db.prepare(`SELECT 1 FROM workspace_members m WHERE ${activeBootstrap}`).bind(bootstrapMemberId).first());
+}
+
+export async function startSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<boolean> {
   const token = createToken();
-  await db.prepare('INSERT INTO sessions VALUES (?, 1, ?)')
-    .bind(await digestToken(token), Date.now() + sessionSeconds * 1000).run();
+  const {meta}=await db.prepare(`INSERT INTO sessions (token_hash,admin_id,expires_at)
+    SELECT ?2,m.bootstrap_admin_id,?3 FROM workspace_members m WHERE ${activeBootstrap}`)
+    .bind(bootstrapMemberId,await digestToken(token),Date.now()+sessionSeconds*1000).run();
+  if (meta.changes!==1) return false;
   cookies.set(sessionCookie, token, { path: '/', httpOnly: true, secure, sameSite: 'lax', maxAge: sessionSeconds });
+  return true;
 }
 
 export async function deleteSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<void> {

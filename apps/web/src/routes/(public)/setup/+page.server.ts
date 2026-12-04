@@ -30,7 +30,7 @@ export const actions: Actions = {
       VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
     `).bind(await digestToken(password), url.origin, prefs.locale, prefs.timeZone, prefs.displayCurrency, new Date().toISOString()).run();
     if (!result.meta.changes) return fail(409, { error: 'error.setupComplete' as const });
-    await startSession(DB, cookies, url.protocol === 'https:');
+    if (!await startSession(DB,cookies,url.protocol==='https:')) return fail(503,{error:'error.setupUnavailable' as const});
     persistLocale(cookies, prefs.locale, url.protocol === 'https:');
     redirect(303, '/');
   }

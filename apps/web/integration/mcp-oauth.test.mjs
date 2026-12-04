@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -28,8 +28,9 @@ test('local Worker OAuth discovery, explicit consent, PKCE, audience, refresh an
     const base = url.origin;
     const resource = base + '/mcp';
     const { DB } = await server.getWorker().getEnv();
-    for (const migration of ['0001_initial.sql', '0004_passkeys.sql']) {
-      const sql = await readFile(new URL('../../../packages/db/migrations/' + migration, import.meta.url), 'utf8');
+    const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+    for (const migration of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) {
+      const sql = await readFile(new URL(migration,migrations), 'utf8');
       await DB.batch(unstable_splitSqlQuery(sql).map((statement) => DB.prepare(statement)));
     }
     const cookies = new Map();
@@ -116,6 +117,11 @@ test('local Worker OAuth discovery, explicit consent, PKCE, audience, refresh an
     const grant = await issued.json();
     assert.equal(grant.expires_in, 3600);
     assert.equal(grant.scope, 'mcp:read');
+    assert.equal((await mcp(grant.access_token)).status, 200);
+    await DB.prepare("UPDATE workspace_members SET status='suspended' WHERE id='bootstrap-owner'").run();
+    assert.equal((await mcp(grant.access_token)).status, 401);
+    assert.equal((await browser('/settings/mcp')).headers.get('location'), '/login');
+    await DB.prepare("UPDATE workspace_members SET status='active' WHERE id='bootstrap-owner'").run();
     assert.equal((await mcp(grant.access_token)).status, 200);
     assert.equal((await fetchPath('/api/v1/balances', { headers: { authorization: 'Bearer ' + grant.access_token } })).status, 401);
     const refreshed = await token({ grant_type: 'refresh_token', client_id: client, refresh_token: grant.refresh_token, resource });

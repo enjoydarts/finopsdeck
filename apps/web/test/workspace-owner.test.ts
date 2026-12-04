@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { test } from 'node:test';
+import type { Cookies } from '@sveltejs/kit';
+import { createToken, digestToken } from '../../../packages/core/src/security.ts';
+import { bootstrapMemberId, deleteSession, findOwnerSession, startSession } from '../src/lib/server/auth.ts';
+
+const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+const bootstrapMigration = '0095_workspace_owner.sql';
+
+function applyMigrations(sql: DatabaseSync, beforeBootstrap = false) {
+  for (const name of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    if (beforeBootstrap && name >= bootstrapMigration) break;
+    sql.exec(readFileSync(new URL(name,migrations), 'utf8'));
+  }
+}
+
+function binding(sql: DatabaseSync): D1Database {
+  const prepare = (source: string, args: SQLInputValue[] = []) => ({
+    bind: (...values: SQLInputValue[]) => prepare(source, values),
+    first: async () => sql.prepare(source).get(...args) ?? null,
+    run: async () => ({ meta: { changes: Number(sql.prepare(source).run(...args).changes) } })
+  });
+  return { prepare } as unknown as D1Database;
+}
+
+function admin(sql: DatabaseSync) {
+  sql.prepare(`INSERT INTO admin(id,access_hash,canonical_origin,locale,time_zone,display_currency,created_at)
+    VALUES (1,?,'https://example.test','ja','Asia/Tokyo','JPY','2026-11-30T12:00:00.000Z')`).run('synthetic-password-hash');
+}
+
+test('the additive workspace migration preserves old sessions, passkey identity and preferences', async () => {
+  using sql = new DatabaseSync(':memory:');
+  applyMigrations(sql, true);
+  admin(sql);
+  const session = createToken();
+  const hash = await digestToken(session);
+  sql.prepare('INSERT INTO sessions VALUES (?,1,?)').run(hash,Date.now()+60_000);
+  sql.exec(`INSERT INTO passkey_accounts VALUES (1,'fixture-user-handle');
+    INSERT INTO passkeys VALUES ('fixture-key',1,'https://example.test','synthetic-public-key',12,'Test passkey',10);`);
+  const previousSession = sql.prepare('SELECT * FROM sessions').get();
+  const previousPasskey = sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get();
+  sql.exec(readFileSync(new URL(bootstrapMigration,migrations),'utf8'));
+  const db = binding(sql);
+  assert.deepEqual({...await findOwnerSession(db,session)}, {
+    id:bootstrapMemberId,role:'owner',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'
+  });
+  assert.deepEqual(sql.prepare('SELECT * FROM sessions').get(),previousSession);
+  assert.deepEqual(sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get(),previousPasskey);
+
+  sql.exec("UPDATE admin SET locale='en',time_zone='UTC',display_currency='USD' WHERE id=1");
+  assert.deepEqual({...await findOwnerSession(db,session)}, {
+    id:bootstrapMemberId,role:'owner',locale:'en',timeZone:'UTC',displayCurrency:'USD'
+  });
+  sql.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now()-1,hash);
+  assert.equal(await findOwnerSession(db,session),null);
+  assert.equal(await findOwnerSession(db,'invalid-token'),null);
+});
+
+test('new setup binds sessions to an active bootstrap owner and refuses a disabled owner', async () => {
+  using sql = new DatabaseSync(':memory:');
+  applyMigrations(sql);
+  const db = binding(sql);
+  let saved: string | undefined;
+  const cookies = {set: (_name: string,value: string) => { saved=value; }, get: () => saved,
+    delete: () => { saved=undefined; }} as unknown as Cookies;
+  assert.equal(await startSession(db,cookies,true),false);
+  assert.equal(saved,undefined);
+  admin(sql);
+  assert.equal(await startSession(db,cookies,true),true);
+  assert.equal((await findOwnerSession(db,saved))?.id,bootstrapMemberId);
+  const legacyToken = saved;
+  sql.prepare("UPDATE workspace_members SET status='suspended' WHERE id=?").run(bootstrapMemberId);
+  assert.equal(await findOwnerSession(db,legacyToken),null);
+  assert.equal(await startSession(db,cookies,true),false);
+  assert.equal(saved,legacyToken);
+  await deleteSession(db,cookies,true);
+  assert.equal(saved,undefined);
+  assert.equal(sql.prepare('SELECT count(*) AS count FROM sessions').get()?.count,0);
+});

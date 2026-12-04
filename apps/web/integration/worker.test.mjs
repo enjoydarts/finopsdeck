@@ -398,6 +398,9 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     });
     assert.equal(setup.status, 303);
     assert.ok(cookies.get('finopsdeck_session'));
+    const owner = await DB.prepare(`SELECT id,role,status,locale,time_zone AS timeZone,display_currency AS displayCurrency
+      FROM workspace_members WHERE bootstrap_admin_id=1`).first();
+    assert.deepEqual(owner,{id:'bootstrap-owner',role:'owner',status:'active',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'});
     const dashboard = await (await request('/', { headers: { 'accept-language': 'de' } })).text();
     assert.match(dashboard, /<html lang="ja"(?:\s|>)/);
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);

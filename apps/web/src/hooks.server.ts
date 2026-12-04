@@ -3,7 +3,7 @@ import { error, json, redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
-import { findAdmin, hasReadToken, hasSession, localeCookie, sessionCookie } from '$lib/server/auth';
+import { findAdmin, findOwnerSession, hasBootstrapOwner, hasReadToken, localeCookie, sessionCookie } from '$lib/server/auth';
 import { authorizationServer, hasOAuthStorage, readChallenge, readScope } from '$lib/server/mcp-oauth';
 import { themeCookie, themePreference } from '$lib/server/theme';
 
@@ -14,6 +14,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   const locale = resolveLocale(null, cookies.get(localeCookie), request.headers.get('accept-language'));
   locals.locale = locale;
   locals.theme = themePreference(cookies.get(themeCookie));
+  locals.member = null;
   if (url.pathname === '/robots.txt') return new Response('User-agent: *\nDisallow: /\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
   const env = event.platform?.env ?? workerEnv;
@@ -21,12 +22,15 @@ export const handle: Handle = async ({ event, resolve }) => {
   locals.env = env;
 
   if (url.pathname === '/healthz') {
-    const ready = await env.DB.prepare("SELECT name FROM sqlite_schema WHERE name = 'admin'").first('name');
-    return json({ ok: Boolean(ready) }, { status: ready ? 200 : 503, headers: { 'cache-control': 'no-store' } });
+    const tables = await env.DB.prepare("SELECT count(*) AS tables FROM sqlite_schema WHERE type='table' AND name IN ('admin','workspace_members')")
+      .first<number>('tables');
+    return json({ ok: tables===2 }, { status: tables===2 ? 200 : 503, headers: { 'cache-control': 'no-store' } });
   }
 
   const admin = await findAdmin(env.DB);
-  const session = admin ? await hasSession(env.DB, cookies.get(sessionCookie)) : false;
+  const member = admin ? await findOwnerSession(env.DB,cookies.get(sessionCookie)) : null;
+  const session = Boolean(member);
+  locals.member = member;
   const machineRoute = url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp';
   const mcpOAuth = Boolean(admin && hasOAuthStorage(env) && url.origin === admin.canonicalOrigin);
   if (url.pathname === '/authorize') {
@@ -54,13 +58,14 @@ export const handle: Handle = async ({ event, resolve }) => {
         const { insufficientScope } = await import('@cloudflare/workers-oauth-provider');
         return insufficientScope({ ...validated, token: bearer }, [readScope]);
       }
-      authenticated = Boolean(validated && validated.userId === 'admin' && validated.expiresAt > Date.now() / 1000);
+      authenticated = Boolean(validated && validated.userId === 'admin' && validated.expiresAt > Date.now() / 1000 &&
+        await hasBootstrapOwner(env.DB));
     }
   }
   locals.authenticated = authenticated;
   locals.setupComplete = Boolean(admin);
-  locals.settings = session && admin
-    ? { locale: admin.locale, timeZone: admin.timeZone, displayCurrency: admin.displayCurrency }
+  locals.settings = member
+    ? { locale: member.locale, timeZone: member.timeZone, displayCurrency: member.displayCurrency }
     : defaultPreferences;
   locals.locale = resolveLocale(locals.settings.locale, cookies.get(localeCookie), request.headers.get('accept-language'));
 
