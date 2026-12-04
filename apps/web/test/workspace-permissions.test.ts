@@ -33,6 +33,9 @@ test('workspace routes enforce read, financial administration and owner authorit
     assert.equal(allowed(role,'/(admin)/settings/team','GET'),role==='owner');
     assert.equal(allowed(role,'/(admin)/settings/team','POST','?/invite'),role==='owner');
     assert.equal(allowed(role,'/(admin)/settings/team','POST','?/revoke'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/audit','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/reauth','POST'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/reauth','GET'),false);
   }
 });
 

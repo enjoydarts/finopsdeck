@@ -68,8 +68,8 @@ export async function createWorkspaceInvitation(
     db.prepare(`INSERT INTO workspace_invitations(id,member_id,role,code_hash,expires_at)
       SELECT ?1,id,role,?3,${now}+?4 FROM workspace_members WHERE id=?2 AND status='pending'`)
       .bind(inviteId, memberId, codeHash, day),
-    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,outcome,created_at)
-      SELECT ?1,?2,'invitation.created',id,'success',${now} FROM workspace_invitations WHERE id=?3`)
+    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,target_name,outcome,created_at)
+      SELECT ?1,?2,'invitation.created',i.id,m.display_name,'success',${now} FROM ${pendingInvitations} WHERE i.id=?3`)
       .bind(crypto.randomUUID(), actorId, inviteId),
     db.prepare(activeOwner).bind(actorId)
   ]);
@@ -83,8 +83,8 @@ export async function revokeWorkspaceInvitation(db: D1Database, actorId: string,
   const [claimed] = await db.batch([
     db.prepare(`UPDATE workspace_invitations SET operation_id=?3 WHERE id=?2 AND EXISTS (${activeOwner})
       AND id IN (SELECT i.id FROM ${pendingInvitations} WHERE i.id=?2 AND ${pending})`).bind(actorId, inviteId, operation),
-    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,outcome,created_at)
-      SELECT ?1,?2,'invitation.revoked',id,'success',${now} FROM workspace_invitations WHERE operation_id=?1`)
+    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,target_name,outcome,created_at)
+      SELECT ?1,?2,'invitation.revoked',i.id,m.display_name,'success',${now} FROM ${pendingInvitations} WHERE i.operation_id=?1`)
       .bind(operation, actorId),
     db.prepare('DELETE FROM workspace_invitations WHERE operation_id=?').bind(operation)
   ]);
@@ -142,8 +142,8 @@ export async function activateWorkspaceInvitation(
       .bind(operation, session.locale),
     db.prepare(`INSERT INTO workspace_member_sessions(token_hash,member_id,expires_at)
       SELECT ?2,member_id,?3 ${claim}`).bind(operation, session.hash, session.expiresAt),
-    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,outcome,created_at)
-      SELECT ?1,member_id,'invitation.redeemed',id,'success',${now} ${claim}`).bind(operation)
+    db.prepare(`INSERT INTO workspace_audit_events(id,actor_id,action,target_id,target_name,outcome,created_at)
+      SELECT ?1,m.id,'invitation.redeemed',i.id,m.display_name,'success',${now} FROM ${pendingInvitations} WHERE i.operation_id=?1`).bind(operation)
   ]);
   return claimed.meta.changes === 1;
 }

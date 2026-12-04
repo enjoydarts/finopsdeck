@@ -49,6 +49,7 @@ import { allowanceForecastProviders, allowanceSampleWrites } from './allowance-f
 import { matmulEmptyDayWrites } from './balance-forecasts.ts';
 import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot, completedInventoryWrites, inventoryCursorPrefix, scopedMetricRefreshWrites } from './account-resources.ts';
 import { workspaceInvitationCleanup } from './workspace-invitations.ts';
+import { expireMemberReauth } from './workspace-member-reauth.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -150,7 +151,8 @@ export async function runScheduler(env: Env): Promise<void> {
     scheduledReportDueQuery(env.DB, now),
     env.DB.prepare(`DELETE FROM workspace_member_sessions WHERE token_hash IN (
       SELECT token_hash FROM workspace_member_sessions WHERE expires_at<=? LIMIT 20)`).bind(now),
-    ...workspaceInvitationCleanup(env.DB,now)
+    ...workspaceInvitationCleanup(env.DB,now),
+    expireMemberReauth(env.DB,now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {

@@ -46,7 +46,8 @@ test('issuance reserves a pending member, lists only permitted fields, and recor
   assert.equal(audit.target_id, id);
   assert.equal(audit.action, 'invitation.created');
   assert.equal(audit.outcome, 'success');
-  assert.ok(![code, row.code_hash, '操作担当'].some(value => Object.values(audit).includes(value)));
+  assert.equal(audit.target_name, '操作担当');
+  assert.ok(![code, row.code_hash].some(value => Object.values(audit).includes(value)));
   assert.deepEqual((await listWorkspaceMembers(db, owner)).map(member => ({ ...member })), [
     { id: owner, displayName: null, role: 'owner', status: 'active' }
   ]);
@@ -143,6 +144,7 @@ test('activation rechecks the invitation, pending identity and canonical origin,
   const [audit] = sql.prepare("SELECT * FROM workspace_audit_events WHERE action='invitation.redeemed'").all();
   assert.equal(audit.actor_id, pending.memberId);
   assert.equal(audit.target_id, pending.inviteId);
+  assert.equal(audit.target_name, '操作担当');
   const privateValues = [code, await digestToken(code), pending.challenge, credential.id, credential.publicKey, ...sessions.map(s => s.hash)];
   assert.ok(privateValues.every(value => !Object.values(audit).includes(value)));
   assert.deepEqual((await listWorkspaceMembers(db, owner)).map(r => [r.role, r.status]), [['owner','active'],['admin','active']]);

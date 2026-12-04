@@ -15,8 +15,10 @@ const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
 const teamPath = '/settings/team';
 const enrollmentPath = '/join/ceremony';
 const passkeyPath = '/login/passkey';
+const reauthPath = '/settings/team/reauth';
+const auditPath = '/settings/team/audit';
 
-test('owner invites a viewer who enrolls and signs in with an isolated passkey', { timeout: 60_000 }, async () => {
+test('team onboarding, isolated passkey sign-in and reauthenticated member administration', { timeout: 60_000 }, async () => {
   const config = JSON.parse(await readFile(workerConfig,'utf8'));
   config.main = resolve(dirname(workerConfig),config.main);
   config.assets.directory = resolve(dirname(workerConfig),config.assets.directory);
@@ -157,6 +159,53 @@ test('owner invites a viewer who enrolls and signs in with an isolated passkey',
       event.target===revokedId && event.outcome==='success'));
     assert.ok(!JSON.stringify(audit).includes(code));
     assert.ok(!JSON.stringify(audit).includes(revokedCode));
+
+    const promotion = {memberId:claim.memberId,action:'role',role:'owner',expectedRole:'viewer',expectedStatus:'active'};
+    const byKey = (actor,change,key=password) => actor.request(reauthPath,{json:{step:'accessKey',change,password:key}});
+    assert.equal((await byKey(viewer,promotion)).status,403);
+    assert.equal((await viewer.request(auditPath)).status,403);
+    assert.equal((await byKey(owner,promotion,random())).status,400);
+    assert.equal((await byKey(owner,promotion)).status,200);
+    assert.equal((await byKey(owner,promotion)).status,409);
+    assert.equal((await viewer.request(auditPath)).status,200);
+
+    const reviewer = browser();
+    const reviewerDevice = authenticator(origin);
+    const reviewerCode = await invite('Temporary reviewer');
+    const reviewerOptionsResponse = await reviewer.request(enrollmentPath,{json:{step:'options',code:reviewerCode}});
+    assert.equal(reviewerOptionsResponse.status,200);
+    const reviewerOptions = await reviewerOptionsResponse.json();
+    assert.equal((await reviewer.request(enrollmentPath,{
+      json:{step:'verify',response:reviewerDevice.register(reviewerOptions.challenge)}
+    })).status,200);
+    const suspend = {memberId:reviewerOptions.user.id,action:'suspend',expectedRole:'viewer',expectedStatus:'active'};
+    assert.equal((await byKey(viewer,suspend)).status,403);
+    assert.equal((await viewer.request(reauthPath,{
+      json:{step:'options',change:suspend},headers:{origin:'https://other.example'}
+    })).status,403);
+    const requestApproval = async () => {
+      const result = await viewer.request(reauthPath,{json:{step:'options',change:suspend}});
+      assert.equal(result.status,200);
+      return result.json();
+    };
+    const verify = (browser,response) => browser.request(reauthPath,{json:{step:'verify',response,change:promotion}});
+    const unrelated = await requestApproval();
+    assert.equal((await verify(viewer,reviewerDevice.authenticate(unrelated.challenge,reviewerOptions.user.id,1))).status,400);
+    const expired = await requestApproval();
+    await DB.prepare('UPDATE workspace_member_reauth SET expires_at=0 WHERE session_hash=?').bind(viewerHash).run();
+    assert.equal((await verify(viewer,authentic.authenticate(expired.challenge,registration.user.id,2))).status,400);
+    const approval = await requestApproval();
+    const proof = authentic.authenticate(approval.challenge,registration.user.id,2);
+    assert.equal((await verify(owner,proof)).status,400);
+    assert.equal((await verify(viewer,proof)).status,200);
+    assert.equal((await verify(viewer,proof)).status,400);
+    assert.equal((await reviewer.request('/settings')).headers.get('location'),'/login');
+    assert.equal((await byKey(owner,{...suspend,action:'resume',expectedStatus:'suspended'})).status,200);
+    assert.equal((await reviewer.request('/settings')).headers.get('location'),'/login');
+    const auditPage = await (await owner.request(auditPath)).text();
+    assert.match(auditPage,/Temporary reviewer/);
+    assert.ok(!auditPage.includes(reviewerCode));
+    assert.ok(!auditPage.includes(password));
   } finally {
     await server.close();
     await rm(directory,{recursive:true,force:true});

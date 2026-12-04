@@ -18,4 +18,14 @@ The initial owner can use their installation access key, enroll a passkey in **S
 
 Each invitation expires after 24 hours and can be used once. Cancel an unused invitation on the team page. A workspace can have up to 20 live invitations and 50 seats, including reserved invitations. Use the configured instance origin for enrollment and sign-in.
 
-Invitation creation, cancellation and redemption record an actor, event, target, outcome and time for 90 days. The D1 audit events exclude invitation codes, passkeys and session tokens. The current team page lists members and pending invitations. Role changes, member recovery, added passkeys and audit history in the UI are follow-up work. [Team access architecture](decisions/0005-team-access.md)
+## Manage members
+
+In **Settings → Team access**, owners can change an enrolled member’s role, suspend access, or restore a suspended member. Each change requires approval with the acting owner’s own passkey. The initial owner can also approve with the installation access key. The approval applies to the displayed member and change, and a concurrent update can require the owner to review the latest state and try again.
+
+Suspension invalidates the member’s browser sessions. After access is restored, the member signs in again. Role changes apply to subsequent requests. The initial owner keeps the installation recovery role, and the workspace always needs an active owner.
+
+## Review audit history
+
+The **Audit history** link on the team page shows the past 90 days of invitation and member changes. Events include the actor, target, time and, for member changes, the roles and statuses before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation codes and session tokens.
+
+Individual recovery, additional passkeys, transfer of the initial installation ownership, and MCP issuer migration are follow-up work. [Team access architecture](decisions/0005-team-access.md)
