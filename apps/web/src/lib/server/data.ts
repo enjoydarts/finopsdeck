@@ -9,6 +9,7 @@ import { connectionLimit } from './connection-limit.ts';
 import { activeLeasewebAmounts, activeNovitaAmounts, auditedCostObservations, currentLeasewebInvoiceRows, currentNorthflankDailyCurrency, currentNovitaInvoiceRows,
   fastlyInvoiceResource, latestFastlyInvoice, leasewebInvoiceAmounts, novitaInvoiceMetrics } from './cost-records.ts';
 import { northflankCategoryCostKeys } from '../../../../../packages/providers/northflank/adapter.ts';
+import { visibleCloudflareAllowanceMetric, visibleCurrentCloudflareAllowanceMetric } from './cloudflare-allowance-evidence.ts';
 
 export interface Connection {
   id: string;
@@ -192,7 +193,8 @@ function metricQueryScope(options: Omit<MetricQuery,'limit'|'offset'|'sort'>) {
   const conditions: string[] = [activeLeasewebAmounts,activeNovitaAmounts,auditedCostObservations,currentNorthflankDailyCurrency,
     "m.metric_id <> 'dnsimple.daily_outstanding'"];
   if (!options.includeSupersededEvidence) {
-    conditions.push(activeGitHubCostDay(),activeVercelTeamObservation(),activeMoonshotBillObservation(),activeOpenRouterObservation);
+    conditions.push(activeGitHubCostDay(),activeVercelTeamObservation(),activeMoonshotBillObservation(),activeOpenRouterObservation,
+      options.history ? visibleCloudflareAllowanceMetric : visibleCurrentCloudflareAllowanceMetric);
   }
   if (options.history) conditions.push(latestFastlyInvoice);
   const args: Array<string | number> = [];

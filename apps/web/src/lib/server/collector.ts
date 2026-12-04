@@ -3,6 +3,7 @@ import {
 } from '../../../../../packages/providers/src/index.ts';
 import { anthropicAnalyticsCostRef, fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { collectCloudflareHistoricalBilling } from '../../../../../packages/providers/cloudflare/adapter.ts';
+import { cloudflareWorkersLimitIds } from '../../../../../packages/providers/cloudflare/workers-subscription.ts';
 import { previousUtcDay, previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
@@ -629,7 +630,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
         target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
-        receivedAt:target.providerId === 'github' || target.providerId === 'vercel' ? snapshotClock : receivedAt});
+        receivedAt:['github','vercel','cloudflare'].includes(target.providerId) ? snapshotClock : receivedAt});
     if (target.providerId === 'openai' && page.completedDailyCostWindow) {
       job = {...job,observedAt:snapshotClock()};
       page = stampOpenAICostReceipt(page,job.observedAt);
@@ -770,6 +771,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       complete.push('posthog.product_spend');
     }
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
+  }
+  if (target.providerId === 'cloudflare' && page.refreshResourceMetrics?.length) {
+    const refreshedLimits = new Set(page.refreshResourceMetrics.flatMap(scope => scope.metricIds));
+    const refreshedQuotas = cloudflareWorkersLimitIds.filter(id => refreshedLimits.has(id))
+      .map(id => id.replace('_included_','_metered_'));
+    writes.push(...retireQuotaWindows(DB,job,refreshedQuotas,{cloudflareWorkersPaid:true}));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')

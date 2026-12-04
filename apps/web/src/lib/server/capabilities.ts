@@ -1,13 +1,20 @@
 import { capabilityKeys, type CapabilityReport, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { verifiedCloudflareWorkersQuotaWindow } from './cloudflare-allowance-evidence.ts';
 
 export type ConnectionCapabilityReport = CapabilityReport;
 
 export async function loadConnectionCapabilities(db: D1Database, connectionId: string): Promise<ConnectionCapabilityReport | null> {
-  const row = await db.prepare('SELECT report FROM connection_capabilities WHERE connection_id = ?')
-    .bind(connectionId).first<{report:string}>();
+  const row = await db.prepare(`SELECT p.report, CASE
+    WHEN c.provider_id = 'cloudflare' AND json_extract(p.report,'$.quotas') = 'supported' THEN EXISTS (
+      SELECT 1 FROM quota_windows q WHERE q.connection_id = c.id AND ${verifiedCloudflareWorkersQuotaWindow('q')}
+        AND q.observed_at <= ?2 AND ?2 < q.window_end
+    ) ELSE 1 END AS verifiedQuotas
+    FROM connection_capabilities p JOIN connections c ON c.id = p.connection_id WHERE p.connection_id = ?1`)
+    .bind(connectionId,new Date().toISOString()).first<{report:string;verifiedQuotas:number}>();
   if (!row) return null;
   const stored = JSON.parse(row.report) as Partial<CapabilityReport>;
-  return Object.fromEntries(capabilityKeys.map(key => [key,stored[key] ?? 'unknown'])) as ConnectionCapabilityReport;
+  return Object.fromEntries(capabilityKeys.map(key => [key,
+    key === 'quotas' && !row.verifiedQuotas ? 'unknown' : stored[key] ?? 'unknown'])) as ConnectionCapabilityReport;
 }
 
 export function capabilityWrite(db: D1Database, job: {connectionId:string;generation:number;leaseToken:string;observedAt:string;historyDate?:string}, report: CapabilityReport) {

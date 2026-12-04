@@ -35,13 +35,13 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
   },{
     capabilities:['quotas'],
     descriptionKey:'connectionPreview.cloudflareWorkers',
-    docsUrl:'https://developers.cloudflare.com/workers/platform/pricing/',
-    reviewedOn:'2026-12-03'
+    docsUrl:'https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/',
+    reviewedOn:'2026-12-04'
   },{
-    capabilities:['quotas'],
+    capabilities:['usage'],
     descriptionKey:'connectionPreview.cloudflareR2',
     docsUrl:'https://developers.cloudflare.com/r2/pricing/#free-tier',
-    reviewedOn:'2026-12-03'
+    reviewedOn:'2026-12-04'
   }],
   mistral:[{
     connectionMethodId:'api_key',

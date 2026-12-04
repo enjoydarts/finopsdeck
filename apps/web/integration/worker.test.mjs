@@ -2716,11 +2716,22 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         VALUES ('redis-fixture','redis/example','upstash.monthly_cost','USD',0,'resource','monthly',
           '${budgetMonthStart}','${budgetMonthEnd}','13.005','${comparisonReceived}','13.005','${budgetMonthStart}',
           '${budgetMonthEnd}','${comparisonReceived}');
-      INSERT INTO quota_windows(connection_id,scope,scope_id,metric_key,kind,unit,window_type,origin,window_id,
-        used,quota_limit,limit_kind,window_start,observed_at,quality,coverage,source_ref)
-        VALUES ('d1-fixture','account','account/billing-period/${currentCycle}','cloudflare.workers_standard_metered_cpu_ms',
-          'included','ms','billing','provider','start:${currentCycle}','1024','8000','finite','${currentCycle}',
-          '${comparisonReceived}','actual','complete','cloudflare.billable-usage.workers-standard-cpu_ms');
+      INSERT INTO quota_windows(connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
+        used,quota_limit,limit_kind,window_start,window_end,reset_at,observed_at,quality,coverage,source_ref)
+        VALUES ('d1-fixture','account','account','cloudflare.workers_standard_metered_cpu_ms',
+          'included','ms','billing','month','provider','start:${budgetMonthStart}','1024','30000000','finite','${budgetMonthStart}',
+          '${budgetMonthEnd}','${budgetMonthEnd}','${comparisonReceived}','actual','complete','cloudflare.workers-paid.cpu_ms'),
+          ('paused-fixture','account','account/billing-period/${currentCycle}','cloudflare.r2_standard_metered_class_a',
+          'free_tier','requests','billing','','provider','start:${currentCycle}','5','1000000','finite','${currentCycle}',
+          NULL,NULL,'${comparisonReceived}','actual','complete','cloudflare.billable-usage.r2-standard-class_a');
+      INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+        observed_at,period_start)
+        VALUES ('paused-fixture','account/billing-period/${currentCycle}','cloudflare.r2_standard_included_class_a',
+          'limit','1000000','requests','api','actual','account','complete','${comparisonReceived}','${currentCycle}');
+      INSERT INTO observations(connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+        observed_at,period_start)
+        SELECT connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at,period_start
+        FROM metric_current WHERE connection_id='paused-fixture' AND metric_id='cloudflare.r2_standard_included_class_a';
       INSERT INTO connections(id,provider_id,label,status,created_at,due_at,last_collected_at)
         VALUES ('twilio-balance-usd','twilio','USD wallet fixture','connected','${comparisonReceived}',${comparisonNow.getTime()+3600_000},'${comparisonReceived}'),
           ('twilio-balance-eur','twilio','EUR wallet fixture','connected','${comparisonReceived}',${comparisonNow.getTime()+3600_000},'${comparisonReceived}');
@@ -2728,6 +2739,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         VALUES ('twilio-balance-usd','account','twilio.account_balance','balance','0','money','USD','api','actual','account','complete','${comparisonReceived}'),
           ('twilio-balance-eur','account','twilio.account_balance','balance','987654321012345.0123456789','money','EUR','api','actual','account','complete','${comparisonReceived}');`);
     await executeFixtureSql(monthlyFixture);
+    const legacyQuotas = await request('/api/v1/quotas?connectionId=paused-fixture');
+    assert.equal(legacyQuotas.status,200);
+    assert.deepEqual((await legacyQuotas.json()).data,[]);
+    const legacyExport = await request('/api/v1/exports?connectionId=paused-fixture');
+    assert.equal(legacyExport.status,200);
+    assert.ok((await legacyExport.json()).data.some(point => point.metricId === 'cloudflare.r2_standard_included_class_a'));
     const monthlyOverview = await request('/');
     assert.equal(monthlyOverview.status,200);
     const monthlyHtml = await monthlyOverview.text();

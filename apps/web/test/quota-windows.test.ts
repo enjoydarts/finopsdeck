@@ -17,8 +17,8 @@ const auth = { authenticated: true, asOf: later };
 const quota: QuotaWindow = {
   connectionId: 'first', scopeId: 'account', scope: 'account', metricKey: 'cloudflare.workers_standard_metered_requests',
   used: '110', limit: '100', limitKind: 'finite', unit: 'requests', currency: null, kind: 'included',
-  windowType: 'billing', windowStart: start, windowEnd: end, resetAt: null, timezone: null,
-  observedAt, sourceRef: 'cloudflare.billable-usage.workers-standard-requests', quality: 'actual', coverage: 'unknown'
+  windowType: 'billing', windowCadence: 'month', windowStart: start, windowEnd: end, resetAt: end, timezone: null,
+  observedAt, sourceRef: 'cloudflare.workers-paid.requests', quality: 'actual', coverage: 'complete'
 };
 
 test('Hostinger Reach quotas require an exact active UTC month and the same order identity', () => {
@@ -91,24 +91,81 @@ function observation(metricId: string, value: string, details: Partial<ProviderO
   };
 }
 
-test('Cloudflare allowance pairs must match account scope, metering unit and billing window', () => {
+test('Cloudflare does not normalize legacy nominal billing allowances or usage alone', () => {
   const used = observation('cloudflare.workers_standard_metered_requests', '12500000');
   const limit = observation('cloudflare.workers_standard_included_requests', '10000000', { kind: 'limit' });
   const r2Used = observation('cloudflare.r2_standard_metered_storage', '10125000000', { unit: 'byte_months' });
   const r2Limit = observation('cloudflare.r2_standard_included_storage', '10000000000', { unit: 'byte_months', kind: 'limit' });
-  const windows = mapProviderQuotaWindows('cloudflare', 'first', [used, limit, r2Used, r2Limit]);
-  assert.deepEqual(windows.map((row) => [row.kind, row.scopeId, row.windowType, row.windowStart, row.windowEnd, row.resetAt,
-    row.unit, row.coverage, quotaUtilizationPercent(row)]), [
-    ['included', 'account', 'billing', start, null, null, 'requests', 'unknown', '125'],
-    ['free_tier', 'account', 'billing', start, null, null, 'byte_months', 'unknown', '101.25']
-  ]);
-  for (const mismatch of [
-    { resourceId: 'workers/script' }, { coverage: 'resource' }, { unit: 'count' }, { periodStart: end },
-    { periodEnd: end }, { observedAt: later }, { kind: 'balance' }
-  ] satisfies Partial<ProviderObservation>[]) {
-    assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used, { ...limit, ...mismatch }]), []);
-  }
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used, limit, r2Used, r2Limit]), []);
   assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [used]), []);
+});
+
+const cloudflareAccountId = 'a'.repeat(32);
+function workersAllowance(meter: 'requests' | 'cpu_ms', unit: 'requests' | 'ms', used: string, limit: string) {
+  const measured = observation('cloudflare.workers_standard_metered_' + meter, used, {
+    unit, periodEnd: end, resetAt: end, completeness: 'complete', quotaAccountId: cloudflareAccountId
+  });
+  const allowance: ProviderObservation = { ...measured, metricId: 'cloudflare.workers_standard_included_' + meter,
+    value: limit, kind: 'limit', quotaLimitKind: 'finite' };
+  return { measured, allowance };
+}
+
+test('Cloudflare pairs verified Workers requests and CPU with the exact current monthly billing period', () => {
+  const requests = workersAllowance('requests', 'requests', '0', '10000000');
+  const cpu = workersAllowance('cpu_ms', 'ms', '31500000.75', '30000000');
+  const windows = mapProviderQuotaWindows('cloudflare', 'first', [requests.measured, requests.allowance, cpu.measured, cpu.allowance]);
+  assert.deepEqual(windows.map((row) => [row.metricKey, row.kind, row.scope, row.scopeId, row.windowType, row.windowCadence,
+    row.windowStart, row.windowEnd, row.resetAt, row.timezone, row.unit, row.used, row.limit, row.limitKind, row.coverage,
+    row.sourceRef, quotaUtilizationPercent(row)]), [
+    ['cloudflare.workers_standard_metered_requests', 'included', 'account', 'account', 'billing', 'month', start, end, end, null,
+      'requests', '0', '10000000', 'finite', 'complete', 'cloudflare.workers-paid.requests', '0'],
+    ['cloudflare.workers_standard_metered_cpu_ms', 'included', 'account', 'account', 'billing', 'month', start, end, end, null,
+      'ms', '31500000.75', '30000000', 'finite', 'complete', 'cloudflare.workers-paid.cpu_ms', '105.000002']
+  ]);
+});
+
+test('Cloudflare publishes verified limits with null usage when exact complete usage is unavailable', () => {
+  const { measured, allowance } = workersAllowance('requests', 'requests', '100', '10000000');
+  const map = (...points: ProviderObservation[]) => mapProviderQuotaWindows('cloudflare', 'first', points);
+  const [limitOnly] = map(allowance);
+  assert.equal(limitOnly?.metricKey, measured.metricId);
+  assert.equal(limitOnly?.used, null);
+  assert.equal(limitOnly?.limit, '10000000');
+  assert.equal(limitOnly?.limitKind, 'finite');
+  assert.equal(quotaUtilizationPercent(limitOnly!), null);
+  for (const mismatch of [
+    { resourceId: 'workers/script' }, { coverage: 'resource' }, { unit: 'count' }, { kind: 'gauge' },
+    { completeness: 'partial' }, { completeness: 'unknown' }, { periodStart: undefined }, { periodEnd: undefined },
+    { periodEnd: later }, { resetAt: undefined }, { resetAt: later }, { observedAt: '2026-11-29T00:00:00.000Z' },
+    { quotaAccountId: undefined }, { quotaAccountId: 'b'.repeat(32) }, { source: 'fixture' }, { quality: 'estimated' }, { value: '-1' }
+  ] satisfies Partial<ProviderObservation>[]) {
+    assert.deepEqual(map(allowance, { ...measured, ...mismatch }), [limitOnly], JSON.stringify(mismatch));
+  }
+  assert.deepEqual(map(allowance, measured, { ...measured, value: '999' }), [limitOnly]);
+});
+
+test('Cloudflare rejects ambiguous, unverified or inactive limits', () => {
+  const { measured, allowance } = workersAllowance('requests', 'requests', '100', '10000000');
+  const map = (...points: ProviderObservation[]) => mapProviderQuotaWindows('cloudflare', 'first', points);
+  assert.deepEqual(map(measured, allowance, { ...allowance, value: '5000000' }), []);
+  assert.deepEqual(map(measured, allowance, { ...allowance, periodEnd: later, resetAt: later }), []);
+  assert.equal(map({ ...allowance, observedAt: start })[0]?.limit, '10000000');
+  for (const mismatch of [
+    { resourceId: 'account' }, { coverage: 'resource' }, { unit: 'count' }, { kind: 'gauge' }, { completeness: 'unknown' },
+    { periodStart: undefined }, { periodEnd: undefined }, { resetAt: undefined }, { resetAt: later },
+    { observedAt: end }, { observedAt: '2026-11-02T00:00:00.000Z' }, { observedAt: '2026-11-31T00:00:00.000Z' }, { currency: 'USD' },
+    { quotaAccountId: undefined }, { quotaAccountId: 'not-an-account' }, { quotaLimitKind: undefined },
+    { quotaLimitKind: 'unlimited' }, { source: 'fixture' }, { quality: 'estimated' }
+  ] satisfies Partial<ProviderObservation>[]) {
+    assert.deepEqual(map(measured, { ...allowance, ...mismatch }), [], JSON.stringify(mismatch));
+  }
+});
+
+test('Cloudflare leaves R2 without a verified quota even when metering has exact billing boundaries', () => {
+  const { measured, allowance } = workersAllowance('requests', 'requests', '120', '100');
+  const r2Used = { ...measured, metricId: 'cloudflare.r2_standard_metered_class_a' };
+  const r2Limit = { ...allowance, metricId: 'cloudflare.r2_standard_included_class_a' };
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [r2Used, r2Limit]), []);
 });
 
 test('PostHog pairs USD spending with the current product cap from the same explicit billing period', () => {
@@ -181,7 +238,7 @@ test('only same-database documented Upstash units and measurement bases are pair
   ]), []);
 });
 
-test('fixture-backed P0 collector pages produce normalized quota windows without account identifiers in provenance', async () => {
+test('a Cloudflare billable usage fixture retains Workers quantity when subscription evidence is unavailable', async () => {
   const accountId = 'a'.repeat(32);
   const cloudflare = await collectProviderPage('cloudflare', { accountId, apiKey: 'fixture' }, observedAt, undefined, async (input) => {
     if (!String(input).endsWith('/billable-usage')) return new Response(null, { status: 403 });
@@ -191,6 +248,11 @@ test('fixture-backed P0 collector pages produce normalized quota windows without
       ConsumedQuantity: 10_500_000, ContractedCost: 0.15
     }] });
   });
+  assert.equal(cloudflare.observations.find(row => row.metricId === 'cloudflare.workers_standard_metered_requests')?.value, '10500000');
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'cf', cloudflare.observations), []);
+});
+
+test('fixture-backed Upstash collector pages normalize quotas using measured limits in the same database', async () => {
   const upstash = await collectProviderPage('upstash', { email: 'fixture@example.com', apiKey: 'fixture' },
     observedAt, undefined, async (input) => {
       const url = new URL(String(input));
@@ -205,9 +267,6 @@ test('fixture-backed P0 collector pages produce normalized quota windows without
       if (url.pathname === '/v2/redis/database/other-db') return Response.json({ database_id: 'other-db' });
       return Response.json({ dailybandwidth: 0, current_storage: 25 });
     });
-  assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'cf', cloudflare.observations).map((row) => [
-    row.sourceRef, row.scopeId, quotaUtilizationPercent(row)
-  ]), [['cloudflare.billable-usage.workers-standard-requests', 'account', '105']]);
   assert.deepEqual(mapProviderQuotaWindows('upstash', 'redis', upstash.observations).map((row) => [
     row.sourceRef, row.scopeId, quotaUtilizationPercent(row)
   ]), [['upstash.redis.daily-bandwidth', 'redis/sample-db', '0'], ['upstash.redis.current-storage', 'redis/sample-db', '25']]);
@@ -272,7 +331,8 @@ test('quota reads are authenticated and connection scoped, with idempotent corre
   assert.equal((await listQuotaWindows(db, near))[0]?.availability, 'stale');
   sqlite.exec("UPDATE connections SET status = 'connected' WHERE id = 'first'");
 
-  const next = { ...quota, windowStart: end, windowEnd: null, used: '1', observedAt: later };
+  const nextEnd = '2027-01-03T00:00:00.000Z';
+  const next = { ...quota, windowStart: end, windowEnd: nextEnd, resetAt: nextEnd, used: '1', observedAt: later };
   await write('first', [next]);
   await write('first', [{ ...quota, used: '22', observedAt: '2026-12-03T01:20:00.000Z' }]);
   const current = await listQuotaWindows(db, { authenticated: true, connectionId: 'first', asOf: '2026-12-03T01:30:00.000Z' });

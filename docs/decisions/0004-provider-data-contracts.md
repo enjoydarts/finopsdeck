@@ -12,7 +12,7 @@ Cloudflare supplies period or day charges in its Billable Usage feed. The ledger
 
 The UTC calendar-month billed total sums `BilledCost` by original currency. The collected spend total also includes eligible provider-reported charges, such as the Upstash Redis statistics. The rollups exclude unresolved account scope and overlapping reported charges. Effective cost and other cost axes keep their own values. Individual reports retain their original granularity. [Monthly rollup](../../apps/web/src/lib/server/cost-records.ts)
 
-Quota windows preserve the source unit, scope, time boundary, limit type, quality, and observation time. Workers and R2 billing meters and matching Upstash database limits populate the first quota mappings. Utilization requires a matching usage basis and a positive finite limit. Unknown bounds stay absent. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [R2 free tier](https://developers.cloudflare.com/r2/pricing/#free-tier) · [Upstash database metadata](https://upstash.com/docs/devops/developer-api/redis/get_database)
+Quota windows preserve the source unit, scope, time boundary, limit type, quality, and observation time. Cloudflare uses verified Workers Paid subscription windows and matching billing meters. Upstash uses matching resource limits. Utilization requires a matching usage basis and a positive finite limit. Unknown bounds stay absent. [Cloudflare allowance evidence](../audits/cloudflare.md#workers-paid-included-allowances) · [Upstash database metadata](https://upstash.com/docs/devops/developer-api/redis/get_database)
 
 ## Synchronization and migration
 

@@ -6,6 +6,7 @@ import { t } from '$lib/i18n';
 import { collectionInventory, connection, financialMetricKind, queryMetrics } from '$lib/server/data';
 import { loadConnectionCostRecords } from '$lib/server/cost-records';
 import { loadConnectionCapabilities } from '$lib/server/capabilities';
+import { visibleCurrentCloudflareAllowanceMetric } from '$lib/server/cloudflare-allowance-evidence';
 import { listQuotaWindows } from '$lib/server/quota-windows';
 import { resourceList } from './resource-list.server';
 import { discoverConnectionCapabilities, findProviderContract } from '$lib/providers';
@@ -20,6 +21,7 @@ import { providerHistoryCadence } from '../../../../../../../packages/providers/
 import { nanoCredential } from '../../../../../../../packages/plugin-sdk/src/nanogpt.ts';
 import { moonshotAdminKey } from '../../../../../../../packages/plugin-sdk/src/ai-account-reads.ts';
 import type { CollectionSource } from '../../../../../../../packages/plugin-sdk/src/types.ts';
+import { cloudflareWorkersAllowanceSource } from '../../../../../../../packages/providers/cloudflare/workers-subscription.ts';
 import { githubPersonalCreditsSource, githubPersonalSummarySource, isGitHubOrganizationId } from '../../../../../../../packages/providers/github/billing.ts';
 import { vercelTeamBillingSource } from '../../../../../../../packages/providers/vercel/billing.ts';
 import { githubPersonalLogin, githubPersonalTokenErrors, replaceGitHubPersonalToken } from '$lib/server/github-personal';
@@ -51,9 +53,10 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
 }
 
 type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance' |
-  'connections.vercelTeamScope' | 'connections.mistralFilesSource' | 'connections.mistralBatchesSource';
+  'connections.vercelTeamScope' | 'connections.mistralFilesSource' | 'connections.mistralBatchesSource' | 'providers.capabilityQuota';
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
-  cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
+  cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory',
+    [cloudflareWorkersAllowanceSource]: 'providers.capabilityQuota' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
   posthog: { current_spend: 'history.billing', native_usage: 'history.analytics' },
   github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
@@ -102,6 +105,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     loadConnectionCapabilities(db, found.id),
     db.prepare(`SELECT DISTINCT ${financialMetricKind} AS kind FROM metric_current m
       WHERE m.connection_id = ? AND (m.unit <> 'money' OR length(m.currency) = 3)
+        AND ${visibleCurrentCloudflareAllowanceMetric}
         AND m.metric_id NOT IN ('aimlapi.visible_keys','aimlapi.key_disabled','aimlapi.auto_topup_enabled','aimlapi.auto_topup_threshold',
           'aimlapi.auto_topup_amount','aimlapi.low_balance','aimlapi.low_balance_threshold','bulksms.daily_messages_remaining','convertapi.account_active','mailtrap.accessible_accounts',
           'sendgrid.visible_subusers','sendgrid.subuser_disabled','sendgrid.account_paid','sendgrid.sender_reputation',
@@ -129,7 +133,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     supportedByData.add(kind === 'limit' ? 'quotas' : kind === 'balance' ? 'balance' : kind === 'cost' ? 'billing' : 'usage');
   }
   if (hasResourceHistory?.resources || inventory?.available || windows.some((window) => window.scope === 'resource')) supportedByData.add('resources');
-  if (windows.length) supportedByData.add('quotas');
+  if (windows.some(window => found.providerId !== 'cloudflare' || window.availability === 'available')) supportedByData.add('quotas');
   for (const key of ['billing','balance','usage','quotas','resources','historicalUsage'] as const) {
     const stored = report?.[key];
     if (stored && stored !== 'unknown') states[key] = stored;

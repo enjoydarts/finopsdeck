@@ -173,7 +173,7 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'cloudflare', name:'Cloudflare', category:'cloud', docsUrl:'https://developers.cloudflare.com/fundamentals/api/get-started/create-token/',
-    origin:'https://api.cloudflare.com', capabilities:['usage','cost','quota'], auth:'api_token', risk:'read_only', maxRequests:3,
+    origin:'https://api.cloudflare.com', capabilities:['usage','cost','quota'], auth:'api_token', risk:'read_only', maxRequests:4,
     scopes:['Account Analytics Read','Billing Read','D1 Metadata Read'],
     fields:[{id:'accountId', kind:'text', labelKey:'accountId', required:true}, apiKey],
     metrics:[

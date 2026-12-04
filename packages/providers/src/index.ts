@@ -332,7 +332,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id==='resend') return collectResendPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='brevo') return collectBrevoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,undefined,cursor)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
-  if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher)
+  if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher,receivedAt)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountPage(plugin.manifest,credentials,now,fetcher,cursor)

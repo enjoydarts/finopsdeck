@@ -294,6 +294,56 @@ test('Vultr stores previous transfer history while publishing the active bandwid
   }
 });
 
+test('Cloudflare allowance refresh preserves evidence on access failure and retires cancelled live limits', async () => {
+  const accountId = 'a'.repeat(32);
+  const subscriptionId = 'WORKERSFIXTURE1234';
+  const start = '2026-12-03T00:00:00.000Z';
+  const reset = '2027-01-03T00:00:00.000Z';
+  const limit = 'cloudflare.workers_standard_included_requests';
+  const {sqlite,collect,all} = await fixture('cloudflare',{accountId,apiKey:'fixture'});
+  const meter = {BillingAccountId:accountId,ChargeCategory:'Usage',BillingCurrency:'USD',BillingPeriodStart:start,
+    ChargePeriodStart:start,ChargePeriodEnd:'2026-12-04T00:00:00.000Z',ServiceName:'Workers Standard requests',
+    ConsumedUnit:'requests',ConsumedQuantity:125,SubscriptionId:subscriptionId,BilledCost:0,ContractedCost:0};
+  function fetchSnapshot(state: 'Paid' | 'denied' | 'Cancelled') {
+    return (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/d1/database')) return Response.json(d1List(1,0,[]));
+      if (path === '/client/v4/graphql') return Response.json({data:{viewer:{accounts:[{
+        accountTag:accountId,workers:[],d1:[],r2:[],kv:[]
+      }]}}});
+      if (path.endsWith('/billable-usage')) return Response.json({success:true,errors:[],result:[meter]});
+      assert.equal(path,`/client/v4/accounts/${accountId}/subscriptions/${subscriptionId}`);
+      if (state === 'denied') return new Response(null,{status:403});
+      return Response.json({success:true,errors:[],result:{id:subscriptionId,state,frequency:'monthly',
+        current_period_start:start,current_period_end:reset,
+        rate_plan:{id:'WORKERS_PAID',scope:'account',is_contract:false,externally_managed:false}}});
+    };
+  }
+  try {
+    const observedAt = '2026-12-04T12:00:00.000Z';
+    const quota = 'SELECT used,quota_limit,window_start,reset_at,source_ref,observed_at FROM quota_windows';
+    const currentLimit = `SELECT value FROM metric_current WHERE metric_id = '${limit}'`;
+    const saved = [{used:'125',quota_limit:'10000000',window_start:start,reset_at:reset,
+      source_ref:'cloudflare.workers-paid.requests',observed_at:observedAt}];
+    await collect(observedAt,fetchSnapshot('Paid'));
+    assert.deepEqual(all(quota),saved);
+    assert.deepEqual(all(currentLimit),[{value:'10000000'}]);
+
+    await collect('2026-12-04T13:00:00.000Z',fetchSnapshot('denied'));
+    assert.deepEqual(all(quota),saved);
+    assert.deepEqual(all(currentLimit),[{value:'10000000'}]);
+    assert.deepEqual(all('SELECT status,last_error FROM connections'),[{status:'connected',last_error:null}]);
+
+    await collect('2026-12-04T14:00:00.000Z',fetchSnapshot('Cancelled'));
+    assert.deepEqual(all(quota),[]);
+    assert.deepEqual(all(currentLimit),[]);
+    assert.deepEqual(all(`SELECT value FROM observations WHERE metric_id = '${limit}'`),[{value:'10000000'}]);
+    assert.deepEqual(all("SELECT DISTINCT value FROM metric_current WHERE kind = 'cost'"),[{value:'0'}]);
+  } finally {
+    sqlite.close();
+  }
+});
+
 test('history imports spend queue budget and populate reporting days without replacing current measurements', async () => {
   const accountId = 'a'.repeat(32);
   const {sqlite,db,env,collect,queued,all} = await fixture('cloudflare',{accountId,apiKey:'fixture'});

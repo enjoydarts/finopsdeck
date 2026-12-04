@@ -1,5 +1,5 @@
 import {limitIds as aimlapiLimits} from '../aimlapi/definition.ts';
-import { combineDecimals, instant, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
+import { combineDecimals, decimal, instant, utcCalendarMonth } from '../../plugin-sdk/src/index.ts';
 import { apifyMeters, apifyUsedKey } from '../apify/adapter.ts';
 import { civoQuotaFields } from '../civo/definition.ts';
 import { capFields as nanoCaps } from '../nanogpt/definition.ts';
@@ -43,15 +43,6 @@ const upstashIndexRules = upstashIndexProducts.flatMap(({id,prefix}):Rule[] => {
     windowType:cadence ? 'calendar' : 'instant',cadence,sourceRef:'upstash.'+id+'.'+source
   }));
 });
-
-function cloudflareMeter(product: 'workers' | 'r2', measure: string, unit: Unit): Rule {
-  const prefix = product + '_standard_';
-  return {
-    used: prefix + 'metered_' + measure, limit: prefix + 'included_' + measure,
-    kind: product === 'workers' ? 'included' : 'free_tier', usageKind: 'period_total', unit,
-    scope: 'account', windowType: 'billing', sourceRef: 'cloudflare.billable-usage.' + product + '-standard-' + measure
-  };
-}
 
 // Official source references checked on 2026-11-30.
 const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
@@ -208,16 +199,6 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     used:'free_tier_used',limit:'free_tier_limit',kind:'free_tier',usageKind:'period_total',usageQuality:'estimated',unit:'units',
     scope:'resource',resourcePattern:/^free-tier\//,windowType:'calendar',cadence:'month',sourceRef:'aws.freetier.usage'
   }]],
-  // PayGo v1 reports the billing start. Self-serve allowances are attached by the billing decoder
-  // only for the named Standard meter and one identified subscription in that billing period.
-  // https://developers.cloudflare.com/api/python/resources/billing/subresources/usage/methods/paygo/
-  // https://developers.cloudflare.com/workers/platform/pricing/
-  // https://developers.cloudflare.com/r2/pricing/#free-tier
-  ['cloudflare', [
-    cloudflareMeter('workers', 'requests', 'requests'), cloudflareMeter('workers', 'cpu_ms', 'ms'),
-    cloudflareMeter('r2', 'class_a', 'requests'), cloudflareMeter('r2', 'class_b', 'requests'),
-    cloudflareMeter('r2', 'storage', 'byte_months')
-  ]],
   ['upcloud', [{
     used:'current_month_network_usage_bytes',limit:'accumulated_network_quota_bytes',kind:'included',usageKind:'gauge',
     unit:'bytes',resourcePattern:/^account$/,scope:'account',windowType:'calendar',cadence:'month',
@@ -270,6 +251,63 @@ function scopeId(point: ProviderObservation, rule: Rule): string | null {
 
 function sampleKey(point: ProviderObservation): string {
   return JSON.stringify([point.resourceId, point.observedAt, point.periodStart ?? null, point.periodEnd ?? null, point.resetAt ?? null]);
+}
+
+// Workers Paid grants monthly inclusions. The collector attaches verified subscription evidence to the limit.
+// https://developers.cloudflare.com/workers/platform/pricing/
+const workersAllowanceMeters = [['requests', 'requests'], ['cpu_ms', 'ms']] as const;
+
+function currentCloudflareBillingPeriod(point: ProviderObservation) {
+  const { periodStart, periodEnd, resetAt, observedAt, resourceId } = point;
+  if (!periodStart || !periodEnd || resetAt !== periodEnd || resourceId !== 'account/billing-period/' + periodStart) return false;
+  try {
+    const observed = instant(observedAt, true);
+    return instant(periodStart, true) === periodStart && instant(periodEnd, true) === periodEnd &&
+      periodStart <= observed && observed < periodEnd;
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause;
+    return false;
+  }
+}
+
+function cloudflareUsageAmount(usage: readonly ProviderObservation[]): string | null {
+  const [point] = usage;
+  if (usage.length !== 1 || point?.completeness !== 'complete') return null;
+  try {
+    const value = decimal(point.value, point.unit === 'requests');
+    return value.startsWith('-') ? null : value;
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause;
+    return null;
+  }
+}
+
+function mapCloudflareWorkersAllowances(connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
+  const byMetric = Map.groupBy(points.filter(point => point.source === 'api' && point.quality === 'actual' &&
+    point.coverage === 'account' && point.currency === undefined && /^[a-f0-9]{32}$/.test(point.quotaAccountId ?? '')), point => point.metricId);
+  const windows: QuotaWindow[] = [];
+  for (const [meter, unit] of workersAllowanceMeters) {
+    const metricKey = 'cloudflare.workers_standard_metered_' + meter;
+    const limits = (byMetric.get('cloudflare.workers_standard_included_' + meter) ?? []).filter(point =>
+      point.kind === 'limit' && point.unit === unit && point.quotaLimitKind === 'finite' &&
+      point.completeness === 'complete' && currentCloudflareBillingPeriod(point));
+    if (limits.length !== 1) continue;
+    const limit = limits[0]!;
+    const snapshot = sampleKey(limit);
+    const usage = (byMetric.get(metricKey) ?? []).filter(point => point.kind === 'period_total' && point.unit === unit &&
+      point.quotaAccountId === limit.quotaAccountId && sampleKey(point) === snapshot);
+    try {
+      windows.push(normalizeQuotaWindow({
+        connectionId, metricKey, scopeId: 'account', scope: 'account', used: cloudflareUsageAmount(usage),
+        limit: limit.value, limitKind: 'finite', unit, currency: null, kind: 'included', windowType: 'billing', windowCadence: 'month',
+        windowStart: limit.periodStart!, windowEnd: limit.periodEnd!, resetAt: limit.periodEnd!, timezone: null,
+        observedAt: limit.observedAt, sourceRef: 'cloudflare.workers-paid.' + meter, quality: 'actual', coverage: 'complete'
+      }));
+    } catch (cause) {
+      if (!(cause instanceof ProviderError)) throw cause;
+    }
+  }
+  return windows;
 }
 
 const nanoCapByMetric = new Map(nanoCaps.map(cap => ['nanogpt.'+cap.id,cap]));
@@ -382,6 +420,7 @@ function mapAimlapiKeyLimits(connectionId:string,points:readonly ProviderObserva
 
 /** Match same-snapshot observations only. Previously collected usage and limits can describe different windows or plans. */
 export function mapProviderQuotaWindows(providerId: string, connectionId: string, points: readonly ProviderObservation[]): QuotaWindow[] {
+  if (providerId === 'cloudflare') return mapCloudflareWorkersAllowances(connectionId,points);
   if (providerId === 'aimlapi') return mapAimlapiKeyLimits(connectionId,points);
   if (providerId === 'nanogpt') return mapNanoCaps(connectionId,points);
   if (providerId === 'moonshot') return mapMoonshotProjectCaps(connectionId,points);

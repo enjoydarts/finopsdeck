@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {parseLosslessJson} from '../../plugin-sdk/src/index.ts'
 import {collectProviderPage,findProvider} from '../src/index.ts'
 import {collectCloudflareHistorical,collectCloudflareHistoricalBilling} from '../cloudflare/adapter.ts'
+import {cloudflareBillableUsage} from '../cloudflare/billing.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
+import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 
 const accountId = 'a'.repeat(32)
 const credentials = {accountId, apiKey:'fixture'}
@@ -379,7 +382,7 @@ test('Cloudflare accepts the documented PayGo launch fields and partitions costs
   assert.ok(!page.costObservations?.some(row=>row.metricId==='cloudflare.daily_workers_billed_usage_cost'))
 })
 
-test('Cloudflare shows matched billing meter consumption and included plan allocation without guessing a reset', async () => {
+test('Cloudflare keeps metered Workers consumption when the reported subscription is unverified', async () => {
   const workers = {
     ...billingRow, ServiceFamilyName:'Workers', ServiceName:'Workers Standard',
     SubscriptionId:'worker-subscription-fixture', ConsumedUnit:'Requests'
@@ -396,24 +399,121 @@ test('Cloudflare shows matched billing meter consumption and included plan alloc
   assert.deepEqual(page.observations.filter(row => row.kind !== 'cost').map(row => [
     row.metricId,row.value,row.kind,row.unit,row.periodStart,row.periodEnd,row.resetAt
   ]),[
-    ['cloudflare.workers_standard_metered_requests','420','period_total','requests',billingStart,undefined,undefined],
-    ['cloudflare.workers_standard_included_requests','10000000','limit','requests',billingStart,undefined,undefined]
+    ['cloudflare.workers_standard_metered_requests','420','period_total','requests',billingStart,undefined,undefined]
   ])
 })
 
-test('Cloudflare keeps R2 Standard storage in byte-months and withholds ambiguous subscription allowances', async () => {
+test('Cloudflare keeps R2 Standard storage in byte-months without a verified plan', async () => {
   const storage = {
     ...billingRow, ServiceFamilyName:'R2', ServiceName:'R2 Standard Storage', ConsumedUnit:'GB-months'
   }
   const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
     String(input).endsWith('/billable-usage') ? billing([
       {...storage,ConsumedQuantity:0.125,SubscriptionId:'test-subscription-1'},
-      {...storage,ConsumedQuantity:0.0000000005,SubscriptionId:'test-subscription-2'},
+      {...storage,ConsumedQuantity:0.0000000005,SubscriptionId:'test-subscription-1'},
       {...storage,ServiceName:'R2 Infrequent Access Storage',ConsumedQuantity:400}
     ]) : denied())
   assert.deepEqual(page.observations.filter(row => row.kind !== 'cost').map(row => [
     row.metricId,row.value,row.unit,row.kind
   ]),[['cloudflare.r2_standard_metered_storage','125000000.5','byte_months','period_total']])
+})
+
+const workersSubscription = {
+  id:'worker-subscription-fixture',periodStart:'2026-11-28T00:00:00.000Z',periodEnd:'2026-12-28T00:00:00.000Z'
+}
+const workersCharge = {
+  ...billingRow, BillingPeriodStart:'2026-11-28T09:00:00+09:00', ServiceFamilyName:'Workers',
+  ServiceName:'Workers Standard', SubscriptionId:workersSubscription.id, ChargeClass:null,
+  ConsumedUnit:'Requests', ConsumedQuantity:0, PricingQuantity:0, CumulatedPricingQuantity:0
+}
+const workersFirstDay = {...workersCharge,ChargePeriodStart:workersSubscription.periodStart,ChargePeriodEnd:periodStart}
+const decodeBillable = (result: object[]) => cloudflareBillableUsage(parseLosslessJson(JSON.stringify({success:true,errors:[],result})),accountId,
+  {manifest:findProvider('cloudflare')!,asOf,resourceId:'account'})
+
+test('Cloudflare binds explicit Workers consumption to the confirmed anchor and renewal', () => {
+  const {observations,workersAllowance} = decodeBillable([
+    {...workersCharge,ConsumedQuantity:125,PricingQuantity:57,CumulatedPricingQuantity:57},workersFirstDay,
+    {...workersCharge,ConsumedUnit:'CPU milliseconds',ConsumedQuantity:1.25},
+    {...workersFirstDay,ConsumedUnit:'CPU milliseconds',ConsumedQuantity:0.5},
+    {...workersFirstDay,BillingPeriodStart:billingStart,ChargePeriodStart:billingStart,ChargePeriodEnd:workersSubscription.periodStart,
+      SubscriptionId:'historical-subscription',ConsumedQuantity:901}
+  ])
+  assert.ok(observations.every(row => row.kind !== 'limit'))
+  assert.equal(workersAllowance?.subscriptionId,workersSubscription.id)
+  const confirmed = workersAllowance!.confirm(workersSubscription)
+  assert.deepEqual(confirmed.filter(row => row.periodEnd !== undefined).map(row => [
+    row.metricId,row.value,row.resourceId,row.periodStart,row.periodEnd,row.resetAt,row.coverage,row.completeness,
+    row.quotaAccountId,row.quotaLimitKind
+  ]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),[
+    ['cloudflare.workers_standard_included_cpu_ms','30000000','account/billing-period/2026-11-28T00:00:00.000Z',
+      '2026-11-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','account','complete',accountId,'finite'],
+    ['cloudflare.workers_standard_included_requests','10000000','account/billing-period/2026-11-28T00:00:00.000Z',
+      '2026-11-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','account','complete',accountId,'finite'],
+    ['cloudflare.workers_standard_metered_cpu_ms','1.75','account/billing-period/2026-11-28T00:00:00.000Z',
+      '2026-11-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','account','complete',accountId,undefined],
+    ['cloudflare.workers_standard_metered_requests','125','account/billing-period/2026-11-28T00:00:00.000Z',
+      '2026-11-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','2026-12-28T00:00:00.000Z','account','complete',accountId,undefined]
+  ])
+  assert.deepEqual(confirmed.filter(row => row.kind === 'cost'),observations.filter(row => row.kind === 'cost'))
+  assert.deepEqual(confirmed.filter(row => row.periodStart === billingStart),observations.filter(row => row.periodStart === billingStart))
+})
+
+test('Cloudflare preserves an explicit zero across fully covered Workers charge periods', () => {
+  const {workersAllowance} = decodeBillable([workersFirstDay,workersCharge,
+    {...workersCharge,ConsumedUnit:'Milliseconds',ConsumedQuantity:null}])
+  const confirmed = workersAllowance?.confirm(workersSubscription) ?? []
+  assert.deepEqual(confirmed.filter(row => row.kind !== 'cost').map(row => [row.metricId,row.value,row.periodEnd]),[
+    ['cloudflare.workers_standard_metered_requests','0','2026-12-28T00:00:00.000Z'],
+    ['cloudflare.workers_standard_included_requests','10000000','2026-12-28T00:00:00.000Z'],
+    ['cloudflare.workers_standard_included_cpu_ms','30000000','2026-12-28T00:00:00.000Z']
+  ])
+  assert.deepEqual(mapProviderQuotaWindows('cloudflare','connection',confirmed).map(window => [window.used,window.limit,window.resetAt]),[
+    ['0','10000000','2026-12-28T00:00:00.000Z'],[null,'30000000','2026-12-28T00:00:00.000Z']
+  ])
+})
+
+test('Cloudflare withholds the Workers allowance when the subscription or active anchor cannot be confirmed', () => {
+  const {observations,workersAllowance} = decodeBillable([workersFirstDay,workersCharge])
+  for (const subscription of [
+    {...workersSubscription,id:'another-subscription'},
+    {...workersSubscription,periodStart:billingStart},
+    {...workersSubscription,periodStart:'2026-11-28T00:00:00.001Z'},
+    {...workersSubscription,periodEnd:asOf}
+  ]) assert.deepEqual(workersAllowance?.confirm(subscription),observations,JSON.stringify(subscription))
+  for (const rows of [
+    [workersFirstDay,{...workersCharge,SubscriptionId:'another-subscription',ConsumedUnit:'ms'}],
+    [workersFirstDay,{...workersCharge,SubscriptionId:null}],
+    [{...workersCharge,BillingAccountId:null}],
+    [{...workersCharge,ChargeCategory:null}],
+    [{...workersCharge,ZoneName:'zone.example'}],
+    [{...workersCharge,BillingPeriodStart:'2026-11-28T00:00:00.000001Z'}],
+    [{...workersCharge,ChargeClass:'Correction'}],
+    [{...workersCharge,BilledCost:-1}]
+  ]) assert.equal(decodeBillable(rows).workersAllowance,undefined,JSON.stringify(rows))
+})
+
+test('Cloudflare keeps the Workers limit without utilization when charge coverage is incomplete', () => {
+  for (const rows of [
+    [workersCharge],
+    [workersFirstDay],
+    [workersFirstDay,workersCharge,workersCharge],
+    [workersFirstDay,{...workersCharge,ConsumedQuantity:null}],
+    [workersFirstDay,{...workersCharge,ChargePeriodEnd:null}],
+    [workersFirstDay,{...workersCharge,ChargePeriodEnd:'2026-11-30T00:00:00.000001Z'}],
+    [workersFirstDay,{...workersCharge,ChargePeriodStart:'2026-11-29T00:00:00.001Z'}],
+    [workersFirstDay,{...workersCharge,ChargePeriodStart:'2026-11-28T23:59:59.999Z'}],
+    [workersFirstDay,{...workersCharge,ChargeClass:'Correction'}],
+    [workersFirstDay,{...workersCharge,ContractedCost:-1}],
+    [workersFirstDay,{...workersCharge,BillingPeriodStart:billingStart}],
+    [workersFirstDay,{...workersCharge,ChargePeriodEnd:asOf}]
+  ]) {
+    const {observations,workersAllowance} = decodeBillable(rows)
+    const confirmed = workersAllowance?.confirm(workersSubscription) ?? []
+    assert.deepEqual(confirmed.filter(row => row.kind !== 'limit'),observations,JSON.stringify(rows))
+    assert.deepEqual(confirmed.filter(row => row.kind === 'limit').map(row => [row.value,row.periodEnd]),[
+      ['10000000','2026-12-28T00:00:00.000Z']
+    ],JSON.stringify(rows))
+  }
 })
 
 test('Cloudflare keeps successful GraphQL groups and rated spend when a dataset reports an error', async () => {

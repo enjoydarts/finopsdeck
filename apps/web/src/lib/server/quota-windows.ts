@@ -1,6 +1,7 @@
 import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import type { ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
+import { verifiedCloudflareWorkersQuotaWindow, visibleCloudflareAllowanceWindow } from './cloudflare-allowance-evidence.ts';
 
 interface CollectionLease {
   connectionId: string;
@@ -71,10 +72,13 @@ export function quotaWindowWrites(db: D1Database, job: CollectionLease, windows:
   return statements;
 }
 
-export function retireQuotaWindows(db:D1Database, job:CollectionLease & {observedAt:string}, metricKeys:readonly string[]) {
+export function retireQuotaWindows(db:D1Database, job:CollectionLease & {observedAt:string}, metricKeys:readonly string[],
+  options: {cloudflareWorkersPaid?: boolean} = {}) {
   if (!metricKeys.length) return [];
+  const source = options.cloudflareWorkersPaid ? ` AND ${verifiedCloudflareWorkersQuotaWindow('q')}` : '';
   return [db.prepare("DELETE FROM quota_windows AS q WHERE q.connection_id = ? AND q.origin = 'provider'" +
     " AND q.observed_at < ? AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)" +
+    source +
     " AND q.metric_key IN (SELECT value FROM json_each(?)) AND EXISTS (SELECT 1 FROM connections c" +
     " WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')")
     .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(metricKeys),job.generation,job.leaseToken)];
@@ -119,7 +123,7 @@ const maxSnapshotAgeMs = 2 * 60 * 60 * 1000;
 export async function listQuotaWindows(db: D1Database, options: QuotaReadScope): Promise<QuotaWindowView[]> {
   if (options.authenticated !== true || (options.scopeId !== undefined && options.connectionId === undefined)) return [];
   const asOf = options.asOf === undefined ? new Date().toISOString() : instant(options.asOf);
-  const filters = ['q.observed_at <= ?'];
+  const filters = ['q.observed_at <= ?', visibleCloudflareAllowanceWindow('q')];
   const args = [asOf];
   if (options.connectionId !== undefined) {
     filters.push('q.connection_id = ?');

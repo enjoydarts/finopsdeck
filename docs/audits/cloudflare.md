@@ -1,6 +1,6 @@
 # Cloudflare provider audit
 
-Reviewed on 2026-11-30. The connection covers one Cloudflare account.
+Reviewed on 2026-12-04. The connection covers one Cloudflare account.
 
 ## Status and evidence
 
@@ -8,7 +8,8 @@ Reviewed on 2026-11-30. The connection covers one Cloudflare account.
 | --- | --- | --- |
 | Current usage and D1 inventory | Beta | One real account returned Workers, D1 and R2 analytics and D1 metadata. A fresh collection saved 16 usage observations, including all four new counters. KV returned no groups. |
 | Metered cost | Beta | A Billing Read request returned charges spanning two billing-cycle starts. A fresh collection preserved six cost readings. The current usage total matched across the overview, connected dashboard list and provider dashboard. |
-| Included allowances | Experimental | Fixtures exercise recognized Workers Standard and R2 Standard allowances. No matching allowance was observed in the live account. |
+| Workers Paid included allowances | Experimental | Fixtures verify an active monthly account subscription and matching Workers Standard meters. Live plan and window reconciliation remain open. |
+| R2 Standard included allowances | Planned | Standard operation and storage usage remain available from eligible meters. Effective account allowance and reset evidence require a documented source. |
 | Historical usage | Beta | An authenticated import for 2026-11-27 (UTC) completed and saved four analytics readings. The billing source supplied no matching day charges in that run. |
 | Daily metered cost comparison | Experimental | Local fixtures verify dated history receipts, empty and partially covered days, exact signed amounts, connection selection, and product reconciliation. Real account comparison remains open. |
 | Billing zone cost comparison | Experimental | Synthetic Billable Usage V1 responses exercise zone attribution through dated history imports, Costs, REST and MCP. Real zone charges and invoice reconciliation remain open. |
@@ -22,7 +23,7 @@ Reviewed on 2026-11-30. The connection covers one Cloudflare account.
 
 The dashboard groups billing by service and puts Workers and D1 operational counters alongside their usage. A zero count represents a returned value. An empty group supplies no measurement. The earlier live record is summarized in the [provider matrix](../provider-matrix.md#cloudflare-account-collection).
 
-The pre-connection disclosures were checked on 2026-12-03. Metered overage charges use the Pay-as-you-go billing feed and require Billing Read. Analytics access and history depend on dataset entitlements, with Account Analytics Read on the selected account. D1 inventory uses D1 Metadata Read. Workers Paid Standard and R2 Standard allowances require identifiable subscription and meter evidence. The plan of the account used in the prior live checks remains unrecorded. [Metered billing coverage](https://developers.cloudflare.com/billing/manage/billable-usage/) · [GraphQL availability](https://developers.cloudflare.com/analytics/graphql-api/limits/#node-limits-and-availability) · [D1 list permission](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/) · [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [R2 allowances](https://developers.cloudflare.com/r2/pricing/#free-tier)
+Metered overage charges and the Workers subscription check require Billing Read on the selected account. Analytics access and history depend on dataset entitlements, with Account Analytics Read on that account. D1 inventory uses D1 Metadata Read. The plan of the account used in the prior live checks remains unrecorded. [Metered billing coverage](https://developers.cloudflare.com/billing/manage/billable-usage/) · [Subscription read](https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/) · [GraphQL availability](https://developers.cloudflare.com/analytics/graphql-api/limits/#node-limits-and-availability) · [D1 list permission](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/)
 
 ## API contract
 
@@ -31,6 +32,7 @@ The pre-connection disclosures were checked on 2026-12-03. Metered overage charg
 | POST /client/v4/graphql | A bearer token with Account Analytics Read selects one account and the previous completed UTC day, or a selected historical day. Workers, D1 and R2 return grouped sums. KV groups by action. The collector validates the account tag. [Token scope](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/) · [Workers fields](https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-workers-metrics/) · [D1 fields](https://developers.cloudflare.com/d1/observability/metrics-analytics/) |
 | GET /client/v4/accounts/{id}/d1/database | D1 Metadata Read suffices. The request selects UUID, name and file size, with 100 items per page. The collector checks page number, total, duplicates and UUID shape. A missing size supplies no storage reading. [D1 API](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/) |
 | GET /client/v4/accounts/{id}/billable-usage | Request Billing Read on the selected account. The PayGo feed returns current-cycle rows by default. Historical queries include the subscription renewal anchor with from/to dates and retain rows covering exactly the requested UTC day. Enterprise contracts and fixed recurring charges require other coverage. [API schema](https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/) · [Billing access and coverage](https://developers.cloudflare.com/billing/manage/billable-usage/) |
+| GET /client/v4/accounts/{id}/subscriptions/{subscription_identifier} | Billing Read. The collector checks the matched subscription and the account plan, status, billing frequency and current-period dates. The lookup runs only when the recognized Workers meters identify one account subscription for the current cycle. [Subscription schema](https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/) |
 
 ## Metrics and financial mapping
 
@@ -72,7 +74,13 @@ The Costs incident list links to the original charge date and the Overview shows
 
 Migration 0076 adds a connection selector, a partial active-account index, and a compact assessed-date table. Migration 0078 uses the existing incident table and adds two partial indexes for products. An eligible import adds one guarded statement for up to 16 currencies. The existing scheduler processes at most one anomaly marker per invocation across providers. Cloudflare scoring uses one date range with up to 29 receipt keys and one threshold lookup. A scoped index lookup reads up to eight active product episodes, with batched writes for openings and updates. The workflow adds no provider reads, Cron triggers or Queue jobs. [Worker tests](../../apps/web/integration/cloudflare-cost-anomaly-tracking.test.mjs)
 
-The adapter pairs metered consumption with published self-serve included quantities only for recognized service/unit combinations. It omits ambiguous subscription allowances. R2 storage uses decimal byte-months. The meter rules cover Workers Standard requests and CPU milliseconds and R2 Standard Class A operations, Class B operations and storage. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+## Workers Paid included allowances
+
+FinOpsDeck applies the published 10 million monthly Workers Standard requests and 30 million CPU milliseconds to an active, full monthly `WORKERS_PAID` account subscription whose ID and cycle start match the Billable Usage V1 meter. Contract and externally managed plans are outside this mapping. The subscription response supplies the reset time. Short initial cycles and ambiguous subscriptions leave the allowance unconfirmed. [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Published plan identifiers](https://developers.cloudflare.com/tenant/reference/subscriptions/) · [Usage-based billing](https://developers.cloudflare.com/billing/understand/usage-based-billing/)
+
+Utilization and remaining allowance require known `ConsumedQuantity` samples in the same native unit with gap-free, non-overlapping charge periods from the billing anchor through the last closed UTC day. Partial coverage can still show a verified limit with unknown utilization. The actual subscription window controls expiry. A failed read leaves previous evidence with its observation time and applies the managed retry deadline when supplied. An authenticated ineligible plan retires previously confirmed live evidence. [Billable Usage V1 schema](https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/) · [Collection tests](../../packages/providers/test/cloudflare-workers-subscription.test.ts)
+
+R2 Standard Class A and B operations and storage usage continue to use their native meters, with storage in decimal byte-months. Earlier allowances inferred from metering are hidden in dashboards, ordinary REST and MCP reads, and quota reporting. Explicit raw exports retain the original observations. Effective R2 allowances and dates, Free Workers allowance evidence, D1 and KV allowances, live plan reconciliation, and billing-cycle allowance forecasts remain open. FOCUS cost records retain the existing Billable Usage evidence. [R2 pricing](https://developers.cloudflare.com/r2/pricing/) · [Usage and quotas](../provider-dashboards.md)
 
 ## Automatic daily billing
 
@@ -96,7 +104,7 @@ Each report reads one connection's expected daily receipts, at most 31 date keys
 
 ## Failure handling and tests
 
-The snapshot starts three independent reads. Later inventory pages only repeat the D1 request. Source status preserves partial success, authorization failures and successful empty responses. Rate-limit deadlines travel with a partial result. The normal API limit is 1,200 requests per five minutes per user/account token. GraphQL has an additional default quota of 300 queries per five minutes and dataset-specific limits. [REST limits](https://developers.cloudflare.com/fundamentals/api/reference/limits/) · [GraphQL limits](https://developers.cloudflare.com/analytics/graphql-api/limits/)
+The snapshot starts three independent reads and can make one subsequent subscription GET. Later inventory pages only repeat the D1 request. There are no additional schedules, Queue jobs, or database migrations for allowances. Source status preserves partial success, authorization failures and successful empty responses. Rate-limit deadlines travel with a partial result. The normal API limit is 1,200 requests per five minutes per user/account token. GraphQL has an additional default quota of 300 queries per five minutes and dataset-specific limits. [REST limits](https://developers.cloudflare.com/fundamentals/api/reference/limits/) · [GraphQL limits](https://developers.cloudflare.com/analytics/graphql-api/limits/)
 
 Local tests cover exact day bounds, account mismatches, malformed billing data, empty groups, real zeros, incomplete GraphQL responses, allocation ambiguity and partial permission failures. Only the bearer header carries the token, and account-wide analytic queries omit resource names. [Collection tests](../../packages/providers/test/cloudflare-finops.test.ts) · [Dashboard tests](../../packages/providers/test/dashboard.test.ts)
 
