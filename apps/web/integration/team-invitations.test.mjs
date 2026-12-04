@@ -175,8 +175,8 @@ test('team onboarding, isolated passkey sign-in and reauthenticated member admin
     const proofToAdd = authentic.authenticate(proofOptions.challenge,registration.user.id,2);
     const addApproved = await memberPasskey({step:'approve',response:proofToAdd});
     assert.equal(addApproved.status,200);
-    assert.equal((await memberPasskey({step:'approve',response:proofToAdd})).status,400);
     const secondOptions = await addApproved.json();
+    assert.equal((await memberPasskey({step:'approve',response:proofToAdd})).status,400);
     assert.equal(secondOptions.user.id,claim.memberId);
     assert.ok(secondOptions.excludeCredentials.some(item=>item.id===authentic.id));
     const secondCredential = newDevice.register(secondOptions.challenge);
