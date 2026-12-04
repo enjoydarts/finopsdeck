@@ -436,9 +436,15 @@
     padding: 1rem;
   }
 
-  .guide { display: grid; align-content: start; gap: .6rem; min-inline-size: 0; }
-  .guide ol { display: grid; gap: .45rem; padding-inline-start: 1.2rem; margin: 0; }
-  .guide pre { padding: .55rem; border: 1px solid var(--border); overflow: auto; margin: .45rem 0; }
+  .guide { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .6rem; min-inline-size: 0; }
+  .guide ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; padding-inline-start: 1.2rem; margin: 0; }
+  .guide pre {
+    padding: .55rem;
+    border: 1px solid var(--border);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: .45rem 0;
+  }
   .guide summary { cursor: pointer; width: fit-content; }
   .guide p, .help { color: var(--text-muted); font-size: .85rem; }
   .panel-actions { padding: .8rem 1rem; }
