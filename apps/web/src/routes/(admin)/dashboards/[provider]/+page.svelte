@@ -99,6 +99,11 @@
         <a class="button button-secondary" href="/costs/imports/vercel">{t(locale, 'vercelUsage.title')}</a>
       {/if}
       {#if data.providerId === 'cloudflare'}
+        {#if data.cloudflareBillingConnectionId}
+          <a class="button button-secondary" href={'/connections/' + encodeURIComponent(data.cloudflareBillingConnectionId) + '/cloudflare-billing'}>
+            {t(locale, 'cloudflareBilling.title')}
+          </a>
+        {/if}
         <a class="button button-secondary" data-sveltekit-preload-data="false" href={'/costs?' + new URLSearchParams({
           cloudflareAnomaly: '1', ...(selected ? { cloudflareConnection: selected.id } : {})
         }) + '#cloudflare-cost-anomaly-title'}>{t(locale, 'anomaly.cloudflareTitle')}</a>

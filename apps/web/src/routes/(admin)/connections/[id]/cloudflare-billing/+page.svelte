@@ -1,0 +1,290 @@
+<script lang="ts">
+  import { formatCalendarDate, formatDateTime, formatMoney, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
+  import { collectionError, lookup } from '$lib/ui/measurements';
+  import type { PageProps } from './$types';
+
+  let { data, form }: PageProps = $props();
+
+  const sources = {
+    unpaid: {
+      label: 'cloudflareBilling.unpaid',
+      empty: 'cloudflareBilling.noUnpaid',
+      reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/unpaid_invoice/methods/get/'
+    },
+    subscriptions: {
+      label: 'cloudflareBilling.subscriptions',
+      empty: 'cloudflareBilling.noSubscriptions',
+      reference: 'https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get/'
+    },
+    history: {
+      label: 'cloudflareBilling.history',
+      empty: 'cloudflareBilling.noHistory',
+      reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/history/methods/list/'
+    }
+  } as const;
+  const subscriptionStates = {
+    Trial: 'cloudflareBilling.stateTrial',
+    Provisioned: 'cloudflareBilling.stateProvisioned',
+    Paid: 'cloudflareBilling.statePaid',
+    AwaitingPayment: 'cloudflareBilling.stateAwaitingPayment',
+    Cancelled: 'cloudflareBilling.stateCancelled',
+    Failed: 'cloudflareBilling.stateFailed',
+    Expired: 'cloudflareBilling.stateExpired'
+  } as const;
+  const billingFrequencies = {
+    weekly: 'scheduledReports.weekly',
+    monthly: 'contracts.monthly',
+    quarterly: 'vercelUsage.cadenceQuarter',
+    yearly: 'contracts.yearly'
+  } as const;
+
+  const locale = $derived(data.locale);
+  const timeZone = $derived(data.settings.timeZone);
+  let selectedSource = $derived<keyof typeof sources>(form?.source ?? 'unpaid');
+  const selectedPage = $derived(form?.error && form.source === selectedSource ? form.page ?? 1 : 1);
+  const report = $derived(form?.report);
+
+  function errorMessage(code: string): string {
+    switch (code) {
+      case 'connectionNotFound': return t(locale, 'error.connectionNotFound');
+      case 'credentialsChanged': return t(locale, 'cloudflareBilling.credentialsChanged');
+      default: return collectionError(locale, code);
+    }
+  }
+
+  function money(amount: string | null, currency: string | null): string {
+    if (amount === null) return t(locale, 'common.unavailable');
+    const fractionDigits = amount.split('.')[1]?.length ?? 0;
+    if (fractionDigits > 100) return amount;
+    if (currency === null) return formatNumber(locale, amount, { maximumFractionDigits: fractionDigits });
+    const options = { style: 'currency', currency } as const;
+    const minorDigits = new Intl.NumberFormat(locale, options).resolvedOptions().maximumFractionDigits ?? 0;
+    if (fractionDigits <= minorDigits) return formatMoney(locale, currency, amount);
+    return formatNumber(locale, amount, { ...options, maximumFractionDigits: fractionDigits });
+  }
+
+  function timestampWithZone(value: string): string {
+    return formatDateTime(locale, timeZone, value) + ' (' + timeZone + ')';
+  }
+</script>
+
+<svelte:head>
+  <title>{t(locale, 'cloudflareBilling.title')} · {t(locale, 'brand.name')}</title>
+</svelte:head>
+
+<header class="page-header">
+  <div>
+    <a class="back-link" href={'/connections/' + encodeURIComponent(data.connection.id) + '?view=billing'}>
+      {data.connection.label}
+    </a>
+    <h1>{t(locale, 'cloudflareBilling.title')}</h1>
+    <p class="page-description">{t(locale, 'cloudflareBilling.description')}</p>
+  </div>
+  <div class="tag-group"><span class="tag tag-warning">{t(locale, 'cloudflareBilling.experimental')}</span></div>
+</header>
+
+<section class="panel form-panel" aria-label={t(locale, 'cloudflareBilling.request')}>
+  <form class="filter-bar billing-form" method="POST" action="?/read">
+    <label class="field">
+      <span>{t(locale, 'cloudflareBilling.source')}</span>
+      <select name="source" bind:value={selectedSource}>
+        {#each Object.entries(sources) as [source, definition] (source)}
+          <option value={source}>{t(locale, definition.label)}</option>
+        {/each}
+      </select>
+    </label>
+    <input type="hidden" name="page" value={selectedPage} />
+    <button type="submit" class="button button-primary">{t(locale, 'cloudflareBilling.request')}</button>
+  </form>
+  {#if form?.error}
+    <p class="request-error" role="alert">
+      {errorMessage(form.error)}
+      {#if form.retryAt}
+        {t(locale, 'cloudflareBilling.retryAfter', { when: timestampWithZone(form.retryAt) })}
+      {/if}
+    </p>
+  {/if}
+  <a class="billing-reference" href={sources[selectedSource].reference} target="_blank" rel="noreferrer">
+    {t(locale, 'common.docs')}
+  </a>
+</section>
+
+{#snippet field(value: string | null, labels?: Readonly<Record<string, PlainMessageKey>>)}
+  {@const label = value !== null && labels ? lookup(labels, value) : undefined}
+  <bdi>{label ? t(locale, label) : value ?? t(locale, 'common.unavailable')}</bdi>
+{/snippet}
+
+{#snippet timestamp(value: string | null)}
+  {#if value}
+    <time datetime={value}>
+      {value.length === 10 ? formatCalendarDate(locale, value) : formatDateTime(locale, timeZone, value)}
+    </time>
+  {:else}
+    {t(locale, 'common.unavailable')}
+  {/if}
+{/snippet}
+
+{#if report}
+  {@const definition = sources[report.source]}
+  <section class="panel" aria-labelledby="cloudflare-billing-result">
+    <header class="panel-heading">
+      <div>
+        <h2 id="cloudflare-billing-result">{t(locale, definition.label)}</h2>
+        {#if form?.observedAt}
+          <p>{t(locale, 'cloudflareBilling.retrieved', { when: timestampWithZone(form.observedAt) })}</p>
+        {/if}
+      </div>
+    </header>
+
+    {#if report.source === 'unpaid' && report.rows.length}
+      <div class="balance-summary">
+        <h3>{t(locale, 'cloudflareBilling.outstanding')}</h3>
+        {#if report.totals}
+          <ul class="balance-values">
+            {#each report.totals as total (total.currency)}
+              <li><bdi>{total.currency}</bdi> <bdi class="numeric-value">{money(total.value, total.currency)}</bdi></li>
+            {/each}
+          </ul>
+        {:else}
+          <p>{t(locale, 'cloudflareBilling.outstandingUnavailable')}</p>
+        {/if}
+      </div>
+    {/if}
+
+    {#if report.rows.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+      <div class="table-scroll" role="region" aria-labelledby="cloudflare-billing-result" tabindex="0">
+        {#if report.source === 'subscriptions'}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale, 'cloudflareBilling.plan')}</th>
+                <th scope="col">{t(locale, 'common.status')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.frequency')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.periodStart')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.periodEnd')}</th>
+                <th scope="col">{t(locale, 'common.currency')}</th>
+                <th scope="col" class="money-column">{t(locale, 'cloudflareBilling.subscriptionPrice')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each report.rows as row, index (index)}
+                <tr>
+                  <th scope="row">
+                    {@render field(row.plan)}
+                    {#if row.id}<bdi class="table-secondary">{row.id}</bdi>{/if}
+                  </th>
+                  <td>{@render field(row.state, subscriptionStates)}</td>
+                  <td>{@render field(row.frequency, billingFrequencies)}</td>
+                  <td>{@render timestamp(row.periodStart)}</td>
+                  <td>{@render timestamp(row.periodEnd)}</td>
+                  <td>{@render field(row.currency)}</td>
+                  <td class="numeric-value money-column"><bdi>{money(row.amount, row.currency)}</bdi></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale, 'cloudflareBilling.invoiceId')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.date')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.type')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.action')}</th>
+                <th scope="col">{t(locale, 'common.status')}</th>
+                <th scope="col">{t(locale, 'common.currency')}</th>
+                <th scope="col" class="money-column">{t(locale, 'cloudflareBilling.amount')}</th>
+                <th scope="col" class="money-column">{t(locale, 'cloudflareBilling.remaining')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each report.rows as row, index (index)}
+                <tr>
+                  <th scope="row">{@render field(row.invoiceId)}</th>
+                  <td>{@render timestamp(row.occurredAt)}</td>
+                  <td>{@render field(row.type)}</td>
+                  <td>{@render field(row.action)}</td>
+                  <td>{@render field(row.status)}</td>
+                  <td>{@render field(row.currency)}</td>
+                  <td class="numeric-value money-column"><bdi>{money(row.amount, row.currency)}</bdi></td>
+                  <td class="numeric-value money-column"><bdi>{money(row.remaining, row.currency)}</bdi></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
+    {:else}
+      <p class="panel-empty">{t(locale, definition.empty)}</p>
+    {/if}
+
+    {#if report.page > 1 || report.hasNext}
+      <nav class="report-pagination" aria-label={t(locale, definition.label)}>
+        <form class="page-controls" method="POST" action="?/read">
+          <input type="hidden" name="source" value={report.source} />
+          {#if report.page > 1}
+            <button type="submit" name="page" value={report.page - 1} class="button button-secondary">
+              {t(locale, 'projects.previous')}
+            </button>
+          {/if}
+          <span>{t(locale, 'providerDashboard.numberedPage', { page: formatNumber(locale, report.page) })}</span>
+          {#if report.hasNext}
+            <button type="submit" name="page" value={report.page + 1} class="button button-secondary">
+              {t(locale, 'projects.next')}
+            </button>
+          {/if}
+        </form>
+      </nav>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .billing-form {
+    padding: 0;
+  }
+
+  .billing-reference {
+    display: inline-block;
+    margin-block-start: 0.75rem;
+    font-size: 0.86rem;
+  }
+
+  .request-error {
+    margin-block-start: 0.75rem;
+    color: var(--danger);
+  }
+
+  .balance-summary,
+  .report-pagination {
+    padding: 0.75rem 1rem;
+  }
+
+  .balance-values,
+  .page-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+  }
+
+  .balance-values {
+    margin-block: 0.375rem 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .money-column {
+    text-align: end;
+    white-space: nowrap;
+  }
+
+  td bdi, th bdi {
+    overflow-wrap: anywhere;
+  }
+
+  .report-pagination {
+    border-block-start: 1px solid var(--border);
+  }
+</style>

@@ -62,6 +62,11 @@
         {t(locale, 'awsCostExplorer.title')}
       </a>
     {/if}
+    {#if data.cloudflareBillingAvailable}
+      <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/cloudflare-billing'}>
+        {t(locale, 'cloudflareBilling.title')}
+      </a>
+    {/if}
     <a class="button button-secondary button-compact"
       href={'/dashboards/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
       {t(locale,'providerDashboard.open')}

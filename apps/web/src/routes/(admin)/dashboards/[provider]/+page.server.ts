@@ -112,8 +112,12 @@ export const load: PageServerLoad = async ({locals,params,url}) => {
     return series.length ? [{connectionId:entry.connectionId,resourceId:entry.resourceId,
       resourceName:entry.resourceName,scope:entry.scope,series}] : [];
   });
+  const billingConnection = provider.id === 'cloudflare' && accountView && resource === null &&
+    locals.member && locals.member.role !== 'viewer'
+    ? selected ?? (connections.length === 1 ? connections[0] : undefined) : undefined;
   return {
     providerId:provider.id,connections,selected:selected ?? null,resource,dimensionIncident,resourceName,groups,resources,spend,
+    cloudflareBillingConnectionId:billingConnection && billingConnection.status !== 'paused' ? billingConnection.id : null,
     filterState:{...filterState,sections},projectCosts,fromDate,toDate,invalidRange,page:available.page,totalPages:available.totalPages,layout,layoutEditable,resourceSpendPaged,focusedSpend,
     layoutQuery:layoutEditable ? dashboardLayoutQuery(url,'provider').toString() : '',
     layoutSaved:layoutEditable && url.searchParams.get('layoutSaved') === '1'
