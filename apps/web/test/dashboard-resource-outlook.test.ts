@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import { accountKey } from '../../../packages/providers/src/cost-mapping.ts';
+import { cloudflareWorkersAllowanceForecastWrites } from '../src/lib/server/cloudflare-workers-allowance-forecast.ts';
 import { loadDashboardResourceOutlook } from '../src/lib/server/dashboard-resource-outlook.ts';
 import { listQuotaWindows, quotaWindowWrites, type QuotaWindowView } from '../src/lib/server/quota-windows.ts';
 
@@ -27,8 +28,9 @@ function quota(metricKey: string, fields: Partial<QuotaWindowView> = {}): QuotaW
 function database() {
   const sqlite = new DatabaseSync(':memory:');
   for (const migration of ['0001_initial', '0013_collection_inventory', '0014_collection_history', '0015_cost_records', '0016_quota_windows',
-    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts',
-    '0083_openrouter_activity_receipts']) {
+    '0037_reported_cost_dates', '0054_allowance_forecast_samples', '0070_cloudflare_daily_billing_receipts',
+    '0079_scoped_allowance_forecasts', '0080_moonshot_wallet_receipts', '0081_cloudflare_billing_receipt_peers',
+    '0083_openrouter_activity_receipts', '0112_cloudflare_workers_allowance_forecasts']) {
     sqlite.exec(readFileSync(new URL(`../../../packages/db/migrations/${migration}.sql`, import.meta.url), 'utf8'));
   }
   const queries: { sql: string; count: number }[] = [];
@@ -132,6 +134,40 @@ test('suppresses only the displayed official Turso quota with the same provenanc
   ]);
   const changed = await loadDashboardResourceOutlook(db, { now, connections: [turso], windows: [{ ...official, used: '0' }] });
   assert.equal(changed.freeQuotas.rows[0]?.used, '0');
+});
+
+test('keeps Cloudflare Workers CPU in available quotas until forecast coverage is known', async () => {
+  const { db, connect, close } = database();
+  using _close = close;
+  const cloudflare = connect('workers', 'cloudflare');
+  const metricId = 'cloudflare.workers_standard_metered_cpu_ms';
+  const start = '2028-01-10T07:00:00.000Z';
+  const reset = '2028-02-10T07:00:00.000Z';
+  const used = '18000000.125';
+  const limit = '30000000';
+  const job = { connectionId: cloudflare.id, generation: 0, leaseToken: 'test' };
+  const quotas = [quota(metricId, { connectionId: cloudflare.id, providerId: 'cloudflare', kind: 'included', unit: 'ms', used, limit,
+    sourceRef: 'cloudflare.workers-paid.cpu_ms', windowType: 'billing', timezone: null, windowStart: start,
+    windowEnd: reset, resetAt: reset })];
+  for (const statement of quotaWindowWrites(db, job, quotas)) statement.run();
+  const [official] = await listQuotaWindows(db, { authenticated: true, asOf: now.toISOString() });
+  assert.ok(official);
+  const quotaOnly = await loadDashboardResourceOutlook(db, { now, connections: [cloudflare], windows: [official] });
+  assert.deepEqual(quotaOnly.allowances, empty);
+  assert.deepEqual(quotaOnly.freeQuotas.rows.map(row => [row.metricKey, row.used, row.unit]), [[metricId, used, 'ms']]);
+
+  const through = '2028-02-04T00:00:00.000Z';
+  for (const statement of cloudflareWorkersAllowanceForecastWrites(db, job, quotas, [
+    { metricId, history: [[through, used]], usdPrices: true }
+  ])) statement.run();
+  const { allowances, freeQuotas } = await loadDashboardResourceOutlook(db, { now, connections: [cloudflare], windows: [
+    official, { ...official, sourceRef: 'cloudflare.analytics' }, { ...official, windowType: 'calendar' }
+  ] });
+  assert.deepEqual(allowances?.rows.map(row => [row.connectionId, row.metricId, row.used, row.limit, row.unit, row.windowStart,
+    row.resetAt, row.providerId === 'cloudflare' && row.usageThrough]), [[cloudflare.id, metricId, used, limit, 'ms', start, reset, through]]);
+  assert.deepEqual(freeQuotas.rows.map(row => [row.sourceRef, row.windowType]).sort(), [
+    ['cloudflare.analytics', 'billing'], ['cloudflare.workers-paid.cpu_ms', 'calendar']
+  ]);
 });
 
 test('previews monthly bytes and emails while keeping distinct Reach orders and other quotas', async () => {

@@ -124,8 +124,19 @@ export interface ResourceMetricRefresh {
   readonly metricIds: readonly string[]
   readonly descendants?: true
 }
+export interface CloudflareWorkersAllowanceForecastEvidence {
+  readonly metricId: 'cloudflare.workers_standard_metered_requests' | 'cloudflare.workers_standard_metered_cpu_ms'
+  /** Up to eight verified UTC midnight checkpoints, newest first, cumulative from the billing anchor. */
+  readonly history: readonly (readonly [through: string, used: string])[]
+  /** All matched rows for this meter reported USD under the verified self-serve Workers Paid subscription. */
+  readonly usdPrices: boolean
+}
 export interface CollectionPage {
   readonly observations: readonly ProviderObservation[]
+  /** Verified Workers Paid consumption series accompanying current-period quota observations in this snapshot. */
+  readonly cloudflareWorkersAllowanceForecast?: readonly CloudflareWorkersAllowanceForecastEvidence[]
+  /** Receipt of the subscription confirmation or ineligibility used to refresh Workers Paid allowance metrics. */
+  readonly cloudflareWorkersAllowanceCheckedAt?: string
   /** Requested UTC date (YYYY-MM-DD) of a validated account-wide OpenRouter Activity report, including an empty report. */
   readonly openRouterActivityDate?: string
   /** Internal identity and native day verified by the Kimi Admin API reader. */

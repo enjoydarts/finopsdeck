@@ -427,8 +427,9 @@ const workersCharge = {
   ConsumedUnit:'Requests', ConsumedQuantity:0, PricingQuantity:0, CumulatedPricingQuantity:0
 }
 const workersFirstDay = {...workersCharge,ChargePeriodStart:workersSubscription.periodStart,ChargePeriodEnd:periodStart}
-const decodeBillable = (result: object[]) => cloudflareBillableUsage(parseLosslessJson(JSON.stringify({success:true,errors:[],result})),accountId,
-  {manifest:findProvider('cloudflare')!,asOf,resourceId:'account'})
+const decodeBillable = (result: object[], observedAt = asOf) => cloudflareBillableUsage(
+  parseLosslessJson(JSON.stringify({success:true,errors:[],result})),accountId,
+  {manifest:findProvider('cloudflare')!,asOf:observedAt,resourceId:'account'})
 
 test('Cloudflare binds explicit Workers consumption to the confirmed anchor and renewal', () => {
   const {observations,workersAllowance} = decodeBillable([
@@ -440,7 +441,7 @@ test('Cloudflare binds explicit Workers consumption to the confirmed anchor and 
   ])
   assert.ok(observations.every(row => row.kind !== 'limit'))
   assert.equal(workersAllowance?.subscriptionId,workersSubscription.id)
-  const confirmed = workersAllowance!.confirm(workersSubscription)
+  const {observations:confirmed} = workersAllowance!.confirm(workersSubscription)
   assert.deepEqual(confirmed.filter(row => row.periodEnd !== undefined).map(row => [
     row.metricId,row.value,row.resourceId,row.periodStart,row.periodEnd,row.resetAt,row.coverage,row.completeness,
     row.quotaAccountId,row.quotaLimitKind
@@ -461,7 +462,7 @@ test('Cloudflare binds explicit Workers consumption to the confirmed anchor and 
 test('Cloudflare preserves an explicit zero across fully covered Workers charge periods', () => {
   const {workersAllowance} = decodeBillable([workersFirstDay,workersCharge,
     {...workersCharge,ConsumedUnit:'Milliseconds',ConsumedQuantity:null}])
-  const confirmed = workersAllowance?.confirm(workersSubscription) ?? []
+  const confirmed = workersAllowance?.confirm(workersSubscription).observations ?? []
   assert.deepEqual(confirmed.filter(row => row.kind !== 'cost').map(row => [row.metricId,row.value,row.periodEnd]),[
     ['cloudflare.workers_standard_metered_requests','0','2026-12-28T00:00:00.000Z'],
     ['cloudflare.workers_standard_included_requests','10000000','2026-12-28T00:00:00.000Z'],
@@ -472,6 +473,19 @@ test('Cloudflare preserves an explicit zero across fully covered Workers charge 
   ])
 })
 
+test('Cloudflare includes the verified midnight cycle baseline before three complete Workers days', () => {
+  const nextDay = '2026-12-01T00:00:00.000Z'
+  const {workersAllowance} = decodeBillable([
+    {...workersFirstDay,ConsumedQuantity:5},
+    {...workersCharge,ConsumedQuantity:7},
+    {...workersCharge,ChargePeriodStart:periodEnd,ChargePeriodEnd:nextDay,ConsumedQuantity:11}
+  ],'2026-12-01T10:00:00.000Z')
+  assert.deepEqual(workersAllowance?.confirm(workersSubscription).forecast,[{
+    metricId:'cloudflare.workers_standard_metered_requests',usdPrices:true,
+    history:[[nextDay,'23'],[periodEnd,'12'],[periodStart,'5'],[workersSubscription.periodStart,'0']]
+  }])
+})
+
 test('Cloudflare withholds the Workers allowance when the subscription or active anchor cannot be confirmed', () => {
   const {observations,workersAllowance} = decodeBillable([workersFirstDay,workersCharge])
   for (const subscription of [
@@ -479,7 +493,7 @@ test('Cloudflare withholds the Workers allowance when the subscription or active
     {...workersSubscription,periodStart:billingStart},
     {...workersSubscription,periodStart:'2026-11-28T00:00:00.001Z'},
     {...workersSubscription,periodEnd:asOf}
-  ]) assert.deepEqual(workersAllowance?.confirm(subscription),observations,JSON.stringify(subscription))
+  ]) assert.deepEqual(workersAllowance?.confirm(subscription),{observations},JSON.stringify(subscription))
   for (const rows of [
     [workersFirstDay,{...workersCharge,SubscriptionId:'another-subscription',ConsumedUnit:'ms'}],
     [workersFirstDay,{...workersCharge,SubscriptionId:null}],
@@ -508,7 +522,9 @@ test('Cloudflare keeps the Workers limit without utilization when charge coverag
     [workersFirstDay,{...workersCharge,ChargePeriodEnd:asOf}]
   ]) {
     const {observations,workersAllowance} = decodeBillable(rows)
-    const confirmed = workersAllowance?.confirm(workersSubscription) ?? []
+    const allowance = workersAllowance?.confirm(workersSubscription)
+    const confirmed = allowance?.observations ?? []
+    assert.equal(allowance?.forecast,undefined,JSON.stringify(rows))
     assert.deepEqual(confirmed.filter(row => row.kind !== 'limit'),observations,JSON.stringify(rows))
     assert.deepEqual(confirmed.filter(row => row.kind === 'limit').map(row => [row.value,row.periodEnd]),[
       ['10000000','2026-12-28T00:00:00.000Z']

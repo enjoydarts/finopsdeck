@@ -2477,6 +2477,59 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       assert.equal(response.status,200);
       assert.deepEqual((await response.json()).result.structuredContent.data,data);
     }
+    const workersAllowance = 'a1100000-0000-4000-8000-000000000005';
+    const workersMetric = 'cloudflare.workers_standard_metered_requests';
+    const workersReadAt = new Date().toISOString();
+    const workersThrough = Date.parse(workersReadAt.slice(0,10) + 'T00:00:00.000Z');
+    const workersDay = days => new Date(workersThrough + days * dayMilliseconds).toISOString();
+    const workersWindowStart = workersDay(-26.5);
+    const workersReset = workersDay(3.5);
+    const workersHistory = JSON.stringify(['9600000','8600000','7600000','6600000'].map((used,index) => [workersDay(-index),used]));
+    await executeSql(`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at,last_collected_at)
+      VALUES ('${workersAllowance}','cloudflare','Workers allowance fixture','connected','${workersReadAt}',${Date.now()+3600000},'${workersReadAt}');
+      INSERT INTO quota_windows (connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
+        used,quota_limit,limit_kind,window_start,window_end,reset_at,observed_at,quality,coverage,source_ref)
+      VALUES ('${workersAllowance}','account','account','${workersMetric}','included','requests','billing','month','provider',
+        'start:${workersWindowStart}','9600000','10000000','finite','${workersWindowStart}','${workersReset}','${workersReset}',
+        '${workersReadAt}','actual','complete','cloudflare.workers-paid.requests');
+      INSERT INTO cloudflare_workers_allowance_forecasts
+        (connection_id,metric_key,generation,window_start,window_end,observed_at,usage_through,used,quota_limit,history,usd_prices)
+      VALUES ('${workersAllowance}','${workersMetric}',0,'${workersWindowStart}','${workersReset}','${workersReadAt}','${workersDay(0)}',
+        '9600000','10000000','${workersHistory}',1);
+    `);
+    const workersPath = '/api/v1/allowance-forecasts?connectionId=' + workersAllowance;
+    const workersRest = await request(workersPath,{authenticated:false,headers:bearer});
+    assert.equal(workersRest.status,200);
+    const workersReport = (await workersRest.json()).data;
+    assert.equal(workersReport.rows.length,1);
+    assert.equal(workersReport.truncated,false);
+    const [workersProjection] = workersReport.rows;
+    assert.deepEqual(
+      [workersProjection.providerId,workersProjection.metricId,workersProjection.used,workersProjection.dailyUsage,
+        workersProjection.observedAt,workersProjection.usageThrough,workersProjection.windowStart,workersProjection.resetAt,
+        workersProjection.projectedLimitAt,workersProjection.reason],
+      ['cloudflare',workersMetric,'9600000','1000000',workersReadAt,workersDay(0),workersWindowStart,workersReset,
+        workersDay(0.4),'projected']
+    );
+    assert.deepEqual(workersProjection.projectedOverageCost,{
+      amount:'0.93',currency:'USD',unitPrice:'0.0000003',priceSource:'https://developers.cloudflare.com/workers/platform/pricing/'
+    });
+    const workersMcp = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:19,method:'tools/call',params:{
+        name:'get_allowance_forecasts',arguments:{connectionId:workersAllowance}
+      }})
+    });
+    assert.equal(workersMcp.status,200);
+    assert.deepEqual((await workersMcp.json()).result.structuredContent.data,workersReport);
+    const workersOverview = await request('/');
+    assert.equal(workersOverview.status,200);
+    const workersOutlook = (await workersOverview.text()).match(
+      /<section\b[^>]*aria-labelledby="dashboard-allowance-title"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(workersOutlook,/Workers allowance fixture/);
+    assert.ok(workersOutlook.includes(formatAlertValue('ja','0.93','USD','money')));
+
     const moonshotWalletId = 'a1100000-0000-4000-8000-000000000003';
     const moonshotInferenceId = 'a1100000-0000-4000-8000-000000000004';
     const moonshotPayer = 'a'.repeat(64);
@@ -2566,9 +2619,15 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(allowancePanel,/Resend allowance fixture/);
     assert.match(allowancePanel,/Reach newsletter fixture/);
     assert.match(allowancePanel,/reach-order\/32/);
+    assert.match(allowancePanel,/Workers allowance fixture/);
+    assert.ok(allowancePanel.includes(formatAlertValue('ja','0.93','USD','money')));
+    for (const timestamp of [workersDay(0),workersReadAt,workersReset]) {
+      assert.ok(allowancePanel.includes('datetime="' + timestamp + '"'));
+    }
+    assert.ok(allowancePanel.includes('https://developers.cloudflare.com/workers/platform/pricing/'));
     assert.ok(allowancePanel.includes(formatQuantity('ja','1048576','bytes')));
     await executeSql(`
-      DELETE FROM connections WHERE id IN ('${resendAllowance}','${reachAllowance}');
+      DELETE FROM connections WHERE id IN ('${resendAllowance}','${reachAllowance}','${workersAllowance}');
       DELETE FROM quota_windows WHERE connection_id = 'turso-fixture' AND metric_key = 'turso.organization_bytes_synced';
     `);
 

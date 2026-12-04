@@ -35,6 +35,7 @@ import { loadGitHubPersonalCostIncidentAssessment } from './github-personal-cost
 import { githubOrganizationCostAnomalyPendingWrites, loadGitHubOrganizationCostIncidentAssessment } from './github-organization-cost-anomaly-tracking.ts';
 import { activeVercelTeamObservation, vercelTeamScopeChangeWrites } from './vercel-billing-coverage.ts';
 import { cloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
+import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-allowance-forecast.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
 import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
 import { claimCloudflareDailyBilling, cloudflareDailyBillingDate, finishCloudflareDailyBilling, type CloudflareDailyBillingRun } from './cloudflare-daily-billing.ts';
@@ -730,6 +731,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const retiredQuotas = retiredProviderQuotaMetrics(target.providerId,page.refreshMetricIds,quotas);
   // Preserve observations stamped by the provider reader before the completed queue receipt.
   const refreshJob = ['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sentry','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
+  const scopedRefreshJob = target.providerId === 'cloudflare' && page.cloudflareWorkersAllowanceCheckedAt
+    ? {...job,observedAt:page.cloudflareWorkersAllowanceCheckedAt} : refreshJob;
   if (['bitly','hostinger','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));
@@ -776,9 +779,12 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const refreshedLimits = new Set(page.refreshResourceMetrics.flatMap(scope => scope.metricIds));
     const refreshedQuotas = cloudflareWorkersLimitIds.filter(id => refreshedLimits.has(id))
       .map(id => id.replace('_included_','_metered_'));
-    writes.push(...retireQuotaWindows(DB,job,refreshedQuotas,{cloudflareWorkersPaid:true}));
+    writes.push(...retireQuotaWindows(DB,scopedRefreshJob,refreshedQuotas,{cloudflareWorkersPaid:true}));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
+  if (target.providerId === 'cloudflare' && !target.cursor) {
+    writes.push(...cloudflareWorkersAllowanceForecastWrites(DB,job,quotas,page.cloudflareWorkersAllowanceForecast));
+  }
   const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
@@ -802,7 +808,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ...(hasEmptyOciAccountReport(page) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])
     ] : []),
     ...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
-    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,refreshJob,page.refreshResourceMetrics));
+    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,scopedRefreshJob,page.refreshResourceMetrics));
   if (target.providerId === 'anthropic' && records.length) {
     const {periodStart,periodEnd} = previousUtcDay(job.observedAt);
     const comparableDay = records.some(record => record.metricId === 'anthropic.daily_cost'

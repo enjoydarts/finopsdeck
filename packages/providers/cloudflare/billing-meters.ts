@@ -1,4 +1,5 @@
-import {combineDecimals, decimal, previousUtcDay, ProviderError, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
+import {combineDecimals, decimal, previousUtcDay, ProviderError,
+  type CloudflareWorkersAllowanceForecastEvidence, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import type {CloudflareWorkersSubscription} from './workers-subscription.ts'
 
@@ -56,6 +57,7 @@ export interface DatedBillingReading extends Reading {
   chargeStart?: string
   chargeEnd?: string
   allowanceEligible: boolean
+  currency: string
 }
 
 export function cloudflareBillingMeter(row: Record<string,unknown>): Reading | undefined {
@@ -91,18 +93,48 @@ export function cloudflareBillingMeterTotals(readings: readonly (Reading & {peri
   })
 }
 
-function closedWithin(row: DatedBillingReading, start: string, end: string) {
+interface ClosedBillingReading extends DatedBillingReading {
+  chargeStart: string
+  chargeEnd: string
+}
+
+function closedWithin(row: DatedBillingReading, start: string, end: string): row is ClosedBillingReading {
   return row.chargeStart !== undefined && row.chargeStart >= start && row.chargeEnd !== undefined && row.chargeEnd <= end
 }
 
-function coversElapsedPeriod(rows: readonly DatedBillingReading[], start: string, end: string) {
+function coversElapsedPeriod(rows: readonly ClosedBillingReading[], start: string, end: string) {
   if (start >= end) return false
   let next = start
-  for (const row of [...rows].sort((a,b) => (a.chargeStart ?? '').localeCompare(b.chargeStart ?? ''))) {
-    if (!row.chargeEnd || row.chargeStart !== next || row.chargeEnd > end) return false
+  for (const row of rows) {
+    if (row.chargeStart !== next || row.chargeEnd > end) return false
     next = row.chargeEnd
   }
   return next === end
+}
+
+function workersAllowanceHistory(rows: readonly ClosedBillingReading[], anchor: string, elapsedEnd: string, used: string) {
+  const history: [through: string, used: string][] = []
+  let quantity = '0'
+  // The gap-free series starts with zero consumption at the verified renewal instant.
+  if (anchor.endsWith('T00:00:00.000Z')) history.push([anchor,quantity])
+  try {
+    for (const row of rows) {
+      quantity = combineDecimals(quantity,decimal(row.raw,row.meter.count),'add')
+      const through = row.chargeEnd
+      // Only the source interval's endpoint establishes a cumulative amount. A row may span several UTC days.
+      if (through.endsWith('T00:00:00.000Z')) history.push([through,decimal(quantity)])
+    }
+  } catch (cause) {
+    if (cause instanceof ProviderError) return
+    throw cause
+  }
+  const head = history.at(-1)
+  if (head?.[0] === elapsedEnd && head[1] === used) return history.slice(-8).reverse()
+}
+
+interface ConfirmedWorkersAllowance {
+  observations: ProviderObservation[]
+  forecast?: CloudflareWorkersAllowanceForecastEvidence[]
 }
 
 export function cloudflareWorkersBillingAllowance(readings: readonly DatedBillingReading[], accountId: string,
@@ -118,31 +150,44 @@ export function cloudflareWorkersBillingAllowance(readings: readonly DatedBillin
 
   return {
     subscriptionId,
-    confirm({id,periodStart,periodEnd}: CloudflareWorkersSubscription): ProviderObservation[] {
-      if (id !== subscriptionId || periodStart !== anchor || ctx.asOf < periodStart || ctx.asOf >= periodEnd) return snapshot
+    confirm({id,periodStart,periodEnd}: CloudflareWorkersSubscription, receipt = ctx.asOf): ConfirmedWorkersAllowance {
+      if (id !== subscriptionId || periodStart !== anchor || ctx.asOf < periodStart || ctx.asOf >= periodEnd) {
+        return {observations:snapshot}
+      }
       // A row from a different anchor matters if its charge could overlap this subscription period.
       const active = workers.filter(row => row.periodStart === anchor ||
         (!row.chargeStart || row.chargeStart < periodEnd) && (!row.chargeEnd || row.chargeEnd > periodStart))
-      if (active.some(row => row.allowanceEligible && row.subscription !== subscriptionId)) return snapshot
+      if (active.some(row => row.allowanceEligible && row.subscription !== subscriptionId)) return {observations:snapshot}
 
       const details = {periodStart,periodEnd,resetAt:periodEnd,resourceId:'account/billing-period/' + periodStart,
         quotaAccountId,coverage:'account' as const,completeness:'complete' as const}
       const elapsedEnd = previousUtcDay(ctx.asOf).periodEnd
       const limits: RawMetric[] = []
-      const usable = new Set<string>()
+      const usable = new Map<string,ClosedBillingReading[]>()
       for (const [meter,rows] of Map.groupBy(active,row => row.meter)) {
-        const verified = rows.filter(row => row.allowanceEligible && row.periodStart === anchor && closedWithin(row,anchor,ctx.asOf))
+        const verified = rows.filter((row): row is ClosedBillingReading =>
+          row.allowanceEligible && row.periodStart === anchor && closedWithin(row,anchor,ctx.asOf))
         if (!verified.length) continue
         limits.push([includedId(meter),meter.allowance!,{...details,quotaLimitKind:'finite'}])
         // Utilization requires uninterrupted charges from the anchor through the last complete UTC day.
-        if (verified.length === rows.length && coversElapsedPeriod(rows,anchor,elapsedEnd)) {
-          usable.add(ctx.manifest.id + '.' + meteredId(meter))
-        }
+        if (verified.length !== rows.length) continue
+        const ordered = verified.sort((a,b) => a.chargeStart.localeCompare(b.chargeStart))
+        if (coversElapsedPeriod(ordered,anchor,elapsedEnd)) usable.set(ctx.manifest.id + '.' + meteredId(meter),ordered)
       }
-      if (!limits.length) return snapshot
+      if (!limits.length) return {observations:snapshot}
       // The ordinary meter total already requires a usable ConsumedQuantity on every row.
-      return [...snapshot.map(point => point.periodStart === anchor && usable.has(point.metricId) ? {...point,...details} : point),
-        ...observations(ctx,limits)]
+      const forecast: CloudflareWorkersAllowanceForecastEvidence[] = []
+      const confirmed = snapshot.map(point => {
+        const rows = point.periodStart === anchor ? usable.get(point.metricId) : undefined
+        if (!rows) return point
+        const {metricId} = point
+        if (metricId === 'cloudflare.workers_standard_metered_requests' || metricId === 'cloudflare.workers_standard_metered_cpu_ms') {
+          const history = workersAllowanceHistory(rows,anchor,elapsedEnd,point.value)
+          if (history) forecast.push({metricId,history,usdPrices:rows.every(row => row.currency === 'USD')})
+        }
+        return {...point,...details,observedAt:receipt}
+      })
+      return {observations:[...confirmed,...observations({...ctx,asOf:receipt},limits)],...(forecast.length && {forecast})}
     }
   }
 }

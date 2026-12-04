@@ -282,8 +282,8 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
     return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence}))
   })
-  const readings: DatedBillingReading[] = charges.flatMap(({reading,periodStart,chargeStart,chargeEnd,allowanceEligible}) =>
-    reading ? [{...reading,periodStart,chargeStart,chargeEnd,allowanceEligible}] : [])
+  const readings: DatedBillingReading[] = charges.flatMap(({reading,periodStart,chargeStart,chargeEnd,allowanceEligible,currency}) =>
+    reading ? [{...reading,periodStart,chargeStart,chargeEnd,allowanceEligible,currency}] : [])
   const meters = cloudflareBillingMeterTotals(readings.flatMap(row => row.periodStart ? [{...row,periodStart:row.periodStart}] : []))
   const meterPoints = meters.length ? observations(ctx,meters) : []
   const byDay = Map.groupBy(charges.filter(({chargeStart,chargeEnd}) => chargeStart?.endsWith('T00:00:00.000Z') &&

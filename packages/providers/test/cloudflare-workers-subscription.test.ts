@@ -73,10 +73,15 @@ test('Cloudflare pairs the regular account snapshot with one verified Workers su
   const meter={BillingAccountId:credentials.accountId,ChargeCategory:'Usage',BillingCurrency:'USD',BillingPeriodStart:start,
     ChargePeriodStart:start,ChargePeriodEnd:'2026-12-04T00:00:00.000Z',ServiceName:'Workers Standard requests',
     ConsumedUnit:'requests',ConsumedQuantity:125,SubscriptionId:id,BilledCost:0,ContractedCost:0}
-  async function snapshot(mode:'confirmed'|'cancelled'|'throttled'|'no-worker-meter'|'rolled-over'){
+  async function snapshot(mode:'confirmed'|'cancelled'|'throttled'|'no-worker-meter'|'rolled-over',receipt=observedAt){
     const urls:string[]=[]
+    let receiptReads=0
     const page=await syncProviderPage('cloudflare',credentials,{kind:'snapshot',observedAt,
-      receivedAt:()=>mode==='rolled-over'?end:observedAt},async(input)=>{
+      receivedAt:()=>{
+        receiptReads++
+        assert.equal(urls.at(-1),'/client/v4/accounts/'+credentials.accountId+'/subscriptions/'+id)
+        return mode==='rolled-over'?end:receipt
+      }},async(input)=>{
         const path=new URL(String(input)).pathname
         urls.push(path)
         if(path.endsWith('/d1/database')) return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}})
@@ -87,25 +92,126 @@ test('Cloudflare pairs the regular account snapshot with one verified Workers su
         if(mode==='throttled') return new Response(null,{status:429,headers:{'retry-after':'90'}})
         return response({...subscription,state:mode==='cancelled'?'Cancelled':'Paid',current_period_start:start,current_period_end:end})
       })
-    return {page,urls}
+    return {page,urls,receiptReads}
   }
-  const {page,urls}=await snapshot('confirmed')
+  const {page,urls,receiptReads}=await snapshot('confirmed')
   assert.equal(urls.length,4)
+  assert.equal(receiptReads,1)
   const limit='cloudflare.workers_standard_included_requests'
   assert.deepEqual(page.observations.filter(point=>point.metricId===limit).map(point=>[point.value,point.periodStart,point.periodEnd,point.resetAt]),
     [['10000000',start,end,end]])
   assert.ok(page.refreshResourceMetrics?.some(scope=>scope.metricIds.includes(limit)))
   assert.ok(page.sources?.some(source=>source.id==='workers-allowance'&&source.status==='available'))
+  assert.equal(page.cloudflareWorkersAllowanceCheckedAt,observedAt)
+  assert.deepEqual(page.cloudflareWorkersAllowanceForecast,[{
+    metricId:'cloudflare.workers_standard_metered_requests',history:[['2026-12-04T00:00:00.000Z','125'],[start,'0']],usdPrices:true
+  }])
+  const later='2026-12-04T12:05:00.000Z'
   for(const mode of ['throttled','cancelled','rolled-over'] as const){
-    const {page:partial}=await snapshot(mode)
+    const {page:partial,receiptReads}=await snapshot(mode,later)
     assert.ok(!partial.observations.some(point=>point.metricId===limit))
     assert.ok(partial.observations.some(point=>point.metricId==='cloudflare.workers_standard_metered_requests'&&point.value==='125'))
     assert.ok(partial.observations.some(point=>point.kind==='cost'&&point.value==='0'))
+    assert.equal(partial.cloudflareWorkersAllowanceForecast,undefined)
+    assert.equal(receiptReads,mode==='throttled'?0:1)
+    assert.equal(partial.cloudflareWorkersAllowanceCheckedAt,mode==='cancelled'?later:undefined)
     if(mode!=='cancelled') assert.equal(partial.refreshResourceMetrics,undefined)
     else assert.ok(partial.refreshResourceMetrics?.some(scope=>scope.metricIds.includes(limit)))
     if(mode==='throttled') assert.ok(partial.sources?.some(source=>source.id==='workers-allowance'&&source.error==='rate_limited'))
   }
+  for(const mode of ['confirmed','cancelled'] as const){
+    const {page:reversed}=await snapshot(mode,'2026-12-04T11:59:59.999Z')
+    assert.equal(reversed.cloudflareWorkersAllowanceCheckedAt,undefined)
+    assert.equal(reversed.cloudflareWorkersAllowanceForecast,undefined)
+    assert.equal(reversed.refreshResourceMetrics,undefined)
+  }
   const other=await snapshot('no-worker-meter')
   assert.equal(other.urls.length,3)
   assert.ok(other.page.observations.some(point=>point.metricId==='cloudflare.r2_standard_metered_class_a'))
+  assert.equal(other.page.cloudflareWorkersAllowanceForecast,undefined)
+  assert.equal(other.page.cloudflareWorkersAllowanceCheckedAt,undefined)
+})
+
+const renewalStart='2026-12-01T09:00:00.000Z'
+const midnight=(day:number)=>`2026-12-${String(day).padStart(2,'0')}T00:00:00.000Z`
+const requests='cloudflare.workers_standard_metered_requests'
+const cpuMs='cloudflare.workers_standard_metered_cpu_ms'
+
+function chargePeriod(ChargePeriodStart:string,ChargePeriodEnd:string,ConsumedQuantity:number) {
+  return {BillingAccountId:credentials.accountId,ChargeCategory:'Usage',BillingCurrency:'USD',
+    BillingPeriodStart:renewalStart,SubscriptionId:id,ServiceName:'Workers Standard',ConsumedUnit:'Requests',
+    ChargePeriodStart,ChargePeriodEnd,ConsumedQuantity,PricingQuantity:1,CumulatedPricingQuantity:999,BilledCost:0}
+}
+
+function allowanceSnapshot(rows:readonly object[],observedAt=now,receivedAt?:()=>string) {
+  return syncProviderPage('cloudflare',credentials,{kind:'snapshot',observedAt,receivedAt},async input=>{
+    const path=new URL(String(input)).pathname
+    if(path.endsWith('/d1/database')) return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}})
+    if(path.endsWith('/graphql')) return Response.json({data:{viewer:{accounts:[{accountTag:credentials.accountId}]}}})
+    if(path.endsWith('/billable-usage')) return response(rows)
+    assert.equal(path,'/client/v4/accounts/'+credentials.accountId+'/subscriptions/'+id)
+    return response(subscription)
+  })
+}
+
+test('Cloudflare stamps verified Workers allowance observations at receipt across UTC midnight',async()=>{
+  const observedAt='2026-12-04T23:59:00.000Z'
+  const receipt='2026-12-05T00:03:00.000Z'
+  const day=chargePeriod(midnight(3),midnight(4),400)
+  const page=await allowanceSnapshot([
+    chargePeriod(renewalStart,midnight(3),125),day,{...day,ConsumedUnit:'Milliseconds'}
+  ],observedAt,()=>receipt)
+  assert.equal(page.cloudflareWorkersAllowanceCheckedAt,receipt)
+  assert.deepEqual(page.observations.filter(point=>point.kind==='limit' || point.periodEnd && point.metricId===requests)
+    .map(point=>point.observedAt),[receipt,receipt,receipt])
+  assert.equal(page.observations.find(point=>point.metricId===cpuMs)?.observedAt,observedAt)
+  assert.deepEqual(page.observations.filter(point=>point.kind==='cost').map(point=>point.observedAt),[observedAt])
+  assert.deepEqual(page.costObservations?.map(point=>point.observedAt),[observedAt])
+  assert.deepEqual(page.cloudflareWorkersAllowanceForecast,[{
+    metricId:requests,history:[[midnight(4),'525'],[midnight(3),'125']],usdPrices:true
+  }])
+})
+
+test('Cloudflare reports exact cumulative Workers consumption at known UTC midnight boundaries',async()=>{
+  const partial=chargePeriod(renewalStart,midnight(2),125)
+  const aggregate=chargePeriod(midnight(2),midnight(4),400)
+  const page=await allowanceSnapshot([
+    aggregate,partial,
+    {...aggregate,ChargePeriodStart:midnight(3),ConsumedUnit:'Milliseconds',ConsumedQuantity:1.000000001},
+    {...partial,ConsumedUnit:'Milliseconds',ConsumedQuantity:0.000000001},
+    {...aggregate,ChargePeriodEnd:midnight(3),ConsumedUnit:'Milliseconds',ConsumedQuantity:1.499999999},
+    {...partial,ServiceName:'R2 Standard Class A Operations',ConsumedUnit:'Operations',BillingCurrency:'EUR'}
+  ])
+  assert.deepEqual(page.cloudflareWorkersAllowanceForecast,[{
+    metricId:requests,history:[[midnight(4),'525'],[midnight(2),'125']],usdPrices:true
+  },{
+    metricId:cpuMs,history:[[midnight(4),'2.500000001'],[midnight(3),'1.5'],[midnight(2),'0.000000001']],usdPrices:true
+  }])
+  for(const {metricId,history} of page.cloudflareWorkersAllowanceForecast ?? []) {
+    assert.equal(history[0]?.[1],page.observations.find(point=>point.metricId===metricId && point.completeness==='complete')?.value)
+  }
+})
+
+test('Cloudflare keeps only the latest eight Workers allowance history boundaries',async()=>{
+  const rows=[chargePeriod(renewalStart,midnight(2),5)]
+  for(let day=2;day<=10;day++) rows.push(chargePeriod(midnight(day),midnight(day+1),10))
+  const page=await allowanceSnapshot(rows.reverse(),midnight(11))
+  assert.deepEqual(page.cloudflareWorkersAllowanceForecast,[{
+    metricId:requests,history:[
+      [midnight(11),'95'],[midnight(10),'85'],[midnight(9),'75'],[midnight(8),'65'],
+      [midnight(7),'55'],[midnight(6),'45'],[midnight(5),'35'],[midnight(4),'25']
+    ],usdPrices:true
+  }])
+})
+
+test('Cloudflare withholds public USD prices for mixed-currency Workers meter rows',async()=>{
+  const page=await allowanceSnapshot([
+    {...chargePeriod(renewalStart,midnight(2),125),BillingCurrency:'EUR'},chargePeriod(midnight(2),midnight(4),400),
+    {...chargePeriod(renewalStart,midnight(4),20),ConsumedUnit:'Milliseconds'}
+  ])
+  assert.deepEqual(page.cloudflareWorkersAllowanceForecast,[{
+    metricId:requests,history:[[midnight(4),'525'],[midnight(2),'125']],usdPrices:false
+  },{
+    metricId:cpuMs,history:[[midnight(4),'20']],usdPrices:true
+  }])
 })

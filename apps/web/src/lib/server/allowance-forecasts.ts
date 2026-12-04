@@ -1,12 +1,16 @@
 import type { QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { utcCalendarMonth, type ProviderObservation } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { addDecimal, divideDecimal } from '../../../../../packages/pricing/src/decimal.ts';
+import { addDecimal, divideDecimal, forecastRatio } from '../../../../../packages/pricing/src/decimal.ts';
 import { allowanceForecastMetricKeysSql, allowanceForecastRuleForMetric, allowanceForecastRules, allowanceInteger as integer,
+  cloudflareWorkersAllowanceForecastRules, cloudflareWorkersAllowancePricingUrl,
   currentAllowanceWindow, hasNewerAllowanceWindow, tursoAllowanceQuotaSource } from './allowance-forecast-sources.ts';
 import { scopedAllowanceSampleWrites } from './scoped-allowance-samples.ts';
+import { loadCloudflareWorkersAllowanceForecastEvidence,
+  type CloudflareWorkersAllowanceForecastCandidate } from './cloudflare-workers-allowance-forecast.ts';
 
 export { allowanceForecastProviders, allowanceForecastRuleForMetric, allowanceForecastRules,
-  tursoAllowanceQuotaSource } from './allowance-forecast-sources.ts';
+  cloudflareWorkersAllowanceForecastRules, cloudflareWorkersAllowancePricingUrl, tursoAllowanceQuotaSource
+} from './allowance-forecast-sources.ts';
 const metrics = allowanceForecastRules.filter(rule=>rule.providerId === 'turso').map(rule=>rule.metricId);
 const ruleParameters = JSON.stringify(allowanceForecastRules.map(({providerId,metricId,scope,unit,source,sourceRef})=>
   [providerId,metricId,scope,unit,source,sourceRef]));
@@ -157,7 +161,14 @@ export const allowanceForecastReasons = [
 ] as const;
 type AllowanceForecastReason = typeof allowanceForecastReasons[number];
 
-export type AllowanceForecastRow = Omit<CurrentAllowance, 'history' | 'sequenceStart' | 'connectionStatus'> & {
+type CalendarAllowance = Omit<CurrentAllowance, 'history' | 'sequenceStart' | 'connectionStatus'>;
+type CloudflareForecastRule = typeof cloudflareWorkersAllowanceForecastRules[number];
+type CloudflareAllowance = Omit<CalendarAllowance,'providerId' | 'metricId' | 'unit'> &
+  Pick<CloudflareForecastRule,'providerId' | 'metricId' | 'unit'> & {usageThrough?:string};
+type Allowance = CalendarAllowance | CloudflareAllowance;
+type CumulativeSample = readonly [at:string, used:string];
+
+export type AllowanceForecastRow = Allowance & {
   method: 'daily_cumulative_usage_rate';
   reason: AllowanceForecastReason;
   observedDays: number;
@@ -166,7 +177,9 @@ export type AllowanceForecastRow = Omit<CurrentAllowance, 'history' | 'sequenceS
   projectedLimitAt: string | null;
   scenarioRange: { earliestAt: string | null; latestAt: string | null } | null;
   backtest: { scoredDays: number; meanAbsoluteError: string } | null;
-  projectedOverageCost: null;
+  projectedOverageCost: {
+    amount:string; currency:'USD'; unitPrice:string; priceSource:typeof cloudflareWorkersAllowancePricingUrl;
+  } | null;
 };
 
 function sampleHistory(table:'allowance_forecast_samples'|'scoped_allowance_forecast_samples',sample:'t'|'s') {
@@ -180,14 +193,15 @@ function sampleHistory(table:'allowance_forecast_samples'|'scoped_allowance_fore
 }
 
 export async function loadAllowanceForecasts(db: D1Database, options: {
-  now?: Date; connectionId?: string; preview?: { connectionIds: readonly string[]; limit: number };
+  now?: Date; connectionId?: string;
+  preview?: { connectionIds: readonly string[]; cloudflareConnectionIds?: readonly string[]; limit: number };
 } = {}) {
   const now = (options.now ?? new Date()).toISOString();
   const { periodStart, periodEnd } = utcCalendarMonth(now);
   const connectionFilter = options.connectionId === undefined ? '' : 'AND c.id=?5';
   const previewFilter = options.preview ? "AND c.status <> 'paused' AND c.id IN (SELECT value FROM json_each(?6))" : '';
   const limit = options.preview?.limit ?? reportLimit;
-  const { results } = await db.prepare(`
+  const calendar = options.preview?.connectionIds.length === 0 ? {results:[]} : db.prepare(`
     WITH rules AS MATERIALIZED (
       SELECT value ->> '$[0]' AS providerId,value ->> '$[1]' AS metricId,value ->> '$[2]' AS scope,
         value ->> '$[3]' AS unit,value ->> '$[4]' AS source,value ->> '$[5]' AS sourceRef FROM json_each(?1)
@@ -229,8 +243,19 @@ export async function loadAllowanceForecasts(db: D1Database, options: {
   `).bind(ruleParameters,periodStart,periodEnd,now,options.connectionId ?? null,
     options.preview ? JSON.stringify(options.preview.connectionIds) : null,limit + 1)
     .all<CurrentAllowance>();
-  const truncated = results.length > limit;
-  return { rows: truncated && !options.preview ? [] : results.slice(0,limit).map(row => projectAllowance(row,Date.parse(now))), truncated };
+  const workers = loadCloudflareWorkersAllowanceForecastEvidence(db,{
+    now, connectionId:options.connectionId, previewIds:options.preview?.cloudflareConnectionIds ?? options.preview?.connectionIds,
+    limit:limit + 1
+  });
+  const [{results:calendarRows}, workersRows] = await Promise.all([calendar,workers]);
+  const compare = (left:string,right:string) => left < right ? -1 : left > right ? 1 : 0;
+  const ordered = [...calendarRows,...workersRows].sort((left,right) =>
+    compare(left.connectionId,right.connectionId) || compare(left.metricId,right.metricId) || compare(left.scopeId,right.scopeId));
+  const truncated = ordered.length > limit;
+  const asOf = Date.parse(now);
+  const rows = truncated && !options.preview ? [] : ordered.slice(0,limit).map(row => row.providerId === 'cloudflare'
+    ? projectCloudflareWorkersAllowance(row,asOf) : projectCalendarAllowance(row,asOf));
+  return {rows,truncated};
 }
 
 interface Change {
@@ -243,33 +268,95 @@ function compareRates(a: Change, b: Change) {
   return delta < 0n ? -1 : delta > 0n ? 1 : 0;
 }
 
-function projectAllowance({ history, sequenceStart, connectionStatus, ...row }: CurrentAllowance, now: number): AllowanceForecastRow {
+function projectCalendarAllowance({history, sequenceStart, connectionStatus, ...row}:CurrentAllowance, now:number) {
+  return projectAllowance(row, now, connectionStatus, row.observedAt,
+    sequenceStart ? JSON.parse(history) as CumulativeSample[] : null);
+}
+
+export function projectCloudflareWorkersAllowance(
+  {history,usdPrices,connectionStatus,...row}:CloudflareWorkersAllowanceForecastCandidate, now:number
+) {
+  const [head,...prior] = JSON.parse(history) as CumulativeSample[];
+  const receiptDay = Date.parse(row.observedAt.slice(0,10));
+  const endOfUsage = Date.parse(head?.[0] ?? '');
+  const usageThrough = head && head[1] === row.used &&
+    (endOfUsage === receiptDay || endOfUsage === receiptDay - dayMilliseconds) &&
+    head[0] === new Date(endOfUsage).toISOString() && row.windowStart <= head[0] && head[0] < row.resetAt
+    ? head[0] : undefined;
+  const verifiedPrice = usdPrices === 1
+    ? cloudflareWorkersAllowanceForecastRules.find(rule=>rule.metricId === row.metricId && rule.unit === row.unit)?.centsPerMillion
+    : undefined;
+  return projectAllowance({...row,...(usageThrough && {usageThrough})}, now, connectionStatus,
+    usageThrough ?? row.observedAt, usageThrough ? prior : null, verifiedPrice);
+}
+
+function forecastQuantity(value: string, allowFraction: boolean) {
+  return allowFraction ? value.length <= 228 && /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(value) : integer.test(value);
+}
+
+function fractionDigits(value: string) {
+  return value.split('.')[1]?.length ?? 0;
+}
+
+function scaleQuantity(value: string, digits: number) {
+  const [whole,fraction = ''] = value.split('.');
+  return BigInt(whole + fraction.padEnd(digits,'0'));
+}
+
+function decimalQuantity(coefficient: bigint, precision: number) {
+  const digits = String(coefficient).padStart(precision+1,'0');
+  return precision === 0 ? digits : digits.slice(0,-precision) + '.' + digits.slice(-precision);
+}
+
+function workersRatio(coefficient: bigint, precision: number, denominator: number) {
+  // Preserve terminating fractions, including small CPU readings and sub-cent estimates.
+  return forecastRatio(decimalQuantity(coefficient,precision),1,denominator,12);
+}
+
+function projectAllowance(row:Allowance, now:number, connectionStatus:string, through:string,
+  history:readonly CumulativeSample[] | null, centsPerMillion?:number):AllowanceForecastRow {
   const projection: AllowanceForecastRow = {
     ...row, method: 'daily_cumulative_usage_rate',
     reason: 'insufficient_history', observedDays: 0, sampleStart: null, dailyUsage: null,
     projectedLimitAt: null, scenarioRange: null, backtest: null, projectedOverageCost: null
   };
-  if (connectionStatus === 'paused' || now - Date.parse(row.observedAt) >= maxReadingAge) {
+  const reset = Date.parse(row.resetAt);
+  if (connectionStatus === 'paused' || now - Date.parse(row.observedAt) >= maxReadingAge || now >= reset) {
     return { ...projection, reason: 'stale' };
   }
-  if (!sequenceStart || !integer.test(row.used) || !integer.test(row.limit)) return projection;
+  const workers = row.providerId === 'cloudflare';
+  const allowFraction = workers && row.unit === 'ms';
+  if (!forecastQuantity(row.used,allowFraction) || !forecastQuantity(row.limit,allowFraction)) return projection;
+  if (!history && !workers) return projection;
 
-  let currentAt = row.observedAt;
-  let currentUsed = BigInt(row.used);
-  const remaining = BigInt(row.limit) - currentUsed;
+  const candidates = history?.slice(0,historyLimit) ?? [];
+  const precision = Math.max(fractionDigits(row.used),fractionDigits(row.limit),
+    ...candidates.map(([,amount])=>forecastQuantity(amount,allowFraction) ? fractionDigits(amount) : 0));
+  const divisor = 10n ** BigInt(precision);
+  const startingUsage = scaleQuantity(row.used,precision);
+  const limit = scaleQuantity(row.limit,precision);
+  const remaining = limit - startingUsage;
+  if (!history) return remaining <= 0n ? {...projection,reason:'at_limit'} : projection;
+  let currentAt = through;
+  let currentUsed = startingUsage;
   const changes: Change[] = [];
-  for (const [earlierAt, earlierUsed] of JSON.parse(history) as [string, string][]) {
+  for (const [earlierAt, earlierUsed] of candidates) {
     const dayDistance = Date.parse(currentAt.slice(0,10)) - Date.parse(earlierAt.slice(0,10));
-    if (dayDistance !== dayMilliseconds || !integer.test(earlierUsed)) break;
-    const consumed = currentUsed - BigInt(earlierUsed);
+    if (dayDistance !== dayMilliseconds || !forecastQuantity(earlierUsed,allowFraction) ||
+        (workers && (earlierAt < row.windowStart || !earlierAt.endsWith('T00:00:00.000Z')))) break;
+    const earlierQuantity = scaleQuantity(earlierUsed,precision);
+    const consumed = currentUsed - earlierQuantity;
     if (consumed < 0n) break;
     changes.push({ used: consumed, elapsed: BigInt(Date.parse(currentAt) - Date.parse(earlierAt)) });
-    currentUsed = BigInt(earlierUsed);
+    currentUsed = earlierQuantity;
     currentAt = earlierAt;
   }
   projection.observedDays = changes.length;
   projection.sampleStart = currentAt;
-  if (remaining <= 0n) return { ...projection, reason: 'at_limit' };
+  if (remaining <= 0n) {
+    projection.reason = 'at_limit';
+    if (!workers) return projection;
+  }
   if (changes.length < 3) return projection;
 
   let used = 0n;
@@ -280,25 +367,40 @@ function projectAllowance({ history, sequenceStart, connectionStatus, ...row }: 
     if (index >= 2) {
       const residual = change.used * elapsed - used * change.elapsed;
       const absolute = residual < 0n ? -residual : residual;
-      const dailyError = divideDecimal(String(absolute * BigInt(dayMilliseconds)),String(elapsed * change.elapsed));
+      const dailyError = workers ? workersRatio(absolute / BigInt(dayMilliseconds),precision,index)
+        : divideDecimal(String(absolute * BigInt(dayMilliseconds)),String(elapsed * change.elapsed * divisor));
       errors = addDecimal(errors,dailyError);
       scoredDays++;
     }
     used += change.used;
     elapsed += change.elapsed;
   }
+  const start = Date.parse(through);
+  const horizon = BigInt(reset - start);
   const limitAt = (change: Change) => {
-    if (change.used === 0n) return null;
+    if (remaining <= 0n || change.used === 0n) return null;
     const duration = (remaining * change.elapsed + change.used - 1n) / change.used;
-    const start = Date.parse(row.observedAt);
-    return duration < BigInt(Date.parse(row.resetAt) - start)
-      ? new Date(start + Number(duration)).toISOString() : null;
+    return duration < horizon ? new Date(start + Number(duration)).toISOString() : null;
   };
   const sorted = changes.toSorted(compareRates);
-  projection.dailyUsage = divideDecimal(String(used * BigInt(dayMilliseconds)),String(elapsed));
-  projection.backtest = { scoredDays, meanAbsoluteError: divideDecimal(errors,String(scoredDays)) };
+  projection.dailyUsage = workers ? workersRatio(used,precision,changes.length)
+    : divideDecimal(String(used * BigInt(dayMilliseconds)),String(elapsed * divisor));
+  projection.backtest = {
+    scoredDays, meanAbsoluteError: workers ? forecastRatio(errors,1,scoredDays,12) : divideDecimal(errors,String(scoredDays))
+  };
   projection.projectedLimitAt = limitAt({ used, elapsed });
   projection.scenarioRange = { earliestAt: limitAt(sorted.at(-1)!), latestAt: limitAt(sorted[0]!) };
-  projection.reason = used === 0n ? 'no_usage' : projection.projectedLimitAt ? 'projected' : 'below_limit';
+  if (remaining > 0n) {
+    projection.reason = used === 0n ? 'no_usage' : projection.projectedLimitAt ? 'projected' : 'below_limit';
+  }
+  if (centsPerMillion !== undefined) {
+    const excess = used * horizon - remaining * elapsed;
+    projection.projectedOverageCost = {
+      amount: excess > 0n ? workersRatio(excess * BigInt(centsPerMillion),precision+8,Number(elapsed)) : '0',
+      currency: 'USD',
+      unitPrice: divideDecimal(String(centsPerMillion),'100000000'),
+      priceSource: cloudflareWorkersAllowancePricingUrl
+    };
+  }
   return projection;
 }

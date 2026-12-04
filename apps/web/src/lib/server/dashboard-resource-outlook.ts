@@ -1,7 +1,7 @@
 import { quotaUtilizationPercent } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { parseDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
-import { allowanceForecastProviders, allowanceForecastRuleForMetric, loadAllowanceForecasts,
+import { allowanceForecastProviders, allowanceForecastRuleForMetric, cloudflareWorkersAllowanceForecastRules, loadAllowanceForecasts,
   type AllowanceForecastRow } from './allowance-forecasts.ts';
 import { balanceForecastProviders, loadBalanceForecasts, type BalanceForecastRow } from './balance-forecasts.ts';
 import type { QuotaWindowView } from './quota-windows.ts';
@@ -63,17 +63,20 @@ async function balancePreview(db: D1Database, now: Date, connectionIds: string[]
   }
 }
 
-async function allowancePreview(db: D1Database, now: Date, connectionIds: string[]) {
-  if (!connectionIds.length) return emptyPreview<AllowancePreviewRow>();
+async function allowancePreview(db: D1Database, now: Date, connectionIds: string[], cloudflareConnectionIds: string[]) {
+  if (!connectionIds.length && !cloudflareConnectionIds.length) return emptyPreview<AllowancePreviewRow>();
   try {
-    const { rows, truncated } = await loadAllowanceForecasts(db, { now, preview: { connectionIds, limit: forecastCandidateLimit } });
-    const ranked = rows.map(row => ({ row, usage: utilization(row.used, row.limit) }));
+    const { rows, truncated } = await loadAllowanceForecasts(db, {
+      now, preview: { connectionIds, cloudflareConnectionIds, limit: forecastCandidateLimit }
+    });
+    const ranked = rows.filter(row => row.providerId !== 'cloudflare' || row.usageThrough !== undefined)
+      .map(row => ({ row, usage: utilization(row.used, row.limit) }));
     ranked.sort((a, b) => Number(b.row.reason === 'at_limit') - Number(a.row.reason === 'at_limit') ||
       earliest(a.row.projectedLimitAt, b.row.projectedLimitAt) || highestUtilization(a.usage, b.usage) ||
       earliest(a.row.resetAt, b.row.resetAt) || compare(a.row.connectionId, b.row.connectionId) ||
       compare(a.row.metricId, b.row.metricId) || compare(a.row.scopeId, b.row.scopeId));
     return { rows: ranked.slice(0, displayLimit).map(({ row, usage }) => ({ ...row, utilizationPercent: usage?.percent ?? null })),
-      truncated, more: truncated || rows.length > displayLimit };
+      truncated, more: truncated || ranked.length > displayLimit };
   } catch {
     console.warn('dashboard_allowance_forecasts_unavailable');
     return null;
@@ -86,10 +89,13 @@ function quotaIdentity(row: QuotaWindowView) {
 }
 
 function isPresentedAllowance(window: QuotaWindowView, allowances: readonly AllowancePreviewRow[]) {
-  const rule = allowanceForecastRuleForMetric(window.metricKey);
+  const cloudflare = window.providerId === 'cloudflare';
+  const rule = cloudflare ? cloudflareWorkersAllowanceForecastRules.find(rule => rule.metricId === window.metricKey)
+    : allowanceForecastRuleForMetric(window.metricKey);
   return rule && window.providerId === rule.providerId && window.sourceRef === rule.source && window.kind === 'included' &&
-    window.scope === rule.scope && window.unit === rule.unit && window.currency === null && window.windowType === 'calendar' &&
-    window.windowCadence === 'month' && window.timezone === 'UTC' && window.windowEnd === window.resetAt &&
+    window.scope === rule.scope && window.unit === rule.unit && window.currency === null &&
+    window.windowType === (cloudflare ? 'billing' : 'calendar') && window.windowCadence === 'month' &&
+    window.timezone === (cloudflare ? null : 'UTC') && window.windowEnd === window.resetAt &&
     window.windowId === 'start:' + window.windowStart && allowances.some(row => row.providerId === window.providerId &&
       row.connectionId === window.connectionId && row.metricId === window.metricKey && row.scopeId === window.scopeId &&
       row.windowStart === window.windowStart && row.resetAt === window.resetAt && row.observedAt === window.observedAt &&
@@ -130,10 +136,14 @@ export async function loadDashboardResourceOutlook(db: D1Database, options: {
     .map(row => [row.id, row.providerId]));
   const wallets: string[] = [];
   const includedAllowances: string[] = [];
+  const workersAllowances: string[] = [];
   for (const [id, providerId] of eligible) {
     if (balanceProviders.has(providerId)) wallets.push(id);
     if (allowanceProviders.has(providerId)) includedAllowances.push(id);
+    if (providerId === 'cloudflare') workersAllowances.push(id);
   }
-  const [balances, allowances] = await Promise.all([balancePreview(db, now, wallets), allowancePreview(db, now, includedAllowances)]);
+  const [balances, allowances] = await Promise.all([
+    balancePreview(db, now, wallets), allowancePreview(db, now, includedAllowances, workersAllowances)
+  ]);
   return { balances, allowances, freeQuotas: freeQuotaPreview(eligible, windows, allowances?.rows ?? [], now.getTime()) };
 }

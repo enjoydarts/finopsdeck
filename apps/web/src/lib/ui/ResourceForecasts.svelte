@@ -29,12 +29,20 @@
   let descriptions = $derived(kind === 'balance'
     ? balanceDescriptions.filter(([providerId]) => report.rows.some(row => row.providerId === providerId))
     : []);
+  const nativeValue = (value: string) => {
+    const fractionDigits = value.split('.')[1]?.length ?? 0;
+    return fractionDigits > 100 ? value : formatNumber(locale, value, { maximumFractionDigits: fractionDigits });
+  };
   const quantity = (value: string, unit: AllowanceForecastRow['unit']) => unit === 'bytes'
-    ? formatQuantity(locale, value, unit) : formatNumber(locale, value) + ' ' + metricUnit(locale, { unit, currency: null });
+    ? formatQuantity(locale, value, unit) : nativeValue(value) + ' ' + metricUnit(locale, { unit, currency: null });
   const money = ({ amount, currency }: { amount: string; currency: string }) => formatAlertValue(locale, amount, currency, 'money');
   const formatInstant = (value: string | null) =>
     value === null ? t(locale,'forecast.noProjectedDate') : formatDateTime(locale,timeZone,value);
 </script>
+
+{#snippet instant(value: string)}
+  <time datetime={value}>{formatDateTime(locale,timeZone,value)}</time>
+{/snippet}
 
 {#if report.rows.length || report.truncated}
   <section class="panel" aria-labelledby={titleId}>
@@ -76,14 +84,20 @@
                   </span>
                   {#if 'limit' in row}
                     <span class="table-secondary">
-                      {row.unit === 'bytes' ? quantity(row.used, row.unit) : formatNumber(locale, row.used)} / {quantity(row.limit, row.unit)}
+                      {row.unit === 'bytes' ? quantity(row.used, row.unit) : nativeValue(row.used)} / {quantity(row.limit, row.unit)}
                     </span>
-                    <span class="table-secondary">{t(locale,'metric.resetAt')} · {formatDateTime(locale,timeZone,row.resetAt)}</span>
+                    {#if row.providerId === 'cloudflare'}
+                      <span class="table-secondary">{t(locale,'metric.periodStart')} · {@render instant(row.windowStart)}</span>
+                    {/if}
+                    <span class="table-secondary">{t(locale,'metric.resetAt')} · {@render instant(row.resetAt)}</span>
+                    {#if row.providerId === 'cloudflare' && row.usageThrough}
+                      <span class="table-secondary">{t(locale,'forecast.usageThrough')} · {@render instant(row.usageThrough)}</span>
+                    {/if}
                   {:else if row.balance}
                     <span class="table-secondary">{money(row.balance)}</span>
                   {/if}
                   {#if row.observedAt}
-                    <span class="table-secondary">{t(locale,'metric.observed')} · {formatDateTime(locale,timeZone,row.observedAt)}</span>
+                    <span class="table-secondary">{t(locale,'metric.observed')} · {@render instant(row.observedAt)}</span>
                   {/if}
                   <span class="table-secondary"><a href={row.sourceRef}>{t(locale,'common.docs')}</a></span>
                 </th>
@@ -98,7 +112,18 @@
                     {row.averageDailyDebit ? money(row.averageDailyDebit) : t(locale,'common.emptyValue')}
                   {/if}
                 </td>
-                <td>{eventAt ? formatInstant(eventAt) : t(locale,row.reason === 'projected' ? 'metric.unavailable' : reasons[row.reason])}</td>
+                <td>
+                  {#if eventAt}
+                    {@render instant(eventAt)}
+                  {:else}
+                    {t(locale,row.reason === 'projected' ? 'metric.unavailable' : reasons[row.reason])}
+                  {/if}
+                  {#if 'projectedOverageCost' in row && row.projectedOverageCost}
+                    <span class="table-secondary">
+                      <a href={row.projectedOverageCost.priceSource}>{t(locale,'forecast.cycleOverage')}</a> · {money(row.projectedOverageCost)}
+                    </span>
+                  {/if}
+                </td>
                 <td>
                   {#if row.scenarioRange?.earliestAt || row.scenarioRange?.latestAt}
                     {t(locale,'forecast.rangeAmounts',{low:formatInstant(row.scenarioRange.earliestAt),high:formatInstant(row.scenarioRange.latestAt)})}

@@ -7,8 +7,9 @@ import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
 import { costAnomalyProviders } from '../apps/web/src/lib/server/cost-anomaly-providers.ts';
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
-import { allowanceForecastReasons } from '../apps/web/src/lib/server/allowance-forecasts.ts';
-import { allowanceForecastProviders, allowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecast-sources.ts';
+import { allowanceForecastReasons, cloudflareWorkersAllowanceForecastRules,
+  cloudflareWorkersAllowancePricingUrl } from '../apps/web/src/lib/server/allowance-forecasts.ts';
+import { allowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecast-sources.ts';
 import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forecasts.ts';
 import { fixedCostStates } from '../apps/web/src/lib/server/fixed-cost-forecast.ts';
 import { metricUnits } from '../packages/plugin-sdk/src/types.ts';
@@ -211,20 +212,30 @@ const resourceForecastRow = {
   observedDays:integers(0,7),
   scenarioRange:nullable(object({earliestAt:nullable(utc),latestAt:nullable(utc)}))
 };
-const allowanceForecastRow = object({
+const publicAllowanceRules = [...allowanceForecastRules, ...cloudflareWorkersAllowanceForecastRules];
+const allowanceForecastFields = {
   ...resourceForecastRow,
-  providerId:choices(...allowanceForecastProviders),
-  metricId:choices(...allowanceForecastRules.map(rule => rule.metricId)),
-  sourceRef:{...choices(...new Set(allowanceForecastRules.map(rule => rule.sourceRef))),format:'uri'},
+  providerId:choices(...new Set(publicAllowanceRules.map(rule => rule.providerId))),
+  metricId:choices(...publicAllowanceRules.map(rule => rule.metricId)),
+  sourceRef:{...choices(...new Set(publicAllowanceRules.map(rule => rule.sourceRef))),format:'uri'},
   scopeId:{...text,description:'The literal account or a Reach order identifier such as reach-order/31.'},
   scopeLabel:{...nullable(text),description:'Saved resource name when available. Null for accounts and unnamed resources.'},
-  unit:choices(...new Set(allowanceForecastRules.map(rule => rule.unit))),
+  unit:choices(...new Set(publicAllowanceRules.map(rule => rule.unit))),
   method:literal('daily_cumulative_usage_rate'),
-  reason:choices(...allowanceForecastReasons), used:decimal, limit:decimal, observedAt:utc, windowStart:utc, resetAt:utc,
+  reason:choices(...allowanceForecastReasons), used:decimal, limit:decimal,
+  observedAt:{...utc,description:'When the provider evidence was read.'}, windowStart:utc, resetAt:utc,
   sampleStart:nullable(utc), dailyUsage:nullable(decimal), projectedLimitAt:nullable(utc),
   backtest:nullable(object({scoredDays:integers(1,5),meanAbsoluteError:decimal})),
-  projectedOverageCost:nil
-});
+  projectedOverageCost:{...nullable(object({
+    amount:decimal, currency:literal('USD'),
+    unitPrice:{...decimal,description:'Published USD rate for one native unit.'},
+    priceSource:{...literal(cloudflareWorkersAllowancePricingUrl),type:'string',format:'uri'}
+  })),description:'Cloudflare Workers Standard cycle overage at published USD rates when supported.'}
+};
+const allowanceForecastRow = object({
+  ...allowanceForecastFields,
+  usageThrough:{...utc,description:'Exclusive end of covered Cloudflare usage when known.'}
+}, Object.keys(allowanceForecastFields));
 const balanceForecastRow = {
   ...object({
     ...resourceForecastRow,
@@ -621,7 +632,7 @@ const document = {
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
       [],jsonResponse('Scheduled and matched fixed costs.',object({data:ref('FixedCostReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
-      'Forecasts current UTC calendar-month included allowances from consecutive observations for the same scope. Covers Turso account row reads, row writes, and synced bytes, Resend account emails, and Hostinger Reach emails per order. A finite provider limit and an exact month-end reset are required. A same-generation sample with an explicit zero limit is at_limit with a null projected date.', 'AllowanceForecastRow'),
+      'Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Cloudflare Workers Standard requests and CPU milliseconds in a verified account billing cycle. Cloudflare usage coverage and projected overage at published USD rates are returned when supported.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
       'Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',

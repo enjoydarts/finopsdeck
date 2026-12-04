@@ -42,17 +42,17 @@
     insufficient_history: 'dashboard.allowanceHistory'
   } as const;
 
-  function quantity(value: string | null, unit: string, currency: string | null) {
+  function quantity(value: string | null, unit: string, currency: string | null, scaleDuration: boolean) {
     if (value === null) return t(locale, 'common.unavailable');
     if (currency) return formatAlertValue(locale, value, currency, unit);
-    if (unit === 'bytes' || unit === 'ms') return formatQuantity(locale, value, unit);
+    if (unit === 'bytes' || (unit === 'ms' && scaleDuration)) return formatQuantity(locale, value, unit);
     const fractionDigits = value.split('.')[1]?.length ?? 0;
     const amount = fractionDigits > 100 ? value : formatNumber(locale, value, { maximumFractionDigits: fractionDigits });
     return amount + ' ' + metricUnit(locale, { unit, currency });
   }
 
-  function exactQuantity(value: string | null, unit: string, currency: string | null) {
-    return value !== null && !currency && (unit === 'bytes' || unit === 'ms')
+  function exactQuantity(value: string | null, unit: string, currency: string | null, scaleDuration: boolean) {
+    return value !== null && !currency && (unit === 'bytes' || (unit === 'ms' && scaleDuration))
       ? value + ' ' + metricUnit(locale, { unit, currency }) : undefined;
   }
 </script>
@@ -68,15 +68,16 @@
   <time datetime={value}>{formatDateTime(locale, timeZone, value)}</time>
 {/snippet}
 
-{#snippet allowanceValues(used: string | null, limit: string | null, percent: string | null, unit: string, currency: string | null, progressLabel?: string)}
+{#snippet allowanceValues(used: string | null, limit: string | null, percent: string | null, unit: string, currency: string | null,
+  progressLabel: string | undefined, scaleDuration = true)}
   <dl class="resource-values">
     <div>
       <dt>{t(locale, 'providers.capabilityUsage')}</dt>
-      <dd title={exactQuantity(used, unit, currency)}>{quantity(used, unit, currency)}</dd>
+      <dd title={exactQuantity(used, unit, currency, scaleDuration)}>{quantity(used, unit, currency, scaleDuration)}</dd>
     </div>
     <div>
       <dt>{t(locale, 'metric.limit')}</dt>
-      <dd title={exactQuantity(limit, unit, currency)}>{quantity(limit, unit, currency)}</dd>
+      <dd title={exactQuantity(limit, unit, currency, scaleDuration)}>{quantity(limit, unit, currency, scaleDuration)}</dd>
     </div>
     {#if percent !== null}
       <div>
@@ -168,7 +169,7 @@
                 <p class="table-secondary">{t(locale, 'dashboard.allowanceStaleReading')}</p>
               {/if}
               {@render allowanceValues(row.used, row.limit, row.utilizationPercent, row.unit, null,
-                row.reason === 'stale' ? undefined : progressLabel)}
+                row.reason === 'stale' ? undefined : progressLabel, false)}
               <dl class="resource-values">
                 <div>
                   <dt>{t(locale, 'forecast.limitAt')}</dt>
@@ -180,8 +181,17 @@
                     {/if}
                   </dd>
                 </div>
+                {#if row.projectedOverageCost}
+                  <div>
+                    <dt><a href={row.projectedOverageCost.priceSource}>{t(locale, 'forecast.cycleOverage')}</a></dt>
+                    <dd>{formatAlertValue(locale, row.projectedOverageCost.amount, row.projectedOverageCost.currency, 'money')}</dd>
+                  </div>
+                {/if}
               </dl>
               <p class="table-secondary">{t(locale, 'metric.resetAt')} · {@render instant(row.resetAt)}</p>
+              {#if row.providerId === 'cloudflare' && row.usageThrough}
+                <p class="table-secondary">{t(locale, 'forecast.usageThrough')} · {@render instant(row.usageThrough)}</p>
+              {/if}
               <p class="table-secondary">{t(locale, 'metric.observed')} · {@render instant(row.observedAt)}</p>
             </li>
           {/each}

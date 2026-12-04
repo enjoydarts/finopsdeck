@@ -194,18 +194,25 @@ export async function collectCloudflarePage(
   const error = sources.find(source => source.error)?.error
   let allowanceRetryAt = 0
   let refreshedLimits: readonly string[] = []
+  let cloudflareWorkersAllowanceCheckedAt: string | undefined
+  let cloudflareWorkersAllowanceForecast: CollectionPage['cloudflareWorkersAllowanceForecast']
   const candidate = billing.status === 'fulfilled' ? billing.value.workersAllowance : undefined
   if (candidate) {
     try {
       const evidence = await readCloudflareWorkersSubscription(manifest,values,candidate.subscriptionId,now,fetcher)
-      if (evidence.state === 'confirmed') {
+      if (evidence.state !== 'unverified') {
         const receipt = instant(receivedAt?.() ?? now,true)
-        if (evidence.subscription.periodStart <= receipt && receipt < evidence.subscription.periodEnd) {
-          billingPoints = candidate.confirm(evidence.subscription)
-          refreshedLimits = cloudflareWorkersLimitIds.filter(id => billingPoints.some(point => point.metricId === id))
+        if (receipt >= now) {
+          if (evidence.state === 'ineligible') refreshedLimits = cloudflareWorkersLimitIds
+          if (evidence.state === 'confirmed' && receipt < evidence.subscription.periodEnd) {
+            const confirmed = candidate.confirm(evidence.subscription,receipt)
+            billingPoints = confirmed.observations
+            cloudflareWorkersAllowanceForecast = confirmed.forecast
+            refreshedLimits = cloudflareWorkersLimitIds.filter(id => billingPoints.some(point => point.metricId === id))
+          }
+          if (refreshedLimits.length) cloudflareWorkersAllowanceCheckedAt = receipt
         }
       }
-      if (evidence.state === 'ineligible') refreshedLimits = cloudflareWorkersLimitIds
       const available = billingPoints.some(point => cloudflareWorkersLimitIds.some(id => id === point.metricId))
       sources.push({id:cloudflareWorkersAllowanceSource,status:available?'available':'no_data'})
     } catch(cause) {
@@ -225,7 +232,10 @@ export async function collectCloudflarePage(
     costObservations:billing.status === 'fulfilled' ? billing.value.daily : [],
     retryAt:Math.max(retryAtFor(inventory,analytics,billing) ?? 0,allowanceRetryAt) || undefined,
     refreshMetricIds:cloudflareAccountMetricIds,
-    ...(refreshedLimits.length ? {refreshResourceMetrics:[{resourceId:'account',descendants:true,metricIds:refreshedLimits}]} : {}),
+    ...(cloudflareWorkersAllowanceForecast && {cloudflareWorkersAllowanceForecast}),
+    ...(cloudflareWorkersAllowanceCheckedAt && {
+      cloudflareWorkersAllowanceCheckedAt,refreshResourceMetrics:[{resourceId:'account',descendants:true,metricIds:refreshedLimits}]
+    }),
     ...(error === undefined ? {} : {error})
   }
 }

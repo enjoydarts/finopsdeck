@@ -16,6 +16,16 @@ export const allowanceForecastRules = [
     sourceRef:'https://docs.hostinger.com/api-reference/endpoints/reach/profiles/get-remaining-plan-limits.md'}
 ] as const;
 
+export const cloudflareWorkersAllowancePricingUrl = 'https://developers.cloudflare.com/workers/platform/pricing/';
+const cloudflareWorkers = {providerId:'cloudflare',scope:'account',scopePattern:account,
+  sourceRef:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'} as const;
+export const cloudflareWorkersAllowanceForecastRules = [
+  {...cloudflareWorkers,metricId:'cloudflare.workers_standard_metered_requests',unit:'requests',
+    source:'cloudflare.workers-paid.requests',centsPerMillion:30},
+  {...cloudflareWorkers,metricId:'cloudflare.workers_standard_metered_cpu_ms',unit:'ms',
+    source:'cloudflare.workers-paid.cpu_ms',centsPerMillion:2}
+] as const;
+
 export function allowanceForecastRuleForMetric(metricId:string) {
   return allowanceForecastRules.find(rule=>rule.metricId === metricId);
 }

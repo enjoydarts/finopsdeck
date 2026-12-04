@@ -20,9 +20,9 @@ const at = (date: number, time = '00:10') => '2028-02-' + String(date).padStart(
 function fixture(legacy = false) {
   const sqlite = new DatabaseSync(':memory:');
   const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
-  const names = legacy ? ['0001_initial.sql','0013_collection_inventory.sql','0016_quota_windows.sql','0054_allowance_forecast_samples.sql']
-    : readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort();
-  for (const name of names) {
+  const names = readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort();
+  const files = legacy ? names.filter(name=>name < '0055_') : names;
+  for (const name of files) {
     sqlite.exec(readFileSync(new URL(name,migrations),'utf8'));
   }
   sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,lease_token) VALUES
@@ -87,7 +87,11 @@ function fixture(legacy = false) {
     assert.equal(quotas.length,1);
     for (const statement of [...forecasts.allowanceSampleWrites(db,job,quotas,points),...quotaWindowWrites(db,job,quotas)]) statement.run();
   }
-  const upgrade = () => sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/0079_scoped_allowance_forecasts.sql',import.meta.url),'utf8'));
+  const upgrade = () => {
+    for (const name of names.filter(name=>name >= '0055_')) {
+      sqlite.exec(readFileSync(new URL(name,migrations),'utf8'));
+    }
+  };
   const forecast = (now: string, id = connectionId) => forecasts.loadAllowanceForecasts(db, { now: new Date(now), connectionId: id });
   const close = { [Symbol.dispose]: () => sqlite.close() };
   return { sqlite,db,collect,collectEmail,forecast,upgrade,close };
