@@ -2,9 +2,10 @@ import {
   discoverConnectionCapabilities, findProvider, ProviderError, syncProviderPage, type CollectionPage, type ProviderObservation
 } from '../../../../../packages/providers/src/index.ts';
 import { anthropicAnalyticsCostRef, fastlyProductRegionCost, mapCostRecords, mapNovitaWithdrawals } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { collectCloudflareHistoricalBilling } from '../../../../../packages/providers/cloudflare/adapter.ts';
-import { cloudflareWorkersLimitIds } from '../../../../../packages/providers/cloudflare/workers-subscription.ts';
+import { collectCloudflareHistoricalBillingPage } from '../../../../../packages/providers/cloudflare/adapter.ts';
+import { cloudflareWorkersPaidMeters } from '../../../../../packages/providers/cloudflare/workers-paid-meters.ts';
 import { previousUtcDay, previousUtcMonth, utcCalendarMonth, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
+import { activeCloudflareDailyMeterObservationFor, cloudflareDailyMeterBlockWrites } from './cloudflare-meter-revisions.ts';
 import { mapProviderQuotaWindows, retiredProviderQuotaMetrics } from '../../../../../packages/providers/src/quota-mapping.ts';
 import { outboundProviders, ReauthorizationRequired } from './outbound-providers.ts';
 import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
@@ -304,6 +305,7 @@ function insertArchived(guard = '') {
         AND p.period_start IS s.period_start AND p.period_end IS s.period_end AND p.reported_date IS s.reported_date
       ORDER BY p.observed_at DESC LIMIT 1
     ) AND ${metricPayloadMatch} AND ${activeGitHubPersonalDay('p')} AND ${activeVercelTeamObservation('p')}
+      AND ${activeCloudflareDailyMeterObservationFor('p')}
   )
   ON CONFLICT DO NOTHING
 `;
@@ -508,6 +510,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     ? await cloudflareBillingReceiptWrites(DB,job,page,records,receivedAt,false,cloudflareAccountId) : [];
   await DB.batch([
     ...persistMetrics(DB,job,page.observations,'archive'),
+    ...cloudflareDailyMeterBlockWrites(DB,job,page,receivedAt),
     ...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,receivedAt,requestedAt) :
       costRecordWrites(DB,job,records)),
     ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,receivedAt) : []),
@@ -549,21 +552,19 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
     run = await claimCloudflareDailyBilling(db,completed,Date.now());
     if (!run) return;
     const dayEnd = new Date(Date.parse(run.historyDate)+86_400_000).toISOString();
-    const points = await collectCloudflareHistoricalBilling(findProvider('cloudflare')!,credentials,dayEnd,fetch);
+    const report = await collectCloudflareHistoricalBillingPage(findProvider('cloudflare')!,credentials,dayEnd,fetch);
     const receivedAt = receiptClock();
-    const page = observeAtReceipt({
-      observations:points,
-      sources:[{id:'billing',status:points.length ? 'available' : 'no_data'}]
-    },receivedAt);
+    const page = observeAtReceipt(report,receivedAt);
     const {connectionId,generation,leaseToken} = run;
     const lease = {connectionId,generation,leaseToken,observedAt:receivedAt};
     const records = await mapCostRecords('cloudflare',connectionId,page.observations);
     await db.batch([
       ...persistMetrics(db,lease,page.observations,'archive'),
+      ...cloudflareDailyMeterBlockWrites(db,lease,page,receivedAt),
       ...costRecordWrites(db,lease,records),
       ...await cloudflareBillingReceiptWrites(db,run,page,records,receivedAt,true,credentials.accountId),
-      ...cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true),
-      ...finishCloudflareDailyBilling(db,run,receivedAt,false)
+      ...(!page.error ? cloudflareCostAnomalyPendingWrites(db,run,receivedAt,true) : []),
+      ...finishCloudflareDailyBilling(db,run,receivedAt,Boolean(page.error))
     ]);
   } catch {
     // Billing-only errors leave the already committed connection status and schedule intact.
@@ -687,7 +688,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     return;
   }
 
-  const { observations, historicalObservations = [], resources } = page;
+  const { observations, resources } = page;
+  const archiveReceipt = target.providerId === 'cloudflare' &&
+    (page.historicalObservations?.length || page.cloudflareDailyMeterBlock) ? snapshotClock() : undefined;
+  const historyPoints = page.historicalObservations ?? [];
+  const historicalObservations = archiveReceipt ? historyPoints.map(point => ({...point,observedAt:archiveReceipt})) : historyPoints;
   // Keep the provider's unlimited marker in the normalized quota instead of plotting it as a zero capacity.
   const normalizeUnlimited = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId);
   const points = observations.filter(point=>point.quotaLimitKind!=='unlimited' ||
@@ -714,11 +719,13 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const retryCurrentPage = ['aimlapi','mailtrap','namesilo','sendgrid'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3;
   const abandonOpenAICursor = openai && retry.count > 3;
   const nextCursor = retryCurrentPage ? target.cursor : abandonOpenAICursor ? undefined : page.nextCursor;
-  const writes = page.historicalObservations === undefined ? persistMetrics(DB,job,points) : [
+  // Cloudflare's closed-day quantities use the archive without changing compaction for live snapshots.
+  const writes = page.historicalObservations === undefined || target.providerId === 'cloudflare' ? persistMetrics(DB,job,points) : [
     ...persistMetrics(DB,job,points.filter(point => !point.periodEnd)),
-    ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series'),
-    ...persistMetrics(DB,job,historicalObservations,'archive')
+    ...persistMetrics(DB,job,points.filter(point => point.periodEnd),'series')
   ];
+  writes.push(...persistMetrics(DB,job,historicalObservations,'archive'));
+  if (archiveReceipt) writes.push(...cloudflareDailyMeterBlockWrites(DB,job,page,archiveReceipt));
   const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
   const records = await mapCostRecords(target.providerId,job.connectionId,costPoints);
   const organizationBudget = target.providerId === 'github' ? await githubOrganizationBudgetScope(page) : null;
@@ -733,6 +740,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
   const refreshJob = ['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sentry','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   const scopedRefreshJob = target.providerId === 'cloudflare' && page.cloudflareWorkersAllowanceCheckedAt
     ? {...job,observedAt:page.cloudflareWorkersAllowanceCheckedAt} : refreshJob;
+  const scopedRefreshes = target.providerId === 'cloudflare'
+    ? page.refreshResourceMetrics?.filter(scope => scope.resourceId !== 'account/billing-period') : page.refreshResourceMetrics;
+  if (target.providerId === 'cloudflare') writes.push(...scopedMetricRefreshWrites(DB,job,
+    page.refreshResourceMetrics?.filter(scope => scope.resourceId === 'account/billing-period')));
   if (['bitly','hostinger','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));
@@ -775,10 +786,11 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     }
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
-  if (target.providerId === 'cloudflare' && page.refreshResourceMetrics?.length) {
-    const refreshedLimits = new Set(page.refreshResourceMetrics.flatMap(scope => scope.metricIds));
-    const refreshedQuotas = cloudflareWorkersLimitIds.filter(id => refreshedLimits.has(id))
-      .map(id => id.replace('_included_','_metered_'));
+  if (target.providerId === 'cloudflare' && page.cloudflareWorkersAllowanceCheckedAt) {
+    const refreshedLimits = new Set(page.refreshResourceMetrics?.flatMap(scope =>
+      scope.resourceId === 'account' && scope.descendants ? scope.metricIds : []));
+    const refreshedQuotas = cloudflareWorkersPaidMeters.filter(meter => refreshedLimits.has('cloudflare.' + meter.includedKey))
+      .map(meter => 'cloudflare.' + meter.meteredKey);
     writes.push(...retireQuotaWindows(DB,scopedRefreshJob,refreshedQuotas,{cloudflareWorkersPaid:true}));
   }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
@@ -808,7 +820,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       ...(hasEmptyOciAccountReport(page) ? [ociEmptyCostAnomalyWrite(DB,job)] : [])
     ] : []),
     ...withdrawInvoiceCosts(DB,job,page),...matmulEmptyDayWrites(DB,job,page),
-    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,scopedRefreshJob,page.refreshResourceMetrics));
+    capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page)),...scopedMetricRefreshWrites(DB,scopedRefreshJob,scopedRefreshes));
   if (target.providerId === 'anthropic' && records.length) {
     const {periodStart,periodEnd} = previousUtcDay(job.observedAt);
     const comparableDay = records.some(record => record.metricId === 'anthropic.daily_cost'

@@ -32,6 +32,7 @@ import {deepseekFilesMaxPages} from '../../plugin-sdk/src/ai-account-reads.ts'
 import {upstashProductMetrics} from './upstash-products.ts'
 import {qstashMetrics} from './upstash-qstash.ts'
 import {upstashIndexMetrics} from './upstash-index-resources.ts'
+import {cloudflareDbStorageMeters,cloudflareWorkersPaidMeters} from '../cloudflare/workers-paid-meters.ts'
 
 const apiKey: CredentialField = {id:'apiKey', kind:'secret', labelKey:'apiKey', required:true}
 const githubOrganization: CredentialField = {id:'organization',kind:'text',labelKey:'organization',required:true}
@@ -202,7 +203,14 @@ export const providerCatalog: readonly Manifest[] = [
       ['workers_standard_metered_cpu_ms','ms','period_total'], ['workers_standard_included_cpu_ms','ms','limit'],
       ['r2_standard_metered_class_a','requests','period_total'], ['r2_standard_included_class_a','requests','limit'],
       ['r2_standard_metered_class_b','requests','period_total'], ['r2_standard_included_class_b','requests','limit'],
-      ['r2_standard_metered_storage','byte_months','period_total'], ['r2_standard_included_storage','byte_months','limit']
+      ['r2_standard_metered_storage','byte_months','period_total'], ['r2_standard_included_storage','byte_months','limit'],
+      ...cloudflareWorkersPaidMeters.filter(({product}) => product !== 'workers').flatMap(meter => [
+        [meter.meteredKey,meter.unit,'period_total'], [meter.includedKey,meter.unit,'limit'],
+        ['daily_' + meter.meteredKey,meter.unit,'period_total']
+      ] as const),
+      ...cloudflareDbStorageMeters.flatMap(meter => [
+        [meter.meteredKey,meter.unit,'period_total'], ['daily_' + meter.meteredKey,meter.unit,'period_total']
+      ] as const)
     ]
   }),
   manifest({

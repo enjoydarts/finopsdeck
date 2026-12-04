@@ -7,7 +7,7 @@ import {cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndp
 import {
   cloudflareBillableUsage, cloudflareBillingEndpoint, cloudflareHistoricalBillableUsage, cloudflareHistoricalBillingEndpoint
 } from './billing.ts'
-import {cloudflareWorkersAllowanceSource, cloudflareWorkersLimitIds, readCloudflareWorkersSubscription} from './workers-subscription.ts'
+import {cloudflareWorkersAllowanceSource, readCloudflareWorkersSubscription} from './workers-subscription.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -137,7 +137,16 @@ async function readHistoricalBilling(manifest: Manifest, credentials: Record<str
 export async function collectCloudflareHistoricalBilling(
   manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch
 ): Promise<ProviderObservation[]> {
-  return readHistoricalBilling(manifest,cloudflareCredentials(credentials),historicalDayEnd(asOf),fetcher)
+  const result = await readHistoricalBilling(manifest,cloudflareCredentials(credentials),historicalDayEnd(asOf),fetcher)
+  if (result.error) throw new ProviderError(result.error)
+  return [...result.observations]
+}
+
+export async function collectCloudflareHistoricalBillingPage(
+  manifest: Manifest, credentials: Record<string,string>, asOf: string, fetcher: typeof fetch
+): Promise<CollectionPage> {
+  const page = await readHistoricalBilling(manifest,cloudflareCredentials(credentials),historicalDayEnd(asOf),fetcher)
+  return {...page,sources:[sourceStatus('billing',{status:'fulfilled',value:page},page.observations.length,page.error)]}
 }
 
 export async function collectCloudflareHistorical(
@@ -152,14 +161,17 @@ export async function collectCloudflareHistorical(
     readHistoricalBilling(manifest,values,now,fetcher)
   ])
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
-  const billingPoints = billing.status === 'fulfilled' ? billing.value : []
+  const billingPage = billing.status === 'fulfilled' ? billing.value : undefined
+  const billingPoints = billingPage?.observations ?? []
+  const cloudflareDailyMeterBlock = billingPage?.cloudflareDailyMeterBlock
   const sources = [
     sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
-    sourceStatus('billing',billing,billingPoints.length)
+    sourceStatus('billing',billing,billingPoints.length,billingPage?.error)
   ]
   const error = sources.find(source => source.error)?.error
   return {
     observations:[...(analyticsPage?.observations ?? []),...billingPoints],
+    ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
     sources,retryAt:retryAtFor(analytics,billing),...(error === undefined ? {} : {error})
   }
 }
@@ -203,17 +215,17 @@ export async function collectCloudflarePage(
       if (evidence.state !== 'unverified') {
         const receipt = instant(receivedAt?.() ?? now,true)
         if (receipt >= now) {
-          if (evidence.state === 'ineligible') refreshedLimits = cloudflareWorkersLimitIds
+          if (evidence.state === 'ineligible') refreshedLimits = candidate.ineligibleLimitIds
           if (evidence.state === 'confirmed' && receipt < evidence.subscription.periodEnd) {
             const confirmed = candidate.confirm(evidence.subscription,receipt)
             billingPoints = confirmed.observations
             cloudflareWorkersAllowanceForecast = confirmed.forecast
-            refreshedLimits = cloudflareWorkersLimitIds.filter(id => billingPoints.some(point => point.metricId === id))
+            refreshedLimits = billingPoints.filter(point => point.kind === 'limit').map(point => point.metricId)
           }
           if (refreshedLimits.length) cloudflareWorkersAllowanceCheckedAt = receipt
         }
       }
-      const available = billingPoints.some(point => cloudflareWorkersLimitIds.some(id => id === point.metricId))
+      const available = billingPoints.some(point => point.kind === 'limit')
       sources.push({id:cloudflareWorkersAllowanceSource,status:available?'available':'no_data'})
     } catch(cause) {
       const error = cause instanceof ProviderError ? cause : new ProviderError('upstream_error')
@@ -221,6 +233,12 @@ export async function collectCloudflarePage(
       allowanceRetryAt = error.retryAt ?? 0
     }
   }
+  const dailyUsage = billing.status === 'fulfilled' ? billing.value.dailyUsage : []
+  const cloudflareDailyMeterBlock = billing.status === 'fulfilled' ? billing.value.cloudflareDailyMeterBlock : undefined
+  const refreshedDbMeters = billing.status === 'fulfilled' ? billing.value.refreshedDbMeterIds : []
+  const refreshResourceMetrics: NonNullable<CollectionPage['refreshResourceMetrics']>[number][] = []
+  if (refreshedDbMeters.length) refreshResourceMetrics.push({resourceId:'account/billing-period',descendants:true,metricIds:refreshedDbMeters})
+  if (cloudflareWorkersAllowanceCheckedAt) refreshResourceMetrics.push({resourceId:'account',descendants:true,metricIds:refreshedLimits})
   return {
     ...inventoryPage,
     observations:[
@@ -229,13 +247,14 @@ export async function collectCloudflarePage(
       ...billingPoints
     ],
     sources,
+    ...(dailyUsage.length && {historicalObservations:dailyUsage}),
+    ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
     costObservations:billing.status === 'fulfilled' ? billing.value.daily : [],
     retryAt:Math.max(retryAtFor(inventory,analytics,billing) ?? 0,allowanceRetryAt) || undefined,
     refreshMetricIds:cloudflareAccountMetricIds,
     ...(cloudflareWorkersAllowanceForecast && {cloudflareWorkersAllowanceForecast}),
-    ...(cloudflareWorkersAllowanceCheckedAt && {
-      cloudflareWorkersAllowanceCheckedAt,refreshResourceMetrics:[{resourceId:'account',descendants:true,metricIds:refreshedLimits}]
-    }),
+    ...(cloudflareWorkersAllowanceCheckedAt && {cloudflareWorkersAllowanceCheckedAt}),
+    ...(refreshResourceMetrics.length && {refreshResourceMetrics}),
     ...(error === undefined ? {} : {error})
   }
 }

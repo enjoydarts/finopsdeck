@@ -1,10 +1,11 @@
 import {
   combineDecimals, currency, decimal, instant, object, previousUtcDay, ProviderError,
-  type CostEvidence, type Endpoint, type ProviderObservation
+  type CollectionPage, type CostEvidence, type Endpoint, type ProviderObservation
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {
-  cloudflareBillingMeter, cloudflareBillingMeterKeys, cloudflareBillingMeterTotals, cloudflareWorkersBillingAllowance,
+  cloudflareBillingMeter, cloudflareBillingMeterKeys, cloudflareBillingMeterTotals, cloudflareDailyDbMeters,
+  cloudflareWorkersBillingAllowance, isCloudflareDbMeter,
   type DatedBillingReading
 } from './billing-meters.ts'
 
@@ -40,6 +41,7 @@ export const cloudflareBillingMetricKeys = [
 interface Charge {
   family: Family | undefined
   currency: string
+  accountIdentified: boolean
   identifiedBilledUsage: boolean
   adjustment: boolean
   allowanceEligible: boolean
@@ -50,6 +52,8 @@ interface Charge {
   periodStart?: string
   chargeStart?: string
   chargeEnd?: string
+  preciseChargeStart?: string
+  preciseChargeEnd?: string
   reading?: ReturnType<typeof cloudflareBillingMeter>
   zone?: {id:string; name?:string}
 }
@@ -59,7 +63,7 @@ function namedFamily(value: unknown) {
 }
 
 function billableFamily(row:Record<string,unknown>,reading:Charge['reading']) {
-  return reading?.meter.product ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName)
+  return (reading?.compatibleUnit ? reading.meter.product : undefined) ?? namedFamily(row.ServiceName) ?? namedFamily(row.ServiceFamilyName)
 }
 
 function identifiesMeteredAccount(row:Record<string,unknown>,accountId:string) {
@@ -67,20 +71,31 @@ function identifiesMeteredAccount(row:Record<string,unknown>,accountId:string) {
     row.BillingAccountId.toLowerCase() === accountId.toLowerCase()
 }
 
+function matchesBillingScope(row: Record<string,unknown>, accountId: string) {
+  return (row.ChargeCategory == null || row.ChargeCategory === 'Usage') &&
+    (row.BillingAccountId == null || typeof row.BillingAccountId === 'string' &&
+      row.BillingAccountId.toLowerCase() === accountId.toLowerCase())
+}
+
 function charge(row: Record<string,unknown>, accountId: string, asOf: string): Charge | undefined {
   // The launch response did not include these two fields. A present identity/category must match.
-  if ((row.ChargeCategory != null && row.ChargeCategory !== 'Usage') ||
-    (row.BillingAccountId != null && (
-      typeof row.BillingAccountId !== 'string' || row.BillingAccountId.toLowerCase() !== accountId.toLowerCase()
-    ))) throw new ProviderError('invalid_response')
+  if (!matchesBillingScope(row,accountId)) throw new ProviderError('invalid_response')
 
-  const periodStart = row.BillingPeriodStart == null ? undefined : instant(row.BillingPeriodStart)
-  const chargeStart = row.ChargePeriodStart == null ? undefined : instant(row.ChargePeriodStart)
-  const chargeEnd = row.ChargePeriodEnd == null ? undefined : instant(row.ChargePeriodEnd)
-  if ((chargeStart && chargeEnd && chargeStart >= chargeEnd) || (periodStart && periodStart > asOf)) {
+  const reading = cloudflareBillingMeter(row)
+  const dbMeter = reading !== undefined && isCloudflareDbMeter(reading.meter)
+  const preciseChargeStart = dbMeter ? preciseInstant(row.ChargePeriodStart) : undefined
+  const preciseChargeEnd = dbMeter ? preciseInstant(row.ChargePeriodEnd) : undefined
+  // An invalid D1/KV timestamp still leaves the charge's financial amount and other meters available.
+  const periodStart = dbMeter ? millisecondInstant(preciseInstant(row.BillingPeriodStart)) : optionalInstant(row.BillingPeriodStart)
+  const chargeStart = dbMeter ? millisecondInstant(preciseChargeStart) : optionalInstant(row.ChargePeriodStart)
+  const chargeEnd = dbMeter ? millisecondInstant(preciseChargeEnd) : optionalInstant(row.ChargePeriodEnd)
+  const first = dbMeter ? preciseChargeStart : chargeStart
+  const last = dbMeter ? preciseChargeEnd : chargeEnd
+  const inverted = first !== undefined && last !== undefined && first >= last
+  if ((!dbMeter && inverted) || (periodStart && periodStart > asOf)) {
     throw new ProviderError('invalid_response')
   }
-  if (chargeStart && chargeStart > asOf) return undefined
+  if (!inverted && chargeStart && chargeStart > asOf) return undefined
 
   // For PayGo the provider documents equality. Sum per-charge amounts, never cumulative columns.
   const billed = row.BilledCost == null ? undefined : decimal(row.BilledCost)
@@ -88,18 +103,20 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   const effective = row.EffectiveCost == null ? undefined : decimal(row.EffectiveCost)
   const list = row.ListCost == null ? undefined : decimal(row.ListCost)
   if (billed === undefined && contracted === undefined) throw new ProviderError('invalid_response')
-  const reading = cloudflareBillingMeter(row)
-  const identified = identifiesMeteredAccount(row,accountId) && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart))
+  const accountIdentified = identifiesMeteredAccount(row,accountId)
+  const identified = accountIdentified && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart))
   return {
     family:billableFamily(row,reading),
-    currency:currency(row.BillingCurrency), identifiedBilledUsage:identified && billed !== undefined,
+    currency:currency(row.BillingCurrency), accountIdentified, identifiedBilledUsage:identified && billed !== undefined,
     adjustment:row.ChargeClass != null || billed?.startsWith('-') === true,
     allowanceEligible:identified && row.ChargeClass == null && row.ZoneId == null && row.ZoneName == null &&
       ![billed,contracted,effective,list].some(amount => amount?.startsWith('-')),
     billed, contracted, effective, list, periodStart, reading,
     // Keep cycle charges whose original bounds cannot be stored losslessly out of the daily chart.
-    chargeStart:/[1-9]/.test(submillisecondDigits(row.ChargePeriodStart)) ? undefined : chargeStart,
-    chargeEnd:/[1-9]/.test(submillisecondDigits(row.ChargePeriodEnd)) ? undefined : chargeEnd
+    chargeStart:inverted || /[1-9]/.test(submillisecondDigits(row.ChargePeriodStart)) ? undefined : chargeStart,
+    chargeEnd:inverted || /[1-9]/.test(submillisecondDigits(row.ChargePeriodEnd)) ? undefined : chargeEnd,
+    preciseChargeStart:inverted ? undefined : preciseChargeStart,
+    preciseChargeEnd:inverted ? undefined : preciseChargeEnd
   }
 }
 
@@ -113,6 +130,14 @@ function billableRows(value: unknown) {
 
 function submillisecondDigits(value: unknown) {
   return typeof value === 'string' ? (/\.(\d+)(?:Z|[+-])/.exec(value)?.[1] ?? '').slice(3) : ''
+}
+
+function optionalInstant(value: unknown) {
+  return value == null ? undefined : instant(value)
+}
+
+function millisecondInstant(precise: string | undefined) {
+  return precise ? precise.slice(0,-7) + 'Z' : undefined
 }
 
 // The SDK's stored timestamps have millisecond resolution. Compare the original
@@ -182,11 +207,21 @@ function zoneBilledCost(group: readonly Charge[]): CostEvidence['cloudflareZoneB
   if (new TextEncoder().encode(encoded).byteLength <= zoneEvidenceByteLimit) return {zones,unattributed}
 }
 
-export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): ProviderObservation[] {
+function billingReadings(charges: readonly Charge[]): DatedBillingReading[] {
+  return charges.flatMap(({reading,periodStart,chargeStart,chargeEnd,preciseChargeStart,preciseChargeEnd,accountIdentified,allowanceEligible,currency}) =>
+    reading ? [{...reading,periodStart,chargeStart,chargeEnd,preciseChargeStart,preciseChargeEnd,accountIdentified,allowanceEligible,currency}] : [])
+}
+
+function dailyMeterBlock(periodStart: string, metricIds: readonly string[]): CollectionPage['cloudflareDailyMeterBlock'] {
+  if (metricIds.length) return {reportedDate:periodStart.slice(0,10),metricIds}
+}
+
+export function cloudflareHistoricalBillableUsage(value: unknown, accountId: string, ctx: ReadContext): CollectionPage {
   const window = previousUtcDay(ctx.asOf)
   const dayStart = window.periodStart.slice(0,-1) + '000000Z'
   const dayEnd = window.periodEnd.slice(0,-1) + '000000Z'
   const charges: Charge[] = []
+  const dbBlockers = new Map<string,boolean>()
   // An unidentifiable currency means every represented currency may be incomplete.
   const uncertainCurrencies = new Map<string | undefined,Set<Family | undefined>>()
   let malformed = false
@@ -202,10 +237,16 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
     if (!inverted && ((start !== undefined && start >= dayEnd) || (end !== undefined && end <= dayStart))) continue
     const anchor = preciseInstant(row.BillingPeriodStart)
     if (!start && !end && anchor !== undefined && anchor >= dayEnd) continue
+    const reading = cloudflareBillingMeter(row)
+    // A same-meter charge that could overlap this day blocks an independent daily usage proof.
+    if (reading && isCloudflareDbMeter(reading.meter) && matchesBillingScope(row,accountId)) {
+      const key = reading.meter.meteredKey
+      dbBlockers.set(key,dbBlockers.get(key) === true || !!(start || end || anchor) && identifiesMeteredAccount(row,accountId))
+    }
     malformed ||= inverted || (row.ChargePeriodStart != null && !start) || (row.ChargePeriodEnd != null && !end)
     try {
       const code = currency(row.BillingCurrency)
-      const family = identifiesMeteredAccount(row,accountId) ? billableFamily(row,cloudflareBillingMeter(row)) : undefined
+      const family = identifiesMeteredAccount(row,accountId) ? billableFamily(row,reading) : undefined
       const products = uncertainCurrencies.get(code) ?? new Set<Family | undefined>()
       products.add(family)
       uncertainCurrencies.set(code,products)
@@ -215,8 +256,14 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
       malformed = true
     }
   }
-  if (malformed && !charges.length) throw new ProviderError('invalid_response')
-  return dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies)
+  const usage = cloudflareDailyDbMeters(billingReadings(charges),ctx,dbBlockers)
+  const cloudflareDailyMeterBlock = dailyMeterBlock(window.periodStart,usage.blockedMetricIds)
+  const error = malformed && !charges.length ? 'invalid_response' : undefined
+  if (error && !cloudflareDailyMeterBlock) throw new ProviderError(error)
+  return {
+    observations:[...dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies),...usage.observations],
+    ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),...(error && {error})
+  }
 }
 
 function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext,
@@ -264,7 +311,7 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
 
 export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext) {
   const charges = billableRows(value).flatMap(row => charge(row,accountId,ctx.asOf) ?? [])
-  if (!charges.length) return {observations:[],daily:[]}
+  if (!charges.length) return {observations:[],daily:[],dailyUsage:[],refreshedDbMeterIds:[]}
 
   // Publish a disjoint partition when product classification is available. The total is a fallback
   // for responses that don't carry any recognized product labels, never a second copy of spending.
@@ -282,9 +329,8 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
     return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence}))
   })
-  const readings: DatedBillingReading[] = charges.flatMap(({reading,periodStart,chargeStart,chargeEnd,allowanceEligible,currency}) =>
-    reading ? [{...reading,periodStart,chargeStart,chargeEnd,allowanceEligible,currency}] : [])
-  const meters = cloudflareBillingMeterTotals(readings.flatMap(row => row.periodStart ? [{...row,periodStart:row.periodStart}] : []))
+  const readings = billingReadings(charges)
+  const meters = cloudflareBillingMeterTotals(readings,ctx.asOf)
   const meterPoints = meters.length ? observations(ctx,meters) : []
   const byDay = Map.groupBy(charges.filter(({chargeStart,chargeEnd}) => chargeStart?.endsWith('T00:00:00.000Z') &&
     chargeEnd && chargeEnd <= ctx.asOf && Date.parse(chargeEnd) - Date.parse(chargeStart) === 86_400_000),
@@ -295,5 +341,10 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   })
   const snapshot = [...costPoints,...meterPoints].map(point => ({...point,coverage:'account' as const,completeness:'unknown' as const}))
   const workersAllowance = cloudflareWorkersBillingAllowance(readings,accountId,ctx,snapshot)
-  return {observations:snapshot,daily,...(workersAllowance && {workersAllowance})}
+  const usage = cloudflareDailyDbMeters(readings,ctx)
+  const cloudflareDailyMeterBlock = dailyMeterBlock(previousUtcDay(ctx.asOf).periodStart,usage.blockedMetricIds)
+  const refreshedDbMeterIds = [...new Set(readings.filter(row => row.accountIdentified && isCloudflareDbMeter(row.meter))
+    .map(row => ctx.manifest.id + '.' + row.meter.meteredKey))]
+  return {observations:snapshot,daily,dailyUsage:usage.observations,refreshedDbMeterIds,
+    ...(workersAllowance && {workersAllowance}),...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock})}
 }

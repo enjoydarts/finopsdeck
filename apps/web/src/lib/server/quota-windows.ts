@@ -1,7 +1,7 @@
 import { normalizeQuotaWindow, quotaUtilizationPercent, type QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import type { ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
-import { verifiedCloudflareWorkersQuotaWindow, visibleCloudflareAllowanceWindow } from './cloudflare-allowance-evidence.ts';
+import { verifiedCloudflareWorkersPaidQuotaWindow, visibleCloudflareAllowanceWindow } from './cloudflare-allowance-evidence.ts';
 
 interface CollectionLease {
   connectionId: string;
@@ -75,7 +75,7 @@ export function quotaWindowWrites(db: D1Database, job: CollectionLease, windows:
 export function retireQuotaWindows(db:D1Database, job:CollectionLease & {observedAt:string}, metricKeys:readonly string[],
   options: {cloudflareWorkersPaid?: boolean} = {}) {
   if (!metricKeys.length) return [];
-  const source = options.cloudflareWorkersPaid ? ` AND ${verifiedCloudflareWorkersQuotaWindow('q')}` : '';
+  const source = options.cloudflareWorkersPaid ? ` AND ${verifiedCloudflareWorkersPaidQuotaWindow('q')}` : '';
   return [db.prepare("DELETE FROM quota_windows AS q WHERE q.connection_id = ? AND q.origin = 'provider'" +
     " AND q.observed_at < ? AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)" +
     source +

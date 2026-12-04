@@ -8,7 +8,7 @@
 **Track what your cloud and API services cost, how much credit is left, and which quotas are running low.** FinOpsDeck is an open-source dashboard you host in your own Cloudflare account. It brings reports from cloud, AI, database and SaaS providers into one place, with the source, reporting period and original currency attached to each reading.
 
 <!-- provider-coverage:start -->
-The registry contains 100 external providers and 2,378 metric definitions. [Coverage and verification](docs/audits/README.md#registry-coverage)
+The registry contains 100 external providers and 2,400 metric definitions. [Coverage and verification](docs/audits/README.md#registry-coverage)
 <!-- provider-coverage:end -->
 
 [Run locally](#run-locally) · [Documentation](docs/README.md) · [Provider coverage](docs/audits/README.md) · [MIT license](LICENSE)

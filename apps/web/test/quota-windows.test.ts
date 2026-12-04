@@ -168,6 +168,57 @@ test('Cloudflare leaves R2 without a verified quota even when metering has exact
   assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [r2Used, r2Limit]), []);
 });
 
+const paidOperations = [
+  ['d1', 'rows_read', 'rows', '25000000000'],
+  ['d1', 'rows_written', 'rows', '50000000'],
+  ['kv', 'keys_read', 'count', '10000000'],
+  ['kv', 'keys_written', 'count', '1000000'],
+  ['kv', 'keys_deleted', 'count', '1000000'],
+  ['kv', 'list_requests', 'requests', '1000000']
+] as const;
+
+function operationAllowance([product, name, unit, limit]: typeof paidOperations[number], value = '0') {
+  const measured = observation(`cloudflare.${product}_metered_${name}`, value, {
+    unit, periodEnd: end, resetAt: end, completeness: 'complete', quotaAccountId: cloudflareAccountId
+  });
+  const allowance: ProviderObservation = { ...measured, metricId: `cloudflare.${product}_included_${name}`,
+    value: limit, kind: 'limit', quotaLimitKind: 'finite' };
+  return { measured, allowance };
+}
+
+test('Cloudflare normalizes the six Workers Paid D1 and KV operations into account billing allowances', () => {
+  const points = paidOperations.flatMap((meter, index) => Object.values(operationAllowance(meter, String(index))));
+  const windows = mapProviderQuotaWindows('cloudflare', 'first', points);
+  assert.deepEqual(windows.map(({ metricKey, unit, used, limit, sourceRef }) => [metricKey, unit, used, limit, sourceRef]),
+    paidOperations.map(([product, name, unit, limit], index) => [
+      `cloudflare.${product}_metered_${name}`, unit, String(index), limit, `cloudflare.workers-paid.${product}.${name}`
+    ]));
+  for (const row of windows) {
+    assert.deepEqual([row.scopeId, row.scope, row.kind, row.limitKind, row.windowType, row.windowCadence,
+      row.windowStart, row.windowEnd, row.resetAt, row.quality, row.coverage],
+    ['account', 'account', 'included', 'finite', 'billing', 'month', start, end, end, 'actual', 'complete']);
+  }
+});
+
+test('Cloudflare pairs D1 and KV allowances only with their own integer metering and the same evidence', () => {
+  const read = operationAllowance(paidOperations[0]);
+  const write = operationAllowance(paidOperations[1]);
+  const opposite = mapProviderQuotaWindows('cloudflare', 'first', [read.allowance, write.measured]);
+  assert.deepEqual(opposite.map(({ metricKey, used }) => [metricKey, used]), [['cloudflare.d1_metered_rows_read', null]]);
+  for (const meter of paidOperations) {
+    const { allowance, measured } = operationAllowance(meter);
+    for (const mismatch of [{ value: '1.5' }, { quotaAccountId: 'b'.repeat(32) }, { periodEnd: later },
+      { resourceId: 'd1/sample' }, { observedAt: '2026-11-29T00:00:00.000Z' }]) {
+      const [window] = mapProviderQuotaWindows('cloudflare', 'first', [allowance, { ...measured, ...mismatch }]);
+      assert.equal(window?.used, null, JSON.stringify([meter, mismatch]));
+    }
+    for (const invalid of [{ value: '1' }, { value: '1.5' }, { observedAt: end }, { quotaAccountId: undefined }]) {
+      assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [{ ...allowance, ...invalid }, measured]), []);
+    }
+    assert.deepEqual(mapProviderQuotaWindows('cloudflare', 'first', [measured]), []);
+  }
+});
+
 test('PostHog pairs USD spending with the current product cap from the same explicit billing period', () => {
   const used = observation('posthog.product_spend', '31.25', {
     kind: 'gauge', resourceId: 'product/analytics', unit: 'money', currency: 'USD', coverage: 'resource', periodEnd: end

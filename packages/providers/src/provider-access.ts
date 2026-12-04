@@ -18,10 +18,10 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
     reviewedOn:'2026-12-03'
   }],
   cloudflare:[{
-    capabilities:['billing'],
+    capabilities:['billing','usage','historicalUsage'],
     descriptionKey:'connectionPreview.cloudflareBilling',
     docsUrl:'https://developers.cloudflare.com/billing/manage/billable-usage/',
-    reviewedOn:'2026-12-03'
+    reviewedOn:'2026-12-04'
   },{
     capabilities:['usage','historicalUsage'],
     descriptionKey:'connectionPreview.cloudflareAnalytics',

@@ -1014,7 +1014,8 @@ test('Datadog estimate migration preserves values and changes the estimates only
 
 test('connection metric tabs separate monetary forecasts from usage in current and historical readings', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity','0037_reported_cost_dates','0083_openrouter_activity_receipts']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0020_observation_period_identity',
+    '0037_reported_cost_dates','0083_openrouter_activity_receipts','0113_cloudflare_daily_meter_blocks']) {
     sql.exec(readFileSync(new URL(`../../../packages/db/migrations/${name}.sql`,import.meta.url),'utf8'));
   }
   sql.exec(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
@@ -1109,7 +1110,8 @@ test('Vercel self-billed team days persist independently of organizations and de
 
 test('Vercel parent payer correction retires only the matching team day and retains raw observation history', async () => {
   using sql = new DatabaseSync(':memory:');
-  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates','0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts']) {
+  for (const name of ['0001_initial','0013_collection_inventory','0014_collection_history','0015_cost_records','0037_reported_cost_dates',
+    '0070_cloudflare_daily_billing_receipts','0083_openrouter_activity_receipts','0113_cloudflare_daily_meter_blocks']) {
     sql.exec(readFileSync(new URL('../../../packages/db/migrations/'+name+'.sql',import.meta.url),'utf8'));
   }
   const db = monthlyCostTestDatabase(sql);

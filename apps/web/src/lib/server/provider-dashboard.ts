@@ -9,6 +9,7 @@ import { cloudflareDailyMetric, dashboardReportingDay } from './dashboard-report
 import { noNewerReplacement, replacementCostMetricIds } from './replacement-cost-partitions.ts';
 import { providerResourceKey } from './provider-resource.ts';
 import { visibleCloudflareAllowanceMetric, visibleCloudflareAllowanceWindow } from './cloudflare-allowance-evidence.ts';
+import { activeCloudflareDailyMeterObservation } from './cloudflare-meter-revisions.ts';
 
 export function providerDashboardDates(provider: string, monthly: boolean, filters: {from?:string;to?:string},
   timeZone: string, now: Date) {
@@ -77,8 +78,8 @@ const auditedResourceFilters: Readonly<Record<string,string>> = {
   cost_records:"AND m.mapping_version NOT IN ('aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','heroku/legacy_invoice')"
 };
 const cloudflareResourceFilters: Readonly<Record<string,string>> = {
-  metric_current:`AND ${visibleCloudflareAllowanceMetric}`,
-  observations:`AND ${visibleCloudflareAllowanceMetric}`,
+  metric_current:`AND ${visibleCloudflareAllowanceMetric} AND ${activeCloudflareDailyMeterObservation}`,
+  observations:`AND ${visibleCloudflareAllowanceMetric} AND ${activeCloudflareDailyMeterObservation}`,
   quota_windows:`AND ${visibleCloudflareAllowanceWindow('m')}`
 };
 
@@ -246,7 +247,7 @@ const latestReplacement = `(m.metric_id NOT IN (${replacementMetrics}) OR m.cove
   OR (${noNewerReplacement('observations')} AND ${noNewerReplacement('metric_current')}))`;
 const hasReading = `m.quality <> 'unavailable' AND trim(m.value) <> ''
   AND (m.unit NOT IN ('money','money_per_hour','money_per_minute','money_per_unit') OR length(m.currency) = 3)
-  AND m.metric_id <> 'dnsimple.daily_outstanding' AND ${visibleCloudflareAllowanceMetric}
+  AND m.metric_id <> 'dnsimple.daily_outstanding' AND ${visibleCloudflareAllowanceMetric} AND ${activeCloudflareDailyMeterObservation}
   AND ${latestFastlyInvoice} AND ${activeLeasewebAmounts} AND ${activeNovitaAmounts}
   AND ${auditedCostObservations} AND ${activeGitHubCostDay()} AND ${activeVercelTeamObservation()}
   AND ${activeMoonshotBillObservation()} AND ${activeOpenRouterObservation} AND ${currentNorthflankDailyCurrency} AND ${latestReplacement}`;

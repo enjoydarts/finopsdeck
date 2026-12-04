@@ -558,6 +558,9 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     if (key === 'd1_storage') return {...common,scope:'resource',grain:'instant',sourceDocsUrl:inventoryDocs}
     if (key.includes('analytics')) return {...common,grain:'daily',aggregation:'sum',history:true,sourceDocsUrl:analyticsDocs}
     if (key.startsWith('daily_')) return {...common,grain:'daily',aggregation:'sum',history:true,sourceDocsUrl:billingDocs}
+    if ((service === 'd1' || service === 'kv') && metric.kind === 'limit') {
+      return {...common,grain:'monthly',aggregation:'last',sourceDocsUrl:`https://developers.cloudflare.com/${service}/platform/pricing/`}
+    }
     return {...common,grain:'monthly',aggregation:'last',sourceDocsUrl:billingDocs}
   }
   if (provider.id === 'openrouter') {

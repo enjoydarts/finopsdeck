@@ -15,6 +15,7 @@ import { getBackfill, historyRange, queueBackfill } from '../src/lib/server/hist
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 import { loadRecentCostSamples, loadProviderSpend } from '../src/lib/server/provider-spend.ts';
 import { loadDashboardBudget } from '../src/lib/server/dashboard-budget.ts';
+import { listQuotaWindows } from '../src/lib/server/quota-windows.ts';
 import { budgetRuleSettings, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings,
   thresholdAlertWrites } from '../src/lib/server/alert-thresholds.ts';
 import { drainNotificationOutbox, queueNotificationTest, saveNotificationChannel } from '../src/lib/server/notifications.ts';
@@ -339,6 +340,95 @@ test('Cloudflare allowance refresh preserves evidence on access failure and reti
     assert.deepEqual(all(currentLimit),[]);
     assert.deepEqual(all(`SELECT value FROM observations WHERE metric_id = '${limit}'`),[{value:'10000000'}]);
     assert.deepEqual(all("SELECT DISTINCT value FROM metric_current WHERE kind = 'cost'"),[{value:'0'}]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Cloudflare D1 and KV billing meters verify one account plan and retain daily readings after cancellation', async () => {
+  const accountId = 'b'.repeat(32);
+  const subscriptionId = 'DKFIXTURE1234';
+  const start = '2026-12-03T00:00:00.000Z';
+  const end = '2026-12-04T00:00:00.000Z';
+  const reset = '2027-01-03T00:00:00.000Z';
+  const receivedAt = '2026-12-04T12:02:00.000Z';
+  const {sqlite,db,collect,all} = await fixture('cloudflare',{accountId,apiKey:'fixture'});
+  const readings = [
+    ['D1 - Rows Read','Count',0,0],
+    ['d1_rows_written','Rows',431,0.1],
+    ['D1 - Storage','GB-months',1.25,0.75],
+    ['worker_kv_reads','Count',104,0],
+    ['KV Writes','Keys',5,0.025],
+    ['KV Deletes','Count',1,0.005],
+    ['KV Lists','Requests',1,0.005],
+    ['KV Storage','GB-months',0.5,0.15]
+  ] as const;
+  const result = readings.map(([ServiceName,ConsumedUnit,ConsumedQuantity,cost])=>({
+    BillingAccountId:accountId,ChargeCategory:'Usage',BillingCurrency:'USD',BillingPeriodStart:start,ChargePeriodStart:start,
+    ChargePeriodEnd:end,ServiceName,ConsumedUnit,ConsumedQuantity,SubscriptionId:subscriptionId,BilledCost:cost,ContractedCost:cost
+  }));
+  const requests: string[] = [];
+  function snapshot(state: 'Paid' | 'Cancelled', billingRows = result) {
+    return (input: RequestInfo | URL) => {
+      const {pathname} = new URL(String(input));
+      requests.push(pathname);
+      if (pathname.endsWith('/d1/database')) return Response.json(d1List(1,0,[]));
+      if (pathname === '/client/v4/graphql') return Response.json({data:{viewer:{accounts:[{
+        accountTag:accountId,workers:[],d1:[],r2:[],kv:[]
+      }]}}});
+      if (pathname.endsWith('/billable-usage')) return Response.json({success:true,errors:[],result:billingRows});
+      assert.equal(pathname,`/client/v4/accounts/${accountId}/subscriptions/${subscriptionId}`);
+      return Response.json({success:true,errors:[],result:{id:subscriptionId,state,frequency:'monthly',
+        current_period_start:start,current_period_end:reset,
+        rate_plan:{id:'WORKERS_PAID',scope:'account',is_contract:false,externally_managed:false}}});
+    };
+  }
+  try {
+    await collect('2026-12-04T12:00:00.000Z',snapshot('Paid'),undefined,receivedAt);
+    assert.equal(requests.length,4);
+    const quotas = await listQuotaWindows(db,{authenticated:true,connectionId:'c',asOf:receivedAt});
+    assert.deepEqual(quotas.map(({metricKey,unit,used,limit})=>[metricKey,unit,used,limit]),[
+      ['cloudflare.d1_metered_rows_read','rows','0','25000000000'],
+      ['cloudflare.d1_metered_rows_written','rows','431','50000000'],
+      ['cloudflare.kv_metered_keys_deleted','count','1','1000000'],
+      ['cloudflare.kv_metered_keys_read','count','104','10000000'],
+      ['cloudflare.kv_metered_keys_written','count','5','1000000'],
+      ['cloudflare.kv_metered_list_requests','requests','1','1000000']
+    ]);
+    assert.ok(quotas.every(window=>window.windowStart===start && window.resetAt===reset &&
+      window.availability==='available' && window.observedAt===receivedAt));
+    const daily = all(`SELECT metric_id,value,period_start,period_end FROM observations
+      WHERE metric_id GLOB 'cloudflare.daily_*_metered_*' ORDER BY metric_id`);
+    assert.deepEqual(daily.map(({metric_id,value})=>[metric_id,value]),[
+      ['cloudflare.daily_d1_metered_rows_read','0'], ['cloudflare.daily_d1_metered_rows_written','431'],
+      ['cloudflare.daily_d1_metered_storage','1250000000'], ['cloudflare.daily_kv_metered_keys_deleted','1'],
+      ['cloudflare.daily_kv_metered_keys_read','104'], ['cloudflare.daily_kv_metered_keys_written','5'],
+      ['cloudflare.daily_kv_metered_list_requests','1'], ['cloudflare.daily_kv_metered_storage','500000000']
+    ]);
+    assert.ok(daily.every(({period_start,period_end})=>period_start===start && period_end===end));
+    assert.deepEqual(all("SELECT metric_id,value FROM metric_current WHERE kind = 'cost' ORDER BY metric_id"),[
+      {metric_id:'cloudflare.d1_billed_usage_cost',value:'0.85'}, {metric_id:'cloudflare.kv_billed_usage_cost',value:'0.185'}
+    ]);
+    await collect('2026-12-04T14:00:00.000Z',snapshot('Cancelled'),undefined,'2026-12-04T14:02:00.000Z');
+    assert.equal(requests.length,8);
+    assert.deepEqual(all("SELECT metric_id FROM metric_current WHERE kind = 'limit'"),[]);
+    assert.deepEqual(all('SELECT metric_key FROM quota_windows'),[]);
+    assert.equal(all("SELECT metric_id FROM observations WHERE kind = 'limit'").length,6);
+    assert.deepEqual(all(`SELECT metric_id,value,period_start,period_end FROM observations
+      WHERE metric_id GLOB 'cloudflare.daily_*_metered_*' ORDER BY metric_id`),daily);
+
+    const d1Daily = {connectionId:'c',metricId:'cloudflare.daily_d1_metered_rows_read',history:true,limit:10};
+    assert.deepEqual((await queryMetrics(db,d1Daily)).map(point=>point.value),['0']);
+    const disputed = {...result[0]!,ConsumedQuantity:7,ChargePeriodEnd:'2026-12-03T23:00:00.000Z'};
+    await collect('2026-12-04T15:00:00.000Z',snapshot('Cancelled',[...result,disputed]),undefined,'2026-12-04T15:02:00.000Z');
+    assert.deepEqual(await queryMetrics(db,d1Daily),[]);
+    assert.deepEqual(await queryMetrics(db,{...d1Daily,metricId:'cloudflare.d1_metered_rows_read',history:false}),[]);
+    assert.deepEqual((await queryMetrics(db,{...d1Daily,includeSupersededEvidence:true})).map(point=>point.value),['0']);
+    assert.deepEqual((await queryMetrics(db,{...d1Daily,metricId:'cloudflare.daily_kv_metered_keys_read'}))
+      .map(point=>point.value),['104']);
+    await collect('2026-12-04T16:00:00.000Z',snapshot('Cancelled'),undefined,'2026-12-04T16:02:00.000Z');
+    assert.deepEqual((await queryMetrics(db,d1Daily)).map(point=>[point.value,point.observedAt]),[['0','2026-12-04T16:02:00.000Z']]);
+    assert.equal((await queryMetrics(db,{...d1Daily,includeSupersededEvidence:true})).length,2);
   } finally {
     sqlite.close();
   }

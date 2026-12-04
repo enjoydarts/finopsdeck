@@ -1,12 +1,12 @@
 import { capabilityKeys, type CapabilityReport, type CollectionSource } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { verifiedCloudflareWorkersQuotaWindow } from './cloudflare-allowance-evidence.ts';
+import { verifiedCloudflareWorkersPaidQuotaWindow } from './cloudflare-allowance-evidence.ts';
 
 export type ConnectionCapabilityReport = CapabilityReport;
 
 export async function loadConnectionCapabilities(db: D1Database, connectionId: string): Promise<ConnectionCapabilityReport | null> {
   const row = await db.prepare(`SELECT p.report, CASE
     WHEN c.provider_id = 'cloudflare' AND json_extract(p.report,'$.quotas') = 'supported' THEN EXISTS (
-      SELECT 1 FROM quota_windows q WHERE q.connection_id = c.id AND ${verifiedCloudflareWorkersQuotaWindow('q')}
+      SELECT 1 FROM quota_windows q WHERE q.connection_id = c.id AND ${verifiedCloudflareWorkersPaidQuotaWindow('q')}
         AND q.observed_at <= ?2 AND ?2 < q.window_end
     ) ELSE 1 END AS verifiedQuotas
     FROM connection_capabilities p JOIN connections c ON c.id = p.connection_id WHERE p.connection_id = ?1`)

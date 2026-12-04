@@ -1,54 +1,49 @@
 import {combineDecimals, decimal, previousUtcDay, ProviderError,
   type CloudflareWorkersAllowanceForecastEvidence, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
-import type {CloudflareWorkersSubscription} from './workers-subscription.ts'
+import {isCloudflareSubscriptionId, type CloudflareWorkersSubscription} from './workers-subscription.ts'
+import {cloudflareDbStorageMeters, cloudflareWorkersPaidMeters} from './workers-paid-meters.ts'
 
 interface Meter {
-  readonly product: 'workers' | 'r2'
+  readonly product: 'workers' | 'r2' | 'd1' | 'kv'
   readonly name: string
   readonly serviceNames: readonly string[]
   readonly units: readonly string[]
+  readonly meteredKey: string
+  readonly includedKey?: string
   readonly allowance?: string
   readonly exponent?: number
   readonly count?: true
 }
 
-// Workers Paid inclusions: https://developers.cloudflare.com/workers/platform/pricing/
 const meters: readonly Meter[] = [
-  {
-    product:'workers', name:'requests', serviceNames:['workers standard','workers standard requests'],
-    units:['request','requests'], allowance:'10000000', count:true
-  },
-  {
-    product:'workers', name:'cpu_ms', serviceNames:['workers standard','workers standard cpu time'],
-    units:['ms','cpu milliseconds','milliseconds'], allowance:'30000000'
-  },
+  ...cloudflareWorkersPaidMeters,
+  ...cloudflareDbStorageMeters,
   {
     product:'r2', name:'class_a', serviceNames:['r2 standard class a operations','r2 class a operations standard'],
-    units:['operation','operations','request','requests'], count:true
+    units:['operation','operations','request','requests'], meteredKey:'r2_standard_metered_class_a', count:true
   },
   {
     product:'r2', name:'class_b', serviceNames:['r2 standard class b operations','r2 class b operations standard'],
-    units:['operation','operations','request','requests'], count:true
+    units:['operation','operations','request','requests'], meteredKey:'r2_standard_metered_class_b', count:true
   },
   {
     product:'r2', name:'storage', serviceNames:['r2 standard storage','r2 storage standard'],
-    units:['gb-month','gb-months','gigabyte-month','gigabyte-months'], exponent:9
+    units:['gb-month','gb-months','gigabyte-month','gigabyte-months'], meteredKey:'r2_standard_metered_storage', exponent:9
   }
 ]
 
-function meteredId(meter: Meter) {
-  return meter.product + '_standard_metered_' + meter.name
-}
-function includedId(meter: Meter) {
-  return meter.product + '_standard_included_' + meter.name
+export function isCloudflareDbMeter(meter: Meter) {
+  return meter.product === 'd1' || meter.product === 'kv'
 }
 
-export const cloudflareBillingMeterKeys = meters.flatMap(meter => [meteredId(meter),includedId(meter)])
+export const cloudflareBillingMeterKeys = meters.flatMap(meter => meter.includedKey
+  ? [meter.meteredKey,meter.includedKey] : [meter.meteredKey])
 
 interface Reading {
   meter: Meter
   raw: unknown
+  compatibleUnit: boolean
   subscription: string | undefined
 }
 
@@ -56,41 +51,41 @@ export interface DatedBillingReading extends Reading {
   periodStart?: string
   chargeStart?: string
   chargeEnd?: string
+  preciseChargeStart?: string
+  preciseChargeEnd?: string
+  accountIdentified: boolean
   allowanceEligible: boolean
   currency: string
 }
 
 export function cloudflareBillingMeter(row: Record<string,unknown>): Reading | undefined {
-  if (typeof row.ServiceName !== 'string' || typeof row.ConsumedUnit !== 'string') return
+  if (typeof row.ServiceName !== 'string') return
   const service = row.ServiceName.trim().toLowerCase()
-  const unit = row.ConsumedUnit.trim().toLowerCase()
-  const meter = meters.find(m => m.serviceNames.includes(service) && m.units.includes(unit))
+  const unit = typeof row.ConsumedUnit === 'string' ? row.ConsumedUnit.trim().toLowerCase() : ''
+  // Keep an exact D1/KV name with a malformed or incompatible unit as a blocker for that meter.
+  const meter = meters.find(m => m.serviceNames.includes(service) && (isCloudflareDbMeter(m) || m.units.includes(unit)))
   if (!meter) return
   return {
-    meter,raw:row.ConsumedQuantity,
+    meter,raw:row.ConsumedQuantity,compatibleUnit:meter.units.includes(unit),
     subscription:typeof row.SubscriptionId === 'string' && row.SubscriptionId && row.SubscriptionId.trim() === row.SubscriptionId
       ? row.SubscriptionId : undefined
   }
 }
 
-export function cloudflareBillingMeterTotals(readings: readonly (Reading & {periodStart:string})[]): RawMetric[] {
-  const groups = Map.groupBy(readings, row => JSON.stringify([meteredId(row.meter),row.periodStart]))
-  return [...groups.values()].flatMap(group => {
-    const {meter,periodStart} = group[0]!
-    let quantity = '0'
-    try {
-      for (const row of group) {
-        const value = decimal(row.raw,meter.count)
-        if (value.startsWith('-')) return []
-        quantity = combineDecimals(quantity,meter.exponent === undefined ? value : decimal(value + 'e' + meter.exponent),'add')
-      }
-    } catch (cause) {
-      if (cause instanceof ProviderError) return []
-      throw cause
+function meteredTotal(rows: readonly Reading[]) {
+  let quantity = '0'
+  try {
+    for (const {meter,raw,compatibleUnit} of rows) {
+      if (!compatibleUnit) return
+      const value = decimal(raw,meter.count)
+      if (value.startsWith('-')) return
+      quantity = combineDecimals(quantity,meter.exponent === undefined ? value : decimal(value + 'e' + meter.exponent),'add')
     }
-    const details = {periodStart,resourceId:'account/billing-period/' + periodStart}
-    return [[meteredId(meter),quantity,details]] satisfies RawMetric[]
-  })
+    return quantity
+  } catch (cause) {
+    if (cause instanceof ProviderError) return
+    throw cause
+  }
 }
 
 interface ClosedBillingReading extends DatedBillingReading {
@@ -99,7 +94,64 @@ interface ClosedBillingReading extends DatedBillingReading {
 }
 
 function closedWithin(row: DatedBillingReading, start: string, end: string): row is ClosedBillingReading {
-  return row.chargeStart !== undefined && row.chargeStart >= start && row.chargeEnd !== undefined && row.chargeEnd <= end
+  return row.chargeStart !== undefined && row.chargeStart >= start && row.chargeEnd !== undefined &&
+    row.chargeEnd <= end && row.chargeStart < row.chargeEnd
+}
+
+function couldOverlap(row: DatedBillingReading, start: string, end: string) {
+  const {chargeStart,chargeEnd,preciseChargeStart,preciseChargeEnd} = row
+  if (!chargeStart && !chargeEnd && !preciseChargeStart && !preciseChargeEnd &&
+    row.periodStart && row.periodStart >= end) return false
+  const startsBeforeEnd = preciseChargeStart ? preciseChargeStart < end.slice(0,-1) + '000000Z' : !chargeStart || chargeStart < end
+  const endsAfterStart = preciseChargeEnd ? preciseChargeEnd > start.slice(0,-1) + '000000Z' : !chargeEnd || chargeEnd > start
+  return startsBeforeEnd && endsAfterStart
+}
+
+function compareChargeStarts(a: ClosedBillingReading, b: ClosedBillingReading) {
+  return a.chargeStart.localeCompare(b.chargeStart)
+}
+
+function dbCycleRows(rows: readonly DatedBillingReading[], group: readonly DatedBillingReading[], anchor: string, asOf: string) {
+  const ordered = group.filter((row):row is ClosedBillingReading => row.allowanceEligible && closedWithin(row,anchor,asOf))
+    .sort(compareChargeStarts)
+  if (ordered.length !== group.length) return false
+  if (ordered.some((row,index) => index > 0 && ordered[index-1]!.chargeEnd > row.chargeStart)) return false
+  return !rows.some(row => row.periodStart !== anchor && ordered.some(charge => couldOverlap(row,charge.chargeStart,charge.chargeEnd)))
+}
+
+export function cloudflareBillingMeterTotals(readings: readonly DatedBillingReading[], asOf: string): RawMetric[] {
+  const byMeter = Map.groupBy(readings,row => row.meter)
+  const groups = Map.groupBy(readings,row => JSON.stringify([row.meter.meteredKey,row.periodStart]))
+  return [...groups.values()].flatMap(group => {
+    const {meter,periodStart} = group[0]!
+    if (!periodStart || (isCloudflareDbMeter(meter) && !dbCycleRows(byMeter.get(meter)!,group,periodStart,asOf))) return []
+    const quantity = meteredTotal(group)
+    if (quantity === undefined) return []
+    return [[meter.meteredKey,quantity,{periodStart,resourceId:'account/billing-period/' + periodStart}]] satisfies RawMetric[]
+  })
+}
+
+export function cloudflareDailyDbMeters(readings: readonly DatedBillingReading[], ctx: ReadContext,
+  possibleBlockers: ReadonlyMap<string,boolean> = new Map()) {
+  const window = previousUtcDay(ctx.asOf)
+  const details = {...window,reportedDate:window.periodStart.slice(0,10),coverage:'account',completeness:'complete'} as const
+  const blocked = new Set([...possibleBlockers].filter(([,identified]) => identified).map(([key]) => key))
+  const overlapping = readings.filter(row => isCloudflareDbMeter(row.meter) && couldOverlap(row,window.periodStart,window.periodEnd))
+  const points = [...Map.groupBy(overlapping,row => row.meter)].flatMap(([meter,rows]) => {
+    const row = rows[0]!
+    const key = meter.meteredKey
+    const exact = rows.length === 1 && !possibleBlockers.has(key) && row.allowanceEligible &&
+      row.periodStart !== undefined && row.periodStart <= window.periodStart &&
+      row.chargeStart === window.periodStart && row.chargeEnd === window.periodEnd
+    const quantity = exact ? meteredTotal(rows) : undefined
+    if (quantity !== undefined) return [['daily_' + key,quantity,details]] satisfies RawMetric[]
+    if (rows.some(entry => entry.accountIdentified && (entry.periodStart || entry.preciseChargeStart || entry.preciseChargeEnd))) {
+      blocked.add(key)
+    }
+    return []
+  })
+  return {observations:points.length ? observations(ctx,points) : [],
+    blockedMetricIds:[...blocked].map(key => ctx.manifest.id + '.daily_' + key).sort()}
 }
 
 function coversElapsedPeriod(rows: readonly ClosedBillingReading[], start: string, end: string) {
@@ -137,52 +189,77 @@ interface ConfirmedWorkersAllowance {
   forecast?: CloudflareWorkersAllowanceForecastEvidence[]
 }
 
+function verifiesAllowanceRow(row: DatedBillingReading, anchor: string, asOf: string): row is ClosedBillingReading {
+  return row.allowanceEligible && row.periodStart === anchor && closedWithin(row,anchor,asOf) &&
+    (!isCloudflareDbMeter(row.meter) || meteredTotal([row]) !== undefined)
+}
+
+function allowanceCandidate(rows: DatedBillingReading[], ctx: ReadContext) {
+  const anchor = rows.reduce((latest,row) => row.periodStart && row.periodStart > latest ? row.periodStart : latest,'')
+  const eligible = rows.filter(row => row.allowanceEligible && row.compatibleUnit &&
+    (row.periodStart === anchor || couldOverlap(row,anchor,ctx.asOf)))
+  const ids = new Set(eligible.map(row => row.subscription))
+  const subscriptionId = eligible[0]?.subscription
+  if (!isCloudflareSubscriptionId(subscriptionId) || ids.size !== 1) return
+  const verified = rows.filter(row => verifiesAllowanceRow(row,anchor,ctx.asOf))
+  if (!verified.length) return
+  const metricIds = [...new Set(verified.map(row => ctx.manifest.id + '.' + row.meter.includedKey))]
+  return {rows,anchor,subscriptionId,metricIds}
+}
+
 export function cloudflareWorkersBillingAllowance(readings: readonly DatedBillingReading[], accountId: string,
   ctx: ReadContext, snapshot: ProviderObservation[]) {
   const quotaAccountId = accountId.toLowerCase()
   if (!/^[a-f0-9]{32}$/.test(quotaAccountId)) return
-  const workers = readings.filter(row => row.meter.allowance !== undefined)
-  const anchor = workers.reduce((latest,row) => row.periodStart && row.periodStart > latest ? row.periodStart : latest,'')
-  const candidates = workers.filter(row => row.allowanceEligible && row.periodStart === anchor)
-  const ids = new Set(candidates.map(row => row.subscription))
-  const subscriptionId = candidates[0]?.subscription
-  if (!subscriptionId || ids.size !== 1 || !candidates.some(row => closedWithin(row,anchor,ctx.asOf))) return
+  const products = Map.groupBy(readings.filter(row => row.meter.allowance !== undefined),row => row.meter.product)
+  const candidates = [...products].flatMap(([product,rows]) => {
+    const candidate = allowanceCandidate(rows,ctx)
+    return candidate ? [{...candidate,product}] : []
+  })
+  const primary = candidates.find(candidate => candidate.product === 'workers') ??
+    (new Set(candidates.map(candidate => candidate.subscriptionId)).size === 1 ? candidates[0] : undefined)
+  if (!primary) return
+  const subscriptionId = primary.subscriptionId
+  const matching = candidates.filter(candidate => candidate.subscriptionId === subscriptionId)
+  // Retain the existing paired Workers retirement when the account subscription is ineligible.
+  const workerLimits = cloudflareWorkersPaidMeters.filter(meter => meter.product === 'workers')
+    .map(meter => ctx.manifest.id + '.' + meter.includedKey)
 
   return {
     subscriptionId,
+    ineligibleLimitIds:matching.filter(candidate => candidate.anchor === primary.anchor)
+      .flatMap(candidate => candidate.product === 'workers' ? workerLimits : candidate.metricIds),
     confirm({id,periodStart,periodEnd}: CloudflareWorkersSubscription, receipt = ctx.asOf): ConfirmedWorkersAllowance {
-      if (id !== subscriptionId || periodStart !== anchor || ctx.asOf < periodStart || ctx.asOf >= periodEnd) {
-        return {observations:snapshot}
-      }
-      // A row from a different anchor matters if its charge could overlap this subscription period.
-      const active = workers.filter(row => row.periodStart === anchor ||
-        (!row.chargeStart || row.chargeStart < periodEnd) && (!row.chargeEnd || row.chargeEnd > periodStart))
-      if (active.some(row => row.allowanceEligible && row.subscription !== subscriptionId)) return {observations:snapshot}
+      if (id !== subscriptionId || ctx.asOf < periodStart || ctx.asOf >= periodEnd) return {observations:snapshot}
 
       const details = {periodStart,periodEnd,resetAt:periodEnd,resourceId:'account/billing-period/' + periodStart,
         quotaAccountId,coverage:'account' as const,completeness:'complete' as const}
       const elapsedEnd = previousUtcDay(ctx.asOf).periodEnd
       const limits: RawMetric[] = []
       const usable = new Map<string,ClosedBillingReading[]>()
-      for (const [meter,rows] of Map.groupBy(active,row => row.meter)) {
-        const verified = rows.filter((row): row is ClosedBillingReading =>
-          row.allowanceEligible && row.periodStart === anchor && closedWithin(row,anchor,ctx.asOf))
-        if (!verified.length) continue
-        limits.push([includedId(meter),meter.allowance!,{...details,quotaLimitKind:'finite'}])
-        // Utilization requires uninterrupted charges from the anchor through the last complete UTC day.
-        if (verified.length !== rows.length) continue
-        const ordered = verified.sort((a,b) => a.chargeStart.localeCompare(b.chargeStart))
-        if (coversElapsedPeriod(ordered,anchor,elapsedEnd)) usable.set(ctx.manifest.id + '.' + meteredId(meter),ordered)
+      for (const candidate of matching) {
+        if (candidate.anchor !== periodStart) continue
+        const active = candidate.rows.filter(row => row.periodStart === periodStart || couldOverlap(row,periodStart,periodEnd))
+        if (active.some(row => row.allowanceEligible && row.compatibleUnit && row.subscription !== subscriptionId)) continue
+        for (const [meter,rows] of Map.groupBy(active,row => row.meter)) {
+          const verified = rows.filter(row => verifiesAllowanceRow(row,periodStart,ctx.asOf))
+          if (!verified.length) continue
+          limits.push([meter.includedKey!,meter.allowance!,{...details,quotaLimitKind:'finite'}])
+          // Utilization requires uninterrupted charges from the anchor through the last complete UTC day.
+          if (verified.length !== rows.length) continue
+          const ordered = verified.sort(compareChargeStarts)
+          if (coversElapsedPeriod(ordered,periodStart,elapsedEnd)) usable.set(ctx.manifest.id + '.' + meter.meteredKey,ordered)
+        }
       }
       if (!limits.length) return {observations:snapshot}
       // The ordinary meter total already requires a usable ConsumedQuantity on every row.
       const forecast: CloudflareWorkersAllowanceForecastEvidence[] = []
       const confirmed = snapshot.map(point => {
-        const rows = point.periodStart === anchor ? usable.get(point.metricId) : undefined
+        const rows = point.periodStart === periodStart ? usable.get(point.metricId) : undefined
         if (!rows) return point
         const {metricId} = point
         if (metricId === 'cloudflare.workers_standard_metered_requests' || metricId === 'cloudflare.workers_standard_metered_cpu_ms') {
-          const history = workersAllowanceHistory(rows,anchor,elapsedEnd,point.value)
+          const history = workersAllowanceHistory(rows,periodStart,elapsedEnd,point.value)
           if (history) forecast.push({metricId,history,usdPrices:rows.every(row => row.currency === 'USD')})
         }
         return {...point,...details,observedAt:receipt}

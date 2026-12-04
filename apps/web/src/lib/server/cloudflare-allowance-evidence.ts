@@ -1,21 +1,25 @@
-// Earlier collectors inferred these five limits from metering. Only the
-// Workers limits now carry bounds from a verified monthly subscription.
-const workersMeters = [['requests', 'requests'], ['cpu_ms', 'ms']] as const;
-const workersLimitId = (meter: string) => `cloudflare.workers_standard_included_${meter}`;
-const workersMeterId = (meter: string) => `cloudflare.workers_standard_metered_${meter}`;
+import { cloudflareWorkersPaidMeters } from '../../../../../packages/providers/cloudflare/workers-paid-meters.ts';
+
+const paidMeters = cloudflareWorkersPaidMeters.map(meter => ({
+  ...meter, limitId: 'cloudflare.' + meter.includedKey, meterId: 'cloudflare.' + meter.meteredKey
+}));
+
+// Hide earlier inferred allowances while preserving explicit raw exports.
 const allowanceLimitIds = [
-  ...workersMeters.map(([meter]) => workersLimitId(meter)),
+  ...paidMeters.map(meter => meter.limitId),
   'cloudflare.r2_standard_included_class_a', 'cloudflare.r2_standard_included_class_b', 'cloudflare.r2_standard_included_storage'
 ].map(id => `'${id}'`).join(',');
 const allowanceMeterIds = [
-  ...workersMeters.map(([meter]) => workersMeterId(meter)),
+  ...paidMeters.map(meter => meter.meterId),
   'cloudflare.r2_standard_metered_class_a', 'cloudflare.r2_standard_metered_class_b', 'cloudflare.r2_standard_metered_storage'
 ].map(id => `'${id}'`).join(',');
 
 function cloudflareAllowanceMetric(currentOnly: boolean) {
   const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+  const metrics = paidMeters.map(({ product, limitId, unit, allowance }) => `(
+    m.metric_id = '${limitId}' AND m.unit = '${unit}'${product === 'workers' ? '' : ` AND m.value = '${allowance}'`})`).join(' OR ');
   return `(m.metric_id NOT IN (${allowanceLimitIds}) OR (
-    (${workersMeters.map(([meter, unit]) => `(m.metric_id = '${workersLimitId(meter)}' AND m.unit = '${unit}')`).join(' OR ')})
+    (${metrics})
     AND m.kind = 'limit' AND m.source = 'api' AND m.quality = 'actual' AND m.coverage = 'account'
     AND m.completeness = 'complete' AND m.currency = ''
     AND m.resource_id = 'account/billing-period/' || m.period_start
@@ -27,9 +31,10 @@ function cloudflareAllowanceMetric(currentOnly: boolean) {
 export const visibleCloudflareAllowanceMetric = cloudflareAllowanceMetric(false);
 export const visibleCurrentCloudflareAllowanceMetric = cloudflareAllowanceMetric(true);
 
-export function verifiedCloudflareWorkersQuotaWindow(q: 'm' | 'q') {
-  const sources = workersMeters.map(([meter, unit]) => `(${q}.metric_key = '${workersMeterId(meter)}'
-    AND ${q}.source_ref = 'cloudflare.workers-paid.${meter}' AND ${q}.unit = '${unit}')`).join(' OR ');
+function verifiedCloudflareQuotaWindow(q: 'm' | 'q', meters: readonly typeof paidMeters[number][]) {
+  const sources = meters.map(({ product, meterId, unit, allowance, sourceRef }) => `(${q}.metric_key = '${meterId}'
+    AND ${q}.source_ref = '${sourceRef}' AND ${q}.unit = '${unit}'${product === 'workers' ? '' :
+      ` AND ${q}.quota_limit = '${allowance}' AND ${q}.coverage = 'complete'`})`).join(' OR ');
   return `(${q}.origin = 'provider' AND ${q}.scope = 'account' AND ${q}.scope_id = 'account'
     AND ${q}.kind = 'included' AND ${q}.limit_kind = 'finite' AND ${q}.quality = 'actual'
     AND ${q}.window_type = 'billing' AND ${q}.window_cadence = 'month'
@@ -37,7 +42,17 @@ export function verifiedCloudflareWorkersQuotaWindow(q: 'm' | 'q') {
     AND ${q}.reset_at = ${q}.window_end AND (${sources}))`;
 }
 
+const workersMeters = paidMeters.filter(meter => meter.product === 'workers');
+
+export function verifiedCloudflareWorkersQuotaWindow(q: 'm' | 'q') {
+  return verifiedCloudflareQuotaWindow(q, workersMeters);
+}
+
+export function verifiedCloudflareWorkersPaidQuotaWindow(q: 'm' | 'q') {
+  return verifiedCloudflareQuotaWindow(q, paidMeters);
+}
+
 export function visibleCloudflareAllowanceWindow(alias: 'm' | 'q') {
   return `(${alias}.origin <> 'provider' OR ${alias}.metric_key NOT IN (${allowanceMeterIds})
-    OR ${verifiedCloudflareWorkersQuotaWindow(alias)})`;
+    OR ${verifiedCloudflareWorkersPaidQuotaWindow(alias)})`;
 }

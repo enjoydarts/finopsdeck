@@ -3,7 +3,7 @@
 The tables list adapter endpoints and declared coverage. The local fixture adds one demonstration metric. Consult the [provider audits](audits/README.md) for official contract reviews and capability-level live evidence. See [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) for report scope and retention.
 
 <!-- provider-coverage:start -->
-The registry contains 100 external providers and 2,378 metric definitions. [Capability counts and verification](audits/README.md#registry-coverage)
+The registry contains 100 external providers and 2,400 metric definitions. [Capability counts and verification](audits/README.md#registry-coverage)
 <!-- provider-coverage:end -->
 
 The following provider references describe authentication, endpoint details, billing semantics, and data limits for additional services.
@@ -81,7 +81,7 @@ The registry checks the reviewed HTTPS origin, refuses redirects, caps each deco
 | [Billable Usage v1](https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/) at `GET /client/v4/accounts/{accountId}/billable-usage` | Pay-as-you-go charges grouped by product family and currency. Snapshot rows use each reported billing-cycle start. Historical rows require an exact UTC day in the source and are displayed as daily series. Daily rows can cover the same charges as cycle totals. Use one reporting grain when totaling charges. Fixed subscriptions and invoices have separate sources. | Live read with Billing Read returned charges with two cycle starts on 2026-11-30. The regression fixtures verify that both cycles are kept and dated rows match the selected day. |
 | [D1 inventory](https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/) at `GET /client/v4/accounts/{accountId}/d1/database` | All databases, 100 per API page, grouped by UUID. The inventory shows names and file sizes. A missing file size stays unknown and its previous measurement is retained. Successful listings remove deleted databases from current measurements and preserve history. | Live metadata read and fixture-tested pagination, deletes and missing sizes. |
 
-Existing Cloudflare tokens collect each source their permissions allow. The billing feed supplies cycle-to-date metered quantities for recognized Workers Standard and R2 Standard meters. Included Workers limits and reset times require an active monthly Workers Paid subscription matching the meter's account and billing cycle. Utilization additionally requires complete coverage for the meter and interval. R2 effective allowances are unavailable. [Cloudflare allowance evidence](audits/cloudflare.md#workers-paid-included-allowances)
+Existing Cloudflare tokens collect each source their permissions allow. The billing feed supplies cycle-to-date quantities for recognized Workers Standard, D1, KV and R2 Standard meters. Included limits for Workers requests and CPU time, D1 row operations, and KV key and list operations require an active monthly Workers Paid subscription matching the meter's account and billing cycle. Utilization additionally requires complete coverage for the meter and interval. R2 effective allowances are unavailable. [Cloudflare allowance evidence](audits/cloudflare.md#workers-paid-included-allowances)
 
 | Provider | Upstream rate, freshness and cost information |
 | --- | --- |

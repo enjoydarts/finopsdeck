@@ -45,12 +45,22 @@ test('only a bound, active, full monthly Workers Paid subscription confirms the 
     {...subscription,state:undefined}, {...subscription,frequency:undefined},
     {...subscription,current_period_end:undefined},
     {...subscription,current_period_end:'2026-12-15T09:00:00Z'},
+    {...subscription,current_period_end:'2026-12-30T09:00:00Z'},
     {...subscription,current_period_start:'2026-12-01T09:00:00.000001Z'},
+    {...subscription,rate_plan:{...plan,scope:undefined}},
     {...subscription,rate_plan:{...plan,is_contract:undefined}}
   ]) assert.deepEqual(await read(result),{state:'unverified'})
   for(const result of [{...subscription,id:'OTHER'}, {...subscription,id:undefined}, null]) {
     await assert.rejects(read(result),{code:'invalid_response'})
   }
+})
+
+test('Workers Paid allows calendar-month renewals through short months and rejects time drift',async()=>{
+  const lookup = (start:string,end:string) => read({...subscription,current_period_start:start,current_period_end:end},
+    new Date(Date.parse(start) + 86_400_000).toISOString());
+  assert.equal((await lookup('2028-01-31T07:30:00Z','2028-02-29T07:30:00Z')).state,'confirmed');
+  assert.equal((await lookup('2027-02-28T07:30:00Z','2027-03-31T07:30:00Z')).state,'confirmed');
+  assert.equal((await lookup('2026-12-04T11:30:00Z','2027-01-04T11:00:00Z')).state,'unverified');
 })
 
 test('Cloudflare rejects untrusted lookup targets, duplicate response keys, and maintenance deadlines are preserved',async()=>{
@@ -142,6 +152,42 @@ function chargePeriod(ChargePeriodStart:string,ChargePeriodEnd:string,ConsumedQu
     BillingPeriodStart:renewalStart,SubscriptionId:id,ServiceName:'Workers Standard',ConsumedUnit:'Requests',
     ChargePeriodStart,ChargePeriodEnd,ConsumedQuantity,PricingQuantity:1,CumulatedPricingQuantity:999,BilledCost:0}
 }
+
+test('Cloudflare checks one unambiguous D1 or KV subscription and refreshes only witnessed allowance scopes', async () => {
+  const base = chargePeriod(renewalStart,midnight(4),0)
+  const d1 = {...base,ServiceName:'D1 - Rows Read',ConsumedUnit:'rows',SubscriptionId:'D1FIXTURE'}
+  const kv = {...base,ServiceName:'worker_kv_reads',ConsumedUnit:'keys'}
+  const kvWrite = {...kv,ServiceName:'KV Writes',SubscriptionId:'KVFIXTURE'}
+  const d1Limit = 'cloudflare.d1_included_rows_read'
+  const kvLimit = 'cloudflare.kv_included_keys_read'
+  const workerLimit = 'cloudflare.workers_standard_included_requests'
+  const workerCpuLimit = 'cloudflare.workers_standard_included_cpu_ms'
+  const receipt = '2026-12-04T00:01:00.000Z'
+  async function collect(rows:object[], expectedId?:string, state:'Paid'|'Cancelled'|'Denied'='Paid') {
+    const calls:string[] = []
+    const page = await syncProviderPage('cloudflare',credentials,{kind:'snapshot',observedAt:now,receivedAt:()=>receipt},async input => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/billable-usage')) return response(rows)
+      if (!path.includes('/subscriptions/')) return new Response(null,{status:403})
+      calls.push(path)
+      return state === 'Denied' ? new Response(null,{status:403}) : response({...subscription,id:expectedId,state})
+    })
+    assert.deepEqual(calls, expectedId ? ['/client/v4/accounts/' + credentials.accountId + '/subscriptions/' + expectedId] : [])
+    return page
+  }
+  const limits = (page: Awaited<ReturnType<typeof collect>>) => page.observations.filter(point => point.kind === 'limit')
+    .map(point => [point.metricId,point.observedAt])
+  const refreshed = (page: Awaited<ReturnType<typeof collect>>) => page.refreshResourceMetrics
+    ?.find(scope => scope.resourceId === 'account')?.metricIds
+  assert.deepEqual(limits(await collect([d1],'D1FIXTURE')),[[d1Limit,receipt]])
+  assert.deepEqual(limits(await collect([kv],id)),[[kvLimit,receipt]])
+  assert.deepEqual(limits(await collect([d1,kv])),[])
+  assert.deepEqual(limits(await collect([d1,base,kv],id)),[[workerLimit,receipt],[kvLimit,receipt]])
+  assert.deepEqual(limits(await collect([kv,kvWrite,base],id)),[[workerLimit,receipt]])
+  assert.deepEqual(refreshed(await collect([d1,base,kv],id,'Cancelled')),[workerLimit,workerCpuLimit,kvLimit])
+  assert.deepEqual(refreshed(await collect([kv,kvWrite,d1],'D1FIXTURE','Cancelled')),[d1Limit])
+  assert.equal(refreshed(await collect([d1],'D1FIXTURE','Denied')),undefined)
+})
 
 function allowanceSnapshot(rows:readonly object[],observedAt=now,receivedAt?:()=>string) {
   return syncProviderPage('cloudflare',credentials,{kind:'snapshot',observedAt,receivedAt},async input=>{

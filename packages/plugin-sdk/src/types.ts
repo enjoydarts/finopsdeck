@@ -147,6 +147,11 @@ export interface CollectionPage {
   }
   /** Earlier periods from this snapshot, preserved without replacing current readings. */
   readonly historicalObservations?: readonly ProviderObservation[]
+  /** A Cloudflare billing receipt prevents using older quantities for these exact daily meters. */
+  readonly cloudflareDailyMeterBlock?: {
+    readonly reportedDate: string
+    readonly metricIds: readonly string[]
+  }
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
   /** UTC dates covered by a completed daily cost report, inclusive start and exclusive end (YYYY-MM-DD). */

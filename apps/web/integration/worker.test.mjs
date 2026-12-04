@@ -527,7 +527,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(cloudflareForm, /Manage Account → API Tokens/);
     assert.match(cloudflareForm,/data-provider-capability="billing" data-capability-state="supported" data-verification-level="beta"/);
     assert.match(cloudflareForm,/data-provider-capability="quotas" data-capability-state="supported" data-verification-level="experimental"/);
-    assert.match(cloudflareForm,/data-provider-access="billing"[\s\S]*?Pay-as-you-go[\s\S]*?Billing Read/);
+    assert.match(cloudflareForm,/data-provider-access="billing usage historicalUsage">(?:(?!<\/li>)[\s\S])*?Pay-as-you-go(?:(?!<\/li>)[\s\S])*?Billing Read/);
     assert.match(cloudflareForm,/data-existing-connection="d1-fixture"/);
     assert.match(cloudflareForm,/data-existing-connection="paused-fixture"/);
     assert.doesNotMatch(cloudflareForm,/Redis billing fixture|Scope verification fixture|Cost analytics fixture/);
@@ -2530,6 +2530,65 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(workersOutlook,/Workers allowance fixture/);
     assert.ok(workersOutlook.includes(formatAlertValue('ja','0.93','USD','money')));
 
+    const d1KvAccount = 'a1100000-0000-4000-8000-000000000006';
+    const paidMeters = [
+      ['d1_metered_rows_read','d1_included_rows_read','rows','0','25000000000','cloudflare.workers-paid.d1.rows_read'],
+      ['kv_metered_keys_read','kv_included_keys_read','count','413','10000000','cloudflare.workers-paid.kv.keys_read']
+    ];
+    await executeSql(`
+      INSERT INTO connections (id,provider_id,label,status,created_at,due_at,last_collected_at)
+        VALUES ('${d1KvAccount}','cloudflare','D1 and KV paid meter fixture','connected','${workersReadAt}',${Date.now()+3600000},'${workersReadAt}');
+      INSERT INTO quota_windows (connection_id,scope,scope_id,metric_key,kind,unit,window_type,window_cadence,origin,window_id,
+        used,quota_limit,limit_kind,window_start,window_end,reset_at,observed_at,quality,coverage,source_ref)
+        VALUES ${paidMeters.map(([meter,,unit,used,maximum,source])=>`('${d1KvAccount}','account','account','cloudflare.${meter}','included','${unit}',
+          'billing','month','provider','start:${workersWindowStart}','${used}','${maximum}','finite','${workersWindowStart}',
+          '${workersReset}','${workersReset}','${workersReadAt}','actual','complete','${source}')`).join(',')};
+      INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+        observed_at,period_start,period_end,reset_at)
+        VALUES ${paidMeters.map(([,limit,unit,,maximum])=>`('${d1KvAccount}','account/billing-period/${workersWindowStart}','cloudflare.${limit}',
+          'limit','${maximum}','${unit}','api','actual','account','complete','${workersReadAt}','${workersWindowStart}',
+          '${workersReset}','${workersReset}')`).join(',')};
+      INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+        observed_at,period_start,period_end,reported_date)
+        VALUES ${paidMeters.map(([meter,,unit,used])=>`('${d1KvAccount}','account','cloudflare.daily_${meter}','period_total','${used}',
+          '${unit}','api','actual','account','complete','${workersReadAt}','${workersDay(-1)}','${workersDay(0)}',
+          '${workersDay(-1).slice(0,10)}')`).join(',')};
+    `);
+    const paidLimitPath = '/api/v1/quotas?connectionId=' + d1KvAccount;
+    const paidLimitsResponse = await request(paidLimitPath,{authenticated:false,headers:bearer});
+    assert.equal(paidLimitsResponse.status,200);
+    const paidLimits = (await paidLimitsResponse.json()).data;
+    assert.deepEqual(paidLimits.map(row=>[row.metricId,row.unit,row.value,row.resetAt]).sort(),paidMeters.map(([,limit,unit,,maximum])=>
+      ['cloudflare.' + limit,unit,maximum,workersReset]).sort());
+    const paidLimitsMcp = await request('/mcp',{
+      authenticated:false, headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:20,method:'tools/call',params:{
+        name:'get_quotas',arguments:{connectionId:d1KvAccount}
+      }})
+    });
+    assert.equal(paidLimitsMcp.status,200);
+    assert.deepEqual((await paidLimitsMcp.json()).result.structuredContent.data,paidLimits);
+    const dkDashboard = await request('/dashboards/cloudflare?connection=' + d1KvAccount);
+    assert.equal(dkDashboard.status,200);
+    const dkDashboardHtml = await dkDashboard.text();
+    for (const [meter] of paidMeters) {
+      assert.ok(dkDashboardHtml.includes(providerText('ja','cloudflare','cloudflare.daily_' + meter)));
+    }
+    await executeSql(`INSERT INTO cloudflare_daily_meter_blocks (connection_id,metric_id,reported_date,observed_at)
+      VALUES ('${d1KvAccount}','cloudflare.daily_d1_metered_rows_read','${workersDay(-1).slice(0,10)}','${workersReadAt}');`);
+    const meterWindow = new URLSearchParams({connectionId:d1KvAccount,from:workersDay(-1),to:workersDay(1)});
+    const dkUsage = await request('/api/v1/usage?' + meterWindow,{authenticated:false,headers:bearer});
+    assert.equal(dkUsage.status,200);
+    assert.deepEqual((await dkUsage.json()).data.map(row=>row.metricId),['cloudflare.daily_kv_metered_keys_read']);
+    const dkRaw = await request('/api/v1/exports?' + meterWindow,{authenticated:false,headers:bearer});
+    assert.equal(dkRaw.status,200);
+    assert.ok((await dkRaw.json()).data.some(row=>row.metricId==='cloudflare.daily_d1_metered_rows_read' && row.value==='0'));
+    const revisedDashboard = await request('/dashboards/cloudflare?connection=' + d1KvAccount);
+    assert.equal(revisedDashboard.status,200);
+    const revisedDashboardHtml = await revisedDashboard.text();
+    assert.ok(!revisedDashboardHtml.includes(providerText('ja','cloudflare','cloudflare.daily_d1_metered_rows_read')));
+    assert.ok(revisedDashboardHtml.includes(providerText('ja','cloudflare','cloudflare.daily_kv_metered_keys_read')));
+
     const moonshotWalletId = 'a1100000-0000-4000-8000-000000000003';
     const moonshotInferenceId = 'a1100000-0000-4000-8000-000000000004';
     const moonshotPayer = 'a'.repeat(64);
@@ -2614,7 +2673,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
 
     const scopedUsage = await request('/usage');
     assert.equal(scopedUsage.status,200);
-    const allowancePanel = (await scopedUsage.text()).match(
+    const scopedUsageHtml = await scopedUsage.text();
+    const allowancePanel = scopedUsageHtml.match(
       /<section\b[^>]*aria-labelledby="allowance-forecast-title"[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.match(allowancePanel,/Resend allowance fixture/);
     assert.match(allowancePanel,/Reach newsletter fixture/);
@@ -2626,8 +2686,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     }
     assert.ok(allowancePanel.includes('https://developers.cloudflare.com/workers/platform/pricing/'));
     assert.ok(allowancePanel.includes(formatQuantity('ja','1048576','bytes')));
+    for (const [meter] of paidMeters) {
+      assert.ok(scopedUsageHtml.includes(providerText('ja','cloudflare','cloudflare.' + meter)));
+    }
     await executeSql(`
-      DELETE FROM connections WHERE id IN ('${resendAllowance}','${reachAllowance}','${workersAllowance}');
+      DELETE FROM connections WHERE id IN ('${resendAllowance}','${reachAllowance}','${workersAllowance}','${d1KvAccount}');
       DELETE FROM quota_windows WHERE connection_id = 'turso-fixture' AND metric_key = 'turso.organization_bytes_synced';
     `);
 
