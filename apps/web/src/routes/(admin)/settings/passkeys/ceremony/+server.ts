@@ -18,7 +18,8 @@ export const POST: RequestHandler = async ({ locals, request, cookies, url, getC
   if (body.step !== 'options' && body.step !== 'remove') return passkeyFailure();
   if (!await canAttemptLogin(db, 'passkey-manage:' + getClientAddress())) return passkeyFailure(429);
   if (body.step === 'remove') {
-    return await removePasskey(db, admin.canonicalOrigin, body.id, body.password, admin.accessHash) ? json({ ok: true }) : passkeyFailure();
+    return await removePasskey(db, admin.canonicalOrigin, body.id, body.password, admin.accessHash, session)
+      ? json({ ok: true }) : passkeyFailure();
   }
   const options = await beginRegistration(db, admin.canonicalOrigin, session, body.password, admin.accessHash, body.label);
   return options ? json(options) : passkeyFailure();

@@ -10,7 +10,9 @@
     'invitation.redeemed': 'team.auditInvitationRedeemed',
     'member.role_changed': 'team.auditRoleChanged',
     'member.suspended': 'team.auditMemberSuspended',
-    'member.resumed': 'team.auditMemberResumed'
+    'member.resumed': 'team.auditMemberResumed',
+    'passkey.added': 'team.auditPasskeyAdded',
+    'passkey.removed': 'team.auditPasskeyRemoved'
   } as const;
   const roleLabels = { owner: 'team.owner', admin: 'team.admin', viewer: 'team.viewer' } as const;
   const statusLabels = { active: 'team.active', suspended: 'team.suspended' } as const;

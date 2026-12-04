@@ -91,15 +91,35 @@ function isSameOriginClient(clientDataJSON: string): boolean {
 }
 
 export async function finishRegistration(db: D1Database, origin: string, session: unknown, value: unknown): Promise<boolean> {
+  if (!isToken(session)) return false;
   const pending = await consumeChallenge(db, 'register', session, origin);
   if (!pending?.label) return false;
   const credential = await verifyPasskeyRegistration(origin,pending.challenge,value);
   if (!credential) return false;
-  const saved = await db.prepare(`INSERT INTO passkeys (id, admin_id, origin, public_key, sign_count, label, created_at)
-    SELECT ?, 1, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM passkeys WHERE admin_id = 1 AND origin = ?) < ?
-    ON CONFLICT(id) DO NOTHING`).bind(credential.id, origin, credential.publicKey, credential.counter,
-    pending.label, Date.now(), origin, maxPasskeys).run();
+  const eventId = crypto.randomUUID();
+  const now = Date.now();
+  const [saved] = await db.batch([
+    bootstrapPasskeyClaim(db,eventId,'passkey.added',await digestToken(session),origin,credential.id,now),
+    db.prepare(`INSERT INTO passkeys (id,admin_id,origin,public_key,sign_count,label,created_at)
+      SELECT ?2,1,?3,?4,?5,?6,?7 FROM workspace_passkey_audit_events WHERE id=?1`)
+      .bind(eventId,credential.id,origin,credential.publicKey,credential.counter,pending.label,now)
+  ]);
   return saved.meta.changes === 1;
+}
+
+function bootstrapPasskeyClaim(db: D1Database, eventId: string, action: 'passkey.added' | 'passkey.removed',
+  sessionHash: string, origin: string, credentialId: string, now: number) {
+  const eligible = action === 'passkey.added'
+    ? `NOT EXISTS (SELECT 1 FROM passkeys WHERE id=?6)
+       AND NOT EXISTS (SELECT 1 FROM workspace_member_passkeys WHERE id=?6)
+       AND (SELECT count(*) FROM passkeys WHERE admin_id=1 AND origin=?5)<${maxPasskeys}`
+    : 'EXISTS (SELECT 1 FROM passkeys WHERE id=?6 AND origin=?5 AND admin_id=1)';
+  return db.prepare(`INSERT INTO workspace_passkey_audit_events(id,actor_id,action,target_id,outcome,created_at,target_name)
+    SELECT ?1,m.id,?2,m.id,'success',?3,m.display_name
+    FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id JOIN admin a ON a.id=s.admin_id
+    WHERE s.token_hash=?4 AND s.expires_at>CAST(unixepoch('subsec') * 1000 AS INTEGER)
+      AND m.role='owner' AND m.status='active'
+      AND a.canonical_origin=?5 AND ${eligible}`).bind(eventId,action,now,sessionHash,origin,credentialId);
 }
 
 export async function verifyPasskeyRegistration(origin: string, challenge: string, value: unknown) {
@@ -178,8 +198,15 @@ export async function verifyPasskeyAssertion(
   return updated ? stored.memberId : null;
 }
 
-export async function removePasskey(db: D1Database, origin: string, id: unknown, password: unknown, accessHash: string) {
-  if (!isBase64url(id) || !await sameToken(password, accessHash)) return false;
-  const removed = await db.prepare('DELETE FROM passkeys WHERE id = ? AND origin = ? AND admin_id = 1').bind(id, origin).run();
+export async function removePasskey(
+  db: D1Database, origin: string, id: unknown, password: unknown, accessHash: string, session: unknown
+) {
+  if (!isToken(session) || !isBase64url(id) || !await sameToken(password, accessHash)) return false;
+  const eventId = crypto.randomUUID();
+  const [removed] = await db.batch([
+    bootstrapPasskeyClaim(db,eventId,'passkey.removed',await digestToken(session),origin,id,Date.now()),
+    db.prepare(`DELETE FROM passkeys WHERE id=?2 AND origin=?3 AND admin_id=1
+      AND EXISTS (SELECT 1 FROM workspace_passkey_audit_events WHERE id=?1)`).bind(eventId,id,origin)
+  ]);
   return removed.meta.changes === 1;
 }

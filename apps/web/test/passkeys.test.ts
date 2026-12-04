@@ -45,6 +45,8 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   const password = createToken();
   const accessHash = await digestToken(password);
   const session = createToken();
+  sqlite.prepare('INSERT INTO sessions (token_hash,admin_id,expires_at) VALUES (?,1,?)')
+    .run(await digestToken(session),Date.now()+60_000);
   const enroll = () => beginRegistration(db, origin, session, password, accessHash, 'Laptop');
   assert.equal(await hasPasskey(db, origin), false);
   assert.equal(await beginRegistration(db, origin, session, createToken(), accessHash, 'Laptop'), null);
@@ -57,6 +59,7 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   const credential = key.register(reg.challenge);
   assert.equal(await finishRegistration(db, origin, createToken(), credential), false);
   assert.equal(await finishRegistration(db, origin, session, credential), true);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM workspace_passkey_audit_events WHERE action='passkey.added'").get()?.n,1);
   assert.equal(await finishRegistration(db, origin, session, credential), false);
   const second = await enroll();
   assert.ok(second);
@@ -91,8 +94,15 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   sqlite.exec('UPDATE passkey_challenges SET expires_at = 0');
   assert.equal(await finishPasskeyLogin(db, origin, expired.binding, key.authenticate(expired.options.challenge, reg.user.id, 2)), null);
   const pending = await login();
-  assert.equal(await removePasskey(db, origin, key.id, createToken(), accessHash), false);
-  assert.equal(await removePasskey(db, origin, key.id, password, accessHash), true);
+  assert.equal(await removePasskey(db, origin, key.id, createToken(), accessHash, session), false);
+  assert.equal(await removePasskey(db, origin, key.id, password, accessHash, createToken()), false);
+  assert.equal(await removePasskey(db, origin, key.id, password, accessHash, session), true);
+  const audit = sqlite.prepare('SELECT actor_id,action,target_id FROM workspace_passkey_audit_events ORDER BY created_at').all()
+    .map(row=>({...row}));
+  assert.deepEqual(audit,[
+    {actor_id:bootstrapMemberId,action:'passkey.added',target_id:bootstrapMemberId},
+    {actor_id:bootstrapMemberId,action:'passkey.removed',target_id:bootstrapMemberId}
+  ]);
   assert.equal(await finishPasskeyLogin(db, origin, pending.binding, key.authenticate(pending.options.challenge, reg.user.id, 2)), null);
   assert.equal(await hasPasskey(db, origin), false);
 });

@@ -24,8 +24,12 @@ In **Settings → Team access**, owners can change an enrolled member’s role, 
 
 Suspension invalidates the member’s browser sessions. After access is restored, the member signs in again. Role changes apply to subsequent requests. The initial owner keeps the installation recovery role, and the workspace always needs an active owner.
 
+## Manage your passkeys
+
+Open **Settings → Passkeys** to see your own registered credentials. To add another device, name the new passkey and approve with one you already use. Select **Create passkey**, then follow the browser prompt. Invited members can save up to 20 passkeys and must keep one for the current origin. Removing a credential also requires approval by one of your passkeys. The initial owner continues to use the installation access key for these changes.
+
 ## Review audit history
 
-The **Audit history** link on the team page shows the past 90 days of invitation and member changes. Events include the actor, target, time and, for member changes, the roles and statuses before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation codes and session tokens.
+The **Audit history** link on the team page shows the past 90 days of invitation, member and passkey changes. Events include the actor, target, time and, for role and status changes, the values before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation codes and session tokens.
 
-Individual recovery, additional passkeys and transfer of the initial installation ownership are follow-up work. [Team access architecture](decisions/0005-team-access.md)
+Individual recovery and transfer of the initial installation ownership are follow-up work. [Team access architecture](decisions/0005-team-access.md)

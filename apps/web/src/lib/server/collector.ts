@@ -51,6 +51,7 @@ import { accountResourceBatch, accountResourceCollection, collectAccountSnapshot
 import { workspaceInvitationCleanup } from './workspace-invitations.ts';
 import { expireMemberReauth } from './workspace-member-reauth.ts';
 import { expireMcpConsents, hasOAuthStorage } from './workspace-mcp-issuers.ts';
+import { expireMemberPasskeyChallenges, expirePasskeyAuditEvents } from './member-passkey-store.ts';
 
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
@@ -154,7 +155,9 @@ export async function runScheduler(env: Env): Promise<void> {
       SELECT token_hash FROM workspace_member_sessions WHERE expires_at<=? LIMIT 20)`).bind(now),
     ...workspaceInvitationCleanup(env.DB,now),
     expireMemberReauth(env.DB,now),
-    ...(hasOAuthStorage(env) ? [expireMcpConsents(env.DB,now)] : [])
+    ...(hasOAuthStorage(env) ? [expireMcpConsents(env.DB,now)] : []),
+    expireMemberPasskeyChallenges(env.DB,now),
+    expirePasskeyAuditEvents(env.DB,now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {

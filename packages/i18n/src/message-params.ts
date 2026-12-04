@@ -68,6 +68,7 @@ export const messageParamNames = {
   "openaiCost.range": ["max"],
   "openaiCost.retrieved": ["when"],
   "openaiCost.retryAfter": ["when"],
+  "passkeys.removeNamed": ["name"],
   "providerDashboard.billingCycleRange": ["end","start"],
   "providerDashboard.billingCycleStart": ["start"],
   "providerDashboard.connectionCount": ["count"],

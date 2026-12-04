@@ -70,13 +70,11 @@
   </form>
 </section>
 
-{#if data.usesBootstrapAccount}
 <section class="panel form-panel" aria-labelledby="passkeys-heading">
   <h2 id="passkeys-heading">{t(locale, 'passkeys.title')}</h2>
-  <p>{t(locale, 'passkeys.description')}</p>
+  <p>{t(locale, data.usesBootstrapAccount ? 'passkeys.description' : 'passkeys.memberDescription')}</p>
   <a class="button button-secondary" href="/settings/passkeys">{t(locale, 'passkeys.title')}</a>
 </section>
-{/if}
 
 {#if data.canManageTeam}
 <section class="panel form-panel" aria-labelledby="team-heading">

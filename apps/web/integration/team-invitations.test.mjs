@@ -15,6 +15,7 @@ const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
 const teamPath = '/settings/team';
 const enrollmentPath = '/join/ceremony';
 const passkeyPath = '/login/passkey';
+const personalPath = '/settings/passkeys/member-ceremony';
 const reauthPath = '/settings/team/reauth';
 const auditPath = '/settings/team/audit';
 
@@ -160,6 +161,48 @@ test('team onboarding, isolated passkey sign-in and reauthenticated member admin
     assert.ok(!JSON.stringify(audit).includes(code));
     assert.ok(!JSON.stringify(audit).includes(revokedCode));
 
+    assert.equal((await viewer.request('/settings/passkeys')).status,200);
+    assert.equal((await viewer.request('/settings/passkeys/ceremony',{json:{step:'options'}})).status,403);
+    assert.equal((await owner.request(personalPath,{json:{step:'authorize',action:'add',label:'Other actor'}})).status,403);
+    assert.equal((await viewer.request(personalPath,{json:{step:'authorize',action:'remove',id:authentic.id}})).status,400);
+    const newDevice = authenticator(origin);
+    const memberPasskey = (json,headers) => viewer.request(personalPath,{json,headers});
+    const startAdd = {step:'authorize',action:'add',label:'Second device'};
+    assert.equal((await memberPasskey(startAdd,{origin:'https://other.example'})).status,403);
+    const addAuthorization = await memberPasskey(startAdd);
+    assert.equal(addAuthorization.status,200);
+    const proofOptions = await addAuthorization.json();
+    const proofToAdd = authentic.authenticate(proofOptions.challenge,registration.user.id,2);
+    const addApproved = await memberPasskey({step:'approve',response:proofToAdd});
+    assert.equal(addApproved.status,200);
+    assert.equal((await memberPasskey({step:'approve',response:proofToAdd})).status,400);
+    const secondOptions = await addApproved.json();
+    assert.equal(secondOptions.user.id,claim.memberId);
+    assert.ok(secondOptions.excludeCredentials.some(item=>item.id===authentic.id));
+    const secondCredential = newDevice.register(secondOptions.challenge);
+    assert.equal((await memberPasskey({step:'register',response:secondCredential})).status,200);
+    assert.equal((await memberPasskey({step:'register',response:secondCredential})).status,400);
+    assert.match(await (await viewer.request('/settings/passkeys')).text(),/Second device/);
+    assert.doesNotMatch(await (await owner.request('/settings/passkeys')).text(),/Second device/);
+    const removeAuthorization = await memberPasskey({step:'authorize',action:'remove',id:newDevice.id});
+    assert.equal(removeAuthorization.status,200);
+    const removalOptions = await removeAuthorization.json();
+    const proofToRemove = newDevice.authenticate(removalOptions.challenge,registration.user.id,1);
+    assert.equal((await memberPasskey({step:'approve',response:proofToRemove,id:authentic.id})).status,200);
+    assert.equal((await memberPasskey({step:'approve',response:proofToRemove})).status,400);
+    assert.equal((await memberPasskey({step:'authorize',action:'remove',id:authentic.id})).status,400);
+    const keys = await DB.prepare('SELECT id FROM workspace_member_passkeys WHERE member_id=?').bind(claim.memberId).all();
+    assert.deepEqual(keys.results,[{id:authentic.id}]);
+    const revokedDeviceOptions = await (await stranger.request(passkeyPath,{json:{step:'options'}})).json();
+    const revokedDeviceProof = newDevice.authenticate(revokedDeviceOptions.challenge,registration.user.id,2);
+    assert.equal((await stranger.request(passkeyPath,{json:{step:'verify',response:revokedDeviceProof}})).status,400);
+    const passkeyAudit = (await DB.prepare(`SELECT action,actor_id AS actor,target_id AS target FROM workspace_passkey_audit_events
+      WHERE action LIKE 'passkey.%' ORDER BY action`).all()).results;
+    assert.deepEqual(passkeyAudit,[
+      {action:'passkey.added',actor:claim.memberId,target:claim.memberId},
+      {action:'passkey.removed',actor:claim.memberId,target:claim.memberId}
+    ]);
+
     const promotion = {memberId:claim.memberId,action:'role',role:'owner',expectedRole:'viewer',expectedStatus:'active'};
     const byKey = (actor,change,key=password) => actor.request(reauthPath,{json:{step:'accessKey',change,password:key}});
     assert.equal((await byKey(viewer,promotion)).status,403);
@@ -193,9 +236,9 @@ test('team onboarding, isolated passkey sign-in and reauthenticated member admin
     assert.equal((await verify(viewer,reviewerDevice.authenticate(unrelated.challenge,reviewerOptions.user.id,1))).status,400);
     const expired = await requestApproval();
     await DB.prepare('UPDATE workspace_member_reauth SET expires_at=0 WHERE session_hash=?').bind(viewerHash).run();
-    assert.equal((await verify(viewer,authentic.authenticate(expired.challenge,registration.user.id,2))).status,400);
+    assert.equal((await verify(viewer,authentic.authenticate(expired.challenge,registration.user.id,3))).status,400);
     const approval = await requestApproval();
-    const proof = authentic.authenticate(approval.challenge,registration.user.id,2);
+    const proof = authentic.authenticate(approval.challenge,registration.user.id,3);
     assert.equal((await verify(owner,proof)).status,400);
     assert.equal((await verify(viewer,proof)).status,200);
     assert.equal((await verify(viewer,proof)).status,400);

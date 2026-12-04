@@ -428,7 +428,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const viewerSettingsHtml=await viewerSettings.text();
     assert.match(viewerSettingsHtml,/<html lang="es" data-theme="system">/);
     assert.match(viewerSettingsHtml,/action="\?\/save"/);
-    assert.doesNotMatch(viewerSettingsHtml,/action="\?\/createToken"|href="\/settings\/(fx|diagnostics|passkeys|mcp)"/);
+    assert.match(viewerSettingsHtml,/href="\/settings\/passkeys"/);
+    assert.doesNotMatch(viewerSettingsHtml,/action="\?\/createToken"|href="\/settings\/(fx|diagnostics|mcp)"/);
     const adminSettings=await asMember(adminToken,'/settings');
     assert.equal(adminSettings.status,200);
     assert.match(await adminSettings.text(),/href="\/settings\/fx"/);
