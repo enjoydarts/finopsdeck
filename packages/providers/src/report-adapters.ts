@@ -27,7 +27,9 @@ export function openaiDailyMetrics(report: string, bucket: Record<string,unknown
   const result = singleRow(bucket.results)
   if (openaiGroupFields.some(field => result[field] != null)) throw new ProviderError('invalid_response')
   if (report === 'costs') {
-    if (result.object !== 'organization.costs.result') throw new ProviderError('invalid_response')
+    if (result.object !== 'organization.costs.result' || result.token_type != null || result.completion_window != null) {
+      throw new ProviderError('invalid_response')
+    }
     const amount = object(result.amount)
     return [['daily_cost',amount.value,{...period,currency:currency(amount.currency)}]]
   }

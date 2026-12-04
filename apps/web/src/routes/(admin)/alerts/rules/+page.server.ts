@@ -4,9 +4,9 @@ import { balanceRuleSettings, parseBalanceTarget, removeBalanceRule, saveBalance
 import { budgetRuleSettings, parseBudgetTarget, quotaAlertSettings, removeBudgetRule, saveBudgetRule, saveQuotaAlertSettings } from '$lib/server/alert-thresholds';
 import { readForm } from '$lib/server/forms';
 import { getCloudflareDailyBillingSettings, getCostAnomalyNotificationSettings, getGitHubCostAnomalySettings,
-  getMoonshotCostAnomalyConnection, getOpenRouterCostAnomalyConnection, setCloudflareCostAnomalyConnection,
+  getMoonshotCostAnomalyConnection, getOpenAICostAnomalySettings, getOpenRouterCostAnomalyConnection, setCloudflareCostAnomalyConnection,
   setCostAnomalyNotifications, setGitHubCostAnomalyConnection, setMoonshotCostAnomalyConnection,
-  setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
+  setOpenAICostAnomalyConnection, setOpenRouterCostAnomalyConnection } from '$lib/server/cost-anomaly-notification-settings';
 import { anomalyThresholdCurrencies, defaultCostAnomalyThresholds, loadCostAnomalyThresholds, removeCostAnomalyThreshold, saveCostAnomalyThreshold } from '$lib/server/cost-anomaly-thresholds';
 import { providerConnections } from '$lib/server/data';
 import type { Actions, PageServerLoad } from './$types';
@@ -19,13 +19,13 @@ export const load: PageServerLoad = async ({ locals }) => {
   const { DB } = locals.env;
   const [groups, quotas, budgets, anomalies, ociConnections, anomalyThresholds, cloudflareDailyBilling, cloudflareConnections,
     openrouterConnectionId, openrouterConnections, moonshotConnectionId, moonshotConnections,
-    github] = await Promise.all([
+    github, openai] = await Promise.all([
     balanceRuleSettings(DB), quotaAlertSettings(DB), budgetRuleSettings(DB),
     getCostAnomalyNotificationSettings(DB), providerConnections(DB, 'oci'), loadCostAnomalyThresholds(DB),
     getCloudflareDailyBillingSettings(DB), providerConnections(DB, 'cloudflare'),
     getOpenRouterCostAnomalyConnection(DB), providerConnections(DB, 'openrouter'),
     getMoonshotCostAnomalyConnection(DB), providerConnections(DB, 'moonshot'),
-    getGitHubCostAnomalySettings(DB)
+    getGitHubCostAnomalySettings(DB), getOpenAICostAnomalySettings(DB)
   ]);
   return {
     groups, quotas, budgets, anomalies, anomalyThresholds, anomalyThresholdCurrencies,
@@ -39,11 +39,23 @@ export const load: PageServerLoad = async ({ locals }) => {
     moonshotChoices: moonshotConnections.map(({ id, label }) => ({ id, label })),
     githubConnectionId: github.connectionId,
     githubChoices: github.choices,
+    openaiConnectionId: openai.connectionId,
+    openaiChoices: openai.choices,
     decimalMark: decimalMark(locals.locale)
   };
 };
 
 export const actions: Actions = {
+  saveOpenAIAnomaly: async ({ locals, request }) => {
+    const form = await readForm(request, locals.locale);
+    const [submitted, ...duplicates] = form.getAll('openAIConnectionId');
+    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    if (duplicates.length || !selection.success ||
+      !await setOpenAICostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      return fail(400, { error: 'alertRules.openAIAnomalyInvalid' as const });
+    }
+    return { success: 'settings.saved' as const };
+  },
   saveGitHubAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('githubConnection');

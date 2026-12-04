@@ -170,6 +170,27 @@ test('anomalies retain independent OCI account and latest dimension evidence wit
   assert.doesNotMatch(JSON.stringify(items),/raw response|private-source-key|oci-tenant/);
 });
 
+test('Overview links the selected OpenAI incident to its original cost review date', async () => {
+  using f = fixture();
+  const first = '10000000-0000-4000-8000-000000000003';
+  const second = '10000000-0000-4000-8000-000000000004';
+  for (const id of [first,second]) f.connect(id,{providerId:'openai'});
+  f.sqlite.prepare('UPDATE cost_anomaly_notification_settings SET openai_connection_id=? WHERE id=1').run(first);
+  const put = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,
+    opened_day,opened_at,opening_assessment,recovery_threshold,last_anomaly_day)
+    VALUES (?,?,'openai.daily_cost','EUR','2026-01-26',?,?,'8.75','2026-01-26')`);
+  const opening = JSON.stringify({kind:'spike',expected:'8.75',observed:'90.0123456789'});
+  put.run('monitored',first,observedAt,opening);
+  put.run('other',second,observedAt,opening);
+  const visible = (await f.load()).items.filter(item=>item.category==='anomaly');
+  assert.deepEqual(visible.map(({href,amount})=>({href,amount})),[{
+    href:'/costs/openai-review?connectionId='+first+'&date=2026-01-26#openai-cost-anomaly-title',
+    amount:{value:'90.0123456789',currency:'EUR',unit:'money'}
+  }]);
+  f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET openai_connection_id=NULL WHERE id=1');
+  assert.equal((await f.load()).items.filter(item=>item.category==='anomaly').length,0);
+});
+
 test('OpenRouter account anomalies link to saved Activity evidence for the opening day', async () => {
   using f = fixture();
   f.connect('router',{providerId:'openrouter'});

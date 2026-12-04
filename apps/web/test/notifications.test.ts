@@ -508,6 +508,32 @@ test('anomaly recovery and opt-out cancel only pending anomaly deliveries', asyn
   assert.deepEqual(pending(),[null,null]);
 });
 
+test('the OpenAI delivery uses native cost evidence and skips an unselected connection', async () => {
+  const {env,sqlite} = fixture('openai');
+  using close = {[Symbol.dispose]:() => sqlite.close()};
+  const connection = '10000000-0000-4000-8000-000000000003';
+  sqlite.prepare(`UPDATE connections SET id=? WHERE id='c'`).run(connection);
+  sqlite.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+    VALUES ('other','openai','Other','connected','2026-01-01',0)`);
+  sqlite.prepare('UPDATE cost_anomaly_notification_settings SET openai_connection_id=? WHERE id=1').run(connection);
+  await saveNotificationChannel(env,'slack','',slack,true);
+  await setCostAnomalyNotifications(env.DB,true);
+  const opened = '2026-12-04T12:00:00.000Z';
+  const put = sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+    opening_assessment,recovery_threshold,last_anomaly_day) VALUES (?,?,'openai.daily_cost','EUR','2026-12-02',?,?,'0.1250000001','2026-12-02')`);
+  put.run('sent',connection,opened,JSON.stringify(anomalyAssessment));
+  put.run('unselected','other',opened,JSON.stringify(anomalyAssessment));
+  const sent: string[] = [];
+  await drainNotificationOutbox(env,3,async (_url,init) => {
+    sent.push(String(JSON.parse(String(init?.body)).text));
+    return new Response(null,{status:204});
+  },()=>Date.parse(opened));
+  assert.equal(sent.length,1);
+  assert.ok(sent[0].includes(formatAlertValue('ja',anomalyAssessment.observed,'EUR','money')));
+  assert.ok(sent[0].includes('https://admin.example/costs/openai-review?connectionId='+connection+'&date=2026-12-02#openai-cost-anomaly-title'));
+  assert.ok(sent[0].includes('https://admin.example/costs?incident=sent#cost-anomaly-sent'));
+});
+
 function openOciDimension(sqlite: DatabaseSync, id: string, {
   connection = oci, tenancy = 'private tenancy', currency = 'USD', day = '2026-11-29'
 } = {}) {

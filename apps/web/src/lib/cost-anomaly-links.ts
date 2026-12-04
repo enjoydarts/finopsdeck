@@ -18,3 +18,7 @@ export function githubAnomalyEvidenceHref(connectionId: string, openedDay: strin
   });
   return '/costs?' + query + '#github-cost-anomaly-title';
 }
+
+export function openAIAnomalyEvidenceHref(connectionId: string, openedDay: string): string {
+  return '/costs/openai-review?' + new URLSearchParams({connectionId,date:openedDay}) + '#openai-cost-anomaly-title';
+}

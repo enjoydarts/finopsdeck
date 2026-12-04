@@ -18,6 +18,8 @@ import { githubOrganizationAnomalyProof, githubOrganizationAnomalyProofCtes } fr
 import { openRouterActivityMetric } from './openrouter-activity-evidence.ts';
 import { openRouterAnomalyEligible, openRouterAnomalyProof } from './openrouter-cost-anomaly-tracking.ts';
 import { moonshotAnomalyEligible, moonshotAnomalyProof } from './moonshot-cost-anomaly-tracking.ts';
+import { openAICostAnomalyDate } from './openai-cost-anomalies.ts';
+import { openAIAnomalyEligible, openAIAnomalyMetric, openAIAnomalyProof, openAIAnomalyProofCtes } from './openai-cost-anomaly-tracking.ts';
 
 const ociMetric = 'oci.daily_cost';
 const metricId = 'anthropic.daily_cost';
@@ -33,7 +35,7 @@ interface CollectionIdentity {
 }
 
 export interface CostAnomalyPending {
-  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github';
+  provider: 'anthropic' | 'oci' | 'cloudflare' | 'openrouter' | 'moonshot' | 'github' | 'openai';
   metricId: string;
   currency: string;
   sourceRecordKey: string | null;
@@ -234,18 +236,19 @@ export function costAnomalyPendingQuery(db: D1Database, now = new Date()): D1Pre
       p.pending_source_record_key AS sourceRecordKey,p.pending_billing_account_key AS billingAccountKey,
       p.pending_reported_cost AS reportedCost
     FROM cost_anomaly_progress p JOIN connections c ON c.id = p.connection_id AND c.generation = p.pending_generation
-    WHERE p.pending_day IN (?1,?2,?5) AND p.pending_token IS NOT NULL AND (
+    WHERE p.pending_day IN (?1,?2,?5,?6) AND p.pending_token IS NOT NULL AND (
       (p.metric_id='anthropic.daily_cost' AND p.currency='USD' AND p.pending_day=?1 AND ${eligibleConnection})
       OR (p.metric_id='oci.daily_cost' AND p.pending_day=?2 AND p.pending_at<=?3 AND ${selectedOci} AND ${ociAnchor} AND ${unassessedOci}
         AND ${oneOciTenancy('?3')} AND ${unchangedOciBaseline})
       OR (p.metric_id='${cloudflareAnomalyMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${cloudflareAnomalyEligible})
       OR (p.metric_id='${openRouterActivityMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${openRouterAnomalyEligible})
       OR (p.metric_id='${moonshotDailyCharge}' AND p.pending_day=?5 AND p.pending_at<=?3 AND ${moonshotAnomalyEligible})
-      OR (p.metric_id='${githubPersonalMeteredMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${githubPersonalAnomalyEligible})))
+      OR (p.metric_id='${githubPersonalMeteredMetric}' AND p.pending_day=?1 AND p.pending_at<=?3 AND ${githubPersonalAnomalyEligible})
+      OR (p.metric_id='${openAIAnomalyMetric}' AND p.pending_day=?6 AND p.pending_at<=?3 AND ${openAIAnomalyEligible})))
     SELECT * FROM eligible ORDER BY observedThrough,connectionId,currency LIMIT 1
     OFFSET (?4 % max(1,(SELECT count(*) FROM eligible)))
   `).bind(previousDay(now.getTime()),previousDay(now.getTime()-2*dayMilliseconds),checkedAt,Math.floor(now.getTime()/300_000),
-    moonshotDailyPeriod(checkedAt).reportedDate);
+    moonshotDailyPeriod(checkedAt).reportedDate,openAICostAnomalyDate(undefined,now));
 }
 
 export function nextCostAnomalyPending(db: D1Database, now = new Date()) {
@@ -343,6 +346,9 @@ const moonshotPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_
 const githubPendingEvidence = `p.pending_billing_account_key=?9 AND p.pending_source_record_key=?10
   AND p.pending_reported_cost=?11 AND ${githubPersonalAnomalyEligible}`;
 
+const openAIPendingEvidence = `p.pending_billing_account_key IS NULL AND p.pending_source_record_key=?10
+  AND p.pending_reported_cost=?11 AND ${openAIAnomalyEligible} AND ${openAIAnomalyProof}`;
+
 // Materialize the evidence separately from the write and its triggers. Provider-specific
 // receipt proofs stay out of the existing OCI and Cloudflare dimension query plans.
 function guardPending(evidence: string, extraCtes = ''): string {
@@ -389,22 +395,25 @@ type AccountReceiptProof = {proof:string;previousComparableAmount:string|null};
  */
 export async function applyCostAnomalyAssessment(
   db: D1Database, pending: CostAnomalyPending, assessment: DailyCostAnomaly,
-  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence}: {assessedAt:string;
+  {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
-    openRouterEvidence?:AccountReceiptProof;moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof}
+    openRouterEvidence?:AccountReceiptProof;moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof;
+    openAIEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
   const openrouter = pending.provider === 'openrouter';
   const moonshot = pending.provider === 'moonshot';
   const github = pending.provider === 'github';
+  const openai = pending.provider === 'openai';
   const expectedMetric = openrouter ? openRouterActivityMetric
     : moonshot ? moonshotDailyCharge : github ? githubPersonalMeteredMetric
       : pending.provider === 'cloudflare' ? cloudflareAnomalyMetric : pending.provider + '.daily_cost';
-  const eligibleDate = moonshot ? moonshotDailyPeriod(assessedAt).reportedDate
+  const eligibleDate = openai ? openAICostAnomalyDate(undefined,new Date(assessedEpoch))
+    : moonshot ? moonshotDailyPeriod(assessedAt).reportedDate
     : previousDay(assessedEpoch - (pending.provider === 'oci' ? 2 * dayMilliseconds : 0));
-  const recheckPrevious = openrouter || moonshot || github;
-  const accountEvidence = openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
+  const recheckPrevious = openrouter || moonshot || github || openai;
+  const accountEvidence = openai ? openAIEvidence : openrouter ? openRouterEvidence : github ? githubEvidence : moonshotEvidence;
   if (assessment.date !== pending.date || assessment.currency !== pending.currency || pending.metricId !== expectedMetric ||
       (recheckPrevious && (!accountEvidence || assessment.observed !== pending.reportedCost)) ||
       (pending.provider === 'cloudflare' && assessment.kind === 'unavailable' && !cloudflareProducts?.length && !cloudflareZones?.assessments.length) ||
@@ -416,14 +425,15 @@ export async function applyCostAnomalyAssessment(
     assessment.thresholds.minimumAbsoluteIncrease,assessment.thresholds.minimumRelativeIncreaseBps,
     recheckPrevious ? accountEvidence?.proof ?? null
       : pending.provider === 'oci' && dimensions ? JSON.stringify(dimensions.receipts) : null] as const;
-  const activeScope = pending.provider === 'anthropic' || openrouter
+  const activeScope = pending.provider === 'anthropic' || openrouter || openai
     ? `i.connection_id = p.connection_id AND i.metric_id = '${expectedMetric}'`
     : `i.billing_account_key = p.pending_billing_account_key AND i.metric_id = '${expectedMetric}'`;
   const organization = github && isGitHubOrganizationAnomalyKey(pending.sourceRecordKey);
   const guardedPending = github ? guardPending(
     `${githubPendingEvidence} AND ${organization ? githubOrganizationAnomalyProof : githubPersonalAnomalyProof}`,
     (organization ? githubOrganizationAnomalyProofCtes : githubPersonalAnomalyProofCtes) + ', ')
-    : guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
+    : openai ? guardPending(openAIPendingEvidence,openAIAnomalyProofCtes+', ')
+      : guardPending(moonshot ? moonshotPendingEvidence : accountPendingEvidence);
   const state = await db.prepare(`
     ${guardedPending}
     SELECT p.last_assessed_day AS lastAssessedDay, p.last_assessed_generation AS lastAssessedGeneration,

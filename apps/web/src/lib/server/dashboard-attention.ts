@@ -7,7 +7,7 @@ import { contractAmounts, isContractDate, nextContractRenewal, type ContractSche
 import { multiplyDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { providerCatalog } from '../../../../../packages/providers/src/catalog.ts';
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
-import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
+import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { quotaAlertSettings } from './alert-thresholds.ts';
 import { cloudflareAnomalyMetric } from './cloudflare-cost-anomaly-tracking.ts';
 import { paidContractLinkExists } from './contracts.ts';
@@ -117,7 +117,8 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
           ELSE c.provider_id || '.daily_cost' END
           AND i.resolved_at IS NULL AND i.acknowledged_at IS NULL AND i.opened_at <= ?2 AND i.cloudflare_product_label IS NULL
         ORDER BY i.opened_at DESC,i.id LIMIT 1)
-      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot','github')
+      WHERE c.provider_id IN ('anthropic','oci','cloudflare','openrouter','moonshot','github','openai')
+        AND (c.provider_id<>'openai' OR c.id=(SELECT openai_connection_id FROM cost_anomaly_notification_settings WHERE id=1))
       ORDER BY a.opened_at DESC,a.id LIMIT ?3`).bind(allowed,now,take).all<Incident>(),
     db.prepare(`SELECT a.id AS id,c.id AS connectionId,a.opened_at AS at,a.opened_day AS openedDay,
         CASE a.scope_kind WHEN 'service' THEN 'oci.daily_service_cost' ELSE 'oci.daily_resource_cost' END AS metricId,
@@ -171,6 +172,7 @@ async function financialAttention(db: D1Database, collectors: Map<string, Collec
     if (row.metricId === openRouterActivityMetric) href = openRouterAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === moonshotDailyCharge) href = moonshotAnomalyEvidenceHref(row.connectionId,row.openedDay);
     if (row.metricId === githubPersonalMeteredMetric) href = githubAnomalyEvidenceHref(row.connectionId,row.openedDay);
+    if (row.metricId === 'openai.daily_cost') href = openAIAnomalyEvidenceHref(row.connectionId,row.openedDay);
     return {...connectionEvidence(row.connectionId),id:'anomaly:' + row.id,category:'anomaly',severity:'warning',
       at:row.openedDay,atKind:'date',sortAt:row.at,href,
       ...(row.metricId && {metricId:row.metricId}),...(detailLabel && {detailLabel}),...safeReading(row)};

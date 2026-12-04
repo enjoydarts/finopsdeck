@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatCalendarDate, formatNumber, t, type Locale } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
-  import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
+  import { githubAnomalyEvidenceHref, moonshotAnomalyEvidenceHref, openAIAnomalyEvidenceHref, openRouterAnomalyEvidenceHref } from '$lib/cost-anomaly-links';
   import { providerText } from '$lib/providers';
   import type { CostAnomalyIncident } from '$lib/server/cost-anomaly-incidents';
 
@@ -21,12 +21,12 @@
     account:'metric.account', service:'costChanges.service', resource:'metric.resource'
   } as const;
   const moonshotReportingTimeZone = 'Asia/Shanghai';
-  const githubReportingTimeZone = 'UTC';
 
   function evidenceLink(incident: CostAnomalyIncident) {
     if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'moonshot') return moonshotAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
+    if (incident.provider === 'openai') return openAIAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
         cloudflareAnomaly: '1', cloudflareConnection: incident.connectionId, cloudflareDate: incident.openedDay
@@ -69,7 +69,7 @@
           {@const scopeLabelId = 'cost-anomaly-scope-' + incident.id}
           {@const resourceLabel = incident.resourceLabel ?? incident.resourceId}
           {@const reportingTimeZone = incident.provider === 'moonshot' ? moonshotReportingTimeZone
-            : incident.provider === 'github' ? githubReportingTimeZone : null}
+            : incident.provider === 'github' || incident.provider === 'openai' ? 'UTC' : null}
           {@const scopeKey = incident.provider === 'cloudflare' && incident.scopeKind === 'resource'
             ? 'costChanges.cloudflareZone' : scopeKeys[incident.scopeKind]}
           <tr id={'cost-anomaly-' + incident.id}>

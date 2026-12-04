@@ -43,6 +43,32 @@ export async function setOpenRouterCostAnomalyConnection(db: D1Database, id: str
   return saved !== null;
 }
 
+type OpenAIAnomalyChoice = Pick<Connection, 'id' | 'label' | 'status'>;
+
+export async function getOpenAICostAnomalySettings(db: D1Database) {
+  const { results } = await db.prepare(`
+    SELECT s.openai_connection_id AS connectionId, c.id, c.label, c.status
+    FROM cost_anomaly_notification_settings s
+    LEFT JOIN connections c ON c.provider_id = 'openai' AND (c.status <> 'paused' OR c.id = s.openai_connection_id)
+    WHERE s.id = 1 ORDER BY c.label COLLATE NOCASE, c.id
+  `).all<{ connectionId: string | null } & (OpenAIAnomalyChoice | { id: null; label: null; status: null })>();
+  return {
+    connectionId: results[0]?.connectionId ?? null,
+    choices: results.flatMap(({ id, label, status }) => id === null ? [] : [{ id, label, status }])
+  };
+}
+
+export async function setOpenAICostAnomalyConnection(db: D1Database, id: string | null): Promise<boolean> {
+  const saved = await db.prepare(`
+    UPDATE cost_anomaly_notification_settings SET openai_connection_id = ?1
+    WHERE id = 1 AND (?1 IS NULL OR EXISTS (
+      SELECT 1 FROM connections WHERE id = ?1 AND provider_id = 'openai' AND status <> 'paused'
+    ))
+    RETURNING id
+  `).bind(id).first<{ id: number }>();
+  return saved !== null;
+}
+
 export async function getMoonshotCostAnomalyConnection(db: D1Database): Promise<string | null> {
   const row = await db.prepare(`
     SELECT moonshot_connection_id AS connectionId FROM cost_anomaly_notification_settings WHERE id = 1

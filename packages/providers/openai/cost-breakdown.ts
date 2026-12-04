@@ -57,6 +57,13 @@ type CurrencyRows = Map<string,Map<string|null,OpenAiCostGroup>>
 type Report = Map<number,CurrencyRows>
 type OrganizationScope = {id?:string}
 const invalid = () => new ProviderError('invalid_response')
+export function checkedOpenAiCostOrganizationId(value:unknown,expected?:string):string|undefined {
+  if (value == null) return expected
+  if (typeof value !== 'string' || !value.length || value.length>512 || /[^\x21-\x7e]/.test(value) ||
+      (expected !== undefined && expected !== value)) throw invalid()
+  return value
+}
+
 function numeric(value:unknown) {
   if (!(value instanceof JsonNumber)) throw invalid()
   return decimal(value)
@@ -72,12 +79,8 @@ function addRow(currencies:CurrencyRows,raw:unknown,grouping:OpenAiCostGrouping|
   const row = object(raw)
   if (row.object !== 'organization.costs.result' || costDimensions.some(key=>key!==grouping && row[key]!=null) ||
       Object.keys(row).some(key=>!costFields.has(key) && row[key]!=null)) throw invalid()
-  const id = row.organization_id
-  if (id != null) {
-    if (typeof id !== 'string' || !id.length || id.length>512 || /[^\x21-\x7e]/.test(id) ||
-        (organization.id !== undefined && organization.id !== id)) throw invalid()
-    organization.id = id
-  }
+  const id = checkedOpenAiCostOrganizationId(row.organization_id,organization.id)
+  if (id !== undefined) organization.id = id
   const amount = object(row.amount)
   if (typeof amount.currency !== 'string' || !/^[a-z]{3}$/i.test(amount.currency)) throw invalid()
   const code = currency(amount.currency)

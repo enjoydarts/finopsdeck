@@ -86,6 +86,30 @@ test('a late invalid OpenAI page discards that entire source while preserving co
   }
 })
 
+test('OpenAI Costs rejects conflicting organizations and grouped amounts across pages',async () => {
+  const variants = [
+    {row:{...cost('3'),organization_id:'org-a'},valid:true},
+    {row:cost('3'),valid:true},
+    {row:{...cost('3'),organization_id:'org-b'},valid:false},
+    {row:{...cost('3'),organization_id:['org-a']},valid:false},
+    {row:{...cost('3'),token_type:'input'},valid:false},
+    {row:{...cost('3'),completion_window:'2h'},valid:false}
+  ]
+  for (const {row,valid} of variants) {
+    const {result} = collect(url => {
+      if (url.pathname === costs) return Response.json(url.searchParams.has('page')
+        ? page([bucket(first+day,[row])]) : page([bucket(first,[{...cost('2'),organization_id:'org-a'}])],'next'))
+      if (url.pathname === embeddings) return Response.json(page([bucket(end-day,[counter(1)])]))
+    })
+    const collected=await result
+    const data=[...collected.observations,...(collected.historicalObservations??[])]
+    assert.equal(collected.sources?.find(source=>source.id===costs)?.status,valid?'available':'unavailable')
+    assert.equal(Boolean(collected.completedDailyCostWindow),valid)
+    assert.equal(data.filter(point=>point.metricId==='openai.daily_cost').length,valid?2:0)
+    assert.ok(data.some(point=>point.metricId==='openai.daily_embedding_input_tokens'))
+  }
+})
+
 test('OpenAI bounds continuation requests and propagates a later-page 429 without retrying completed sources',async () => {
   const retryAfter = 'Sat, 01 Dec 2029 08:00:00 GMT'
   for (const throttled of [false,true]) {

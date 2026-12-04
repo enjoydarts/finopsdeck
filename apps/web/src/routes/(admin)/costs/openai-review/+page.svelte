@@ -25,7 +25,7 @@
 
 <header class="page-heading">
   <div>
-    <h1>{t(locale,'openaiReview.title')}</h1>
+    <h1 id="openai-cost-anomaly-title">{t(locale,'openaiReview.title')}</h1>
     <p>{t(locale,'openaiReview.scope')}</p>
   </div>
   <a class="button button-secondary" href="/costs">{t(locale,'costs.title')}</a>

@@ -4,6 +4,7 @@ import {observations,type ReadContext} from '../src/collectors.ts'
 import {openaiSpendAlerts} from '../src/budget-reports.ts'
 import {openaiUsageFields} from '../src/priority-metrics.ts'
 import {openaiDailyMetrics,openaiSpendLimit,openaiUsagePath} from '../src/report-adapters.ts'
+import {checkedOpenAiCostOrganizationId} from './cost-breakdown.ts'
 
 const secondsPerDay = 86_400
 export const openaiSnapshotDays = 31
@@ -31,6 +32,7 @@ async function dailySeries(read:Read,ctx:ReadContext,report:string,path:string,s
   const points:ProviderObservation[] = []
   const buckets = new Set<number>()
   const cursors = new Set<string>()
+  let organizationId: string | undefined
   for (;;) {
     if(cursors.size>=maxNativePages)throw new ProviderError('response_too_large')
     const page = await read(path + '?' + params)
@@ -44,6 +46,10 @@ async function dailySeries(read:Read,ctx:ReadContext,report:string,path:string,s
       buckets.add(timestamp)
       const period = {periodStart:new Date(timestamp * 1000).toISOString(),periodEnd:new Date((timestamp + secondsPerDay) * 1000).toISOString()}
       const values = openaiDailyMetrics(report,bucket,period)
+      if (report === 'costs' && Array.isArray(bucket.results) && bucket.results.length) {
+        const row = object(bucket.results[0])
+        organizationId = checkedOpenAiCostOrganizationId(row.organization_id,organizationId)
+      }
       if (values.length) points.push(...observations(ctx,values))
     }
     if (!page.has_more) {

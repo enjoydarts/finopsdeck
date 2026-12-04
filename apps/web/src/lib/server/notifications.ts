@@ -2,6 +2,7 @@ import { decryptCredentials, encryptCredentials } from '../../../../../packages/
 import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '../../../../../packages/i18n/src/index.ts';
 import { findProvider, providerText } from '../../../../../packages/providers/src/public.ts';
 import { formatAlertValue, formatQuotaThreshold } from '../alert-values.ts';
+import { openAIAnomalyEvidenceHref } from '../cost-anomaly-links.ts';
 import { loadDeliverableContractReminder } from './contract-reminders.ts';
 import { formatScheduledReport, type ReportSnapshot } from './scheduled-report-data.ts';
 import type { ReportCadence } from './scheduled-reports.ts';
@@ -107,6 +108,7 @@ interface ClaimedDelivery {
   encrypted: string;
   locale: Locale;
   providerId: string | null;
+  connectionId: string | null;
   observedAt: string | null;
   origin: string;
   timeZone: string;
@@ -163,6 +165,8 @@ function deliveryMessage(job: ClaimedDelivery): string {
       t(job.locale, 'anomaly.expected') + ' · ' + money(threshold),
       t(job.locale, 'anomaly.observed') + ' · ' + money(amount),
       formatCalendarDate(job.locale, job.anomalyDay) + ' (' + reportingTimeZone + ')',
+      ...(job.metricId==='openai.daily_cost' && job.connectionId
+        ? [job.origin+openAIAnomalyEvidenceHref(job.connectionId,job.anomalyDay)] : []),
       anomalyLink(job.origin, job.anomalyId)
     ].join('\n');
   }
@@ -223,7 +227,7 @@ export async function drainNotificationOutbox(
     try {
       job = await db.prepare(`
         SELECT n.kind, n.revision, n.encrypted, o.locale, o.contract_reminder_id AS contractReminderId,
-          o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId,
+          o.oci_dimension_incident_id AS ociDimensionIncidentId, c.provider_id AS providerId, c.id AS connectionId,
           o.scheduled_report_cadence AS scheduledReportCadence, o.scheduled_report_payload AS scheduledReportPayload,
           COALESCE(a.kind, v.kind) AS alertKind, COALESCE(d.metric_id, v.metric_id, i.metric_id) AS metricId,
           COALESCE(d.currency, NULLIF(v.currency, ''), i.currency) AS currency,
@@ -294,12 +298,19 @@ export async function drainNotificationOutbox(
         `).bind(id, token, job.revision).first();
         if (!deliverable) continue;
       } else if (job.anomalyId !== null) {
-        const deliverable = await db.prepare(`SELECT 1 FROM notification_outbox o
+        const deliverable = await db.prepare(`SELECT (i.metric_id<>'openai.daily_cost' OR EXISTS (
+          SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.openai_connection_id
+          WHERE s.id=1 AND s.enabled=1 AND c.id=i.connection_id AND c.provider_id='openai' AND c.status<>'paused'
+        )) AS monitored FROM notification_outbox o
           JOIN notification_channels n ON n.kind=o.channel AND n.enabled=1 AND n.revision=?
           JOIN cost_anomaly_incidents i ON i.id=o.anomaly_incident_id AND i.resolved_at IS NULL
           WHERE o.id=? AND o.lease_token=? AND o.state='pending'
-        `).bind(job.revision,id,token).first();
+        `).bind(job.revision,id,token).first<{monitored:number}>();
         if (!deliverable) continue;
+        if (deliverable.monitored!==1) {
+          await db.prepare(`DELETE FROM notification_outbox WHERE id=? AND lease_token=? AND state='pending'`).bind(id,token).run();
+          continue;
+        }
       }
       if (requiresConfirmation) {
         const delivery = await deliverScheduledWebhook(job.kind, endpoint, message, request, clock);

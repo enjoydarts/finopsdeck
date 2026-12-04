@@ -4,7 +4,7 @@ import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRe
 import { projectRulesAt } from './project-history.ts';
 import { activeOpenRouterLedgerDay, isOpenRouterLedgerAmount, openRouterActivityMetric, openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
-const reportLimit = 512;
+export const dailyCostReportLimit = 512;
 const detailLimit = 2500;
 const previewServiceLimit = 384;
 const previewSnapshotBytes = 2 * 1024 * 1024;
@@ -61,8 +61,61 @@ export type DailyCostEvidenceReport = {
   {state: UnavailableState; connection: Connection | null}
 );
 
+type DailyCostProvider = 'oci' | 'anthropic' | 'openai' | 'openrouter';
+
+// Both the account review and the scheduled write guard must rank all native currencies before
+// deciding which receipt is comparable. The caller supplies scope(count,id) and SQL expressions.
+export function dailyCostLedgerCtes(provider:DailyCostProvider,
+  {metric,start,through,end,mapping,ref,exclude=''}: {
+    metric:string;start:string;through:string;end:string;mapping:string;ref:string;exclude?:string
+  }) {
+  const oci = provider === 'oci', openai = provider === 'openai', openrouter = provider === 'openrouter';
+  const reportGate = oci
+    ? `m.billing_account_key IS NOT NULL
+      AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
+      AND m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
+      AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts empty
+        WHERE empty.connection_id = m.connection_id AND empty.charge_day = substr(m.charge_period_start,1,10)
+          AND empty.observed_at BETWEEN m.observed_at AND ${through})`
+    : openai ? `m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
+      AND COUNT(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) = 1
+      AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
+        WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
+          AND absent.observed_at BETWEEN m.observed_at AND ${through})`
+    : openrouter ? `m.billing_account_key IS NULL
+      AND m.source_record_key=json_array('${openRouterActivityMetric}','account','USD',m.charge_period_start,m.charge_period_end)
+      AND ${activeOpenRouterLedgerDay(through)}` : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
+  const revisionOrder = provider === 'anthropic'
+    ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
+  const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
+
+  return `inputs AS ${openai ? 'MATERIALIZED' : ''} (
+      SELECT m.rowid AS receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.metric_id,
+        m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
+      FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
+      WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
+        AND m.metric_id = ${metric} AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
+        ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
+        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
+        AND m.observed_at BETWEEN ${start} AND ${through}
+        AND m.charge_period_start >= ${start} AND m.charge_period_start < ${end}
+        ${exclude}
+        AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
+        AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
+        AND m.charge_period_end <= m.observed_at
+      ${openai ? `LIMIT ${dailyCostReportLimit + 1}` : ''}
+    ), ranked AS (
+      SELECT m.receipt,m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
+        strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
+        CASE WHEN m.mapping_version = ${mapping} AND m.source_ref = ${ref} AND m.completeness = 'complete'
+          AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
+        DENSE_RANK() OVER (PARTITION BY m.billing_currency,m.charge_period_start ORDER BY ${revisionOrder}) AS revision
+      FROM inputs m
+    )`;
+}
+
 export async function loadDailyCostEvidence(db: D1Database, options: {
-  provider: 'oci' | 'anthropic' | 'openai' | 'openrouter'; start: string; end: string; observedThrough: string;
+  provider: DailyCostProvider; start: string; end: string; observedThrough: string;
   exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
 }): Promise<DailyCostEvidenceReport> {
   const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId} = options;
@@ -72,25 +125,6 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
   const empty = (state: UnavailableState, connection: Connection | null = null) =>
     ({state,connection,rows:[],currencies:[]});
   const sourceRef = oci ? ociCostAnalysisRef : openai ? openaiOrganizationCostRef : openrouter ? openRouterActivitySourceRef : anthropicAnalyticsCostRef;
-  const reportGate = oci
-    ? `m.billing_account_key IS NOT NULL
-      AND strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'+2 days') <= m.observed_at
-      AND m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
-      AND NOT EXISTS (SELECT 1 FROM oci_cost_empty_receipts empty
-        WHERE empty.connection_id = m.connection_id AND empty.charge_day = substr(m.charge_period_start,1,10)
-          AND empty.observed_at BETWEEN m.observed_at AND ?6)`
-    : openai ? `m.observed_at = MAX(m.observed_at) OVER (PARTITION BY m.charge_period_start)
-      AND COUNT(*) OVER (PARTITION BY m.charge_period_start,m.observed_at) = 1
-      AND NOT EXISTS (SELECT 1 FROM openai_daily_cost_absences absent
-        WHERE absent.connection_id = m.connection_id AND absent.charge_day = substr(m.charge_period_start,1,10)
-          AND absent.observed_at BETWEEN m.observed_at AND ?6)`
-    : openrouter ? `m.billing_account_key IS NULL
-      AND m.source_record_key=json_array('${openRouterActivityMetric}','account','USD',m.charge_period_start,m.charge_period_end)
-      AND ${activeOpenRouterLedgerDay('?6')}` : 'm.source_revision BETWEEN m.charge_period_end AND m.observed_at';
-  const revisionOrder = provider === 'anthropic'
-    ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
-  const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
-
   const projectParameter = connectionId === undefined ? '?10' : '?11';
   const rules = projectId !== undefined
     ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',2,projectParameter)} ELSE '[]' END`
@@ -104,38 +138,17 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     WITH accounts AS (SELECT id,label FROM connections WHERE provider_id = ?1
       ${connectionId === undefined ? '' : 'AND id = ?10'} ORDER BY id LIMIT 2),
     scope AS (SELECT count(*) AS count,MIN(id) AS id FROM accounts),
-    inputs AS ${openai ? 'MATERIALIZED' : ''} (
-      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.metric_id,
-        m.charge_period_start,m.charge_period_end,m.mapping_version,m.source_ref,m.completeness,m.billed_cost,m.reported_cost,m.source_revision
-      FROM scope s CROSS JOIN cost_records m INDEXED BY ${index}
-      WHERE s.count = 1 AND m.connection_id = s.id AND m.resource_id IS NULL
-        AND m.metric_id = ?4 AND m.source_type = 'provider_api' AND m.scope = 'account' AND m.grain = 'daily'
-        ${openai ? "AND m.metric_id = 'openai.daily_cost'" : ''}
-        AND m.billing_currency GLOB '[A-Z][A-Z][A-Z]' ${provider === 'anthropic' || openrouter ? "AND m.billing_currency = 'USD'" : ''}
-        AND m.observed_at BETWEEN ?5 AND ?6
-        AND m.charge_period_start >= ?5 AND m.charge_period_start < ?7
-        AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)
-        AND substr(m.charge_period_start,11) = 'T00:00:00.000Z'
-        AND m.charge_period_end = strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_start,'+1 day')
-        AND m.charge_period_end <= m.observed_at
-      ${openai ? `LIMIT ${reportLimit + 1}` : ''}
-    ), ranked AS (
-      SELECT m.connection_id,m.source_record_key,m.billing_account_key,m.billing_currency,m.observed_at,m.charge_period_start,m.charge_period_end,
-        strftime('%Y-%m-%dT%H:%M:%fZ',m.charge_period_end,'-0.001 seconds') AS cutoff,
-        CASE WHEN m.mapping_version = ?2 AND m.source_ref = ?3 AND m.completeness = 'complete'
-          AND m.billed_cost IS NULL AND ${reportGate} THEN m.reported_cost END AS amount,
-        DENSE_RANK() OVER (PARTITION BY m.billing_currency,m.charge_period_start ORDER BY ${revisionOrder}) AS revision
-      FROM inputs m
-    )
+    ${dailyCostLedgerCtes(provider,{metric:'?4',start:'?5',through:'?6',end:'?7',mapping:'?2',ref:'?3',
+      exclude:'AND (m.charge_period_start < ?8 OR m.charge_period_start >= ?9)'})}
     SELECT s.count AS accountCount,a.id AS connectionId,a.label AS connectionLabel,r.billing_account_key AS billingAccountKey,
-      ${openai ? `(SELECT COUNT(*) > ${reportLimit} FROM inputs)` : '0'} AS inputOverflow,
+      ${openai ? `(SELECT COUNT(*) > ${dailyCostReportLimit} FROM inputs)` : '0'} AS inputOverflow,
       r.source_record_key AS sourceRecordKey,
       substr(r.charge_period_start,1,10) AS date,r.billing_currency AS currency,r.amount,r.observed_at AS observedAt,
       r.charge_period_start AS chargeStart,r.charge_period_end AS chargeEnd,
       ${rules} AS rules
     FROM scope s LEFT JOIN accounts a ON a.id = s.id AND s.count = 1
       LEFT JOIN ranked r ON r.revision = 1
-    ORDER BY r.charge_period_start,r.billing_currency LIMIT ${reportLimit + 1}
+    ORDER BY r.charge_period_start,r.billing_currency LIMIT ${dailyCostReportLimit + 1}
   `).bind(provider,provider + (openrouter ? '/2' : '/1'),sourceRef,openrouter ? openRouterActivityMetric : provider + '.daily_cost',midnight(start),observedThrough,
     midnight(end),midnight(exclude?.start ?? end),midnight(exclude?.end ?? end),...(connectionId === undefined ? [] : [connectionId]),
     ...(projectId === undefined ? [] : [projectId])).all<LedgerRow>();
@@ -146,7 +159,7 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     return empty('ambiguous_scope');
   }
   const connection = {id:account.connectionId!,label:account.connectionLabel!};
-  if (account.inputOverflow || results.length > reportLimit) return empty('too_many',connection);
+  if (account.inputOverflow || results.length > dailyCostReportLimit) return empty('too_many',connection);
 
   const byDay = Map.groupBy(results,row => JSON.stringify([row.date,row.currency]));
   const rows: DailyCostReading[] = [...byDay.values()].flatMap(([row,duplicate]) => !row || duplicate || row.amount === null ||

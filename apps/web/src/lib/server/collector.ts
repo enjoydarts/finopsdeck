@@ -19,6 +19,7 @@ import { getBackfill, historyDate, nextHistoryDate } from './history.ts';
 import { ociCostDetailReceiptWrites } from './oci-cost-detail-receipts.ts';
 import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
+import { loadOpenAICostIncidentAssessment, openAICostAnomalyPendingWrites } from './openai-cost-anomaly-tracking.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { runOpenRouterCatalogMonitor } from './openrouter-catalog-prices.ts';
 import { loadOpenRouterCostIncidentAssessment } from './openrouter-cost-anomalies.ts';
@@ -217,6 +218,10 @@ export async function runScheduler(env: Env): Promise<void> {
           ? loadGitHubOrganizationCostIncidentAssessment : loadGitHubPersonalCostIncidentAssessment;
         const report = await loadAssessment(env.DB,pending,scheduledAt);
         if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,githubEvidence:report});
+        else await discardCostAnomalyPending(env.DB,pending);
+      } else if (pending.provider === 'openai') {
+        const report = await loadOpenAICostIncidentAssessment(env.DB,pending,scheduledAt);
+        if (report) await applyCostAnomalyAssessment(env.DB,pending,report.account,{assessedAt,openAIEvidence:report});
         else await discardCostAnomalyPending(env.DB,pending);
       } else {
         const report = await loadCurrentCostAnomalies(env.DB,scheduledAt,pending.observedThrough);
@@ -755,7 +760,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
   writes.push(...(target.providerId === 'moonshot' ? await moonshotBillingWrites(DB,job,page,records,job.observedAt,scanStartedAt) :
     costRecordWrites(DB,job,records)),
-    ...(openai ? openaiCostAbsenceWrites(DB,job,page,records,job.observedAt) : []),
+    ...(openai ? [
+      ...openaiCostAbsenceWrites(DB,job,page,records,job.observedAt),
+      ...openAICostAnomalyPendingWrites(DB,job,page,records,job.observedAt)
+    ] : []),
     ...(target.providerId === 'openrouter' ? [
       ...openRouterActivityWrites(DB,job,page,records),...openRouterCostAnomalyPendingWrites(DB,job,page)
     ] : []),

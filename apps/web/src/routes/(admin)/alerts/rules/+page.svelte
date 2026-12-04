@@ -8,6 +8,7 @@
   let locale = $derived(data.locale);
   let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
   let githubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
+  let openaiConnection = $derived(data.openaiChoices.find(({ id }) => id === data.openaiConnectionId));
   const billingTimeZone = 'UTC';
   const cloudflareBillingStates = {
     running: 'history.pending',
@@ -126,6 +127,31 @@
       </div>
     </dl>
   {/if}
+  <form method="POST" action="?/saveOpenAIAnomaly" class="stack-form mt-6"
+    aria-label={t(locale, 'alertRules.openAIAnomalyConnection')}>
+    <label class="field">
+      <span>{t(locale, 'alertRules.openAIAnomalyConnection')}</span>
+      <select name="openAIConnectionId" value={openaiConnection?.id ?? ''}
+        aria-describedby={openaiConnection?.status === 'paused' ? 'openai-anomaly-explanation openai-anomaly-paused' : 'openai-anomaly-explanation'}>
+        <option value="">{t(locale, 'alertRules.openAIAnomalyNone')}</option>
+        {#each data.openaiChoices as connection (connection.id)}
+          <option value={connection.id} disabled={connection.status === 'paused'}>
+            {connection.label}{connection.status === 'paused' ? ' · ' + t(locale, 'connections.statusPaused') : ''}
+          </option>
+        {/each}
+      </select>
+    </label>
+    <p class="page-description" id="openai-anomaly-explanation">{t(locale, 'alertRules.openAIAnomalyDescription')}</p>
+    {#if openaiConnection?.status === 'paused'}
+      <p class="panel-note" id="openai-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
+    {/if}
+    <div class="flex flex-wrap gap-2">
+      <button type="submit" class="button button-primary">{t(locale, 'common.save')}</button>
+      <a class="button button-secondary" href={openaiConnection
+        ? '/costs/openai-review?connectionId=' + encodeURIComponent(openaiConnection.id)
+        : '/costs/openai-review'}>{t(locale, 'openaiReview.title')}</a>
+    </div>
+  </form>
   <form method="POST" action="?/saveOpenRouterAnomaly" class="stack-form mt-6"
     aria-label={t(locale, 'alertRules.openRouterAnomalyConnection')}>
     <label class="field">
