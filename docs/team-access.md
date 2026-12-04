@@ -10,6 +10,8 @@ One FinOpsDeck installation is one workspace. The initial setup administrator is
 
 The initial owner can use their installation access key and enroll a passkey in **Settings → Passkeys**. Any active owner can approve an MCP client on an instance with OAuth enabled. Provider credentials stay in encrypted storage. [Operations](operations.md) · [REST and MCP](api.md) · [MCP authorization](mcp-oauth.md)
 
+Any active owner can use browser authorization for providers that offer it in the connection wizard. Complete authorization in the same signed-in browser session on the configured instance origin. Starting in a different browser, signing out, or losing the owner role requires a fresh authorization. Admins can use the provider's manual credentials setup where available.
+
 ## Invite a teammate
 
 1. In **Settings → Team access**, enter the recipient’s name and select **Admin** or **Viewer**.

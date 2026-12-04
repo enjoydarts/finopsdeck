@@ -61,7 +61,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const setupFields=fields.filter(({id})=>outbound?.setupFields?.includes(id)).map(field=>({
     ...field,label:providerText(locals.locale,provider.id,field.labelKey),maxLength:80
   }));
-  const browserAuthorization = outbound ? {
+  const browserAuthorization = locals.member?.role === 'owner' && outbound ? {
     action: outbound.setupAction ?? '?/oauth',
     description: t(locals.locale, outbound.setupDescriptionKey),
     fields: [...setupFields,...(client ? [

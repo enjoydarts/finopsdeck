@@ -20,6 +20,77 @@ export class OAuthTokenThrottled extends ProviderError {
   }
 }
 type Values = Record<string, string>;
+const statementTime = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+
+interface OAuthOwnerSession {
+  session_hash: string;
+  owner_id: string;
+  owner_epoch: number;
+  origin: string;
+}
+
+interface ConnectionTarget {
+  connection_id: string;
+  expected_generation: number | null;
+  label: string;
+}
+
+type Attempt = ConnectionTarget & OAuthOwnerSession;
+
+const activeOwnerSession = `FROM outbound_oauth_owner_sessions
+  WHERE token_hash=? AND owner_id=? AND owner_epoch=? AND origin=? AND expires_at>${statementTime}`;
+
+function ownerSessionParameters(owner: OAuthOwnerSession) {
+  return [owner.session_hash,owner.owner_id,owner.owner_epoch,owner.origin] as const;
+}
+
+export async function findOAuthOwnerSession(db: D1Database, session: unknown, origin: string) {
+  if (!isToken(session)) throw invalid();
+  const owner = await db.prepare(`SELECT token_hash AS session_hash,owner_id,owner_epoch,origin
+    FROM outbound_oauth_owner_sessions WHERE token_hash=? AND origin=? AND expires_at>${statementTime} LIMIT 1`)
+    .bind(await digestToken(session),origin).first<OAuthOwnerSession>();
+  if (!owner) throw invalid();
+  return owner;
+}
+
+export async function savePendingOAuthAttempt(env: Env, attempt: Attempt,
+  issuer: string, callbackPath: string, values: Values, replace = true) {
+  const state = createToken();
+  const stateHash = await digestToken(state);
+  const redirectUri = attempt.origin + callbackPath;
+  const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1,'oauth-state:'+stateHash,values);
+  const db = env.DB;
+  const [, saved] = await db.batch([
+    db.prepare(`DELETE FROM outbound_oauth_attempts WHERE expires_at<=${statementTime}`),
+    db.prepare(`INSERT INTO outbound_oauth_attempts
+        (state_hash,session_hash,connection_id,expected_generation,label,issuer,redirect_uri,encrypted,expires_at,owner_id,owner_epoch)
+      SELECT ?,token_hash,?,?,?,?,?,?,${statementTime}+600000,owner_id,owner_epoch ${activeOwnerSession}
+      AND (SELECT COUNT(*) FROM outbound_oauth_attempts)<16
+      ON CONFLICT(session_hash,connection_id) DO UPDATE SET state_hash=excluded.state_hash,
+        expected_generation=excluded.expected_generation,label=excluded.label,issuer=excluded.issuer,
+        redirect_uri=excluded.redirect_uri,encrypted=excluded.encrypted,expires_at=excluded.expires_at,
+        owner_id=excluded.owner_id,owner_epoch=excluded.owner_epoch WHERE ?`)
+      .bind(stateHash,attempt.connection_id,attempt.expected_generation,attempt.label,issuer,redirectUri,encrypted,
+        ...ownerSessionParameters(attempt),replace ? 1 : 0)
+  ]);
+  if (!saved?.meta.changes) throw new ProviderError('rate_limited');
+  return state;
+}
+
+export async function consumePendingOAuthAttempt(env: Env, session: string, state: string, callback: URL, issuer: string) {
+  const stateHash = await digestToken(state);
+  const attempt = await env.DB.prepare(`DELETE FROM outbound_oauth_attempts AS attempt
+    WHERE state_hash=? AND session_hash=? AND issuer=? AND redirect_uri=? AND expires_at>${statementTime}
+    AND EXISTS(SELECT 1 FROM outbound_oauth_owner_sessions s WHERE s.token_hash=attempt.session_hash
+      AND s.owner_id=attempt.owner_id AND s.owner_epoch=attempt.owner_epoch AND s.origin=? AND s.expires_at>${statementTime})
+    RETURNING session_hash,owner_id,owner_epoch,connection_id,expected_generation,label,encrypted`)
+    .bind(stateHash,await digestToken(session),issuer,callback.origin+callback.pathname,callback.origin)
+    .first<Omit<Attempt,'origin'> & {encrypted:string}>();
+  if (!attempt) throw invalid();
+  const {encrypted,...ownerAndTarget} = attempt;
+  return { attempt:{...ownerAndTarget,origin:callback.origin},
+    values:await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1,'oauth-state:'+stateHash,encrypted) };
+}
 
 export function oauthToken(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9._~+/-]{1,4096}={0,2}$/.test(value);
@@ -67,16 +138,10 @@ export async function beginOAuthAttempt(
   clientState?:string
 ) {
   if (!isToken(session) || label.length > 80) throw invalid();
-  const canonical = await env.DB.prepare('SELECT canonical_origin FROM admin WHERE id=1').first<string>(
-    'canonical_origin'
-  );
-  if (
-    !canonical ||
-    origin !== canonical ||
-    !(new URL(canonical).protocol === 'https:' || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(canonical))
-  )
-    throw invalid();
-  const redirectUri = canonical + '/oauth/callback/' + provider.id;
+  const owner = await findOAuthOwnerSession(env.DB,session,origin);
+  if (!(new URL(owner.origin).protocol === 'https:' || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(owner.origin))) throw invalid();
+  const callbackPath = '/oauth/callback/' + provider.id;
+  const redirectUri = owner.origin + callbackPath;
   const connectionId = reconnectId ?? crypto.randomUUID();
   const current = reconnectId
     ? await env.DB.prepare(
@@ -94,9 +159,9 @@ export async function beginOAuthAttempt(
   const client = await clientForRedirect(redirectUri,previous);
   const {clientId,clientSecret} = typeof client === 'string' ? {clientId:client,clientSecret:undefined} : client;
   const verifier = createToken();
-  const state = createToken();
-  const stateHash = await digestToken(state);
-  const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, 'oauth-state:' + stateHash, {
+  const state = await savePendingOAuthAttempt(env,{
+    ...owner,connection_id:connectionId,expected_generation:current?.generation ?? null,label:label.trim() || provider.name
+  },provider.issuer,callbackPath,{
     verifier,
     clientId,
     ...(clientSecret ? { clientSecret } : {}),
@@ -104,38 +169,10 @@ export async function beginOAuthAttempt(
     ...(expectedAccount ? { expectedAccount } : {}),
     ...(provider.id==='pagerduty'&&previous?.site?{previousSite:previous.site}:{})
   });
-  const now = Date.now();
-  const [, saved] = await env.DB.batch([
-    env.DB.prepare('DELETE FROM outbound_oauth_attempts WHERE expires_at<=?').bind(now),
-    env.DB.prepare(
-      `INSERT INTO outbound_oauth_attempts(state_hash,session_hash,connection_id,expected_generation,label,issuer,redirect_uri,encrypted,expires_at)
-      SELECT ?,token_hash,?,?,?,?,?,?,? FROM sessions WHERE token_hash=? AND expires_at>? AND (SELECT COUNT(*) FROM outbound_oauth_attempts)<16
-      ON CONFLICT(session_hash,connection_id) DO UPDATE SET state_hash=excluded.state_hash, expected_generation=excluded.expected_generation,
-      encrypted=excluded.encrypted, expires_at=excluded.expires_at`
-    ).bind(
-      stateHash,
-      connectionId,
-      current?.generation ?? null,
-      label.trim() || provider.name,
-      provider.issuer,
-      redirectUri,
-      encrypted,
-      now + 600_000,
-      await digestToken(session),
-      now
-    )
-  ]);
-  if (!saved?.meta.changes) throw new ProviderError('rate_limited');
   return {client_id: clientId, redirect_uri: redirectUri, response_type: 'code', state,
     code_challenge: await digestToken(verifier), code_challenge_method: 'S256'};
 }
 
-interface Attempt {
-  connection_id: string;
-  expected_generation: number | null;
-  label: string;
-  encrypted: string;
-}
 export async function consumeOAuthAttempt(
   provider: ProviderIdentity, env: Env, session: unknown, callback: URL, requireIssuer: boolean
 ) {
@@ -151,31 +188,18 @@ export async function consumeOAuthAttempt(
       !(provider.responseIssuers?.has(callbackIssuer) ?? callbackIssuer===provider.issuer)))
   )
     throw invalid();
-  const stateHash = await digestToken(state);
-  const now = Date.now();
-  const attempt = await env.DB.prepare(
-    `DELETE FROM outbound_oauth_attempts WHERE state_hash=? AND session_hash=?
-    AND EXISTS(SELECT 1 FROM sessions s WHERE s.token_hash=session_hash AND s.expires_at>?)
-    AND expires_at>? AND issuer=? AND redirect_uri=? RETURNING connection_id,expected_generation,label,encrypted`
-  )
-    .bind(stateHash, await digestToken(session), now, now, provider.issuer, callback.origin + callback.pathname)
-    .first<Attempt>();
-  if (!attempt) throw invalid();
+  const {attempt,values} = await consumePendingOAuthAttempt(env,session,state,callback,provider.issuer);
   if (params.has('error')) return null;
   const code = params.get('code');
   if (!oauthToken(code)) throw invalid();
-  const { verifier, clientId, clientSecret, expectedAccount, clientState, previousSite } = await decryptCredentials(
-    env.DATA_ENCRYPTION_KEY_V1,
-    'oauth-state:' + stateHash,
-    attempt.encrypted
-  );
+  const { verifier, clientId, clientSecret, expectedAccount, clientState, previousSite } = values;
   if (!isToken(verifier) || !clientId) throw invalid();
   return { attempt, clientId, clientSecret, expectedAccount, clientState, previousSite, params: {
     grant_type: 'authorization_code', code, redirect_uri: callback.origin + callback.pathname, code_verifier: verifier
   }};
 }
 
-export async function saveOAuthGrant(env: Env, provider: ProviderIdentity, attempt: Attempt, values: Values,
+export async function saveOAuthGrant(env: Env, provider: Pick<ProviderIdentity,'id'> | {id:'github'}, attempt: Attempt, values: Values,
   revokeReplaced?: (previous: Values) => Promise<boolean>) {
   const now = Date.now();
   const id = attempt.connection_id;
@@ -183,26 +207,28 @@ export async function saveOAuthGrant(env: Env, provider: ProviderIdentity, attem
   const db = env.DB;
   const generation = attempt.expected_generation;
   const create = generation === null;
+  const authority = ownerSessionParameters(attempt);
+  const authorized = `EXISTS(SELECT 1 ${activeOwnerSession})`;
   const statements = create
     ? [
         db
           .prepare(
             `INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-    SELECT ?, ?,?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`
+    SELECT ?, ?,?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ? AND ${authorized}`
           )
-          .bind(id, provider.id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
-        db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
+          .bind(id, provider.id, attempt.label, new Date(now).toISOString(), now, connectionLimit,...authority),
+        db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=? AND changes()=1').bind(encrypted,id),
         db
-          .prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?')
-          .bind(id)
+          .prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT connection_id FROM credentials WHERE connection_id=? AND encrypted=?')
+          .bind(id,encrypted)
       ]
     : [
         db
           .prepare(
             `UPDATE credentials SET encrypted=? WHERE connection_id=? AND EXISTS
-    (SELECT 1 FROM connections WHERE id=? AND generation=?)`
+    (SELECT 1 FROM connections WHERE id=? AND provider_id=? AND generation=?) AND ${authorized}`
           )
-          .bind(encrypted, id, id, generation),
+          .bind(encrypted,id,id,provider.id,generation,...authority),
         db
           .prepare(
             `UPDATE outbound_oauth_grants SET version=version+1,refresh_owner=NULL,refresh_until=NULL,reauthorize=0
@@ -212,9 +238,9 @@ export async function saveOAuthGrant(env: Env, provider: ProviderIdentity, attem
         db
           .prepare(
             `UPDATE connections SET generation=generation+1,status='pending',last_error=NULL,due_at=?,lease_token=NULL,lease_until=NULL,processing_until=NULL
-    WHERE id=? AND generation=?`
+    WHERE id=? AND generation=? AND EXISTS(SELECT 1 FROM credentials WHERE connection_id=? AND encrypted=?)`
           )
-          .bind(now, id, generation)
+          .bind(now,id,generation,id,encrypted)
       ];
   if (create || revokeReplaced === undefined) {
     const [saved] = await db.batch(statements);

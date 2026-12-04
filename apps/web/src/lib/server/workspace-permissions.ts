@@ -17,9 +17,8 @@ function adminActions(...actions: string[]): PagePolicy['actions'] {
 
 const financialImport = page('viewer',adminActions('preview','confirm','undo'));
 const sourceDownload = endpoint({GET:'admin'});
-// Provider browser OAuth still binds pending attempts to the bootstrap session table.
-const oauthCallback = endpoint({GET:'bootstrap'});
-const oauthConnect = endpoint({POST:'bootstrap'});
+const oauthCallback = endpoint({GET:'owner'});
+const oauthConnect = endpoint({POST:'owner'});
 const workspaceRead = endpoint({GET:'viewer'});
 
 export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<string,RoutePolicy>([
@@ -28,12 +27,12 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/alerts/channels',page('admin',adminActions('saveScheduledReport','save','test','remove'))],
   ['/(admin)/alerts/rules',page('admin',adminActions('saveGitHubAnomaly','saveMoonshotAnomaly','saveOpenRouterAnomaly',
     'saveCloudflareAnomaly','saveAnomaly','saveAnomalyThreshold','removeAnomalyThreshold','save','remove','saveQuota','saveBudget','removeBudget'))],
-  ['/(admin)/connections',page('viewer',{...adminActions('connect','collect','disconnect','pause','resume'),oauth:'bootstrap'})],
+  ['/(admin)/connections',page('viewer',{...adminActions('connect','collect','disconnect','pause','resume'),oauth:'owner'})],
   ['/(admin)/connections/[id]',page('viewer',adminActions('replaceGitHubPersonal','replaceAnthropic','history','cancelHistory'))],
   ['/(admin)/connections/[id]/github-repositories',page('admin',adminActions('read'))],
   ['/(admin)/connections/[id]/openai-costs',page('admin',adminActions('read'))],
   ['/(admin)/connections/[id]/resource',page('viewer')],
-  ['/(admin)/connections/new/[provider]',page('admin',{connect:'admin',oauth:'bootstrap'})],
+  ['/(admin)/connections/new/[provider]',page('admin',{connect:'admin',oauth:'owner'})],
   ['/(admin)/costs',page('viewer',adminActions('acknowledgeAnomaly'))],
   ['/(admin)/costs/business-unit-costs',page('viewer',adminActions('create','update','remove'))],
   ['/(admin)/costs/changes',page('viewer')],

@@ -85,7 +85,7 @@
               {/if}
             </dl>
             <div class="inline-actions">
-              {#if data.oauthActions[connection.id]}
+              {#if data.canAuthorizeProvider && data.oauthActions[connection.id]}
                 <form method="POST" action={data.oauthActions[connection.id]}>
                   <input type="hidden" name="connectionId" value={connection.id} />
                   <input type="hidden" name="label" value={connection.label} />
@@ -99,7 +99,7 @@
                     {t(locale, 'connections.reauthorizeProvider', { provider: providerName(locale, connection.providerId) })}
                   </button>
                 </form>
-              {:else if data.oauthNewConnections[connection.id] && connection.lastError === 'unauthorized'}
+              {:else if data.canAuthorizeProvider && data.oauthNewConnections[connection.id] && connection.lastError === 'unauthorized'}
                 <a class="button button-secondary button-compact" href={data.oauthNewConnections[connection.id]}>
                   {t(locale, 'connections.authorizeProvider', { provider: providerName(locale, connection.providerId) })}
                 </a>

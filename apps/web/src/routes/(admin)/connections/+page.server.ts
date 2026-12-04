@@ -26,6 +26,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   `).all<{ id: string; providerId: string }>()]);
   return {
     connections:activeConnections, resourceCounts,
+    canAuthorizeProvider: locals.member?.role === 'owner',
     oauthActions: Object.fromEntries(outbound.results.filter(({providerId})=>outboundProviders.get(providerId)?.reconnect!==false)
       .map(({ id, providerId }) => [id, outboundProviders.get(providerId)?.setupAction ?? '?/oauth'])),
     oauthNewConnections: Object.fromEntries(outbound.results.filter(({providerId})=>outboundProviders.get(providerId)?.reconnect===false)

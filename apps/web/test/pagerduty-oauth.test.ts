@@ -17,7 +17,8 @@ const segment=(data:unknown)=>b64(encoder.encode(JSON.stringify(data)));
 
 async function fixture(){
   const db=new DatabaseSync(':memory:');
-  for(const file of ['0001_initial.sql','0010_outbound_oauth.sql']){
+  for(const file of ['0001_initial.sql','0010_outbound_oauth.sql','0095_workspace_owner.sql',
+    '0096_workspace_member_sessions.sql','0100_workspace_mcp_issuers.sql','0103_workspace_outbound_oauth.sql']){
     db.exec(readFileSync(new URL('../../../packages/db/migrations/'+file,import.meta.url),'utf8'));
   }
   const key=createToken(),session=createToken();

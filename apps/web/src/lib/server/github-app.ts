@@ -1,10 +1,9 @@
-import { createToken, decryptCredentials, digestToken, encryptCredentials, isToken } from '../../../../../packages/core/src/security.ts';
+import { decryptCredentials, isToken } from '../../../../../packages/core/src/security.ts';
 import { githubRateLimitError, object, ProviderError, type CollectionPage } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { collectGitHubBilling } from '../../../../../packages/providers/github/collection.ts';
 import { isGitHubOrganizationId as savedId } from '../../../../../packages/providers/github/billing.ts';
 import { collectProviderHistory, collectProviderPage, findProvider } from '../../../../../packages/providers/src/index.ts';
-import { ReauthorizationRequired } from './digitalocean-oauth.ts';
-import { connectionLimit } from './connection-limit.ts';
+import { consumePendingOAuthAttempt, findOAuthOwnerSession, ReauthorizationRequired, saveOAuthGrant, savePendingOAuthAttempt } from './outbound-oauth-store.ts';
 import { readBoundedBody } from './request-body.ts';
 
 const issuer = 'https://github.com';
@@ -17,12 +16,6 @@ const invalid = () => new ProviderError('invalid_credentials');
 
 type Values = Record<string, string>;
 type Stage = typeof githubRegisterPath | typeof githubInstallPath;
-interface Attempt {
-  connection_id: string;
-  expected_generation: number | null;
-  label: string;
-}
-
 function slug(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,99}$/i.test(value);
 }
@@ -119,47 +112,18 @@ export async function githubReadCredentials(values: Values, fetcher: typeof fetc
   return { organization: values.organization!, apiKey: await mintInstallationToken(values,fetcher) };
 }
 
-async function saveAttempt(env: Env, session: string, origin: string, stage: Stage, attempt: Attempt, values: Values) {
-  const state = createToken();
-  const stateHash = await digestToken(state);
-  const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, 'oauth-state:' + stateHash, values);
-  const now = Date.now();
-  const db = env.DB;
-  const [, saved] = await db.batch([
-    db.prepare('DELETE FROM outbound_oauth_attempts WHERE expires_at<=?').bind(now),
-    db.prepare(`INSERT INTO outbound_oauth_attempts(state_hash,session_hash,connection_id,expected_generation,label,issuer,redirect_uri,encrypted,expires_at)
-      SELECT ?,token_hash,?,?,?,?,?,?,? FROM sessions WHERE token_hash=? AND expires_at>? AND (SELECT COUNT(*) FROM outbound_oauth_attempts)<16
-      ON CONFLICT(session_hash,connection_id) DO UPDATE SET state_hash=excluded.state_hash, expected_generation=excluded.expected_generation,
-        label=excluded.label, issuer=excluded.issuer, redirect_uri=excluded.redirect_uri, encrypted=excluded.encrypted, expires_at=excluded.expires_at
-      WHERE ?`)
-      .bind(stateHash, attempt.connection_id, attempt.expected_generation, attempt.label, issuer, origin + stage, encrypted,
-        now + 600_000, await digestToken(session), now, stage === githubRegisterPath ? 1 : 0)
-  ]);
-  if (!saved?.meta.changes) throw new ProviderError('rate_limited');
-  return state;
-}
-
 async function consumeAttempt(env: Env, session: string, callback: URL, stage: Stage) {
   const state = callback.searchParams.get('state');
   if (!isToken(state) || callback.pathname !== stage ||
       ['state', 'code', 'installation_id', 'setup_action', 'error'].some(key => callback.searchParams.getAll(key).length > 1)) throw invalid();
-  const stateHash = await digestToken(state);
-  const sessionHash = await digestToken(session);
-  const now = Date.now();
-  const attempt = await env.DB.prepare(`DELETE FROM outbound_oauth_attempts WHERE state_hash=? AND session_hash=?
-    AND expires_at>? AND issuer=? AND redirect_uri=? AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=? AND expires_at>?)
-    RETURNING connection_id,expected_generation,label,encrypted`)
-    .bind(stateHash, sessionHash, now, issuer, callback.origin + stage, sessionHash, now)
-    .first<Attempt & { encrypted: string }>();
-  if (!attempt) throw invalid();
-  const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, 'oauth-state:' + stateHash, attempt.encrypted);
-  return { attempt, values };
+  return consumePendingOAuthAttempt(env,session,state,callback,issuer);
 }
 
 export async function beginGitHub(env: Env, session: unknown, origin: string, label: string, organization?: string, reconnectId?: string) {
   if (!isToken(session) || label.length > 80) throw invalid();
-  const canonical = await env.DB.prepare('SELECT canonical_origin FROM admin WHERE id=1').first<string>('canonical_origin');
-  if (!canonical || origin !== canonical || new URL(canonical).protocol !== 'https:') throw invalid();
+  const owner = await findOAuthOwnerSession(env.DB,session,origin);
+  const canonical = owner.origin;
+  if (new URL(canonical).protocol !== 'https:') throw invalid();
   const current = reconnectId ? await env.DB.prepare(`SELECT c.generation,c.label,k.encrypted FROM connections c
     JOIN outbound_oauth_grants g ON g.connection_id=c.id JOIN credentials k ON k.connection_id=c.id
     WHERE c.id=? AND c.provider_id='github'`).bind(reconnectId).first<{ generation: number; label: string; encrypted: string }>() : null;
@@ -174,11 +138,12 @@ export async function beginGitHub(env: Env, session: unknown, origin: string, la
   if (!slug(organization) || organization.length > 39) throw invalid();
   organization = organization.toLowerCase();
   const attempt = {
+    ...owner,
     connection_id: reconnectId ?? crypto.randomUUID(),
     expected_generation: current?.generation ?? null,
     label: current?.label ?? (label.trim() || findProvider('github')!.name)
   };
-  const state = await saveAttempt(env, session, origin, githubRegisterPath, attempt,
+  const state = await savePendingOAuthAttempt(env,attempt,issuer,githubRegisterPath,
     { organization, ...(expectedAccount ? { expectedAccount } : {}) });
   const action = new URL('/organizations/' + organization + '/settings/apps/new', issuer);
   action.searchParams.set('state', state);
@@ -212,7 +177,7 @@ export async function registerGitHubApp(env: Env, session: unknown, callback: UR
     appId: String(app.id), clientId: app.client_id, privateKey: app.pem
   };
   await appJwt(grant);
-  const state = await saveAttempt(env, session, callback.origin, githubInstallPath, attempt, grant);
+  const state = await savePendingOAuthAttempt(env,attempt,issuer,githubInstallPath,grant,false);
   const install = new URL('/apps/' + app.slug + '/installations/new', issuer);
   install.searchParams.set('state', state);
   return install.href;
@@ -239,27 +204,7 @@ export async function finishGitHubInstall(env: Env, session: unknown, callback: 
   const credentials = await githubReadCredentials(grant,fetcher);
   // Either usage endpoint can establish access before the first charge appears.
   await collectGitHubBilling(findProvider('github')!,credentials,new Date().toISOString(),fetcher,'usage');
-  const id = attempt.connection_id;
-  const encrypted = await encryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, grant);
-  const db = env.DB;
-  const now = Date.now();
-  const generation = attempt.expected_generation;
-  const [saved] = await db.batch(generation === null ? [
-    db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
-      SELECT ?, 'github',?,'pending',?,? WHERE (SELECT COUNT(*) FROM connections) < ?`)
-      .bind(id, attempt.label, new Date(now).toISOString(), now, connectionLimit),
-    db.prepare('INSERT INTO credentials SELECT id,? FROM connections WHERE id=?').bind(encrypted, id),
-    db.prepare('INSERT INTO outbound_oauth_grants(connection_id) SELECT id FROM connections WHERE id=?').bind(id)
-  ] : [
-    db.prepare(`UPDATE credentials SET encrypted=? WHERE connection_id=? AND EXISTS
-      (SELECT 1 FROM connections WHERE id=? AND generation=? AND provider_id='github')`).bind(encrypted, id, id, generation),
-    db.prepare(`UPDATE outbound_oauth_grants SET version=version+1,refresh_owner=NULL,refresh_until=NULL,reauthorize=0
-      WHERE connection_id=? AND EXISTS(SELECT 1 FROM credentials WHERE connection_id=? AND encrypted=?)`).bind(id, id, encrypted),
-    db.prepare(`UPDATE connections SET generation=generation+1,status='pending',last_error=NULL,due_at=?,lease_token=NULL,lease_until=NULL,processing_until=NULL
-      WHERE id=? AND generation=? AND provider_id='github'`).bind(now, id, generation)
-  ]);
-  if (!saved?.meta.changes) throw invalid();
-  return id;
+  return saveOAuthGrant(env,{id:'github'},attempt,grant);
 }
 
 export async function collectGitHubApp(_env: Env, _id: string, _encrypted: string, values: Values, asOf: string,

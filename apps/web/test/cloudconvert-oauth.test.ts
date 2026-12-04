@@ -11,7 +11,8 @@ const origin='https://app.example.invalid',clientId='42',secret='client-fixture-
 const callbackPath='/oauth/callback/cloudconvert';
 async function fixture(){
   const sqlite=new DatabaseSync(':memory:');
-  for(const file of ['0001_initial.sql','0010_outbound_oauth.sql']){
+  for(const file of ['0001_initial.sql','0010_outbound_oauth.sql','0095_workspace_owner.sql',
+    '0096_workspace_member_sessions.sql','0100_workspace_mcp_issuers.sql','0103_workspace_outbound_oauth.sql']){
     sqlite.exec(readFileSync(new URL('../../../packages/db/migrations/'+file,import.meta.url),'utf8'));
   }
   const key=createToken(),session=createToken();

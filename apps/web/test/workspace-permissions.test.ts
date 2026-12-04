@@ -21,6 +21,9 @@ test('workspace routes enforce read, financial administration and owner authorit
     assert.equal(allowed(role,'/mcp','POST'),true);
     assert.equal(allowed(role,'/logout','POST'),true);
     assert.equal(allowed(role,'/(admin)/connections','POST','?/collect'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/connections','POST','?/connect'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/connections/new/[provider]','GET'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/connections/new/[provider]','POST','?/connect'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/aws/[id]/export','GET'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud','POST','?/preview'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud/focus','POST','?/confirm'),role!=='viewer');
@@ -55,7 +58,27 @@ test('an additional owner cannot act as the bootstrap identity on legacy account
   assert.equal(allowed('owner','/(admin)/settings/passkeys/ceremony','POST','',false),false);
   assert.equal(allowed('owner','/authorize','POST','',false),true);
   assert.equal(allowed('owner','/(admin)/settings/mcp','GET','',false),true);
-  assert.equal(allowed('owner','/oauth/callback/github/install','GET','',false),false);
+});
+
+test('provider OAuth start and callback routes allow both owner session types', () => {
+  const operations = [
+    ['/(admin)/connections', 'POST', '?/oauth'],
+    ['/(admin)/connections/new/[provider]', 'POST', '?/oauth'],
+    ['/oauth/connect/[provider]', 'POST', ''],
+    ['/oauth/connect/bird', 'POST', ''],
+    ['/oauth/connect/github', 'POST', ''],
+    ['/oauth/callback/[provider]', 'GET', ''],
+    ['/oauth/callback/bird', 'GET', ''],
+    ['/oauth/callback/digitalocean', 'GET', ''],
+    ['/oauth/callback/github/install', 'GET', ''],
+    ['/oauth/callback/github/register', 'GET', '']
+  ] as const;
+  for (const [route, method, selector] of operations) {
+    assert.equal(allowed('owner', route, method, selector), true, route);
+    assert.equal(allowed('owner', route, method, selector, false), true, `individual owner: ${route}`);
+    assert.equal(allowed('admin', route, method, selector), false, `admin: ${route}`);
+    assert.equal(allowed('viewer', route, method, selector), false, `viewer: ${route}`);
+  }
 });
 
 test('workspace authorization follows the framework action selector and denies undefined operations', () => {
