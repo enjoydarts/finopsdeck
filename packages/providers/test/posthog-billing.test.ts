@@ -37,8 +37,93 @@ function api(request: (route:string,url:URL) => Response) {
   }
 }
 
+const emptyUsage = {billing_period:null,usage_reported_through:null,usage_summary:[],products:[]}
+function billingSnapshotApi(request: (route:string,url:URL) => Response) {
+  return api((route,url) => {
+    if (route === 'usage/') return Response.json(emptyUsage)
+    if (route === 'products/') return Response.json({results:[]})
+    return request(route,url)
+  })
+}
+
+const nativeUsage = {billing_period:spend.billing_period,usage_reported_through:'2026-11-28',
+  usage_summary:[{usage_key:'events',usage:0,limit:1000}],
+  products:[{kind:'product',key:'product_analytics',usage_key:'events',current_usage:200,usage_limit:1000,addons:[]}]}
+const nativeCatalog = {results:[{kind:'product',key:'product_analytics',usage_key:'events',
+  name:'Product Analytics',unit:'event',addons:[]}]}
+
+test('PostHog requests native usage and catalog only from the organization snapshot', async () => {
+  const routes: string[] = []
+  const result = await syncProviderPage('posthog',credentials,snapshot,api((route,url) => {
+    routes.push(route)
+    if (route === 'spend/') return Response.json(spend)
+    if (route === 'usage/' || route === 'products/') {
+      assert.equal(url.search,'')
+      return Response.json(route === 'usage/' ? nativeUsage : nativeCatalog)
+    }
+    return Response.json({count:0,results:[],next:null})
+  }))
+  assert.equal(routes.length,8)
+  assert.equal(result.error,undefined)
+  assert.equal(result.nextCursor,undefined)
+  assert.deepEqual(result.sources?.at(-1),{id:'native_usage',status:'available'})
+  const native = result.observations.filter(point => point.metricId.startsWith('posthog.native_'))
+  assert.deepEqual(native.map(point => [point.metricId,point.resourceId,point.value,point.unit,point.reportedDate]),[
+    ['posthog.native_product_usage','product/product_analytics','0','count','2026-11-28'],
+    ['posthog.native_product_usage_limit','product/product_analytics','1000','count','2026-11-28']
+  ])
+  assert.deepEqual(await mapCostRecords('posthog','fixture',native),[])
+})
+
+test('PostHog caps snapshot partitions while finishing both billing inventories and native usage', async () => {
+  const reads: string[] = []
+  const fetcher = api((route,url) => {
+    reads.push(route)
+    if (route === 'usage/') return Response.json(nativeUsage)
+    if (route === 'products/') return Response.json(nativeCatalog)
+    if (route === 'spend/') return Response.json(spend)
+    if (route !== 'invoices/' && !url.searchParams.has('breakdowns')) return Response.json({count:0,results:[],next:null})
+    const invoices = route === 'invoices/'
+    const index = Number(url.searchParams.get('cursor') ?? '1')
+    const next = new URL(url)
+    next.searchParams.set('cursor',String(index + 1))
+    return Response.json({count:8,next:index < (invoices ? 4 : 8) ? next : null,
+      results:[invoices ? {...invoice,id:'invoice_' + index} : series('2026-11-29',String(index))]})
+  })
+  const first = await syncProviderPage('posthog',credentials,snapshot,fetcher)
+  assert.equal(first.error,undefined)
+  assert.equal(reads.length,16)
+  assert.ok(first.nextCursor)
+  assert.equal(first.observations.filter(point => point.metricId === 'posthog.invoice_total').length,4)
+  assert.equal(first.observations.filter(point => point.metricId === 'posthog.daily_project_spend').length,8)
+  assert.ok(first.refreshMetricIds?.includes('posthog.invoice_total'))
+  assert.ok(!first.refreshMetricIds?.includes('posthog.native_product_usage'))
+  const second = await syncProviderPage('posthog',credentials,{...snapshot,cursor:first.nextCursor},fetcher)
+  assert.deepEqual(reads.slice(16),['usage/','products/'])
+  assert.equal(second.nextCursor,undefined)
+  assert.deepEqual(second.refreshMetricIds,['posthog.native_product_usage','posthog.native_product_usage_limit'])
+  assert.equal(second.observations.length,2)
+  await assert.rejects(syncProviderPage('posthog',credentials,{...snapshot,cursor:'unrecognized'},async () => assert.fail()),
+    {code:'unsupported_cursor'})
+})
+
+test('PostHog keeps monetary observations while native usage is unavailable', async () => {
+  const deadline = 'Tue, 01 Dec 2026 00:00:00 GMT'
+  const page = await syncProviderPage('posthog',credentials,snapshot,api(route => {
+    if (route === 'spend/') return Response.json(spend)
+    if (route === 'usage/') return new Response(null,{status:429,headers:{'Retry-After':deadline}})
+    assert.notEqual(route,'products/')
+    return Response.json({count:0,results:[],next:null})
+  }))
+  assert.equal(page.error,'rate_limited')
+  assert.equal(page.retryAt,Date.parse(deadline))
+  assert.ok(page.observations.some(point => point.metricId === 'posthog.current_period_spend'))
+  assert.ok(!page.refreshMetricIds?.includes('posthog.native_product_usage'))
+  assert.deepEqual(page.sources?.at(-1),{id:'native_usage',status:'unavailable',error:'rate_limited'})
+})
+
 test('PostHog preserves issued invoice currency and date, current spend, and explicit caps', async () => {
-  const page = await syncProviderPage('posthog',credentials,snapshot,api((route,url) => {
+  const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route,url) => {
     assert.equal(url.origin,origin)
     if (route === 'invoices/') {
       if (url.searchParams.has('cursor')) {
@@ -71,7 +156,7 @@ test('PostHog preserves issued invoice currency and date, current spend, and exp
     'posthog.invoice_total','posthog.invoice_amount_due','posthog.invoice_amount_paid',
     'posthog.current_period_spend','posthog.current_period_spend_after_discount',
     'posthog.product_spend','posthog.product_spend_limit','posthog.product_next_period_spend_limit',
-    'posthog.daily_spend','posthog.daily_project_spend'
+    'posthog.daily_spend','posthog.daily_project_spend','posthog.native_product_usage','posthog.native_product_usage_limit'
   ])
   const metric = (name: string, resourceId?: string) => page.observations.find(point =>
     point.metricId === 'posthog.' + name && (!resourceId || point.resourceId === resourceId))
@@ -188,7 +273,7 @@ test('PostHog does not date current product caps with a closed or future spend c
   for (const [start,end] of [
     ['2026-10-30T09:30:00.000Z',now],['2026-12-01T00:00:00.000Z','2027-01-01T00:00:00.000Z']
   ] as const) {
-    const page = await syncProviderPage('posthog',credentials,snapshot,api(route => {
+    const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi(route => {
       if (route === 'spend/') return Response.json({...spend,billing_period:{
         current_period_start:start,current_period_end:end,interval:'month'
       }})
@@ -243,7 +328,7 @@ test('PostHog refuses unexpected links and repeated cursors without accepting pa
     origin + path + 'invoices/?cursor=x'
   ]) {
     let calls = 0
-    const page = await syncProviderPage('posthog',credentials,snapshot,api((route) => {
+    const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route) => {
       if (route === 'invoices/') {
         calls++
         return Response.json({next,previous:null,results:[{...invoice,id:'in_' + calls}]})
@@ -262,7 +347,7 @@ test('PostHog refuses unexpected links and repeated cursors without accepting pa
 
 test('PostHog bounds pagination and blocks unsupported regions and dates before sending credentials', async () => {
   let calls = 0
-  const page = await syncProviderPage('posthog',credentials,snapshot,api((route,url) => {
+  const page = await syncProviderPage('posthog',credentials,snapshot,billingSnapshotApi((route,url) => {
     if (route === 'invoices/') {
       const next = new URL(url)
       next.searchParams.set('cursor','page_' + ++calls)

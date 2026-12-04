@@ -1,6 +1,6 @@
 {
   "name": "PostHog",
-  "description": "取得單一 PostHog Cloud 組織的已開立帳單、帳單週期支出、產品支出上限及各專案的每日支出。",
+  "description": "取得單一 PostHog Cloud 組織的已開立帳單、帳單週期支出、產品支出上限、各專案的每日支出，以及帳單週期內產品與附加元件的用量及用量上限。",
   "permissions": "請聯絡 PostHog 支援團隊啟用 organization-billing-api 測試版。由具備完整帳務存取權限的使用者建立涵蓋整個組織且具備 billing:read 權限的個人 API 金鑰。",
   "organizationUuid": "組織 ID（UUID）",
   "region": "雲端區域（us 或 eu）",
@@ -14,5 +14,7 @@
   "product_spend_limit": "產品支出上限",
   "product_next_period_spend_limit": "下一帳單週期產品支出上限",
   "daily_spend": "已回報的每日支出",
-  "daily_project_spend": "已回報的專案每日支出"
+  "daily_project_spend": "已回報的專案每日支出",
+  "native_product_usage": "產品與附加元件用量",
+  "native_product_usage_limit": "產品與附加元件用量上限"
 }

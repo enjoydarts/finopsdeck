@@ -1,6 +1,6 @@
 {
   "name": "PostHog",
-  "description": "Faturas emitidas, gastos do período de faturamento, limites de gastos por produto e gastos diários por projeto de uma organização do PostHog Cloud.",
+  "description": "Faturas emitidas, gastos do período de faturamento, limites de gastos por produto, gastos diários por projeto e uso e limites de uso de produtos e complementos no período de faturamento de uma organização do PostHog Cloud.",
   "permissions": "Peça ao suporte do PostHog para ativar a versão beta organization-billing-api. Use uma chave de API pessoal com a permissão billing:read para toda a organização, criada por um usuário com acesso completo ao faturamento.",
   "organizationUuid": "ID da organização (UUID)",
   "region": "Região da nuvem (us ou eu)",
@@ -14,5 +14,7 @@
   "product_spend_limit": "Limite de gastos do produto",
   "product_next_period_spend_limit": "Limite de gastos do produto no próximo período",
   "daily_spend": "Gastos diários informados",
-  "daily_project_spend": "Gastos diários informados por projeto"
+  "daily_project_spend": "Gastos diários informados por projeto",
+  "native_product_usage": "Uso de produtos e complementos",
+  "native_product_usage_limit": "Limite de uso de produtos e complementos"
 }

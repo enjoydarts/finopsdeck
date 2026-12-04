@@ -1,6 +1,6 @@
 {
   "name": "PostHog",
-  "description": "Factures émises, dépenses de la période de facturation, plafonds par produit et dépenses quotidiennes par projet pour une organisation PostHog Cloud.",
+  "description": "Factures émises, dépenses de la période de facturation, plafonds de dépenses par produit, dépenses quotidiennes par projet, ainsi qu’utilisation et limites d’utilisation des produits et modules complémentaires sur la période de facturation d’une organisation PostHog Cloud.",
   "permissions": "Demandez à l’assistance PostHog d’activer la bêta organization-billing-api. Utilisez une clé API personnelle avec l’autorisation billing:read pour toute l’organisation, créée par un utilisateur disposant d’un accès complet à la facturation.",
   "organizationUuid": "Identifiant de l’organisation (UUID)",
   "region": "Région cloud (us ou eu)",
@@ -14,5 +14,7 @@
   "product_spend_limit": "Plafond de dépenses du produit",
   "product_next_period_spend_limit": "Plafond de dépenses du produit pour la prochaine période",
   "daily_spend": "Dépenses quotidiennes déclarées",
-  "daily_project_spend": "Dépenses quotidiennes déclarées par projet"
+  "daily_project_spend": "Dépenses quotidiennes déclarées par projet",
+  "native_product_usage": "Utilisation des produits et modules complémentaires",
+  "native_product_usage_limit": "Limite d’utilisation des produits et modules complémentaires"
 }

@@ -474,6 +474,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       aggregation:issued ? 'sum' : 'last',history:issued}
   }
   if (provider.id === 'posthog') {
+    if (key === 'native_product_usage' || key === 'native_product_usage_limit') {
+      return {...fallback,scope:'resource',
+        sourceDocsUrl:'https://posthog.com/docs/api/billing-5#retrieve-billing-usage-summary',
+        ...(metric.kind === 'gauge' ? {semantic:'cumulative' as const} : {})}
+    }
     const daily = key.startsWith('daily_')
     const account = key === 'daily_spend' || key.startsWith('current_period_')
     return {...fallback,grain:daily ? 'daily' : 'monthly',scope:account ? 'account' : 'resource',
@@ -826,6 +831,9 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     else if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
   }
+  if (id === 'posthog' && page.sources?.some(source => source.id === 'native_usage' && source.error === 'unauthorized')) {
+    states.usage = 'permission_required'
+  }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
     if (!keys || (['aimlapi','aircloud','algolia','apify','atlas_cloud','betterstack','brightdata','dnsimple','dynadot','fal','scaleway','fastly','gitlab','ionos_cloud','leaseweb','matmul_cloud','mistral','northflank',
@@ -929,7 +937,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||
       id === 'northflank' && !point.periodStart && point.unit === 'money' || point.metricId === 'hyperstack.credit_threshold'
     const pricing = priceMetrics.has(point.metricId)
-    const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','runpod','scaleway','venice'].includes(id) &&
+    const billingDetail = ['apify','atlas_cloud','bunny','dnsimple','elevenlabs','heroku','hyperstack','ionos_cloud','leaseweb','northflank','novita','posthog','runpod','scaleway','venice'].includes(id) &&
       point.unit === 'money' || point.metricId === 'runpod.current_spend_rate'
     if (pricing) states.pricing = 'supported'
     if (pricing && ['serpapi','compute_network','getblock','pdfshift','aircloud','apify','betterstack','brightdata','dataforseo','hetzner','hostinger','matmul_cloud','mistral'].includes(id)) continue

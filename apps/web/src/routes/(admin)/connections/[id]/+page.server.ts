@@ -51,6 +51,7 @@ type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory'
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
   cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
+  posthog: { current_spend: 'history.billing', native_usage: 'history.analytics' },
   github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
     usage_summary:'history.billing', ai_credit_usage:'history.analytics' },
   vercel: { [vercelTeamBillingSource]:'connections.vercelTeamScope' },
@@ -128,6 +129,12 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
       if (supportedByData.has(key)) states[key] = 'supported';
       else if (declared?.[key] === 'unsupported') states[key] = 'unsupported';
     }
+  }
+  if (found.providerId === 'posthog') {
+    const nativeUsage = sources.find(source => source.id === 'native_usage');
+    // Older snapshots classified monetary product readings as usage.
+    states.usage = nativeUsage?.error === 'unauthorized' ? 'permission_required'
+      : supportedByData.has('usage') ? 'supported' : 'unknown';
   }
   if (githubLogin) {
     states.quotas = 'unsupported';

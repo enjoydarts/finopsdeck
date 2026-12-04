@@ -5,14 +5,14 @@ The audit queue covers existing adapters in batches of up to three. The number o
 <!-- provider-coverage:start -->
 ## Registry coverage
 
-The registry contains 100 external providers and 2,328 metric definitions. Provider-level verification summaries include 0 Planned, 96 Experimental, 4 Beta, 0 Verified.
+The registry contains 100 external providers and 2,330 metric definitions. Provider-level verification summaries include 0 Planned, 96 Experimental, 4 Beta, 0 Verified.
 
 Each row counts providers by declared capability and evidence level. An unspecified level has no stage recorded.
 
 | Capability | Supported | Planned | Experimental | Beta | Verified | Unspecified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Billing | 49 | 51 | 46 | 3 | 0 | 0 |
-| Usage | 88 | 3 | 84 | 4 | 0 | 9 |
+| Usage | 89 | 3 | 85 | 4 | 0 | 8 |
 | Quotas | 62 | 25 | 59 | 3 | 0 | 13 |
 | Resources | 79 | 5 | 76 | 3 | 0 | 16 |
 | Balance | 49 | 33 | 49 | 0 | 0 | 18 |

@@ -104,11 +104,12 @@ export function retireMissingQuotaScopes(db:D1Database,job:CollectionLease & {ob
       AND (q.window_end IS NULL OR q.window_end > ?) AND (q.reset_at IS NULL OR q.reset_at > ?)
       AND q.metric_key IN (SELECT value FROM json_each(?))
       AND NOT EXISTS (SELECT 1 FROM json_each(?) present
-        WHERE q.metric_key = present.value ->> '$[0]' AND q.scope_id = present.value ->> '$[1]')
+        WHERE q.metric_key = present.value ->> '$[0]' AND q.scope_id = present.value ->> '$[1]'
+          AND q.unit = present.value ->> '$[2]' AND q.currency = present.value ->> '$[3]')
       AND EXISTS (SELECT 1 FROM connections c
         WHERE c.id = q.connection_id AND c.generation = ? AND c.lease_token = ? AND c.status <> 'paused')`)
     .bind(job.connectionId,job.observedAt,job.observedAt,job.observedAt,JSON.stringify(completeMetricKeys),
-      JSON.stringify(windows.map(window=>[window.metricKey,window.scopeId])),job.generation,job.leaseToken)];
+      JSON.stringify(windows.map(window=>[window.metricKey,window.scopeId,window.unit,window.currency ?? ''])),job.generation,job.leaseToken)];
 }
 
 // The initial quota integrations collect hourly. Allow one scheduled retry before treating a sample as stale.

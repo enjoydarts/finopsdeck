@@ -133,14 +133,15 @@ export const providerCatalog: readonly Manifest[] = [
   }),
   manifest({
     id:'posthog',name:'PostHog',category:'developer_tools',docsUrl:'https://posthog.com/docs/api/organizations',
-    origin:['https://us.posthog.com','https://eu.posthog.com'],capabilities:['cost','quota'],auth:'api_token',
+    origin:['https://us.posthog.com','https://eu.posthog.com'],capabilities:['cost','quota','usage'],auth:'api_token',
     risk:'read_only',scopes:['billing:read'],maxRequests:16,
     fields:[{id:'organizationUuid',labelKey:'organizationUuid',kind:'text',required:true},
       {id:'region',labelKey:'region',kind:'text',required:true},apiKey],
     metrics:[['invoice_total','money','cost'],['invoice_amount_due','money','gauge'],['invoice_amount_paid','money','gauge'],
       ['current_period_spend','money','cost'],['current_period_spend_after_discount','money','gauge'],
       ['product_spend','money','gauge'],['product_spend_limit','money','limit'],['product_next_period_spend_limit','money','limit'],
-      ['daily_spend','money','cost'],['daily_project_spend','money','cost']]
+      ['daily_spend','money','cost'],['daily_project_spend','money','cost'],
+      ['native_product_usage','count','gauge'],['native_product_usage_limit','count','limit']]
   }),
   manifest({
     id:'clickhouse_cloud',name:'ClickHouse Cloud',category:'database',

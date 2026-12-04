@@ -644,7 +644,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       // A retry can read a single reporting month. Avoid publishing or retiring offers from a mixed report.
       throw new ProviderError('upstream_error',page.retryAt);
     }
-    if (target.cursor && page.resources?.length) {
+    // PostHog's independent billing and usage reports can name the same product.
+    if (target.cursor && page.resources?.length && target.providerId !== 'posthog') {
       const repeated = await DB.prepare(`
         SELECT 1 FROM collection_resources
         WHERE connection_id = ? AND seen_at >= ? AND resource_id IN (SELECT value FROM json_each(?))
@@ -755,6 +756,19 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     const complete = page.refreshMetricIds?.filter(key=>key.startsWith('nanogpt.key_')) ?? [];
     writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
   }
+  if (target.providerId === 'posthog' && page.refreshMetricIds?.length) {
+    const refreshed = new Set(page.refreshMetricIds);
+    const complete: string[] = [];
+    if (refreshed.has('posthog.native_product_usage') && refreshed.has('posthog.native_product_usage_limit')) {
+      complete.push('posthog.native_product_usage');
+    }
+    const currentSpendWindow = observations.some(point => point.metricId.startsWith('posthog.current_period_spend') &&
+      point.periodStart && point.periodEnd && point.periodStart <= job.observedAt && job.observedAt < point.periodEnd);
+    if (currentSpendWindow && refreshed.has('posthog.product_spend') && refreshed.has('posthog.product_spend_limit')) {
+      complete.push('posthog.product_spend');
+    }
+    writes.push(...retireMissingQuotaScopes(DB,job,complete,quotas));
+  }
   writes.push(...retireQuotaWindows(DB,job,retiredQuotas),...quotaWindowWrites(DB,job,quotas));
   const githubAnomalyWrites = page.completedDailyCostWindow?.accountReceipt?.billingAccountId.startsWith('organization-id/')
     ? githubOrganizationCostAnomalyPendingWrites : githubPersonalCostAnomalyPendingWrites;
@@ -835,7 +849,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
 
   // Account reports finish independently of resource paging.
   const refreshed = target.providerId === 'cloudflare' ? undefined : page.refreshMetricIds;
-  if (refreshed?.length && (!nextCursor || ['aimlapi','brevo','dataforseo','dynadot','turso','mailersend','mailtrap','namesilo','openai','sendgrid','telnyx'].includes(target.providerId))) {
+  if (refreshed?.length && (!nextCursor || ['aimlapi','brevo','dataforseo','dynadot','turso','mailersend','mailtrap','namesilo','openai','posthog','sendgrid','telnyx'].includes(target.providerId))) {
     writes.push(DB.prepare(`
       DELETE FROM metric_current WHERE connection_id = ? AND observed_at < ?
       AND metric_id IN (SELECT value FROM json_each(?))

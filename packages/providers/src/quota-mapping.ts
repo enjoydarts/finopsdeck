@@ -241,11 +241,18 @@ const rules: ReadonlyMap<string, readonly Rule[]> = new Map([
     },
     ...upstashIndexRules
   ]],
-  ['posthog', [{
-    used:'product_spend',limit:'product_spend_limit',kind:'hard_limit',usageKind:'gauge',unit:'money',currency:'USD',
-    scope:'resource',resourcePattern:/^product\/[a-zA-Z0-9_.%~-]+$/,windowType:'billing',
-    sourceRef:'posthog.organization-billing.limits'
-  }]]
+  ['posthog', [
+    {
+      used:'product_spend',limit:'product_spend_limit',kind:'hard_limit',usageKind:'gauge',unit:'money',currency:'USD',
+      scope:'resource',resourcePattern:/^product\/[a-zA-Z0-9_.%~-]+$/,windowType:'billing',
+      sourceRef:'posthog.organization-billing.limits'
+    },
+    ...(['count','requests','rows','megabytes','emails','credits'] as const).map((unit):Rule => ({
+      used:'native_product_usage',limit:'native_product_usage_limit',kind:'hard_limit',usageKind:'gauge',unit,
+      scope:'resource',resourcePattern:/^product\/[a-z0-9][a-z0-9_-]{0,127}(?:\/addon\/[a-z0-9][a-z0-9_-]{0,127})?$/i,
+      windowType:'billing',sourceRef:'posthog.organization-billing.usage'
+    }))
+  ]]
 ]);
 
 function scopeId(point: ProviderObservation, rule: Rule): string | null {
@@ -388,6 +395,7 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
   const byMetric = Map.groupBy(points.filter((point) => point.source === 'api'), (point) => point.metricId);
   const windows: QuotaWindow[] = [];
   for (const rule of providerRules) {
+    const nativePosthog = providerId === 'posthog' && rule.used === 'native_product_usage';
     const readings = (metric: string, kind: ProviderObservation['kind'], quality: 'actual' | 'estimated') => Map.groupBy(
       (byMetric.get(providerId + '.' + metric) ?? []).filter((point) => point.kind === kind && point.unit === rule.unit &&
         point.quality === quality && (point.currency ?? undefined) === rule.currency && point.coverage === rule.scope && scopeId(point, rule) !== null &&
@@ -419,6 +427,8 @@ export function mapProviderQuotaWindows(providerId: string, connectionId: string
         used.quotaLimitKind==='unlimited'&&allowance===undefined;
       if (!unlimitedUsage&&allowance?.length!==1) continue;
       const limit = allowance?.[0] ?? used;
+      if (nativePosthog && (limit.quotaLimitKind !== 'finite' || limit.reportedDate !== used.reportedDate ||
+          used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;
       if (providerId === 'upcloud' && (!used.providerUpdatedAt || used.providerUpdatedAt !== limit.providerUpdatedAt)) continue;
       if (['apify','mailtrap'].includes(providerId) && rule.windowType === 'billing' &&
           (used.observedAt < used.periodStart! || used.observedAt >= used.periodEnd!)) continue;

@@ -560,7 +560,7 @@
     ]
   },
   "provider/posthog": {
-    "revision": "41d2cd6a2d73b6c01ec866eee15615dc8c6c616369c623532d1b889273bfc8df",
+    "revision": "2d6a6e0c1cdfc6a514038dcbfa80c86056bcf4492f94968bbd6f9608d2b50afc",
     "locales": [
       "de",
       "es",

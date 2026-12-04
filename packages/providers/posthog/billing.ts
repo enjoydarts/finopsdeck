@@ -4,6 +4,7 @@ import {
 } from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {posthogBillingPath, posthogOrigins, readPosthogSpend} from './adapter.ts'
+import {readPosthogNativeUsage} from './native-usage.ts'
 
 const invoicePageLimit = 4
 const projectPageLimit = 8
@@ -12,16 +13,18 @@ const invoiceStatuses = new Set(['open','paid','uncollectible','void'])
 const identifierPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const money = {currency:'USD'} as const
 const seriesRoute = 'spend/timeseries/'
+const nativeUsageCursor = 'posthog:native-usage'
 const sourceMetrics = {
   invoices:['invoice_total','invoice_amount_due','invoice_amount_paid'],
   current_spend:['current_period_spend','current_period_spend_after_discount'],
   limits:['product_spend','product_spend_limit','product_next_period_spend_limit'],
   projects:[],
   daily_spend:['daily_spend'],
-  project_spend:['daily_project_spend']
+  project_spend:['daily_project_spend'],
+  native_usage:['native_product_usage','native_product_usage_limit']
 } as const
 
-type BillingRoute = 'spend/' | 'limits/' | 'projects/' | 'invoices/' | typeof seriesRoute
+type BillingRoute = 'spend/' | 'limits/' | 'projects/' | 'invoices/' | 'usage/' | 'products/' | typeof seriesRoute
 type Read = ReturnType<typeof billingReader>
 type SourceId = keyof typeof sourceMetrics
 
@@ -37,6 +40,7 @@ function billingReader(manifest: Manifest, credentials: Record<string,string>, n
   let remaining = manifest.jobs[0]!.maxRequests
   return {
     ...account,origin,basePath,
+    get remaining() { return remaining },
     async get(route: BillingRoute, params?: URLSearchParams) {
       if (remaining-- <= 0) throw new ProviderError('upstream_error')
       const path = basePath + route + (params ? '?' + params.toString() : '')
@@ -240,15 +244,54 @@ async function report(id: SourceId, ctx: ReadContext, read: Promise<{
   }
 }
 
+async function readNativeReport(reader: Read, ctx: ReadContext) {
+  const usage = await reader.get('usage/')
+  return readPosthogNativeUsage(usage,await reader.get('products/'),ctx.asOf)
+}
+
+function billingPage(results: Report[], snapshot: boolean, continuation = false, nextCursor?: string): CollectionPage {
+  const points = results.flatMap(result => result.observations)
+  const costObservations = results.flatMap(result => result.costObservations ?? [])
+  const sources = results.map(result => result.source)
+  const error = sources.find(source => source.error)?.error
+  const retryAt = Math.max(0,...results.map(result => result.retryAt ?? 0))
+  if (!continuation && !nextCursor && sources.every(source => source.status === 'unavailable')) {
+    throw new ProviderError(error ?? 'upstream_error',retryAt || undefined,undefined,sources)
+  }
+
+  const billingInventory = results.filter(result => ['invoices','limits','projects'].includes(result.source.id))
+  const inventory = billingInventory.length && billingInventory.every(result => result.resources !== undefined)
+    ? billingInventory.flatMap(result => result.resources ?? []) : undefined
+  const nativeResources = results.find(result => result.source.id === 'native_usage')?.resources
+  // Native names enrich the same product resources used by monetary limit readings.
+  const resources = inventory || nativeResources
+    ? [...new Map([...(inventory ?? []),...(nativeResources ?? [])].map(resource => [resource.id,resource])).values()]
+    : undefined
+  const refreshMetricIds = sources.flatMap(({id,status}) => status === 'unavailable'
+    ? [] : sourceMetrics[id].map(metric => 'posthog.' + metric))
+  return {
+    observations:points,sources,
+    ...(snapshot ? {refreshMetricIds} : {}),
+    ...(costObservations.length ? {costObservations} : {}),
+    ...(resources === undefined ? {} : {resources}),
+    ...(nextCursor ? {nextCursor} : {}),
+    ...(error === undefined ? {} : {error}),
+    ...(retryAt ? {retryAt} : {})
+  }
+}
+
 export async function collectPosthogBilling(
-  manifest: Manifest, credentials: Record<string,string>, observedAt: string, fetcher: typeof fetch, date?: string
+  manifest: Manifest, credentials: Record<string,string>, observedAt: string, fetcher: typeof fetch, date?: string, cursor?: string
 ): Promise<CollectionPage> {
+  if (cursor !== undefined && (date !== undefined || cursor !== nativeUsageCursor)) throw new ProviderError('unsupported_cursor')
   const now = instant(observedAt,true)
+  const reader = billingReader(manifest,credentials,now,fetcher)
+  const ctx = {manifest,asOf:now,resourceId:reader.resourceId}
+  if (cursor) return billingPage([await report('native_usage',ctx,readNativeReport(reader,ctx))],true,true)
+
   const periodStart = date === undefined ? previousUtcDay(now).periodStart : instant(date + 'T00:00:00Z',true)
   const periodEnd = new Date(Date.parse(periodStart) + 86_400_000).toISOString()
   if (periodEnd > now) throw new ProviderError('invalid_timestamp')
-  const reader = billingReader(manifest,credentials,now,fetcher)
-  const ctx = {manifest,asOf:now,resourceId:reader.resourceId}
   const day = periodStart.slice(0,10)
   const dailyQuery = {start_date:day,end_date:day,interval:'day'}
   const currentSpend = reader.get('spend/').then(readPosthogSpend)
@@ -273,26 +316,10 @@ export async function collectPosthogBilling(
     report('projects',ctx,reader.get('projects/').then(payload => ({metrics:[],resources:readProjects(payload)})))
   ] : []
   const results = await Promise.all([...snapshot,dailySpend,projects])
-  const points = results.flatMap(result => result.observations)
-  const costObservations = results.flatMap(result => result.costObservations ?? [])
-  const sources = results.map(result => result.source)
-  const error = sources.find(source => source.error)?.error
-  const retryAt = Math.max(0,...results.map(result => result.retryAt ?? 0))
-  if (sources.every(source => source.status === 'unavailable')) {
-    throw new ProviderError(error ?? 'upstream_error',retryAt || undefined)
-  }
-
-  const inventory = results.filter(result => ['invoices','limits','projects'].includes(result.source.id))
-  const snapshotResources = inventory.length && inventory.every(result => result.resources !== undefined)
-    ? inventory.flatMap(result => result.resources ?? []) : undefined
-  const refreshMetricIds = sources.flatMap(({id,status}) => status === 'unavailable'
-    ? [] : sourceMetrics[id].map(metric => 'posthog.' + metric))
-  return {
-    observations:points,sources,
-    ...(date === undefined ? {refreshMetricIds} : {}),
-    ...(costObservations.length ? {costObservations} : {}),
-    ...(snapshotResources === undefined ? {} : {resources:snapshotResources}),
-    ...(error === undefined ? {} : {error}),
-    ...(retryAt ? {retryAt} : {})
-  }
+  if (date !== undefined) return billingPage(results,false)
+  if (results.some(result => result.source.error === 'rate_limited')) return billingPage(results,true)
+  // Keep the original invoice and project page limits within the per-invocation request budget.
+  if (reader.remaining < 2) return billingPage(results,true,false,nativeUsageCursor)
+  results.push(await report('native_usage',ctx,readNativeReport(reader,ctx)))
+  return billingPage(results,true)
 }

@@ -309,8 +309,8 @@ export async function collectProviderPage(id: string, credentials: Record<string
   }
   const billing = organizationBilling.get(id)
   if (billing) {
-    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
-    return billing.collect(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
+    if (cursor !== undefined && id !== 'posthog') throw new ProviderError('unsupported_cursor')
+    return billing.collect(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,cursor)
   }
   if (id === 'cloudinary') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -627,6 +627,10 @@ export async function collectProvider(id: string, credentials: Record<string,str
   }
   if (id !== 'cloudflare') {
     const page = await collectProviderPage(id,credentials,asOf,undefined,fetcher)
+    if (id === 'posthog' && page.nextCursor) {
+      const next = await collectProviderPage(id,credentials,asOf,page.nextCursor,fetcher)
+      return [...page.observations,...next.observations]
+    }
     if (id === 'vercel' && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt,undefined,page.sources)
     if (['aws','bulksms','circleci','civo','cloudconvert','convertapi','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations

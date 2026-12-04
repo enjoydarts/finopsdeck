@@ -12,7 +12,7 @@ import type { CollectionPage, Manifest } from '../../plugin-sdk/src/types.ts'
 interface OrganizationBilling {
   adapter: Adapter
   collect(manifest: Manifest, credentials: Record<string,string>, now: string, fetcher: typeof fetch, date?: string,
-    receivedAt?: () => string): Promise<CollectionPage>
+    receivedAt?: () => string, cursor?: string): Promise<CollectionPage>
 }
 
 export const organizationBilling = new Map<string,OrganizationBilling>([
@@ -22,5 +22,6 @@ export const organizationBilling = new Map<string,OrganizationBilling>([
   ['elastic_cloud',{adapter:elasticCloudAdapter,collect:collectElasticCloudBilling}],
   ['fastly',{adapter:fastlyAdapter,collect:collectFastlyBilling}],
   ['mongodb_atlas',{adapter:mongodbAtlasAdapter,collect:collectMongoAtlasBilling}],
-  ['posthog',{adapter:posthogAdapter,collect:collectPosthogBilling}]
+  ['posthog',{adapter:posthogAdapter,collect:(manifest,credentials,now,fetcher,date,_receivedAt,cursor) =>
+    collectPosthogBilling(manifest,credentials,now,fetcher,date,cursor)}]
 ])
