@@ -1,0 +1,44 @@
+# Team access and authorization
+
+Proposed 2026-12-04. This decision covers the design and rollout of team access. The existing deployment continues to use the single administrator during design review.
+
+## Current authority
+
+The singleton administrator owns the instance origin and display preferences. Browser sessions and saved passkeys point to that administrator. The request hook distinguishes a browser session from read-only REST and MCP credentials. OAuth grants use the subject `admin` and scope `mcp:read`. Credential records use encrypted storage separate from connection metadata. [Request hook](../../apps/web/src/hooks.server.ts) · [Initial schema](../../packages/db/migrations/0001_initial.sql) · [Passkey schema](../../packages/db/migrations/0004_passkeys.sql) · [OAuth consent handler](../../apps/web/src/routes/authorize/+server.ts)
+
+## Decision
+
+Treat one FinOpsDeck installation as one workspace. Add individual member identities and role assignments to the current database. All members share the workspace's billing scope. Locale, time zone, display currency and theme are personal settings. Connection configuration, schedules, allocations, and the canonical origin are workspace settings.
+
+| Action | Owner | Admin | Viewer |
+| --- | --- | --- | --- |
+| Read dashboards, reports and saved evidence | Yes | Yes | Yes |
+| Manage own display settings and passkeys | Yes | Yes | Yes |
+| Configure connections, collections, imports, budgets and notifications | Yes | Yes | No |
+| Download original imported invoice files | Yes | Yes | No |
+| Issue and revoke workspace read credentials | Yes | No | No |
+| Invite, suspend or change the role of a member | Yes | No | No |
+| Read the administrative audit history | Yes | No | No |
+
+Connection administration permits validation and replacement of supplied secrets. Responses, exports, notifications and audit events expose the provider and connection identifiers with sanitized status. The existing collector retains decryption authority for outbound provider requests.
+
+Resolve the member's current role from an indexed session lookup on each authenticated request. Define an explicit permission for every protected endpoint and action, including named form actions and provider authorization callbacks. Report views that use POST for read-only calculations declare that permission explicitly and keep the origin check. A request without a matching permission is denied server-side. Enforce membership status and role on sensitive database mutations as part of the same guarded batch as the change. Use a stable action identifier and a limited set of metadata fields for authorization and audit.
+
+Team onboarding uses owner-created, expiring, single-use invitations. Store a hash of the invitation token, the proposed member and role, and its expiration time. The owner shares the invite through an existing trusted channel and can revoke it before redemption. The recipient proves possession of the token and enrolls a passkey in a same-origin ceremony tied to the pending member. Activating a member consumes the invitation atomically. Keep the token out of request URLs, audit fields, and session identifiers. Reuse the current login rate limits and add a bounded invitation redemption window. Require a recent individual sign-in for role changes and owner transfer. An atomic check protects the final active owner.
+
+## Migration and machine access
+
+1. Add a workspace member table, personal preferences and a stable bootstrap owner. Migrate the existing administrator's preferences, sessions, and passkey ownership to that member. Preserve passkey IDs, user handles and origin. Existing access-key sign-in continues to identify only the bootstrap owner during this migration.
+2. Add and exercise explicit endpoint permissions before invitations allow a second member. Split instance settings and member settings. Verify owner login, passkey registration and recovery on the current single-member deployment.
+3. Retain existing REST read tokens as revocable workspace read credentials. Keep the existing read-only API surface. New OAuth grants identify the issuing owner, retain `mcp:read`, and validate the issuer's current authority and the resource on access. The reserved `admin` OAuth subject resolves to the bootstrap member and remains usable while that member is an active owner. Owners can revoke or rotate credentials. A membership or role change affects the issuer's grants on the next authenticated request.
+4. Enable invitations, member preferences and roles after endpoint and migration verification. Add a workspace audit log for invites, role changes, session revocation, credential operations and other sensitive configuration changes. Commit audit events alongside D1 state changes. External operations record an intent and a subsequent result with the same event reference. Store actor, action, target identifier, outcome and UTC time. Use bounded reads and retention in the existing housekeeping path.
+
+Keep the existing single-owner route available through the migration until the migrated owner has a verified sign-in and recovery path. Once any second member can authenticate, an older single-owner Worker would interpret member sessions incorrectly. Recovery at that point uses the compatible authorization code and a tested database backup. Ordinary provider collection continues under its existing workspace service identity.
+
+## Acceptance
+
+- Upgrade a working single-owner database without altering saved provider data, active passkey identity or read API behavior. Verify a recovery path if the current owner loses browser access.
+- Exercise the full viewer, admin and owner route/action matrix. Include missing and disabled members, stale sessions after a role change, concurrent owner transfers, direct requests, read-only POSTs, provider callbacks and same-origin validation.
+- Verify invitation expiry, reuse, concurrency, revocation, replayed enrollment and correct actor attribution. Scan administrative output for hidden credentials, bearer tokens, invitation codes and provider secrets.
+- Verify REST and MCP read compatibility, consent subject binding, token revocation and the OAuth audience. Exercise the owner and viewer experience with keyboard controls, responsive layouts and all required locales.
+- Confirm that routine collection and query budgets remain bounded. Team access uses the existing D1 and Worker deployment with no additional environment variables or recurring services.
