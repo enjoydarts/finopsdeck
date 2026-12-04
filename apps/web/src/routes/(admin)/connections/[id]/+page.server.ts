@@ -169,6 +169,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
       isGitHubOrganizationId(m.resourceId.slice(organizationPrefix.length))) &&
     (await githubRepositoryCostConnection(db, found.id))?.available === true;
   return {
+    awsCostExplorerAvailable: found.providerId === 'aws' && !!locals.member && locals.member.role !== 'viewer',
     retryAt, connection: found, githubLogin, githubRepositoryCostAvailable, legacyPostmark: Boolean(legacyPostmark), cloudinaryEnvironment: found.providerId === 'cloudinary' && canImport, definitions: cardDefinitions(found.providerId, current), metrics: current, history, inventory, sources: reportSources, backfill, states, views, view, resources, windows: view === 'usage' ? windows : [], costs,
     cadence: canImport && states.historicalUsage !== 'plan_required' ? cadence : null,
     verification: found.providerId === 'fixture' ? {} : contract?.verificationByCapability ?? {},

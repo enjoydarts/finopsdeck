@@ -30,6 +30,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/connections',page('viewer',{...adminActions('connect','collect','disconnect','pause','resume'),oauth:'owner'})],
   ['/(admin)/connections/[id]',page('viewer',adminActions('replaceGitHubPersonal','replaceAnthropic','history','cancelHistory'))],
   ['/(admin)/connections/[id]/github-repositories',page('admin',adminActions('read'))],
+  ['/(admin)/connections/[id]/aws-cost-explorer',page('admin',adminActions('prepare','confirm'))],
   ['/(admin)/connections/[id]/openai-costs',page('admin',adminActions('read'))],
   ['/(admin)/connections/[id]/resource',page('viewer')],
   ['/(admin)/connections/new/[provider]',page('admin',{connect:'admin',oauth:'owner'})],

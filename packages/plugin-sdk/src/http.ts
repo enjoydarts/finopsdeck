@@ -27,7 +27,8 @@ import {cloudinaryAdminPath,cloudinaryBillingPath,cloudinaryPreviousYearPath,clo
 import {brightDataCostViews,brightDataExport} from './brightdata-usage.ts'
 import {isRailwayProjectCursor,railwayOperations} from './railway-usage.ts'
 import {mistralUsageQuery,mistralMaxPages,mistralPageSize} from './mistral-usage.ts'
-import { awsAccountPlanRequest, awsFreeTierError } from './aws-freetier.ts'
+import { awsAccountPlanRequest, awsCostExplorerRequest, awsFreeTierError } from './aws-freetier.ts'
+import { awsCostExplorerEndpoint, type AwsCostExplorerInput } from './aws-cost-explorer.ts'
 import { ProviderError, type Manifest, type ProviderContext } from './types.ts'
 import {emailRead,emailReadOrigins,isEmailProvider} from './email-reads.ts'
 import {aiAccountOrigins,aiAccountRead,isAiAccountProvider,validateMoonshotCredentials,type MoonshotRead} from './ai-account-reads.ts'
@@ -285,23 +286,31 @@ export async function githubRateLimitError(response: Response, signal: AbortSign
   return new ProviderError('rate_limited',retryAt,status)
 }
 
-function awsResponseError(response: Response, type: unknown) {
+function awsResponseError(response: Response, type: unknown, format: ResponseFormat) {
+  if (format === 'aws-cost-explorer') {
+    type = typeof type === 'string' ? type.split(':',1)[0]?.split('#').at(-1) : undefined
+    if (type === 'LimitExceededException') return rateLimitError(response)
+    if (type === 'InvalidNextTokenException' || type === 'RequestChangedException') return new ProviderError('unsupported_cursor')
+  }
   const error = awsFreeTierError(type)
   return error.code === 'rate_limited' ? rateLimitError(response) : error
 }
 
-type ResponseFormat = Endpoint['responseFormat'] | 'csv'
+type ResponseFormat = Endpoint['responseFormat'] | 'csv' | 'aws-cost-explorer'
 async function readJson(response: Response, signal: AbortSignal, format: ResponseFormat,
   options: {readErrorBody?:boolean;rejectDuplicateKeys?:boolean;maxBytes?:number} = {}): Promise<unknown> {
-  if (format === 'aws-json' && response.status === 400) {
+  const aws = format === 'aws-json' || format === 'aws-cost-explorer'
+  if (aws && response.status === 400) {
     const type = response.headers.get('x-amzn-errortype')
-    if (type) throw awsResponseError(response,type)
+    if (type) throw awsResponseError(response,type,format)
   } else if (!response.ok && !options.readErrorBody) {
     if (response.status === 401 || response.status === 403) throw new ProviderError('unauthorized',undefined,response.status)
     throw new ProviderError('upstream_error',undefined,response.status)
   }
   const media = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
-  const isExpectedMedia = format === 'csv' ? media === 'text/csv' : format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
+  const isExpectedMedia = format === 'csv' ? media === 'text/csv' :
+    format === 'aws-cost-explorer' ? media === 'application/x-amz-json-1.1' :
+    format === 'aws-json' ? media === 'application/x-amz-json-1.0' : format === 'jsonl' ? media === 'application/jsonl' : media === 'application/json' || media?.endsWith('+json')
   if (!isExpectedMedia || (!response.body && format !== 'jsonl')) throw new ProviderError('invalid_response')
   if (!response.body) return {rows:[]}
   const maxBytes=options.maxBytes??maxResponseBytes
@@ -330,7 +339,10 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
       return {rows:lines.map(line => object(parseLosslessJson(line,options)))}
     }
     const parsed = parseLosslessJson(body,options)
-    if (format === 'aws-json' && !response.ok) throw awsResponseError(response,object(parsed).__type)
+    if (aws && !response.ok) {
+      const error = object(parsed)
+      throw awsResponseError(response,error.__type ?? (format === 'aws-cost-explorer' ? error.code : undefined),format)
+    }
     return parsed
   } catch (error) {
     if (error instanceof ProviderError) throw error
@@ -342,21 +354,37 @@ async function readJson(response: Response, signal: AbortSignal, format: Respons
 }
 
 async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | Promise<RequestInit>,
-  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'], format?: ResponseFormat) {
+  fetcher: typeof fetch, deadline: number, auth: Endpoint['auth'] | 'aws-cost-explorer', format?: ResponseFormat,
+  externalSignal?: AbortSignal) {
+  if (externalSignal?.aborted) throw new ProviderError('timeout')
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let abort: () => void
   let response: Response | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    abort = () => {
       controller.abort()
       reject(new ProviderError('timeout'))
-    }, deadline)
+    }
+    timer = setTimeout(abort, deadline)
+    externalSignal?.addEventListener('abort',abort,{once:true})
   })
   try {
     return await Promise.race([timeout, (async () => {
       const init = await request()
+      if (controller.signal.aborted) throw new ProviderError('timeout')
       response = await fetcher(requestUrl, {...init, redirect:'manual', signal:controller.signal, cache:'no-store', credentials:'omit'})
       const responseHeaders=response.headers
+      if (auth === 'aws-cost-explorer') {
+        if (response.ok && (response.status !== 200 ||
+          ['content-range','link','x-next-page','x-next-cursor'].some(name => responseHeaders.has(name)))) {
+          throw new ProviderError('invalid_response')
+        }
+        if (response.status === 429) throw rateLimitError(response)
+        if (response.status === 408) throw new ProviderError('timeout')
+        const payload = await readJson(response,controller.signal,'aws-cost-explorer',{rejectDuplicateKeys:true})
+        return {payload,headers:responseHeaders,status:response.status}
+      }
       const githubRepositoryUsage = auth === 'github' && requestUrl.origin === 'https://api.github.com' &&
         /^\/organizations\/[A-Za-z0-9-]+\/settings\/billing\/usage$/.test(requestUrl.pathname)
       const upstashProductStats = auth === 'basic' && requestUrl.origin === 'https://api.upstash.com' &&
@@ -521,10 +549,17 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
     if (error instanceof ProviderError) throw error
     throw new ProviderError('upstream_error')
   } finally {
+    externalSignal?.removeEventListener('abort',abort!)
     clearTimeout(timer)
     controller.abort()
     if (response?.body && !response.body.locked) void response.body.cancel().catch(() => {})
   }
+}
+
+export async function fetchAwsCostExplorerPage(credentials: Record<string,string>, input: AwsCostExplorerInput, now: Date,
+  token: string | undefined, fetcher: typeof fetch, signal?: AbortSignal) {
+  return (await fetchProviderJson(new URL(awsCostExplorerEndpoint),() => awsCostExplorerRequest(credentials,input,now,token),
+    fetcher,timeoutMs,'aws-cost-explorer',undefined,signal)).payload
 }
 
 export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:string,date:string|undefined,fetcher:typeof fetch,deadline=timeoutMs){

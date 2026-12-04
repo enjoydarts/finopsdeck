@@ -1,0 +1,352 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+import { digestToken } from '../../../packages/core/src/security.ts';
+
+const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
+const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
+const accessKeyId = 'ASIA' + 'X'.repeat(16);
+const secretAccessKey = 'x'.repeat(40);
+const sessionToken = 'synthetic-session';
+const observedAt = '2026-12-04T05:00:00.000Z';
+const accountId = '123456789012';
+const token = () => randomBytes(32).toString('base64url');
+const form = { from: '2026-12-01', to: '2026-12-02', grouping: 'total' };
+
+function fixtureWorker(main) {
+  return `
+    import worker from ${JSON.stringify('./' + basename(main))};
+    import { AsyncLocalStorage } from 'node:async_hooks';
+    const context = new AsyncLocalStorage();
+    const ActualDate = Date;
+    globalThis.Date = class extends ActualDate {
+      constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+      static now() { return context.getStore()?.now_ms ?? ActualDate.now(); }
+    };
+    const withFixture = name => async (event, env, ctx) => {
+      const settings = await env.DB.prepare('SELECT * FROM fixture_aws_cost_explorer').first();
+      return context.run({ db: env.DB, ...settings }, () => worker[name](event, env, ctx));
+    };
+    export default {
+      ...worker,
+      fetch: withFixture('fetch'),
+      queue: withFixture('queue'),
+      scheduled: withFixture('scheduled')
+    };
+
+    const awsJson = (data, version, init) => new Response(JSON.stringify(data), {
+      ...init, headers: { 'content-type': 'application/x-amz-json-' + version, ...init?.headers }
+    });
+    const amount = value => ({ UnblendedCost: { Amount: value, Unit: 'USD' } });
+    const day = (start, end, value, estimated) => ({
+      TimePeriod: { Start: start, End: end }, Total: amount(value), Groups: [], Estimated: estimated
+    });
+    const totals = [day('2026-12-01', '2026-12-02', '0', false),
+      day('2026-12-02', '2026-12-03', '-0.000000000000001', true)];
+    const services = totals.map((result, index) => ({
+      ...result, Total: {},
+      Groups: [{ Keys: [index === 0 ? 'Amazon Elastic Compute Cloud - Compute' : 'AWS Support'], Metrics: result.Total }]
+    }));
+
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const target = request.headers.get('x-amz-target');
+      const bodyText = await request.text();
+      const { db, mode } = context.getStore();
+      await db.prepare('INSERT INTO fixture_aws_requests (url,target,body) VALUES (?,?,?)')
+        .bind(request.url, target, bodyText).run();
+      if (request.method !== 'POST' || request.redirect !== 'manual' ||
+          request.headers.get('x-amz-security-token') !== ${JSON.stringify(sessionToken)}) {
+        throw new Error('Unexpected AWS request in Cost Explorer fixture');
+      }
+      if (!request.headers.get('authorization')?.startsWith('AWS4-HMAC-SHA256 Credential=' +
+          ${JSON.stringify(accessKeyId)} + '/')) {
+        throw new Error('Missing AWS signature in Cost Explorer fixture');
+      }
+      if (request.url === 'https://freetier.us-east-1.api.aws/') {
+        if (target === 'AWSFreeTierService.GetAccountPlanState') {
+          return awsJson({ accountId: ${JSON.stringify(accountId)}, accountPlanType: 'FREE',
+            accountPlanStatus: 'ACTIVE', accountPlanRemainingCredits: { amount: 25, unit: 'USD' } }, '1.0');
+        }
+        if (target === 'AWSFreeTierService.GetFreeTierUsage') return awsJson({ freeTierUsages: [] }, '1.0');
+      }
+      if (request.url !== 'https://ce.us-east-1.amazonaws.com/' ||
+          request.headers.get('content-type') !== 'application/x-amz-json-1.1' ||
+          !request.headers.get('authorization')?.includes('/us-east-1/ce/aws4_request,') ||
+          target !== 'AWSInsightsIndexService.GetCostAndUsage') {
+        throw new Error('Unexpected upstream request in Cost Explorer fixture');
+      }
+      const body = JSON.parse(bodyText);
+      if (mode === 'throttled') {
+        return awsJson({ __type: 'LimitExceededException', Message: 'synthetic upstream detail' }, '1.1',
+          { status: 429, headers: { 'Retry-After': '120' } });
+      }
+      if (mode === 'unended') {
+        return awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [],
+          NextPageToken: String(Number(body.NextPageToken ?? 0) + 1) }, '1.1');
+      }
+      const days = body.GroupBy ? services : totals;
+      return body.NextPageToken === 'fixture-page-2'
+        ? awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [days[1]] }, '1.1')
+        : awsJson({ GroupDefinitions: body.GroupBy ?? [], ResultsByTime: [days[0]], NextPageToken: 'fixture-page-2' }, '1.1');
+    };
+  `;
+}
+
+async function awsFixture(t) {
+  const config = JSON.parse(await readFile(built, 'utf8'));
+  const root = await mkdtemp(join(tmpdir(), 'finopsdeck-aws-cost-explorer-'));
+  const bundle = join(root, 'worker');
+  const configPath = join(root, 'wrangler.json');
+  const setupToken = token();
+  const password = token();
+  let server;
+  t.after(async () => {
+    try {
+      await server?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  await cp(dirname(built), bundle, { recursive: true, filter: path => !basename(path).startsWith('.dev.vars') });
+  const fixture = join(bundle, 'aws-cost-explorer-fixture.mjs');
+  await writeFile(fixture, fixtureWorker(config.main));
+  config.main = fixture;
+  config.assets.directory = resolve(dirname(built), config.assets.directory);
+  await writeFile(configPath, JSON.stringify(config));
+  server = createTestHarness({
+    root, workers: [{ configPath, secrets: { SETUP_TOKEN: setupToken, DATA_ENCRYPTION_KEY_V1: token() } }]
+  });
+  const base = (await server.listen()).url.origin;
+  const worker = server.getWorker();
+  const { DB } = await worker.getEnv();
+  for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+    const sql = await readFile(new URL(file, migrations), 'utf8');
+    await DB.batch(unstable_splitSqlQuery(sql).map(statement => DB.prepare(statement)));
+  }
+  await DB.batch([
+    DB.prepare('CREATE TABLE fixture_aws_cost_explorer (now_ms INTEGER NOT NULL, mode TEXT NOT NULL)'),
+    DB.prepare("INSERT INTO fixture_aws_cost_explorer VALUES (?, 'normal')").bind(Date.parse(observedAt)),
+    DB.prepare('CREATE TABLE fixture_aws_requests (url TEXT NOT NULL, target TEXT, body TEXT NOT NULL)')
+  ]);
+  const request = (path, init) => server.fetch(new URL(path, base).href, { redirect: 'manual', ...init });
+  const setup = await request('/setup', {
+    method: 'POST', headers: { origin: base, accept: 'text/html' },
+    body: new URLSearchParams({ setupToken, password, locale: 'ja', timeZone: 'UTC', displayCurrency: 'USD' })
+  });
+  assert.equal(setup.status, 303);
+  const cookie = setup.headers.getSetCookie().map(line => line.split(';', 1)[0]).join('; ');
+  assert.match(cookie, /finopsdeck_session=/);
+  const post = (path, fields, headers) => request(path, {
+    method: 'POST', headers: { origin: base, cookie, accept: 'text/html', ...headers }, body: new URLSearchParams(fields)
+  });
+  const get = (path, headers) => request(path, { headers: { cookie, accept: 'text/html', ...headers } });
+  const rows = async (sql, ...args) => (await DB.prepare(sql).bind(...args).all()).results;
+  const paid = async () => (await rows("SELECT body FROM fixture_aws_requests WHERE url='https://ce.us-east-1.amazonaws.com/' ORDER BY rowid"))
+    .map(({ body }) => JSON.parse(body));
+
+  const connection = await post('/connections/new/aws?/connect', {
+    label: 'AWS billing fixture', accessKeyId, secretAccessKey, sessionToken
+  });
+  assert.equal(connection.status, 200, await connection.text());
+  async function collected(at) {
+    const connected = DB.prepare(`SELECT id FROM connections WHERE provider_id='aws'
+      AND status='connected' AND lease_token IS NULL AND last_collected_at=?`).bind(at);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const id = await connected.first('id');
+      if (id) return id;
+      await delay(100);
+    }
+    assert.fail('AWS Free Tier collection did not finish at ' + at);
+  }
+  const id = await collected(observedAt);
+  assert.deepEqual(await rows(`SELECT target FROM fixture_aws_requests ORDER BY target`), [
+    { target: 'AWSFreeTierService.GetAccountPlanState' }, { target: 'AWSFreeTierService.GetFreeTierUsage' }
+  ]);
+  const path = '/connections/' + id + '/aws-cost-explorer';
+  const prepare = async (input = form, headers) => {
+    const response = await post(path + '?/prepare', input, headers);
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    const quote = html.match(/<input\b[^>]*\bname="quoteId"\s+value="([^"]+)"/)?.[1];
+    assert.ok(quote, 'the preparation response contains a confirmation ID');
+    const consent = html.match(/<input\b[^>]*\bname="acceptCharge"[^>]*>/)?.[0];
+    assert.ok(consent, 'the preparation response asks for charge consent');
+    assert.match(consent, /\svalue="yes"(?=[\s/>])/);
+    assert.match(consent, /\srequired(?=[\s=/>])/);
+    return quote;
+  };
+  const confirm = (quoteId, headers) => post(path + '?/confirm', { quoteId, acceptCharge: 'yes' }, headers);
+  const configure = (minutes, mode = 'normal') => DB.prepare('UPDATE fixture_aws_cost_explorer SET now_ms=?,mode=?')
+    .bind(Date.parse(observedAt) + minutes * 60_000, mode).run();
+  const saved = () => DB.prepare('SELECT report FROM aws_cost_explorer_reports WHERE connection_id=?').bind(id).first('report');
+  const report = async () => JSON.parse(await saved());
+  const member = async role => {
+    const key = token();
+    const memberId = crypto.randomUUID();
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members (id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES (?,?,'active','ja','UTC','USD',?)`).bind(memberId, role, observedAt),
+      DB.prepare('INSERT INTO workspace_member_sessions VALUES (?,?,?)')
+        .bind(await digestToken(key), memberId, Date.parse(observedAt) + 86_400_000)
+    ]);
+    return { cookie: 'finopsdeck_session=' + key };
+  };
+  const anotherOwnerSession = async () => {
+    const response = await post('/login', { password }, { cookie: '' });
+    assert.equal(response.status, 303);
+    const other = response.headers.getSetCookie().find(line => line.startsWith('finopsdeck_session='));
+    assert.ok(other);
+    return { cookie: other.split(';', 1)[0] };
+  };
+  const scheduledCollection = async minutes => {
+    await configure(minutes);
+    const at = new Date(Date.parse(observedAt) + minutes * 60_000);
+    await DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(at.getTime(), id).run();
+    assert.equal((await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: at })).outcome, 'ok');
+    await collected(at.toISOString());
+  };
+  return {
+    DB, id, path, post, get, rows, paid, prepare, confirm, configure, saved, report, member, anotherOwnerSession,
+    scheduledCollection
+  };
+}
+
+test('AWS Cost Explorer requires a one-time charge confirmation before sending paid requests', { timeout: 60_000 }, async t => {
+  const { DB, id, path, get, post, rows, paid, prepare, confirm, configure, report, member, anotherOwnerSession } =
+    await awsFixture(t);
+  const connectionPage = await get('/connections/' + id + '?view=billing');
+  assert.equal(connectionPage.status, 200);
+  assert.ok((await connectionPage.text()).includes('href="' + path + '"'));
+  const page = await get(path);
+  assert.equal(page.status, 200);
+  assert.equal((await get(path, { cookie: '' })).status, 303);
+  const viewer = await member('viewer');
+  assert.equal((await get(path, viewer)).status, 403);
+  assert.equal((await post(path + '?/prepare', form, viewer)).status, 403);
+  for (const extra of [
+    { from: '2026-11-31' },
+    { to: '2026-11-30' },
+    { to: '2026-12-04' },
+    { from: '2026-11-01' },
+    { grouping: 'usage_type' }
+  ]) {
+    assert.equal((await post(path + '?/prepare', { ...form, ...extra })).status, 400);
+  }
+  assert.equal((await post(path + '?/prepare', form, { origin: 'https://other.example' })).status, 403);
+
+  const oldBudget = await prepare();
+  await DB.prepare('UPDATE aws_cost_explorer_reports SET quote_budget=? WHERE connection_id=?')
+    .bind('primary:USD:0.01:2',id).run();
+  assert.equal((await confirm(oldBudget)).status,409);
+  assert.deepEqual(await paid(),[]);
+
+  const expires = await prepare();
+  assert.equal((await post(path + '?/confirm', { quoteId: expires })).status, 400);
+  assert.equal((await post(path + '?/confirm', { quoteId: expires, acceptCharge: 'true' })).status, 400);
+  assert.equal((await confirm(expires, viewer)).status, 403);
+  assert.equal((await confirm(expires, { origin: 'https://other.example' })).status, 403);
+  await configure(11);
+  assert.equal((await confirm(expires)).status, 409);
+  const quote = await prepare();
+  assert.equal((await confirm(quote, await anotherOwnerSession())).status, 409);
+  assert.deepEqual(await paid(), []);
+  assert.equal((await rows('SELECT url FROM fixture_aws_requests')).length, 2);
+
+  const confirmations = await Promise.all([confirm(quote), confirm(quote)]);
+  assert.deepEqual(confirmations.map(response => response.status).sort(), [303, 409]);
+  const redirect = confirmations.find(response => response.status === 303);
+  assert.equal(redirect.headers.get('location'), path);
+  assert.equal((await confirm(quote)).status, 409);
+  assert.deepEqual(await paid(), [
+    { TimePeriod: { Start: '2026-12-01', End: '2026-12-03' }, Granularity: 'DAILY', Metrics: ['UnblendedCost'] },
+    { TimePeriod: { Start: '2026-12-01', End: '2026-12-03' }, Granularity: 'DAILY', Metrics: ['UnblendedCost'],
+      NextPageToken: 'fixture-page-2' }
+  ]);
+  const result = await report();
+  assert.equal(result.requestCount, 2);
+  assert.deepEqual(result.days, [
+    { date: '2026-12-01', estimated: false, amounts: [{ service: null, currency: 'USD', amount: '0' }] },
+    { date: '2026-12-02', estimated: true, amounts: [{ service: null, currency: 'USD', amount: '-0.000000000000001' }] }
+  ]);
+  const savedPage = await get(redirect.headers.get('location'));
+  assert.equal(savedPage.status, 200);
+  const html = await savedPage.text();
+  assert.match(html, /<html\b[^>]*lang="ja"/);
+  assert.match(html, /<h2 id="aws-cost-explorer-result">[^<]*[ぁ-んァ-ン一-龯]/);
+  assert.match(html, /-USD\s+0\.000000000000001/);
+  assert.ok(!html.includes(secretAccessKey) && !html.includes(sessionToken));
+  assert.equal((await paid()).length, 2);
+});
+
+test('AWS Cost Explorer preserves the saved service report when throttled or when pagination exceeds its request cap',
+  { timeout: 60_000 }, async t => {
+    const { DB, id, path, post, get, rows, paid, prepare, confirm, configure, saved, report, member, scheduledCollection } =
+      await awsFixture(t);
+    await DB.batch([
+      DB.prepare(`INSERT INTO aws_focus_batches
+        (id,export_arn,billing_month,execution_id,data_version,created_at,row_count,source_hash,source_manifest,source_parts,report)
+        VALUES ('focus-fixture','arn:aws:bcm-data-exports:us-east-1:123456789012:export/focus-fixture',
+          '2026-12','fixture-execution','1.2',?,1,'fixture-hash','{}','[]','{"totals":[]}')`).bind(observedAt),
+      DB.prepare(`INSERT INTO cost_records
+        (connection_id,source_record_key,mapping_version,focus_input_version,source_type,source_ref,billing_currency,
+          billed_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES (?,'native-focus-fixture','fixture/1','1.2','native_focus','fixture','USD','2.50',
+          'fixture.billed_cost','daily','account','complete',?)`).bind(id, observedAt)
+    ]);
+    const nativeEvidence = async () => Promise.all([
+      rows('SELECT * FROM aws_focus_batches ORDER BY id'),
+      rows('SELECT * FROM cost_records ORDER BY connection_id,source_record_key'),
+      rows("SELECT value FROM metric_current WHERE connection_id=? AND metric_id='aws.free_plan_credits'", id)
+    ]);
+    const before = await nativeEvidence();
+    assert.equal(before[0].length, 1);
+    assert.equal(before[1].length, 1);
+    assert.deepEqual(before[2], [{ value: '25' }]);
+    const admin = await member('admin');
+    const serviceForm = { ...form, grouping: 'service' };
+    const quote = await prepare(serviceForm, admin);
+    assert.deepEqual(await paid(), []);
+    const accepted = await confirm(quote, admin);
+    assert.equal(accepted.status, 303);
+    assert.deepEqual((await report()).days.map(day => day.amounts), [
+      [{ service: 'Amazon Elastic Compute Cloud - Compute', currency: 'USD', amount: '0' }],
+      [{ service: 'AWS Support', currency: 'USD', amount: '-0.000000000000001' }]
+    ]);
+    const snapshot = await saved();
+    assert.deepEqual((await paid()).map(body => body.GroupBy), [
+      [{ Type: 'DIMENSION', Key: 'SERVICE' }], [{ Type: 'DIMENSION', Key: 'SERVICE' }]
+    ]);
+
+    await configure(1, 'throttled');
+    const throttled = await confirm(await prepare());
+    assert.equal(throttled.status, 429);
+    assert.ok(!(await throttled.text()).includes('synthetic upstream detail'));
+    assert.equal((await paid()).length, 3);
+    assert.equal(await saved(), snapshot);
+    assert.equal((await post(path + '?/prepare', form)).status, 429);
+    assert.equal((await paid()).length, 3);
+
+    await configure(4, 'unended');
+    const overCapQuote = await prepare();
+    const overCap = await confirm(overCapQuote);
+    assert.ok(overCap.status >= 400 && overCap.status < 600, 'an unfinished paginated report fails');
+    assert.equal((await confirm(overCapQuote)).status, 409);
+    assert.deepEqual((await paid()).slice(3).map(body => body.NextPageToken), [undefined, '1', '2']);
+    assert.equal(await saved(), snapshot);
+    const previous = await get(path);
+    assert.equal(previous.status, 200);
+    assert.match(await previous.text(), /Amazon Elastic Compute Cloud - Compute/);
+    await scheduledCollection(5);
+    assert.equal((await paid()).length, 6);
+    assert.equal((await rows("SELECT target FROM fixture_aws_requests WHERE url='https://freetier.us-east-1.api.aws/'")).length, 4);
+    assert.equal(await saved(), snapshot);
+    assert.deepEqual(await nativeEvidence(), before);
+  }
+);

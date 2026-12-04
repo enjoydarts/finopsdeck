@@ -1,8 +1,8 @@
 import { ProviderError } from './types.ts';
+import { awsCostExplorerBody, awsCostExplorerEndpoint, type AwsCostExplorerInput } from './aws-cost-explorer.ts';
 
 const encoder = new TextEncoder();
 const region = 'us-east-1';
-const service = 'freetier';
 export const awsFreeTierOrigin = 'https://freetier.us-east-1.api.aws';
 
 function hex(buffer: ArrayBuffer): string {
@@ -52,6 +52,16 @@ export async function awsAccountPlanRequest(
   }
   const target = 'AWSFreeTierService.' + operation;
   const body = operation === 'GetFreeTierUsage' ? JSON.stringify({maxResults:1000,nextToken}) : '{}';
+  return signedJsonRequest(url,credentials,now,'freetier',target,'application/x-amz-json-1.0',body);
+}
+
+export function awsCostExplorerRequest(credentials: Record<string,string>, input: AwsCostExplorerInput, now: Date, token?: string) {
+  return signedJsonRequest(new URL(awsCostExplorerEndpoint),credentials,now,'ce','AWSInsightsIndexService.GetCostAndUsage',
+    'application/x-amz-json-1.1',awsCostExplorerBody(input,now,token));
+}
+
+async function signedJsonRequest(url: URL, credentials: Record<string,string>, now: Date, service: string,
+  target: string, contentType: string, body: string): Promise<RequestInit> {
   const { accessKeyId, secretAccessKey, sessionToken } = credentials;
   if (
     typeof accessKeyId !== 'string' ||
@@ -69,7 +79,7 @@ export async function awsAccountPlanRequest(
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}/, '');
   const headers: Record<string, string> = {
-    'content-type': 'application/x-amz-json-1.0',
+    'content-type': contentType,
     host: url.host,
     'x-amz-date': timestamp,
     'x-amz-target': target

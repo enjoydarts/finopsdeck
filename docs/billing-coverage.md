@@ -62,6 +62,8 @@ The Google Cloud FOCUS archive reads the native Preview export for one directly 
 
 The AWS Data Exports archive reads a FOCUS 1.2 manifest and all GZIP CSV parts for one billing month and execution. It reports four exact native FOCUS cost axes per payer, billing period and currency and preserves the original delivery. An execution can be compared to an active Invoice Detail delivery in the original billing currency. Synthetic archives verify the comparison path. A comparison against an authorized live AWS export and issuer invoice remains open. [AWS Data Exports billing files](aws-focus-imports.md)
 
+An administrator can also confirm a priced Cost Explorer request for the AWS connection's primary billing view. The saved report shows daily unblended cost or service amounts in the source currency with AWS's estimate flag. Cost Explorer amounts have their own provenance and remain outside the invoice, ledger and FOCUS totals. [AWS Cost Explorer](aws-cost-explorer.md)
+
 ### Cost changes
 
 Open **Costs → Compare cost changes** to compare two reporting windows. Choose adjacent days, adjacent seven-day spans, equal elapsed days from the start of the current and previous months, or two fully reported calendar months. The dates on screen are inclusive. The closed months can have different lengths. Moonshot uses Asia/Shanghai. Other comparisons use UTC. For OCI, eligible dates end at least 48 hours before the analysis, in line with the Cost Analysis publication schedule. [Oracle Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)

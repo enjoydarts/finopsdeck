@@ -1,0 +1,31 @@
+# AWS Cost Explorer
+
+Administrators can open **AWS Cost Explorer** on a saved AWS connection. The page reads one standard primary billing view and stores the latest successful report for that connection. The capability is **Experimental**. [AWS primary billing views](https://docs.aws.amazon.com/cost-management/latest/userguide/billing-view.html)
+
+## AWS setup
+
+1. Open **Billing and Cost Management → Cost Explorer** in the AWS console. If your account has never used Cost Explorer, choose **Launch Cost Explorer**. AWS can take about a day to prepare current data and longer to make older data available. Review AWS's enablement behavior before activating it for the first time. [AWS enablement and availability](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-enable.html)
+2. Grant `ce:GetCostAndUsage` to the IAM user or role behind the keys saved in FinOpsDeck. The Cost Explorer action can use a billing-view ARN. Replace the example account ID with the account behind the connection. Keep the existing Free Tier permissions if you also collect credits and allowances. An organization management account can see its member accounts in its primary view. A member account's primary view covers its own costs and access also depends on the management account's settings. [AWS IAM action and resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_ce.html) · [Billing views and scope](https://docs.aws.amazon.com/cost-management/latest/userguide/billing-view.html)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "ce:GetCostAndUsage",
+      "Resource": "arn:aws:billing::123456789012:billingview/primary"
+    }
+  ]
+}
+```
+
+3. In FinOpsDeck, open the AWS connection and choose **AWS Cost Explorer**. Select up to 31 completed UTC days and either daily totals or daily service amounts. Review the selected range and API request charge, then confirm the read. AWS exposes the current month and up to 13 previous months, subject to account history and publication. [AWS time ranges](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-what-is.html)
+
+## Charges and reports
+
+AWS charges USD 0.01 per request against the primary billing view, including pagination. Each confirmed import permits up to three requests for a maximum request charge of USD 0.03 at the published rate. Opening the page, preparing a quote, reading a saved report and scheduled AWS Free Tier collection make no Cost Explorer requests. A failed import may have dispatched a paid request before receiving an error. The report records how many requests completed in the successful run. [AWS Pricing](https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/)
+
+Daily rows show AWS `UnblendedCost` in the returned currency and retain AWS's `Estimated` flag. Charts keep each currency separate for the daily totals or selected service, with gaps for missing amounts. The table includes signed adjustments, explicit zeros, named services whose amounts are unavailable, and unpublished days. Cost Explorer shows a usage-date cost view that AWS can revise. FinOpsDeck publishes these reports on the connection page outside the invoice and FOCUS totals. The [AWS Data Exports import](aws-focus-imports.md) continues to supply the file-based FOCUS cost axes and invoice reconciliation. [Cost Explorer API](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_GetCostAndUsage.html) · [AWS cost data types](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-exploring-data.html)
+
+A quote expires after ten minutes and applies to the selected connection, credential and administrator session. A completed or failed execution consumes its quote. Reopening the page displays the last successful report for the current credential. If AWS has more pages than the confirmed budget, narrow the date range before preparing another request. If AWS rejects access, check both the organization's Cost Explorer access and the IAM policy on the saved credential. [AWS Cost Explorer access](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-access.html)

@@ -57,6 +57,11 @@
         {t(locale, 'githubRepositoryCost.title')}
       </a>
     {/if}
+    {#if data.awsCostExplorerAvailable}
+      <a class="button button-secondary button-compact" href={'/connections/' + encodeURIComponent(connection.id) + '/aws-cost-explorer'}>
+        {t(locale, 'awsCostExplorer.title')}
+      </a>
+    {/if}
     <a class="button button-secondary button-compact"
       href={'/dashboards/' + encodeURIComponent(connection.providerId) + '?' + new URLSearchParams({connection:connection.id})}>
       {t(locale,'providerDashboard.open')}

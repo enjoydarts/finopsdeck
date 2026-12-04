@@ -1,0 +1,21 @@
+CREATE TABLE aws_cost_explorer_reports (
+  connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+  quote_id TEXT NOT NULL,
+  quote_budget TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_session_hash TEXT,
+  generation INTEGER NOT NULL,
+  credential_fingerprint TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  grouping TEXT NOT NULL CHECK (grouping IN ('total','service')),
+  expires_at INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('prepared','running','completed','failed')),
+  running_until INTEGER,
+  retry_not_before INTEGER NOT NULL DEFAULT 0,
+  report TEXT CHECK (report IS NULL OR (json_valid(report) AND length(CAST(report AS BLOB)) <= 524288)),
+  report_credential_fingerprint TEXT,
+  CHECK ((state = 'running') = (running_until IS NOT NULL)),
+  CHECK ((state IN ('prepared','running')) = (actor_session_hash IS NOT NULL)),
+  CHECK ((report IS NULL) = (report_credential_fingerprint IS NULL))
+);
