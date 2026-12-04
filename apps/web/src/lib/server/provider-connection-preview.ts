@@ -18,7 +18,7 @@ export interface ProviderConnectionPreview {
 }
 
 export async function loadProviderConnectionPreview(db: D1Database, providerId: string,
-  scope?: 'personal' | 'team' | 'organization'): Promise<ProviderConnectionPreview | null> {
+  scope?: 'personal' | 'team' | 'organization' | 'standard'): Promise<ProviderConnectionPreview | null> {
   const provider = findProvider(providerId);
   if (!provider || provider.synthetic) return null;
   const contract = findProviderContract(providerId);
@@ -42,11 +42,26 @@ export async function loadProviderConnectionPreview(db: D1Database, providerId: 
       recentConnections
     };
   }
-  const metrics = contract.metrics.map(({key,labelKey,grain,scope,sourceDocsUrl})=>({key,labelKey,grain,scope,sourceDocsUrl}));
-  const connectionMethodId = providerId === 'vercel' && scope === 'team' ? 'team' : 'api_token';
+  const mistralStandard = providerId === 'mistral' && scope === 'standard';
+  const metrics = contract.metrics
+    .filter(({key})=>providerId !== 'mistral' || key.startsWith('mistral.standard_') === mistralStandard)
+    .map(({key,labelKey,grain,scope,sourceDocsUrl})=>({key,labelKey,grain,scope,sourceDocsUrl}));
+  const connectionMethodId = providerId === 'mistral' ? (mistralStandard ? 'standard' : 'api_key')
+    : providerId === 'vercel' && scope === 'team' ? 'team' : 'api_token';
   const access = (contract.accessRequirements ?? []).flatMap(({descriptionKey,...rule})=>
     isPlainMessageKey(descriptionKey) && (rule.connectionMethodId === undefined || rule.connectionMethodId === connectionMethodId)
       ? [{...rule,descriptionKey}] : []);
+  if (mistralStandard) {
+    return {
+      docsUrl: 'https://docs.mistral.ai/admin/identity-access/api-keys',
+      capabilities: capabilityKeys.map(id => id === 'resources' || id === 'usage'
+        ? {id,state:'supported',level:'experimental',checkedOn:null}
+        : {id,state:'unsupported',level:null,checkedOn:null}),
+      access,
+      metrics,
+      recentConnections
+    };
+  }
   if (providerId === 'vercel' && scope === 'team') {
     return {
       docsUrl: contract.docsUrl,

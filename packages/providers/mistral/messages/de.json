@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "Nutzung der Organisation, Mehrverbrauch vor Steuern, Ausgaben- und Ratenlimits sowie monatliche Einzelpreise.",
+  "description": "Nutzung und Limits für Enterprise-Konten oder der Datei- und Batchjob-Bestand mit einem Standard-API-Schlüssel.",
   "permissions": "Nach Freischaltung der Enterprise-Vorschau durch das Mistral-Kontoteam können Administratoren des Enterprise-Kontos einen eigenen Admin-API-Schlüssel erstellen. Er kann Organisationsressourcen verwalten.",
   "apiKey": "Admin-API-Schlüssel",
   "current_spend_against_limit": "Mehrverbrauch im laufenden Monat vor Steuern",
@@ -17,5 +17,13 @@
   "daily_usage_records": "Vortag · Nutzungsdatensätze",
   "spending_limit_amount": "Ausgabenregel · Limit für die gesamte Nutzung",
   "spending_limit_used": "Ausgabenregel · Auf das Limit angerechnete Nutzung",
-  "monthly_metric_unit_price": "Vormonat · Einzelpreis je Abrechnungsmetrik"
+  "monthly_metric_unit_price": "Vormonat · Einzelpreis je Abrechnungsmetrik",
+  "standard_visible_files": "Sichtbare Dateien",
+  "standard_visible_file_bytes": "Größe sichtbarer Dateien (Byte)",
+  "standard_visible_batch_jobs": "Sichtbare Batchjobs",
+  "standard_batch_jobs_by_status": "Sichtbare Batchjobs nach Status",
+  "standard_batch_total_requests": "Anfragen insgesamt in sichtbaren Batchjobs",
+  "standard_batch_completed_requests": "Abgeschlossene Anfragen in sichtbaren Batchjobs",
+  "standard_batch_succeeded_requests": "Erfolgreiche Anfragen in sichtbaren Batchjobs",
+  "standard_batch_failed_requests": "Fehlgeschlagene Anfragen in sichtbaren Batchjobs"
 }

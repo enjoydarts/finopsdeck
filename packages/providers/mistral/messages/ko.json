@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "조직 사용량, 세전 초과 사용액, 지출 한도, 처리율 제한 및 월별 단가를 표시합니다.",
+  "description": "Enterprise 사용량과 한도 또는 표준 API 키로 조회할 수 있는 파일과 배치 작업 목록을 수집합니다.",
   "permissions": "Mistral 담당 팀이 Enterprise 미리 보기를 활성화하면 Enterprise 계정 관리자가 전용 관리자 API 키를 만들 수 있습니다. 이 키로 조직 리소스를 관리할 수 있습니다.",
   "apiKey": "관리 API 키",
   "current_spend_against_limit": "이번 달 세전 초과 사용액",
@@ -17,5 +17,13 @@
   "daily_usage_records": "전날 · 사용 기록 수",
   "spending_limit_amount": "지출 규칙 · 전체 사용 한도",
   "spending_limit_used": "지출 규칙 · 한도에 반영된 사용액",
-  "monthly_metric_unit_price": "지난달 · 과금 지표별 단가"
+  "monthly_metric_unit_price": "지난달 · 과금 지표별 단가",
+  "standard_visible_files": "조회 가능한 파일 수",
+  "standard_visible_file_bytes": "조회 가능한 파일 크기 합계(바이트)",
+  "standard_visible_batch_jobs": "조회 가능한 배치 작업 수",
+  "standard_batch_jobs_by_status": "상태별 조회 가능한 배치 작업 수",
+  "standard_batch_total_requests": "조회 가능한 배치 작업의 총 요청 수",
+  "standard_batch_completed_requests": "조회 가능한 배치 작업의 완료 요청 수",
+  "standard_batch_succeeded_requests": "조회 가능한 배치 작업의 성공 요청 수",
+  "standard_batch_failed_requests": "조회 가능한 배치 작업의 실패 요청 수"
 }

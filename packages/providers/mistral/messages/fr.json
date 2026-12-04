@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "Utilisation de l’organisation, dépassements hors taxes, plafonds de dépenses, limites de débit et prix unitaires mensuels.",
+  "description": "Utilisation et limites Enterprise, ou inventaire des fichiers et des tâches par lots avec une clé API standard.",
   "permissions": "Après activation de la préversion Enterprise par l’équipe commerciale de Mistral, les administrateurs du compte Enterprise peuvent créer une clé API d’administration dédiée. Cette clé permet de gérer les ressources de l’organisation.",
   "apiKey": "Clé Admin API",
   "current_spend_against_limit": "Dépassement du mois en cours hors taxes",
@@ -17,5 +17,13 @@
   "daily_usage_records": "Veille · Enregistrements d’utilisation",
   "spending_limit_amount": "Règle de dépenses · Plafond de toute utilisation",
   "spending_limit_used": "Règle de dépenses · Utilisation imputée au plafond",
-  "monthly_metric_unit_price": "Mois précédent · Prix unitaire par métrique de facturation"
+  "monthly_metric_unit_price": "Mois précédent · Prix unitaire par métrique de facturation",
+  "standard_visible_files": "Fichiers visibles",
+  "standard_visible_file_bytes": "Taille des fichiers visibles (octets)",
+  "standard_visible_batch_jobs": "Tâches par lots visibles",
+  "standard_batch_jobs_by_status": "Tâches par lots visibles par état",
+  "standard_batch_total_requests": "Total des requêtes des tâches par lots visibles",
+  "standard_batch_completed_requests": "Requêtes terminées des tâches par lots visibles",
+  "standard_batch_succeeded_requests": "Requêtes réussies des tâches par lots visibles",
+  "standard_batch_failed_requests": "Requêtes échouées des tâches par lots visibles"
 }

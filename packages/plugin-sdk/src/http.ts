@@ -128,12 +128,20 @@ export const timeoutMs = 8_000
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 const clickHouseOrigin = 'https://api.clickhouse.cloud'
 const elasticCloudOrigin = 'https://cloud.elastic.co'
+const mistralOrigin = 'https://api.mistral.ai'
+function mistralInventoryPath(path: string) {
+  return path === '/v1/files' || path === '/v1/batch/jobs'
+}
 const siteScoped = new Set(['segment','sumologic','saucelabs','pagerduty'])
 export function validateCredentials(manifest: Manifest, credentials: Record<string, string>): void {
   if (credentials === null || typeof credentials !== 'object' || Array.isArray(credentials)) throw new ProviderError('invalid_credentials')
   if (manifest.id==='searchapi'&&credentials.zeroRetention!==undefined&&credentials.zeroRetention!=='true')
     throw new ProviderError('invalid_credentials')
   const allowed = new Set(manifest.fields.map(f => f.id))
+  if (manifest.id === 'mistral' && Object.hasOwn(credentials,'mistralScope')) {
+    if (credentials.mistralScope !== 'standard') throw new ProviderError('invalid_credentials')
+    allowed.add('mistralScope')
+  }
   // Preserve resource-scoped credentials from connections saved before inventory discovery.
   if (manifest.id === 'sentry') allowed.add('projectId')
   // Older Heroku connections stored an invoice currency before USD was established from the billing documentation.
@@ -474,7 +482,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const dnsimple = requestUrl.origin === 'https://api.dnsimple.com'
       const atlasCloud = requestUrl.origin === 'https://api.atlascloud.ai'
       const novita = requestUrl.origin === 'https://api.novita.ai'
-      const mistral = requestUrl.origin === 'https://api.mistral.ai'
+      const mistral = requestUrl.origin === mistralOrigin
+      const mistralInventory = mistral && auth === 'bearer' && mistralInventoryPath(requestUrl.pathname)
+      if (mistralInventory && response.ok && (response.status !== 200 || ['content-range','link','x-next-cursor','x-next-page',
+        'x-has-more','x-pagination','x-total-count','x-total-pages'].some(header => responseHeaders.has(header)))) {
+        throw new ProviderError('invalid_response')
+      }
+      if (mistralInventory && response.status === 429) throw new ProviderError('rate_limited',retryTimestamp(response),429)
       const matmul = requestUrl.origin === 'https://api.matmul.cloud'
       if (matmul && response.ok && response.headers.has('content-range')) throw new ProviderError('invalid_response')
       const betterstack = requestUrl.origin === 'https://betterstack.com'
@@ -539,7 +553,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const openRouterReport = requestUrl.origin === 'https://openrouter.ai' &&
         ['/api/v1/activity','/api/v1/credits'].includes(requestUrl.pathname)
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:githubRepositoryUsage || upstashProductStats || openaiCosts || openRouterReport || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        rejectDuplicateKeys:mistralInventory || githubRepositoryUsage || upstashProductStats || openaiCosts || openRouterReport || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
         ...(auditedAccountReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}
@@ -571,6 +585,31 @@ export async function fetchBirdReport(manifest:Manifest,auth:BirdAuth,path:strin
 export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, credentials: Record<string,string>, fetcher: typeof fetch, deadline = timeoutMs, asOf?: string): ProviderContext['http'] {
   if (endpoint.auth==='sumo-oauth') sumoOAuthCredential(manifest,credentials)
   else validateCredentials(manifest, credentials)
+  if (manifest.id === 'mistral' && (credentials.mistralScope === 'standard' || mistralInventoryPath(endpoint.path))) {
+    const {path} = endpoint
+    if (!Object.hasOwn(credentials,'mistralScope') || credentials.mistralScope !== 'standard' ||
+        endpoint.auth !== 'bearer' || !mistralInventoryPath(path) || endpoint.pageParameter !== 'page' ||
+        manifest.allowedOrigins.length !== 1 || manifest.allowedOrigins[0] !== mistralOrigin ||
+        Object.keys(endpoint).some(key => !['path','auth','pageParameter','source','decode','pagination','refreshMetrics'].includes(key))) {
+      throw new ProviderError('invalid_manifest')
+    }
+    let nextPage = 0
+    return {origin:mistralOrigin,async get(page = 0) {
+      if (page !== nextPage || nextPage >= mistralMaxPages) throw new ProviderError('unsupported_cursor')
+      nextPage++
+      const url = new URL(path,mistralOrigin)
+      url.searchParams.set('page',String(page))
+      url.searchParams.set('page_size',String(mistralPageSize))
+      if (path === '/v1/files') url.searchParams.set('include_total','true')
+      else {
+        url.searchParams.set('created_by_me','false')
+        url.searchParams.set('order_by','-created')
+      }
+      return (await fetchProviderJson(url,() => ({method:'GET',headers:{
+        accept:'application/json',authorization:'Bearer '+credentials.apiKey
+      }}),fetcher,deadline,'bearer')).payload
+    }}
+  }
   if(isAimlapiRead(manifest,endpoint)){
     const read=aimlapiRead(manifest,endpoint,credentials)
     let pages=0,next:string|undefined
@@ -1068,7 +1107,7 @@ export function createProviderHttp(manifest: Manifest, endpoint: Endpoint, crede
     }}
   }
   if (manifest.id === 'mistral' || endpoint.mistralUsage !== undefined) {
-    const origin = 'https://api.mistral.ai'
+    const origin = mistralOrigin
     const query = endpoint.path === '/v1/admin/usage/query'
     const spending = endpoint.path === '/v1/admin/spending-limits'
     const prices = endpoint.path === '/v1/admin/usage'

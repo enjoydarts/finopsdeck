@@ -435,6 +435,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       aggregation:daily ? 'none' : 'last',history:daily,sourceDocsUrl:'https://docs.railway.com/cli/usage'}
   }
   if (provider.id === 'mistral') {
+    if (key.startsWith('standard_')) {
+      const files = key.startsWith('standard_visible_file')
+      return {...fallback,scope:'resource',grain:'instant',aggregation:'last',history:false,
+        sourceDocsUrl:files ? 'https://docs.mistral.ai/api/endpoint/files' : 'https://docs.mistral.ai/api/endpoint/batch'}
+    }
     const daily = key.startsWith('daily_')
     const price = key === 'monthly_metric_unit_price'
     const scoped = key.startsWith('daily_billing_') || key.startsWith('tokens_per_') || key.startsWith('spending_limit_') || price
@@ -819,6 +824,20 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
   if (!provider || provider.synthetic) return states
   if (id === 'github' && page.sources?.some(source => source.id === githubPersonalSummarySource || source.id === githubPersonalCreditsSource)) {
     states.quotas = 'unsupported'
+  }
+  if (id === 'mistral') {
+    const files = page.sources?.find(source => source.id === 'mistral-standard-files')
+    const batches = page.sources?.find(source => source.id === 'mistral-standard-batches')
+    if (files || batches) {
+      for (const key of ['billing','balance','quotas','pricing','historicalUsage','nativeFocus'] as const) states[key] = 'unsupported'
+      if ([files,batches].some(source=>source && source.status !== 'unavailable')) states.usage = states.resources = 'supported'
+      else if (files?.restriction === 'plan_required' && batches?.restriction === 'plan_required') {
+        states.usage = states.resources = 'plan_required'
+      } else if (files?.error === 'unauthorized' && batches?.error === 'unauthorized') {
+        states.usage = states.resources = 'permission_required'
+      }
+      return states
+    }
   }
   if (id === 'apify' || id === 'fastly' || id === 'ionos_cloud' || id === 'leaseweb' || id === 'linode' || id === 'northflank' || id === 'vultr') states.resources = 'unsupported'
   else if (page.resources !== undefined && id !== 'dataforseo') states.resources = 'supported'

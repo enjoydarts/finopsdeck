@@ -47,6 +47,7 @@ export async function collectReports(
   const prioritizeRetries = manifest.id === 'anthropic' || manifest.id === 'qdrant' || trackBillingSources
   let error: ProviderErrorCode | undefined
   let errorHttpStatus: number | undefined
+  let planHttpStatus: number | undefined
   let retryAt = 0
   let completed = false
   let billingAccountId: string | undefined
@@ -162,7 +163,9 @@ export async function collectReports(
         }
         const code = errorCode(result.reason)
         if(trackSources&&mode==='snapshot'&&!batch[index]!.identityOnly&&adapter.embeddedReport) sources.push({id:adapter.embeddedReport.source,status:'unavailable',error:code})
-        const planRequired = manifest.id === 'dnsimple' && status === 412
+        const planRequired = (manifest.id === 'dnsimple' && status === 412) ||
+          (manifest.id === 'mistral' && values.mistralScope === 'standard' && status === 402)
+        if (planRequired) planHttpStatus = status
         if (trackSources) sources.push(planRequired ? {id,status:'unavailable',restriction:'plan_required'} : {id,status:'unavailable',error:code})
         if (planRequired || batch[index]!.identityOnly || adapter.optionalPermission && status === 403) continue
         if (!error || (prioritizeRetries && (code === 'rate_limited' || retryable.has(code) && !retryable.has(error)))) {
@@ -174,9 +177,9 @@ export async function collectReports(
     }
   }
   if (!completed || (!points.length && !historical.length && !withdrawnCosts.length && !refreshed?.size && !resourceRefresh.length && error)) {
-    const planRestricted = !error && sources.some(source => source.restriction === 'plan_required')
+    const planRestricted = !error && planHttpStatus !== undefined
     throw new ProviderError(error ?? (planRestricted ? 'upstream_error' : 'invalid_response'),retryAt || undefined,
-      errorHttpStatus ?? (planRestricted ? 412 : undefined),trackBillingSources || manifest.id === 'anthropic' ? sources : undefined)
+      errorHttpStatus ?? (planRestricted ? planHttpStatus : undefined),trackBillingSources || manifest.id === 'anthropic' ? sources : undefined)
   }
   const identifiedMetric = manifest.id === 'atlas_cloud' ? 'atlas_cloud.daily_model_cost' :
     manifest.id === 'brightdata' ? 'brightdata.daily_cost' : undefined

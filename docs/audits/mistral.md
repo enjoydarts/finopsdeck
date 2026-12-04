@@ -1,6 +1,6 @@
 # Mistral AI connector audit
 
-Reviewed 2026-12-01 against Mistral’s public Admin API documentation and synthetic responses. Verification covers collection, historical dispatch and bounded transport. Live Enterprise tenant behavior, effective permissions, contract prices and invoice reconciliation remain unverified.
+Reviewed the Enterprise Admin API on 2026-12-01 and self-serve options on 2026-12-04. Verification covers collection, historical dispatch and bounded transport using synthetic responses. Live plan behavior, effective permissions, contract prices and invoice reconciliation remain unverified.
 
 ## Access and commercial scope
 
@@ -16,6 +16,21 @@ The preview requires Enterprise enablement through the Mistral account team. An 
 | `mistral-prices` | `GET /v1/admin/usage?month=…&year=…` | Previous complete month’s reported unit prices in USD or EUR, separated by billing event, metric, group, zone and service tier. Each rate refers to its native billing metric. |
 
 The organization overage cap applies before tax. Subscription allowances, prepaid credit balances and their tax treatment are separate. Spending limits can overlap across organizations, workspaces, groups, users and keys. A null rule amount denotes an exemption. Null usage can describe a per-member or default rule with no shared consumption. Only provider-supplied window resets are shown. The save timestamp can fall inside the current window. [Billing and credits](https://docs.mistral.ai/admin/billing-usage/billing) · [Spending rules and windows](https://docs.mistral.ai/admin/billing-usage/limits) · [Admin billing schema](https://docs.mistral.ai/api/endpoint/beta/admin/billing)
+
+## Standard key and self-serve plans
+
+In the Mistral connection wizard, choose **Standard API key** and select the intended Workspace when creating the key in **Mistral Studio → API keys**. The standard key can make inference requests. FinOpsDeck sends it as a bearer credential to two metadata GET routes on `https://api.mistral.ai`. The Enterprise option continues to use the Admin key and its selected Organization. FinOpsDeck requires an explicit profile choice for a standard key and opens either the standard or Enterprise route set on each connection. [Key types and Workspace scope](https://docs.mistral.ai/admin/identity-access/api-keys) · [Enterprise access](https://docs.mistral.ai/admin/admin-api)
+
+| Published source | Evidence retained |
+| --- | --- |
+| `GET /v1/files?page=0&page_size=100&include_total=true` | The number of visible files and their summed native bytes when all sizes are supplied. A null file size withholds the byte total and preserves the file count. |
+| `GET /v1/batch/jobs?page=0&page_size=100&created_by_me=false&order_by=-created` | The number of visible jobs, counts by reported status, and exact sums of reported total, completed, succeeded and failed requests. These are snapshots of listed jobs and their cumulative counters. |
+
+The endpoints describe files or jobs available to the credential; they provide no stable payer identifier or evidence of visibility across all Workspaces. FinOpsDeck groups measurements as resource evidence for the selected connection, with unknown completeness for the Organization. Each route permits four sequential zero-based pages and reconciles the native total with the number of distinct rows. If a valid first page reports more than 400 rows, FinOpsDeck retains the explicit count and withholds derived totals and status counts. A failed source preserves its prior results. It can be marked unavailable while the sibling source succeeds. No file identifiers, names, request payloads, batch output values or error details are stored. [Files API](https://docs.mistral.ai/api/endpoint/files) · [Batch API](https://docs.mistral.ai/api/endpoint/batch)
+
+The standard profile adds at most eight metadata requests to its own snapshot, with the SDK's existing response and transport bounds. It uses the existing collection schedule and stores no distinct inventory rows. An HTTP 402 on either inventory source is shown as a plan restriction. A 401 or 403 shows an access issue and a 429 preserves a valid `Retry-After`. The standard profile has no dated backfill, billing, credit balance, quota, applicable prices or native FOCUS input. FinOpsDeck makes no paid inference or backfill probes to test access. The public inventory specifications do not confirm read access for every Free, Pro, Education or Team Organization. This mode is **Experimental**. [Plan and rate limits](https://docs.mistral.ai/admin/billing-usage/usage-limits/) · [Local Worker fixture](../../apps/web/integration/mistral-standard-profile.test.mjs)
+
+For self-serve billing, Mistral's **Admin Panel → API → Usage** shows the selected period's usage and cost breakdowns. An Organization's Admin or Billing role can manage billing and download official invoice PDFs under **Billing → Billing → Invoices**. For documents with the necessary issuer, billing identity, period and signed total, transcribe the values into FinOpsDeck's existing invoice CSV or JSON template. Keep credit purchases, other invoice charges and tracked usage distinct. The template's original-currency invoice summaries remain separate from the automatically collected metrics and forecasts. The published documents reviewed here provide no public standard-key endpoint or stable machine-readable billing export for this workflow. [Billing roles and credits](https://docs.mistral.ai/admin/billing-usage) · [Issued invoices](https://docs.mistral.ai/admin/billing-usage/invoices) · [FinOpsDeck invoice template](../invoice-imports.md)
 
 ## Completeness and history
 

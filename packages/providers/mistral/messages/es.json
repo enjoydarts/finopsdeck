@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "Uso de la organización, excedente antes de impuestos, límites de gasto y de frecuencia y precios unitarios mensuales.",
+  "description": "Uso y límites de Enterprise, o inventario de archivos y trabajos por lotes con una clave de API estándar.",
   "permissions": "Cuando el equipo de cuentas de Mistral habilita la vista previa Enterprise, los administradores de la cuenta Enterprise pueden crear una clave de API de administración dedicada. La clave permite gestionar recursos de la organización.",
   "apiKey": "Clave de API de administración",
   "current_spend_against_limit": "Excedente del mes antes de impuestos",
@@ -17,5 +17,13 @@
   "daily_usage_records": "Día anterior · Registros de uso",
   "spending_limit_amount": "Regla de gasto · Límite de todo el uso",
   "spending_limit_used": "Regla de gasto · Uso computado para el límite",
-  "monthly_metric_unit_price": "Mes anterior · Precio unitario por métrica de facturación"
+  "monthly_metric_unit_price": "Mes anterior · Precio unitario por métrica de facturación",
+  "standard_visible_files": "Archivos visibles",
+  "standard_visible_file_bytes": "Tamaño de los archivos visibles (bytes)",
+  "standard_visible_batch_jobs": "Trabajos por lotes visibles",
+  "standard_batch_jobs_by_status": "Trabajos por lotes visibles por estado",
+  "standard_batch_total_requests": "Total de solicitudes en trabajos por lotes visibles",
+  "standard_batch_completed_requests": "Solicitudes completadas en trabajos por lotes visibles",
+  "standard_batch_succeeded_requests": "Solicitudes correctas en trabajos por lotes visibles",
+  "standard_batch_failed_requests": "Solicitudes fallidas en trabajos por lotes visibles"
 }

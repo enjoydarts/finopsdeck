@@ -1,42 +1,68 @@
 import { error } from '@sveltejs/kit';
-import { t } from '$lib/i18n';
+import { t, type Locale } from '$lib/i18n';
 import { connectionGuides, findProvider, providerText } from '$lib/providers';
 import { outboundProviders } from '$lib/server/outbound-providers';
 import { authorizeProvider, connectProvider } from '$lib/server/connection-setup';
 import { loadProviderConnectionPreview } from '$lib/server/provider-connection-preview';
-import { githubPersonalConnectionGuide, vercelTeamConnectionGuide } from '../../../../../../../../packages/providers/src/connection-guides.ts';
+import {
+  githubPersonalConnectionGuide, mistralStandardConnectionGuide, vercelTeamConnectionGuide
+} from '../../../../../../../../packages/providers/src/connection-guides.ts';
 import type { Actions, PageServerLoad } from './$types';
 
 const githubScopeOptions = {
   name: 'connections.githubBillingScope',
-  organization: 'connections.githubOrganizationScope',
+  defaultLabel: 'connections.githubOrganizationScope',
+  defaultScope: 'organization',
+  defaultMethod: 'api_token',
   alternate: 'connections.githubPersonalScope',
   scope: 'personal',
   field: 'githubScope',
   guide: githubPersonalConnectionGuide,
-  permissions: 'connections.githubPersonalAccess'
+  permissions: (locale: Locale) => t(locale, 'connections.githubPersonalAccess')
 } as const;
 
 const vercelScopeOptions = {
   name: 'connections.vercelBillingScope',
-  organization: 'connections.vercelOrganizationScope',
+  defaultLabel: 'connections.vercelOrganizationScope',
+  defaultScope: 'organization',
+  defaultMethod: 'api_token',
   alternate: 'connections.vercelTeamScope',
   scope: 'team',
   field: 'vercelScope',
   guide: vercelTeamConnectionGuide,
-  permissions: 'connections.vercelTeamAccess'
+  permissions: (locale: Locale) => t(locale, 'connections.vercelTeamAccess')
+} as const;
+
+const mistralScopeOptions = {
+  name: 'connections.mistralConnectionProfile',
+  defaultLabel: 'connections.mistralEnterpriseProfile',
+  defaultScope: 'enterprise',
+  defaultMethod: 'api_key',
+  alternate: 'connections.mistralStandardProfile',
+  scope: 'standard',
+  field: 'mistralScope',
+  guide: mistralStandardConnectionGuide,
+  permissions: (locale: Locale) => t(locale, 'connections.mistralStandardAccess')
 } as const;
 
 export const load: PageServerLoad = async ({ locals, params, url }) => {
   const provider = findProvider(params.provider);
   if (!provider) error(404, t(locals.locale, 'error.providerUnavailable'));
   const { locale } = locals;
-  const options = provider.id === 'github' ? githubScopeOptions : provider.id === 'vercel' ? vercelScopeOptions : null;
+  const options = provider.id === 'github' ? githubScopeOptions
+    : provider.id === 'vercel' ? vercelScopeOptions
+      : provider.id === 'mistral' ? mistralScopeOptions : null;
   const alternate = options?.scope === url.searchParams.get('scope') ? options : null;
   const connectionMethods = options
-    ? provider.connections.filter(method => method.id === (alternate?.scope ?? 'api_token'))
+    ? provider.connections.filter(method => method.id === (alternate?.scope ?? options.defaultMethod))
     : provider.connections;
-  const fields = options ? connectionMethods[0]!.fields : provider.fields;
+  const methodFields = options ? connectionMethods[0]!.fields : provider.fields;
+  const fields = methodFields.map(field => ({
+    ...field,
+    label: alternate?.scope === 'standard' && field.id === 'apiKey'
+      ? t(locale, 'connections.mistralStandardProfile')
+      : providerText(locale, provider.id, field.labelKey)
+  }));
   const guide = alternate?.guide ?? connectionGuides.get(provider.id);
   const steps = guide?.steps.map<[text: string, code?: string]>((step) => {
     const [action, value, fieldId] = step;
@@ -49,7 +75,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
       case 'policy': return [t(locals.locale, 'connectionGuide.policy'), value];
       case 'copy': {
         const field = fields.find(({ id }) => id === fieldId)!;
-        const values = { value, field: providerText(locals.locale, provider.id, field.labelKey) };
+        const values = { value, field: field.label };
         if (field.format === 'pem') return [t(locals.locale, 'connectionGuide.upload', values)];
         return [field.required ? t(locals.locale, 'connectionGuide.copy', values) : t(locals.locale, 'connectionGuide.optionalCopy', values)];
       }
@@ -58,9 +84,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 
   const outbound = alternate ? undefined : outboundProviders.get(provider.id);
   const client = outbound?.configuredClient;
-  const setupFields=fields.filter(({id})=>outbound?.setupFields?.includes(id)).map(field=>({
-    ...field,label:providerText(locals.locale,provider.id,field.labelKey),maxLength:80
-  }));
+  const setupFields=fields.filter(({id})=>outbound?.setupFields?.includes(id)).map(field=>({...field,maxLength:80}));
   const browserAuthorization = locals.member?.role === 'owner' && outbound ? {
     action: outbound.setupAction ?? '?/oauth',
     description: t(locals.locale, outbound.setupDescriptionKey),
@@ -82,7 +106,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   const scopeOptions = options ? {
     label: t(locale, options.name),
     links: [
-      { href: '?scope=organization', label: t(locale, options.organization), current: !alternate },
+      { href: '?scope=' + options.defaultScope, label: t(locale, options.defaultLabel), current: !alternate },
       { href: '?scope=' + options.scope, label: t(locale, options.alternate), current: Boolean(alternate) }
     ]
   } : null;
@@ -90,7 +114,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   return {
     provider: {id,fields,synthetic,metrics,connections:connectionMethods.map(({id,kind,docsUrl})=>({id,kind,docsUrl}))},
     steps, guide: guide?.url ?? null, browserAuthorization, feedback, preview, scopeOptions, credentialScope,
-    credentialPermissions: alternate ? t(locale, alternate.permissions) : undefined
+    credentialPermissions: alternate?.permissions(locale)
   };
 };
 

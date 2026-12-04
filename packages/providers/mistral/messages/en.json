@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "Organization usage, pre-tax overage, spending and rate limits, and monthly unit prices.",
+  "description": "Enterprise usage and limits, or file and batch job inventory with a standard API key.",
   "permissions": "Enterprise Account administrators can create a dedicated Admin API key after the Mistral account team enables the Enterprise preview. The key can manage organization resources.",
   "apiKey": "Admin API key",
   "current_spend_against_limit": "Current monthly overage before tax",
@@ -17,5 +17,13 @@
   "daily_usage_records": "Previous day · Usage records",
   "spending_limit_amount": "Spending rule · All-usage limit",
   "spending_limit_used": "Spending rule · Usage against limit",
-  "monthly_metric_unit_price": "Previous month · Billing metric unit price"
+  "monthly_metric_unit_price": "Previous month · Billing metric unit price",
+  "standard_visible_files": "Visible files",
+  "standard_visible_file_bytes": "Visible file size (bytes)",
+  "standard_visible_batch_jobs": "Visible batch jobs",
+  "standard_batch_jobs_by_status": "Visible batch jobs by status",
+  "standard_batch_total_requests": "Total requests in visible batch jobs",
+  "standard_batch_completed_requests": "Completed requests in visible batch jobs",
+  "standard_batch_succeeded_requests": "Successful requests in visible batch jobs",
+  "standard_batch_failed_requests": "Failed requests in visible batch jobs"
 }

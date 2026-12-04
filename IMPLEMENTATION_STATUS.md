@@ -3,7 +3,7 @@
 ## Available in this build
 
 <!-- provider-coverage:start -->
-The registry contains 100 external providers and 2,361 metric definitions. Dated import is available for 77 providers (65 daily, 12 monthly). [Provider matrix](docs/provider-matrix.md) · [Verification evidence](docs/audits/README.md#registry-coverage)
+The registry contains 100 external providers and 2,369 metric definitions. Dated import is available for 77 providers (65 daily, 12 monthly). [Provider matrix](docs/provider-matrix.md) · [Verification evidence](docs/audits/README.md#registry-coverage)
 <!-- provider-coverage:end -->
 
 - SvelteKit on Cloudflare Workers and local Wrangler preview, with D1, Cron, and Queues.

@@ -3,7 +3,7 @@
 The tables list adapter endpoints and declared coverage. The local fixture adds one demonstration metric. Consult the [provider audits](audits/README.md) for official contract reviews and capability-level live evidence. See [billing and allowance coverage](billing-coverage.md) and [historical import](#historical-import) for report scope and retention.
 
 <!-- provider-coverage:start -->
-The registry contains 100 external providers and 2,361 metric definitions. [Capability counts and verification](audits/README.md#registry-coverage)
+The registry contains 100 external providers and 2,369 metric definitions. [Capability counts and verification](audits/README.md#registry-coverage)
 <!-- provider-coverage:end -->
 
 The following provider references describe authentication, endpoint details, billing semantics, and data limits for additional services.

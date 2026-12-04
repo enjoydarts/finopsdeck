@@ -654,11 +654,13 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       if (repeated) throw new ProviderError('invalid_response');
     }
   } catch (cause) {
-    const code = cause instanceof ProviderError ? cause.code : 'collection_failed';
+    const sourceEvidence = cause instanceof ProviderError ? cause.sources : undefined;
+    const mistralPlanRequired = target.providerId === 'mistral' && cause instanceof ProviderError && cause.httpStatus === 402 &&
+      sourceEvidence?.length === 2 && sourceEvidence.every(source=>source.restriction === 'plan_required');
+    const code = mistralPlanRequired ? 'plan_required' : cause instanceof ProviderError ? cause.code : 'collection_failed';
     const retry = retryDelay(target.retryCount,code,cause instanceof ProviderError ? cause.retryAt : undefined);
     const retryingContinuation=['getblock','scraperapi'].includes(target.providerId)&&Boolean(target.cursor)&&retry.count>0&&retry.count<=3;
     const inventoryError = resourceCollection && (!target.cursor || target.cursor.startsWith(inventoryCursorPrefix)) && code === 'unauthorized';
-    const sourceEvidence = cause instanceof ProviderError ? cause.sources : undefined;
     const sources = mergeCollectionSources(target.cursor ? target.sources : null,sourceEvidence);
     const capabilities = discoverConnectionCapabilities(target.providerId,{observations:[],sources:sourceEvidence});
     await DB.batch([

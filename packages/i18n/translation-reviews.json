@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "2f2515e285eb2f00e08d07fda6bcc8a931365dde119f12658c571d25ad3f2ff6",
+    "revision": "87cef9441a5df2821c9f498ac87f1b4911625d6a3355f98df6e2a79393d7c4d1",
     "locales": [
       "de",
       "es",
@@ -476,7 +476,7 @@
     ]
   },
   "provider/mistral": {
-    "revision": "f3d38555bbaeceaf50bb6d064273d46fa5e4d40adc5d80a4575ae3d25e582ed2",
+    "revision": "3326e3b5de9d7e9cddfd021e98a07e8f88c7a74cf91d9a580f90698a4b6af5a0",
     "locales": [
       "de",
       "es",

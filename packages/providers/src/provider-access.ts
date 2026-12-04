@@ -43,6 +43,19 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
     docsUrl:'https://developers.cloudflare.com/r2/pricing/#free-tier',
     reviewedOn:'2026-12-03'
   }],
+  mistral:[{
+    connectionMethodId:'api_key',
+    capabilities:['usage','quotas','pricing','resources','historicalUsage'],
+    descriptionKey:'connectionPreview.mistralEnterprise',
+    docsUrl:'https://docs.mistral.ai/admin/admin-api/usage-metrics',
+    reviewedOn:'2026-12-04'
+  },{
+    connectionMethodId:'standard',
+    capabilities:['usage','resources'],
+    descriptionKey:'connectionPreview.mistralStandard',
+    docsUrl:'https://docs.mistral.ai/admin/identity-access/api-keys',
+    reviewedOn:'2026-12-04'
+  }],
   vercel:[{
     connectionMethodId:'api_token',
     capabilities:['billing','usage','resources','historicalUsage','nativeFocus'],

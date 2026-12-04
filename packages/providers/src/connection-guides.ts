@@ -29,6 +29,15 @@ export const vercelTeamConnectionGuide: ConnectionGuide = {
   ]
 }
 
+export const mistralStandardConnectionGuide: ConnectionGuide = {
+  url:'https://docs.mistral.ai/admin/identity-access/api-keys',
+  steps:[
+    ['open','Mistral Studio → API keys'],
+    ['choose','Create new key → Workspace'],
+    ['copy','Standard API key','apiKey']
+  ]
+}
+
 // Screen names use the provider's terminology. The setup page localizes the instructions around them.
 export const connectionGuides: ReadonlyMap<string, ConnectionGuide> = new Map<string, ConnectionGuide>([
   ...expansionGuides,

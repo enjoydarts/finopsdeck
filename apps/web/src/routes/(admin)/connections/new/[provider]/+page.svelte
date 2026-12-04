@@ -120,21 +120,23 @@
           <input name="label" type="text" maxlength="80" value={name} autocomplete="off" required />
         </label>
         {#if provider.fields.length}
-          <fieldset class="credential-fields">
-            <legend>{t(locale, 'connections.credentials')}</legend>
-            {#each provider.fields as field (field.id)}
-              <label class="field">
-                <span>{providerText(locale, provider.id, field.labelKey)}</span>
-                {#if field.format === 'pem'}
-                  <input type="file" name={field.id} accept=".pem,.key" required={field.required} />
-                {:else}
-                  <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
-                    autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
-                    spellcheck="false" maxlength="4096" required={field.required} />
-                {/if}
-              </label>
-            {/each}
-          </fieldset>
+          {#key data.credentialScope?.value}
+            <fieldset class="credential-fields">
+              <legend>{t(locale, 'connections.credentials')}</legend>
+              {#each provider.fields as field (field.id)}
+                <label class="field">
+                  <span>{field.label}</span>
+                  {#if field.format === 'pem'}
+                    <input type="file" name={field.id} accept=".pem,.key" required={field.required} />
+                  {:else}
+                    <input type={field.kind === 'secret' ? 'password' : 'text'} name={field.id}
+                      autocomplete={field.kind === 'secret' ? 'new-password' : 'off'}
+                      spellcheck="false" maxlength="4096" required={field.required} />
+                  {/if}
+                </label>
+              {/each}
+            </fieldset>
+          {/key}
         {/if}
         <div><button class="button button-primary" type="submit">{t(locale, 'connections.connect')}</button></div>
       </form>
@@ -150,5 +152,54 @@
     {:else}
       {@render credentials()}
     {/if}
+    {#if provider.id === 'mistral'}
+      <div class="billing-fallback">
+        <p>{t(locale, 'connections.mistralCostFallback')}</p>
+        <div class="inline-actions">
+          <a class="button button-secondary" href="/costs/imports">{t(locale, 'invoiceImport.title')}</a>
+          <a class="button button-secondary" href="https://docs.mistral.ai/admin/billing-usage" rel="noreferrer" target="_blank">
+            {t(locale, 'connections.mistralBillingHelp')}
+          </a>
+        </div>
+      </div>
+    {/if}
   </section>
 </div>
+
+<style>
+  .provider-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .provider-nav a {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+    padding: 0.5rem 0.25rem;
+    border-block-end: 2px solid transparent;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .provider-nav a:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  .provider-nav a[aria-current] {
+    border-color: var(--primary);
+    color: var(--text);
+    font-weight: 650;
+  }
+
+  .billing-fallback {
+    display: grid;
+    gap: 0.65rem;
+    margin-block-start: 1rem;
+    padding-block-start: 1rem;
+    border-block-start: 1px solid var(--border);
+  }
+</style>

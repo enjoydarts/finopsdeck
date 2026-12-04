@@ -37,6 +37,7 @@ import {collectBrevoPage} from '../brevo/adapter.ts'
 import {collectResendPage} from '../resend/adapter.ts'
 import {collectDeepseekPage} from '../deepseek/adapter.ts'
 import {collectMoonshotPage} from '../moonshot/adapter.ts'
+import {mistralStandardInventory} from '../mistral/standard-inventory.ts'
 import {collectSiliconflowPage} from '../siliconflow/adapter.ts'
 import {collectAlgoliaPage} from '../algolia/adapter.ts'
 import {collectSendGridPage,sendGridLatestDate} from '../sendgrid/adapter.ts'
@@ -174,6 +175,12 @@ export async function collectProviderPage(id: string, credentials: Record<string
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
+  if (id === 'mistral' && credentials.mistralScope === 'standard') {
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    validateCredentials(plugin.manifest,credentials)
+    const reports = mistralStandardInventory.map(adapter=>({adapter,asOf:now,resourceId:'standard',receivedAt}))
+    return collectReports(plugin.manifest,credentials,reports,fetcher)
+  }
   if (id === 'vercel') {
     if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
     return collectVercelBilling(plugin.manifest,credentials,now,fetcher,undefined,receivedAt)
@@ -421,6 +428,7 @@ export async function collectProviderHistory(
 ): Promise<CollectionPage> {
   const declared = findProvider(id)
   if (!declared) throw new ProviderError('unknown_provider')
+  if (id === 'mistral' && credentials.mistralScope === 'standard') throw new ProviderError('unsupported_cursor')
   const start = instant(date + 'T00:00:00Z',true)
   const end = new Date(Date.parse(start) + 86_400_000).toISOString()
   const now = instant(observedAt,true)

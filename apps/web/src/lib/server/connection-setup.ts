@@ -53,6 +53,10 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   if (provider.id === 'vercel' && form.has(vercelTeam ? 'organizationId' : 'teamId')) {
     return fail(400,{error:'error.invalidForm' as const});
   }
+  const mistralScopes = provider.id === 'mistral' ? form.getAll('mistralScope') : [];
+  if (mistralScopes.length && (mistralScopes.length !== 1 || mistralScopes[0] !== 'standard')) {
+    return fail(400,{error:'error.invalidForm' as const});
+  }
   const fields = provider.id === 'github' || provider.id === 'vercel'
     ? provider.connections.find(({id}) => id === (githubPersonal ? 'personal' : vercelTeam ? 'team' : 'api_token'))!.fields
     : provider.fields;
@@ -78,6 +82,11 @@ export async function connectProvider({ request, locals }: RequestEvent, expecte
   }
   if (provider.id === 'vercel') {
     try { validateCredentials(provider,values); resolveVercelBillingScope(values); }
+    catch { return fail(400,{error:'connections.failedCredential' as const}); }
+  }
+  if (provider.id === 'mistral') {
+    if (mistralScopes.length) values.mistralScope = 'standard';
+    try { validateCredentials(provider,values); }
     catch { return fail(400,{error:'connections.failedCredential' as const}); }
   }
   if (expansionById.has(provider.id) || ['algolia','oci','aiven','mongodb_atlas','posthog','clickhouse_cloud','elastic_cloud','datadog','cloudinary','fal','moonshot','sendgrid','twilio'].includes(provider.id)) {

@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "Utilizzo dell’organizzazione, eccedenze al netto delle imposte, limiti di spesa e di frequenza e prezzi unitari mensili.",
+  "description": "Utilizzo e limiti Enterprise oppure inventario di file e processi batch con una chiave API standard.",
   "permissions": "Quando il team di Mistral abilita l’anteprima Enterprise, gli amministratori dell’account Enterprise possono creare una chiave API amministrativa dedicata. La chiave consente di gestire le risorse dell’organizzazione.",
   "apiKey": "Chiave Admin API",
   "current_spend_against_limit": "Eccedenza del mese al netto delle imposte",
@@ -17,5 +17,13 @@
   "daily_usage_records": "Giorno precedente · Record di utilizzo",
   "spending_limit_amount": "Regola di spesa · Limite su tutto l’utilizzo",
   "spending_limit_used": "Regola di spesa · Utilizzo imputato al limite",
-  "monthly_metric_unit_price": "Mese precedente · Prezzo unitario per metrica di fatturazione"
+  "monthly_metric_unit_price": "Mese precedente · Prezzo unitario per metrica di fatturazione",
+  "standard_visible_files": "File visibili",
+  "standard_visible_file_bytes": "Dimensione dei file visibili (byte)",
+  "standard_visible_batch_jobs": "Processi batch visibili",
+  "standard_batch_jobs_by_status": "Processi batch visibili per stato",
+  "standard_batch_total_requests": "Richieste totali nei processi batch visibili",
+  "standard_batch_completed_requests": "Richieste completate nei processi batch visibili",
+  "standard_batch_succeeded_requests": "Richieste riuscite nei processi batch visibili",
+  "standard_batch_failed_requests": "Richieste non riuscite nei processi batch visibili"
 }

@@ -1,6 +1,6 @@
 {
   "name": "Mistral AI",
-  "description": "組織用量、稅前超額使用費、支出上限、速率限制與每月單價。",
+  "description": "查看 Enterprise 用量和限額，或透過標準 API 金鑰查看檔案和批次作業清單。",
   "permissions": "Mistral 客戶團隊啟用 Enterprise 預覽後，Enterprise 帳戶管理員可建立專用管理 API 金鑰。此金鑰可管理組織資源。",
   "apiKey": "管理 API 金鑰",
   "current_spend_against_limit": "本月稅前超額使用費",
@@ -17,5 +17,13 @@
   "daily_usage_records": "前一天 · 使用紀錄數",
   "spending_limit_amount": "支出規則 · 全部用量的上限",
   "spending_limit_used": "支出規則 · 計入上限的使用金額",
-  "monthly_metric_unit_price": "上月 · 計費指標單價"
+  "monthly_metric_unit_price": "上月 · 計費指標單價",
+  "standard_visible_files": "可見檔案數",
+  "standard_visible_file_bytes": "可見檔案的總大小（位元組）",
+  "standard_visible_batch_jobs": "可見批次作業數",
+  "standard_batch_jobs_by_status": "依狀態分類的可見批次作業數",
+  "standard_batch_total_requests": "可見批次作業的請求總數",
+  "standard_batch_completed_requests": "可見批次作業中已完成的請求數",
+  "standard_batch_succeeded_requests": "可見批次作業中成功的請求數",
+  "standard_batch_failed_requests": "可見批次作業中失敗的請求數"
 }

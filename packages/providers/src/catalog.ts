@@ -390,7 +390,17 @@ export const providerCatalog: readonly Manifest[] = [
   manifest({
     id:'mistral', name:'Mistral AI', category:'ai', docsUrl:'https://docs.mistral.ai/admin/admin-api/usage-metrics',
     origin:'https://api.mistral.ai', capabilities:['usage','quota'], auth:'api_key', risk:'broad', maxRequests:12,
-    metrics:[['current_spend_against_limit','money','gauge'], ['monthly_spend_limit','money','limit']]
+    connections:[
+      {id:'api_key',kind:'api_key',recommended:true,fields:[apiKey],scopes:['Enterprise Admin API for the selected organization'],
+        docsUrl:'https://docs.mistral.ai/admin/admin-api/usage-metrics',risk:'broad'},
+      {id:'standard',kind:'api_key',recommended:false,fields:[apiKey],scopes:['File and batch lists visible to the key'],
+        docsUrl:'https://docs.mistral.ai/admin/identity-access/api-keys',risk:'broad'}
+    ],
+    metrics:[['current_spend_against_limit','money','gauge'], ['monthly_spend_limit','money','limit'],
+      ['standard_visible_files','count','gauge'], ['standard_visible_file_bytes','bytes','gauge'],
+      ['standard_visible_batch_jobs','count','gauge'], ['standard_batch_jobs_by_status','count','gauge'],
+      ['standard_batch_total_requests','requests','gauge'], ['standard_batch_completed_requests','requests','gauge'],
+      ['standard_batch_succeeded_requests','requests','gauge'], ['standard_batch_failed_requests','requests','gauge']]
   }),
   manifest({
     id:'qdrant', name:'Qdrant Cloud', category:'database', docsUrl:'https://qdrant.tech/documentation/cloud-automation/cloud-api/',

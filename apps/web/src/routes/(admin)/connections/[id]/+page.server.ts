@@ -25,12 +25,14 @@ import { vercelTeamBillingSource } from '../../../../../../../packages/providers
 import { githubPersonalLogin, githubPersonalTokenErrors, replaceGitHubPersonalToken } from '$lib/server/github-personal';
 import { githubRepositoryCostConnection } from '$lib/server/github-repository-costs';
 
-async function credentialAllowsHistory(env: Env, id: string, providerId: 'algolia' | 'cloudinary' | 'moonshot' | 'nanogpt'): Promise<boolean> {
+async function credentialAllowsHistory(env: Env, id: string,
+  providerId: 'algolia' | 'cloudinary' | 'mistral' | 'moonshot' | 'nanogpt'): Promise<boolean> {
   const envelope = await env.DB.prepare('SELECT encrypted FROM credentials WHERE connection_id = ?').bind(id).first<string>('encrypted');
   if (!envelope) return false;
   try {
     const values = await decryptCredentials(env.DATA_ENCRYPTION_KEY_V1, id, envelope);
     if (providerId === 'algolia') return Boolean(values.apiKey);
+    if (providerId === 'mistral') return Boolean(values.apiKey) && values.mistralScope === undefined;
     if (providerId === 'moonshot') return moonshotAdminKey(values.apiKey);
     return providerId === 'cloudinary' ? Boolean(values.cloudName && !values.provisioningAccountId) :
       nanoCredential(values.apiKey ?? '') === 'inference';
@@ -40,14 +42,16 @@ async function credentialAllowsHistory(env: Env, id: string, providerId: 'algoli
 }
 
 async function authorizationAllowsHistory(env: Env, id: string, providerId: string): Promise<boolean> {
-  if (providerId === 'algolia' || providerId === 'cloudinary' || providerId === 'moonshot' || providerId === 'nanogpt') return credentialAllowsHistory(env, id,providerId);
+  if (providerId === 'algolia' || providerId === 'cloudinary' || providerId === 'mistral' ||
+      providerId === 'moonshot' || providerId === 'nanogpt') return credentialAllowsHistory(env,id,providerId);
   const db = env.DB;
   const outbound = outboundProviders.get(providerId);
   return !outbound || Boolean(outbound.collectHistory || outbound.collectAuthenticatedHistory) ||
     !await db.prepare('SELECT 1 FROM outbound_oauth_grants WHERE connection_id = ?').bind(id).first();
 }
 
-type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance' | 'connections.vercelTeamScope';
+type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance' |
+  'connections.vercelTeamScope' | 'connections.mistralFilesSource' | 'connections.mistralBatchesSource';
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
   cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
@@ -55,6 +59,7 @@ const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>
   github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
     usage_summary:'history.billing', ai_credit_usage:'history.analytics' },
   vercel: { [vercelTeamBillingSource]:'connections.vercelTeamScope' },
+  mistral: { 'mistral-standard-files':'connections.mistralFilesSource', 'mistral-standard-batches':'connections.mistralBatchesSource' },
   anthropic: {
     '/v1/organizations/analytics/cost': 'history.billing',
     '/v1/organizations/analytics/cost_report': 'history.billing',
