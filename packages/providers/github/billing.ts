@@ -1,4 +1,4 @@
-import { combineDecimals, decimal, object, previousUtcDay, ProviderError } from '../../plugin-sdk/src/index.ts'
+import { combineDecimals, decimal, object, previousUtcDay, ProviderError, type CostEvidence } from '../../plugin-sdk/src/index.ts'
 import type { Adapter, RawMetric, ReadContext } from '../src/collectors.ts'
 import { dimensionId, nonnegative } from '../src/usage-quantities.ts'
 
@@ -64,6 +64,12 @@ function aiUsage(report: Record<string,unknown>, ctx: ReadContext, personalLogin
   })
 }
 
+function optionalRate(value: unknown) {
+  if (value == null) return undefined
+  try { return nonnegative(value) }
+  catch { return undefined }
+}
+
 function usageSummary(report: Record<string,unknown>, ctx: ReadContext & {summaryResourceId?:string}, personalLogin?: string): RawMetric[] {
   const {rows,window} = usageRows(report,ctx,personalLogin)
   const account = ctx.summaryResourceId ?? ctx.resourceId
@@ -77,15 +83,27 @@ function usageSummary(report: Record<string,unknown>, ctx: ReadContext & {summar
     if (seen.has(identity)) throw new ProviderError('invalid_response')
     seen.add(identity)
     const details = {...window,resourceId,coverage:'resource' as const}
+    const githubSku: NonNullable<CostEvidence['githubSku']> = {}
     for (const kind of kinds) {
       const amount = row[kind + 'Amount']
       const quantity = row[kind + 'Quantity']
       if (amount != null) {
         const value = decimal(amount)
-        metrics.push([kind === 'net' ? 'daily_net_cost' : 'daily_' + kind + '_amount',value,{...details,...money}])
-        if (kind === 'net') total = combineDecimals(total,value,'add')
+        if (kind === 'net') {
+          const rate = optionalRate(row.pricePerUnit)
+          if (rate !== undefined) githubSku.rate = rate
+          metrics.push(['daily_net_cost',value,{...details,...money,costEvidence:{githubSku}}])
+          total = combineDecimals(total,value,'add')
+        } else {
+          githubSku[kind] = value
+          metrics.push(['daily_' + kind + '_amount',value,{...details,...money}])
+        }
       } else if (kind === 'net') completeNet = false
-      if (quantity != null) metrics.push(['daily_' + kind + '_quantity',nonnegative(quantity),details])
+      if (quantity != null) {
+        const value = nonnegative(quantity)
+        if (kind === 'gross') githubSku.quantity = value
+        metrics.push(['daily_' + kind + '_quantity',value,details])
+      }
     }
   }
   if (completeNet) metrics.push(['daily_metered_cost',total,{...window,...money,resourceId:account,coverage:'account'}])

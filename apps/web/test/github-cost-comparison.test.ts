@@ -208,7 +208,7 @@ test('GitHub personal anomaly reviews preserve exact USD, negative adjustments a
   assert.equal(githubPersonalCostAnomalyDate('2026-10-32',now),null);
   const date = '2026-11-18';
   const observedAt = '2026-11-19T00:00:00.000Z';
-  const detail = f.sql.prepare(`INSERT INTO github_cost_product_receipts
+  const detail = f.sql.prepare(`INSERT INTO github_cost_product_receipts (connection_id,source_record_key,observed_at,details)
     SELECT connection_id,source_record_key,observed_at,? FROM cost_records
     WHERE connection_id='one' AND charge_period_start=? AND reported_cost IS NOT NULL`);
   for (let day=9;day<=18;day++) {

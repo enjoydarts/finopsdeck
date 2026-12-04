@@ -438,11 +438,25 @@ const openRouterSpendUnitDrivers = {oneOf:[
   object({state:literal('ready'),...driverQuantities,previousUnitCost:decimal,currentUnitCost:decimal,
     volumeEffect:decimal,unitCostEffect:decimal,residual:decimal})
 ]};
+const githubSpendEffects = {
+  volumeEffect:nullable(decimal),rateEffect:nullable(decimal),discountEffect:nullable(decimal),residual:decimal
+};
+const githubSkuSpendDrivers = object({
+  product:text,sku:text,unit:text,...costChangeAmounts,...githubSpendEffects,
+  previousQuantity:nullable(decimal),currentQuantity:nullable(decimal),
+  previousRate:nullable(decimal),currentRate:nullable(decimal)
+});
 const costChangeComparison = object({
   ...costChangeComparisonFields,
   cloudflareZoneCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),
     description: 'Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail.'
+  },
+  githubSpendDrivers: {
+    description: 'Optional GitHub USD quantity, applied rate and discount effects from the matching daily billing summary receipts. Null means the reported evidence cannot support that effect. Supported effects and the signed residual add to the native net amount change. Summary amounts include all eligible SKUs, and items lists up to 12.',
+    oneOf:[object({state:choices('unavailable','too_many')}),
+      object({state:literal('ready'),...githubSpendEffects,skuCount:integers(1,512),
+        items:{...array(githubSkuSpendDrivers),maxItems:12},more:{type:'boolean'}})]
   },
   openRouterProviderCoverage: {
     ...choices('complete', 'unavailable', 'too_many'),

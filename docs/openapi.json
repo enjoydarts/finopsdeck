@@ -4510,6 +4510,234 @@
                   ],
                   "description": "Only present for Cloudflare comparisons. Complete means every compared day has reconciled zone evidence and can include an empty item list. Unavailable means zone evidence is missing or unverified. Too many means a report limit withheld the detail."
                 },
+                "githubSpendDrivers": {
+                  "description": "Optional GitHub USD quantity, applied rate and discount effects from the matching daily billing summary receipts. Null means the reported evidence cannot support that effect. Supported effects and the signed residual add to the native net amount change. Summary amounts include all eligible SKUs, and items lists up to 12.",
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "state"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "unavailable",
+                            "too_many"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "state",
+                        "volumeEffect",
+                        "rateEffect",
+                        "discountEffect",
+                        "residual",
+                        "skuCount",
+                        "items",
+                        "more"
+                      ],
+                      "properties": {
+                        "state": {
+                          "const": "ready"
+                        },
+                        "volumeEffect": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rateEffect": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "discountEffect": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                              "description": "Exact decimal string without exponent notation."
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "residual": {
+                          "type": "string",
+                          "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                          "description": "Exact decimal string without exponent notation."
+                        },
+                        "skuCount": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 512
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "product",
+                              "sku",
+                              "unit",
+                              "current",
+                              "previous",
+                              "delta",
+                              "volumeEffect",
+                              "rateEffect",
+                              "discountEffect",
+                              "residual",
+                              "previousQuantity",
+                              "currentQuantity",
+                              "previousRate",
+                              "currentRate"
+                            ],
+                            "properties": {
+                              "product": {
+                                "type": "string"
+                              },
+                              "sku": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "current": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "previous": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "delta": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Current amount minus previous amount."
+                              },
+                              "volumeEffect": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "rateEffect": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "discountEffect": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "residual": {
+                                "type": "string",
+                                "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                "description": "Exact decimal string without exponent notation."
+                              },
+                              "previousQuantity": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "currentQuantity": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "previousRate": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "currentRate": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "pattern": "^-?\\d+(?:\\.\\d+)?$",
+                                    "description": "Exact decimal string without exponent notation."
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "maxItems": 12
+                        },
+                        "more": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  ]
+                },
                 "openRouterProviderCoverage": {
                   "type": "string",
                   "enum": [

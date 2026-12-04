@@ -7,6 +7,7 @@ import { loadCloudflareCostEvidence } from './cloudflare-cost-evidence.ts';
 import { loadGitHubOverviewCostEvidence } from './github-cost-comparison.ts';
 import { loadGitHubCostProducts } from './github-cost-product-receipts.ts';
 import { loadGitHubManualCostEvidence } from './github-manual-cost-comparison.ts';
+import { loadGitHubSpendDrivers, type GitHubSpendDrivers } from './github-spend-drivers.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 import { loadOpenRouterActivityBreakdowns } from './openrouter-activity-evidence.ts';
 import { loadOpenRouterSpendDrivers, type OpenRouterSpendDrivers } from './openrouter-spend-drivers.ts';
@@ -29,6 +30,7 @@ const reportFits = (report: unknown) => reportBytes(report) <= comparisonBytesLi
 type DetailCoverage = 'complete'|'unavailable'|'too_many';
 type NativeComparison = ReturnType<typeof compareCostChanges>['comparisons'][number] & {
   cloudflareZoneCoverage?:DetailCoverage;
+  githubSpendDrivers?:GitHubSpendDrivers;
   openRouterProviderCoverage?:DetailCoverage;
   openRouterModelCoverage?:DetailCoverage;
   openRouterProjectCoverage?:DetailCoverage;
@@ -383,6 +385,21 @@ export async function loadCostChanges(db: D1Database, options: {
           {now,refreshRates:provider !== 'moonshot'})
       }};
       report = reportFits(inDisplayCurrency) ? inDisplayCurrency : exceeded;
+    }
+  }
+  if (provider === 'github' && byCurrency) {
+    const index = report.comparisons.findIndex(({currency})=>currency === 'USD');
+    if (index >= 0) {
+      const base = report.comparisons[index]!;
+      const drivers = await loadGitHubSpendDrivers(db,connection.id,windows,byCurrency.get('USD')!,now.toISOString())
+        .catch(():GitHubSpendDrivers=>({state:'unavailable'}));
+      const detailed = {...report,comparisons:report.comparisons.with(index,{...base,githubSpendDrivers:drivers})};
+      if (reportFits(detailed)) report = detailed;
+      else {
+        const limited = {...report,comparisons:report.comparisons.with(index,
+          {...base,githubSpendDrivers:{state:'too_many' as const}})};
+        if (reportFits(limited)) report = limited;
+      }
     }
   }
   // Give the existing product, project and exchange evidence room before adding any zones.

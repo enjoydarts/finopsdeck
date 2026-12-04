@@ -128,6 +128,18 @@ test('organization metered spend sums exact distinct SKU net amounts independent
   }
 })
 
+test('GitHub attaches exact report inputs to the existing SKU net observation',async () => {
+  const summary = new Response(`{"organization":"Example-Org","timePeriod":{"year":2026,"month":11,"day":30},"usageItems":[
+    {"product":"Actions","sku":"actions_linux","unitType":"minutes","pricePerUnit":8.0000000000000001e-3,
+      "grossQuantity":1000,"grossAmount":8.0000000000000001,"discountAmount":0,"netAmount":8.0000000000000001}]}`,
+    {headers:{'content-type':'application/json'}})
+  const {observations} = await appSummary(summary)
+  const net = observations.find(point => point.metricId === 'github.daily_net_cost')!
+  assert.equal(net.value,'8.0000000000000001')
+  assert.deepEqual(net.costEvidence?.githubSku,{gross:'8.0000000000000001',discount:'0',quantity:'1000',rate:'0.0080000000000000001'})
+  assert.deepEqual(observations.filter(point => point.costEvidence?.githubSku).map(point => point.metricId),['github.daily_net_cost'])
+})
+
 test('empty organization reports produce no measurements and explicit zero amounts are retained', async () => {
   const empty = await collectProviderPage('github',credentials,asOf,undefined,gitHubFetch({}))
   assert.deepEqual(empty.observations,[])

@@ -27,6 +27,10 @@ const amountRows = (netAmount, offset = '0') => [
   {product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount},
   {product:'Packages',sku:'packages_storage',unitType:'gb-hours',netAmount:offset}
 ];
+const pricedRows = (netAmount, offset, pricePerUnit, discountAmount) => {
+  const [actions,packages] = amountRows(netAmount,offset);
+  return [{...actions,grossQuantity:1,pricePerUnit,grossAmount:pricePerUnit,discountAmount},packages];
+};
 const token = () => randomBytes(32).toString('base64url');
 
 function fixtureWorker(main, pem) {
@@ -124,7 +128,7 @@ function fixtureWorker(main, pem) {
         reportedLogin = payload.reportedLogin ?? login;
       } else throw new Error('Unexpected fixture billing path '+path);
       const body = JSON.stringify({[personal?'user':'organization']:reportedLogin,timePeriod,usageItems})
-        .replace(/"(netAmount|grossAmount)":"(-?\\d+(?:\\.\\d+)?)"/g,'"$1":$2');
+        .replace(/"(netAmount|grossAmount|pricePerUnit|discountAmount)":"(-?\\d+(?:\\.\\d+)?)"/g,'"$1":$2');
       return new Response(body,{headers:{'content-type':'application/json'}});
     };
   `;
@@ -247,7 +251,8 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       ...(connectionId ? {connectionId} : {})});
     const requests = async () => (await all('SELECT method,path FROM fixture_requests ORDER BY rowid')).map(row=>row.method+' '+row.path);
 
-    await writeSummary('fixture-original',day,amountRows('7655.321000000000000003','-1'));
+    const currentRows = pricedRows('7655.321000000000000003','-1','7655.321000000000000003','0');
+    await writeSummary('fixture-original',day,currentRows);
     const primary = await connect('fixture-original',301,initialAt);
     const key = JSON.stringify([metric,organization,'USD',start,end]);
     const payer = await accountKey('github','123');
@@ -283,7 +288,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
 
     const previousAt = '2026-12-03T14:05:00.000Z';
     const previousReceipt = '2026-12-03T14:05:01.300Z';
-    await writeSummary('fixture-original',yesterday,amountRows('2','0.25'));
+    await writeSummary('fixture-original',yesterday,pricedRows('2','0.25','3','1'));
     const before = (await requests()).length;
     await backfill(primary,yesterday,previousAt,previousReceipt);
     assert.deepEqual((await requests()).slice(before).sort(),[
@@ -312,7 +317,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
 
     const renamedAt = '2026-12-03T14:15:00.000Z';
     const renamedReceipt = '2026-12-03T14:15:02.300Z';
-    await writeSummary('fixture-renamed',day,amountRows('7655.321000000000000003','-1'));
+    await writeSummary('fixture-renamed',day,currentRows);
     await setClock(renamedAt,renamedReceipt);
     await connect('fixture-renamed',302,renamedAt,primary);
     assert.deepEqual(await history(primary),[[organization,exactAmount,renamedReceipt]]);
@@ -327,6 +332,11 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       [['USD','2.25',exactAmount,'7652.071000000000000003']]);
     assert.deepEqual(organizationReport.comparisons[0].services.items.map(({label,previous,current})=>[label,previous,current]),
       [['Actions','2','7655.321000000000000003'],['Packages','0.25','-1']]);
+    const drivers = organizationReport.comparisons[0].githubSpendDrivers;
+    assert.deepEqual([drivers?.state,drivers?.volumeEffect,drivers?.rateEffect,drivers?.discountEffect,drivers?.residual],
+      ['ready','0','7652.321000000000000003','1','-1.25']);
+    assert.deepEqual(drivers.items.map(({sku,previousRate,currentRate})=>[sku,previousRate,currentRate]),
+      [['actions_linux','3','7655.321000000000000003'],['packages_storage',null,null]]);
     const comparisonTool = await request('/mcp',{method:'POST',headers:{cookie,origin,'content-type':'application/json',
       accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
         params:{name:'get_cost_changes',arguments:{provider:'github',period:'day',connectionId:primary}}})});
@@ -336,6 +346,7 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const comparisonHtml = await browser(comparisonPage);
     assert.ok(comparisonHtml.includes('value="'+primary+'"'));
     assert.match(comparisonHtml,/7,654\.32/);
+    assert.match(comparisonHtml,/data-github-spend-drivers="ready"/);
     const beforeAnalysis = await requests();
     const reviewed = await anomaly(primary);
     assert.equal(reviewed.state,'assessed');

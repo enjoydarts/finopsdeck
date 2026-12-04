@@ -96,7 +96,10 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
           else if (timePeriod.day === 30) usageItems = [actions('-0.25'),packages('0')];
         } else {
           usageItems = [
-            {product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:timePeriod.day === 1 ? 0 : 4},
+            {product:'Actions',sku:'actions_linux',unitType:'minutes',
+              ...(timePeriod.day === 1
+                ? {netAmount:0,grossQuantity:10,pricePerUnit:0.1,grossAmount:1,discountAmount:1}
+                : {netAmount:4,grossQuantity:30,pricePerUnit:0.2,grossAmount:6,discountAmount:2})},
             {product:'Packages',sku:'packages_storage',unitType:'gb-hours',netAmount:timePeriod.day === 1 ? 1.25 : -0.5}
           ];
         }
@@ -728,10 +731,16 @@ async function assertCostChanges(db, request, cookie, origin) {
   const unscoped = await request(api,{headers:jsonHeaders});
   assert.equal(unscoped.status,200);
   assert.equal((await unscoped.json()).data.state,'ambiguous_scope');
+  const openapi = JSON.parse(await readFile(new URL('../../../docs/openapi.json',import.meta.url),'utf8'));
+  const schema = openapi.paths['/api/v1/cost-changes'].get.responses['200'].content['application/json'].schema;
+  const validate = new AjvJsonSchemaValidator().getValidator({...schema,components:openapi.components});
   const read = async () => {
     const response = await request(api+scope,{headers:jsonHeaders});
     assert.equal(response.status,200);
-    return (await response.json()).data;
+    const envelope = await response.json();
+    const validation = validate(envelope);
+    assert.ok(validation.valid,validation.errorMessage);
+    return envelope.data;
   };
   const data = await read();
   assert.equal(data.state,'ready');
@@ -740,6 +749,17 @@ async function assertCostChanges(db, request, cookie, origin) {
   assert.deepEqual(comparison.services.items.map(({label,previous,current,delta})=>[label,previous,current,delta]),
     [['Actions','0','4','4'],['Packages','1.25','-0.5','-1.75']]);
   assert.deepEqual(comparison.services.residual,{previous:'0',current:'0',delta:'0'});
+  assert.deepEqual(comparison.githubSpendDrivers,{
+    state:'ready',volumeEffect:'2',rateEffect:'3',discountEffect:'-1',residual:'-1.75',skuCount:2,more:false,
+    items:[
+      {product:'Actions',sku:'actions_linux',unit:'minutes',previous:'0',current:'4',delta:'4',
+        volumeEffect:'2',rateEffect:'3',discountEffect:'-1',residual:'0',
+        previousQuantity:'10',currentQuantity:'30',previousRate:'0.1',currentRate:'0.2'},
+      {product:'Packages',sku:'packages_storage',unit:'gb-hours',previous:'1.25',current:'-0.5',delta:'-1.75',
+        volumeEffect:null,rateEffect:null,discountEffect:null,residual:'-1.75',
+        previousQuantity:null,currentQuantity:null,previousRate:null,currentRate:null}
+    ]
+  });
 
   const mcp = await request('/mcp',{method:'POST',
     headers:{cookie,origin,'content-type':'application/json',accept:'application/json, text/event-stream'},
@@ -753,12 +773,22 @@ async function assertCostChanges(db, request, cookie, origin) {
   assert.match(html,/name="connectionId"/);
   assert.match(html,/Actions/);
   assert.match(html,/Packages/);
+  assert.match(html,/data-github-spend-drivers="ready"/);
+  assert.match(html,/actions_linux/);
   const invalid = await request('/costs/changes?provider=github&period=day'+scope+'&connectionId=invalid',
     {headers:{cookie,accept:'text/html'}});
   assert.equal(invalid.status,200);
   const invalidHtml = await invalid.text();
   assert.match(invalidHtml,/Check the submitted values and try again/);
   assert.doesNotMatch(invalidHtml,/data-cost-change-focus|<th scope="row">Actions/);
+
+  await db.prepare(`UPDATE github_cost_product_receipts SET sku_evidence=NULL WHERE connection_id=? AND source_record_key IN (
+    SELECT source_record_key FROM cost_records WHERE connection_id=? AND charge_period_start='2026-12-01T00:00:00.000Z')`)
+    .bind(connectionId,connectionId).run();
+  const [olderReceipt] = (await read()).comparisons;
+  assert.equal(olderReceipt.delta,comparison.delta);
+  assert.deepEqual(olderReceipt.services,comparison.services);
+  assert.deepEqual(olderReceipt.githubSpendDrivers,{state:'unavailable'});
 
   await db.prepare(`DELETE FROM github_cost_product_receipts WHERE connection_id=? AND source_record_key IN (
     SELECT source_record_key FROM cost_records WHERE connection_id=? AND charge_period_start='2026-12-01T00:00:00.000Z')`)

@@ -3,6 +3,7 @@
   import { formatCalendarDate, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import { metricName } from '$lib/ui/measurements';
+  import GitHubSpendDrivers from './GitHubSpendDrivers.svelte';
   import OpenRouterSpendDrivers from './OpenRouterSpendDrivers.svelte';
   import type { PageProps } from './$types';
 
@@ -334,6 +335,9 @@
     </dl>
     {#if openRouter && currency === 'USD' && 'openRouterSpendDrivers' in comparison && comparison.openRouterSpendDrivers}
       <OpenRouterSpendDrivers {locale} drivers={comparison.openRouterSpendDrivers} />
+    {/if}
+    {#if github && currency === 'USD' && 'githubSpendDrivers' in comparison && comparison.githubSpendDrivers}
+      <GitHubSpendDrivers {locale} drivers={comparison.githubSpendDrivers} delta={comparison.delta} />
     {/if}
     {#if !data.focus && displayCurrency !== currency}
       {@const fxHeading = headingId + '-fx'}

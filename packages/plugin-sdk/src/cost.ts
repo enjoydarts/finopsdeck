@@ -23,6 +23,8 @@ export interface CostEvidence extends CostAmounts {
   };
   /** Complete provider-name and model-permaslug views of the same OpenRouter credit spend in USD. */
   openRouterActivityBreakdown?: OpenRouterActivityBreakdown;
+  /** Transient inputs from the GitHub usage summary row that supplied this SKU's reported net amount. */
+  githubSku?: {gross?: string; discount?: string; quantity?: string; rate?: string};
   reportSource?: 'anthropic-console-cost-report' | 'anthropic-enterprise-cost-report' | 'fal-account-focus' | 'fal-organization-focus' | 'tavily-organization-usage';
   billingAccountId?: string;
   billingPeriodStart?: string;

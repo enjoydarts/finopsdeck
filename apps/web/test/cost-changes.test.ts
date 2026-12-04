@@ -102,7 +102,8 @@ test('GitHub personal overview, full and focused comparisons agree without borro
   const total = f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_type,mapping_version,source_ref,
     billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
     VALUES ('one',?,'provider_api','github/1',?,?,'USD',?,?,?,'github.daily_metered_cost','daily','account','complete',?)`);
-  const details = f.sql.prepare("INSERT INTO github_cost_product_receipts VALUES ('one',?,?,?)");
+  const details = f.sql.prepare(`INSERT INTO github_cost_product_receipts
+    (connection_id,source_record_key,observed_at,details) VALUES ('one',?,?,?)`);
   for (const [date,amount,products] of [
     ['2026-11-01','1',[['product/actions','Actions','1']]],
     ['2026-12-01','2.000000000000000002',[
@@ -154,7 +155,8 @@ test('GitHub organization Overview uses the same bounded totals and breakdowns a
   const total = f.sql.prepare(`INSERT INTO cost_records (connection_id,source_record_key,source_type,mapping_version,source_ref,
     billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
     VALUES (?,?,'provider_api','github/1',?,?,'USD',?,?,?,?,'daily','account','complete',?)`);
-  const details = f.sql.prepare("INSERT INTO github_cost_product_receipts VALUES ('one',?,?,?)");
+  const details = f.sql.prepare(`INSERT INTO github_cost_product_receipts
+    (connection_id,source_record_key,observed_at,details) VALUES ('one',?,?,?)`);
   for (const [date,amount] of [['2026-11-01','2'],['2026-12-01','4.000000000000000002']] as const) {
     const key = JSON.stringify([metered,resource,'USD',midnight(date),tomorrow(date)]);
     total.run('one',key,githubOrganizationSummaryUrl,payer,midnight(date),tomorrow(date),amount,metered,amountAt);

@@ -78,6 +78,21 @@ test('billing history follows the verified account through a handle change and k
   assert.ok(renamed.observations.every(point => point.observedAt === asOf))
 })
 
+test('personal GitHub preserves net and measured quantity when the optional SKU rate is unusable',async () => {
+  for (const pricePerUnit of [undefined,null,'invalid',-1,'1e101',{}]) {
+    const summary = Response.json(personalReport([{...line,pricePerUnit}]))
+    const {observations} = await collectProviderPage('github',credentials,asOf,undefined,github({summary}))
+    const net = observations.find(point => point.metricId === 'github.daily_net_cost')!
+    assert.equal(net.value,'0')
+    assert.deepEqual(net.costEvidence?.githubSku,{quantity:'42'})
+    assert.equal(observations.find(point => point.metricId === 'github.daily_metered_cost')?.value,'0')
+    assert.equal(observations.find(point => point.metricId === 'github.daily_gross_quantity')?.value,'42')
+  }
+  const summary = Response.json(personalReport([{...line,pricePerUnit:0}]))
+  const {observations} = await collectProviderPage('github',credentials,asOf,undefined,github({summary}))
+  assert.equal(observations.find(point => point.metricId === 'github.daily_net_cost')?.costEvidence?.githubSku?.rate,'0')
+})
+
 test('personal daily summary classifies its receipt from the normalized account total', async () => {
   for (const [usageItems,completeness,value] of [
     [[line],'complete','0'],
