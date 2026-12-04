@@ -3,15 +3,17 @@ import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
 import { githubPersonalCostAnomalyDate, loadGitHubCostAnomalies } from './github-personal-cost-anomalies.ts';
 import { loadMoonshotCostAnomalies, moonshotCostAnomalyDate } from './moonshot-cost-anomalies.ts';
 import { loadOciCostAnomalies } from './oci-cost-anomalies.ts';
+import { loadOpenAICostAnomalies, openAICostAnomalyDate } from './openai-cost-anomalies.ts';
 import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from './openrouter-cost-anomalies.ts';
 
-export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github'] as const;
+export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github', 'openai'] as const;
 
 const datedReaders = [
   { provider: 'cloudflare', parseDate: cloudflareCostAnomalyDate, load: loadCloudflareCostAnomalies },
   { provider: 'openrouter', parseDate: openRouterCostAnomalyDate, load: loadOpenRouterCostAnomalies },
   { provider: 'moonshot', parseDate: moonshotCostAnomalyDate, load: loadMoonshotCostAnomalies },
-  { provider: 'github', parseDate: githubPersonalCostAnomalyDate, load: loadGitHubCostAnomalies }
+  { provider: 'github', parseDate: githubPersonalCostAnomalyDate, load: loadGitHubCostAnomalies },
+  { provider: 'openai', parseDate: openAICostAnomalyDate, load: loadOpenAICostAnomalies }
 ] as const;
 
 export async function loadSelectedCostAnomalies(db: D1Database, now: Date, selection: {

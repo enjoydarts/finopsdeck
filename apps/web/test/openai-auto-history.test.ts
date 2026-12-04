@@ -7,8 +7,10 @@ import { enqueueConnection, runCollection, type CollectionJob } from '../src/lib
 import { openaiCostAbsenceWrites } from '../src/lib/server/openai-cost-coverage.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { getBackfill, queueBackfill } from '../src/lib/server/history.ts';
+import { openAICostAnomalyDate, loadOpenAICostAnomalies } from '../src/lib/server/openai-cost-anomalies.ts';
 import { loadDashboardSeries, loadProviderDashboardResources } from '../src/lib/server/provider-dashboard.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
+import { openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { findProviderDashboard } from '../../../packages/providers/src/public.ts';
 
 const midnight = (date: string) => date + 'T00:00:00.000Z';
@@ -349,4 +351,51 @@ test('absence lookup validates coverage bounds and uses per-day indexes for comp
   const plan = (lookup as unknown as {explain(): string[]}).explain().join('\n');
   assert.match(plan,/SEARCH r(?: EXISTS)? USING INDEX cost_records_openai_charge_days \(connection_id=\? AND charge_period_start=\? AND observed_at>\? AND observed_at<\?\)/);
   assert.match(plan,/SEARCH a USING PRIMARY KEY \(connection_id=\? AND charge_day=\?\)/);
+});
+
+test('OpenAI daily cost review waits 24 hours and keeps exact, separate native-currency baselines',async()=>{
+  const now = new Date('2026-12-04T12:00:00.000Z');
+  assert.equal(openAICostAnomalyDate(undefined,now),'2026-12-02');
+  assert.equal(openAICostAnomalyDate('2026-12-03',now),null);
+  assert.equal(openAICostAnomalyDate('2026-11-31',now),null);
+  assert.equal(openAICostAnomalyDate('2026-11-29',new Date(NaN)),null);
+  using sql = new DatabaseSync(':memory:');
+  const db = migratedD1(sql);
+  sql.exec(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES
+    ('c','openai','Primary organization','connected','2026-11-30',0),
+    ('other','openai','Other organization','connected','2026-11-30',0)`);
+  const insert = sql.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+    VALUES(?,?,'openai/1','provider_api',?,?,?, ?,?,'openai.daily_cost','daily','account','complete',?)`);
+  function seed(day:string, amount:string, currency='USD', at='2026-12-04T00:00:00.000Z', connection='c', tag='initial') {
+    const end = new Date(Date.parse(day)+86_400_000).toISOString();
+    insert.run(connection,day+currency+tag,openaiOrganizationCostRef,currency,midnight(day),end,amount,at);
+  }
+  for (let day = 23;day <= 30;day++) seed('2026-11-'+day,day===23?'-5':'2.000000000000000001');
+  seed('2026-11-22','0','EUR');
+  seed('2026-12-01','99','USD','2026-12-02T23:59:59.999Z');
+  seed('2026-12-02','9.000000000000000002');
+  seed('2026-12-02','12345','USD',now.toISOString(),'other');
+  assert.equal((await loadOpenAICostAnomalies(db,now)).state,'ambiguous_scope');
+  const review = (date?:string) => loadOpenAICostAnomalies(db,now,{connectionId:'c',date});
+  const report = await review();
+  assert.equal(report.connection?.label,'Primary organization');
+  const [eur,usd] = report.series;
+  assert.deepEqual([eur?.assessment.currency,eur?.receiptState,eur?.readings[0]?.amount],['EUR','unavailable','0']);
+  assert.deepEqual([usd?.receiptState,usd?.assessment.kind,usd?.assessment.expected,usd?.assessment.delta,usd?.assessment.baseline.usableDays],
+    ['available','spike','2.000000000000000001','7.000000000000000001',7]);
+  assert.ok(!usd?.readings.some(({date})=>date==='2026-12-01'));
+  assert.equal((await review('2026-12-01')).series.find(row=>row.assessment.currency==='USD')?.receiptState,'early');
+  const adjustment = await review('2026-11-23');
+  assert.equal(adjustment.series.find(row=>row.assessment.currency==='USD')?.receiptState,'adjustment');
+
+  seed('2026-12-02','0','USD','2026-12-04T05:00:00.000Z','c','revision');
+  const revised = (await review()).series.find(row=>row.assessment.currency==='USD');
+  assert.equal(revised?.assessment.observed,'0');
+  assert.equal(revised?.assessment.kind,'normal');
+  sql.prepare('INSERT INTO openai_daily_cost_absences(connection_id,charge_day,observed_at) VALUES(?,?,?)')
+    .run('c','2026-12-02','2026-12-04T07:00:00.000Z');
+  const withdrawn = (await review()).series.find(row=>row.assessment.currency==='USD');
+  assert.equal(withdrawn?.receiptState,'unavailable');
+  assert.equal(withdrawn?.assessment.observed,null);
 });

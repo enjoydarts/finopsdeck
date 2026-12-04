@@ -12,6 +12,8 @@ export const messageParamNames = {
   "azureFocus.limits": ["columns","manifest","parts","rows","size"],
   "azureFocus.previewRows": ["shown","total"],
   "azureFocus.rowCount": ["rows"],
+  "businessCost.allocationGaps": ["count"],
+  "businessCost.costGaps": ["count"],
   "connectionGuide.assign": ["value"],
   "connectionGuide.choose": ["value"],
   "connectionGuide.copy": ["field","value"],

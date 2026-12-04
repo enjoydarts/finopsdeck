@@ -73,6 +73,19 @@ export async function loadOpenRouterCatalogPrices(db:D1Database) {
   });
 }
 
+export async function loadOpenRouterScenarioQuotes(db: D1Database, baseline: string, scenario: string) {
+  if (!isOpenRouterPriceModel(baseline) || !isOpenRouterPriceModel(scenario)) return null;
+  const { results } = await db.prepare(`SELECT model,quote,observed_at AS observedAt FROM openrouter_catalog_prices
+    WHERE model IN (?,?)`).bind(baseline,scenario).all<Pick<PriceRow,'model'|'quote'|'observedAt'>>();
+  const byModel = new Map(results.map(row => {
+    const [version,prompt,completion] = JSON.parse(row.quote) as StoredQuote;
+    return [row.model,{ version,prompt,completion,observedAt:row.observedAt }];
+  }));
+  const before = byModel.get(baseline);
+  const after = byModel.get(scenario);
+  return before && after ? [before,after] as const : null;
+}
+
 export async function refreshOpenRouterCatalogPrice(db:D1Database,model:string,
   fetcher:typeof fetch=fetch,clock:()=>Date=()=>new Date()) {
   if (!isOpenRouterPriceModel(model)) return 'invalid' as const;

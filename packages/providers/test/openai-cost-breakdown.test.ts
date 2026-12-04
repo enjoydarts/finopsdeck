@@ -101,6 +101,34 @@ test('preserves the model and billed token category in the documented line item 
   }])
 })
 
+test('groups reported costs by the official API source and reconciles each currency',async () => {
+  const {result,calls}=read([
+    page([bucket(0,[cost(JSON.rawJSON('3.000000000000000001')),cost(0,'eur')])]),
+    page([bucket(0,[cost(JSON.rawJSON('3.250000000000000002'),'usd',{api_source:'agents_api'}),
+      cost(JSON.rawJSON('-0.250000000000000001'),'usd',{api_source:'unlabeled'}),cost(0,'eur',{api_source:'unlabeled'})])])
+  ],'api_source')
+  const report=await result
+  assert.deepEqual(calls.map(call=>call.searchParams.get('group_by')),[null,'api_source'])
+  assert.equal(report.breakdownError,null)
+  assert.deepEqual(report.days[0]!.currencies.map(({currency,total,difference,groups})=>
+    [currency,total,difference,groups.map(({name,amount})=>[name,amount])]),[
+    ['EUR','0','0',[['unlabeled','0']]],
+    ['USD','3.000000000000000001','0',[['agents_api','3.250000000000000002'],['unlabeled','-0.250000000000000001']]]
+  ])
+})
+
+test('withholds API source detail on unknown, omitted, duplicate or cross-dimension source rows',async () => {
+  for (const rows of [
+    [cost(3)], [cost(3,'usd',{api_source:null})], [cost(3,'usd',{api_source:'unreviewed'})],
+    [cost(3,'usd',{api_source:'agents_api',user_id:'unexpected'})],
+    [cost(2,'usd',{api_source:'agents_api'}),cost(1,'usd',{api_source:'agents_api'})]
+  ]) {
+    const report=await read([page([bucket(0,[cost(3)])]),page([bucket(0,rows)])],'api_source').result
+    assert.equal(report.breakdownError?.code,'invalid_response')
+    assert.deepEqual(report.days[0]!.currencies[0],{currency:'USD',total:'3',groupedTotal:null,difference:null,status:'missing-breakdown',groups:[]})
+  }
+})
+
 test('allows optional metadata and future token categories without inferring values from line item names',async () => {
   const rows=[
     cost(1,'usd',{line_item:'model-linked charge',model:'gpt-6.2-astra',token_type:null}),

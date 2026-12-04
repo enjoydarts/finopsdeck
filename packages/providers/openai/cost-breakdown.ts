@@ -1,7 +1,8 @@
 import {combineDecimals, createProviderHttp, currency, decimal, JsonNumber, object, ProviderError, validateCredentials,
   type Manifest, type ProviderErrorCode} from '../../plugin-sdk/src/index.ts'
 
-export type OpenAiCostGrouping = 'project_id' | 'line_item'
+const groupings = ['project_id','line_item','api_source'] as const
+export type OpenAiCostGrouping = typeof groupings[number]
 export type OpenAiCostRange = {from:string; to:string}
 export type OpenAiCostGroup = {
   name:string|null
@@ -34,6 +35,10 @@ const quantityUnits = new Set(['tokens','1000_tokens','duration_seconds','durati
 const costFields = new Set(['object','amount','organization_id','project_id','line_item','user_id','api_source','api_key_id',
   'quantity','quantity_unit','model','token_type'])
 const costDimensions = ['project_id','line_item','user_id','api_source','api_key_id']
+
+export function isOpenAiCostGrouping(value:unknown):value is OpenAiCostGrouping {
+  return groupings.some(grouping=>grouping===value)
+}
 
 function validDay(value:unknown):value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false
@@ -80,6 +85,7 @@ function addRow(currencies:CurrencyRows,raw:unknown,grouping:OpenAiCostGrouping|
   // Explicit null is unattributed. An omitted requested dimension has no evidence of its scope.
   const name = grouping === null ? null : row[grouping]
   if (name !== null && !validCostLabel(name)) throw invalid()
+  if (grouping === 'api_source' && name !== 'agents_api' && name !== 'unlabeled') throw invalid()
   const model = row.model, tokenType = row.token_type
   if ((model!=null || tokenType!=null) && (grouping!=='line_item' || name===null)) throw invalid()
   if ((model!=null && !validCostLabel(model)) || (tokenType!=null && !validCostLabel(tokenType))) throw invalid()
@@ -152,7 +158,7 @@ export async function readOpenAiCostBreakdown(manifest:Manifest,credentials:Reco
   grouping:OpenAiCostGrouping,options:{fetcher?:typeof fetch;now?:Date;signal?:AbortSignal}={}):Promise<OpenAiCostBreakdown> {
   const now = options.now ?? new Date()
   if (manifest.id!=='openai' || manifest.allowedOrigins.length!==1 || manifest.allowedOrigins[0]!=='https://api.openai.com' ||
-      (grouping!=='project_id' && grouping!=='line_item')) throw new ProviderError('invalid_manifest')
+      !isOpenAiCostGrouping(grouping)) throw new ProviderError('invalid_manifest')
   if (!openAiCostBreakdownRange(range.from,range.to,now)) throw new ProviderError('invalid_timestamp')
   validateCredentials(manifest,credentials)
   const fetcher = options.fetcher ?? fetch

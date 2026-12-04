@@ -33,6 +33,7 @@
     <h1>{t(locale,'whatIf.title')}</h1>
     <p class="page-description">{t(locale,'whatIf.description')}</p>
   </div>
+  <a class="button button-secondary" href="/costs/what-if/openrouter" data-sveltekit-preload-data="false">{t(locale,'catalogScenario.title')}</a>
 </header>
 
 <form method="POST" class="panel quote-form">

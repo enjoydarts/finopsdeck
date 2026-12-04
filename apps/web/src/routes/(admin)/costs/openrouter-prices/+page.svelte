@@ -20,7 +20,12 @@
     <h1>{t(data.locale, 'catalogPrice.title')}</h1>
     <p>{t(data.locale, 'catalogPrice.description')}</p>
   </div>
-  <a class="button button-secondary" href="/costs">{t(data.locale, 'costs.title')}</a>
+  <div class="action-row">
+    {#if data.prices.length}
+      <a class="button button-secondary" href="/costs/what-if/openrouter" data-sveltekit-preload-data="false">{t(data.locale, 'catalogScenario.title')}</a>
+    {/if}
+    <a class="button button-secondary" href="/costs">{t(data.locale, 'costs.title')}</a>
+  </div>
 </header>
 
 <section class="panel">

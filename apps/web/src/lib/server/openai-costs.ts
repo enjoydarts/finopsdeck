@@ -6,7 +6,7 @@ import {
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
 
-export { openAiCostBreakdownMaxDays, openAiCostBreakdownRange } from '../../../../../packages/providers/openai/cost-breakdown.ts';
+export { isOpenAiCostGrouping, openAiCostBreakdownMaxDays, openAiCostBreakdownRange } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 
 const openai = findProvider('openai')!;
 const throttleKey = 'admin:openai-cost-breakdown';

@@ -14,7 +14,7 @@ import { getPlatformProxy, unstable_splitSqlQuery } from 'wrangler';
 import { formatMoney, formatNumber, formatQuantity } from '../../../packages/i18n/src/index.ts';
 import { utcCalendarMonth } from '../../../packages/plugin-sdk/src/index.ts';
 import { providerCatalog, providerText } from '../../../packages/providers/src/public.ts';
-import { anthropicAnalyticsCostRef, ociCostAnalysisRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { anthropicAnalyticsCostRef, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
 import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalies.ts';
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
 import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
@@ -152,6 +152,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         const total = (value,currency = 'usd') => result(value,{amount:{currency,value}});
         const inputLineName = 'gpt-6.2-astra, input_tokens';
         const changedLineName = 'Synthetic attribution change';
+        const sourceCost = (value,api_source,currency='usd') => result(value,{api_source,amount:{currency,value}});
         const byDay = grouping === 'line_item' ? [
           [line(900,inputLineName,'input',900)],
           [line('1.250000000000000001',inputLineName,'input',3210),line(0.25,'Previous synthetic output','output',812),
@@ -160,6 +161,11 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
           [line('2.250000000000000003',inputLineName,'input',4123),line(0.125,'Current synthetic cached input','input_cached',234),
             line(0.125,changedLineName,'input_cached',500),result(1),
             line(11,inputLineName,'input',1100,'eur'),line(200,inputLineName,'input',2000,'jpy')]
+        ] : grouping === 'api_source' ? [
+          [sourceCost(999,'unlabeled')],
+          [sourceCost('1.250000000000000001','agents_api'),sourceCost(0.75,'unlabeled'),sourceCost(8,'unlabeled','eur')],
+          [sourceCost('2.250000000000000003','agents_api'),sourceCost(1.25,'unlabeled'),
+            sourceCost(11,'unlabeled','eur'),sourceCost(200,'unlabeled','jpy')]
         ] : [
           [total(999)],
           [total('2.000000000000000001'),total(8,'eur')],
@@ -579,6 +585,7 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.deepEqual(upstreamOpenAiRequests(openaiCostScreen),[]);
     const openaiCostScreenHtml = await openaiCostScreen.text();
     assert.match(openaiCostScreenHtml,/id="openai-cost-breakdown"/);
+    assert.match(openaiCostScreenHtml,/<option value="api_source"/);
     assert.doesNotMatch(openaiCostScreenHtml,/project-integration-fixture/);
     assert.equal((await request('/connections/d1-fixture/openai-costs')).status,404);
     assert.match(await (await request('/connections/'+openaiCostConnection)).text(),
@@ -671,6 +678,97 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const openaiLedger = await request('/api/v1/costs?connectionId='+openaiCostConnection);
     assert.equal(openaiLedger.status,200);
     assert.deepEqual((await openaiLedger.json()).data,[]);
+    const readOpenAiSources = async headers => {
+      await DB.prepare('UPDATE login_attempts SET window_start = window_start - 60 WHERE key = ?')
+        .bind('admin:openai-cost-breakdown').run();
+      const sourceResult = await request(openaiAction,{data:{...comparisonInput,grouping:'api_source'},headers});
+      assert.equal(sourceResult.status,200);
+      assert.deepEqual(upstreamOpenAiRequests(sourceResult),expectedOpenAiRequests(comparisonInput.from,openaiCostDay,'api_source'));
+      return sourceResult;
+    };
+    const sourceComparisonAction = await (await readOpenAiSources(actionHeaders)).json();
+    assert.equal(sourceComparisonAction.type,'success');
+    const sourceReport = parseActionData(sourceComparisonAction.data);
+    assert.equal(sourceReport.report.breakdownError,null);
+    const sourceUsd = sourceReport.comparison.series.find(row=>row.currency==='USD');
+    assert.deepEqual([sourceUsd.delta,sourceUsd.detailState,sourceUsd.residual],['1.500000000000000002','matched','0']);
+    assert.deepEqual(sourceUsd.groups.map(({name,delta})=>[name,delta]),[['agents_api','1.000000000000000002'],['unlabeled','0.5']]);
+    const sourceMarkup=await (await readOpenAiSources()).text();
+    assert.match(sourceMarkup,/<bdi>Agents API<\/bdi>/);
+    assert.match(sourceMarkup,/<bdi>API ソースの帰属情報なし<\/bdi>/);
+    assert.match(sourceMarkup,/Agents API · USD/);
+    const openAIDay = new Date(Date.now()-3*86_400_000).toISOString().slice(0,10);
+    const openAISamples = Array.from({length:8},(_,index)=>{
+      const start = new Date(Date.parse(openAIDay)-(7-index)*86_400_000);
+      const end = new Date(start.getTime()+86_400_000);
+      return DB.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+        billing_currency,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+        VALUES(?,?,'openai/1','provider_api',?,'USD',?,?,?,'openai.daily_cost','daily','account','complete',?)`)
+        .bind(openaiCostConnection,start.toISOString(),openaiOrganizationCostRef,start.toISOString(),end.toISOString(),
+          index===7 ? '9.000000000000000002' : '2.000000000000000001',observedAt);
+    });
+    await DB.batch(openAISamples);
+    const openAISelection = {connectionId:openaiCostConnection,date:openAIDay};
+    const openAIQuery = new URLSearchParams(openAISelection);
+    const openAIReview = '/costs/openai-review';
+    assert.equal((await request(openAIReview,{authenticated:false})).status,303);
+    assert.match(await (await request('/costs')).text(),/href="\/costs\/openai-review"/);
+    const openAIReviewMarkup = await (await request(openAIReview+'?'+openAIQuery)).text();
+    assert.match(openAIReviewMarkup,/data-openai-review-currency="USD" data-kind="spike" data-receipt="available"/);
+    assert.match(openAIReviewMarkup,/data-delta="7\.000000000000000001"/);
+    const openAIReviewApi = '/api/v1/cost-anomalies?provider=openai&'+openAIQuery;
+    const reviewResponse = await request(openAIReviewApi);
+    assert.equal(reviewResponse.status,200);
+    const {data:reviewedOpenAI} = await reviewResponse.json();
+    assert.deepEqual([reviewedOpenAI.basis,reviewedOpenAI.series[0].assessment.delta,reviewedOpenAI.series[0].readings.length],
+      ['reported_cost','7.000000000000000001',8]);
+    const reviewedTool = await request('/mcp',{
+      headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:28,method:'tools/call',params:{name:'get_cost_anomalies',arguments:{provider:'openai',...openAISelection}}})
+    });
+    assert.equal(reviewedTool.status,200);
+    assert.deepEqual((await reviewedTool.json()).result.structuredContent.data,reviewedOpenAI);
+    const recentOpenAI = await request('/api/v1/cost-anomalies?provider=openai&date='+openaiCostDay);
+    assert.equal(recentOpenAI.status,400);
+    await DB.prepare('INSERT INTO openai_daily_cost_absences (connection_id,charge_day,observed_at) VALUES (?,?,?)')
+      .bind(openaiCostConnection,openAIDay,observedAt).run();
+    const {data:openAIAbsence} = await (await request(openAIReviewApi)).json();
+    assert.deepEqual([openAIAbsence.series[0].receiptState,openAIAbsence.series[0].assessment.observed],['unavailable',null]);
+    const manualCostPath='/costs/business-unit-costs';
+    const manualCreate=manualCostPath+'?/create';
+    const countDay=new Date(Date.parse(openAIDay)-86_400_000).toISOString().slice(0,10);
+    const manualCount={connectionId:openaiCostConnection,projectId:'',from:countDay,to:countDay,unit:'articles',quantity:'2'};
+    assert.equal((await request(manualCostPath,{authenticated:false})).status,303);
+    assert.equal((await request(manualCreate,{data:manualCount,headers:{origin:'https://other.example'}})).status,403);
+    const registered=await request(manualCreate,{data:manualCount});
+    assert.equal(registered.status,303);
+    const location=registered.headers.get('location');
+    const countId=new URL(location,base).searchParams.get('countId');
+    assert.match(countId,/^[0-9a-f-]{36}$/);
+    const manualHtml=await (await request(location)).text();
+    assert.match(manualHtml,/pattern="0\|\[1-9\]\[0-9\]\{0,29\}"/);
+    assert.match(manualHtml,/data-business-cost-currency="USD" data-unit-rate="1\.0000000000000000005"/);
+    assert.equal((await request(manualCreate,{data:manualCount})).status,400);
+    const manualApi='/api/v1/business-unit-costs?countId='+countId;
+    assert.equal((await request(manualApi,{authenticated:false})).status,401);
+    assert.equal((await request(manualApi+'&countId='+countId)).status,400);
+    const {data:manualReport}=await (await request(manualApi)).json();
+    assert.deepEqual([manualReport.count.quantity,manualReport.series[0].total,manualReport.series[0].perUnit],
+      ['2','2.000000000000000001','1.0000000000000000005']);
+    const manualMcp=await request('/mcp',{
+      headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:29,method:'tools/call',params:{name:'get_business_unit_costs',arguments:{countId}}})
+    });
+    assert.equal(manualMcp.status,200);
+    assert.deepEqual((await manualMcp.json()).result.structuredContent.data,manualReport);
+    const update={id:countId,revision:manualReport.count.revision,quantity:'0'};
+    assert.equal((await request(manualCostPath+'?/update&countId='+countId,{data:update})).status,303);
+    assert.equal((await request(manualCostPath+'?/update&countId='+countId,{data:update})).status,409);
+    const {data:updatedCount}=await (await request(manualApi)).json();
+    assert.equal(updatedCount.series[0].perUnit,null);
+    assert.equal((await request(manualCostPath+'?/remove&countId='+countId,
+      {data:{id:countId,revision:updatedCount.count.revision}})).status,303);
+    assert.equal((await request(manualApi)).status,404);
     await executeSql(`DELETE FROM connections WHERE id = '${openaiCostConnection}'`);
     assert.equal(inventory.status, 200);
     const connectionMarkup = await inventory.text();
@@ -741,9 +839,12 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const catalogPath = '/costs/openrouter-prices';
     const catalogRefresh = catalogPath + '?/refresh';
     const catalogMonitor = catalogPath + '?/monitor';
+    const catalogScenario = '/costs/what-if/openrouter';
     assert.equal((await request(catalogPath,{authenticated:false})).status,303);
+    assert.equal((await request(catalogScenario,{authenticated:false})).status,303);
     assert.match(await (await request('/costs')).text(),/href="\/costs\/openrouter-prices"/);
     assert.match(await (await request(catalogPath)).text(),/data-catalog-empty/);
+    assert.match(await (await request(catalogScenario)).text(),/data-catalog-scenario-empty/);
     const invalidModel = await request(catalogRefresh,{data:{model:'openrouter.ai/../credits'}});
     assert.equal(invalidModel.status,400);
     const catalogForm = {model:'synthetic/catalog-model'};
@@ -770,6 +871,16 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const disabled = await request(catalogMonitor,{data:{...catalogForm,mode:'disable'}});
     assert.equal(disabled.status,200);
     assert.match(await disabled.text(),/data-catalog-monitor="off"/);
+    const modelCosts = {baselineModel:catalogForm.model,baselinePrompt:'2000000',baselineCompletion:'12345',
+      scenarioModel:catalogForm.model,scenarioPrompt:'1000000',scenarioCompletion:'99999'};
+    assert.match(await (await request(catalogScenario)).text(),/pattern="0\|\[1-9\]\[0-9\]\{0,29\}"/);
+    const estimated = await request(catalogScenario,{data:modelCosts});
+    assert.equal(estimated.status,200);
+    const estimatedHtml = await estimated.text();
+    assert.match(estimatedHtml,/data-catalog-scenario-total="0\.044691357802469"/);
+    assert.match(estimatedHtml,/data-catalog-scenario-difference="-0\.0223456789012345"/);
+    assert.equal((await request(catalogScenario,{data:{...modelCosts,scenarioModel:'other/unknown'}})).status,400);
+    assert.equal((await request(catalogScenario,{data:{...modelCosts,scenarioPrompt:'1.1'}})).status,400);
     await DB.batch([DB.prepare('DELETE FROM openrouter_catalog_prices'),
       DB.prepare('UPDATE openrouter_catalog_refresh SET next_at=0,next_monitor_at=0,lease=NULL WHERE id=1')]);
 

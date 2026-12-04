@@ -11,7 +11,8 @@
   const report = $derived(form?.report);
   const comparison = $derived(form?.comparison);
   const comparisonDays = [1, 7, 14] as const;
-  const groupingLabels = { project_id: 'openaiCost.project', line_item: 'openaiCost.lineItem' } as const;
+  const groupingLabels = { project_id: 'openaiCost.project', line_item: 'openaiCost.lineItem', api_source: 'openaiCost.apiSource' } as const;
+  const sourceLabels = { agents_api: 'openaiCost.agentsApi', unlabeled: 'openaiCost.unlabeledSource' } as const;
   const statusLabels = {
     matched: 'openaiCost.matched',
     different: 'openaiCost.different',
@@ -34,6 +35,15 @@
   const chartSamples = $derived(Map.groupBy(report?.days.flatMap(({ day, currencies }) => currencies.flatMap(
     ({ currency, total }) => total === null ? [] : [{ currency, at: day, calendarDate: true, value: total }]
   )) ?? [], sample => sample.currency));
+  const sourceSamples = $derived(Map.groupBy(report?.grouping === 'api_source' ? report.days.flatMap(({ day,currencies }) =>
+    currencies.flatMap(({ currency,status,groups }) => status === 'matched' ? groups.map(({name,amount}) =>
+      ({ name,currency,at:day,calendarDate:true,value:amount })) : [])) : [], sample => JSON.stringify([sample.currency,sample.name])));
+
+  function groupName(name: string | null): string {
+    const sourceLabel = report?.grouping === 'api_source' && name !== null ? lookup(sourceLabels,name) : undefined;
+    if (sourceLabel) return t(locale,sourceLabel);
+    return name ?? t(locale,'openaiCost.unassigned');
+  }
 
   function money(value: string | null, currency: string): string {
     return value === null ? t(locale, 'history.noData') : formatAlertValue(locale, value, currency, 'money');
@@ -153,6 +163,17 @@
           formatValue={(value) => money(value, currency)}
           formatAxisValue={(value) => formatNumber(locale, value, { maximumSignificantDigits: 3 })} />
       {/each}
+      {#if report.grouping === 'api_source'}
+        <p>{t(locale,'openaiCost.apiSourceHelp')}</p>
+        {#each sourceSamples as [key,samples] (key)}
+          {@const {name,currency} = samples[0]!}
+          {@const chartLabel = groupName(name) + ' · ' + currency}
+          <MetricTimeSeries {locale} timeZone="UTC" label={chartLabel} disclosureLabel={chartLabel}
+            mode="bar" grain="daily" {samples}
+            formatValue={(value) => money(value,currency)}
+            formatAxisValue={(value) => formatNumber(locale,value,{maximumSignificantDigits:3})} />
+        {/each}
+      {/if}
     </div>
 
     {#if comparison}
@@ -218,7 +239,7 @@
                   <tbody>
                     {#each series.groups as group (group.name)}
                       <tr>
-                        <th scope="row" class="group-name"><bdi>{group.name}</bdi></th>
+                        <th scope="row" class="group-name"><bdi>{groupName(group.name)}</bdi></th>
                         <td class="numeric-value">{money(group.previous, currency)}</td>
                         <td class="numeric-value">{money(group.current, currency)}</td>
                         <td class="numeric-value">{change(group.delta, currency)}</td>
@@ -282,7 +303,7 @@
                     {#each groups as group (group)}
                       <tr>
                         <th scope="row" class="group-name">
-                          <bdi>{group.name ?? t(locale, 'openaiCost.unassigned')}</bdi>
+                          <bdi>{groupName(group.name)}</bdi>
                           {#if group.model}
                             <span class="table-secondary">{t(locale, 'costChanges.openRouterModel')} · <bdi>{group.model}</bdi></span>
                           {/if}

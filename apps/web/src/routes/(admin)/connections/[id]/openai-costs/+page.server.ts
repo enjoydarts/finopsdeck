@@ -2,7 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import { t } from '$lib/i18n';
 import { readForm } from '$lib/server/forms';
 import {
-  openAiCostBreakdownMaxDays, openAiCostBreakdownRange, openAiCostConnection, runOpenAiCostReport
+  isOpenAiCostGrouping, openAiCostBreakdownMaxDays, openAiCostBreakdownRange, openAiCostConnection, runOpenAiCostReport
 } from '$lib/server/openai-costs';
 import { compareOpenAiGroupedCosts } from '$lib/server/openai-grouped-cost-comparison';
 import type { Actions, PageServerLoad } from './$types';
@@ -31,7 +31,7 @@ export const actions: Actions = {
     const grouping = field(form,'grouping');
     const duration = form.has('comparisonDays') ? field(form,'comparisonDays') : '1';
     const comparisonDays = duration === '1' ? 1 : duration === '7' ? 7 : duration === '14' ? 14 : null;
-    const validGrouping = grouping === 'project_id' || grouping === 'line_item';
+    const validGrouping = isOpenAiCostGrouping(grouping);
     if (!range || !validGrouping || comparisonDays === null) {
       return fail(400,{error:invalidRange,input:{...range,
         grouping:validGrouping ? grouping : undefined,comparisonDays:comparisonDays ?? undefined}});

@@ -49,7 +49,9 @@ function parse(path) {
 
 const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
+  'apps/web/src/lib/server/business-unit-costs.ts': ['BusinessUnitCount', 'BusinessUnitCostSeries', 'BusinessUnitCostReport'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
+  'apps/web/src/lib/server/openai-cost-anomalies.ts': ['OpenAICostAnomalyReport', 'OpenAICostAnomalySeries'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
     'CloudflareCostAnomalyProductReport', 'CloudflareCostAnomalyZoneReport'],
   'apps/web/src/lib/server/openrouter-cost-anomalies.ts': ['OpenRouterCostAnomalyReport', 'OpenRouterCostAnomalySeries',
@@ -362,8 +364,37 @@ const githubPersonalCostAnomalyReport = refine(githubPersonalCostAnomaly, {
   series: { ...githubPersonalCostAnomaly.properties.series, maxItems: 1,
     description: 'One USD net metered series for the selected verified personal account or GitHub App organization. Product findings require saved matching receipts from that connection.' }
 });
+const openAISeries = dtoSchemas.OpenAICostAnomalySeries;
+const openAICostAnomalySeries = refine(openAISeries, {
+  observedAt: { ...nullable(utc), description: 'Time of the latest eligible or early report for the selected date and currency.' },
+  readings: { ...openAISeries.properties.readings, maxItems: 29,
+    description: 'Daily organization costs saved at least 24 hours after each UTC day ended, including signed adjustments.',
+    items: refine(openAISeries.properties.readings.items, {date,amount:{...decimal,maxLength:228},observedAt:utc}) }
+});
+const openAIReview = dtoSchemas.OpenAICostAnomalyReport;
+const openAICostAnomalyReport = refine(openAIReview, {
+  date, sourceRef: { ...text, format:'uri' },
+  series: { ...openAIReview.properties.series, maxItems:16,
+    description: 'One report per original currency. The basis is provider-reported organization cost.' }
+});
 const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
-  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport'), ref('GitHubPersonalCostAnomalyReport')] };
+  ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport'),
+  ref('GitHubPersonalCostAnomalyReport'), ref('OpenAICostAnomalyReport')] };
+const uuid = { ...text,format:'uuid' };
+const businessUnitCount=refine(dtoSchemas.BusinessUnitCount,{
+  id:uuid,connectionId:uuid,projectId:nullable(uuid),revision:uuid,from:date,to:date,updatedAt:utc,
+  quantity:{...text,pattern:'^(?:0|[1-9][0-9]{0,29})$'}
+});
+const businessSeriesSource=dtoSchemas.BusinessUnitCostSeries;
+const businessCostSeries=refine(businessSeriesSource,{
+  currency,total:nullable(decimal),perUnit:nullable(decimal),missingCostDays:integers(0,31),missingAllocationDays:integers(0,31),
+  readings:{...businessSeriesSource.properties.readings,maxItems:31,
+    items:refine(businessSeriesSource.properties.readings.items,{date,amount:decimal,observedAt:utc})}
+});
+const businessCostSource=dtoSchemas.BusinessUnitCostReport;
+const businessCostReport=refine(businessCostSource,{
+  days:integers(1,31),sourceRef:{...text,format:'uri'},series:{...businessCostSource.properties.series,maxItems:16}
+});
 const costChangeProvider = choices(...costChangeProviders);
 const costChangePeriod = choices(...costChangePeriods);
 const costChangeWindow = object({
@@ -475,6 +506,11 @@ const schema = {
   GitHubPersonalAnomalyGroupReport: githubPersonalAnomalyGroupReport,
   GitHubPersonalCostAnomalySeries: githubPersonalCostAnomalySeries,
   GitHubPersonalCostAnomalyReport: githubPersonalCostAnomalyReport,
+  OpenAICostAnomalySeries: openAICostAnomalySeries,
+  OpenAICostAnomalyReport: openAICostAnomalyReport,
+  BusinessUnitCount: businessUnitCount,
+  BusinessUnitCostSeries: businessCostSeries,
+  BusinessUnitCostReport: businessCostReport,
   CostAnomalyReport: costAnomalyReport,
   CostChangeWindow: costChangeWindow,
   CostChangeBreakdown: costChangeBreakdown,
@@ -546,7 +582,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
@@ -568,6 +604,10 @@ const document = {
           currency:literal('USD'),reportingTimeZone:literal('UTC'),days:integers(1,31),missing:integers(0,31),
           result:nullable(object({total:decimal,perRequest:unitCostRate,perThousandTokens:unitCostRate}))
         }),meta:object({asOf:utc})})),[400]),
+    '/api/v1/business-unit-costs': operation('getBusinessUnitCosts','Get saved business unit costs',
+      'Returns one saved manual business count and one reported cost series per original currency. Only a complete matching UTC period is totaled. Project costs apply the effective allocation rule for each date. A zero count or a nonzero amount below calculation precision withholds the ratio.',
+      [{name:'countId',in:'query',required:true,schema:uuid}],
+      jsonResponse('Manual count and reported per-unit costs.',object({data:ref('BusinessUnitCostReport'),meta:object({asOf:utc})})),[400,404]),
     '/api/v1/balances': observationList('listBalances', 'List balances', ['balance']),
     '/api/v1/forecast': operation('listForecasts', 'Get forecasts for the current reporting month',
       'Forecasts use stored Anthropic usage costs, OCI Cost Analysis, OpenAI Organization Costs, Cloudflare Pay-as-you-go metered BilledCost, GitHub net metered usage, and Moonshot organization daily bills. OCI, OpenAI, Cloudflare and GitHub each read one saved connection and require at least three complete UTC days with an eligible amount in the original currency for every expected day since the month began. GitHub uses verified personal or App organization billing in USD for all completed UTC days. Moonshot uses the Shanghai calendar and ready organization bills through the 07:00 next-day publication cutoff. OCI uses a 48-hour maturity window and OpenAI uses 24 hours. Cloudflare expects the previous UTC day at 06:00 UTC or earlier if a dated receipt is saved, and requires a single payer and a UTC month-start billing anchor. Unavailable projections include a null forecast and a reason. A scan beyond the series or sample limit returns an empty page with truncated set to true. Use connectionId to narrow the scan.',
@@ -643,11 +683,11 @@ const document = {
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI, Cloudflare, OpenRouter, or Moonshot connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. For GitHub, multiple eligible connections without a selection return ambiguous_scope. Anthropic requests must omit this parameter.'
+        description: 'Select one saved OCI, Cloudflare, OpenAI, OpenRouter, or Moonshot connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
+        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. OCI and Anthropic requests must omit date.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

@@ -63,9 +63,9 @@ export type DailyCostEvidenceReport = {
 
 export async function loadDailyCostEvidence(db: D1Database, options: {
   provider: 'oci' | 'anthropic' | 'openai' | 'openrouter'; start: string; end: string; observedThrough: string;
-  exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string;
+  exclude?: {start: string; end: string}; includeProjects?: boolean; connectionId?: string; projectId?: string;
 }): Promise<DailyCostEvidenceReport> {
-  const {provider,start,end,observedThrough,exclude,includeProjects,connectionId} = options;
+  const {provider,start,end,observedThrough,exclude,includeProjects,connectionId,projectId} = options;
   const oci = provider === 'oci';
   const openai = provider === 'openai';
   const openrouter = provider === 'openrouter';
@@ -91,7 +91,10 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
     ? 'COALESCE(m.source_revision,m.observed_at) DESC,m.observed_at DESC' : 'm.observed_at DESC';
   const index = openai ? 'cost_records_openai_charge_days' : 'cost_records_scope';
 
-  const rules = includeProjects
+  const projectParameter = connectionId === undefined ? '?10' : '?11';
+  const rules = projectId !== undefined
+    ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',2,projectParameter)} ELSE '[]' END`
+    : includeProjects
     ? `CASE WHEN r.amount IS NOT NULL THEN ${projectRulesAt('r.connection_id','r.cutoff',projectRulesLimit + 1)} ELSE '[]' END`
     : "'[]'";
 
@@ -134,7 +137,8 @@ export async function loadDailyCostEvidence(db: D1Database, options: {
       LEFT JOIN ranked r ON r.revision = 1
     ORDER BY r.charge_period_start,r.billing_currency LIMIT ${reportLimit + 1}
   `).bind(provider,provider + (openrouter ? '/2' : '/1'),sourceRef,openrouter ? openRouterActivityMetric : provider + '.daily_cost',midnight(start),observedThrough,
-    midnight(end),midnight(exclude?.start ?? end),midnight(exclude?.end ?? end),...(connectionId === undefined ? [] : [connectionId])).all<LedgerRow>();
+    midnight(end),midnight(exclude?.start ?? end),midnight(exclude?.end ?? end),...(connectionId === undefined ? [] : [connectionId]),
+    ...(projectId === undefined ? [] : [projectId])).all<LedgerRow>();
 
   const account = results[0]!;
   if (account.accountCount === 0) return empty('no_connection');

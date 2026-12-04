@@ -13,6 +13,7 @@ import { isDisplayCurrency } from '$lib/server/fx';
 import { loadFixedCostForecast,loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadAllowanceForecasts } from '$lib/server/allowance-forecasts';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
+import { businessUnitCountScope,loadBusinessUnitCost } from '$lib/server/business-unit-costs';
 import { openRouterUnitCostScope, readOpenRouterUnitCostReport } from '$lib/server/openrouter-unit-costs';
 import { queryProjectCosts } from '$lib/server/project-history';
 import { costChangePeriods } from '../../../../../packages/pricing/src/cost-changes.ts';
@@ -110,6 +111,11 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   server.registerTool('get_openrouter_unit_costs',{inputSchema:openRouterUnitCostScope,annotations},async selection => {
     const now = new Date();
     const data = await readOpenRouterUnitCostReport(db,selection,now);
+    return data ? toolResult(data,now.toISOString()) : invalidToolInput(locals.locale);
+  });
+  server.registerTool('get_business_unit_costs',{inputSchema:businessUnitCountScope,annotations},async ({countId})=>{
+    const now=new Date();
+    const data=await loadBusinessUnitCost(db,countId,now);
     return data ? toolResult(data,now.toISOString()) : invalidToolInput(locals.locale);
   });
   server.registerTool('get_project_costs', {
