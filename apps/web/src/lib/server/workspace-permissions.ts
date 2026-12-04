@@ -39,7 +39,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/business-unit-costs',page('viewer',adminActions('create','update','remove'))],
   ['/(admin)/costs/changes',page('viewer')],
   ['/(admin)/costs/changes/oci-reports',page('viewer',{compare:'viewer'})],
-  ['/(admin)/costs/contracts',page('viewer',adminActions('create','reminders'))],
+  ['/(admin)/costs/contracts',page('viewer',adminActions('create','draft','reminders'))],
   ['/(admin)/costs/contracts/[id]',page('viewer',adminActions('save','archive','link','unlink'))],
   ['/(admin)/costs/imports',financialImport],
   ['/(admin)/costs/imports/[id]/export',sourceDownload],

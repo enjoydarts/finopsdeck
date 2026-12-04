@@ -1,7 +1,9 @@
 import { fail,redirect } from '@sveltejs/kit';
 import { nextContractRenewal,contractAmounts } from '../../../../../../../packages/pricing/src/contract-schedule.ts';
+import { cloudflareRegistrarDomain } from '../../../../../../../packages/providers/cloudflare/registrar.ts';
+import { ProviderError } from '../../../../../../../packages/plugin-sdk/src/index.ts';
 import { findProvider } from '$lib/providers';
-import { connections } from '$lib/server/data';
+import { connection,connections } from '$lib/server/data';
 import { listContracts,saveContract } from '$lib/server/contracts';
 import { getContractReminderSettings,saveContractReminderSettings } from '$lib/server/contract-reminders';
 import { loadFixedCostForecast } from '$lib/server/fixed-cost-forecast';
@@ -11,6 +13,7 @@ import type { Actions,PageServerLoad } from './$types';
 
 const pageSize = 250;
 const paymentPageSize = 50;
+
 export const load: PageServerLoad = async ({ locals,url }) => {
   const db = locals.env.DB;
   const current = new Date();
@@ -37,6 +40,24 @@ export const load: PageServerLoad = async ({ locals,url }) => {
 };
 
 export const actions: Actions = {
+  draft: async ({locals,request}) => {
+    const form = await readForm(request,locals.locale,1024);
+    const connectionId = form.get('registrarConnection');
+    if ([...form].length !== 2 || typeof connectionId !== 'string' || !connectionId || connectionId.length > 128) {
+      return fail(400,{error:'error.invalidForm' as const});
+    }
+    let domainName: string;
+    try {
+      domainName = cloudflareRegistrarDomain(form.get('registrarDomain'));
+    } catch (cause) {
+      if (cause instanceof ProviderError) return fail(400,{error:'error.invalidForm' as const});
+      throw cause;
+    }
+    const linked = await connection(locals.env.DB,connectionId);
+    if (linked?.providerId !== 'cloudflare' || linked.status === 'paused') return fail(400,{error:'error.invalidForm' as const});
+    return {registrarDraft:{domainName,name:domainName.length <= 100 ? domainName : '',connectionId:linked.id,
+      cadence:'yearly' as const,startsOn:'',firstRenewalOn:'',currency:''}};
+  },
   create: async ({ request,locals }) => {
     const input = readContractInput(await readForm(request,locals.locale));
     if (!input) return fail(400,{error:'error.invalidForm' as const});

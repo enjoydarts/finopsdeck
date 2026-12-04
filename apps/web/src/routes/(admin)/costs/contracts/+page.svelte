@@ -6,6 +6,7 @@
 
   let { data,form }: PageProps = $props();
   let locale = $derived(data.locale);
+  const registrarDraft = $derived(form && 'registrarDraft' in form ? form.registrarDraft : undefined);
   const scheduleTimeZone = 'UTC';
   let month = $derived(new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',timeZone:scheduleTimeZone})
     .format(new Date(data.forecast.periodStart)));
@@ -26,7 +27,7 @@
   </div>
   <a class="button button-primary" href="#create-contract">{t(locale,'contracts.create')}</a>
 </header>
-<FormFeedback {locale} feedback={form} />
+<FormFeedback {locale} feedback={form && ('error' in form || 'success' in form) ? form : null} />
 
 <section class="panel" aria-labelledby="contract-cash">
   <header class="panel-heading">
@@ -126,9 +127,14 @@
   <section class="panel form-panel" id="create-contract" aria-labelledby="contract-create-title">
     <h2 id="contract-create-title">{t(locale,'contracts.create')}</h2>
     <form class="stack-form" method="POST" action="?/create">
+      {#if registrarDraft}
+        <p>{t(locale,'cloudflareBilling.registrarDomain')} · <bdi>{registrarDraft.domainName}</bdi></p>
+        <p>{t(locale,'cloudflareBilling.registrarContractDraft')}</p>
+      {/if}
       <FixedContractFields {locale} currentCurrency={data.settings.displayCurrency}
         connections={data.connections} projects={data.projects}
-        value={form && 'input' in form ? form.input : {startsOn:data.today,firstRenewalOn:data.today}} />
+        value={(form && 'input' in form ? form.input : undefined) ?? registrarDraft ??
+          {startsOn:data.today,firstRenewalOn:data.today}} />
       <div><button class="button button-primary" type="submit">{t(locale,'contracts.create')}</button></div>
     </form>
   </section>
@@ -142,3 +148,9 @@
     <a href="/alerts/channels">{t(locale,'notifications.title')}</a>
   </section>
 </div>
+
+<style>
+  #create-contract {
+    scroll-margin-block-start: calc(var(--topbar-height, 56px) + 1rem);
+  }
+</style>

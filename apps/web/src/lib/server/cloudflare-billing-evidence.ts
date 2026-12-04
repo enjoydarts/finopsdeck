@@ -1,6 +1,7 @@
-import { decryptCredentials } from '../../../../../packages/core/src/security.ts';
+import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { readCloudflareBillingEvidence, type CloudflareBillingSource } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
+import { cloudflareBillingSources, readCloudflareBillingEvidence } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
+import { isCloudflareRegistrarCursor, readCloudflareRegistrar, type CloudflareRegistrarRegistration } from '../../../../../packages/providers/cloudflare/registrar.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
 import { findWorkspaceSession } from './auth.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
@@ -8,11 +9,16 @@ import { reserveReportRead, saveReportDeadline, validReportDeadline } from './ma
 const cloudflare = findProvider('cloudflare')!;
 const quotaKey = 'admin:cloudflare-billing-evidence';
 const readsPerMinute = 6;
+const registrarPageLifetime = 30 * 60_000;
+export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar'] as const;
+type AccountReportSource = typeof cloudflareAccountReportSources[number];
 const activeBillingConnection = "c.id = ? AND c.provider_id = 'cloudflare' AND c.status <> 'paused'";
 type Grant = {generation: number; encrypted: string; retry_not_before: number; manualRetrySeconds: number | null};
 type ReadError = ProviderErrorCode | 'connectionNotFound' | 'credentialsChanged' | 'forbidden';
 type Failure = {error: ReadError; status: number; retryAt: number | null};
-type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>>;
+type RegistrarReport = {source:'registrar';page:number;hasNext:boolean;nextPageToken:string|null;rows:CloudflareRegistrarRegistration[]};
+type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport;
+type RegistrarPageScope = {connectionId:string;generation:number;memberId:string};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null): Failure {
   return {error, status, retryAt};
@@ -25,13 +31,39 @@ function activeDeadline(row: Grant, now: Date) {
   return deadline > now.getTime() ? deadline : null;
 }
 
+function registrarPageContext({connectionId,generation,memberId}: RegistrarPageScope) {
+  return 'cloudflare-registrar-page:' + JSON.stringify([connectionId,generation,memberId]);
+}
+
+export function isRegistrarPageToken(value:unknown):value is string {
+  return typeof value === 'string' && value.length <= 900 && /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(value);
+}
+
+export function sealRegistrarPageToken(key:string,scope:RegistrarPageScope,page:number,cursor:string,now:Date) {
+  return encryptCredentials(key,registrarPageContext(scope),{
+    page:String(page),cursor,expires:String(now.getTime()+registrarPageLifetime)
+  });
+}
+
+export async function openRegistrarPageToken(key:string,scope:RegistrarPageScope,page:number,token:unknown,now:Date):Promise<string|null> {
+  if (!isRegistrarPageToken(token) || !Number.isSafeInteger(page) || page < 2) return null;
+  try {
+    const state = await decryptCredentials(key,registrarPageContext(scope),token);
+    const expires = Number(state.expires);
+    return state.page === String(page) && Number.isSafeInteger(expires) && expires > now.getTime() &&
+      isCloudflareRegistrarCursor(state.cursor) ? state.cursor : null;
+  } catch {
+    return null;
+  }
+}
+
 export function cloudflareBillingConnection(db: D1Database, id: string) {
   return db.prepare(`SELECT c.id, c.label FROM connections c JOIN credentials k ON k.connection_id = c.id
     WHERE ${activeBillingConnection}`).bind(id).first<{id: string; label: string}>();
 }
 
-export async function runCloudflareBillingReport(env: Env, id: string, source: CloudflareBillingSource, page: number,
-  options: {sessionToken: string | undefined; memberId: string; now: Date; signal: AbortSignal}
+export async function runCloudflareBillingReport(env: Env, id: string, source: AccountReportSource, page: number,
+  options: {sessionToken: string | undefined; memberId: string; now: Date; signal: AbortSignal; cursor?:string}
 ): Promise<{report: Report; observedAt: string} | Failure> {
   const {DB} = env;
   const {now, signal} = options;
@@ -42,6 +74,13 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: C
     .bind(deadlinePrefix, id).first<Grant>();
   const current = await loadGrant();
   if (!current) return failure('connectionNotFound', 404);
+  const registrarScope = {connectionId:id,generation:current.generation,memberId:options.memberId};
+  let registrarCursor: string | undefined;
+  if (source === 'registrar' && page > 1) {
+    const cursor = await openRegistrarPageToken(env.DATA_ENCRYPTION_KEY_V1,registrarScope,page,options.cursor,now);
+    if (cursor === null) return failure('unsupported_cursor',400);
+    registrarCursor = cursor;
+  }
   const deadline = activeDeadline(current, now);
   if (deadline !== null) return failure('rate_limited', 429, deadline);
 
@@ -77,8 +116,16 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: C
 
   let result: {report: Report; observedAt: string} | Failure;
   try {
-    const report = await readCloudflareBillingEvidence(cloudflare, credentials, source, page, guardedFetch);
-    result = {report, observedAt: new Date().toISOString()};
+    if (source === 'registrar') {
+      const {rows,nextCursor} = await readCloudflareRegistrar(cloudflare,credentials,registrarCursor,guardedFetch);
+      const received = new Date();
+      const nextPageToken = nextCursor === null ? null : await sealRegistrarPageToken(
+        env.DATA_ENCRYPTION_KEY_V1,registrarScope,page + 1,nextCursor,received);
+      result = {report:{source,page,rows,hasNext:nextPageToken !== null,nextPageToken},observedAt:received.toISOString()};
+    } else {
+      const report = await readCloudflareBillingEvidence(cloudflare, credentials, source, page, guardedFetch);
+      result = {report, observedAt: new Date().toISOString()};
+    }
   } catch (cause) {
     if (!(cause instanceof ProviderError)) throw cause;
     const {code} = cause;

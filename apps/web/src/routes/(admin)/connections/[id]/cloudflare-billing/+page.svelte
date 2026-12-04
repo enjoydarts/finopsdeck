@@ -25,6 +25,11 @@
       label: 'cloudflareBilling.credits',
       empty: 'cloudflareBilling.noCreditRecord',
       reference: 'https://developers.cloudflare.com/api/resources/billing/subresources/credits/methods/get/'
+    },
+    registrar: {
+      label: 'cloudflareBilling.registrar',
+      empty: 'cloudflareBilling.noRegistrarDomains',
+      reference: 'https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/list/'
     }
   } as const;
   const subscriptionStates = {
@@ -36,6 +41,15 @@
     Failed: 'cloudflareBilling.stateFailed',
     Expired: 'cloudflareBilling.stateExpired'
   } as const;
+  const registrarStatuses = {
+    active: 'cloudflareBilling.registrarStatusActive',
+    registration_pending: 'cloudflareBilling.registrarStatusRegistrationPending',
+    transfer_pending: 'cloudflareBilling.registrarStatusTransferPending',
+    expired: 'cloudflareBilling.registrarStatusExpired',
+    suspended: 'cloudflareBilling.registrarStatusSuspended',
+    redemption_period: 'cloudflareBilling.registrarStatusRedemptionPeriod',
+    pending_delete: 'cloudflareBilling.registrarStatusPendingDelete'
+  } as const;
   const billingFrequencies = {
     weekly: 'scheduledReports.weekly',
     monthly: 'contracts.monthly',
@@ -46,13 +60,19 @@
   const locale = $derived(data.locale);
   const timeZone = $derived(data.settings.timeZone);
   let selectedSource = $derived<keyof typeof sources>(form?.source ?? 'unpaid');
-  const selectedPage = $derived(form?.error && form.source === selectedSource ? form.page ?? 1 : 1);
+  const retryPage = $derived(form?.error && form.source === selectedSource ? form.page ?? 1 : 1);
+  const retryCursor = $derived(selectedSource === 'registrar' && retryPage > 1 && form && 'cursor' in form
+    ? form.cursor : undefined);
+  const selectedPage = $derived(selectedSource === 'registrar' && !retryCursor ? 1 : retryPage);
   const report = $derived(form?.report);
 
   function errorMessage(code: string): string {
     switch (code) {
       case 'connectionNotFound': return t(locale, 'error.connectionNotFound');
       case 'credentialsChanged': return t(locale, 'cloudflareBilling.credentialsChanged');
+      case 'unsupported_cursor':
+        if (form?.source === 'registrar') return t(locale, 'cloudflareBilling.registrarCursorExpired');
+        return collectionError(locale, code);
       default: return collectionError(locale, code);
     }
   }
@@ -117,8 +137,12 @@
       </select>
     </label>
     <input type="hidden" name="page" value={selectedPage} />
+    {#if retryCursor}<input type="hidden" name="cursor" value={retryCursor} />{/if}
     <button type="submit" class="button button-primary">{t(locale, 'cloudflareBilling.request')}</button>
   </form>
+  {#if selectedSource === 'registrar'}
+    <p class="billing-source-hint">{t(locale, 'connectionPreview.cloudflareRegistrar')}</p>
+  {/if}
   {#if form?.error}
     <p class="request-error" role="alert">
       {errorMessage(form.error)}
@@ -126,6 +150,14 @@
         {t(locale, 'cloudflareBilling.retryAfter', { when: timestampWithZone(form.retryAt) })}
       {/if}
     </p>
+    {#if selectedSource === 'registrar' && selectedPage > 1}
+      <form class="page-controls" method="POST" action="?/read">
+        <input type="hidden" name="source" value="registrar" />
+        <button type="submit" name="page" value="1" class="button button-secondary">
+          {t(locale, 'cloudflareBilling.registrarFirstPage')}
+        </button>
+      </form>
+    {/if}
   {/if}
   <a class="billing-reference" href={sources[selectedSource].reference} target="_blank" rel="noreferrer">
     {t(locale, 'common.docs')}
@@ -155,6 +187,9 @@
         <h2 id="cloudflare-billing-result">{t(locale, definition.label)}</h2>
         {#if form?.observedAt}
           <p>{t(locale, 'cloudflareBilling.retrieved', { when: timestampWithZone(form.observedAt) })}</p>
+        {/if}
+        {#if report.source === 'registrar' && report.rows.length}
+          <p>{t(locale, 'cloudflareBilling.registrarReceiptNote')}</p>
         {/if}
       </div>
     </header>
@@ -261,6 +296,46 @@
               {/each}
             </tbody>
           </table>
+        {:else if report.source === 'registrar'}
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarDomain')}</th>
+                <th scope="col">{t(locale, 'common.status')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarCreatedAt')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarExpiresAt')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarAutoRenew')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarLocked')}</th>
+                <th scope="col">{t(locale, 'cloudflareBilling.registrarPrivacy')}</th>
+                <th scope="col">{t(locale, 'common.actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each report.rows as row (row.domainName)}
+                <tr>
+                  <th scope="row" class="registrar-domain"><bdi>{row.domainName}</bdi></th>
+                  <td>{t(locale, registrarStatuses[row.status])}</td>
+                  <td>{@render timestamp(row.createdAt)}</td>
+                  <td>{@render timestamp(row.expiresAt)}</td>
+                  <td>{t(locale, row.autoRenew ? 'cloudflareBilling.registrarOn' : 'cloudflareBilling.registrarOff')}</td>
+                  <td>{t(locale, row.locked ? 'cloudflareBilling.registrarOn' : 'cloudflareBilling.registrarOff')}</td>
+                  <td>{t(locale, row.privacyMode === 'redaction' ? 'cloudflareBilling.registrarPrivacyRedaction' : 'cloudflareBilling.registrarPrivacyOff')}</td>
+                  <td>
+                    {#if row.status === 'active'}
+                      <form method="POST" action="/costs/contracts?/draft#create-contract">
+                        <input type="hidden" name="registrarDomain" value={row.domainName} />
+                        <input type="hidden" name="registrarConnection" value={data.connection.id} />
+                        <button class="button button-secondary registrar-contract" type="submit"
+                          aria-label={t(locale, 'cloudflareBilling.registrarCreateContract') + ' · ' + row.domainName}>
+                          {t(locale, 'cloudflareBilling.registrarCreateContract')}
+                        </button>
+                      </form>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         {:else}
           <table>
             <thead>
@@ -296,7 +371,28 @@
       <p class="panel-empty">{t(locale, definition.empty)}</p>
     {/if}
 
-    {#if report.page > 1 || report.hasNext}
+    {#if report.source === 'registrar'}
+      <nav class="report-pagination page-controls" aria-label={t(locale, definition.label)}>
+        {#if report.page > 1}
+          <form method="POST" action="?/read">
+            <input type="hidden" name="source" value="registrar" />
+            <button type="submit" name="page" value="1" class="button button-secondary">
+              {t(locale, 'cloudflareBilling.registrarFirstPage')}
+            </button>
+          </form>
+        {/if}
+        <span>{t(locale, 'providerDashboard.numberedPage', { page: formatNumber(locale, report.page) })}</span>
+        {#if report.hasNext && report.nextPageToken}
+          <form method="POST" action="?/read">
+            <input type="hidden" name="source" value="registrar" />
+            <input type="hidden" name="cursor" value={report.nextPageToken} />
+            <button type="submit" name="page" value={report.page + 1} class="button button-secondary">
+              {t(locale, 'projects.next')}
+            </button>
+          </form>
+        {/if}
+      </nav>
+    {:else if report.page > 1 || report.hasNext}
       <nav class="report-pagination" aria-label={t(locale, definition.label)}>
         <form class="page-controls" method="POST" action="?/read">
           <input type="hidden" name="source" value={report.source} />
@@ -333,6 +429,12 @@
     color: var(--danger);
   }
 
+  .billing-source-hint {
+    margin-block-start: 0.75rem;
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+
   .balance-summary,
   .report-pagination {
     padding: 0.75rem 1rem;
@@ -359,6 +461,17 @@
 
   td bdi, th bdi {
     overflow-wrap: anywhere;
+  }
+
+  .registrar-domain bdi {
+    display: block;
+    max-inline-size: 21rem;
+  }
+
+  .registrar-contract {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 2.75rem;
   }
 
   .report-pagination {

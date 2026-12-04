@@ -8,6 +8,8 @@ The monthly equivalent expresses the recurring quote on a monthly basis. A yearl
 
 Taxes included in the quote are counted once. Add a known tax amount to a tax-exclusive quote. Unknown tax leaves the payable amount unresolved and the original quote visible. The monthly equivalents, scheduled payments and billed fees retain their original currencies.
 
+From **Cloudflare account billing**, select **Registrar registrations** to check a domain's expiry and auto-renew state. Open the manual annual contract form from an active domain to prefill its connection and name. Use the expected renewal date, amount and currency from your billing evidence. [Cloudflare Registrar review](audits/cloudflare.md#registrar-registration-and-renewal-review)
+
 ## Match an invoice
 
 Open a contract, select its renewal date, and choose the billed ledger item that represents that fee. The connection, currency, exact gross amount and applicable date must agree. Shared billing evidence can match one renewal across connections. Lookalike records with an unresolved payer block a second match. A material change between selection and submission requires a fresh selection. A later correction or removed source prompts a reconciliation review.

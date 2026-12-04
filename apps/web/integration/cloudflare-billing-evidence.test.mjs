@@ -20,6 +20,8 @@ const rawValue = 'synthetic-private-provider-field';
 const path = '/connections/' + connectionId + '/cloudflare-billing';
 const accountPath = '/client/v4/accounts/' + accountId;
 const creditsRequest = {method: 'GET', url: 'https://api.cloudflare.com' + accountPath + '/billing/credits'};
+const registrarCursor = 'registrar-fixture+/=continuation';
+const registrarUrl = 'https://api.cloudflare.com' + accountPath + '/registrar/registrations?per_page=50&sort_by=name';
 const quotaKey = 'admin:cloudflare-billing-evidence';
 
 function fixtureWorker(entry) {
@@ -53,6 +55,26 @@ function fixtureWorker(entry) {
         return Response.json({success: true, result: [{
           id: 'fixturesubscription', price: 9, rate_plan: {id: 'fixtureplan', currency: 'USD'}, frequency: 'monthly'
         }]});
+      }
+      if (endpoint === '/registrar/registrations') {
+        const cursor = url.searchParams.get('cursor');
+        if (url.searchParams.get('per_page') !== '50' || url.searchParams.get('sort_by') !== 'name' ||
+            (cursor !== null && cursor !== ${JSON.stringify(registrarCursor)})) throw new Error('Unexpected Registrar request');
+        const state = await db.prepare('SELECT mode FROM fixture_upstream').first();
+        if (state.mode === 'registrar-throttle') return Response.json({errors:[{message:${JSON.stringify(rawValue)}}]}, {
+          status:429,headers:{'retry-after':'90'}
+        });
+        if (state.mode === 'registrar-invalid-cursor') return Response.json({
+          success:false,errors:[{code:10000,message:'Invalid pagination cursor'}]
+        },{status:400});
+        const result = [{
+          domain_name: cursor ? 'z-pending.example' : 'a-renewal.example',
+          status: cursor ? 'registration_pending' : 'active',
+          created_at:'2026-04-16T09:00:00Z',expires_at:cursor ? null : '2027-06-15T13:00:00Z',
+          auto_renew:cursor === null,locked:true,privacy_mode:'redaction',
+          registrant_contact:{email:${JSON.stringify(rawValue)}}
+        }];
+        return Response.json({success:true,errors:[],result,result_info:{count:1,per_page:50,cursor:cursor ? '' : ${JSON.stringify(registrarCursor)}}});
       }
       if ((endpoint !== '/billing/unpaid-invoice' && endpoint !== '/billing/credits') || url.search) {
         throw new Error('Unexpected fixture source or page');
@@ -301,6 +323,83 @@ test('Cloudflare billing evidence is read explicitly by administrators and stays
     assert.doesNotMatch(noRecordHtml, /Confirmed balance|€0\.00/);
     assert.deepEqual((await requests()).slice(9), [creditsRequest, creditsRequest, creditsRequest]);
     assert.deepEqual(await localState(), prior);
+
+    await expireLocalQuota();
+    await mode('registrar');
+    const registrarForm = {source:'registrar',page:'1'};
+    const beforeRegistrar = (await requests()).length;
+    assert.equal((await action(registrarForm,{cookie:viewerCookie})).status,403);
+    const registrarRead = await action(registrarForm);
+    assert.match(registrarRead.headers.get('cache-control'),/no-store/);
+    const registrarText = await registrarRead.clone().text();
+    const registrar = await posted(registrarRead,'success',200);
+    assert.deepEqual(registrar.report.rows,[{
+      domainName:'a-renewal.example',createdAt:'2026-04-16T09:00:00.000Z',expiresAt:'2027-06-15T13:00:00.000Z',
+      status:'active',autoRenew:true,locked:true,privacyMode:'redaction'
+    }]);
+    assert.ok(registrar.report.hasNext && typeof registrar.report.nextPageToken === 'string');
+    for (const value of [apiKey,encrypted,rawValue,registrarCursor]) assert.ok(!registrarText.includes(value));
+    const continuation = {source:'registrar',page:'2',cursor:registrar.report.nextPageToken};
+    assert.deepEqual((await requests()).slice(beforeRegistrar),[{method:'GET',url:registrarUrl}]);
+
+    await DB.prepare("UPDATE workspace_members SET status = 'active' WHERE id = 'admin'").run();
+    assert.equal((await posted(await action(continuation,{cookie:adminCookie}),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await posted(await action({...continuation,page:'3'}),'failure',400)).error,'unsupported_cursor');
+    assert.equal((await posted(await action({...continuation,source:'history'}),'failure',400)).error,'cloudflareBilling.invalidRequest');
+    await DB.prepare('UPDATE connections SET generation = generation + 1 WHERE id = ?').bind(connectionId).run();
+    assert.equal((await posted(await action(continuation),'failure',400)).error,'unsupported_cursor');
+    await DB.prepare('UPDATE connections SET generation = generation - 1 WHERE id = ?').bind(connectionId).run();
+    assert.equal((await requests()).length,beforeRegistrar+1);
+
+    const more = await posted(await action(continuation),'success',200);
+    assert.equal(more.report.page,2);
+    assert.equal(more.report.hasNext,false);
+    assert.equal(more.report.nextPageToken,null);
+    assert.deepEqual(more.report.rows.map(({domainName,expiresAt,status})=>[domainName,expiresAt,status]),
+      [['z-pending.example',null,'registration_pending']]);
+    assert.deepEqual((await requests()).at(-1),{method:'GET',url:registrarUrl + '&' + new URLSearchParams({cursor:registrarCursor})});
+
+    const registrarBrowser = await action(registrarForm,{enhanced:false});
+    assert.equal(registrarBrowser.status,200);
+    const registrarHtml = await registrarBrowser.text();
+    assert.match(registrarHtml,/a-renewal\.example/);
+    assert.match(registrarHtml,/Auto-renew/);
+    const draftBody = {registrarDomain:'a-renewal.example',registrarConnection:connectionId};
+    const draftOptions = {url:'/costs/contracts',query:'?/draft',enhanced:false};
+    assert.match(registrarHtml,/action="\/costs\/contracts\?\/draft#create-contract"/);
+    assert.doesNotMatch(registrarHtml,/href="[^\"]*registrarDomain/);
+    assert.equal((await action(draftBody,{...draftOptions,cookie:viewerCookie})).status,403);
+    assert.equal((await action({...draftBody,registrarConnection:'other-provider'},draftOptions)).status,400);
+    const draftForm = await action(draftBody,draftOptions);
+    assert.equal(draftForm.status,200);
+    const draftHtml = await draftForm.text();
+    assert.match(draftHtml,/name="name"[^>]+value="a-renewal\.example"/);
+    assert.match(draftHtml,/name="amount"[^>]+value=""/);
+    assert.match(draftHtml,/name="firstRenewalOn"[^>]+value=""/);
+    assert.match(draftHtml,/name="startsOn"[^>]+value=""/);
+    assert.match(draftHtml,/name="currency"[^>]+value=""/);
+    assert.doesNotMatch(draftHtml,/2027-06-15/);
+    const longDomain = 'a'.repeat(60) + '.' + 'b'.repeat(50) + '.example';
+    const longDraft = await action({...draftBody,registrarDomain:longDomain},draftOptions);
+    assert.equal(longDraft.status,200);
+    const longDraftHtml = await longDraft.text();
+    assert.ok(longDraftHtml.includes(longDomain));
+    assert.match(longDraftHtml,/name="name"[^>]+value=""/);
+    assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixed_contracts').first('count'),0);
+    assert.deepEqual(await localState(),prior);
+
+    await mode('registrar-invalid-cursor');
+    const failedRegistrarPage = await action(continuation,{enhanced:false});
+    assert.equal(failedRegistrarPage.status,502);
+    const failedRegistrarHtml = await failedRegistrarPage.text();
+    assert.match(failedRegistrarHtml,/<button type="submit" name="page" value="1"[^>]*>\s*First page\s*<\/button>/);
+    assert.doesNotMatch(failedRegistrarHtml,/Invalid pagination cursor/);
+
+    await mode('registrar-throttle');
+    const registrarThrottle = await posted(await action(continuation),'failure',429);
+    assert.equal(registrarThrottle.error,'rate_limited');
+    assert.equal(registrarThrottle.cursor,continuation.cursor);
+    assert.ok(Date.parse(registrarThrottle.retryAt) > Date.now()+60_000);
   } finally {
     await server.close();
     await rm(root, {recursive: true, force: true});

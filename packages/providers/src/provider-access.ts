@@ -33,6 +33,11 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
     docsUrl:'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/',
     reviewedOn:'2026-12-03'
   },{
+    capabilities:['resources'],
+    descriptionKey:'connectionPreview.cloudflareRegistrar',
+    docsUrl:'https://developers.cloudflare.com/api/resources/registrar/subresources/registrations/methods/list/',
+    reviewedOn:'2026-12-04'
+  },{
     capabilities:['quotas'],
     descriptionKey:'connectionPreview.cloudflareWorkers',
     docsUrl:'https://developers.cloudflare.com/api/resources/accounts/subresources/subscriptions/methods/get_by_identifier/',
