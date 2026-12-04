@@ -1527,6 +1527,10 @@ table time {
     flex-wrap: wrap;
     gap: 12px;
   }
+
+  .page-header > .tag-group {
+    max-inline-size: 100%;
+  }
 }
 
 @media (max-width: 620px) {
