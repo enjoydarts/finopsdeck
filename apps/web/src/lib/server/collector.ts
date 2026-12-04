@@ -93,6 +93,13 @@ function retryDelay(previous: number,error: string | null,retryAt = 0) {
   return {notBefore:Math.max(retryAt,Date.now() + base + Math.floor(Math.random() * base / 4)),count};
 }
 
+function cloudflareR2SourceRetries(previous: string | null, now: number) {
+  const sources = previous ? JSON.parse(previous) as CollectionSource[] : [];
+  return Object.fromEntries(sources.flatMap(({id,error,retryAt}) =>
+    (id === 'r2-storage' || id === 'r2-bandwidth') && error === 'rate_limited' &&
+    typeof retryAt === 'number' && Number.isSafeInteger(retryAt) && retryAt > now ? [[id,retryAt]] : []));
+}
+
 export async function enqueueConnection(env: Env, connectionId: string, manual = false): Promise<EnqueueResult> {
   const now = Date.now();
   const leaseToken = crypto.randomUUID();
@@ -495,6 +502,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   const previousAttempts = openai && afterResource && afterResource !== history.afterResource ? 0 : target.retryCount;
   const retry = retryDelay(previousAttempts,error,retryAt);
   const retrying = retry.count > 0 && retry.count <= 3;
+  const recoveredCloudflare = target.providerId === 'cloudflare' && target.retryCount > 0 && error === null;
   if (retrying) {
     status = 'pending';
     if (!openai) afterResource = history.afterResource;
@@ -534,12 +542,15 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
       ? [capabilityWrite(DB,job,discoverConnectionCapabilities(target.providerId,page,'history'))] : []),
     DB.prepare(`
       UPDATE connection_backfills SET next_date = ?, status = ?,
-        last_error = CASE WHEN ? = 1 AND ? IS NULL AND last_error IN ('rate_limited','upstream_error') THEN NULL ELSE COALESCE(?,last_error) END,
+        last_error = CASE
+          WHEN ? = 1 AND last_error IN ('rate_limited','upstream_error','timeout') THEN NULL
+          WHEN ? = 1 AND ? IS NULL AND last_error IN ('rate_limited','upstream_error') THEN NULL
+          ELSE COALESCE(?,last_error) END,
         after_resource = ?
       WHERE connection_id = ? AND next_date = ? AND status = 'pending'
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(retrying || status === 'failed' || afterResource ? job.historyDate : next,status,
-      openai && history.afterResource ? 1 : 0,error,error,afterResource,job.connectionId,job.historyDate,...lease),
+      recoveredCloudflare ? 1 : 0,openai && history.afterResource ? 1 : 0,error,error,afterResource,job.connectionId,job.historyDate,...lease),
     DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
   ]);
@@ -632,6 +643,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
         target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
+        ...(target.providerId === 'cloudflare' && {sourceRetryAt:cloudflareR2SourceRetries(target.sources,now)}),
         receivedAt:['github','vercel','cloudflare'].includes(target.providerId) ? snapshotClock : receivedAt});
     if (target.providerId === 'openai' && page.completedDailyCostWindow) {
       job = {...job,observedAt:snapshotClock()};
@@ -705,7 +717,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = ()
     : target.cursor ? target.lastError : null;
   const error = page.error ?? resumedError ?? null;
   const previousAttempts = openai && page.nextCursor && page.nextCursor !== target.cursor ? 0 : target.retryCount;
-  const retry = retryDelay(previousAttempts,page.error ?? (page.sources?.some(source => source.error === 'rate_limited')
+  const retry = retryDelay(previousAttempts,page.error ?? (page.sources?.some(source => source.error === 'rate_limited' && source.retryAt === undefined)
     ? 'rate_limited' : null),page.retryAt);
   const lease = [job.connectionId, job.generation, job.leaseToken] as const;
   if (['dataforseo','brevo','postmark'].includes(target.providerId) && retry.count > 0 && target.retryCount < 3 && !points.length) {

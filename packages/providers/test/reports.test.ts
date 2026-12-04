@@ -8,8 +8,20 @@ const key = {apiKey:'test-reports-only'}
 const account = '00000000000000000000000000000000'
 const database = '00000000-0000-4000-8000-000000000001'
 const cloudflareCredentials = {...key,accountId:account}
-const cloudflareURL = 'https://api.cloudflare.com/client/v4/accounts/' + account + '/d1/database'
+const cloudflareAccountURL = 'https://api.cloudflare.com/client/v4/accounts/' + account
+const cloudflareURL = cloudflareAccountURL + '/d1/database'
+const cloudflareAccountReads = [
+  'GET ' + cloudflareAccountURL + '/billable-usage',
+  'GET ' + cloudflareAccountURL + '/r2/metrics',
+  'POST https://api.cloudflare.com/client/v4/graphql AccountUsage',
+  'POST https://api.cloudflare.com/client/v4/graphql R2Bandwidth'
+]
 type Database = {uuid:string; name:string; file_size?:number | null}
+
+function cloudflareRequest(url: URL, init?: RequestInit) {
+  const operation = url.pathname === '/client/v4/graphql' ? ' ' + JSON.parse(String(init?.body)).operationName : ''
+  return init?.method + ' ' + url.href + operation
+}
 
 function d1Response(result: Database[], page: number, total: number) {
   return {success:true, errors:[], messages:[], result,
@@ -65,22 +77,26 @@ for (const example of examples) {
   })
 }
 
-test('Cloudflare obtains storage from the account list with legacy saved credentials', async () => {
+test('Cloudflare obtains D1 storage from the account list with legacy saved credentials', async () => {
   const body = await readFile(new URL('./fixtures/cloudflare.json',import.meta.url),'utf8')
-  let calls = 0
+  const accountReads: string[] = []
+  let inventoryReads = 0
   const rows = await collectProvider('cloudflare',{...cloudflareCredentials,databaseId:'obsolete-value'},asOf,
     async (input, init) => {
-      calls++
       const url = new URL(String(input))
-      if (url.origin + url.pathname !== cloudflareURL) return new Response(null,{status:403})
-      assert.equal(url.origin + url.pathname,cloudflareURL)
+      if (url.origin + url.pathname !== cloudflareURL) {
+        accountReads.push(cloudflareRequest(url,init))
+        return new Response(null,{status:403})
+      }
+      inventoryReads++
       assert.deepEqual(Object.fromEntries(url.searchParams),{fields:'uuid,name,file_size',per_page:'100',page:'1'})
       assert.equal(init?.method,'GET')
       assert.equal(init?.redirect,'manual')
       assert.equal(new Headers(init?.headers).get('authorization'),'Bearer ' + key.apiKey)
       return new Response(body,{headers:{'content-type':'application/json'}})
     })
-  assert.equal(calls,3)
+  assert.equal(inventoryReads,1)
+  assert.deepEqual(accountReads.sort(),cloudflareAccountReads)
   assert.deepEqual(rows.map(row => [row.resourceId,row.value,row.unit,row.coverage]),[
     ['d1/' + database,'143360','bytes','resource']
   ])
@@ -153,17 +169,22 @@ test('Cloudflare rejects incomplete pages and changes to the total during pagina
     async () => assert.fail('A malformed cursor must never issue a request')),{code:'unsupported_cursor'})
 })
 
-test('Cloudflare caps the convenience collection at ten D1 pages plus two account reads', async () => {
-  let calls = 0
-  const fetcher: typeof fetch = async input => {
-    calls++
+test('Cloudflare caps the convenience collection at ten D1 pages plus four account reads', async () => {
+  const pages: number[] = []
+  const accountReads: string[] = []
+  const fetcher: typeof fetch = async (input,init) => {
     const url = new URL(String(input))
-    if (url.origin + url.pathname !== cloudflareURL) return new Response(null,{status:403})
+    if (url.origin + url.pathname !== cloudflareURL) {
+      accountReads.push(cloudflareRequest(url,init))
+      return new Response(null,{status:403})
+    }
     const page = Number(url.searchParams.get('page'))
+    pages.push(page)
     return Response.json(d1Response(d1Rows((page - 1) * 100,100),page,1001))
   }
   await assert.rejects(collectProvider('cloudflare',cloudflareCredentials,asOf,fetcher),{code:'upstream_error'})
-  assert.equal(calls,12)
+  assert.deepEqual(pages,[1,2,3,4,5,6,7,8,9,10])
+  assert.deepEqual(accountReads.sort(),cloudflareAccountReads)
 })
 test('incomplete or mismatched reporting windows cannot become an authoritative zero', async () => {
   for (const id of ['openai','anthropic']) {

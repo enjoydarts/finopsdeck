@@ -191,6 +191,8 @@ export interface CollectionSource {
   readonly status: 'available' | 'no_data' | 'unavailable'
   readonly restriction?: 'plan_required'
   readonly error?: ProviderErrorCode
+  /** Epoch milliseconds before this source can be read again, independent of the connection schedule. */
+  readonly retryAt?: number
 }
 export interface ProviderPlugin {
   readonly manifest: Manifest

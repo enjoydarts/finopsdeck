@@ -399,11 +399,13 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
         /^\/client\/v4\/accounts\/[a-f\d]{32}\/(?:subscriptions(?:\/[a-z\d][a-z\d_-]{0,31})?|billing\/(?:unpaid-invoice|history|credits))$/i.test(requestUrl.pathname)
       const cloudflareBillableUsage = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
         /^\/client\/v4\/accounts\/[a-f\d]{32}\/billable-usage$/i.test(requestUrl.pathname)
+      const cloudflareAccountMetrics = auth === 'bearer' && requestUrl.origin === 'https://api.cloudflare.com' &&
+        (requestUrl.pathname === '/client/v4/graphql' || /^\/client\/v4\/accounts\/[a-f\d]{32}\/r2\/metrics$/i.test(requestUrl.pathname))
       const upstashProductStats = auth === 'basic' && requestUrl.origin === 'https://api.upstash.com' &&
         (['/v2/vector/index/stats','/v2/search/stats','/v2/qstash/users','/v2/vector/index','/v2/search'].includes(requestUrl.pathname) ||
           /^\/v2\/(?:qstash\/stats\/[a-f\d-]{36}|(?:vector\/index|search)\/[a-f\d-]{36}(?:\/stats)?)$/i.test(requestUrl.pathname))
       const auditedAccountReport=isSearchReportAuth(auth)||isScrapingUsageAuth(auth)||isAccountReportAuth(auth)||isWorkspaceReportAuth(auth)||isOperationsReportAuth(auth)||isDocumentReportAuth(auth)||isCommunicationReportAuth(auth)||['aimlapi-report-read','namesilo-report-read','dynadot-report-read'].includes(auth)
-      if ((auditedAccountReport || githubRepositoryUsage || upstashProductStats || cloudflareBillingEvidence)&&response.ok&&(response.status!==200||
+      if ((auditedAccountReport || githubRepositoryUsage || upstashProductStats || cloudflareBillingEvidence || cloudflareAccountMetrics)&&response.ok&&(response.status!==200||
         ['content-range','link','x-next-page','x-next-cursor','x-has-more','x-total-count','x-total-pages','x-pagination']
           .some(name=>responseHeaders.has(name))))throw new ProviderError('invalid_response')
       const saasReport=auditedSaasOrigin(requestUrl)
@@ -559,7 +561,7 @@ async function fetchProviderJson(requestUrl: URL, request: () => RequestInit | P
       const openRouterReport = requestUrl.origin === 'https://openrouter.ai' &&
         ['/api/v1/activity','/api/v1/credits'].includes(requestUrl.pathname)
       const payload = await readJson(response,controller.signal,format,{
-        rejectDuplicateKeys:cloudflareBillingEvidence || cloudflareBillableUsage || mistralInventory || githubRepositoryUsage || upstashProductStats || openaiCosts || openRouterReport || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
+        rejectDuplicateKeys:cloudflareBillingEvidence || cloudflareBillableUsage || cloudflareAccountMetrics || mistralInventory || githubRepositoryUsage || upstashProductStats || openaiCosts || openRouterReport || vercelCharges || auditedAccountReport || saasReport || aiAccount || email || dataForSeo || nano || hanzo || bird || plivo || telnyx || mailjet || mailgun || mailersend || hostinger || hetzner || circleci || civo || gitlab || sentry || elevenlabs || bunny || gandi || turso || twilio || turso || supabase || brightData || aircloud || matmul || cloudinary || wasabi || fal,
         ...(auditedAccountReport||saasReport||dataForSeo||hanzo&&requestUrl.pathname===hanzoRoutes.usage||aiAccount&&requestUrl.searchParams.has('limit')?{maxBytes:1024*1024}:{})
       })
       return {payload,headers:response.headers,status:response.status}

@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "8eaa80b4f1b322953caef65efe4a1ebbe7bf122b4291dc8a3e1a4aba757c2b2b",
+    "revision": "c844483dd054395db5bccb23d3c8270959abaea68a4096f496e5e3630f2ba19f",
     "locales": [
       "de",
       "es",
@@ -28,7 +28,7 @@
     ]
   },
   "provider/cloudflare": {
-    "revision": "304d89327cce13b8ef3fa3e2057e99cec438c63abcc4b929d2e9bf8cbf0e0bb9",
+    "revision": "fd156e2f98aa51ca68bc6feffca98c91ec4dafee603e7073d3a1c6d2fbcb7fcd",
     "locales": [
       "de",
       "es",

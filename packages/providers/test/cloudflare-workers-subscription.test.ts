@@ -95,6 +95,7 @@ test('Cloudflare pairs the regular account snapshot with one verified Workers su
         const path=new URL(String(input)).pathname
         urls.push(path)
         if(path.endsWith('/d1/database')) return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}})
+        if(path.endsWith('/r2/metrics')) return new Response(null,{status:403})
         if(path.endsWith('/graphql')) return Response.json({data:{viewer:{accounts:[{accountTag:credentials.accountId}]}}})
         if(path.endsWith('/billable-usage')) return Response.json({success:true,errors:[],result:mode==='no-worker-meter'?
           [{...meter,ServiceName:'R2 Standard Class A Operations'}]:[meter]})
@@ -105,7 +106,8 @@ test('Cloudflare pairs the regular account snapshot with one verified Workers su
     return {page,urls,receiptReads}
   }
   const {page,urls,receiptReads}=await snapshot('confirmed')
-  assert.equal(urls.length,4)
+  assert.equal(urls.length,6)
+  assert.equal(urls.filter(path=>path.includes('/subscriptions/')).length,1)
   assert.equal(receiptReads,1)
   const limit='cloudflare.workers_standard_included_requests'
   assert.deepEqual(page.observations.filter(point=>point.metricId===limit).map(point=>[point.value,point.periodStart,point.periodEnd,point.resetAt]),
@@ -136,7 +138,8 @@ test('Cloudflare pairs the regular account snapshot with one verified Workers su
     assert.equal(reversed.refreshResourceMetrics,undefined)
   }
   const other=await snapshot('no-worker-meter')
-  assert.equal(other.urls.length,3)
+  assert.equal(other.urls.length,5)
+  assert.equal(other.urls.some(path=>path.includes('/subscriptions/')),false)
   assert.ok(other.page.observations.some(point=>point.metricId==='cloudflare.r2_standard_metered_class_a'))
   assert.equal(other.page.cloudflareWorkersAllowanceForecast,undefined)
   assert.equal(other.page.cloudflareWorkersAllowanceCheckedAt,undefined)

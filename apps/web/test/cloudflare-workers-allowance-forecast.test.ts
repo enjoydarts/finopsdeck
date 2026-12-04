@@ -231,17 +231,34 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
     ConsumedQuantity:1_000_000,SubscriptionId:subscription,BilledCost:0,ContractedCost:0
   }));
   let state = 'Paid';
-  const paths: string[] = [];
-  t.mock.method(globalThis,'fetch',async (input: RequestInfo | URL)=>{
+  const accountPath = '/client/v4/accounts/' + account;
+  const subscriptionPath = accountPath + '/subscriptions/' + subscription;
+  const requests: string[] = [];
+  const expectedRequests = [
+    'GET ' + accountPath + '/billable-usage',
+    'GET ' + accountPath + '/d1/database',
+    'GET ' + accountPath + '/r2/metrics',
+    'GET ' + subscriptionPath,
+    'POST /client/v4/graphql AccountUsage',
+    'POST /client/v4/graphql R2Bandwidth'
+  ];
+  t.mock.method(globalThis,'fetch',async (input: RequestInfo | URL, init?: RequestInit)=>{
     const url = new URL(String(input));
     assert.equal(url.origin,'https://api.cloudflare.com');
-    paths.push(url.pathname);
-    if (url.pathname.endsWith('/d1/database')) {
+    if (url.pathname === '/client/v4/graphql') {
+      const {operationName} = JSON.parse(String(init?.body));
+      requests.push(init?.method + ' ' + url.pathname + ' ' + operationName);
+      const data = {viewer:{accounts:[operationName === 'R2Bandwidth'
+        ? {accountTag:account,bandwidth:[]} : {accountTag:account}]}};
+      return Response.json({data});
+    }
+    requests.push(init?.method + ' ' + url.pathname);
+    if (url.pathname === accountPath + '/d1/database') {
       return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}});
     }
-    if (url.pathname.endsWith('/graphql')) return Response.json({data:{viewer:{accounts:[{accountTag:account}]}}});
-    if (url.pathname.endsWith('/billable-usage')) return Response.json({success:true,errors:[],result:charges});
-    assert.equal(url.pathname,`/client/v4/accounts/${account}/subscriptions/${subscription}`);
+    if (url.pathname === accountPath + '/r2/metrics') return Response.json({success:true,errors:[],messages:[],result:{}});
+    if (url.pathname === accountPath + '/billable-usage') return Response.json({success:true,errors:[],result:charges});
+    assert.equal(url.pathname,subscriptionPath);
     return Response.json({success:true,errors:[],result:{id:subscription,state,frequency:'monthly',
       rate_plan:{id:'WORKERS_PAID',scope:'account',is_contract:false,externally_managed:false},
       current_period_start:windowStart,current_period_end:resetAt}});
@@ -250,6 +267,7 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
     f.sqlite.prepare('UPDATE connections SET lease_token=?,lease_until=?,processing_until=NULL WHERE id=?')
       .run(leaseToken,Date.now()+60_000,job.connectionId);
     await runCollection({DB:f.db,DATA_ENCRYPTION_KEY_V1:secret} as Env,{...job,leaseToken,observedAt},()=>checkedAt);
+    assert.deepEqual(requests.splice(0).sort(),expectedRequests);
   }
   const firstEnqueuedAt = observed('23:55');
   await snapshot('first',firstEnqueuedAt);
@@ -271,5 +289,4 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
   assert.deepEqual(await f.read({now:checkedAt}),[]);
   assert.equal(currentLimit.get(limitMetric),undefined);
   assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM quota_windows').get()?.count,0);
-  assert.equal(paths.length,8);
 });

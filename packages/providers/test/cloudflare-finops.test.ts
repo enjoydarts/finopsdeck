@@ -28,6 +28,84 @@ const data = (extra = {}) => ({viewer:{accounts:[{
   ...extra
 }]}})
 
+test('Cloudflare collects optional R2 account storage and the closed UTC bandwidth day independently of billing', async () => {
+  const receipt = '2026-11-30T10:00:02.000Z'
+  const paths: string[] = []
+  const storage = {success:true,errors:[],result:{
+    standard:{published:{payloadSize:1024,metadataSize:0,objects:3}},
+    infrequentAccess:{uploaded:{payloadSize:2048}}
+  }}
+  const transfer = {sum:{bytesUpload:204800,bytesDownload:0},max:{bandwidthLimitBitsPerSecond:1000000000001}}
+  const read = (storageResponse:() => Response, bandwidthResponse:() => Response) => (input:RequestInfo | URL,init?:RequestInit) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/r2/metrics')) {
+      paths.push('storage')
+      assert.equal(url.pathname,'/client/v4/accounts/' + accountId + '/r2/metrics')
+      assert.equal(url.search,'')
+      assert.equal(init?.method,'GET')
+      assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture')
+      return storageResponse()
+    }
+    if (url.pathname === '/client/v4/graphql') {
+      const body = JSON.parse(init?.body as string)
+      paths.push(body.operationName)
+      if (body.operationName === 'R2Bandwidth') return bandwidthResponse()
+      return Response.json({data:data()})
+    }
+    paths.push(url.pathname.endsWith('/billable-usage') ? 'billing' : 'inventory')
+    if (url.pathname.endsWith('/billable-usage')) return billing([billingRow])
+    return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}})
+  }
+  const snapshot = (fetcher:ReturnType<typeof read>) => collectProviderPage('cloudflare',credentials,asOf,undefined,async (...args)=>fetcher(...args),()=>receipt)
+  const bandwidthResponse = () => Response.json({data:data({bandwidth:[transfer]})})
+  const page = await snapshot(read(()=>Response.json(storage),bandwidthResponse))
+  assert.deepEqual(paths.toSorted(),['AccountUsage','R2Bandwidth','billing','inventory','storage'].sort())
+  assert.deepEqual(page.sources?.filter(source=>source.id.startsWith('r2-')),[
+    {id:'r2-storage',status:'available'}, {id:'r2-bandwidth',status:'available'}
+  ])
+  assert.equal(page.error,undefined)
+  const measurements = page.observations.filter(point=>/^cloudflare\.r2_(storage|bandwidth)_/.test(point.metricId))
+  const lookup = Object.fromEntries(measurements.map(point=>[point.metricId,point.value]))
+  assert.deepEqual(lookup,{
+    'cloudflare.r2_storage_standard_published_payload_bytes':'1024',
+    'cloudflare.r2_storage_standard_published_metadata_bytes':'0',
+    'cloudflare.r2_storage_standard_published_objects':'3',
+    'cloudflare.r2_storage_infrequent_access_uploaded_payload_bytes':'2048',
+    'cloudflare.r2_bandwidth_analytics_upload_bytes':'204800',
+    'cloudflare.r2_bandwidth_analytics_download_bytes':'0',
+    'cloudflare.r2_bandwidth_analytics_limit_bytes_per_second':'125000000000.125'
+  })
+  assert.ok(measurements.every(point=>point.coverage === 'account' && point.resourceId === 'account' && point.kind !== 'cost' && point.kind !== 'limit'))
+  assert.ok(measurements.filter(point=>point.metricId.startsWith('cloudflare.r2_storage_')).every(point=>
+    point.kind === 'gauge' && point.observedAt === receipt && point.periodStart === undefined && point.periodEnd === undefined))
+  assert.ok(measurements.filter(point=>point.metricId.startsWith('cloudflare.r2_bandwidth_')).every(point=>
+    point.periodStart === periodStart && point.periodEnd === periodEnd && point.reportedDate === '2026-11-29' && point.completeness === 'partial'))
+  const unavailable = await snapshot(read(denied,()=>new Response(null,{status:429,headers:{'retry-after':'90'}})))
+  assert.equal(unavailable.error,undefined)
+  assert.equal(unavailable.retryAt,undefined)
+  assert.deepEqual(unavailable.sources?.find(source=>source.id==='r2-storage'),
+    {id:'r2-storage',status:'unavailable',error:'unauthorized'})
+  const throttledBandwidth = unavailable.sources?.find(source=>source.id==='r2-bandwidth')
+  assert.equal(throttledBandwidth?.status,'unavailable')
+  assert.equal(throttledBandwidth?.error,'rate_limited')
+  assert.ok(throttledBandwidth?.retryAt)
+  assert.ok(unavailable.observations.some(point=>point.metricId === 'cloudflare.current_period_billed_usage_cost' && point.value === '0.1'))
+  assert.ok(unavailable.observations.some(point=>point.metricId === 'cloudflare.r2_analytics_operations' && point.value === '250'))
+  paths.length = 0
+  const cooldown = await collectProviderPage('cloudflare',credentials,asOf,undefined,async (...args)=>
+    read(()=>Response.json(storage),bandwidthResponse)(...args),()=>receipt,undefined,{'r2-bandwidth':throttledBandwidth!.retryAt!})
+  assert.deepEqual(paths.sort(),['AccountUsage','billing','inventory','storage'])
+  assert.deepEqual(cooldown.sources?.find(source=>source.id==='r2-bandwidth'),throttledBandwidth)
+  for (const response of [()=>Response.json(storage,{status:206}),()=>new Response(
+    '{"success":true,"errors":[],"result":{"standard":{"published":{"objects":0,"objects":9}}}}')]) {
+    const rejected = await snapshot(read(response,bandwidthResponse))
+    assert.deepEqual(rejected.sources?.find(source=>source.id==='r2-storage'),
+      {id:'r2-storage',status:'unavailable',error:'invalid_response'})
+    assert.ok(rejected.observations.every(point=>!point.metricId.startsWith('cloudflare.r2_storage_')))
+    assert.ok(rejected.observations.some(point=>point.metricId === 'cloudflare.r2_bandwidth_analytics_upload_bytes'))
+  }
+})
+
 test('Cloudflare collects account-wide analytics and rated usage even when D1 inventory is denied', async () => {
   const paths: string[] = []
   const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async (input, init) => {
@@ -36,7 +114,7 @@ test('Cloudflare collects account-wide analytics and rated usage even when D1 in
     assert.equal(init?.redirect,'manual')
     assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture')
     paths.push(url.pathname)
-    if (url.pathname.endsWith('/d1/database')) return denied()
+    if (url.pathname.endsWith('/d1/database') || url.pathname.endsWith('/r2/metrics')) return denied()
     if (url.pathname.endsWith('/billable-usage')) {
       assert.equal(init?.method,'GET')
       assert.equal(url.search,'')
@@ -45,19 +123,26 @@ test('Cloudflare collects account-wide analytics and rated usage even when D1 in
     assert.equal(url.pathname,'/client/v4/graphql')
     assert.equal(init?.method,'POST')
     const body = JSON.parse(init?.body as string)
+    if (body.operationName === 'R2Bandwidth') return Response.json({data:data({bandwidth:[]})})
+    assert.equal(body.operationName,'AccountUsage')
     assert.deepEqual(body.variables,{accountId, dayFrom:'2026-11-29', dayTo:'2026-11-30', timeFrom:periodStart, timeTo:periodEnd})
     assert.doesNotMatch(body.query,/scriptName|bucketName|databaseId|namespaceId/)
     assert.match(body.query,/sum\s*\{[^}]*subrequests[^}]*\}/)
     assert.match(body.query,/sum\s*\{[^}]*readQueries[^}]*writeQueries[^}]*\}/)
     return Response.json({data:data()})
   })
-  assert.equal(paths.length,3)
+  assert.deepEqual(paths.sort(),[
+    `/client/v4/accounts/${accountId}/billable-usage`, `/client/v4/accounts/${accountId}/d1/database`,
+    `/client/v4/accounts/${accountId}/r2/metrics`, '/client/v4/graphql', '/client/v4/graphql'
+  ])
   assert.equal(page.error,'unauthorized')
   assert.equal(page.resources,undefined)
   assert.deepEqual(page.sources,[
     {id:'inventory',status:'unavailable',error:'unauthorized'},
     {id:'analytics',status:'available'},
-    {id:'billing',status:'available'}
+    {id:'billing',status:'available'},
+    {id:'r2-storage',status:'unavailable',error:'unauthorized'},
+    {id:'r2-bandwidth',status:'no_data'}
   ])
   assert.deepEqual(Object.fromEntries(page.observations.map(row => [
     row.metricId, [row.value,row.quality,row.completeness,row.periodStart,row.periodEnd,row.unit,row.currency]
@@ -83,7 +168,9 @@ test('Cloudflare distinguishes a successful empty billing report from unavailabl
   assert.deepEqual(page.sources,[
     {id:'inventory',status:'unavailable',error:'unauthorized'},
     {id:'analytics',status:'unavailable',error:'unauthorized'},
-    {id:'billing',status:'no_data'}
+    {id:'billing',status:'no_data'},
+    {id:'r2-storage',status:'unavailable',error:'unauthorized'},
+    {id:'r2-bandwidth',status:'unavailable',error:'unauthorized'}
   ])
   assert.deepEqual(page.observations,[])
 })
@@ -121,17 +208,24 @@ test('Cloudflare maps each complete billed, contracted, effective and list cost 
 
 test('Cloudflare historical usage reads only the selected past day without inventory or current charges', async () => {
   const selectedEnd = '2026-11-23T00:00:00.000Z'
-  let reads = 0
+  const reads:string[] = []
   const page = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,selectedEnd,async (url,init) => {
-    reads++
-    if (String(url).includes('/billable-usage?')) return denied()
+    if (String(url).includes('/billable-usage?')) { reads.push('billing'); return denied() }
     assert.equal(String(url),'https://api.cloudflare.com/client/v4/graphql')
-    const {variables} = JSON.parse(init?.body as string)
+    const {operationName,variables} = JSON.parse(init?.body as string)
+    reads.push(operationName)
+    if (operationName === 'R2Bandwidth') {
+      assert.deepEqual(variables,{accountId,timeFrom:'2026-11-22T00:00:00.000Z',timeTo:selectedEnd})
+      return Response.json({data:data({bandwidth:[{sum:{bytesDownload:102400}}]})})
+    }
+    assert.equal(operationName,'AccountUsage')
     assert.equal(variables.dayFrom,'2026-11-22')
     assert.equal(variables.dayTo,'2026-11-23')
     return Response.json({data:data()})
   })
-  assert.equal(reads,2)
+  assert.deepEqual(reads.sort(),['AccountUsage','R2Bandwidth','billing'])
+  assert.ok(page.observations.some(row=>row.metricId === 'cloudflare.r2_bandwidth_analytics_download_bytes' &&
+    row.value === '102400' && row.reportedDate === '2026-11-22'))
   assert.ok(page.observations.length > 0)
   assert.ok(page.observations.every(row => row.periodStart === '2026-11-22T00:00:00.000Z' && row.periodEnd === selectedEnd && row.kind !== 'cost'))
 })

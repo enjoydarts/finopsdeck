@@ -171,7 +171,8 @@ export function findPlugin(id: string): ProviderPlugin | undefined {
 
 /** Collect one snapshot page using only the provider's reviewed route. */
 export async function collectProviderPage(id: string, credentials: Record<string,string>, asOf: string, cursor?: string,
-  fetcher: typeof fetch = fetch, receivedAt?: () => string, verifiedGitHubOrganizationId?: string): Promise<CollectionPage> {
+  fetcher: typeof fetch = fetch, receivedAt?: () => string, verifiedGitHubOrganizationId?: string,
+  sourceRetryAt?: Readonly<Record<string,number>>): Promise<CollectionPage> {
   const plugin = findPlugin(id)
   if (!plugin) throw new ProviderError('unknown_provider')
   const now = instant(asOf,true)
@@ -332,7 +333,7 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id==='resend') return collectResendPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id==='brevo') return collectBrevoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,undefined,cursor)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
-  if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher,receivedAt)
+  if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher,receivedAt,sourceRetryAt)
   if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
@@ -671,7 +672,8 @@ export async function syncProviderPage(id: string, credentials: Record<string,st
   try {
     // Application sync upgrades legacy Neon credentials to use their full organization.
     const scope = id === 'neon' ? neonAccountCredentials(findProvider(id)!,credentials) : credentials
-    if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read,request.receivedAt)
+    if (request.kind === 'snapshot') return await collectProviderPage(id,scope,request.observedAt,request.cursor,read,request.receivedAt,
+      undefined,request.sourceRetryAt)
     if (request.kind === 'history') return await collectProviderHistory(id,scope,request.date,request.observedAt,read,request.cursor,request.receivedAt)
     throw new ProviderError('invalid_response')
   } finally {

@@ -42,6 +42,16 @@ export const providerAccessRequirements: Readonly<Record<string,readonly Provide
     descriptionKey:'connectionPreview.cloudflareR2',
     docsUrl:'https://developers.cloudflare.com/r2/pricing/#free-tier',
     reviewedOn:'2026-12-04'
+  },{
+    capabilities:['usage'],
+    descriptionKey:'connectionPreview.cloudflareR2Storage',
+    docsUrl:'https://developers.cloudflare.com/workers/authorization/',
+    reviewedOn:'2026-12-04'
+  },{
+    capabilities:['usage','historicalUsage'],
+    descriptionKey:'connectionPreview.cloudflareR2Bandwidth',
+    docsUrl:'https://developers.cloudflare.com/r2/platform/metrics-analytics/#bandwidth-dataset',
+    reviewedOn:'2026-12-04'
   }],
   mistral:[{
     connectionMethodId:'api_key',

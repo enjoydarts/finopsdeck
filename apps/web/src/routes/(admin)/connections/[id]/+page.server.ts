@@ -53,9 +53,11 @@ async function authorizationAllowsHistory(env: Env, id: string, providerId: stri
 }
 
 type SourceLabel = 'history.billing' | 'history.analytics' | 'history.inventory' | 'providers.capabilityBalance' |
-  'connections.vercelTeamScope' | 'connections.mistralFilesSource' | 'connections.mistralBatchesSource' | 'providers.capabilityQuota';
+  'connections.vercelTeamScope' | 'connections.mistralFilesSource' | 'connections.mistralBatchesSource' | 'providers.capabilityQuota' |
+  'connections.cloudflareR2StorageSource' | 'connections.cloudflareR2BandwidthSource';
 const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>>>> = {
   cloudflare: { billing: 'history.billing', analytics: 'history.analytics', inventory: 'history.inventory',
+    'r2-storage':'connections.cloudflareR2StorageSource', 'r2-bandwidth':'connections.cloudflareR2BandwidthSource',
     [cloudflareWorkersAllowanceSource]: 'providers.capabilityQuota' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
   posthog: { current_spend: 'history.billing', native_usage: 'history.analytics' },

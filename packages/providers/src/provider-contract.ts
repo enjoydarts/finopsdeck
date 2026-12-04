@@ -35,6 +35,8 @@ import {upstashIndexProducts} from './upstash-index-resources.ts'
 const billingDocs = 'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'
 const analyticsDocs = 'https://developers.cloudflare.com/analytics/graphql-api/'
 const inventoryDocs = 'https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list/'
+const r2StorageDocs = 'https://developers.cloudflare.com/api/resources/r2/subresources/buckets/subresources/metrics/methods/list/'
+const r2BandwidthDocs = 'https://developers.cloudflare.com/r2/platform/metrics-analytics/#bandwidth-dataset'
 const activityDocs = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint'
 const databaseDocs = 'https://upstash.com/docs/devops/developer-api/redis/get_database'
 const scalewayConsumptionDocs = 'https://www.scaleway.com/en/developers/api/billing/consumption'
@@ -289,7 +291,7 @@ const liveEvidence: Readonly<Record<string,ProviderContract['verificationEvidenc
   cloudflare:[
     {feature:'billing',source:'billing',checkedAt:'2026-11-30',scope:'Account usage charges across two billing cycles',plan:null},
     {feature:'resources',source:'inventory',checkedAt:'2026-11-30',scope:'D1 database metadata',plan:null},
-    {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers, D1 and R2 analytics including the new counters',plan:null},
+    {feature:'usage',source:'analytics',checkedAt:'2026-11-30',scope:'Account Workers and D1 analytics including all four added counters, and R2 operations analytics',plan:null},
     {feature:'historicalUsage',source:'analytics',checkedAt:'2026-11-30',scope:'One closed UTC day of account analytics',plan:null}
   ],
   upstash:[
@@ -556,6 +558,10 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
     const service = key.replace(/^daily_/,'').match(/^(workers_ai|workers|d1|r2|kv|vectorize|images|stream)_/)?.[1]
     const common = {...fallback,scope:'account' as const,serviceKey:service ?? provider.id}
     if (key === 'd1_storage') return {...common,scope:'resource',grain:'instant',sourceDocsUrl:inventoryDocs}
+    if (key.startsWith('r2_storage_')) return {...common,grain:'instant',sourceDocsUrl:r2StorageDocs}
+    if (key.startsWith('r2_bandwidth_analytics_')) {
+      return {...common,grain:'daily',aggregation:metric.kind === 'gauge' ? 'max' : 'sum',history:true,sourceDocsUrl:r2BandwidthDocs}
+    }
     if (key.includes('analytics')) return {...common,grain:'daily',aggregation:'sum',history:true,sourceDocsUrl:analyticsDocs}
     if (key.startsWith('daily_')) return {...common,grain:'daily',aggregation:'sum',history:true,sourceDocsUrl:billingDocs}
     if ((service === 'd1' || service === 'kv') && metric.kind === 'limit') {
@@ -920,6 +926,7 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     else if (reports.some(source => source.error === 'unauthorized')) states[key] = 'permission_required'
   }
   if (id === 'cloudflare') {
+    // Optional R2 reads contribute through observations. A denied R2 source leaves aggregate evidence alone.
     const sources: Readonly<Record<string,CapabilityKey>> = {inventory:'resources',analytics:'usage',billing:'billing'}
     for (const source of page.sources ?? []) {
       if (!Object.hasOwn(sources,source.id)) continue

@@ -2589,6 +2589,42 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(!revisedDashboardHtml.includes(providerText('ja','cloudflare','cloudflare.daily_d1_metered_rows_read')));
     assert.ok(revisedDashboardHtml.includes(providerText('ja','cloudflare','cloudflare.daily_kv_metered_keys_read')));
 
+    const storageMetric = 'cloudflare.r2_storage_standard_published_payload_bytes';
+    const bandwidthMetric = 'cloudflare.r2_bandwidth_analytics_download_bytes';
+    const r2Sources = JSON.stringify([{id:'r2-storage',status:'available'},{id:'r2-bandwidth',status:'available'}]);
+    await executeSql(`
+      UPDATE connections SET collection_sources='${r2Sources}' WHERE id='${d1KvAccount}';
+      INSERT INTO metric_current (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,observed_at)
+        VALUES ('${d1KvAccount}','account','${storageMetric}','gauge','1048576','bytes','api','actual','account','unknown','${workersReadAt}');
+      INSERT INTO observations (connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
+        observed_at,period_start,period_end,reported_date)
+        VALUES ('${d1KvAccount}','account','${bandwidthMetric}','period_total','0','bytes','api','estimated','account','partial',
+          '${workersReadAt}','${workersDay(-1)}','${workersDay(0)}','${workersDay(-1).slice(0,10)}');
+    `);
+    const r2Connection = await request('/connections/' + d1KvAccount);
+    assert.equal(r2Connection.status,200);
+    const r2ConnectionHtml = await r2Connection.text();
+    assert.match(r2ConnectionHtml,/R2 アカウントのストレージ/);
+    assert.match(r2ConnectionHtml,/R2 帯域幅分析/);
+    const r2Dashboard = await request('/dashboards/cloudflare?connection=' + d1KvAccount);
+    assert.equal(r2Dashboard.status,200);
+    const r2DashboardHtml = await r2Dashboard.text();
+    for (const metric of [storageMetric,bandwidthMetric]) assert.ok(r2DashboardHtml.includes(providerText('ja','cloudflare',metric)));
+    const r2Usage = await request('/api/v1/usage?' + meterWindow,{authenticated:false,headers:bearer});
+    assert.equal(r2Usage.status,200);
+    const r2History = (await r2Usage.json()).data.find(row=>row.metricId===bandwidthMetric);
+    assert.equal(r2History?.value,'0');
+    assert.equal(r2History?.reportedDate,workersDay(-1).slice(0,10));
+    assert.equal(r2History?.completeness,'partial');
+    const r2Mcp = await request('/mcp',{
+      authenticated:false,headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+      body:JSON.stringify({jsonrpc:'2.0',id:47,method:'tools/call',params:{name:'get_usage',arguments:{
+        ...Object.fromEntries(meterWindow),metricId:bandwidthMetric
+      }}})
+    });
+    assert.equal(r2Mcp.status,200);
+    assert.deepEqual((await r2Mcp.json()).result.structuredContent.data,[r2History]);
+
     const moonshotWalletId = 'a1100000-0000-4000-8000-000000000003';
     const moonshotInferenceId = 'a1100000-0000-4000-8000-000000000004';
     const moonshotPayer = 'a'.repeat(64);

@@ -82,12 +82,18 @@ async function fixture(provider: string, credentials: Record<string, string> = {
           ? [{object:'bucket',start_time:start,end_time:end,results:[]}] : [] });
       }
       if (provider === 'cloudflare' && path === '/client/v4/graphql') {
+        if (JSON.parse(String(init?.body)).operationName === 'R2Bandwidth') {
+          return Response.json({data:{viewer:{accounts:[{accountTag:credentials.accountId,bandwidth:[]}]}}});
+        }
         return Response.json({ data: { viewer: { accounts: [{
           accountTag: credentials.accountId, workers: [], d1: [], r2: [], kv: []
         }] } } });
       }
       if (provider === 'cloudflare' && path.endsWith('/billable-usage')) {
         return Response.json({ success: true, errors: [], result: [] });
+      }
+      if (provider === 'cloudflare' && path.endsWith('/r2/metrics')) {
+        return Response.json({success:true,errors:[],result:{}});
       }
       if (provider === 'resend' && path === '/emails/metrics') {
         const query = new URL(String(input)).searchParams;
@@ -373,6 +379,7 @@ test('Cloudflare D1 and KV billing meters verify one account plan and retain dai
       const {pathname} = new URL(String(input));
       requests.push(pathname);
       if (pathname.endsWith('/d1/database')) return Response.json(d1List(1,0,[]));
+      if (pathname.endsWith('/r2/metrics')) return new Response(null,{status:403});
       if (pathname === '/client/v4/graphql') return Response.json({data:{viewer:{accounts:[{
         accountTag:accountId,workers:[],d1:[],r2:[],kv:[]
       }]}}});
@@ -385,7 +392,8 @@ test('Cloudflare D1 and KV billing meters verify one account plan and retain dai
   }
   try {
     await collect('2026-12-04T12:00:00.000Z',snapshot('Paid'),undefined,receivedAt);
-    assert.equal(requests.length,4);
+    assert.equal(requests.length,6);
+    assert.equal(requests.filter(path=>path.includes('/subscriptions/')).length,1);
     const quotas = await listQuotaWindows(db,{authenticated:true,connectionId:'c',asOf:receivedAt});
     assert.deepEqual(quotas.map(({metricKey,unit,used,limit})=>[metricKey,unit,used,limit]),[
       ['cloudflare.d1_metered_rows_read','rows','0','25000000000'],
@@ -410,7 +418,8 @@ test('Cloudflare D1 and KV billing meters verify one account plan and retain dai
       {metric_id:'cloudflare.d1_billed_usage_cost',value:'0.85'}, {metric_id:'cloudflare.kv_billed_usage_cost',value:'0.185'}
     ]);
     await collect('2026-12-04T14:00:00.000Z',snapshot('Cancelled'),undefined,'2026-12-04T14:02:00.000Z');
-    assert.equal(requests.length,8);
+    assert.equal(requests.length,12);
+    assert.equal(requests.filter(path=>path.includes('/subscriptions/')).length,2);
     assert.deepEqual(all("SELECT metric_id FROM metric_current WHERE kind = 'limit'"),[]);
     assert.deepEqual(all('SELECT metric_key FROM quota_windows'),[]);
     assert.equal(all("SELECT metric_id FROM observations WHERE kind = 'limit'").length,6);
@@ -429,6 +438,92 @@ test('Cloudflare D1 and KV billing meters verify one account plan and retain dai
     await collect('2026-12-04T16:00:00.000Z',snapshot('Cancelled'),undefined,'2026-12-04T16:02:00.000Z');
     assert.deepEqual((await queryMetrics(db,d1Daily)).map(point=>[point.value,point.observedAt]),[['0','2026-12-04T16:02:00.000Z']]);
     assert.equal((await queryMetrics(db,{...d1Daily,includeSupersededEvidence:true})).length,2);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('Cloudflare R2 storage and transfer observations stay separate from account cost and support closed-day history', async () => {
+  const accountId = 'c'.repeat(32);
+  const start = '2026-12-03T00:00:00.000Z';
+  const end = '2026-12-04T00:00:00.000Z';
+  const firstReceipt = '2026-12-04T12:02:00.000Z';
+  const {sqlite,db,collect,all} = await fixture('cloudflare',{accountId,apiKey:'fixture'});
+  const paths:string[] = [];
+  const fetchSnapshot = (optionalStatus:'available'|'denied'|'throttled' = 'available') => (input:RequestInfo | URL,init?:RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/r2/metrics')) {
+      paths.push('r2-storage');
+      if (optionalStatus === 'denied') return new Response(null,{status:403});
+      return Response.json({success:true,errors:[],result:{standard:{published:{payloadSize:1024,objects:0}},
+        infrequentAccess:{uploaded:{metadataSize:2048}}}});
+    }
+    if (url.pathname === '/client/v4/graphql') {
+      const {operationName,variables} = JSON.parse(init?.body as string);
+      paths.push(operationName);
+      if (operationName === 'R2Bandwidth') {
+        if (optionalStatus === 'denied') return new Response(null,{status:403});
+        if (optionalStatus === 'throttled') return new Response(null,{status:429,headers:{'retry-after':'90'}});
+        assert.equal(variables.accountId,accountId);
+        const upload = variables.timeFrom === start ? 102400 : 204800;
+        return Response.json({data:{viewer:{accounts:[{accountTag:accountId,bandwidth:[{
+          sum:{bytesUpload:upload,bytesDownload:0},max:{bandwidthLimitBitsPerSecond:1000000000001}
+        }]}]}}});
+      }
+      return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[]}]}}});
+    }
+    if (url.pathname.endsWith('/d1/database')) { paths.push('inventory'); return Response.json(d1List(1,0,[])); }
+    paths.push('billing');
+    return Response.json({success:true,errors:[],result:[{BillingAccountId:accountId,BillingCurrency:'USD',
+      ChargeCategory:'Usage',BillingPeriodStart:'2026-12-01T00:00:00.000Z',ChargePeriodStart:start,ChargePeriodEnd:end,
+      ServiceFamilyName:'R2',ServiceName:'R2 Storage',BilledCost:0.7,ContractedCost:0.7}]});
+  };
+  const metricId = 'cloudflare.r2_bandwidth_analytics_upload_bytes';
+  try {
+    await collect('2026-12-04T12:00:00.000Z',fetchSnapshot(),undefined,firstReceipt);
+    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing','inventory','r2-storage']);
+    const storage = await queryMetrics(db,{connectionId:'c',metricId:'cloudflare.r2_storage_standard_published_payload_bytes',limit:10});
+    assert.deepEqual(storage.map(row=>[row.value,row.unit,row.observedAt,row.periodStart,row.periodEnd]),[['1024','bytes',firstReceipt,null,null]]);
+    const bandwidth = await queryMetrics(db,{connectionId:'c',metricId,limit:10});
+    assert.deepEqual(bandwidth.map(row=>[row.value,row.unit,row.reportedDate,row.periodStart,row.periodEnd,row.completeness]),
+      [['102400','bytes','2026-12-03',start,end,'partial']]);
+    assert.deepEqual(all('SELECT billed_cost FROM cost_records WHERE grain = \'billing_cycle\''),[{billed_cost:'0.7'}]);
+    assert.equal(all('SELECT * FROM quota_windows').length,0);
+
+    await collect('2026-12-04T13:00:00.000Z',fetchSnapshot('denied'));
+    assert.deepEqual(await queryMetrics(db,{connectionId:'c',metricId,limit:10}),bandwidth);
+    assert.deepEqual(all('SELECT status,last_error FROM connections'),[{status:'connected',last_error:null}]);
+
+    const clock = Date.now();
+    await collect(new Date(clock).toISOString(),fetchSnapshot('throttled'));
+    const connection = all('SELECT retry_not_before,retry_count,collection_sources FROM connections')[0]!;
+    assert.equal(connection.retry_not_before,0);
+    assert.equal(connection.retry_count,0);
+    const r2Status = JSON.parse(connection.collection_sources as string).find((source:{id:string})=>source.id==='r2-bandwidth');
+    assert.equal(r2Status?.error,'rate_limited');
+    assert.ok(r2Status.retryAt >= clock + 90_000);
+    paths.length = 0;
+    await collect(new Date(clock+30_000).toISOString(),fetchSnapshot('throttled'));
+    assert.deepEqual(paths.sort(),['AccountUsage','billing','inventory','r2-storage']);
+    assert.deepEqual(JSON.parse(all('SELECT collection_sources FROM connections')[0]!.collection_sources as string)
+      .find((source:{id:string})=>source.id==='r2-bandwidth'),r2Status);
+
+    const date = '2026-12-02';
+    const range = historyRange(date,date,'cloudflare');
+    assert.ok(range);
+    assert.equal(await queueBackfill(db,'c',range),true);
+    paths.length = 0;
+    await collect('2026-12-04T13:50:00.000Z',fetchSnapshot('throttled'),undefined,'2026-12-04T13:50:02.000Z',date);
+    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing']);
+    assert.deepEqual(all('SELECT next_date,status,last_error FROM connection_backfills'),
+      [{next_date:date,status:'pending',last_error:'rate_limited'}]);
+    paths.length = 0;
+    await collect('2026-12-04T14:00:00.000Z',fetchSnapshot(),undefined,'2026-12-04T14:00:02.000Z',date);
+    assert.deepEqual(paths.sort(),['AccountUsage','R2Bandwidth','billing']);
+    assert.deepEqual(all('SELECT status,last_error FROM connection_backfills'),[{status:'completed',last_error:null}]);
+    assert.deepEqual((await queryMetrics(db,{connectionId:'c',metricId,history:true,limit:10}))
+      .map(row=>[row.reportedDate,row.value]),[[date,'204800'],['2026-12-03','102400']]);
+    assert.deepEqual(await queryMetrics(db,{connectionId:'c',metricId,limit:10}),bandwidth);
   } finally {
     sqlite.close();
   }
@@ -461,7 +556,13 @@ test('history imports spend queue budget and populate reporting days without rep
         }]});
       }
       assert.equal(url.pathname,'/client/v4/graphql');
-      assert.equal(JSON.parse(String(init?.body)).variables.dayFrom,day);
+      const {operationName,variables} = JSON.parse(String(init?.body));
+      if (operationName === 'R2Bandwidth') {
+        assert.deepEqual(variables,{accountId,timeFrom:from,timeTo:to});
+        return Response.json({data:{viewer:{accounts:[{accountTag:accountId,bandwidth:[]}]}}});
+      }
+      assert.equal(operationName,'AccountUsage');
+      assert.equal(variables.dayFrom,day);
       return Response.json({data:{viewer:{accounts:[{
         accountTag:accountId,workers:[],d1:[{sum:{rowsRead:123,rowsWritten:7},avg:{sampleInterval:1}}],r2:[],kv:[]
       }]}}});

@@ -2,12 +2,14 @@ import {
   createProviderHttp, decimal, instant, JsonNumber, object, ProviderError, type CollectionPage, type CollectionResource, type CollectionSource,
   type Endpoint, type Manifest, type ProviderContext, type ProviderErrorCode, type ProviderObservation, type ProviderPlugin
 } from '../../plugin-sdk/src/index.ts'
-import { observations } from '../src/collectors.ts'
+import { observations, type ReadContext } from '../src/collectors.ts'
 import {cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint} from './finops.ts'
 import {
   cloudflareBillableUsage, cloudflareBillingEndpoint, cloudflareHistoricalBillableUsage, cloudflareHistoricalBillingEndpoint
 } from './billing.ts'
 import {cloudflareWorkersAllowanceSource, readCloudflareWorkersSubscription} from './workers-subscription.ts'
+import {cloudflareR2Bandwidth, cloudflareR2BandwidthEndpoint} from './r2-bandwidth.ts'
+import {cloudflareR2Storage, cloudflareR2StorageEndpoint} from './r2-storage.ts'
 
 const perPage = 100
 const uuidPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
@@ -106,7 +108,8 @@ export function cloudflarePlugin(manifest: Manifest): ProviderPlugin {
 }
 
 function sourceStatus(
-  id: 'inventory' | 'analytics' | 'billing', result: PromiseSettledResult<unknown>, count: number, partial?: ProviderErrorCode
+  id: 'inventory' | 'analytics' | 'billing' | 'r2-storage' | 'r2-bandwidth',
+  result: PromiseSettledResult<unknown>, count: number, partial?: ProviderErrorCode
 ): CollectionSource {
   const error = result.status === 'rejected'
     ? result.reason instanceof ProviderError ? result.reason.code : 'upstream_error'
@@ -121,6 +124,20 @@ function sourceStatus(
 function retryAtFor(...results: PromiseSettledResult<unknown>[]) {
   return Math.max(0,...results.map(result => result.status === 'rejected' && result.reason instanceof ProviderError
     ? result.reason.retryAt ?? 0 : 0)) || undefined
+}
+
+async function readR2Bandwidth(credentials: Record<string,string>, ctx: ReadContext, fetcher: typeof fetch) {
+  const http = createProviderHttp(ctx.manifest,cloudflareR2BandwidthEndpoint,credentials,fetcher,undefined,ctx.asOf)
+  return cloudflareR2Bandwidth(await http.get(),credentials.accountId!,ctx)
+}
+
+type R2Source = 'r2-storage' | 'r2-bandwidth'
+
+function r2SnapshotSource(id: R2Source, result: PromiseSettledResult<ProviderObservation[]>, now: string): CollectionSource {
+  if (result.status === 'rejected' && result.reason instanceof ProviderError && result.reason.code === 'rate_limited') {
+    return {id,status:'unavailable',error:'rate_limited',retryAt:result.reason.retryAt ?? Date.parse(now) + 60_000}
+  }
+  return sourceStatus(id,result,result.status === 'fulfilled' ? result.value.length : 0)
 }
 
 function historicalDayEnd(asOf: string) {
@@ -156,29 +173,35 @@ export async function collectCloudflareHistorical(
   const values = cloudflareCredentials(credentials)
   const ctx = {manifest,asOf:now,resourceId:'account'}
   const getAnalytics = () => createProviderHttp(manifest,cloudflareAnalyticsEndpoint,values,fetcher,undefined,now).get()
-  const [analytics,billing] = await Promise.allSettled([
+  const [analytics,billing,bandwidth] = await Promise.allSettled([
     getAnalytics().then(value => cloudflareAnalytics(value,values.accountId!,ctx)),
-    readHistoricalBilling(manifest,values,now,fetcher)
+    readHistoricalBilling(manifest,values,now,fetcher),
+    readR2Bandwidth(values,ctx,fetcher)
   ])
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
   const billingPage = billing.status === 'fulfilled' ? billing.value : undefined
   const billingPoints = billingPage?.observations ?? []
+  const bandwidthPoints = bandwidth.status === 'fulfilled' ? bandwidth.value : []
   const cloudflareDailyMeterBlock = billingPage?.cloudflareDailyMeterBlock
   const sources = [
     sourceStatus('analytics',analytics,analyticsPage?.observations.length ?? 0,analyticsPage?.error),
     sourceStatus('billing',billing,billingPoints.length,billingPage?.error)
   ]
-  const error = sources.find(source => source.error)?.error
+  const bandwidthSource = sourceStatus('r2-bandwidth',bandwidth,bandwidthPoints.length)
+  const bandwidthRetry = ['rate_limited','upstream_error','timeout'].some(code => bandwidthSource.error === code)
+    ? bandwidthSource.error : undefined
+  const error = sources.find(source => source.error)?.error ?? bandwidthRetry
+  sources.push(bandwidthSource)
   return {
-    observations:[...(analyticsPage?.observations ?? []),...billingPoints],
+    observations:[...(analyticsPage?.observations ?? []),...billingPoints,...bandwidthPoints],
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
-    sources,retryAt:retryAtFor(analytics,billing),...(error === undefined ? {} : {error})
+    sources,retryAt:retryAtFor(analytics,billing,bandwidth),...(error === undefined ? {} : {error})
   }
 }
 
 export async function collectCloudflarePage(
   plugin: ProviderPlugin, credentials: Record<string,string>, now: string, cursor: string | undefined, fetcher: typeof fetch,
-  receivedAt?: () => string
+  receivedAt?: () => string, sourceRetryAt?: Readonly<Record<string,number>>
 ): Promise<CollectionPage> {
   const values = cloudflareCredentials(credentials)
   const {manifest} = plugin
@@ -190,10 +213,24 @@ export async function collectCloudflarePage(
     return {...page,sources:[{id:'inventory',status:page.resources?.length ? 'available' : 'no_data'}]}
   }
   const read = {manifest,asOf:now,resourceId:ctx.resourceId}
-  const [inventory, analytics, billing] = await Promise.allSettled([
+  async function optionalR2(id:R2Source, load:() => Promise<ProviderObservation[]>) {
+    const waitUntil = sourceRetryAt?.[id]
+    if (waitUntil !== undefined && waitUntil > Date.parse(now)) throw new ProviderError('rate_limited',waitUntil)
+    return load()
+  }
+  const [inventory,analytics,billing,storage,bandwidth] = await Promise.allSettled([
     plugin.collect(ctx,job),
     get(cloudflareAnalyticsEndpoint).get().then(value => cloudflareAnalytics(value,values.accountId!,read)),
-    get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read))
+    get(cloudflareBillingEndpoint).get().then(value => cloudflareBillableUsage(value,values.accountId!,read)),
+    optionalR2('r2-storage',async () => {
+      const value = await get(cloudflareR2StorageEndpoint).get()
+      const points = cloudflareR2Storage(value,read)
+      if (!points.length || !receivedAt) return points
+      const observedAt = instant(receivedAt(),true)
+      if (observedAt < now) throw new ProviderError('invalid_timestamp')
+      return points.map(point => ({...point,observedAt}))
+    }),
+    optionalR2('r2-bandwidth',() => readR2Bandwidth(values,read,fetcher))
   ])
   const inventoryPage = inventory.status === 'fulfilled' ? inventory.value : undefined
   const analyticsPage = analytics.status === 'fulfilled' ? analytics.value : undefined
@@ -204,6 +241,9 @@ export async function collectCloudflarePage(
     sourceStatus('billing',billing,billingPoints.length)
   ]
   const error = sources.find(source => source.error)?.error
+  const storagePoints = storage.status === 'fulfilled' ? storage.value : []
+  const bandwidthPoints = bandwidth.status === 'fulfilled' ? bandwidth.value : []
+  sources.push(r2SnapshotSource('r2-storage',storage,now),r2SnapshotSource('r2-bandwidth',bandwidth,now))
   let allowanceRetryAt = 0
   let refreshedLimits: readonly string[] = []
   let cloudflareWorkersAllowanceCheckedAt: string | undefined
@@ -244,7 +284,9 @@ export async function collectCloudflarePage(
     observations:[
       ...(inventoryPage?.observations ?? []),
       ...(analyticsPage?.observations ?? []),
-      ...billingPoints
+      ...billingPoints,
+      ...storagePoints,
+      ...bandwidthPoints
     ],
     sources,
     ...(dailyUsage.length && {historicalObservations:dailyUsage}),

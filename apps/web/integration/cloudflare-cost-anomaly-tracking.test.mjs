@@ -158,14 +158,23 @@ function workerFixture(entrypoint) {
       const dayMs = 86_400_000;
       if (url.origin !== 'https://api.cloudflare.com' || !accountId) throw new Error('Unexpected upstream request in Cloudflare fixture');
       if (request.method === 'POST' && url.pathname === '/client/v4/graphql') {
-        const {variables} = await request.json();
+        const {operationName,variables} = await request.json();
         if (variables.accountId !== accountId) throw new Error('Unexpected GraphQL account');
+        if (operationName === 'R2Bandwidth') {
+          await recordRequest(accountId,'r2-bandwidth');
+          return Response.json({data:{viewer:{accounts:[{accountTag:accountId,bandwidth:[]}]}}});
+        }
+        if (operationName !== 'AccountUsage') throw new Error('Unexpected GraphQL operation');
         await recordRequest(accountId,'analytics');
         return Response.json({data:{viewer:{accounts:[{accountTag:accountId,workers:[],d1:[],r2:[],kv:[]}]}}});
       }
       if (request.method === 'GET' && url.pathname === '/client/v4/accounts/'+accountId+'/d1/database') {
         await recordRequest(accountId,'inventory');
         return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}});
+      }
+      if (request.method === 'GET' && url.pathname === '/client/v4/accounts/'+accountId+'/r2/metrics') {
+        await recordRequest(accountId,'r2-storage');
+        return Response.json({success:true,errors:[],result:{}});
       }
       if (request.method !== 'GET' || url.pathname !== '/client/v4/accounts/'+accountId+'/billable-usage') {
         throw new Error('Unexpected Cloudflare billing path');
@@ -449,7 +458,8 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
         FROM connections WHERE id=?`).bind(selected.id).first();
       assert.deepEqual([normal.status,normal.last_error,normal.last_collected_at,normal.retry_not_before],['connected',null,at,0]);
       assert.deepEqual(JSON.parse(normal.collection_sources),[
-        {id:'inventory',status:'no_data'},{id:'analytics',status:'no_data'},{id:'billing',status:'available'}
+        {id:'inventory',status:'no_data'},{id:'analytics',status:'no_data'},{id:'billing',status:'available'},
+        {id:'r2-storage',status:'no_data'},{id:'r2-bandwidth',status:'no_data'}
       ]);
       assert.equal(await DB.prepare('SELECT value FROM metric_current WHERE connection_id=? AND metric_id=?')
         .bind(selected.id,'cloudflare.workers_billed_usage_cost').first('value'),'3.25');
