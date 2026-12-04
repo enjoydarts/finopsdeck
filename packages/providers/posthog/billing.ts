@@ -5,14 +5,18 @@ import {
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {posthogBillingPath, posthogOrigins, readPosthogSpend} from './adapter.ts'
 import {readPosthogNativeUsage} from './native-usage.ts'
+import {readPosthogDailyUsage} from './daily-usage.ts'
 
 const invoicePageLimit = 4
 const projectPageLimit = 8
+const projectUsagePageLimit = 5
+const projectUsagePageSize = 200
 const pageSize = 100
 const invoiceStatuses = new Set(['open','paid','uncollectible','void'])
 const identifierPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/
 const money = {currency:'USD'} as const
 const seriesRoute = 'spend/timeseries/'
+const usageSeriesRoute = 'usage/timeseries/'
 const nativeUsageCursor = 'posthog:native-usage'
 const sourceMetrics = {
   invoices:['invoice_total','invoice_amount_due','invoice_amount_paid'],
@@ -21,10 +25,12 @@ const sourceMetrics = {
   projects:[],
   daily_spend:['daily_spend'],
   project_spend:['daily_project_spend'],
+  daily_usage:[],
+  project_usage:[],
   native_usage:['native_product_usage','native_product_usage_limit']
 } as const
 
-type BillingRoute = 'spend/' | 'limits/' | 'projects/' | 'invoices/' | 'usage/' | 'products/' | typeof seriesRoute
+type BillingRoute = 'spend/' | 'limits/' | 'projects/' | 'invoices/' | 'usage/' | 'products/' | typeof seriesRoute | typeof usageSeriesRoute
 type Read = ReturnType<typeof billingReader>
 type SourceId = keyof typeof sourceMetrics
 
@@ -69,19 +75,20 @@ function pageCursor(value: unknown, expected: URL) {
 }
 
 async function readPages(
-  reader: Read, route: 'invoices/' | typeof seriesRoute, query: Record<string,string>, maxPages: number
+  reader: Read, route: 'invoices/' | typeof seriesRoute | typeof usageSeriesRoute, query: Record<string,string>, maxPages: number,
+  rowsPerPage = pageSize
 ) {
   const expected = new URL(reader.basePath + route,reader.origin)
-  const params = new URLSearchParams({...query,limit:String(pageSize)})
+  const params = new URLSearchParams({...query,limit:String(rowsPerPage)})
   const rows: unknown[] = []
   const seen = new Set<string>()
   let expectedCount: bigint | undefined
   for (let page = 0; page < maxPages; page++) {
     const response = await reader.get(route,params)
-    const results = entries(response,pageSize)
+    const results = entries(response,rowsPerPage)
     rows.push(...results)
     const cursor = pageCursor(response.next,expected)
-    if (route === seriesRoute) {
+    if (route !== 'invoices/') {
       const count = BigInt(decimal(response.count,true))
       expectedCount ??= count
       const collected = BigInt(rows.length)
@@ -89,13 +96,24 @@ async function readPages(
       if (count !== expectedCount || collected > count || complete !== (collected === count)) {
         throw new ProviderError('invalid_response')
       }
+      if (route === usageSeriesRoute && count > BigInt(maxPages * rowsPerPage)) {
+        throw new ProviderError('response_too_large')
+      }
     }
     if (cursor === undefined) return rows
     if (seen.has(cursor) || !results.length) throw new ProviderError('invalid_response')
     seen.add(cursor)
     params.set('cursor',cursor)
   }
-  throw new ProviderError('upstream_error')
+  throw new ProviderError(route === usageSeriesRoute ? 'response_too_large' : 'upstream_error')
+}
+
+async function readUnpagedSeries(reader: Read, route: typeof seriesRoute | typeof usageSeriesRoute,
+  query: Record<string,string>, maxRows: number) {
+  const response = await reader.get(route,new URLSearchParams(query))
+  const rows = entries(response,maxRows)
+  if (response.next !== null || decimal(response.count,true) !== String(rows.length)) throw new ProviderError('invalid_response')
+  return rows
 }
 
 function identifier(value: unknown) {
@@ -298,15 +316,32 @@ export async function collectPosthogBilling(
   const dailySpend = report('daily_spend',ctx,currentSpend.then(async () => {
     // The aggregate series alone accepts project-scoped keys. A whole-organization spend read
     // must succeed before this connection can label an unfiltered series as organization-wide.
-    const response = await reader.get(seriesRoute,new URLSearchParams(dailyQuery))
-    const rows = entries(response,1)
-    if (response.next !== null || decimal(response.count,true) !== String(rows.length)) throw new ProviderError('invalid_response')
+    const rows = await readUnpagedSeries(reader,seriesRoute,dailyQuery,1)
     return {metrics:readDailySpend(rows,periodStart,periodEnd,reader,false)}
   }))
   const projects = report('project_spend',ctx,readPages(reader,seriesRoute,{...dailyQuery,breakdowns:'["team"]'},projectPageLimit)
     .then(rows => ({metrics:readDailySpend(rows,periodStart,periodEnd,reader,true)})))
 
-  const snapshot = date === undefined ? [
+  if (date !== undefined) {
+    // The usage timeseries can silently narrow to projects visible to the key. Reuse the
+    // whole-organization spend authorization before reading either native history dimension.
+    const usageReady = currentSpend.then(({details}) => details.reportedDate !== undefined &&
+      day <= details.reportedDate && details.reportedDate <= now.slice(0,10))
+    const dailyUsage = report('daily_usage',ctx,usageReady.then(async ready => {
+      if (!ready) return {metrics:[]}
+      const rows = await readUnpagedSeries(reader,usageSeriesRoute,{...dailyQuery,breakdowns:'["type"]'},pageSize)
+      return {metrics:readPosthogDailyUsage(rows,periodStart,periodEnd,false)}
+    }))
+    const projectUsage = report('project_usage',ctx,usageReady.then(async ready => {
+      if (!ready) return {metrics:[]}
+      const rows = await readPages(reader,usageSeriesRoute,{...dailyQuery,breakdowns:'["type","team"]'},
+        projectUsagePageLimit,projectUsagePageSize)
+      return {metrics:readPosthogDailyUsage(rows,periodStart,periodEnd,true)}
+    }))
+    return billingPage(await Promise.all([dailySpend,projects,dailyUsage,projectUsage]),false)
+  }
+
+  const snapshot = [
     report('invoices',ctx,readPages(reader,'invoices/',{},invoicePageLimit).then(rows => readInvoices(rows,reader.billingAccountId))),
     report('current_spend',ctx,currentSpend.then(({metrics}) => ({metrics:metrics.map(([key,value,details]): RawMetric => [
       key,value,{...details,costEvidence:{billingAccountId:reader.billingAccountId}}
@@ -314,9 +349,8 @@ export async function collectPosthogBilling(
     report('limits',ctx,Promise.all([reader.get('limits/'),currentSpend.catch(() => undefined)]).then(([response,spend]) =>
       readProductLimits(response,now,spend?.details))),
     report('projects',ctx,reader.get('projects/').then(payload => ({metrics:[],resources:readProjects(payload)})))
-  ] : []
+  ]
   const results = await Promise.all([...snapshot,dailySpend,projects])
-  if (date !== undefined) return billingPage(results,false)
   if (results.some(result => result.source.error === 'rate_limited')) return billingPage(results,true)
   // Keep the original invoice and project page limits within the per-invocation request budget.
   if (reader.remaining < 2) return billingPage(results,true,false,nativeUsageCursor)

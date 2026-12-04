@@ -106,8 +106,11 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
           'deepseek.balance_available','deepseek.model_listed','deepseek.visible_models',
           'deepseek.model_context_window_tokens','deepseek.model_max_output_tokens','siliconflow.model_listed','siliconflow.visible_model_count')`)
       .bind(found.id).all<{kind: string}>(),
-    db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
-      OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource')`).bind(found.id).first(),
+    db.prepare(`SELECT EXISTS (SELECT 1 FROM collection_resources WHERE connection_id = ?1)
+      OR EXISTS (SELECT 1 FROM observations WHERE connection_id = ?1 AND coverage = 'resource') AS resources,
+      CASE WHEN ?2 = 'posthog' THEN EXISTS (SELECT 1 FROM observations
+        WHERE connection_id = ?1 AND metric_id GLOB 'posthog.daily_usage_*') ELSE 0 END AS nativeHistory`)
+      .bind(found.id,found.providerId).first<{resources:number;nativeHistory:number}>(),
     listQuotaWindows(db, { authenticated: locals.authenticated, connectionId: found.id }),
     found.providerId === 'postmark' ? db.prepare(`SELECT 1 FROM metric_current
       WHERE connection_id = ? AND resource_id = 'server' LIMIT 1`).bind(found.id).first() : null,
@@ -120,7 +123,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
   for (const {kind} of evidence.results) {
     supportedByData.add(kind === 'limit' ? 'quotas' : kind === 'balance' ? 'balance' : kind === 'cost' ? 'billing' : 'usage');
   }
-  if (hasResourceHistory || inventory?.available || windows.some((window) => window.scope === 'resource')) supportedByData.add('resources');
+  if (hasResourceHistory?.resources || inventory?.available || windows.some((window) => window.scope === 'resource')) supportedByData.add('resources');
   if (windows.length) supportedByData.add('quotas');
   for (const key of ['billing','balance','usage','quotas','resources','historicalUsage'] as const) {
     const stored = report?.[key];
@@ -134,13 +137,13 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
     const nativeUsage = sources.find(source => source.id === 'native_usage');
     // Older snapshots classified monetary product readings as usage.
     states.usage = nativeUsage?.error === 'unauthorized' ? 'permission_required'
-      : supportedByData.has('usage') ? 'supported' : 'unknown';
+      : supportedByData.has('usage') || hasResourceHistory?.nativeHistory ? 'supported' : 'unknown';
   }
   if (githubLogin) {
     states.quotas = 'unsupported';
     states.resources = 'unsupported';
   }
-  const views = { usage: states.usage === 'supported' || states.quotas === 'supported',
+  const views = { usage: states.usage === 'supported' || states.quotas === 'supported' || Boolean(hasResourceHistory?.nativeHistory),
     billing: states.billing === 'supported' || states.balance === 'supported', resources: states.resources === 'supported' };
   const view = (requestedView === 'usage' || requestedView === 'billing' || requestedView === 'resources')
     && views[requestedView] ? requestedView : 'overview';

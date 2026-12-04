@@ -25,6 +25,11 @@ function series(date: string, breakdown?: string, value = 2.5) {
   return {id:12,label:breakdown ? 'Project ' + breakdown : 'Total',data:[value],dates:[date],
     breakdown_type:breakdown === undefined ? null : 'team',breakdown_value:breakdown ?? null}
 }
+function usageSeries(date: string, project?: string, value = 0) {
+  const meter = 'event_count_in_period'
+  return {id:12,label:'Events',data:[value],dates:[date],breakdown_type:project ? 'multiple' : 'type',
+    breakdown_value:project ? [meter,project] : meter}
+}
 function api(request: (route:string,url:URL) => Response) {
   return async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -205,34 +210,114 @@ test('PostHog reads only the requested historical UTC day and retains real proje
     assert.equal(url.origin,'https://us.posthog.com')
     reads.push(route)
     if (route === 'spend/') return Response.json(spend)
-    assert.equal(route,'spend/timeseries/')
     assert.equal(url.searchParams.get('start_date'),date)
     assert.equal(url.searchParams.get('end_date'),date)
     assert.equal(url.searchParams.get('interval'),'day')
+    if (route === 'usage/timeseries/') {
+      const by = url.searchParams.get('breakdowns')
+      assert.ok(!url.searchParams.has('team_ids') && !url.searchParams.has('top_projects'))
+      if (by === '["type"]') return Response.json({count:1,next:null,results:[usageSeries(date)]})
+      assert.equal(by,'["type","team"]')
+      assert.equal(url.searchParams.get('limit'),'200')
+      if (url.searchParams.has('cursor')) return Response.json({count:2,next:null,results:[usageSeries(date,'17',10)]})
+      const next = new URL(url)
+      next.searchParams.set('cursor','opaque+/=?')
+      next.searchParams.set('team_ids','[99]')
+      return Response.json({count:2,next,results:[usageSeries(date,'12',6)]})
+    }
+    assert.equal(route,'spend/timeseries/')
     if (!url.searchParams.has('breakdowns')) return Response.json({
       count:1,next:null,previous:null,results:[series(date,undefined,14.8)]
     })
     assert.equal(url.searchParams.get('breakdowns'),'["team"]')
     return Response.json({count:2,next:null,previous:null,results:[series(date,'12'),series(date,'17',12.3)]})
   }))
-  assert.deepEqual(reads.sort(),['spend/','spend/timeseries/','spend/timeseries/'])
+  assert.deepEqual(reads.sort(),['spend/','spend/timeseries/','spend/timeseries/','usage/timeseries/','usage/timeseries/','usage/timeseries/'])
   assert.equal(page.refreshMetricIds,undefined)
   assert.equal(page.observations[0]?.costEvidence?.billingAccountId,'us/' + organizationUuid)
   assert.deepEqual(page.observations.map(p => [p.metricId,p.resourceId,p.value,p.reportedDate,p.periodEnd,p.currency,p.observedAt]),[
     ['posthog.daily_spend','organization/' + organizationUuid,'14.8',date,'2026-11-28T00:00:00.000Z','USD',now],
     ['posthog.daily_project_spend','project/12','2.5',date,'2026-11-28T00:00:00.000Z','USD',now],
-    ['posthog.daily_project_spend','project/17','12.3',date,'2026-11-28T00:00:00.000Z','USD',now]
+    ['posthog.daily_project_spend','project/17','12.3',date,'2026-11-28T00:00:00.000Z','USD',now],
+    ['posthog.daily_usage_event_count_in_period','product/product_analytics','0',date,'2026-11-28T00:00:00.000Z',undefined,now],
+    ['posthog.daily_usage_event_count_in_period','project/12','6',date,'2026-11-28T00:00:00.000Z',undefined,now],
+    ['posthog.daily_usage_event_count_in_period','project/17','10',date,'2026-11-28T00:00:00.000Z',undefined,now]
   ])
+  assert.deepEqual((await mapCostRecords('posthog','fixture',page.observations)).map(record => record.metricId),['posthog.daily_spend'])
 })
 
 test('PostHog never presents a project-scoped result as an organization total', async () => {
   const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
     if (route === 'spend/') return new Response(null,{status:403})
+    assert.equal(route,'spend/timeseries/')
     assert.ok(url.searchParams.has('breakdowns'))
     return Response.json({count:1,next:null,previous:null,results:[series(date,'12')]})
   }))
   assert.deepEqual(page.observations.map(p => p.metricId),['posthog.daily_project_spend'])
   assert.equal(page.error,'unauthorized')
+  assert.deepEqual(page.sources?.filter(source => source.id.endsWith('_usage')), [
+    {id:'daily_usage',status:'unavailable',error:'unauthorized'},
+    {id:'project_usage',status:'unavailable',error:'unauthorized'}
+  ])
+})
+
+test('PostHog project usage respects the history budget without replacing cost or organization usage', async () => {
+  for (const finalCount of [5,6]) {
+    const reads: string[] = []
+    const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
+      reads.push(route)
+      if (route === 'spend/') return Response.json(spend)
+      if (url.searchParams.get('breakdowns') === '["type"]') return Response.json({count:1,next:null,results:[usageSeries(date)]})
+      if (!url.searchParams.has('breakdowns')) return Response.json({count:1,next:null,results:[series(date)]})
+      const usage = route === 'usage/timeseries/'
+      const count = usage ? finalCount : 8
+      const current = Number(url.searchParams.get('cursor') ?? '1')
+      const next = new URL(url)
+      next.searchParams.set('cursor',String(current+1))
+      return Response.json({count,next:current === count ? null : next,
+        results:[usage ? usageSeries(date,String(current)) : series(date,String(current))]})
+    }))
+    assert.equal(reads.length,16)
+    assert.equal(page.observations.filter(point=>point.metricId === 'posthog.daily_project_spend').length,8)
+    assert.equal(page.observations.filter(point=>point.metricId === 'posthog.daily_usage_event_count_in_period').length,
+      finalCount === 5 ? 6 : 1)
+    assert.deepEqual(page.sources?.find(source=>source.id === 'project_usage'),finalCount === 5
+      ? {id:'project_usage',status:'available'} : {id:'project_usage',status:'unavailable',error:'response_too_large'})
+  }
+})
+
+test('PostHog keeps usage and spend evidence independent across report failures', async () => {
+  const retry = 'Tue, 01 Dec 2026 00:00:00 GMT'
+  const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
+    if (route === 'spend/') return Response.json(spend)
+    if (route === 'usage/timeseries/' && url.searchParams.get('breakdowns') === '["type","team"]') {
+      return new Response(null,{status:429,headers:{'Retry-After':retry}})
+    }
+    if (route === 'usage/timeseries/') return Response.json({count:1,next:null,results:[usageSeries(date)]})
+    if (url.searchParams.has('breakdowns')) return Response.json({count:0,next:null,results:[]})
+    return Response.json({count:1,next:null,results:[series(date)]})
+  }))
+  assert.equal(page.error,'rate_limited')
+  assert.equal(page.retryAt,Date.parse(retry))
+  assert.deepEqual(page.observations.map(point=>point.metricId),['posthog.daily_spend','posthog.daily_usage_event_count_in_period'])
+})
+
+test('PostHog waits for native usage reporting through the requested UTC date', async () => {
+  for (const usage_reported_through of ['2026-11-26','2026-12-01',null,undefined]) {
+    const routes: string[] = []
+    const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
+      routes.push(route)
+      if (route === 'spend/') return Response.json({...spend,usage_reported_through})
+      if (route === 'usage/timeseries/') return Response.json({count:1,next:null,results:[usageSeries(date)]})
+      return url.searchParams.has('breakdowns') ? Response.json({count:0,next:null,results:[]})
+        : Response.json({count:1,next:null,results:[series(date)]})
+    }))
+    assert.ok(!routes.includes('usage/timeseries/'))
+    assert.deepEqual(page.observations.map(point=>point.metricId),['posthog.daily_spend'])
+    assert.deepEqual(page.sources?.filter(source=>source.id.endsWith('_usage')),[
+      {id:'daily_usage',status:'no_data'},{id:'project_usage',status:'no_data'}
+    ])
+  }
 })
 
 test('PostHog retains independently reported spend when a billing cycle has not synced both bounds', async () => {
@@ -258,6 +343,7 @@ test('PostHog refuses incomplete or changing project counts without dropping the
   for (const counts of [[3],[3,2],[1,2]]) {
     const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
       if (route === 'spend/') return Response.json(spend)
+      if (route === 'usage/timeseries/') return Response.json({count:0,next:null,results:[]})
       if (!url.searchParams.has('breakdowns')) return Response.json({count:1,next:null,results:[series(date)]})
       const index = url.searchParams.has('cursor') ? 1 : 0
       const next = new URL(url)
@@ -296,6 +382,7 @@ test('PostHog does not date current product caps with a closed or future spend c
 test('PostHog refuses an incomplete organization series while keeping a complete project series', async () => {
   const page = await syncProviderPage('posthog',credentials,history,api((route,url) => {
     if (route === 'spend/') return Response.json(spend)
+    if (route === 'usage/timeseries/') return Response.json({count:0,next:null,results:[]})
     return Response.json(url.searchParams.has('breakdowns')
       ? {count:1,next:null,results:[series(date,'18')]} : {count:1,next:null,results:[]})
   }))

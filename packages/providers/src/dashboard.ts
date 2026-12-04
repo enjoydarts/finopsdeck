@@ -4,8 +4,12 @@ import {
 import {findProvider} from './catalog.ts'
 import {findProviderContract} from './provider-contract.ts'
 import {clickHouseCloudMetrics} from '../clickhouse_cloud/metrics.ts'
+import {posthogHistoryMetrics} from '../posthog/history-meters.ts'
 
 const layouts = new Map<string, ProviderDashboardLayout>([
+  ['posthog',{
+    sections:[{id:'usage',label:'usage',metricIds:posthogHistoryMetrics.map(([key]) => 'posthog.' + key)}]
+  }],
   ['dataforseo',{
     sections:[{id:'billing',label:'billing',metricIds:[
       'dataforseo.daily_task_reported_cost','dataforseo.daily_spend','dataforseo.minute_spend'

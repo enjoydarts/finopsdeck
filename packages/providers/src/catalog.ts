@@ -21,6 +21,7 @@ import { hetznerMetrics } from '../hetzner/definition.ts'
 import { mailgunOrigins } from '../../plugin-sdk/src/mailgun.ts'
 import { mailgunMaxRequests } from '../mailgun/adapter.ts'
 import {brevoMetrics} from '../brevo/definition.ts'
+import {posthogHistoryMetrics} from '../posthog/history-meters.ts'
 import {postmarkMetrics} from '../postmark/definition.ts'
 import {resendDefinition} from '../resend/definition.ts'
 import {deepseekMetrics} from '../deepseek/definition.ts'
@@ -141,7 +142,7 @@ export const providerCatalog: readonly Manifest[] = [
       ['current_period_spend','money','cost'],['current_period_spend_after_discount','money','gauge'],
       ['product_spend','money','gauge'],['product_spend_limit','money','limit'],['product_next_period_spend_limit','money','limit'],
       ['daily_spend','money','cost'],['daily_project_spend','money','cost'],
-      ['native_product_usage','count','gauge'],['native_product_usage_limit','count','limit']]
+      ['native_product_usage','count','gauge'],['native_product_usage_limit','count','limit'],...posthogHistoryMetrics]
   }),
   manifest({
     id:'clickhouse_cloud',name:'ClickHouse Cloud',category:'database',

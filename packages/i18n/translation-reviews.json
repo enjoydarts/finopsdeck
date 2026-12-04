@@ -1,6 +1,6 @@
 {
   "core": {
-    "revision": "1a7c8c36ad338df5191e1346b6d0199a5c1ab87ab70314e066e64788ba9d91ce",
+    "revision": "8c421ee13a8598719f689aeb5c1d0eb6b58408b5653481733b12ae6862010663",
     "locales": [
       "de",
       "es",
@@ -560,7 +560,7 @@
     ]
   },
   "provider/posthog": {
-    "revision": "2d6a6e0c1cdfc6a514038dcbfa80c86056bcf4492f94968bbd6f9608d2b50afc",
+    "revision": "1c7468654f08c6a385e7b427c09cc51464a1be1bfa675b43831aee751118d4ca",
     "locales": [
       "de",
       "es",

@@ -474,6 +474,11 @@ function metadata(provider: Manifest, metric: Metric): MetricMetadata {
       aggregation:issued ? 'sum' : 'last',history:issued}
   }
   if (provider.id === 'posthog') {
+    if (key.startsWith('daily_usage_')) {
+      return {...fallback,grain:'daily',scope:'resource',history:true,semantic:'delta',
+        aggregation:metric.unit === 'money' ? 'none' : 'sum',
+        sourceDocsUrl:'https://posthog.com/docs/api/billing-5#retrieve-billing-usage-timeseries'}
+    }
     if (key === 'native_product_usage' || key === 'native_product_usage_limit') {
       return {...fallback,scope:'resource',
         sourceDocsUrl:'https://posthog.com/docs/api/billing-5#retrieve-billing-usage-summary',
@@ -831,8 +836,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
     else if (source && source.status !== 'unavailable') states.historicalUsage = 'supported'
     else if (source?.error === 'unauthorized') states.historicalUsage = 'permission_required'
   }
-  if (id === 'posthog' && page.sources?.some(source => source.id === 'native_usage' && source.error === 'unauthorized')) {
-    states.usage = 'permission_required'
+  if (id === 'posthog') {
+    if (page.sources?.some(source => source.id === 'native_usage' && source.error === 'unauthorized')) states.usage = 'permission_required'
+    if (kind === 'history') {
+      const sources = page.sources?.filter(({id}) => ['daily_usage','project_usage','daily_spend','project_spend'].includes(id)) ?? []
+      if (sources.length && sources.every(source => source.error === 'unauthorized')) states.historicalUsage = 'permission_required'
+    }
   }
   for (const key of capabilityKeys) {
     const keys = billingSources[id]?.[key]
@@ -932,6 +941,12 @@ export function discoverConnectionCapabilities(id: string,page: CollectionPage,k
         states.resources='supported'
         if (kind==='history') states.historicalUsage='supported'
       }
+      continue
+    }
+    if (id === 'posthog' && point.metricId.startsWith('posthog.daily_usage_')) {
+      states.usage = 'supported'
+      states.historicalUsage = 'supported'
+      states.resources = 'supported'
       continue
     }
     const creditCounter = id === 'openrouter' && (point.metricId === 'openrouter.credits_purchased' || point.metricId === 'openrouter.credits_used') ||

@@ -59,7 +59,7 @@ import { installationTransferCleanup } from './workspace-installation-transfer.t
 const leaseMilliseconds = 60 * 60 * 1000;
 const manualCooldown = 5 * 60 * 1000;
 const processingSeconds = 60;
-const extendedProcessingProviders = "'aimlapi','aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','dynadot','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','mailtrap','railway','sendgrid','sentry','sumologic','venice'";
+const extendedProcessingProviders = "'aimlapi','aircloud','atlas_cloud','betterstack','brightdata','dataforseo','deepseek','dnsimple','dynadot','fal','gitlab','hanzo','heroku','leaseweb','matmul_cloud','mistral','novita','mailtrap','posthog','railway','sendgrid','sentry','sumologic','venice'";
 export const collectionRetrySeconds = 90;
 
 export interface CollectionJob {
