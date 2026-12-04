@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "Ne pas surveiller GitHub",
   "alertRules.githubAnomalyInvalid": "Sélectionnez une connexion GitHub compatible ou désactivez la surveillance.",
   "alertRules.githubAnomalyDescription": "Choisissez une connexion dont les données de facturation GitHub sont vérifiées pour un compte personnel ou une organisation connectée via une application GitHub. La collecte régulière vérifie les frais nets d’utilisation enregistrés en USD pour le jour précédent en UTC. Le réglage des notifications d’anomalie ci-dessus contrôle leur envoi.",
+  "alertRules.githubProductMonitoring": "Surveiller les dépenses par produit GitHub",
+  "alertRules.githubProductMonitoringDescription": "Expérimental. Utilise les frais nets quotidiens exacts en USD issus des données de facturation GitHub enregistrées. L’analyse couvre les jours comptant jusqu’à 16 produits.",
   "alertRules.openAIAnomalyConnection": "Connexion OpenAI à surveiller",
   "alertRules.openAIAnomalyNone": "Ne pas surveiller OpenAI",
   "alertRules.openAIAnomalyInvalid": "Sélectionnez une connexion OpenAI disponible ou désactivez la surveillance.",

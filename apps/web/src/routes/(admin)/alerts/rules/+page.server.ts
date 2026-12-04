@@ -39,6 +39,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     moonshotConnectionId,
     moonshotChoices: moonshotConnections.map(({ id, label }) => ({ id, label })),
     githubConnectionId: github.connectionId,
+    githubProductEnabled: github.productEnabled,
     githubChoices: github.choices,
     openaiConnectionId: openai.connectionId,
     openaiChoices: openai.choices,
@@ -60,9 +61,23 @@ export const actions: Actions = {
   saveGitHubAnomaly: async ({ locals, request }) => {
     const form = await readForm(request, locals.locale);
     const [submitted, ...duplicates] = form.getAll('githubConnection');
-    const selection = z.union([z.literal(''), z.uuid()]).safeParse(submitted);
+    const [productField, ...duplicateProductFields] = form.getAll('githubProductField');
+    const [product, ...duplicateProducts] = form.getAll('githubProductEnabled');
+    const [productConnection, ...duplicateProductConnections] = form.getAll('githubProductConnection');
+    const connection = z.union([z.literal(''), z.uuid()]);
+    const productScope = connection.optional().safeParse(productConnection);
+    if (duplicateProductFields.length || duplicateProducts.length || duplicateProductConnections.length || !productScope.success ||
+      (productField !== undefined && productField !== '1') ||
+      (product !== undefined && (productField !== '1' || product !== '1')) ||
+      (productConnection !== undefined && productField !== '1')) {
+      return fail(400, { error: 'error.invalidForm' as const });
+    }
+    const selection = connection.safeParse(submitted);
+    // Before hydration, the checked value still belongs to the connection shown when the form loaded.
+    const productEnabled = productField === '1' ? product === '1' &&
+      (productScope.data === undefined || productScope.data.toLowerCase() === selection.data?.toLowerCase()) : undefined;
     if (duplicates.length || !selection.success ||
-      !await setGitHubCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null)) {
+      !await setGitHubCostAnomalyConnection(locals.env.DB, selection.data.toLowerCase() || null, undefined, productEnabled)) {
       return fail(400, { error: 'alertRules.githubAnomalyInvalid' as const });
     }
     return { success: 'settings.saved' as const };

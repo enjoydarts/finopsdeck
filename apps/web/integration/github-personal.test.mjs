@@ -80,8 +80,9 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
       if (id === 789 && url.pathname.endsWith('/usage/summary')) {
         const {year,month,day} = timePeriod;
         const date = [year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
-        const amount = await db.prepare('SELECT amount FROM fixture_github_daily_costs WHERE date=?').bind(date).first('amount');
-        if (amount !== null) usageItems = [{product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:amount}];
+        const entry = await db.prepare('SELECT amount,packages FROM fixture_github_daily_costs WHERE date=?').bind(date).first();
+        if (entry?.amount != null) usageItems.push({product:'Actions',sku:'actions_linux',unitType:'minutes',netAmount:entry.amount});
+        if (entry?.packages != null) usageItems.push({product:'Packages',sku:'packages_storage',unitType:'gb-hours',netAmount:entry.packages});
       } else if (apiKey === 'fixture-comparison-token') {
         if (url.pathname.endsWith('/ai_credit/usage')) {
           usageItems = [{product:'Copilot',sku:'AI Credit',unitType:'ai-credits',netAmount:1000}];
@@ -132,7 +133,7 @@ test('GitHub personal wizard and saved cost evidence isolate verified accounts',
     await DB.batch([
       DB.prepare('CREATE TABLE fixture_github_requests (path TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_github_deliveries (message TEXT NOT NULL)'),
-      DB.prepare('CREATE TABLE fixture_github_daily_costs (date TEXT PRIMARY KEY, amount TEXT)'),
+      DB.prepare('CREATE TABLE fixture_github_daily_costs (date TEXT PRIMARY KEY, amount TEXT, packages TEXT)'),
       DB.prepare('CREATE TABLE fixture_github_clock (at_ms INTEGER NOT NULL)'),
       DB.prepare('INSERT INTO fixture_github_clock VALUES (?)').bind(Date.parse(fixtureNow))
     ]);
@@ -233,8 +234,8 @@ async function assertAutomaticCostIncidents(db, worker, request, submit, cookie,
   const openingDay = '2026-12-03';
   const spike = '12.000000000000000003';
   const baseline = ['2026-11-26','2026-11-27','2026-11-28','2026-11-29','2026-11-30','2026-12-01','2026-12-02'];
-  const future = Date.parse('2027-01-01T00:00:00Z');
-  const setCost = db.prepare('INSERT OR REPLACE INTO fixture_github_daily_costs VALUES (?,?)');
+  const future = Date.parse('2027-02-01T00:00:00Z');
+  const setCost = db.prepare('INSERT OR REPLACE INTO fixture_github_daily_costs (date,amount) VALUES (?,?)');
   await db.batch([
     ...baseline.map(date => setCost.bind(date,'2')),
     setCost.bind(openingDay,spike),
@@ -445,6 +446,69 @@ async function assertAutomaticCostIncidents(db, worker, request, submit, cookie,
   assert.deepEqual(await assessed(),[{billing_account_key:payer,last_assessed_day:'2026-12-06'}]);
   assert.deepEqual((await incidents()).map(row=>row.id),[incident.id],'a history correction invalidates the pending snapshot');
   assert.equal((await deliveries()).length,1);
+
+  const productDay = '2027-01-10';
+  const productBaseline = ['2027-01-03','2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09'];
+  const setProducts = db.prepare('INSERT INTO fixture_github_daily_costs (date,amount,packages) VALUES (?,?,?)');
+  await db.batch([
+    db.prepare('UPDATE sessions SET expires_at=?').bind(future),
+    ...productBaseline.map(date=>setProducts.bind(date,'2','38')),
+    setProducts.bind(productDay,spike,'27.999999999999999997'),
+    setProducts.bind('2027-01-11','0','40'),
+    setProducts.bind('2027-01-12','0','40')
+  ]);
+  await setClock('2027-01-10T12:00:00.000Z');
+  await action('/alerts/rules?/saveGitHubAnomaly',{
+    githubConnection:peer,githubProductField:'1',githubProductEnabled:'1'
+  });
+  assert.match(await browser('/alerts/rules'),/name="githubProductEnabled"[^>]*checked/);
+  for (const date of productBaseline) await importDay(peer,'2027-01-10T12:05:00.000Z',date);
+  const productIncidents = () => rows(`SELECT id,connection_id AS connection,billing_account_key AS payer,
+    github_product_id AS product,opening_assessment AS assessment,healthy_days AS healthyDays,resolved_day AS resolvedDay,
+    acknowledged_at AS acknowledgedAt FROM cost_anomaly_incidents WHERE github_product_id IS NOT NULL ORDER BY opened_day,id`);
+  assert.deepEqual(await productIncidents(),[]);
+  await collect(peer,'2027-01-11T00:05:00.000Z');
+  const beforeProductAssessment = await readCount();
+  await runCron('2027-01-11T00:10:00.000Z');
+  const [product,...extras] = await productIncidents();
+  assert.ok(product,'a product spike opens even when the account total remains stable');
+  assert.deepEqual(extras,[]);
+  assert.equal((await incidents()).length,1,'the stable account total did not open another incident');
+  assert.deepEqual([product.connection,product.payer,product.product],[peer,payer,'product/actions']);
+  const productAssessment = JSON.parse(product.assessment);
+  assert.deepEqual([productAssessment.kind,productAssessment.observed,productAssessment.expected,productAssessment.delta],
+    ['spike',spike,'2','10.000000000000000003']);
+  const productPath = '/costs?incident='+product.id+'#cost-anomaly-'+product.id;
+  const productRow = (await browser(productPath)).match(new RegExp('<tr\\b[^>]*id="cost-anomaly-'+product.id+'"[^>]*>[\\s\\S]*?</tr>'))?.[0] ?? '';
+  assert.match(productRow,/Product · Actions/);
+  assert.ok(productRow.includes('githubConnection='+peer+'&amp;githubDate='+productDay));
+  const productAttention = 'data-attention-id="anomaly:'+product.id+'"';
+  assert.ok((await browser('/')).includes(productAttention));
+  await runCron('2027-01-11T00:15:00.000Z');
+  assert.equal(await readCount(),beforeProductAssessment,'product review and delivery read no upstream evidence');
+  assert.deepEqual(await notices(),[{incident:product.id,state:'sent'}]);
+  const productDelivery = (await deliveries())[1].message;
+  assert.match(productDelivery,/Product · Actions/);
+  assert.ok(productDelivery.replaceAll(',','').includes(spike));
+  assert.ok(productDelivery.includes(origin+productPath));
+  await action('/costs?/acknowledgeAnomaly&incident='+product.id,{id:product.id});
+  assert.ok((await productIncidents())[0].acknowledgedAt);
+  assert.ok(!(await browser('/')).includes(productAttention));
+  for (const [received,healthyDays,expected] of [['2027-01-12',1,null],['2027-01-13',2,'2027-01-12']]) {
+    await collect(peer,received+'T00:05:00.000Z');
+    await runCron(received+'T00:10:00.000Z');
+    const [row] = await productIncidents();
+    assert.deepEqual([row.id,row.healthyDays,row.resolvedDay],[product.id,healthyDays,expected]);
+    await collect(peer,received+'T05:05:00.000Z');
+    await runCron(received+'T05:10:00.000Z');
+  }
+  await action('/alerts/rules?/saveGitHubAnomaly',{
+    githubConnection:primary,githubProductField:'1',githubProductEnabled:'1'
+  });
+  await collect(primary,'2027-01-13T05:15:00.000Z');
+  assert.deepEqual(await pending(),[],'a second credential cannot repeat a product assessment on the same payer-day');
+  assert.equal((await productIncidents()).length,1);
+  assert.equal((await deliveries()).length,2);
 }
 
 async function assertBillingCoverage(db, request, cookie, connectionId, origin) {

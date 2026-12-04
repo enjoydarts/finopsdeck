@@ -32,6 +32,7 @@ const maxDayBytes = 16 * 1024;
 const maxReadBytes = 512 * 1024;
 const maxSkuReadBytes = 128 * 1024;
 const maxSkuReadEntries = 1024;
+const maxProductPeersPerDay = 4;
 const maxComparisonDays = 64;
 const encoder = new TextEncoder();
 const validInstant = (value: string) => Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -126,10 +127,10 @@ function productDetails(points: readonly ProviderObservation[], account: Provide
 }
 
 function summaryLedgerRecord(alias: string) {
-  return `${alias}.metric_id = '${meteredMetric}' AND ${alias}.resource_id IS NULL
-    AND ${alias}.scope = 'account' AND ${alias}.grain = 'daily' AND ${alias}.mapping_version = 'github/1'
-    AND ${alias}.source_type = 'provider_api' AND ${alias}.source_revision IS NULL
-    AND ${alias}.billing_currency = 'USD' AND ${alias}.completeness = 'complete' AND ${alias}.billed_cost IS NULL`;
+  return `((${alias}.metric_id = '${meteredMetric}' AND ${alias}.resource_id IS NULL)
+    AND (${alias}.scope = 'account' AND ${alias}.grain = 'daily' AND ${alias}.mapping_version = 'github/1')
+    AND (${alias}.source_type = 'provider_api' AND ${alias}.source_revision IS NULL)
+    AND (${alias}.billing_currency = 'USD' AND ${alias}.completeness = 'complete' AND ${alias}.billed_cost IS NULL))`;
 }
 
 export async function githubCostProductReceiptWrites(db:D1Database,job:Job,records:readonly CostRecord[],
@@ -178,7 +179,7 @@ export async function githubCostProductReceiptWrites(db:D1Database,job:Job,recor
       observedAt,periodStart,periodEnd,record.billingAccountKey,record.reportedCost,payer.sourceRef,...(job.historyDate ? [job.historyDate] : []))];
 }
 
-function readProducts(details:string,expectedAmount:string): Product[] | null {
+export function readGitHubProductDetails(details:string,expectedAmount:string): Product[] | null {
   try {
     const stored:unknown = JSON.parse(details);
     if (!Array.isArray(stored) || !stored.length || stored.length > maxProducts) return null;
@@ -220,7 +221,7 @@ function readSkuEvidence(details:string,expectedAmount:string): GitHubSkuEvidenc
   }
 }
 
-const activePersonalSkuDay = `NOT EXISTS (
+const activePersonalReceiptDay = `NOT EXISTS (
   SELECT 1 FROM cost_records absent INDEXED BY cost_records_github_personal_absence_payer
   JOIN connections owner ON owner.id = absent.connection_id AND owner.provider_id = 'github'
   WHERE ${githubPersonalAbsence('absent')}
@@ -232,40 +233,59 @@ const activePersonalSkuDay = `NOT EXISTS (
     AND absent.source_record_key IN (${githubPersonalMarkerKey('absent')},${githubPersonalMarkerKey('absent',true)})
 )`;
 
-function activeSkuReceipt(organization:boolean) {
+function activePeerReceipt(organization:boolean,field:'details'|'sku_evidence',through:string,receiptAlias='p') {
   const index = organization ? 'cost_records_github_organization_payer_day' : 'cost_records_github_personal_charge_payer';
   const payerEvidence = organization ? organizationEvidence('peer') : `peer.source_ref = '${githubPersonalSummaryUrl}'`;
   // The organization ledger predicate already checks amount revisions across credentials.
   // A newer personal receipt can change the SKU split while keeping the same net total.
-  const observation = organization ? 'peer.observed_at = m.observed_at AND peer.reported_cost = m.reported_cost'
-    : `peer.observed_at BETWEEN m.observed_at AND ?7
+  const accountGuardsRevision = organization && field === 'sku_evidence';
+  const observation = accountGuardsRevision ? 'peer.observed_at = m.observed_at AND peer.reported_cost = m.reported_cost'
+    : `peer.observed_at BETWEEN m.observed_at AND ${through}
       AND peer.observed_at = strftime('%Y-%m-%dT%H:%M:%fZ',peer.observed_at,'+0 days')
-      AND ${canonicalGitHubLedgerAmount('peer')}`;
-  const contraryAmount = organization ? '' : 'peer.observed_at > m.observed_at OR peer.reported_cost <> m.reported_cost OR ';
-  return `NOT EXISTS (
-    SELECT 1 FROM cost_records peer INDEXED BY ${index}
-    JOIN connections owner ON owner.id = peer.connection_id AND owner.provider_id = 'github'
-    WHERE ${summaryLedgerRecord('peer')} AND ${payerEvidence}
-      AND peer.billing_account_key = m.billing_account_key AND peer.source_record_key = m.source_record_key
-      AND peer.charge_period_start = m.charge_period_start AND peer.charge_period_end = m.charge_period_end
-      AND peer.connection_id <> m.connection_id AND ${observation}
-      AND (${contraryAmount}EXISTS (
-        SELECT 1 FROM github_cost_product_receipts other WHERE other.connection_id = peer.connection_id
-          AND other.source_record_key = peer.source_record_key AND other.observed_at = peer.observed_at
-          AND (other.sku_evidence IS NOT p.sku_evidence OR other.details = '[]')
-      ))
+      AND (${canonicalGitHubLedgerAmount('peer')})`;
+  const disagreement = field === 'details' ? `other.details IS NOT ${receiptAlias}.details`
+    : "other.sku_evidence IS NOT p.sku_evidence OR other.details = '[]'";
+  const contraryAmount = accountGuardsRevision ? '' : 'peer.observed_at > m.observed_at OR peer.reported_cost <> m.reported_cost OR ';
+  const peers = `FROM cost_records peer INDEXED BY ${index}
+    JOIN connections owner ON owner.id = peer.connection_id AND owner.provider_id = 'github'`;
+  const sameDay = `(${summaryLedgerRecord('peer')} AND ${payerEvidence})
+    AND (peer.billing_account_key = m.billing_account_key AND peer.source_record_key = m.source_record_key)
+    AND (peer.charge_period_start = m.charge_period_start AND peer.charge_period_end = m.charge_period_end)
+    AND (peer.connection_id <> m.connection_id AND (${observation}))`;
+  const current = `NOT EXISTS (
+    SELECT 1 ${peers}
+    LEFT JOIN github_cost_product_receipts other ON other.connection_id = peer.connection_id
+      AND other.source_record_key = peer.source_record_key AND other.observed_at = peer.observed_at
+    WHERE ${sameDay} AND (${contraryAmount}(other.source_record_key IS NOT NULL AND (${disagreement})))
   )`;
+  // Bound raw product detail comparisons before reading any peer's split.
+  return field === 'details' ? `(CASE WHEN EXISTS (SELECT 1 ${peers} WHERE ${sameDay}
+    LIMIT 1 OFFSET ${maxProductPeersPerDay}) THEN 0 ELSE ${current} END)` : current;
+}
+
+// Account proof selects the UTC day, verified payer, canonical key and complete amount.
+// This indexed lookup additionally ties the selected split to that ledger revision.
+export function githubScheduledProductReceiptSql(organization:boolean,key:string,at:string,connectionId:string,
+  payer:string,through:string,amount?:string) {
+  return `SELECT productReceipt.details FROM cost_records m
+    JOIN github_cost_product_receipts productReceipt ON productReceipt.connection_id=m.connection_id
+      AND productReceipt.source_record_key=m.source_record_key AND productReceipt.observed_at=m.observed_at
+    WHERE m.connection_id=${connectionId} AND m.source_record_key=${key} AND m.observed_at=${at}
+      AND m.billing_account_key=${payer} AND m.source_ref='${organization ? githubOrganizationSummaryUrl : githubPersonalSummaryUrl}'
+      AND ${summaryLedgerRecord('m')} ${amount ? 'AND m.reported_cost='+amount : ''}
+      AND ${activePeerReceipt(organization,'details',through,'productReceipt')}`;
 }
 
 async function loadGitHubReceipts<T>(db:D1Database,connectionId:string,receipts:readonly DailyCostReading[],
   field:'details'|'sku_evidence',parse:(details:string,amount:string) => T[] | null,observedThrough?:string): Promise<T[][]|'too_many'|null> {
   if (!receipts.length) return [];
   const sku = field === 'sku_evidence';
-  if (sku && (observedThrough === undefined || !validInstant(observedThrough))) return null;
+  const bounded = observedThrough !== undefined;
+  if ((sku && !bounded) || (bounded && !validInstant(observedThrough))) return null;
   if (receipts.length > maxComparisonDays || new Set(receipts.map(row => row.sourceRecordKey)).size !== receipts.length ||
       receipts.some(row => row.sourceRecordKey.length > 512 || row.currency !== 'USD' || !validGitHubCostAmount(row.amount) ||
         !validWindow(row.chargeStart,row.chargeEnd,row.observedAt) ||
-        sku && (row.date !== row.chargeStart.slice(0,10) || row.observedAt > observedThrough!))) return null;
+        bounded && (row.date !== row.chargeStart.slice(0,10) || row.observedAt > observedThrough!))) return null;
 
   try {
     const sourceKey: unknown = JSON.parse(receipts[0]!.sourceRecordKey);
@@ -274,9 +294,8 @@ async function loadGitHubReceipts<T>(db:D1Database,connectionId:string,receipts:
     const payer = summaryPayer(resourceId);
     if (!payer || receipts.some(row => row.sourceRecordKey !== recordKey(resourceId,row.chargeStart,row.chargeEnd))) return null;
     const organization = payer.sourceRef === githubOrganizationSummaryUrl;
-    const bounded = (organization || sku) && observedThrough !== undefined;
     const activeDay = organization ? 'AND '+activeGitHubOrganizationLedgerDay(bounded ? '?7' : undefined,'m')
-      : sku ? 'AND '+activePersonalSkuDay : '';
+      : bounded ? 'AND '+activePersonalReceiptDay : '';
     const query = `WITH requested AS (
         SELECT CAST(key AS INTEGER) AS position,value ->> 0 AS source_key,value ->> 1 AS observed_at,
           value ->> 2 AS starts,value ->> 3 AS ends,value ->> 4 AS amount FROM json_each(?1)
@@ -287,7 +306,8 @@ async function loadGitHubReceipts<T>(db:D1Database,connectionId:string,receipts:
           AND m.source_ref = ?5 AND m.billing_account_key = ?6 AND ${summaryLedgerRecord('m')} ${activeDay}
         JOIN github_cost_product_receipts p ON p.connection_id = m.connection_id
           AND p.source_record_key = m.source_record_key AND p.observed_at = m.observed_at
-        ${sku ? `WHERE (p.sku_evidence ->> 0) = q.observed_at AND p.details <> '[]' AND ${activeSkuReceipt(organization)}` : ''}
+          ${sku ? "AND (p.sku_evidence ->> 0) = q.observed_at AND p.details <> '[]'" : ''}
+        ${bounded ? `WHERE ${activePeerReceipt(organization,field,'?7')}` : ''}
       ), size AS (
         SELECT COUNT(*) AS rows,SUM(length(CAST(details AS BLOB))) AS bytes
           ${sku ? ',SUM(json_array_length(details)) AS entries' : ''} FROM matched
@@ -320,7 +340,7 @@ async function loadGitHubReceipts<T>(db:D1Database,connectionId:string,receipts:
 
 export async function loadGitHubCostProducts(db:D1Database,connectionId:string,
   receipts:readonly DailyCostReading[],observedThrough?:string): Promise<Product[][]|null> {
-  const rows = await loadGitHubReceipts(db,connectionId,receipts,'details',readProducts,observedThrough);
+  const rows = await loadGitHubReceipts(db,connectionId,receipts,'details',readGitHubProductDetails,observedThrough);
   return rows === 'too_many' ? null : rows;
 }
 

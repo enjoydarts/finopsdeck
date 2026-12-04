@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "不监控 GitHub",
   "alertRules.githubAnomalyInvalid": "请选择符合监控条件的 GitHub 连接，或关闭监控。",
   "alertRules.githubAnomalyDescription": "请选择一个具有已验证 GitHub 计费数据的连接，可选择个人账户或通过 GitHub App 接入的组织。定期采集会检查已保存的 UTC 前一日净计量费用（USD）。是否发送通知由上方的异常通知设置决定。",
+  "alertRules.githubProductMonitoring": "监控 GitHub 各产品的支出",
+  "alertRules.githubProductMonitoringDescription": "实验功能。使用已保存的 GitHub 账单数据中准确的每日净费用（USD）。检查产品数量不超过 16 项的日期。",
   "alertRules.openAIAnomalyConnection": "要监控的 OpenAI 连接",
   "alertRules.openAIAnomalyNone": "不监控 OpenAI",
   "alertRules.openAIAnomalyInvalid": "请选择可用的 OpenAI 连接，或关闭监控。",

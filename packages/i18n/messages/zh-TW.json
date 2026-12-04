@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "不監控 GitHub",
   "alertRules.githubAnomalyInvalid": "請選擇符合監控條件的 GitHub 連線，或關閉監控。",
   "alertRules.githubAnomalyDescription": "請選擇一個已驗證 GitHub 計費資料的連線，可選擇個人帳戶或透過 GitHub App 連線的組織。定期收集會檢查已儲存的 UTC 前一日淨計量費用（USD）。是否傳送通知由上方的異常通知設定決定。",
+  "alertRules.githubProductMonitoring": "監控 GitHub 各產品的支出",
+  "alertRules.githubProductMonitoringDescription": "實驗功能。使用已儲存的 GitHub 帳務資料中精確的每日淨費用（USD）。檢查產品數量不超過 16 項的日期。",
   "alertRules.openAIAnomalyConnection": "要監控的 OpenAI 連線",
   "alertRules.openAIAnomalyNone": "不監控 OpenAI",
   "alertRules.openAIAnomalyInvalid": "請選擇可用的 OpenAI 連線，或關閉監控。",

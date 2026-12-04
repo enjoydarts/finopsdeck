@@ -12,10 +12,15 @@ export function moonshotAnomalyEvidenceHref(connectionId: string, openedDay: str
   return '/costs?' + query + '#moonshot-cost-anomaly-title';
 }
 
-export function githubAnomalyEvidenceHref(connectionId: string, openedDay: string): string {
+export function isGitHubProductFocusId(value: string): boolean {
+  return value.length <= 2048 && /^product\/(?:[A-Za-z0-9_!~*'().-]|%[A-F0-9]{2})+$/.test(value);
+}
+
+export function githubAnomalyEvidenceHref(connectionId: string, openedDay: string, productId?: string): string {
   const query = new URLSearchParams({
     githubAnomaly: '1', githubConnection: connectionId, githubDate: openedDay
   });
+  if (productId && isGitHubProductFocusId(productId)) query.set('githubProduct',productId);
   return '/costs?' + query + '#github-cost-anomaly-title';
 }
 

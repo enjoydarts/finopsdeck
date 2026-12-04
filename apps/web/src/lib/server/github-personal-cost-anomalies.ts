@@ -1,3 +1,4 @@
+import { githubScheduledProductOptIn, loadGitHubScheduledProducts, type GitHubScheduledProducts } from './github-product-anomaly-evidence.ts';
 import { evaluateDailyCostAnomaly, type DailyCostAnomaly } from '../../../../../packages/pricing/src/anomalies.ts';
 import { subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { githubOrganizationSummaryUrl, githubPersonalSummaryUrl } from '../../../../../packages/providers/github/billing.ts';
@@ -51,7 +52,8 @@ export function githubPersonalCostAnomalyDate(value:unknown,now:Date):string|nul
   return historyDate(date) && date >= '0000-01-29' && date <= latest ? date : null;
 }
 
-async function assessProducts(db:D1Database,connectionId:string,account:DailyCostAnomaly,readings:DailyCostReading[], observedThrough:string):
+async function assessProducts(db:D1Database,connectionId:string,account:DailyCostAnomaly,readings:DailyCostReading[],
+  observedThrough:string,focusedProduct?:string):
 Promise<GitHubPersonalCostAnomalySeries['details']> {
   if (account.kind === 'unavailable') return {state:'not_applicable',products:null};
   const eligible = readings.filter(({amount}) => !amount.startsWith('-'));
@@ -72,6 +74,7 @@ Promise<GitHubPersonalCostAnomalySeries['details']> {
     if (assessment.kind !== 'normal') findings.push({id,label,assessment});
   }
   findings.sort((a,b) => {
+    if (focusedProduct && (a.id===focusedProduct || b.id===focusedProduct)) return a.id===focusedProduct ? -1 : 1;
     const diff = subtractDecimal(b.assessment.delta!,a.assessment.delta!);
     return diff === '0' ? a.id.localeCompare(b.id) : diff.startsWith('-') ? -1 : 1;
   });
@@ -95,18 +98,18 @@ function anomalyRange(requested:string|undefined,now:Date) {
   return {start,end,candidateDate:date,observedThrough:now.toISOString()};
 }
 
-type ReviewSelection = {connectionId?:string;date?:string};
+type ReviewSelection = {connectionId?:string;date?:string;focusedProduct?:string};
 type ReviewEvidence = DailyCostEvidenceReport & {candidate?:Pick<GitHubPersonalCostAnomalySeries,'receiptState'|'observedAt'>};
 
 async function buildGitHubAnomalyReport(db:D1Database,{candidateDate:date,observedThrough}:ReturnType<typeof anomalyRange>,
-  evidence:ReviewEvidence,sourceRef:string):Promise<GitHubPersonalCostAnomalyReport> {
+  evidence:ReviewEvidence,sourceRef:string,focusedProduct?:string):Promise<GitHubPersonalCostAnomalyReport> {
   const base = {provider:'github',date,sourceRef,connection:evidence.connection} as const;
   if (evidence.state !== 'ready') return {...base,state:evidence.state,series:[]};
 
   const readings = evidence.rows.map(({date,amount,observedAt}) => ({date,amount,observedAt}));
   const assessment = await assessGitHubCostAccount(db,date,readings);
   const candidate = evidence.candidate ?? {receiptState:'missing',observedAt:null} as const;
-  const details = await assessProducts(db,evidence.connection.id,assessment,evidence.rows,observedThrough);
+  const details = await assessProducts(db,evidence.connection.id,assessment,evidence.rows,observedThrough,focusedProduct);
   return {...base,state:'assessed',series:[{...candidate,readings,assessment,details}]};
 }
 
@@ -117,7 +120,7 @@ export async function loadGitHubPersonalCostAnomalies(db:D1Database,now = new Da
   return buildGitHubAnomalyReport(db,range,evidence,githubPersonalSummaryUrl);
 }
 
-export async function loadGitHubCostAnomalies(db:D1Database,now:Date,{connectionId,date}:ReviewSelection):Promise<GitHubPersonalCostAnomalyReport> {
+export async function loadGitHubCostAnomalies(db:D1Database,now:Date,{connectionId,date,focusedProduct}:ReviewSelection):Promise<GitHubPersonalCostAnomalyReport> {
   const range = anomalyRange(date,now);
   const scope = await githubCostAnalysisScope(db,range.observedThrough,connectionId);
   if (scope.state !== 'selected') return {provider:'github',date:range.candidateDate,state:scope.state,connection:null,series:[],
@@ -125,25 +128,25 @@ export async function loadGitHubCostAnomalies(db:D1Database,now:Date,{connection
   const options = {...range,connectionId:scope.connection.id};
   const organization = Boolean(scope.connection.organization);
   const evidence = organization ? await loadGitHubOrganizationCostEvidence(db,options) : await loadGitHubPersonalCostEvidence(db,options);
-  return buildGitHubAnomalyReport(db,range,evidence,organization ? githubOrganizationSummaryUrl : githubPersonalSummaryUrl);
+  return buildGitHubAnomalyReport(db,range,evidence,organization ? githubOrganizationSummaryUrl : githubPersonalSummaryUrl,focusedProduct);
 }
 
 type IncidentReceipt = {start:string;observedAt:string;sourceKey:string|null;amount:string|null};
 
 export async function loadGitHubPersonalCostIncidentAssessment(db:D1Database,pending:CostAnomalyPending,now:Date):
-Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null}|null> {
+Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|null;products?:GitHubScheduledProducts}|null> {
   const {date,observedThrough,billingAccountKey,reportedCost,sourceRecordKey} = pending;
   const cutoff = now.toISOString();
   if (pending.provider!=='github' || pending.metricId!==githubPersonalMeteredMetric || pending.currency!=='USD' ||
       date!==githubPersonalCostAnomalyDate(undefined,now) || observedThrough>cutoff || !billingAccountKey || !sourceRecordKey ||
       !validGitHubCostAmount(reportedCost) || reportedCost.startsWith('-')) return null;
-  const result = await db.prepare(`WITH ${githubPersonalAnomalySnapshotCtes('?11')} SELECT proof
+  const result = await db.prepare(`WITH ${githubPersonalAnomalySnapshotCtes('?11')} SELECT proof,${githubScheduledProductOptIn} AS productOptIn
     FROM github_snapshot CROSS JOIN cost_anomaly_progress p JOIN connections c ON p.connection_id=c.id
     WHERE p.connection_id=?1 AND p.metric_id=?2 AND p.currency=?3 AND p.pending_day=?4 AND p.pending_generation=?5
       AND p.pending_token=?6 AND p.pending_at=?7 AND p.pending_billing_account_key=?8 AND p.pending_source_record_key=?9
       AND p.pending_reported_cost=?10 AND ${githubPersonalAnomalyEligible}`)
     .bind(pending.connectionId,pending.metricId,pending.currency,date,pending.generation,pending.token,observedThrough,
-      billingAccountKey,sourceRecordKey,reportedCost,cutoff).first<{proof:string|null}>();
+      billingAccountKey,sourceRecordKey,reportedCost,cutoff).first<{proof:string|null;productOptIn:number}>();
   if (!result?.proof) return null;
   const [payer,user,rows]:[string,string,IncidentReceipt[]] = JSON.parse(result.proof);
   if (payer!==billingAccountKey || !await verifiedGitHubPersonalPayer(user,payer)) return null;
@@ -155,5 +158,7 @@ Promise<{account:DailyCostAnomaly;proof:string;previousComparableAmount:string|n
   if (account.kind==='unavailable') return null;
   const previous = new Date(Date.parse(date)-dayMs).toISOString().slice(0,10);
   const previousAmount = readings.find(row=>row.date===previous)?.amount;
-  return {account,proof:result.proof,previousComparableAmount:previousAmount?.startsWith('-') ? null : previousAmount ?? null};
+  const products=result.productOptIn ? await loadGitHubScheduledProducts(db,pending.connectionId,payer,user,
+    rows.map(({start,...row})=>({...row,date:start.slice(0,10)})),account,cutoff) : undefined;
+  return {account,proof:result.proof,...(products && {products}),previousComparableAmount:previousAmount?.startsWith('-') ? null : previousAmount ?? null};
 }

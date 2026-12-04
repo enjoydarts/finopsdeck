@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "Do not monitor GitHub",
   "alertRules.githubAnomalyInvalid": "Select an eligible GitHub connection or turn monitoring off.",
   "alertRules.githubAnomalyDescription": "Choose a connection with verified GitHub billing data for a personal account or an organization connected through a GitHub App. Regular collection checks its saved net metered charges in USD for the previous UTC day. The anomaly notification setting above controls delivery.",
+  "alertRules.githubProductMonitoring": "Monitor GitHub product spending",
+  "alertRules.githubProductMonitoringDescription": "Experimental. Uses exact daily net charges in USD from saved GitHub billing data. Checks days with up to 16 products.",
   "alertRules.openAIAnomalyConnection": "OpenAI connection to monitor",
   "alertRules.openAIAnomalyNone": "Do not monitor OpenAI",
   "alertRules.openAIAnomalyInvalid": "Select an available OpenAI connection or turn monitoring off.",

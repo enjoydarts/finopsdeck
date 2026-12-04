@@ -480,9 +480,11 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     await writeSummary('fixture-renamed',day,amountRows('7655.321000000000000003','-1'));
     await refresh('2026-12-03T14:48:00.000Z');
     assert.deepEqual(await all('SELECT pending_day FROM cost_anomaly_progress WHERE pending_token IS NOT NULL'),[]);
-    const selection = await post('/alerts/rules?/saveGitHubAnomaly',{githubConnection:primary});
+    const selection = await post('/alerts/rules?/saveGitHubAnomaly',{
+      githubConnection:primary,githubProductField:'1',githubProductEnabled:'1'
+    });
     assert.equal(selection.status,200,'a verified App organization is eligible for opt-in');
-    assert.match(await browser('/alerts/rules'),/name="githubConnection"/);
+    assert.match(await browser('/alerts/rules'),/name="githubProductEnabled"[^>]*checked/);
     await backfill(primary,day,'2026-12-03T14:49:00.000Z');
     assert.deepEqual(await all('SELECT pending_day FROM cost_anomaly_progress WHERE pending_token IS NOT NULL'),[]);
     await refresh('2026-12-03T14:50:00.000Z');
@@ -495,6 +497,19 @@ test('GitHub App queues retain and retire exact organization receipts across ver
     const [opened] = await incidents();
     assert.ok(opened);
     assert.deepEqual({...opened,id:undefined},{id:undefined,connection:primary,openedDay:day,healthyDays:0,resolvedDay:null,threshold:'2.25'});
+    const productIncidents = () => all(`SELECT id,connection_id AS connection,billing_account_key AS payer,
+      github_product_id AS product,recovery_threshold AS threshold,opening_assessment AS assessment,
+      healthy_days AS healthyDays,resolved_day AS resolvedDay FROM cost_anomaly_incidents
+      WHERE github_product_id IS NOT NULL`);
+    const [productIncident,...otherProducts] = await productIncidents();
+    assert.deepEqual(otherProducts,[]);
+    assert.deepEqual([productIncident?.connection,productIncident?.payer,productIncident?.product,productIncident?.threshold],
+      [primary,payer,'product/actions','2']);
+    const productOpening = JSON.parse(productIncident.assessment);
+    assert.deepEqual([productOpening.observed,productOpening.expected,productOpening.delta],
+      ['7655.321000000000000003','2','7653.321000000000000003']);
+    assert.deepEqual(await all('SELECT anomaly_incident_id AS incident FROM notification_outbox WHERE state=\'pending\''),
+      [{incident:opened.id}],'the account notification takes precedence over a same-day product notification');
     await cron('2026-12-03T15:00:00.000Z');
     const delivered = await all('SELECT message FROM fixture_deliveries');
     assert.equal(delivered.length,1);
@@ -515,6 +530,9 @@ test('GitHub App queues retain and retire exact organization receipts across ver
       const [incident] = await incidents();
       assert.equal(incident.healthyDays,healthyDays);
       assert.equal(incident.resolvedDay,healthyDays===2 ? reportedDate : null);
+      const [productState] = await productIncidents();
+      assert.deepEqual([productState.id,productState.healthyDays,productState.resolvedDay],
+        [productIncident.id,healthyDays,healthyDays===2 ? reportedDate : null]);
     }
     await writeSummary('fixture-renamed',day,amountRows('4.25'));
     await backfill(primary,day,'2026-12-05T00:10:00.000Z');

@@ -27,13 +27,15 @@
       return incident.scopeKind === 'service' ? 'costChanges.openRouterProvider' : 'costChanges.openRouterModel';
     }
     if (incident.provider === 'cloudflare' && incident.scopeKind === 'resource') return 'costChanges.cloudflareZone';
+    if (incident.provider === 'github' && incident.scopeKind === 'service') return 'costChanges.product';
     return scopeKeys[incident.scopeKind];
   }
 
   function evidenceLink(incident: CostAnomalyIncident) {
     if (incident.provider === 'openrouter') return openRouterAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'moonshot') return moonshotAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
-    if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
+    if (incident.provider === 'github') return githubAnomalyEvidenceHref(incident.connectionId, incident.openedDay,
+      incident.scopeKind === 'service' ? incident.resourceId ?? undefined : undefined);
     if (incident.provider === 'openai') return openAIAnomalyEvidenceHref(incident.connectionId, incident.openedDay);
     if (incident.provider === 'cloudflare') {
       const query = new URLSearchParams({
@@ -85,7 +87,7 @@
                 data-sveltekit-preload-data={incident.provider === 'openrouter' || reportingTimeZone ? 'false' : undefined}>{incident.connectionLabel}</a>
               <span class="table-secondary">{providerText(locale,incident.provider,'name')}</span>
               <span class="table-secondary" id={scopeLabelId}>
-                {t(locale,incidentScopeKey(incident))}{#if resourceLabel} · {resourceLabel}{/if}
+                {t(locale,incidentScopeKey(incident))}{#if resourceLabel}{' · ' + resourceLabel}{/if}
               </span>
             </td>
             <td>

@@ -11,6 +11,8 @@ import { cloudflareAnomalyEligible, cloudflareAnomalyMetric } from './cloudflare
 import type { CloudflareProductAssessment, CloudflareScheduledZones } from './cloudflare-cost-anomalies.ts';
 import { cloudflareProductIncidentWrites } from './cloudflare-product-incidents.ts';
 import { cloudflareZoneIncidentWrites } from './cloudflare-zone-incidents.ts';
+import { githubProductIncidentWrites } from './github-product-incidents.ts';
+import type { GitHubScheduledProducts } from './github-product-anomaly-evidence.ts';
 import { githubPersonalMeteredMetric } from './github-cost-coverage.ts';
 import { githubPersonalAnomalyEligible, githubPersonalAnomalyProof, githubPersonalAnomalyProofCtes,
   isGitHubOrganizationAnomalyKey } from './github-personal-cost-anomaly-tracking.ts';
@@ -400,7 +402,8 @@ export async function applyCostAnomalyAssessment(
   {assessedAt,dimensions,cloudflareProducts,cloudflareZones,openRouterEvidence,moonshotEvidence,githubEvidence,openAIEvidence}: {assessedAt:string;
     dimensions?:OciScheduledDimensions | null;
     cloudflareProducts?:CloudflareProductAssessment[];cloudflareZones?:CloudflareScheduledZones;
-    openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;githubEvidence?:AccountReceiptProof;
+    openRouterEvidence?:AccountReceiptProof & {groups?:OpenRouterScheduledGroups};moonshotEvidence?:AccountReceiptProof;
+    githubEvidence?:AccountReceiptProof & {products?:GitHubScheduledProducts};
     openAIEvidence?:AccountReceiptProof}
 ): Promise<ApplyResult> {
   const assessedEpoch = instant(assessedAt);
@@ -499,6 +502,13 @@ export async function applyCostAnomalyAssessment(
   if (pending.provider === 'cloudflare' && cloudflareZones?.assessments.length) {
     writes.push(...await cloudflareZoneIncidentWrites(db,pending,cloudflareZones,{
       guardedPending,binding,continuingScope:state.lastAssessedAccount === pending.billingAccountKey
+    }));
+  }
+
+  if (github && githubEvidence?.products) {
+    writes.push(...await githubProductIncidentWrites(db,pending,githubEvidence.products,{
+      guardedPending,binding,continuingPayer:state.lastAssessedAccount===pending.billingAccountKey,
+      accountOpened:result==='opened',previousAccountIncident:state.incidentId
     }));
   }
 

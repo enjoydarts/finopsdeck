@@ -247,27 +247,47 @@ test('GitHub monitoring offers and saves only one verified personal or App organ
   receipt.run('app-empty',JSON.stringify(['github/organization-absence',organization,from]),'github/organization-absence',
     githubOrganizationSummaryUrl,organization,from,to,null,metric,'unknown',to,'organization-id/7');
   const read = () => settings.getGitHubCostAnomalySettings(f.db,to);
-  const select = (id: string | null) => settings.setGitHubCostAnomalyConnection(f.db,id,to);
+  const select = (id: string | null, productEnabled?: boolean) =>
+    settings.setGitHubCostAnomalyConnection(f.db,id,to,productEnabled);
   const active = [
     { id:'app', label:'App organization', status:'connected' },
     { id:'app-empty', label:'App without usage', status:'connected' },
     { id:'personal', label:'Personal', status:'connected' }
   ];
-  assert.deepEqual(await read(),{ connectionId:null, choices:active });
+  assert.deepEqual(await read(),{ connectionId:null, productEnabled:false, choices:active });
   assert.equal(await select('personal'),true);
+  assert.equal((await read()).productEnabled,false);
+  assert.equal(await select('personal',true),true);
+  assert.equal(await select('personal'),true);
+  assert.equal((await read()).productEnabled,true);
   assert.equal(await select('app-empty'),true);
+  assert.equal((await read()).productEnabled,false);
   assert.equal(await select('app'),true);
-  assert.deepEqual(await read(),{ connectionId:'app', choices:active });
+  assert.deepEqual(await read(),{ connectionId:'app', productEnabled:false, choices:active });
+  assert.equal(await select('app',true),true);
+  assert.equal(await select('app',false),true);
+  assert.equal((await read()).productEnabled,false);
+  assert.equal(await select('app',true),true);
   for (const id of ['missing','oci','pat','mixed','unverified','future','paused']) {
-    assert.equal(await select(id),false,id);
-    assert.equal((await read()).connectionId,'app');
+    assert.equal(await select(id,true),false,id);
+    assert.deepEqual(await read(),{ connectionId:'app', productEnabled:true, choices:active });
   }
   f.sqlite.exec("UPDATE connections SET status='paused' WHERE id='app'");
   assert.deepEqual((await read()).choices,[{ ...active[0], status:'paused' }, ...active.slice(1)]);
   assert.equal(await select('app'),false);
   assert.equal((await read()).connectionId,'app');
-  assert.equal(await select(null),true);
-  assert.deepEqual(await read(),{ connectionId:null, choices:active.slice(1) });
+  assert.equal(await select(null,true),true);
+  assert.deepEqual(await read(),{ connectionId:null, productEnabled:false, choices:active.slice(1) });
+  assert.equal(await select('personal',true),true);
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='app-empty'");
+  assert.equal((await read()).productEnabled,false,'old Worker code cannot implicitly opt in a new selection');
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET github_connection_id='personal'");
+  assert.equal((await read()).productEnabled,false,'returning to a former selection does not restore consent');
+  assert.equal(await select('app-empty',true),true);
+  f.sqlite.exec("DELETE FROM connections WHERE id='app-empty'");
+  assert.equal((await read()).productEnabled,false);
+  assert.equal(f.sqlite.prepare('SELECT github_product_connection_id AS id FROM cost_anomaly_notification_settings')
+    .get()?.id,null);
 });
 
 test('switching GitHub monitors preserves history while resetting queued work and recovery continuity', async () => {

@@ -1250,3 +1250,197 @@ test('a later empty baseline receipt blocks an in-flight OCI assessment and the 
   assert.equal(await nextCostAnomalyPending(f.db,new Date(observedAt)),null);
   assert.ok(await o.mark(start,'60',{hour:14}));
 });
+
+test('GitHub product monitoring defaults to off and an older account writer clears its previous consent',()=>{
+  using f = githubIncidentFixture();
+  const hasSelection = f.sqlite.prepare("PRAGMA table_info(cost_anomaly_notification_settings)")
+    .all().some(row=>row.name==='github_product_connection_id');
+  assert.equal(hasSelection,true);
+  const selection = () => f.sqlite.prepare('SELECT github_product_connection_id AS selected FROM cost_anomaly_notification_settings').get()?.selected;
+  assert.equal(selection(),null);
+  f.select('gh-first');
+  f.sqlite.exec("UPDATE cost_anomaly_notification_settings SET github_product_connection_id=github_connection_id");
+  f.select('gh-second');
+  f.select('gh-first');
+  assert.equal(selection(),null);
+});
+
+async function githubProductIncidentFixture(organization:boolean) {
+  const f = githubIncidentFixture(organization);
+  const {loadGitHubPersonalCostIncidentAssessment} = await import('../src/lib/server/github-personal-cost-anomalies.ts');
+  const {loadGitHubOrganizationCostIncidentAssessment} = await import('../src/lib/server/github-organization-cost-anomaly-tracking.ts');
+  const load = organization ? loadGitHubOrganizationCostIncidentAssessment : loadGitHubPersonalCostIncidentAssessment;
+  function select(id:string) {
+    f.select(id);
+    f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET github_product_connection_id=github_connection_id');
+  }
+  select('gh-first');
+  f.sqlite.exec(`INSERT INTO admin VALUES (1,'hash','https://admin.example','en','UTC','USD','2026-01-01');
+    INSERT INTO notification_channels(kind,revision,encrypted,enabled) VALUES ('slack','rev','stub',1),('discord','rev','stub',1);
+    UPDATE cost_anomaly_notification_settings SET enabled=1`);
+  function split(id:string,date:string,actions:string,packages:string,total='100',at=githubAt(date)) {
+    const key = f.receipt(id,date,total,at);
+    const details = JSON.stringify([['product/actions','Actions',actions],['product/packages','Packages',packages],
+      ['product/storage','Storage',subtractDecimal(subtractDecimal(total,actions),packages)]]);
+    f.sqlite.prepare(`INSERT INTO github_cost_product_receipts(connection_id,source_record_key,observed_at,details)
+      VALUES (?,?,?,?) ON CONFLICT(connection_id,source_record_key) DO UPDATE SET observed_at=excluded.observed_at,details=excluded.details`)
+      .run(id,key,at,details);
+  }
+  for (let n=-9;n<0;n++) for (const id of ['gh-first','gh-second']) split(id,dateAfter(start,n),'0','0');
+  async function score(id:string,n:number,actions:string,packages:string,total='100',beforeCommit?:()=>void) {
+    const date = dateAfter(start,n);
+    f.marker(id,date,total);
+    f.sqlite.prepare(`UPDATE cost_anomaly_progress SET pending_generation=(SELECT generation FROM connections WHERE id=?1)
+      WHERE connection_id=?1`).run(id);
+    split(id,date,actions,packages,total);
+    const at = githubAt(date);
+    const pending = await nextCostAnomalyPending(f.db,new Date(at));
+    assert.ok(pending);
+    const evidence = await load(f.db,pending,new Date(at));
+    assert.ok(evidence);
+    if (beforeCommit) f.beforeNextBatch(beforeCommit);
+    return applyCostAnomalyAssessment(f.db,pending,evidence.account,{assessedAt:at,githubEvidence:evidence});
+  }
+  const items = async () => (await loadCostAnomalyIncidents(f.db)).toSorted((a,b)=>(a.resourceId??'').localeCompare(b.resourceId??''));
+  const notices = () => f.sqlite.prepare('SELECT channel,anomaly_incident_id AS id FROM notification_outbox ORDER BY channel,id')
+    .all().map(row=>[row.channel,row.id]);
+  return {...f,select,split,score,items,notices};
+}
+
+for (const organization of [false,true]) {
+  const scope = organization ? 'organization' : 'personal';
+  test('GitHub '+scope+' updates an ongoing product anomaly with a separately verified baseline',async()=>{
+    using f = await githubProductIncidentFixture(organization);
+    await f.score('gh-first',0,'25','0');
+    assert.equal(await f.score('gh-first',1,'20','0'),'assessed');
+    const [row] = await f.items();
+    assert.equal(row?.lastAnomalyDay,dateAfter(start,1));
+    assert.equal(row?.healthyDays,0);
+  });
+
+  test('GitHub '+scope+' recovery uses the recent proof when older product detail is invalidated during commit',async()=>{
+    using f = await githubProductIncidentFixture(organization);
+    await f.score('gh-first',0,'25','0');
+    await f.score('gh-first',1,'0','0');
+    const invalidateOldSplit = () => f.sqlite.prepare(`UPDATE github_cost_product_receipts SET details='[]'
+      WHERE connection_id='gh-first' AND (source_record_key ->> 3)=?`).run(dateAfter(start,-7)+'T00:00:00.000Z');
+    assert.equal(await f.score('gh-first',2,'0','0','100',invalidateOldSplit),'assessed');
+    const [resolved] = await f.items();
+    assert.deepEqual([resolved?.healthyDays,resolved?.resolvedDay],[2,dateAfter(start,2)]);
+  });
+
+  test('GitHub '+scope+' product episodes retain the opening credential, deduplicate payer days and recover after replacement',async()=>{
+    using f = await githubProductIncidentFixture(organization);
+    const actions='20.000000000000000001', packages='20.000000000000000002';
+    assert.equal(await f.score('gh-first',0,actions,packages),'assessed');
+    const openings = await f.items();
+    assert.deepEqual(openings.map(i=>[i.scopeKind,i.metricId,i.resourceId,i.resourceLabel]),[
+      ['service',githubMetric,'product/actions','Actions'],['service',githubMetric,'product/packages','Packages']]);
+    const representative = openings[1]!.id;
+    assert.deepEqual(f.notices(),[['discord',representative],['slack',representative]]);
+    assert.equal(await acknowledgeCostAnomaly(f.db,representative,githubAt(start)),true);
+    await f.score('gh-first',1,'0','0');
+    f.select('gh-second');
+    f.split('gh-second',start,actions,packages);
+    const prev = dateAfter(start,1);
+    f.split('gh-second',prev,'0','0');
+    f.marker('gh-second',prev,'100');
+    assert.equal(await nextCostAnomalyPending(f.db,new Date(githubAt(prev))),null);
+    await f.score('gh-second',2,'0','0');
+    assert.deepEqual((await f.items()).map(i=>[i.connectionId,i.healthyDays]),[['gh-first',1],['gh-first',1]]);
+    f.sqlite.exec("UPDATE connections SET generation=generation+1 WHERE id='gh-second'");
+    await f.score('gh-second',3,'0','0');
+    assert.deepEqual((await f.items()).map(i=>i.healthyDays),[1,1]);
+    // A later receipt for yesterday verifies one zero and revises the other upward.
+    const yesterday = dateAfter(start,3);
+    f.split('gh-second',yesterday,'0','4','100',stamp(yesterday,1));
+    await f.score('gh-second',4,'0','0');
+    assert.deepEqual((await f.items()).map(i=>[i.resolvedDay,i.healthyDays,i.acknowledgedAt]),[
+      [dateAfter(start,4),2,null],[null,1,githubAt(start)]]);
+    assert.deepEqual(f.notices(),[]);
+  });
+
+  test('GitHub '+scope+' rechecks selected and peer product splits at commit while preserving account notifications',async()=>{
+    for (const race of ['none','split','peer','opt-out']) {
+      using f = await githubProductIncidentFixture(organization);
+      const result = await f.score('gh-first',0,'90','95','200',()=>{
+        if (race==='split') f.split('gh-first',dateAfter(start,-7),'1','1');
+        if (race==='peer') f.split('gh-second',start,'70','80','200');
+        if (race==='opt-out') f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET github_product_connection_id=NULL');
+      });
+      const items = await f.items();
+      assert.equal(result,'opened',race);
+      assert.deepEqual(items.map(i=>i.scopeKind),race==='none' ? ['account','service','service'] : ['account'],race);
+      assert.deepEqual(f.notices(),[['discord',items[0]!.id],['slack',items[0]!.id]],race);
+    }
+  });
+}
+
+test('GitHub product opt-out cancels pending product deliveries and preserves pending account deliveries',async()=>{
+  using f = await githubProductIncidentFixture(false);
+  await f.score('gh-first',0,'10','20');
+  f.sqlite.exec("UPDATE notification_outbox SET lease_token='worker'");
+  await f.score('gh-first',1,'90','100','200');
+  const [account] = await f.items();
+  assert.equal(account?.scopeKind,'account');
+  assert.equal(f.notices().length,4);
+  f.sqlite.exec('UPDATE cost_anomaly_notification_settings SET github_product_connection_id=NULL');
+  assert.deepEqual(f.notices(),[['discord',account.id],['slack',account.id]]);
+});
+
+test('GitHub chooses the largest actual product opening when a larger ongoing spike shares its batch',async()=>{
+  using f = await githubProductIncidentFixture(false);
+  await f.score('gh-first',0,'25','0');
+  await f.score('gh-first',1,'50','5');
+  const [actions,packages] = await f.items();
+  assert.ok(actions && packages);
+  assert.deepEqual([actions.openedDay,packages.openedDay],[start,dateAfter(start,1)]);
+  assert.deepEqual(f.notices().map(([channel,id])=>[channel,id===actions.id ? 'actions' : id===packages.id ? 'packages' : 'unknown'])
+    .sort(),[['discord','actions'],['discord','packages'],['slack','actions'],['slack','packages']]);
+});
+
+test('GitHub preserves a verified product opening when its predecessor credential disappears before the batch',async()=>{
+  using f = await githubProductIncidentFixture(false);
+  await f.score('gh-first',0,'25','0');
+  f.select('gh-second');
+  f.split('gh-second',start,'25','0');
+  assert.equal(await f.score('gh-second',1,'50','0','100',()=>f.sqlite.exec("DELETE FROM connections WHERE id='gh-first'")),'assessed');
+  const items = await f.items();
+  assert.deepEqual(items.map(i=>[i.connectionId,i.openedDay,i.resourceId]),[['gh-second',dateAfter(start,1),'product/actions']]);
+  assert.deepEqual(f.notices(),[['discord',items[0]!.id],['slack',items[0]!.id]]);
+});
+
+test('GitHub enforces one unresolved product per payer across credentials and separates another payer on a reused credential',async()=>{
+  using f = await githubProductIncidentFixture(false);
+  await f.score('gh-first',0,'25','0');
+  const insert = f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+      opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key,github_product_id,github_product_label,
+      github_product_last_day,github_product_last_receipt_at,github_product_last_connection_id,github_product_generation)
+    SELECT 'duplicate',?1,metric_id,currency,date(opened_day,'+1 day'),opened_at,opening_assessment,recovery_threshold,
+      date(last_anomaly_day,'+1 day'),?2,github_product_id,github_product_label,date(github_product_last_day,'+1 day'),
+      github_product_last_receipt_at,?1,0 FROM cost_anomaly_incidents WHERE connection_id='gh-first'`);
+  assert.throws(()=>insert.run('gh-second',githubPayer),/UNIQUE constraint failed: cost_anomaly_incidents.billing_account_key/);
+  assert.equal(insert.run('gh-first',githubOrgPayer).changes,1);
+});
+
+test('GitHub suppresses product notices when another credential already owns an account opening for the same payer and date',async()=>{
+  using f=await githubProductIncidentFixture(false);
+  f.sqlite.prepare(`INSERT INTO cost_anomaly_incidents(id,connection_id,metric_id,currency,opened_day,opened_at,
+      opening_assessment,recovery_threshold,last_anomaly_day,billing_account_key)
+    VALUES ('account','gh-second',?,'USD',?,?,?,'10',?,?)`)
+    .run(githubMetric,start,githubAt(start),JSON.stringify(assessment(start,'100')),start,githubPayer);
+  await f.score('gh-first',0,'20','30');
+  assert.equal((await f.items()).length,3);
+  assert.deepEqual(f.notices(),[['discord','account'],['slack','account']]);
+});
+
+test('a newer downward product correction can establish yesterday as the first healthy day after opening',async()=>{
+  using f = await githubProductIncidentFixture(false);
+  await f.score('gh-first',0,'25','0');
+  await f.score('gh-first',1,'20','0');
+  const yesterday = dateAfter(start,1);
+  f.split('gh-first',yesterday,'0','0','100',stamp(yesterday,1));
+  await f.score('gh-first',2,'0','0');
+  const [resolved] = await f.items();
+  assert.deepEqual([resolved?.healthyDays,resolved?.resolvedDay,resolved?.lastAnomalyDay],[2,dateAfter(start,2),yesterday]);
+});

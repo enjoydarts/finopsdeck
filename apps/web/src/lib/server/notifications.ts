@@ -126,6 +126,7 @@ interface ClaimedDelivery {
   cloudflareZoneLabel: string | null;
   openrouterGroupKind: 'provider' | 'model' | null;
   openrouterGroupLabel: string | null;
+  githubProductLabel: string | null;
   contractReminderId: number | null;
   ociDimensionIncidentId: string | null;
   scheduledReportCadence: ReportCadence | null;
@@ -162,6 +163,9 @@ function deliveryMessage(job: ClaimedDelivery): string {
     if (job.openrouterGroupKind && job.openrouterGroupLabel) {
       const scope = t(job.locale,job.openrouterGroupKind === 'provider' ? 'costChanges.openRouterProvider' : 'costChanges.openRouterModel');
       details.push(scope + ' · ' + webhookLabel(job.kind,job.openrouterGroupLabel));
+    }
+    if (job.githubProductLabel) {
+      details.push(t(job.locale,'costChanges.product') + ' · ' + webhookLabel(job.kind,job.githubProductLabel));
     }
     const money = (value: string) => formatAlertValue(job.locale, value, currency, 'money');
     const reportingTimeZone = job.providerId === 'moonshot' ? 'Asia/Shanghai' : 'UTC';
@@ -244,6 +248,7 @@ export async function drainNotificationOutbox(
           i.cloudflare_zone_id IS NOT NULL AS cloudflareZone,
           CASE WHEN i.cloudflare_zone_label <> i.cloudflare_zone_id THEN i.cloudflare_zone_label END AS cloudflareZoneLabel,
           i.openrouter_group_kind AS openrouterGroupKind,i.openrouter_group_label AS openrouterGroupLabel,
+          i.github_product_label AS githubProductLabel,
           COALESCE(a.created_at, v.created_at, i.opened_at) AS observedAt, admin.canonical_origin AS origin, o.time_zone AS timeZone
         FROM notification_outbox o JOIN notification_channels n ON n.kind = o.channel
         JOIN admin ON admin.id = 1 LEFT JOIN alerts a ON a.id = o.alert_id
@@ -305,7 +310,11 @@ export async function drainNotificationOutbox(
         `).bind(id, token, job.revision).first();
         if (!deliverable) continue;
       } else if (job.anomalyId !== null) {
-        const deliverable = await db.prepare(`SELECT CASE WHEN i.openrouter_group_kind IS NOT NULL THEN EXISTS (
+        const deliverable = await db.prepare(`SELECT CASE WHEN i.github_product_id IS NOT NULL THEN EXISTS (
+          SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.github_connection_id
+          WHERE s.id=1 AND s.enabled=1 AND s.github_product_connection_id=c.id AND c.id=i.connection_id
+            AND c.provider_id='github' AND c.status<>'paused'
+        ) WHEN i.openrouter_group_kind IS NOT NULL THEN EXISTS (
           SELECT 1 FROM cost_anomaly_notification_settings s JOIN connections c ON c.id=s.openrouter_connection_id
           WHERE s.id=1 AND s.enabled=1 AND s.openrouter_group_connection_id=c.id AND c.id=i.connection_id
             AND c.provider_id='openrouter' AND c.status<>'paused'

@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "GitHub nicht überwachen",
   "alertRules.githubAnomalyInvalid": "Wählen Sie eine für die Überwachung geeignete GitHub-Verbindung oder deaktivieren Sie die Überwachung.",
   "alertRules.githubAnomalyDescription": "Wählen Sie eine Verbindung mit verifizierten GitHub-Abrechnungsdaten für ein persönliches Konto oder eine per GitHub-App verbundene Organisation. Die regelmäßige Erfassung prüft die gespeicherten nutzungsabhängigen Nettokosten in USD für den vorherigen UTC-Tag. Die Einstellung für Anomaliebenachrichtigungen oben steuert den Versand.",
+  "alertRules.githubProductMonitoring": "GitHub-Produktausgaben überwachen",
+  "alertRules.githubProductMonitoringDescription": "Experimentell. Verwendet die exakten täglichen Nettokosten in USD aus den gespeicherten GitHub-Abrechnungsdaten. Es werden nur Tage mit bis zu 16 Produkten geprüft.",
   "alertRules.openAIAnomalyConnection": "OpenAI-Verbindung für die Überwachung",
   "alertRules.openAIAnomalyNone": "OpenAI nicht überwachen",
   "alertRules.openAIAnomalyInvalid": "Wähle eine verfügbare OpenAI-Verbindung oder schalte die Überwachung aus.",

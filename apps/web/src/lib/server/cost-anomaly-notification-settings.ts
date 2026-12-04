@@ -104,29 +104,37 @@ type GitHubAnomalyChoice = Pick<Connection,'id'|'label'|'status'>;
 export async function getGitHubCostAnomalySettings(db: D1Database, observedThrough = new Date().toISOString()) {
   const { results } = await db.prepare(`
     WITH ${githubCostAccountCtes(false,true)}
-    SELECT s.github_connection_id AS connectionId, a.id, a.label, a.status
+    SELECT s.github_connection_id AS connectionId, s.github_product_connection_id AS productConnectionId,
+      a.id, a.label, a.status
       FROM cost_anomaly_notification_settings s
       LEFT JOIN accounts a ON a.personal <> a.organization AND (a.status <> 'paused' OR a.id = s.github_connection_id)
       WHERE s.id = 1 ORDER BY a.label,a.id
-  `).bind(observedThrough).all<{ connectionId: string | null } &
+  `).bind(observedThrough).all<{ connectionId: string | null; productConnectionId: string | null } &
     (GitHubAnomalyChoice | { id: null; label: null; status: null })>();
+  const connectionId = results[0]?.connectionId ?? null;
   return {
-    connectionId: results[0]?.connectionId ?? null,
+    connectionId,
+    productEnabled: connectionId !== null && connectionId === results[0]?.productConnectionId,
     choices: results.flatMap(({ id, label, status }) => id === null ? [] : [{ id, label, status }])
   };
 }
 
 export async function setGitHubCostAnomalyConnection(
-  db: D1Database, id: string | null, observedThrough = new Date().toISOString()
+  db: D1Database, id: string | null, observedThrough = new Date().toISOString(), productEnabled?: boolean
 ): Promise<boolean> {
   const saved = await db.prepare(`
     WITH ${githubCostAccountCtes(true,true)}
-    UPDATE cost_anomaly_notification_settings SET github_connection_id = ?2
+    UPDATE cost_anomaly_notification_settings SET github_connection_id = ?2,
+      github_product_connection_id = CASE
+        WHEN ?2 IS NULL OR ?3 = 0 THEN NULL
+        WHEN ?3 = 1 THEN ?2
+        WHEN github_connection_id = ?2 AND github_product_connection_id = ?2 THEN ?2
+      END
     WHERE id = 1 AND (?2 IS NULL OR EXISTS (
       SELECT 1 FROM accounts WHERE status <> 'paused' AND personal <> organization
     ))
     RETURNING id
-  `).bind(observedThrough,id).first<{ id: number }>();
+  `).bind(observedThrough,id,productEnabled === undefined ? null : Number(productEnabled)).first<{ id: number }>();
   return saved !== null;
 }
 

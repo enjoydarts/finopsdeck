@@ -9,7 +9,10 @@
   let cloudflareConnection = $derived(data.cloudflareDailyBilling.connectionId ?? '');
   let openrouterConnection = $derived(data.openrouterConnectionId ?? '');
   let openrouterGroupEnabled = $derived(data.openrouterGroupEnabled);
-  let githubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
+  let savedGitHubConnection = $derived(data.githubChoices.find(({ id }) => id === data.githubConnectionId));
+  let githubConnectionId = $derived(savedGitHubConnection?.id ?? '');
+  let githubConnection = $derived(data.githubChoices.find(({ id }) => id === githubConnectionId));
+  let githubProductEnabled = $derived(Boolean(savedGitHubConnection && data.githubProductEnabled));
   let openaiConnection = $derived(data.openaiChoices.find(({ id }) => id === data.openaiConnectionId));
   const billingTimeZone = 'UTC';
   const cloudflareBillingStates = {
@@ -198,8 +201,11 @@
     aria-label={t(locale, 'alertRules.githubAnomalyConnection')}>
     <label class="field">
       <span>{t(locale, 'alertRules.githubAnomalyConnection')}</span>
-      <select name="githubConnection" value={githubConnection?.id ?? ''}
-        aria-describedby={githubConnection?.status === 'paused' ? 'github-anomaly-explanation github-anomaly-paused' : 'github-anomaly-explanation'}>
+      <select name="githubConnection" bind:value={githubConnectionId}
+        aria-describedby={githubConnection?.status === 'paused' ? 'github-anomaly-explanation github-anomaly-paused' : 'github-anomaly-explanation'}
+        onchange={({ currentTarget }) => {
+          githubProductEnabled = currentTarget.value === data.githubConnectionId && data.githubProductEnabled;
+        }}>
         <option value="">{t(locale, 'alertRules.githubAnomalyNone')}</option>
         {#each data.githubChoices as connection (connection.id)}
           <option value={connection.id} disabled={connection.status === 'paused'}>{connection.label}</option>
@@ -210,6 +216,16 @@
     {#if githubConnection?.status === 'paused'}
       <p class="panel-note" id="github-anomaly-paused">{t(locale, 'dashboard.budgetPaused')}</p>
     {/if}
+    <input type="hidden" name="githubProductField" value="1" />
+    <input type="hidden" name="githubProductConnection" value={githubConnectionId} />
+    <div>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="githubProductEnabled" value="1" bind:checked={githubProductEnabled}
+          disabled={!githubConnection || githubConnection.status === 'paused'} aria-describedby="github-product-description" />
+        <span>{t(locale, 'alertRules.githubProductMonitoring')}</span>
+      </label>
+      <p class="page-description" id="github-product-description">{t(locale, 'alertRules.githubProductMonitoringDescription')}</p>
+    </div>
     <div><button type="submit" class="button button-primary">{t(locale, 'common.save')}</button></div>
   </form>
 </section>

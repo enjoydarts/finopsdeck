@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "Non monitorare GitHub",
   "alertRules.githubAnomalyInvalid": "Seleziona una connessione GitHub idonea al monitoraggio o disattiva il monitoraggio.",
   "alertRules.githubAnomalyDescription": "Scegli una connessione con dati di fatturazione GitHub verificati per un account personale o un’organizzazione connessa tramite una GitHub App. La raccolta periodica verifica gli addebiti netti a consumo in USD salvati per il giorno precedente in UTC. L’impostazione delle notifiche di anomalia qui sopra ne controlla l’invio.",
+  "alertRules.githubProductMonitoring": "Monitora la spesa per prodotto GitHub",
+  "alertRules.githubProductMonitoringDescription": "Sperimentale. Usa gli importi netti giornalieri esatti in USD dei dati di fatturazione di GitHub salvati. Controlla i giorni con un massimo di 16 prodotti.",
   "alertRules.openAIAnomalyConnection": "Connessione OpenAI da monitorare",
   "alertRules.openAIAnomalyNone": "Non monitorare OpenAI",
   "alertRules.openAIAnomalyInvalid": "Seleziona una connessione OpenAI disponibile o disattiva il monitoraggio.",

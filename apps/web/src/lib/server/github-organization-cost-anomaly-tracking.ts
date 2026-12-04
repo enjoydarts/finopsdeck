@@ -1,3 +1,4 @@
+import { githubScheduledProductOptIn, loadGitHubScheduledProducts } from './github-product-anomaly-evidence.ts';
 import type { CollectionPage, CostRecord } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { githubOrganizationSummarySource, githubOrganizationSummaryUrl, isGitHubOrganizationId } from '../../../../../packages/providers/github/billing.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
@@ -97,12 +98,12 @@ export async function loadGitHubOrganizationCostIncidentAssessment(db:D1Database
   if(pending.provider!=='github' || pending.metricId!==metric || pending.currency!=='USD' || date!==githubPersonalCostAnomalyDate(undefined,now) ||
     observedThrough>cutoff || !billingAccountKey || !sourceRecordKey || !validGitHubCostAmount(reportedCost) || reportedCost.startsWith('-')) return null;
   const result=await db.prepare(`WITH ${orgSnapshot('?11')}
-    SELECT proof FROM github_snapshot CROSS JOIN cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
+    SELECT proof,${githubScheduledProductOptIn} AS productOptIn FROM github_snapshot CROSS JOIN cost_anomaly_progress p JOIN connections c ON c.id=p.connection_id
     WHERE p.connection_id=?1 AND p.metric_id=?2 AND p.currency=?3 AND p.pending_day=?4 AND p.pending_generation=?5
       AND p.pending_token=?6 AND p.pending_at=?7 AND p.pending_billing_account_key=?8 AND p.pending_source_record_key=?9
       AND p.pending_reported_cost=?10 AND ${githubPersonalAnomalyEligible}`)
     .bind(pending.connectionId,pending.metricId,pending.currency,date,pending.generation,pending.token,observedThrough,
-      billingAccountKey,sourceRecordKey,reportedCost,cutoff).first<{proof:string}>();
+      billingAccountKey,sourceRecordKey,reportedCost,cutoff).first<{proof:string;productOptIn:number}>();
   if(!result) return null;
   const [payer,organization,days]:[string,string,Day[]]=JSON.parse(result.proof);
   const id=organization.slice(prefix.length);
@@ -115,5 +116,6 @@ export async function loadGitHubOrganizationCostIncidentAssessment(db:D1Database
   const account=await assessGitHubCostAccount(db,date,samples);
   if(account.kind==='unavailable') return null;
   const previous=days.at(-2)?.amount;
-  return {account,proof:result.proof,previousComparableAmount:previous && !previous.startsWith('-') ? previous : null};
+  const products=result.productOptIn ? await loadGitHubScheduledProducts(db,pending.connectionId,payer,organization,days,account,cutoff) : undefined;
+  return {account,proof:result.proof,...(products && {products}),previousComparableAmount:previous && !previous.startsWith('-') ? previous : null};
 }

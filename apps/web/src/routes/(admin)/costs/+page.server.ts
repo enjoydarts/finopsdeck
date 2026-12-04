@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { z } from 'zod';
+import { isGitHubProductFocusId } from '$lib/cost-anomaly-links';
 import type { Actions, PageServerLoad } from './$types';
 import { loadMeasurements } from '$lib/server/measurements';
 import { loadDashboardFilterState } from '$lib/server/dashboard-filters';
@@ -126,12 +127,15 @@ async function loadGitHubPanel(db: D1Database, params: URLSearchParams, now: Dat
 
   const {selected,invalid: invalidConnection} = readForecastScope(params,'githubConnection');
   const dateValues = params.getAll('githubDate');
+  const productValues = params.getAll('githubProduct');
+  const focusedProduct = productValues[0];
+  const invalidProduct = productValues.length > 1 || (focusedProduct !== undefined && !isGitHubProductFocusId(focusedProduct));
   const date = dateValues.length <= 1 ? githubPersonalCostAnomalyDate(dateValues[0],now) : null;
   const latestDate = githubPersonalCostAnomalyDate(undefined,now)!;
-  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const invalid = intent.length !== 1 || invalidConnection || invalidProduct ? 'scope' as const : date === null ? 'date' as const : null;
   const [{accounts},report] = await Promise.all([
     comparisonConnections(),
-    !invalid && date !== null ? loadGitHubCostAnomalies(db,now,{connectionId:selected,date}) : null
+    !invalid && date !== null ? loadGitHubCostAnomalies(db,now,{connectionId:selected,date,focusedProduct}) : null
   ]);
   const choices = accounts.map(({id,label}) => ({id,label}));
   const account = report?.connection;

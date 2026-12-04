@@ -133,6 +133,8 @@
   "alertRules.githubAnomalyNone": "GitHub を監視しない",
   "alertRules.githubAnomalyInvalid": "監視対象にできる GitHub 接続を選ぶか、監視をオフにしてください。",
   "alertRules.githubAnomalyDescription": "GitHub の個人アカウントまたは GitHub App 経由で接続した組織のうち、請求データを確認できた接続を一つ選んでください。定期収集では、UTC で前日分の保存済み純従量費用（USD）を確認します。通知の送信には上の異常通知設定が適用されます。",
+  "alertRules.githubProductMonitoring": "GitHub の製品別費用を監視",
+  "alertRules.githubProductMonitoringDescription": "試験運用中。保存済みの GitHub 請求データにある日次の純利用額（USD）を丸めずに使い、製品数が 16 以下の日を確認します。",
   "alertRules.openAIAnomalyConnection": "監視する OpenAI 接続",
   "alertRules.openAIAnomalyNone": "OpenAI を監視しない",
   "alertRules.openAIAnomalyInvalid": "利用可能な OpenAI 接続を選ぶか、監視をオフにしてください。",
