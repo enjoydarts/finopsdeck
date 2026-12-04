@@ -52,8 +52,7 @@ export function findAdmin(db: D1Database): Promise<Admin | null> {
     time_zone AS timeZone, display_currency AS displayCurrency FROM admin WHERE id = 1`).first<Admin>();
 }
 
-export async function findWorkspaceSession(db: D1Database, token: unknown): Promise<WorkspaceSession | null> {
-  if (!isToken(token)) return null;
+export function workspaceSessionLookup(db: D1Database, hash: string) {
   return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency,m.theme
     FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id
     WHERE m.status='active' AND s.token_hash=?1 AND s.expires_at>?2
@@ -61,7 +60,12 @@ export async function findWorkspaceSession(db: D1Database, token: unknown): Prom
     SELECT m.id,m.role,m.locale,m.time_zone,m.display_currency,m.theme
     FROM workspace_member_sessions s JOIN workspace_members m ON m.id=s.member_id
     WHERE m.bootstrap_admin_id IS NULL AND m.status='active' AND s.token_hash=?1 AND s.expires_at>?2
-    LIMIT 1`).bind(await digestToken(token),Date.now()).first<WorkspaceSession>();
+    LIMIT 1`).bind(hash,Date.now());
+}
+
+export async function findWorkspaceSession(db: D1Database, token: unknown): Promise<WorkspaceSession | null> {
+  if (!isToken(token)) return null;
+  return workspaceSessionLookup(db,await digestToken(token)).first<WorkspaceSession>();
 }
 
 export async function newWorkspaceSession() {

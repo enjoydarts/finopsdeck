@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { awsFocusLimits, isAwsFocusPartName, parseAwsFocusExport, type AwsFocusSource } from '../src/lib/server/aws-focus-format.ts';
+import { awsFocusLimits, isAwsFocusPartName, parseAwsFocusExport, parseAwsFocusS3Delivery,
+  parseAwsFocusS3ManifestUri, type AwsFocusSource } from '../src/lib/server/aws-focus-format.ts';
 
 const arn = 'arn:aws:bcm-data-exports:us-east-1:111122223333:export/demo-monthly-12345678-1234-1234-1234-123456789012';
 const executionId = '0ec59f4a-239a-44dd-a71b-fce260029af4';
@@ -175,6 +176,74 @@ test('accepts an opaque AWS delivery timestamp with the exact execution ID suffi
   assert.equal(ready(withFolder('20261115-035722.264-'+executionId)).executionId,executionId);
   assert.equal(invalid(withFolder('-'+executionId)).code,'parts');
   assert.equal(invalid(withFolder('20261115-035722.264-other')).code,'parts');
+});
+
+const run = '20261115-035722.264-'+executionId;
+const manifestUri = prefix.replace('/data/','/metadata/')+run+'/demo-monthly-Manifest.json';
+function selected(uri = manifestUri) {
+  const result = parseAwsFocusS3ManifestUri(uri);
+  assert.ok(result,uri);
+  return result;
+}
+
+test('derives exact S3 object keys for a create-new execution and sorts its declared CSV chunks', () => {
+  const value = selected();
+  const rootKey = 'prefix/demo-monthly/';
+  const suffix = 'BILLING_PERIOD=2026-11/'+run+'/';
+  assert.deepEqual(value,{bucket:'sample-billing',key:rootKey+'metadata/'+suffix+'demo-monthly-Manifest.json',
+    directory:rootKey+'data/'+suffix,exportName:'demo-monthly',billingMonth:'2026-11',run});
+  const input = edit(source([{name:name1,rows:[base]},{name:name2,rows:[]}]),m=>{
+    m.dataFiles = [prefix+run+'/'+name2,prefix+run+'/'+name1];
+    m.additionalOutputFiles = [{artifactType:'sql',name:'elsewhere.sql'}];
+  });
+  assert.deepEqual(parseAwsFocusS3Delivery(input.manifest,value),{state:'ready',
+    parts:[{name:name1,key:value.directory+name1},{name:name2,key:value.directory+name2}]});
+  const another = manifestUri.replace('/prefix/','/regional/metadata/').replace('2026-11','2027-01');
+  assert.equal(selected(another).directory,'regional/metadata/demo-monthly/data/BILLING_PERIOD=2027-01/'+run+'/');
+  assert.equal(selected(manifestUri.replace('/prefix/','/')).billingMonth,'2026-11');
+});
+
+test('accepts only execution-scoped named metadata objects in a valid billing partition', () => {
+  for (const invalid of [null,'',manifestUri.replace(run+'/',''),manifestUri.replace(run+'/','latest/'),
+    manifestUri.replace('/metadata/','/data/'),manifestUri.replace('demo-monthly-Manifest','Manifest'),
+    manifestUri.replace('demo-monthly-Manifest','another-Manifest'),manifestUri.replace('2026-11','0000-11'),
+    manifestUri.replace('2026-11','2026-13'),manifestUri.replace('BILLING_PERIOD','MONTH'),
+    manifestUri.replace(executionId,'test-execution'),manifestUri.replace(executionId,executionId.slice(1)),
+    manifestUri.replace(executionId,executionId.replace('f','g')),manifestUri.replace(run,executionId),
+    manifestUri.replace('s3://','https://'),manifestUri.replace('sample-billing','Sample-billing'),
+    ...['','..','.','%2e%2e','odd?query','x#fragment','x\\y','line\nbreak'].map(p=>manifestUri.replace('/prefix/','/'+p+'/')),
+    manifestUri+'?versionId=1',manifestUri.replace(run,run+'/extra'),manifestUri+'\n']) {
+    assert.equal(parseAwsFocusS3ManifestUri(invalid),null,String(invalid));
+  }
+  const value = selected();
+  const room = 1024-value.key.length;
+  assert.equal(selected(manifestUri.replace('prefix','prefix'+'x'.repeat(room))).key.length,1024);
+  assert.equal(parseAwsFocusS3ManifestUri(manifestUri.replace('prefix','prefix'+'x'.repeat(room+1))),null);
+});
+
+test('binds even a single S3 declaration to the selected bucket, literal prefix, export, month and run', () => {
+  const value = selected();
+  const part = prefix+run+'/'+name1;
+  for (const uri of [prefix+name1,part.replace('sample-billing','sample-billing-other'),part.replace('/prefix/','/prefix-other/'),
+    part.replace('/prefix/','/prefix/else/'),part.replace('/prefix/','/%70refix/'),part.replace('2026-11','2026-12'),
+    part.replace(run,'20261116-035722.264-'+executionId),part.replace(run,run+'-other'),
+    part.replaceAll('demo-monthly','different'),part.replace('.csv.gz','.snappy.parquet')]) {
+    const input = edit(source(),m=>{m.dataFiles = [uri];});
+    assert.equal(parseAwsFocusS3Delivery(input.manifest,value).state,'invalid',uri);
+  }
+  const input = edit(source(),m=>{m.dataFiles=[part];});
+  for (const [code,manifest] of [
+    ['parts',edit(input,m=>{m.executionId='other';}).manifest],
+    ['parts',edit(input,m=>{m.executionId=executionId.split('-').at(-1);}).manifest],
+    ['parts',edit(input,m=>{m.executionId=executionId.toUpperCase();}).manifest],
+    ['parts',edit(input,m=>{m.dataFiles=[];}).manifest],
+    ['parts',edit(input,m=>{m.dataFiles=[part,part];}).manifest],
+    ['version',edit(input,m=>{m.FocusVersion='1.0';}).manifest],
+    ['header',edit(input,m=>{m.columns=[];}).manifest],
+    ['limit',edit(input,m=>{m.dataFiles=Array(awsFocusLimits.parts+1).fill(part);}).manifest],
+    ['scope','{}'],
+    ['manifest','{']
+  ] as const) assert.deepEqual(parseAwsFocusS3Delivery(manifest,value),{state:'invalid',issues:[{code}]});
 });
 
 test('reads a near-limit quoted record and reports a typed issue if its closing quote is lost', () => {

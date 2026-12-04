@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -18,6 +19,28 @@ const observedAt = '2026-12-04T05:00:00.000Z';
 const accountId = '123456789012';
 const token = () => randomBytes(32).toString('base64url');
 const form = { from: '2026-12-01', to: '2026-12-02', grouping: 'total' };
+const s3Import = '/costs/imports/aws';
+const selectedRun = 'BILLING_PERIOD=2026-11/20261125-035722.264-0ec59f4a-239a-44dd-a71b-fce260029af4/';
+const manifestPath = '/billing-archive/finops/demo/metadata/' + selectedRun + 'demo-Manifest.json';
+const partPath = '/billing-archive/finops/demo/data/' + selectedRun + 'demo-00001.csv.gz';
+const s3Uri = 's3:/' + manifestPath;
+const s3Row = {
+  BillingAccountId:'444455556666',BillingAccountType:'Management Account',SubAccountId:'',BillingCurrency:'USD',
+  BillingPeriodStart:'2026-11-01T00:00:00Z',BillingPeriodEnd:'2026-12-01T00:00:00Z',
+  ChargePeriodStart:'2026-11-01T00:00:00Z',ChargePeriodEnd:'2026-11-02T00:00:00Z',
+  InvoiceId:'',ChargeCategory:'Usage',ChargeClass:'',ServiceName:'Amazon EC2',ResourceId:'',
+  CapacityReservationStatus:'',x_ServiceCode:'AmazonEC2',BilledCost:'0.12345678901234567',EffectiveCost:'0.01',
+  ContractedCost:'0.12',ListCost:'0.2'
+};
+const s3Manifest = JSON.stringify({
+  executionId:'0ec59f4a-239a-44dd-a71b-fce260029af4',
+  exportArn:'arn:aws:bcm-data-exports:us-east-1:111122223333:export/demo-12345678-1234-1234-1234-123456789012',
+  columns:Object.keys(s3Row).map(name => ({
+    name,type:name.endsWith('Cost') ? 'double' : /(?:Start|End)$/.test(name) ? 'timestamp_milliseconds' : 'string'
+  })),
+  additionalInfo:{rowCount:1},dataFiles:['s3:/' + partPath]
+});
+const s3Gzip = gzipSync(Object.keys(s3Row).join(',') + '\n' + Object.values(s3Row).join(',') + '\n').toString('base64');
 
 function fixtureWorker(main) {
   return `
@@ -61,6 +84,25 @@ function fixtureWorker(main) {
       const { db, mode } = context.getStore();
       await db.prepare('INSERT INTO fixture_aws_requests (url,target,body) VALUES (?,?,?)')
         .bind(request.url, target, bodyText).run();
+      const url = new URL(request.url);
+      if (url.origin === 'https://s3.us-east-1.amazonaws.com') {
+        const path = decodeURIComponent(url.pathname);
+        const bytes = path === ${JSON.stringify(manifestPath)} ? new TextEncoder().encode(${JSON.stringify(s3Manifest)})
+          : path === ${JSON.stringify(partPath)} ? Uint8Array.fromBase64(${JSON.stringify(s3Gzip)}) : null;
+        if (!bytes || request.redirect !== 'manual'
+          || !request.headers.get('authorization')?.includes('/us-east-1/s3/aws4_request,')
+          || request.headers.get('x-amz-expected-bucket-owner') !== ${JSON.stringify(accountId)}) {
+          throw new Error('Unexpected AWS S3 fixture request');
+        }
+        const headers = {'content-length':String(bytes.length), etag:'"fixture"', 'x-amz-version-id':'mock-version',
+          'x-amz-server-side-encryption':'AES256'};
+        if (request.method === 'HEAD') return new Response(null,{headers});
+        if (request.method !== 'GET' || url.searchParams.get('versionId') !== 'mock-version' ||
+          request.headers.get('if-match') !== headers.etag || request.headers.get('range') !== 'bytes=0-' + (bytes.length-1)) {
+          throw new Error('S3 GET requires the matching object version, ETag and range');
+        }
+        return new Response(bytes,{status:206,headers:{...headers,'content-range':'bytes 0-' + (bytes.length-1) + '/' + bytes.length}});
+      }
       if (request.method !== 'POST' || request.redirect !== 'manual' ||
           request.headers.get('x-amz-security-token') !== ${JSON.stringify(sessionToken)}) {
         throw new Error('Unexpected AWS request in Cost Explorer fixture');
@@ -98,6 +140,47 @@ function fixtureWorker(main) {
     };
   `;
 }
+
+test('AWS Data Exports uses an authorized S3 quote and the existing independent FOCUS confirmation', {timeout:60_000}, async t => {
+  const {DB,id,get,post,rows,member,anotherOwnerSession,scheduledCollection} = await awsFixture(t);
+  const reads = () => rows("SELECT url FROM fixture_aws_requests WHERE url LIKE 'https://s3.us-east-1.amazonaws.com/%' ORDER BY rowid");
+  const fields = {connection:id,manifestUri:s3Uri,owner:accountId};
+  const viewer = await member('viewer');
+  const viewerPage = await get(s3Import,viewer);
+  assert.equal(viewerPage.status,200);
+  assert.doesNotMatch(await viewerPage.text(),/name="manifestUri"/);
+  const page = await get(s3Import);
+  assert.equal(page.status,200);
+  assert.match(await page.text(),/name="manifestUri"/);
+  assert.equal((await post(s3Import + '?/quoteS3',fields,viewer)).status,403);
+  assert.equal((await post(s3Import + '?/quoteS3',fields,{origin:'https://other.example'})).status,403);
+  const response = await post(s3Import + '?/quoteS3',fields);
+  assert.equal(response.status,200);
+  const html = await response.text();
+  const quote = html.match(/<input\b[^>]*\bname="quote"\s+value="([^"]+)"/)?.[1];
+  assert.ok(quote);
+  assert.match(html,/0[.,]0001/);
+  assert.match(html,/name="acceptCharge"\s+value="yes"/);
+  assert.equal((await post(s3Import + '?/readS3',{quote})).status,400);
+  assert.equal((await post(s3Import + '?/readS3',{quote,acceptCharge:'yes'},await anotherOwnerSession())).status,409);
+  assert.deepEqual(await reads(),[]);
+
+  const previewResponse = await post(s3Import + '?/readS3',{quote,acceptCharge:'yes'});
+  const previewHtml = await previewResponse.text();
+  assert.equal(previewResponse.status,200,previewHtml.slice(0,200));
+  assert.match(previewHtml,/0[.,]12345678901234567/);
+  const preview = previewHtml.match(/<input\b[^>]*\bname="preview"\s+value="([^"]+)"/)?.[1];
+  assert.ok(preview);
+  assert.equal((await reads()).length,4);
+  assert.equal(await DB.prepare('SELECT count(*) AS n FROM aws_focus_batches').first('n'),0);
+  const confirmed = await post(s3Import + '?/confirm',{preview});
+  assert.equal(confirmed.status,303);
+  assert.match(confirmed.headers.get('location'),/\/costs\/imports\/aws\?batch=/);
+  assert.equal(await DB.prepare('SELECT count(*) AS n FROM aws_focus_batches').first('n'),1);
+  assert.equal((await post(s3Import + '?/readS3',{quote,acceptCharge:'yes'})).status,409);
+  await scheduledCollection(1);
+  assert.equal((await reads()).length,4);
+});
 
 async function awsFixture(t) {
   const config = JSON.parse(await readFile(built, 'utf8'));

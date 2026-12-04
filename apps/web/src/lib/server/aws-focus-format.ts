@@ -3,6 +3,9 @@ import { formatDecimal, parseDecimal, type Decimal } from '../../../../../packag
 
 export const awsFocusLimits = {manifestBytes:16384, bytes:262144, compressedBytes:294912, parts:12, rows:1000, columns:80, groups:64} as const;
 export interface AwsFocusSource {manifest:string; parts:{name:string; text:string}[]}
+export interface AwsFocusS3Selection {
+  bucket:string; key:string; directory:string; exportName:string; billingMonth:string; run:string;
+}
 export interface AwsFocusIssue {
   code:'manifest' | 'version' | 'scope' | 'parts' | 'rows' | 'header' | 'value' | 'limit' | 'bytes';
   file?:string;
@@ -108,12 +111,44 @@ function validRunFolder(folder:string, executionId:string):boolean {
   // AWS defines the timestamp's meaning but does not specify its lexical representation.
   return /^[A-Za-z0-9][A-Za-z0-9.+:_-]*(?![\s\S])/.test(folder.slice(0,-executionId.length-1));
 }
-function deliveryFile(uri:unknown, exportName:string, executionId:string) {
-  if (typeof uri !== 'string' || !uri.startsWith('s3://') || /[\\\p{Cc}\p{Cf}\p{Cs}]/u.test(uri)) reject('parts');
+const billingPartition = /^BILLING_PERIOD=((?!0000)\d{4}-(?:0[1-9]|1[0-2]))(?![\s\S])/;
+// The AWS GetExecution examples use UUIDs. Accept that subset for S3 so a hyphenated
+// execution ID can never be shortened by treating its leading groups as part of the timestamp.
+const s3ExecutionId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+function s3Location(uri:string) {
+  if (!uri.startsWith('s3://') || /[\\\p{Cc}\p{Cf}\p{Cs}]/u.test(uri)) return null;
   const segments = uri.slice(5).split('/');
   const bucket = segments.shift();
   if (!bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) || bucket.includes('..') ||
-    segments.some(s=>s === '' || s === '.' || s === '..')) reject('parts');
+    segments.some(s=>s === '' || s === '.' || s === '..')) return null;
+  return {bucket,segments};
+}
+export function parseAwsFocusS3ManifestUri(uri:unknown):AwsFocusS3Selection | null {
+  if (typeof uri !== 'string' || uri.length > 5+63+1+1024) return null;
+  const location = s3Location(uri);
+  if (!location) return null;
+  const {bucket,segments} = location;
+  const key = segments.join('/');
+  // Limit network reads to literal ASCII object keys with unambiguous path segments.
+  if (key.length > 1024 || segments.some(s=>/[^A-Za-z0-9._~+=:-]/.test(s))) return null;
+  const filename = segments.pop();
+  const run = segments.pop();
+  const partition = segments.pop();
+  const month = billingPartition.exec(partition ?? '');
+  if (!month || segments.pop() !== 'metadata') return null;
+  const exportName = segments.at(-1);
+  if (!exportName || !/^[A-Za-z0-9_-]{1,128}$/.test(exportName) || filename !== exportName+'-Manifest.json') return null;
+  if (!run) return null;
+  const executionId = run.slice(-36);
+  if (!s3ExecutionId.test(executionId) || !validRunFolder(run,executionId)) return null;
+  const directory = [...segments,'data',partition,run,''].join('/');
+  return {bucket,key,directory,exportName,billingMonth:month[1]!,run};
+}
+function deliveryFile(uri:unknown, exportName:string, executionId:string) {
+  if (typeof uri !== 'string') reject('parts');
+  const location = s3Location(uri);
+  if (!location) reject('parts');
+  const {segments} = location;
   const name = segments.pop()!;
   const chunk = chunkPattern.exec(name);
   if (!chunk || chunk[1] !== exportName) reject('parts');
@@ -122,7 +157,7 @@ function deliveryFile(uri:unknown, exportName:string, executionId:string) {
     if (!validRunFolder(partition,executionId)) reject('parts');
     partition = segments.pop();
   }
-  const match = /^BILLING_PERIOD=((?!0000)\d{4}-(?:0[1-9]|1[0-2]))(?![\s\S])/.exec(partition ?? '');
+  const match = billingPartition.exec(partition ?? '');
   if (!match || segments.pop() !== 'data' || segments.pop() !== exportName) reject('parts');
   return {name,chunk:Number(chunk[2]),billingMonth:match[1]!,directory:uri.slice(0,-name.length)};
 }
@@ -157,6 +192,22 @@ function readManifest(text:string) {
   const first = files[0]!;
   if (files.some((f,i)=>f.directory !== first.directory || f.chunk !== i+1)) reject('parts');
   return {scope:{exportArn,billingMonth:first.billingMonth},executionId,columns,files,rowCount};
+}
+
+export function parseAwsFocusS3Delivery(text:string, selection:AwsFocusS3Selection):
+  {state:'ready'; parts:{name:string;key:string}[]} | {state:'invalid'; issues:AwsFocusIssue[]} {
+  try {
+    const manifest = readManifest(text);
+    const directory = 's3://'+selection.bucket+'/'+selection.directory;
+    if (manifest.executionId !== selection.run.slice(-36) || manifest.files.some(file=>file.directory !== directory)) {
+      reject('parts');
+    }
+    const parts = manifest.files.map(({name})=>({name,key:selection.directory+name}));
+    return {state:'ready',parts};
+  } catch (error) {
+    if (error instanceof FormatError) return {state:'invalid',issues:[error.issue]};
+    throw error;
+  }
 }
 
 function* records(text:string,file:string) {

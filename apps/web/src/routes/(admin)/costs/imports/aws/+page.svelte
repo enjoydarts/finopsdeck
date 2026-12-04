@@ -8,6 +8,8 @@
   const batchHeading = 'aws-focus-batch';
   const previewHeading = 'aws-focus-preview';
   const historyHeading = 'aws-focus-history';
+  const s3Heading = 'aws-focus-s3';
+  const s3Result = 'aws-focus-s3-result';
   const reportingTimeZone = 'UTC';
   type Detail = NonNullable<PageProps['data']['batch']>;
   type Preview = Extract<NonNullable<PageProps['form']>, { state: 'ready' }>['preview'];
@@ -26,6 +28,19 @@
     expired: 'invoiceImport.errorExpired',
     undone: 'awsFocus.errorUndone',
     missing: 'invoiceImport.errorMissing'
+  } as const;
+  const s3Errors = {
+    invalid: 'awsFocus.s3ErrorInvalid',
+    unavailable: 'awsFocus.s3ErrorUnavailable',
+    quoteUnavailable: 'awsFocus.s3ErrorQuoteUnavailable',
+    credentialsChanged: 'awsFocus.s3ErrorCredentialsChanged',
+    unauthorized: 'awsFocus.s3ErrorUnauthorized',
+    rateLimited: 'awsFocus.s3ErrorRateLimited',
+    timeout: 'awsFocus.s3ErrorTimeout',
+    unsupportedObject: 'awsFocus.s3ErrorUnsupportedObject',
+    limit: 'awsFocus.s3ErrorLimit',
+    providerFailure: 'awsFocus.s3ErrorProviderFailure',
+    deliveryMismatch: 'awsFocus.s3ErrorDeliveryMismatch'
   } as const;
   const issues = {
     manifest: 'awsFocus.issueManifest',
@@ -61,9 +76,9 @@
     return awsPath + (query.size ? '?' + query : '') + '#' + section;
   }
 
-  function actionHref(action: 'preview' | 'confirm' | 'undo') {
+  function actionHref(action: 'preview' | 'confirm' | 'undo' | 'quoteS3' | 'readS3', section?: string) {
     const query = selectionQuery(selectedId, data.history.before, data.batch?.page);
-    return '?/' + action + (query.size ? '&' + query : '');
+    return '?/' + action + (query.size ? '&' + query : '') + (section ? '#' + section : '');
   }
 
   function formatCost(value: string) {
@@ -85,7 +100,7 @@
   <a class="button button-secondary" href={importsPath}>{t(locale, 'invoiceImport.title')}</a>
 </header>
 
-{#if form && form.state !== 'ready' && form.state !== 'invalid'}
+{#if form && form.state !== 'ready' && form.state !== 'invalid' && form.state !== 's3Quote' && form.state !== 's3Error'}
   <p class="feedback feedback-error" role="alert">{t(locale, errors[form.state])}</p>
 {/if}
 
@@ -148,9 +163,88 @@
   </div>
 </section>
 
+{#if data.canReadS3}
+  <section class="panel" aria-labelledby={s3Heading}>
+    <header class="panel-heading"><h2 id={s3Heading}>{t(locale, 'awsFocus.s3Title')}</h2></header>
+    <div class="upload-grid">
+      <div class="stack-form">
+        {#if form?.state === 's3Error'}
+          <p id={s3Result} class="feedback feedback-error" role="alert">{t(locale, s3Errors[form.error])}</p>
+        {/if}
+        {#if form?.state === 's3Quote'}
+          {@const quote = form.quote}
+          {@const connection = data.s3Connections.find((item) => item.id === quote.connectionId)}
+          <h3>{t(locale, 'awsFocus.s3QuoteTitle')}</h3>
+          <dl class="overview-facts s3-quote-facts">
+            <div><dt>{t(locale, 'awsFocus.s3Connection')}</dt><dd><bdi>{connection?.label ?? quote.connectionId}</bdi></dd></div>
+            <div><dt>{t(locale, 'awsFocus.s3ManifestUri')}</dt><dd><bdi>{quote.manifestUri}</bdi></dd></div>
+            <div><dt>{t(locale, 'awsFocus.s3Owner')}</dt><dd><bdi>{quote.owner}</bdi></dd></div>
+            <div><dt>{t(locale, 'awsFocus.s3Expires')}</dt><dd>{@render utc(quote.expiresAt)} {reportingTimeZone}</dd></div>
+          </dl>
+          <p id="aws-focus-s3-charge">{t(locale, 'awsFocus.s3Charge', {
+            cost: formatNumber(locale, data.s3Budget.usd, {
+              style: 'currency', currency: 'USD', currencyDisplay: 'code', maximumFractionDigits: 100
+            }),
+            requests: formatNumber(locale, data.s3Budget.requests),
+            bytes: formatNumber(locale, data.s3Budget.bytes)
+          })}</p>
+          <p id="aws-focus-s3-exclusions">{t(locale, 'awsFocus.s3Exclusions')}</p>
+          <form class="action-row" method="POST" action={actionHref('readS3', s3Result)}>
+            <input type="hidden" name="quote" value={quote.id} />
+            <button class="button button-primary" type="submit" name="acceptCharge" value="yes"
+              aria-describedby="aws-focus-s3-charge aws-focus-s3-exclusions aws-focus-s3-requirements">{t(locale, 'awsFocus.s3Accept')}</button>
+            <a class="button button-secondary" href={selectionHref(selectedId, data.history.before, s3Heading, data.batch?.page)}>
+              {t(locale, 'common.cancel')}
+            </a>
+          </form>
+        {:else if data.s3Connections.length}
+          <form class="stack-form" method="POST" action={actionHref('quoteS3', s3Heading)}>
+            <label class="field">
+              <span>{t(locale, 'awsFocus.s3Connection')}</span>
+              <select name="connection" required>
+                <option value="" disabled selected>{t(locale, 'awsFocus.s3ChooseConnection')}</option>
+                {#each data.s3Connections as connection (connection.id)}
+                  <option value={connection.id}>{connection.label}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="field">
+              <span>{t(locale, 'awsFocus.s3ManifestUri')}</span>
+              <input name="manifestUri" type="text" aria-describedby="aws-focus-s3-delivery"
+                spellcheck={false} autocapitalize="none" required />
+            </label>
+            <label class="field">
+              <span>{t(locale, 'awsFocus.s3Owner')}</span>
+              <input name="owner" type="text" inputmode="numeric" pattern={'[0-9]{12}'} maxlength="12" required />
+              <small>{t(locale, 'awsFocus.s3OwnerHelp')}</small>
+            </label>
+            <div><button class="button button-primary" type="submit">{t(locale, 'awsFocus.s3Estimate')}</button></div>
+          </form>
+        {:else}
+          <p>{t(locale, 'awsFocus.s3NoConnection')}</p>
+        {/if}
+      </div>
+      <div class="scope-help">
+        <h3>{t(locale, 'awsFocus.s3Prepare')}</h3>
+        <ol>
+          <li>{t(locale, 'awsFocus.prepareFormat')}</li>
+          <li id="aws-focus-s3-delivery">{t(locale, 'awsFocus.s3Delivery')}</li>
+          <li id="aws-focus-s3-requirements">{t(locale, 'awsFocus.s3Requirements', { region: data.s3Budget.region })}</li>
+          <li>{t(locale, 'awsFocus.s3Permissions', { current: 's3:GetObject', version: 's3:GetObjectVersion',
+            metadata: 'metadata/', data: 'data/' })}</li>
+        </ol>
+        <a href="https://docs.aws.amazon.com/cur/latest/userguide/dataexports-export-delivery.html">{t(locale, 'common.docs')}</a>
+        {#if form?.state === 's3Quote'}
+          <a href="https://aws.amazon.com/s3/pricing/">{t(locale, 'awsFocus.s3Pricing')}</a>
+        {/if}
+      </div>
+    </div>
+  </section>
+{/if}
+
 {#if form?.state === 'ready'}
   {@const preview = form.preview}
-  <section class="panel" aria-labelledby={previewHeading} data-aws-focus-preview>
+  <section id={s3Result} class="panel" aria-labelledby={previewHeading} data-aws-focus-preview>
     <header class="panel-heading"><h2 id={previewHeading}>{t(locale, 'invoiceImport.previewTitle')}</h2></header>
     {@render scopeFacts(preview.scope, preview.executionId, preview.rowCount)}
     {@render detailRows(preview, previewHeading, preview.rowCount)}
@@ -418,6 +512,10 @@
   .upload-grid form,
   .upload-grid input {
     min-inline-size: 0;
+  }
+
+  .s3-quote-facts {
+    padding: 0;
   }
 
   .scope-help,

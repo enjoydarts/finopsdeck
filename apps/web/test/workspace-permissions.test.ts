@@ -25,6 +25,8 @@ test('workspace routes enforce read, financial administration and owner authorit
     assert.equal(allowed(role,'/(admin)/connections/new/[provider]','GET'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/connections/new/[provider]','POST','?/connect'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/aws/[id]/export','GET'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/costs/imports/aws','POST','?/quoteS3'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/costs/imports/aws','POST','?/readS3'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud','POST','?/preview'),role!=='viewer');
     assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud/focus','POST','?/confirm'),role!=='viewer');
     assert.equal(allowed(role,'/oauth/callback/[provider]','GET'),role==='owner');

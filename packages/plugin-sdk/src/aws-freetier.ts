@@ -62,17 +62,8 @@ export function awsCostExplorerRequest(credentials: Record<string,string>, input
 
 async function signedJsonRequest(url: URL, credentials: Record<string,string>, now: Date, service: string,
   target: string, contentType: string, body: string): Promise<RequestInit> {
+  if (!validAwsCredentials(credentials)) throw new ProviderError('invalid_credentials');
   const { accessKeyId, secretAccessKey, sessionToken } = credentials;
-  if (
-    typeof accessKeyId !== 'string' ||
-    !/^(?:AKIA|ASIA)[A-Z0-9]{16}$/.test(accessKeyId) ||
-    typeof secretAccessKey !== 'string' ||
-    !/^[A-Za-z0-9+/=]{40}$/.test(secretAccessKey) ||
-    accessKeyId.startsWith('ASIA') !== Boolean(sessionToken) ||
-    (sessionToken !== undefined && !/^[\x21-\x7e]{1,4096}$/.test(sessionToken))
-  ) {
-    throw new ProviderError('invalid_credentials');
-  }
   // Sign at dispatch time. A delayed queue job retains its original observation timestamp.
   const timestamp = now
     .toISOString()
@@ -101,6 +92,13 @@ async function signedJsonRequest(url: URL, credentials: Record<string,string>, n
     ', Signature=' +
     signature;
   return { method: 'POST', body, headers };
+}
+
+export function validAwsCredentials({accessKeyId,secretAccessKey,sessionToken}:Record<string,string>):boolean {
+  return typeof accessKeyId === 'string' && /^(?:AKIA|ASIA)[A-Z0-9]{16}(?![\s\S])/.test(accessKeyId)
+    && typeof secretAccessKey === 'string' && /^[A-Za-z0-9+/=]{40}(?![\s\S])/.test(secretAccessKey)
+    && (accessKeyId.startsWith('ASIA') === Boolean(sessionToken))
+    && (sessionToken === undefined || (typeof sessionToken === 'string' && /^[\x21-\x7e]{1,4096}(?![\s\S])/.test(sessionToken)));
 }
 
 export function awsFreeTierError(type: unknown): ProviderError {

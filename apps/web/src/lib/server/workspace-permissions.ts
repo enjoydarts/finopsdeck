@@ -42,7 +42,7 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/contracts/[id]',page('viewer',adminActions('save','archive','link','unlink'))],
   ['/(admin)/costs/imports',financialImport],
   ['/(admin)/costs/imports/[id]/export',sourceDownload],
-  ['/(admin)/costs/imports/aws',financialImport],
+  ['/(admin)/costs/imports/aws',page('viewer',adminActions('preview','confirm','undo','quoteS3','readS3'))],
   ['/(admin)/costs/imports/aws/[id]/export',sourceDownload],
   ['/(admin)/costs/imports/aws/[id]/reconcile',page('viewer')],
   ['/(admin)/costs/imports/azure',financialImport],
