@@ -15,6 +15,13 @@ export interface PasskeySummary {
   createdAt: number;
 }
 
+export interface VerifiedPasskey {
+  memberId: string;
+  credentialId: string;
+  origin: string;
+  publicKey: string;
+}
+
 export async function listPasskeys(db: D1Database, origin: string): Promise<PasskeySummary[]> {
   return (await db.prepare(`SELECT id, label, created_at AS createdAt FROM passkeys
     WHERE admin_id = 1 AND origin = ? ORDER BY created_at DESC, id`).bind(origin).all<PasskeySummary>()).results;
@@ -154,14 +161,14 @@ export function passkeyAuthenticationOptions(origin: string) {
   });
 }
 
-export async function finishPasskeyLogin(db: D1Database, origin: string, binding: unknown, value: unknown): Promise<string | null> {
+export async function finishPasskeyLogin(db: D1Database, origin: string, binding: unknown, value: unknown): Promise<VerifiedPasskey | null> {
   const pending = await consumeChallenge(db, 'login', binding, origin);
   return pending ? verifyPasskeyAssertion(db,origin,pending.challenge,value) : null;
 }
 
 export async function verifyPasskeyAssertion(
   db: D1Database, origin: string, challenge: string, value: unknown, memberId?: string
-): Promise<string | null> {
+): Promise<VerifiedPasskey | null> {
   if (!basicCredential(value)) return null;
   const { authenticatorData, clientDataJSON, signature, userHandle } = value.response;
   if (!isBase64url(authenticatorData) || !isBase64url(clientDataJSON) || !isBase64url(signature) || !isToken(userHandle)) return null;
@@ -195,7 +202,7 @@ export async function verifyPasskeyAssertion(
   const table = stored.bootstrap ? 'passkeys' : 'workspace_member_passkeys';
   const updated = await db.prepare(`UPDATE ${table} SET sign_count=? WHERE id=? AND origin=? AND sign_count=? AND public_key=? RETURNING id`)
     .bind(counter,value.id,origin,stored.counter,stored.publicKey).first();
-  return updated ? stored.memberId : null;
+  return updated ? {memberId:stored.memberId,credentialId:value.id,origin,publicKey:stored.publicKey} : null;
 }
 
 export async function removePasskey(

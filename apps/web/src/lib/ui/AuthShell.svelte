@@ -8,7 +8,7 @@
     title: string;
     description: string;
     children: Snippet;
-    languageReturnTo?: '/join';
+    languageReturnTo?: '/join' | '/recover';
   } = $props();
 </script>
 

@@ -1,6 +1,7 @@
 import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
 import type { Locale } from '$lib/i18n';
+import type { VerifiedPasskey } from './passkeys.ts';
 import type { ThemePreference } from './theme.ts';
 import type { WorkspaceRole } from './workspace-permissions.ts';
 
@@ -66,12 +67,19 @@ export async function startSession(db: D1Database, cookies: Cookies, secure: boo
   return true;
 }
 
-export async function startPasskeySession(db: D1Database, cookies: Cookies, secure: boolean, memberId: string): Promise<boolean> {
-  if (memberId === bootstrapMemberId) return startSession(db,cookies,secure);
+export async function startPasskeySession(db: D1Database, cookies: Cookies, secure: boolean, proof: VerifiedPasskey): Promise<boolean> {
   const session = await newWorkspaceSession();
-  const saved = await db.prepare(`INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
-    SELECT ?,id,? FROM workspace_members WHERE id=? AND bootstrap_admin_id IS NULL AND status='active'
-    RETURNING member_id`).bind(session.hash,session.expiresAt,memberId).first();
+  const sql = proof.memberId === bootstrapMemberId
+    ? `INSERT INTO sessions (token_hash,admin_id,expires_at)
+      SELECT ?1,m.bootstrap_admin_id,?2 FROM workspace_members m JOIN passkeys p ON p.admin_id=m.bootstrap_admin_id
+      WHERE m.id=?3 AND m.role='owner' AND m.status='active' AND p.origin=?4 AND p.id=?5 AND p.public_key=?6
+      AND EXISTS (SELECT 1 FROM admin WHERE id=1 AND canonical_origin=?4) RETURNING token_hash`
+    : `INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
+      SELECT ?1,m.id,?2 FROM workspace_members m JOIN workspace_member_passkeys p ON p.member_id=m.id
+      WHERE m.id=?3 AND m.status='active' AND p.origin=?4 AND p.id=?5 AND p.public_key=?6
+      AND EXISTS (SELECT 1 FROM admin WHERE id=1 AND canonical_origin=?4) RETURNING token_hash`;
+  const saved = await db.prepare(sql)
+    .bind(session.hash,session.expiresAt,proof.memberId,proof.origin,proof.credentialId,proof.publicKey).first();
   if (!saved) return false;
   persistSession(cookies,session.token,secure);
   return true;

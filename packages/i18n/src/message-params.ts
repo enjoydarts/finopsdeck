@@ -75,6 +75,8 @@ export const messageParamNames = {
   "providerDashboard.latestSamples": ["count"],
   "providerDashboard.numberedPage": ["page"],
   "providerDashboard.pageStatus": ["page","pages"],
+  "recovery.approveIssue": ["name"],
+  "recovery.approveRevoke": ["name"],
   "scheduledReports.atLeast": ["count"],
   "scheduledReports.costLine": ["amount","days","observed","provider"],
   "scheduledReports.costPeriod": ["end","start"],

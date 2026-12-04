@@ -55,9 +55,12 @@
   {:else}
     {@render accessKeyForm()}
   {/if}
-  <p class="join-link"><a href="/join">{t(data.locale, 'team.useInvitation')}</a></p>
+  <div class="sign-in-links">
+    <a href="/join">{t(data.locale, 'team.useInvitation')}</a>
+    <a href="/recover">{t(data.locale, 'recovery.recoverAccount')}</a>
+  </div>
 </AuthShell>
 
 <style>
-  .join-link { margin-block-start: 0.85rem; }
+  .sign-in-links { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin-block-start: 0.85rem; }
 </style>

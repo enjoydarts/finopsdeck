@@ -8,7 +8,9 @@ import { authorizationServer, hasOAuthStorage, mcpIssuerAuthorized, readChalleng
 import { themeCookie, themePreference } from '$lib/server/theme';
 import { workspaceRouteAllowed } from '$lib/server/workspace-permissions';
 
-const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/join', '/join/ceremony', '/language', '/theme']);
+const publicRoutes = new Set([
+  '/setup','/login','/login/passkey','/join','/join/ceremony','/recover','/recover/ceremony','/language','/theme'
+]);
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { url, request, cookies, locals } = event;

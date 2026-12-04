@@ -21,8 +21,8 @@ export const POST: RequestHandler = async ({ locals, cookies, request, url, getC
   if (body?.step !== 'verify') return passkeyFailure();
   const binding = cookies.get(cookie);
   cookies.delete(cookie, { path: '/', secure });
-  const memberId = await finishPasskeyLogin(db, admin.canonicalOrigin, binding, body.response);
-  if (!memberId) return passkeyFailure();
-  if (!await startPasskeySession(db,cookies,secure,memberId)) return passkeyFailure(403);
+  const proof = await finishPasskeyLogin(db, admin.canonicalOrigin, binding, body.response);
+  if (!proof) return passkeyFailure();
+  if (!await startPasskeySession(db,cookies,secure,proof)) return passkeyFailure(403);
   return json({ ok: true });
 };

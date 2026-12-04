@@ -15,7 +15,8 @@ export interface WorkspaceAuditEvent {
   actorId: string;
   actorName: string | null;
   action: 'invitation.created' | 'invitation.revoked' | 'invitation.redeemed'
-    | 'member.role_changed' | 'member.suspended' | 'member.resumed' | 'passkey.added' | 'passkey.removed';
+    | 'member.role_changed' | 'member.suspended' | 'member.resumed' | 'passkey.added' | 'passkey.removed'
+    | 'recovery.issued' | 'recovery.revoked' | 'recovery.completed';
   targetId: string | null;
   targetName: string | null;
   outcome: 'success';
@@ -91,7 +92,10 @@ export async function listWorkspaceAudit(db: D1Database, actorId: string, cursor
       before_role,after_role,before_status,after_status FROM workspace_audit_events ${window}),
     passkeys AS (SELECT id,actor_id,action,target_id,outcome,created_at,target_name,
       NULL AS before_role,NULL AS after_role,NULL AS before_status,NULL AS after_status FROM workspace_passkey_audit_events ${window}),
-    recent AS (SELECT * FROM membership UNION ALL SELECT * FROM passkeys ORDER BY created_at DESC,id DESC LIMIT ${pageSize + 1})
+    recoveries AS (SELECT id,actor_id,action,target_id,outcome,created_at,target_name,
+      NULL AS before_role,NULL AS after_role,NULL AS before_status,NULL AS after_status FROM workspace_recovery_audit_events ${window}),
+    recent AS (SELECT * FROM membership UNION ALL SELECT * FROM passkeys UNION ALL SELECT * FROM recoveries
+      ORDER BY created_at DESC,id DESC LIMIT ${pageSize + 1})
     SELECT e.id,e.actor_id AS actorId,actor.display_name AS actorName,e.action,
     e.target_id AS targetId,COALESCE(e.target_name,target.display_name) AS targetName,e.outcome,e.created_at AS createdAt,
     e.before_role AS beforeRole,e.after_role AS afterRole,e.before_status AS beforeStatus,e.after_status AS afterStatus
@@ -99,7 +103,7 @@ export async function listWorkspaceAudit(db: D1Database, actorId: string, cursor
     LEFT JOIN workspace_members actor ON actor.id=e.actor_id
     LEFT JOIN workspace_invitations i ON e.action LIKE 'invitation.%' AND i.id=e.target_id
     LEFT JOIN workspace_members target ON target.id=CASE
-      WHEN e.action LIKE 'member.%' OR e.action LIKE 'passkey.%' THEN e.target_id
+      WHEN e.action LIKE 'member.%' OR e.action LIKE 'passkey.%' OR e.action LIKE 'recovery.%' THEN e.target_id
       WHEN e.action='invitation.redeemed' THEN e.actor_id
       WHEN i.member_id IS NOT NULL THEN i.member_id
       WHEN e.action='invitation.created' THEN (

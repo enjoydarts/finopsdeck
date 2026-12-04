@@ -10,5 +10,6 @@ export const POST: RequestHandler = async ({ request, locals, cookies, url }) =>
   if (!isLocale(next)) error(400, t(locals.locale, 'error.invalidForm'));
   persistLocale(cookies, next, url.protocol === 'https:');
   if (!locals.setupComplete) redirect(303, '/setup');
-  redirect(303, form.get('returnTo') === '/join' ? '/join' : '/login');
+  const returnTo = form.get('returnTo');
+  redirect(303, returnTo === '/join' || returnTo === '/recover' ? returnTo : '/login');
 };

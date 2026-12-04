@@ -3,10 +3,12 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken } from '../../../packages/core/src/security.ts';
-import { bootstrapMemberId } from '../src/lib/server/auth.ts';
+import { bootstrapMemberId, startPasskeySession } from '../src/lib/server/auth.ts';
 import {
-  beginPasskeyLogin, beginRegistration, finishPasskeyLogin, finishRegistration, hasPasskey, listPasskeys, removePasskey
+  beginPasskeyLogin, beginRegistration, finishPasskeyLogin, finishRegistration, hasPasskey, listPasskeys, removePasskey,
+  passkeyRegistrationOptions, verifyPasskeyRegistration
 } from '../src/lib/server/passkeys.ts';
 import { passkeyBody } from '../src/lib/server/passkeys-request.ts';
 import { authenticator } from './webauthn-fixture.ts';
@@ -70,7 +72,8 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   // Synced passkeys can report zero for every assertion. Each use still needs its own challenge.
   for (let count = 0; count < 2; count++) {
     const fresh = await login();
-    assert.equal(await finishPasskeyLogin(db, origin, fresh.binding, key.authenticate(fresh.options.challenge, reg.user.id, 0)), bootstrapMemberId);
+    const proof = await finishPasskeyLogin(db,origin,fresh.binding,key.authenticate(fresh.options.challenge,reg.user.id,0));
+    assert.equal(proof?.memberId,bootstrapMemberId);
   }
   const invalidSignature = await login();
   const changed = key.authenticate(invalidSignature.options.challenge, reg.user.id, 1);
@@ -83,7 +86,7 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   const signed = key.authenticate(options.challenge, reg.user.id, 1);
   assert.equal(await finishPasskeyLogin(db, origin, session, signed), null);
   assert.equal(await finishPasskeyLogin(db, 'https://other.example.test', binding, signed), null);
-  assert.equal(await finishPasskeyLogin(db, origin, binding, signed), bootstrapMemberId);
+  assert.equal((await finishPasskeyLogin(db,origin,binding,signed))?.memberId,bootstrapMemberId);
   assert.equal(await finishPasskeyLogin(db, origin, binding, signed), null);
   for (const bad of [{ counter: 1 }, { user: createToken() }, { flags: 1 }, { origin: 'https://other.example.test' }, { rpID: 'other.example.test' }]) {
     const attempt = await login();
@@ -105,6 +108,34 @@ test('access-key enrollment, browser-bound sign-in, replay protection and revoca
   ]);
   assert.equal(await finishPasskeyLogin(db, origin, pending.binding, key.authenticate(pending.options.challenge, reg.user.id, 2)), null);
   assert.equal(await hasPasskey(db, origin), false);
+});
+
+test('a verified passkey can issue a session only while that exact key remains registered', async (t) => {
+  const {db,sqlite} = database();
+  t.after(()=>sqlite.close());
+  const id = createToken();
+  sqlite.prepare(`INSERT INTO workspace_members(id,role,status,locale,time_zone,display_currency,created_at)
+    VALUES (?,'viewer','active','en','UTC','USD','today')`).run(id);
+  const authenticatorKey = authenticator(origin);
+  const registration = await passkeyRegistrationOptions(origin,{id,displayName:'Member fixture'});
+  const credential = await verifyPasskeyRegistration(origin,registration.challenge,authenticatorKey.register(registration.challenge));
+  assert.ok(credential);
+  sqlite.prepare(`INSERT INTO workspace_member_passkeys(id,member_id,origin,public_key,sign_count,created_at)
+    VALUES (?,?,?,?,0,0)`).run(credential.id,id,origin,credential.publicKey);
+  const {options,binding} = await beginPasskeyLogin(db,origin);
+  const proof = await finishPasskeyLogin(db,origin,binding,authenticatorKey.authenticate(options.challenge,id,1));
+  assert.equal(proof?.memberId,id);
+  assert.ok(proof);
+  let cookie: string | undefined;
+  const cookies = {set: (_name: string,value: string) => {cookie=value;}} as Cookies;
+  assert.equal(await startPasskeySession(db,cookies,true,proof),true);
+  assert.ok(cookie);
+  const firstCookie = cookie;
+  sqlite.prepare('UPDATE workspace_member_passkeys SET public_key=? WHERE id=?').run('replacement',credential.id);
+  assert.equal(await startPasskeySession(db,cookies,true,proof),false);
+  sqlite.prepare('DELETE FROM workspace_member_passkeys WHERE id=?').run(credential.id);
+  assert.equal(await startPasskeySession(db,cookies,true,proof),false);
+  assert.equal(cookie,firstCookie);
 });
 
 test('passkey ceremony requests require size-limited JSON objects', async () => {

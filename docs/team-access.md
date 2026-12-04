@@ -28,8 +28,14 @@ Suspension invalidates the member’s browser sessions. After access is restored
 
 Open **Settings → Passkeys** to see your own registered credentials. To add another device, name the new passkey and approve with one you already use. Select **Create passkey**, then follow the browser prompt. Invited members can save up to 20 passkeys and must keep one for the current origin. Removing a credential also requires approval by one of your passkeys. The initial owner continues to use the installation access key for these changes.
 
+## Recover a member’s account
+
+An active enrolled member who loses access to their passkeys can contact an owner to confirm their identity. The owner opens **Settings → Team access → Account recovery**, selects the member and confirms the action with their own passkey. The initial owner can also confirm with the installation access key. Share the recovery code through a trusted channel, separately from the instance’s `/recover` address. A code expires after 30 minutes and can be used once. An owner can replace or cancel it.
+
+The member opens the recovery page while signed out, enters the code and creates a new passkey. Recovery preserves their account, role and display settings. It retires their previous passkeys and browser sessions. For a recovered owner, clients with MCP OAuth grants issued by that owner need fresh authorization. The initial owner’s recovery path uses their installation access key.
+
 ## Review audit history
 
-The **Audit history** link on the team page shows the past 90 days of invitation, member and passkey changes. Events include the actor, target, time and, for role and status changes, the values before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation codes and session tokens.
+The **Audit history** link on the team page shows the past 90 days of invitation, member, passkey and recovery changes. Events include the actor, target, time and, for role and status changes, the values before and after the change. Available target names are retained for historical events. Audit fields exclude credentials, invitation and recovery codes, and session tokens.
 
-Individual recovery and transfer of the initial installation ownership are follow-up work. [Team access architecture](decisions/0005-team-access.md)
+Transfer of the initial installation ownership is follow-up work. [Team access architecture](decisions/0005-team-access.md)

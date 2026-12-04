@@ -121,7 +121,10 @@
     <a href="/settings">{t(locale, 'settings.title')}</a>
     <h1>{t(locale, 'team.title')}</h1>
     <p class="page-description">{t(locale, 'team.description')}</p>
-    <a class="audit-link" href="/settings/team/audit">{t(locale, 'team.auditTitle')}</a>
+    <div class="team-links">
+      <a href="/settings/team/audit">{t(locale, 'team.auditTitle')}</a>
+      <a href="/settings/team/recovery">{t(locale, 'recovery.title')}</a>
+    </div>
   </div>
 </header>
 
@@ -275,7 +278,7 @@
 <style>
   .team-sections { display: grid; gap: 1rem; max-inline-size: 41rem; }
   .record-list li > div, .new-token { overflow-wrap: anywhere; }
-  .audit-link { display: inline-block; margin-block-start: 0.55rem; }
+  .team-links { display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; margin-block-start: 0.55rem; }
   .member-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
   .member-actions select {
     min-block-size: 36px;

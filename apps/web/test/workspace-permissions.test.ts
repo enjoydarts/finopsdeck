@@ -42,6 +42,9 @@ test('workspace routes enforce read, financial administration and owner authorit
     assert.equal(allowed(role,'/(admin)/settings/team/audit','GET'),role==='owner');
     assert.equal(allowed(role,'/(admin)/settings/team/reauth','POST'),role==='owner');
     assert.equal(allowed(role,'/(admin)/settings/team/reauth','GET'),false);
+    assert.equal(allowed(role,'/(admin)/settings/team/recovery','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/recovery/approval','POST'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/team/recovery/approval','GET'),false);
   }
 });
 
@@ -102,7 +105,7 @@ function declaredExports(path: string, declarationName?: string) {
 test('every protected installed route, endpoint method and named page action has a policy', () => {
   const discovered = new Map<string,{page:boolean;actions:string[];methods:string[]}>();
   const openRoutes = new Set(['/(public)/setup','/(public)/login','/(public)/login/passkey',
-    '/(public)/join','/(public)/join/ceremony','/language','/theme']);
+    '/(public)/join','/(public)/join/ceremony','/(public)/recover','/(public)/recover/ceremony','/language','/theme']);
   for (const entry of readdirSync(routesRoot,{recursive:true,withFileTypes:true})) {
     if (!entry.isFile() || !['+page.svelte','+page.ts','+page.server.ts','+server.ts'].includes(entry.name)) continue;
     const route='/'+relative(routesRoot,entry.parentPath).replaceAll('\\','/');
