@@ -1586,5 +1586,6 @@
   "businessCost.empty": "Es wurde noch keine Geschäftsanzahl gespeichert.",
   "businessCost.invalid": "Wählen Sie eine Verbindung, bis zu 31 abgeschlossene UTC-Tage und geben Sie eine ganze Anzahl ein. Pro Verbindung, Projekt, Zeitraum und Einheit kann ein Eintrag gespeichert werden.",
   "businessCost.invalidCount": "Geben Sie eine ganze Anzahl mit höchstens 30 Stellen ein.",
-  "businessCost.changed": "Die Anzahl wurde geändert. Laden Sie sie vor dem Bearbeiten oder Entfernen neu."
+  "businessCost.changed": "Die Anzahl wurde geändert. Laden Sie sie vor dem Bearbeiten oder Entfernen neu.",
+  "error.forbidden": "Sie haben keine Berechtigung für diese Aktion im Arbeitsbereich."
 }

@@ -1,6 +1,6 @@
 # Team access and authorization
 
-Proposed 2026-12-04. This decision covers the design and rollout of team access. The bootstrap owner migration is implemented. Invitation and member role enforcement remain part of the rollout below.
+Proposed 2026-12-04. This decision covers the design and rollout of team access. The bootstrap owner migration and browser route permissions are implemented. Invitations and individual member sign-in remain part of the rollout below.
 
 ## Current authority
 
@@ -36,6 +36,8 @@ Team onboarding uses owner-created, expiring, single-use invitations. Store a ha
 Keep the existing single-owner route available through the migration until the migrated owner has a verified sign-in and recovery path. Once any second member can authenticate, an older single-owner Worker would interpret member sessions incorrectly. Recovery at that point uses the compatible authorization code and a tested database backup. Ordinary provider collection continues under its existing workspace service identity.
 
 Migration `0095` links the existing administrator to the workspace owner and copies display preferences. The existing session and passkey rows keep their schema and identifiers. Browser requests resolve an active owner through the existing session token hash, and the legacy access key and passkey routes issue sessions for that owner. The previous Worker can still perform setup and write owner preferences during deployment. The migration's triggers synchronize these writes. The REST read tokens retain their existing workspace scope. A legacy MCP OAuth grant still uses the reserved `admin` subject and requires an active bootstrap owner. Owner requests continue to use one indexed session lookup followed by one member lookup. The deployment adds no environment variables, Worker triggers, or Queue operations. [Migration](../../packages/db/migrations/0095_workspace_owner.sql) · [Upgrade tests](../../apps/web/test/workspace-owner.test.ts)
+
+Migration `0096` provides separate session storage for additional members. The server resolves the current member and role for each browser request. The route registry declares minimum roles for protected pages, server endpoints and named form actions. Unregistered operations are denied. An inventory test compares the registry with the installed route source files. Read-only simulations allow viewers and original invoice downloads require an admin. Legacy personal preferences, legacy passkeys, provider browser OAuth and initial MCP consent remain bound to the bootstrap identity until their respective migrations. Additional sessions expire through the existing housekeeping job, which removes up to 20 per invocation using an expiration index. Member enrollment and audited role changes remain open. [Session storage](../../packages/db/migrations/0096_workspace_member_sessions.sql) · [Route permissions](../../apps/web/src/lib/server/workspace-permissions.ts) · [Coverage tests](../../apps/web/test/workspace-permissions.test.ts)
 
 ## Acceptance
 

@@ -146,7 +146,9 @@ export async function runScheduler(env: Env): Promise<void> {
     env.DB.prepare('DELETE FROM login_attempts WHERE key IN (SELECT key FROM login_attempts WHERE window_start < ? LIMIT 20)').bind(Math.floor(now / 1000) - 3600),
     costAnomalyPendingQuery(env.DB,scheduledAt),
     claimContractReminderScan(env.DB, now),
-    scheduledReportDueQuery(env.DB, now)
+    scheduledReportDueQuery(env.DB, now),
+    env.DB.prepare(`DELETE FROM workspace_member_sessions WHERE token_hash IN (
+      SELECT token_hash FROM workspace_member_sessions WHERE expires_at<=? LIMIT 20)`).bind(now)
   ]);
   if (housekeeping[3]?.results?.length) {
     try {

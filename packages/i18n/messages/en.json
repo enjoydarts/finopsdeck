@@ -1586,5 +1586,6 @@
   "businessCost.empty": "No business counts have been saved yet.",
   "businessCost.invalid": "Choose a single connection, up to 31 completed UTC days and a whole count. Each connection, project, period and unit can be saved once.",
   "businessCost.invalidCount": "Enter a whole count of up to 30 digits.",
-  "businessCost.changed": "The count changed. Reload it before editing or removing it."
+  "businessCost.changed": "The count changed. Reload it before editing or removing it.",
+  "error.forbidden": "You do not have permission for this workspace operation."
 }

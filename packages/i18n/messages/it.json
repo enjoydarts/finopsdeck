@@ -1586,5 +1586,6 @@
   "businessCost.empty": "Non è ancora stata salvata alcuna quantità di business.",
   "businessCost.invalid": "Seleziona una connessione e fino a 31 giorni UTC conclusi, poi inserisci una quantità intera. Puoi salvare un solo record per connessione, progetto, periodo e unità.",
   "businessCost.invalidCount": "Inserisci una quantità intera di massimo 30 cifre.",
-  "businessCost.changed": "La quantità è cambiata. Ricaricala prima di modificarla o rimuoverla."
+  "businessCost.changed": "La quantità è cambiata. Ricaricala prima di modificarla o rimuoverla.",
+  "error.forbidden": "Non hai l’autorizzazione per eseguire questa operazione nello spazio di lavoro."
 }

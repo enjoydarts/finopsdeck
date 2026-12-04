@@ -1586,5 +1586,6 @@
   "businessCost.empty": "Aún no se ha guardado ningún recuento de negocio.",
   "businessCost.invalid": "Elige una conexión, hasta 31 días UTC completos e introduce un recuento entero. Solo se puede guardar un registro por conexión, proyecto, periodo y unidad.",
   "businessCost.invalidCount": "Introduce un recuento entero de hasta 30 dígitos.",
-  "businessCost.changed": "El recuento ha cambiado. Vuelve a cargarlo antes de editarlo o eliminarlo."
+  "businessCost.changed": "El recuento ha cambiado. Vuelve a cargarlo antes de editarlo o eliminarlo.",
+  "error.forbidden": "No tienes permiso para realizar esta operación en el espacio de trabajo."
 }

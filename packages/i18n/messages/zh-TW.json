@@ -1586,5 +1586,6 @@
   "businessCost.empty": "尚未儲存業務數量。",
   "businessCost.invalid": "請選擇一個連線與最多 31 個已結束的 UTC 日期，再輸入整數數量。相同連線、專案、期間及單位只可儲存一筆。",
   "businessCost.invalidCount": "請輸入不超過 30 位的整數。",
-  "businessCost.changed": "數量已更新。請重新載入後再編輯或刪除。"
+  "businessCost.changed": "數量已更新。請重新載入後再編輯或刪除。",
+  "error.forbidden": "你沒有權限在此工作區執行這項操作。"
 }

@@ -1586,5 +1586,6 @@
   "businessCost.empty": "Aucune quantité métier n’a encore été enregistrée.",
   "businessCost.invalid": "Sélectionnez une connexion et jusqu’à 31 jours UTC terminés, puis saisissez une quantité entière. Un seul enregistrement est possible par connexion, projet, période et unité.",
   "businessCost.invalidCount": "Saisissez une quantité entière de 30 chiffres au maximum.",
-  "businessCost.changed": "La quantité a changé. Rechargez-la avant de la modifier ou de la supprimer."
+  "businessCost.changed": "La quantité a changé. Rechargez-la avant de la modifier ou de la supprimer.",
+  "error.forbidden": "Vous n’avez pas l’autorisation d’effectuer cette opération dans l’espace de travail."
 }

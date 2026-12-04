@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { workspaceRouteAllowed, workspaceRoutePolicies, type WorkspaceRole } from '../src/lib/server/workspace-permissions.ts';
+
+const origin = 'https://workspace.example';
+function allowed(role: WorkspaceRole, route: string, method: string, selector='', bootstrap = role==='owner') {
+  return workspaceRouteAllowed(role,route,method,new URL(origin+'/'+selector).searchParams,bootstrap);
+}
+
+test('workspace routes enforce read, financial administration and owner authority', () => {
+  for (const role of ['viewer','admin','owner'] as const) {
+    assert.equal(allowed(role,'/(admin)/costs','GET'),true);
+    assert.equal(allowed(role,'/(admin)/costs','HEAD'),true);
+    assert.equal(allowed(role,'/(admin)/costs/what-if','POST'),true);
+    assert.equal(allowed(role,'/(admin)/costs/changes/oci-reports','POST','?/compare'),true);
+    assert.equal(allowed(role,'/api/v1/[collection]','GET'),true);
+    assert.equal(allowed(role,'/mcp','POST'),true);
+    assert.equal(allowed(role,'/logout','POST'),true);
+    assert.equal(allowed(role,'/(admin)/connections','POST','?/collect'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/costs/imports/aws/[id]/export','GET'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud','POST','?/preview'),role!=='viewer');
+    assert.equal(allowed(role,'/(admin)/costs/imports/google-cloud/focus','POST','?/confirm'),role!=='viewer');
+    assert.equal(allowed(role,'/oauth/callback/[provider]','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings','POST','?/createToken'),role==='owner');
+    assert.equal(allowed(role,'/authorize','GET'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings/passkeys/ceremony','POST'),role==='owner');
+    assert.equal(allowed(role,'/(admin)/settings','GET'),role==='owner');
+  }
+});
+
+test('an additional owner cannot act as the bootstrap identity on legacy account routes', () => {
+  assert.equal(allowed('owner','/(admin)/settings','POST','?/createToken',false),true);
+  assert.equal(allowed('owner','/(admin)/settings','POST','?/save',false),false);
+  assert.equal(allowed('owner','/(admin)/settings/passkeys','GET','',false),false);
+  assert.equal(allowed('owner','/(admin)/settings/passkeys/ceremony','POST','',false),false);
+  assert.equal(allowed('owner','/authorize','POST','',false),false);
+  assert.equal(allowed('owner','/oauth/callback/github/install','GET','',false),false);
+});
+
+test('workspace authorization follows the framework action selector and denies undefined operations', () => {
+  const route='/(admin)/connections';
+  assert.equal(allowed('owner',route,'POST'),false);
+  assert.equal(allowed('owner',route,'POST','?/newOperation'),false);
+  assert.equal(allowed('owner',route,'POST','?page=2&/collect'),true);
+  assert.equal(allowed('owner',route,'POST','?/newOperation&/collect'),false);
+  assert.equal(allowed('owner',route,'POST','?/default'),false);
+  assert.equal(allowed('owner','/(admin)/usage','DELETE'),false);
+  assert.equal(allowed('owner','/(admin)/other','GET'),false);
+});
+
+const dispatchMethods = new Set(['GET','POST','PUT','PATCH','DELETE','OPTIONS','HEAD']);
+const routesRoot=fileURLToPath(new URL('../src/routes/',import.meta.url));
+function declaredExports(path: string, declarationName?: string) {
+  const source=ts.createSourceFile(path,readFileSync(path,'utf8'),ts.ScriptTarget.Latest,true);
+  const controlled = (name: string) => declarationName ? name===declarationName : dispatchMethods.has(name);
+  return source.statements.flatMap(statement=>{
+    if (ts.isExportDeclaration(statement) && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+      assert.ok(!statement.exportClause.elements.some(item=>controlled(item.name.text)),`Declare route operations explicitly in ${path}`);
+    }
+    if (ts.isFunctionDeclaration(statement) && statement.name &&
+        statement.modifiers?.some(token=>token.kind===ts.SyntaxKind.ExportKeyword) && controlled(statement.name.text)) {
+      return [statement.name.text];
+    }
+    if (!ts.isVariableStatement(statement) || !statement.modifiers?.some(token=>token.kind===ts.SyntaxKind.ExportKeyword)) return [];
+    return statement.declarationList.declarations.flatMap(item=>{
+      if (!ts.isIdentifier(item.name)) {
+        if (ts.isObjectBindingPattern(item.name)) {
+          assert.ok(!item.name.elements.some(element=> controlled(element.name.getText(source))),`Declare route operations explicitly in ${path}`);
+        }
+        return [];
+      }
+      const name=item.name.getText(source);
+      if (declarationName===undefined) return dispatchMethods.has(name) ? [name] : [];
+      if (name!==declarationName) return [];
+      assert.ok(item.initializer && ts.isObjectLiteralExpression(item.initializer),path);
+      return item.initializer.properties.map(property=>{
+        assert.ok(property.name && ts.isIdentifier(property.name),path);
+        return property.name.text;
+      });
+    });
+  });
+}
+
+test('every protected installed route, endpoint method and named page action has a policy', () => {
+  const discovered = new Map<string,{page:boolean;actions:string[];methods:string[]}>();
+  const openRoutes = new Set(['/(public)/setup','/(public)/login','/(public)/login/passkey','/language','/theme']);
+  for (const entry of readdirSync(routesRoot,{recursive:true,withFileTypes:true})) {
+    if (!entry.isFile() || !['+page.svelte','+page.ts','+page.server.ts','+server.ts'].includes(entry.name)) continue;
+    const route='/'+relative(routesRoot,entry.parentPath).replaceAll('\\','/');
+    if (openRoutes.has(route)) continue;
+    const entryPath=resolve(entry.parentPath,entry.name);
+    const info=discovered.get(route) ?? {page:false,actions:[],methods:[]};
+    if (entry.name==='+server.ts') info.methods.push(...declaredExports(entryPath));
+    else info.page=true;
+    if (entry.name==='+page.server.ts') info.actions.push(...declaredExports(entryPath,'actions'));
+    discovered.set(route,info);
+  }
+  assert.deepEqual([...workspaceRoutePolicies.keys()].sort(),[...discovered.keys()].sort());
+  for (const [id,route] of discovered) {
+    const policy=workspaceRoutePolicies.get(id);
+    assert.ok(policy,id);
+    if (route.page) {
+      assert.equal(policy.kind,'page',id);
+      if (policy.kind==='page') assert.deepEqual(Object.keys(policy.actions).sort(),route.actions.sort(),id);
+    } else {
+      assert.equal(policy.kind,'endpoint',id);
+      if (policy.kind==='endpoint') assert.deepEqual(Object.keys(policy.methods).sort(),route.methods.sort(),id);
+    }
+  }
+});

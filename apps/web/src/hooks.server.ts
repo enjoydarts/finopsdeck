@@ -3,9 +3,10 @@ import { error, json, redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { resolveLocale, t } from '$lib/i18n';
 import { actionOriginAccepted, defaultPreferences } from '../../../packages/core/src/preferences.ts';
-import { findAdmin, findOwnerSession, hasBootstrapOwner, hasReadToken, localeCookie, sessionCookie } from '$lib/server/auth';
+import { bootstrapMemberId, findAdmin, findWorkspaceSession, hasBootstrapOwner, hasReadToken, localeCookie, sessionCookie } from '$lib/server/auth';
 import { authorizationServer, hasOAuthStorage, readChallenge, readScope } from '$lib/server/mcp-oauth';
 import { themeCookie, themePreference } from '$lib/server/theme';
+import { workspaceRouteAllowed } from '$lib/server/workspace-permissions';
 
 const publicRoutes = new Set(['/setup', '/login', '/login/passkey', '/language', '/theme']);
 
@@ -22,13 +23,14 @@ export const handle: Handle = async ({ event, resolve }) => {
   locals.env = env;
 
   if (url.pathname === '/healthz') {
-    const tables = await env.DB.prepare("SELECT count(*) AS tables FROM sqlite_schema WHERE type='table' AND name IN ('admin','workspace_members')")
+    const tables = await env.DB.prepare(`SELECT count(*) AS tables FROM sqlite_schema WHERE type='table'
+      AND name IN ('admin','workspace_members','workspace_member_sessions')`)
       .first<number>('tables');
-    return json({ ok: tables===2 }, { status: tables===2 ? 200 : 503, headers: { 'cache-control': 'no-store' } });
+    return json({ ok: tables===3 }, { status: tables===3 ? 200 : 503, headers: { 'cache-control': 'no-store' } });
   }
 
   const admin = await findAdmin(env.DB);
-  const member = admin ? await findOwnerSession(env.DB,cookies.get(sessionCookie)) : null;
+  const member = admin ? await findWorkspaceSession(env.DB,cookies.get(sessionCookie)) : null;
   const session = Boolean(member);
   locals.member = member;
   const machineRoute = url.pathname.startsWith('/api/v1/') || url.pathname === '/mcp';
@@ -80,6 +82,10 @@ export const handle: Handle = async ({ event, resolve }) => {
   const machineBearer = machineRoute && !session && authenticated;
   if (!safeMethod && !machineBearer && !actionOriginAccepted(request.headers.get('origin'), url.origin, admin?.canonicalOrigin)) {
     error(403, t(locals.locale, 'error.unauthorized'));
+  }
+  if (member && event.route.id && !publicRoutes.has(url.pathname) &&
+      !workspaceRouteAllowed(member.role,event.route.id,request.method,url.searchParams,member.id===bootstrapMemberId)) {
+    error(403,t(locals.locale,'error.forbidden'));
   }
 
   const response = await resolve(event, {

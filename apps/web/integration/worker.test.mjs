@@ -19,7 +19,7 @@ import { evaluateDailyCostAnomaly } from '../../../packages/pricing/src/anomalie
 import { getCostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
 import { multiplyDecimal } from '../../../packages/pricing/src/decimal.ts';
 import { formatAlertValue, formatAnomalyThresholds } from '../src/lib/alert-values.ts';
-import { encryptCredentials } from '../../../packages/core/src/security.ts';
+import { digestToken, encryptCredentials } from '../../../packages/core/src/security.ts';
 
 const workspace = fileURLToPath(new URL('..', import.meta.url));
 const wrangler = join(workspace, 'node_modules/.bin/wrangler');
@@ -401,6 +401,33 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const owner = await DB.prepare(`SELECT id,role,status,locale,time_zone AS timeZone,display_currency AS displayCurrency
       FROM workspace_members WHERE bootstrap_admin_id=1`).first();
     assert.deepEqual(owner,{id:'bootstrap-owner',role:'owner',status:'active',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'});
+    const [viewerToken,adminToken] = [token(),token()];
+    const [viewerHash,adminHash] = await Promise.all([digestToken(viewerToken),digestToken(adminToken)]);
+    await DB.batch([
+      DB.prepare(`INSERT INTO workspace_members (id,role,status,locale,time_zone,display_currency,created_at)
+        VALUES ('fixture-viewer','viewer','active','es','UTC','EUR',?),('fixture-admin','admin','active','en','UTC','USD',?)`)
+        .bind(observedAt,observedAt),
+      DB.prepare(`INSERT INTO workspace_member_sessions (token_hash,member_id,expires_at)
+        VALUES (?1,'fixture-viewer',?3),(?2,'fixture-admin',?3)`).bind(viewerHash,adminHash,Date.now()+60*60_000)
+    ]);
+    const asMember = (session,path,data,headers={}) => request(path,{
+      authenticated:false,data,headers:{cookie:'finopsdeck_session='+session,...headers}
+    });
+    const viewerCosts=await asMember(viewerToken,'/costs');
+    assert.equal(viewerCosts.status,200);
+    assert.match(await viewerCosts.text(),/<html lang="es"(?:\s|>)/);
+    assert.equal((await asMember(viewerToken,'/api/v1/health')).status,200);
+    assert.equal((await asMember(viewerToken,'/costs/imports/aws/example/export')).status,403);
+    assert.equal((await asMember(viewerToken,'/projects?/create',{name:'Restricted team fixture'})).status,403);
+    assert.equal((await asMember(adminToken,'/projects?/create',{name:'Restricted team fixture'})).status,200);
+    assert.equal((await asMember(adminToken,'/settings?/createToken',{label:'Forbidden token',days:'30'})).status,403);
+    assert.equal((await asMember(adminToken,'/oauth/callback/github/install')).status,403);
+    assert.equal((await asMember(viewerToken,'/costs/what-if',{currency:'USD'}, {origin:'https://other.example'})).status,403);
+    assert.equal((await asMember(viewerToken,'/costs/what-if',{currency:'USD'})).status,400);
+    assert.equal((await asMember(viewerToken,'/logout',{})).status,303);
+    assert.equal((await asMember(viewerToken,'/costs')).status,303);
+    await DB.batch([DB.prepare("DELETE FROM workspace_members WHERE id IN ('fixture-viewer','fixture-admin')"),
+      DB.prepare("DELETE FROM projects WHERE name='Restricted team fixture'")]);
     const dashboard = await (await request('/', { headers: { 'accept-language': 'de' } })).text();
     assert.match(dashboard, /<html lang="ja"(?:\s|>)/);
     assert.match(dashboard, /src="\/brand\/logo-horizontal-reverse\.svg\?v=3"/);

@@ -1,6 +1,7 @@
 import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken, isToken } from '../../../../../packages/core/src/security.ts';
 import type { Locale } from '$lib/i18n';
+import type { WorkspaceRole } from './workspace-permissions.ts';
 
 export const sessionCookie = 'finopsdeck_session';
 export const localeCookie = 'finopsdeck_locale';
@@ -17,9 +18,9 @@ export interface Admin {
   displayCurrency: string;
 }
 
-export interface OwnerSession {
-  id: typeof bootstrapMemberId;
-  role: 'owner';
+export interface WorkspaceSession {
+  id: string;
+  role: WorkspaceRole;
   locale: Locale;
   timeZone: string;
   displayCurrency: string;
@@ -32,12 +33,16 @@ export function findAdmin(db: D1Database): Promise<Admin | null> {
     time_zone AS timeZone, display_currency AS displayCurrency FROM admin WHERE id = 1`).first<Admin>();
 }
 
-export async function findOwnerSession(db: D1Database, token: unknown): Promise<OwnerSession | null> {
+export async function findWorkspaceSession(db: D1Database, token: unknown): Promise<WorkspaceSession | null> {
   if (!isToken(token)) return null;
   return db.prepare(`SELECT m.id,m.role,m.locale,m.time_zone AS timeZone,m.display_currency AS displayCurrency
     FROM sessions s JOIN workspace_members m ON m.bootstrap_admin_id=s.admin_id
-    WHERE ${activeBootstrap} AND s.token_hash=?2 AND s.expires_at>?3`)
-    .bind(bootstrapMemberId,await digestToken(token),Date.now()).first<OwnerSession>();
+    WHERE ${activeBootstrap} AND s.token_hash=?2 AND s.expires_at>?3
+    UNION ALL
+    SELECT m.id,m.role,m.locale,m.time_zone,m.display_currency
+    FROM workspace_member_sessions s JOIN workspace_members m ON m.id=s.member_id
+    WHERE m.bootstrap_admin_id IS NULL AND m.status='active' AND s.token_hash=?2 AND s.expires_at>?3
+    LIMIT 1`).bind(bootstrapMemberId,await digestToken(token),Date.now()).first<WorkspaceSession>();
 }
 
 export async function hasBootstrapOwner(db: D1Database): Promise<boolean> {
@@ -57,7 +62,11 @@ export async function startSession(db: D1Database, cookies: Cookies, secure: boo
 export async function deleteSession(db: D1Database, cookies: Cookies, secure: boolean): Promise<void> {
   const token = cookies.get(sessionCookie);
   if (isToken(token)) {
-    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await digestToken(token)).run();
+    const hash=await digestToken(token);
+    await db.batch([
+      db.prepare('DELETE FROM sessions WHERE token_hash=?').bind(hash),
+      db.prepare('DELETE FROM workspace_member_sessions WHERE token_hash=?').bind(hash)
+    ]);
   }
   cookies.delete(sessionCookie, { path: '/', secure });
 }

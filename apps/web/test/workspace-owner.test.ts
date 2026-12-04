@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Cookies } from '@sveltejs/kit';
 import { createToken, digestToken } from '../../../packages/core/src/security.ts';
-import { bootstrapMemberId, deleteSession, findOwnerSession, startSession } from '../src/lib/server/auth.ts';
+import { bootstrapMemberId, deleteSession, findWorkspaceSession, startSession } from '../src/lib/server/auth.ts';
 
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const bootstrapMigration = '0095_workspace_owner.sql';
@@ -22,7 +22,7 @@ function binding(sql: DatabaseSync): D1Database {
     first: async () => sql.prepare(source).get(...args) ?? null,
     run: async () => ({ meta: { changes: Number(sql.prepare(source).run(...args).changes) } })
   });
-  return { prepare } as unknown as D1Database;
+  return { prepare,batch:(statements: ReturnType<typeof prepare>[])=>Promise.all(statements.map(statement=>statement.run())) } as unknown as D1Database;
 }
 
 function admin(sql: DatabaseSync) {
@@ -42,20 +42,21 @@ test('the additive workspace migration preserves old sessions, passkey identity 
   const previousSession = sql.prepare('SELECT * FROM sessions').get();
   const previousPasskey = sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get();
   sql.exec(readFileSync(new URL(bootstrapMigration,migrations),'utf8'));
+  sql.exec(readFileSync(new URL('0096_workspace_member_sessions.sql',migrations),'utf8'));
   const db = binding(sql);
-  assert.deepEqual({...await findOwnerSession(db,session)}, {
+  assert.deepEqual({...await findWorkspaceSession(db,session)}, {
     id:bootstrapMemberId,role:'owner',locale:'ja',timeZone:'Asia/Tokyo',displayCurrency:'JPY'
   });
   assert.deepEqual(sql.prepare('SELECT * FROM sessions').get(),previousSession);
   assert.deepEqual(sql.prepare(`SELECT p.*,a.user_handle FROM passkeys p JOIN passkey_accounts a USING (admin_id)`).get(),previousPasskey);
 
   sql.exec("UPDATE admin SET locale='en',time_zone='UTC',display_currency='USD' WHERE id=1");
-  assert.deepEqual({...await findOwnerSession(db,session)}, {
+  assert.deepEqual({...await findWorkspaceSession(db,session)}, {
     id:bootstrapMemberId,role:'owner',locale:'en',timeZone:'UTC',displayCurrency:'USD'
   });
   sql.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now()-1,hash);
-  assert.equal(await findOwnerSession(db,session),null);
-  assert.equal(await findOwnerSession(db,'invalid-token'),null);
+  assert.equal(await findWorkspaceSession(db,session),null);
+  assert.equal(await findWorkspaceSession(db,'invalid-token'),null);
 });
 
 test('new setup binds sessions to an active bootstrap owner and refuses a disabled owner', async () => {
@@ -69,10 +70,10 @@ test('new setup binds sessions to an active bootstrap owner and refuses a disabl
   assert.equal(saved,undefined);
   admin(sql);
   assert.equal(await startSession(db,cookies,true),true);
-  assert.equal((await findOwnerSession(db,saved))?.id,bootstrapMemberId);
+  assert.equal((await findWorkspaceSession(db,saved))?.id,bootstrapMemberId);
   const legacyToken = saved;
   sql.prepare("UPDATE workspace_members SET status='suspended' WHERE id=?").run(bootstrapMemberId);
-  assert.equal(await findOwnerSession(db,legacyToken),null);
+  assert.equal(await findWorkspaceSession(db,legacyToken),null);
   assert.equal(await startSession(db,cookies,true),false);
   assert.equal(saved,legacyToken);
   await deleteSession(db,cookies,true);

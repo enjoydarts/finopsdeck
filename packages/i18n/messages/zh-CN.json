@@ -1586,5 +1586,6 @@
   "businessCost.empty": "尚未保存业务数量。",
   "businessCost.invalid": "请选择一个连接和最多 31 个已结束的 UTC 日期，并输入整数数量。同一连接、项目、周期和单位只能保存一条记录。",
   "businessCost.invalidCount": "请输入不超过 30 位的整数。",
-  "businessCost.changed": "数量已更新。请重新加载后再编辑或删除。"
+  "businessCost.changed": "数量已更新。请重新加载后再编辑或删除。",
+  "error.forbidden": "你没有权限在此工作区执行这项操作。"
 }

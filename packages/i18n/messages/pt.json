@@ -1586,5 +1586,6 @@
   "businessCost.empty": "Ainda não há quantidades de negócio salvas.",
   "businessCost.invalid": "Escolha uma conexão, até 31 dias UTC concluídos e uma quantidade inteira. É possível salvar um registro por conexão, projeto, período e unidade.",
   "businessCost.invalidCount": "Insira uma quantidade inteira com até 30 dígitos.",
-  "businessCost.changed": "A quantidade foi alterada. Recarregue antes de editar ou remover."
+  "businessCost.changed": "A quantidade foi alterada. Recarregue antes de editar ou remover.",
+  "error.forbidden": "Você não tem permissão para realizar esta operação no espaço de trabalho."
 }

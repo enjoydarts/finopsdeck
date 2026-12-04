@@ -1586,5 +1586,6 @@
   "businessCost.empty": "業務件数はまだ保存されていません。",
   "businessCost.invalid": "接続を1件、終了済みの UTC 日付を最大31日、件数を整数で指定してください。同じ接続・プロジェクト・期間・単位は1件だけ保存できます。",
   "businessCost.invalidCount": "件数を30桁以内の整数で入力してください。",
-  "businessCost.changed": "件数が更新されています。読み込み直してから編集または削除してください。"
+  "businessCost.changed": "件数が更新されています。読み込み直してから編集または削除してください。",
+  "error.forbidden": "このワークスペースでこの操作を行う権限がありません。"
 }
