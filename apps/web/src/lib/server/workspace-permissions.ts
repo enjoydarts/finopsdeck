@@ -55,6 +55,8 @@ export const workspaceRoutePolicies: ReadonlyMap<string,RoutePolicy> = new Map<s
   ['/(admin)/costs/imports/google-cloud/focus',financialImport],
   ['/(admin)/costs/imports/google-cloud/focus/[id]/export',sourceDownload],
   ['/(admin)/costs/imports/template',workspaceRead],
+  ['/(admin)/costs/imports/vercel',financialImport],
+  ['/(admin)/costs/imports/vercel/[id]/export',sourceDownload],
   ['/(admin)/costs/openai-review',page('viewer')],
   ['/(admin)/costs/openrouter-prices',page('viewer',adminActions('refresh','monitor'))],
   ['/(admin)/costs/openrouter-unit-cost',page('viewer')],

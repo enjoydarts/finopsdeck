@@ -93,8 +93,11 @@
       </div>
     </div>
   </div>
-  {#if data.connections.length}
+  {#if data.connections.length || data.providerId === 'vercel'}
     <div class="tag-group flex flex-wrap items-center gap-2">
+      {#if data.providerId === 'vercel'}
+        <a class="button button-secondary" href="/costs/imports/vercel">{t(locale, 'vercelUsage.title')}</a>
+      {/if}
       {#if data.providerId === 'cloudflare'}
         <a class="button button-secondary" data-sveltekit-preload-data="false" href={'/costs?' + new URLSearchParams({
           cloudflareAnomaly: '1', ...(selected ? { cloudflareConnection: selected.id } : {})
@@ -117,8 +120,10 @@
             {t(locale, 'openaiCost.title')}
           </a>
         {/if}
-      {:else}
+      {:else if data.connections.length}
         <a class="button button-secondary" href="/connections">{t(locale,'nav.connections')}</a>
+      {:else}
+        <a class="button button-primary" href={'/connections/new/' + encodeURIComponent(data.providerId)}>{t(locale,'providers.openConnection')}</a>
       {/if}
     </div>
   {:else}

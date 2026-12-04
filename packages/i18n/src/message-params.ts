@@ -103,6 +103,9 @@ export const messageParamNames = {
   "unitCost.tokens": ["count"],
   "upstashReview.dates": ["from","to"],
   "usage.pageRange": ["first","last","page","pages","total"],
+  "vercelUsage.groupView": ["dimension"],
+  "vercelUsage.previewLimited": ["rows"],
+  "vercelUsage.timeView": ["period"],
 } as const;
 
 export type MessageParams = { [Key in keyof typeof messageParamNames]: (typeof messageParamNames)[Key][number] };
