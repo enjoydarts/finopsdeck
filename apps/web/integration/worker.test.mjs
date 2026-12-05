@@ -428,6 +428,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.equal((await asMember(viewerToken,'/costs/imports/aws/example/export')).status,403);
     assert.equal((await asMember(viewerToken,'/costs/imports/aws/cost-usage')).status,200);
     assert.equal((await asMember(viewerToken,'/costs/imports/aws/cost-usage/export')).status,403);
+    assert.equal((await asMember(viewerToken,'/costs/imports/aws/cost-usage?/compareMonths',{batch:'anything'})).status,403);
+    assert.equal((await asMember(adminToken,'/costs/imports/aws/cost-usage?/compareMonths',{batch:'anything'})).status,400);
     assert.equal((await asMember(viewerToken,'/projects?/create',{name:'Restricted team fixture'})).status,403);
     assert.equal((await asMember(adminToken,'/projects?/create',{name:'Restricted team fixture'})).status,200);
     assert.equal((await asMember(adminToken,'/settings?/createToken',{label:'Forbidden token',days:'30'})).status,403);
@@ -2093,6 +2095,38 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.ok(usageCsv.indexOf('2026-08-01T00:00:00Z') < usageCsv.indexOf('2026-09-01T00:00:00Z'));
     for (const cell of ['個別の合成明細','2E2','JPY','-1.125','Correction']) assert.ok(usageCsv.includes(cell));
     assert.equal(await (await request(costUsageCsvPath+paramsForUsage(augustId,septemberId))).text(),usageCsv);
+    const awsComparePath = awsCostUsage+'?/compareMonths&preview=0&batch='+septemberId+'&batch='+augustId;
+    const {exportArn:comparisonArn} = JSON.parse(awsManifest.slice(1));
+    const awsQuery = 'SELECT BillingAccountId, BillingCurrency, BilledCost FROM FOCUS_1_2_AWS';
+    function comparisonEvidence(olderStart='2026-09-01T00:00:00Z',statement=awsQuery) {
+      const args = new FormData();
+      for (const id of [augustId,septemberId]) args.append('batch',id);
+      for (const [id,createdAt,query] of [
+        ['focus-september','2026-10-01T02:15:00+00:00',statement],['focus-august',olderStart,awsQuery]
+      ]) {
+        const data = {ExecutionId:id,ExecutionStatus:{
+          CreatedAt:createdAt,CompletedAt:'2026-10-02T00:00:00Z',StatusCode:'DELIVERY_SUCCESS'
+        },Export:{ExportArn:comparisonArn,DataQuery:{QueryStatement:query,TableConfigurations:{}}}};
+        args.append('execution',new File([JSON.stringify(data)],'execution.json',{type:'application/json'}));
+      }
+      return args;
+    }
+    assert.equal((await request(awsComparePath,{body:comparisonEvidence(),authenticated:false,headers:{accept:'text/html'}})).status,303);
+    assert.equal((await request(awsComparePath,{body:comparisonEvidence(),headers:{origin:'https://unrelated.example',accept:'text/html'}})).status,403);
+    const awsComparison = await request(awsComparePath,{body:comparisonEvidence(),headers:{accept:'text/html'}});
+    assert.equal(awsComparison.status,200);
+    assert.match(awsComparison.headers.get('cache-control'),/no-store/);
+    assert.equal(awsComparison.headers.get('x-fixture-aws-cost-usage-upstream-requests'),'0');
+    const awsComparisonHtml = await awsComparison.text();
+    assert.match(awsComparisonHtml,/data-aws-focus-month-comparison-state="ready"/);
+    assert.doesNotMatch(awsComparisonHtml,/SELECT BillingAccountId/);
+    assert.ok(awsComparisonHtml.includes(formatNumber('ja','-18014398509481987.125000000000000002',{maximumFractionDigits:18})));
+    const openAwsComparison = await request(awsComparePath,{
+      body:comparisonEvidence('2026-08-31T23:59:59Z'),headers:{accept:'text/html'}
+    });
+    assert.equal(openAwsComparison.status,422);
+    assert.match(await openAwsComparison.text(),/data-aws-focus-month-comparison-state="invalid"/);
+
     assert.equal((await request(awsImportPath+'?/undo',{data:{batchId:augustId}})).status,303);
     assert.equal((await request(costUsageCsvPath+selectedUsage)).status,409);
     assert.match(await (await request(selectedUsagePreview)).text(),/data-aws-cost-usage-export-state="invalid"/);

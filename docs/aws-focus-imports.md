@@ -51,6 +51,26 @@ The preview is bounded in memory and uses a short-lived encrypted confirmation t
 
 In a local Node 26 measurement of 30 warmed runs, a synthetic 1,000-row export with distinct charge periods and amounts took 5.93 ms at the 95th percentile in the parser and 6.86 ms elapsed for decompression plus parsing. This measurement excludes authentication, D1 and rendering. Hosted CPU at the upper input limit remains unmeasured against the Free plan's 10 ms per-request allowance. [Workers CPU limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
 
+## Compare two saved billing months
+
+1. Open **Export Cost and Usage CSV**. Select two active executions of the same export for consecutive UTC billing months. Choose deliveries started after each month ended.
+2. Use AWS CLI credentials with `bcm-data-exports:GetExecution` on the selected export ARN. Run the following once for each execution ID shown in the selection. Save the results to separate files.
+
+   ```sh
+   aws bcm-data-exports get-execution \
+     --export-arn '<export ARN>' \
+     --execution-id '<execution ID>' \
+     --output json > execution.json
+   ```
+
+3. In **Compare saved billing months**, attach both JSON files, up to 64 KiB each. The files can be in either order. Owners and administrators can run this comparison. FinOpsDeck processes the files for the current request and does not store or show the query text.
+
+FinOpsDeck uses the submitted execution snapshots to match the export ARN, successful execution ID, creation and completion times, and the same query statement and table settings. The import receipts must represent a single payer. The app reads only the two active receipts and their stored native amounts. It sends no AWS requests and adds no scheduled work. The AWS access is the operator's two explicit CLI reads. [GetExecution CLI reference](https://docs.aws.amazon.com/cli/latest/reference/bcm-data-exports/get-execution.html) · [IAM action and resource](https://docs.aws.amazon.com/service-authorization/latest/reference/list_bcm-data-exports.html)
+
+BilledCost, EffectiveCost, ContractedCost and ListCost are compared separately by original billing currency. The BilledCost changes by service, resource and charge category preserve signed credits and corrections. Blank resources and rows outside the 12 largest changes are included in separate subtotals. Each dimension reconciles to the same BilledCost change. A currency without rows in either month has an unknown delta.
+
+This compares selected export snapshots. AWS can revise deliveries after month-end, and filters or changes in AWS Organizations membership can limit the rows included. The submitted metadata does not authenticate the files directly to AWS or establish invoice settlement. [Manifest fields](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-manifest.html) · [Delivery timing](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-export-delivery.html) · [AWS Organizations scope](https://docs.aws.amazon.com/cur/latest/userguide/table-dictionary-focus-1-2-aws.html)
+
 ## Reconcile an archived execution with Invoice Detail
 
 1. Open the execution from AWS Data Exports history and choose **Compare with FOCUS Invoice Detail**.

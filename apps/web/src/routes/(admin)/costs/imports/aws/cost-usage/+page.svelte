@@ -2,13 +2,16 @@
   import { navigating, page } from '$app/state';
   import { formatDateTime, formatNumber, formatQuantity, t } from '$lib/i18n';
   import type { AwsFocusIssue } from '$lib/server/aws-focus-format';
+  import AwsFocusMonthComparison from './AwsFocusMonthComparison.svelte';
   import type { PageProps } from './$types';
 
-  let { data }: PageProps = $props();
+  let { data, form }: PageProps = $props();
   const awsPath = '/costs/imports/aws';
   const exportPath = awsPath + '/cost-usage';
   const selectionHeading = 'aws-cost-usage-selection';
   const resultId = 'aws-cost-usage-result';
+  const comparisonId = 'aws-focus-month-comparison';
+  const comparisonResultId = comparisonId + '-result';
   const timeZone = 'UTC';
   const costColumns = [
     ['billed', 'azureFocus.billed'],
@@ -37,12 +40,16 @@
   let filterFrom = $derived(data.months.from);
   let filterTo = $derived(data.months.to);
   let pending = $derived(navigating.to?.url.pathname === exportPath);
-  let result = $derived(selectedIds.length === data.selectedIds.length &&
-    data.selectedIds.every((id) => selectedIds.includes(id)) ? data.result : null);
+  let sameSelection = $derived(selectedIds.length === data.selectedIds.length &&
+    data.selectedIds.every((id) => selectedIds.includes(id)));
+  let result = $derived(sameSelection ? data.result : null);
+  let comparison = $derived(sameSelection ? form?.monthComparison : undefined);
+  let comparisonCandidates = $derived(offPageAnchor ? [...data.candidates, offPageAnchor] : data.candidates);
   let monthFormatter = $derived(new Intl.DateTimeFormat(locale, {
     year: 'numeric', month: 'long', timeZone
   }));
   let costFormatter = $derived(new Intl.NumberFormat(locale, { maximumFractionDigits: 100 }));
+  let signedCostFormatter = $derived(new Intl.NumberFormat(locale, { maximumFractionDigits: 100, signDisplay: 'always' }));
   let digitFormatter = $derived(new Intl.NumberFormat(locale, { useGrouping: false }));
 
   function monthLabel(month: string) {
@@ -53,14 +60,17 @@
     return arn.slice(arn.lastIndexOf('/') + 1).replace(/-[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i, '');
   }
 
-  function formatCost(value: string) {
+  function formatCost(value: string, signed = false) {
+    const showSign = signed && value !== '0';
     const [whole, fraction = ''] = value.split('.');
-    if (fraction.length <= 100) return costFormatter.format(value as `${number}`);
+    if (fraction.length <= 100) return (showSign ? signedCostFormatter : costFormatter).format(value as `${number}`);
 
     // Intl handles up to 100 fraction digits per call. Format the remaining digits without rounding.
     const leading = whole + '.' + fraction.slice(0, 100);
     const tail = Array.from(fraction.slice(100), (digit) => digitFormatter.format(Number(digit))).join('');
-    return formatNumber(locale, leading, { minimumFractionDigits: 100, maximumFractionDigits: 100 }) + tail;
+    return formatNumber(locale, leading, {
+      minimumFractionDigits: 100, maximumFractionDigits: 100, signDisplay: showSign ? 'always' : 'auto'
+    }) + tail;
   }
 
   function batchQuery(ids: string[]) {
@@ -71,14 +81,30 @@
     return awsPath + '?' + new URLSearchParams({ batch }) + '#aws-focus-batch';
   }
 
-  function browseHref(cursor: string | null, ids: string[]) {
+  function selectionQuery(cursor: string | null, ids: string[]) {
     const query = batchQuery(ids);
-    query.set('preview', '0');
     if (data.anchor) query.set('anchor', data.anchor);
     if (data.months.from) query.set('from', data.months.from);
     if (data.months.to) query.set('to', data.months.to);
     if (cursor) query.set('before', cursor);
+    return query;
+  }
+
+  function browseHref(cursor: string | null, ids: string[]) {
+    const query = selectionQuery(cursor, ids);
+    query.set('preview', '0');
     return exportPath + '?' + query + '#' + selectionHeading;
+  }
+
+  function comparisonAction() {
+    const query = selectionQuery(before, selectedIds);
+    if (sameSelection && result) {
+      const preview = page.url.searchParams.get('preview');
+      if (preview !== null) query.set('preview', preview);
+    } else {
+      query.set('preview', '0');
+    }
+    return '?/compareMonths&' + query + '#' + comparisonResultId;
   }
 
   function selectBatch(id: string, checked: boolean) {
@@ -135,7 +161,6 @@
   </form>
 
   <form method="GET" action={exportPath + '#' + resultId} aria-describedby="aws-cost-usage-selection-help">
-    <input type="hidden" name="preview" value="1" />
     {#if data.anchor}<input type="hidden" name="anchor" value={data.anchor} />{/if}
     {#if before}<input type="hidden" name="before" value={before} />{/if}
     {#if data.months.from}<input type="hidden" name="from" value={data.months.from} />{/if}
@@ -199,7 +224,11 @@
     {/if}
     {#if data.candidates.length || selectedIds.length || data.result?.state === 'invalid'}
       <div class="selection-actions">
-        <button class="button button-primary" type="submit">{t(locale, 'focusInvoice.exportPreview')}</button>
+        <button class="button button-primary" type="submit" name="preview" value="1">{t(locale, 'focusInvoice.exportPreview')}</button>
+        {#if data.canDownload}
+          <button class="button button-secondary" type="submit" name="preview" value="0"
+            formaction={exportPath + '#' + comparisonId}>{t(locale, 'awsMonthComparison.open')}</button>
+        {/if}
         {#if selectedIds.length}
           <a class="button button-secondary" href={browseHref(before, [])}>{t(locale, 'focusInvoice.exportClear')}</a>
         {/if}
@@ -219,6 +248,11 @@
     </nav>
   {/if}
 </section>
+
+{#if data.canDownload}
+  <AwsFocusMonthComparison {locale} id={comparisonId} resultId={comparisonResultId} {selectedIds}
+    candidates={comparisonCandidates} {comparison} action={comparisonAction()} {monthLabel} {formatCost} {sourceHref} />
+{/if}
 
 {#if result?.state === 'invalid'}
   {@const billingMonth = 'billingMonth' in result ? result.billingMonth : undefined}
