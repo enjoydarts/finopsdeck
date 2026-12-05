@@ -1,3 +1,4 @@
+import { aimlapiCostAnomalyDate, loadAimlapiCostAnomalies } from './aimlapi-cost-anomalies.ts';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from './cloudflare-cost-anomalies.ts';
 import { loadCurrentCostAnomalies } from './cost-anomalies.ts';
 import { githubPersonalCostAnomalyDate, loadGitHubCostAnomalies } from './github-personal-cost-anomalies.ts';
@@ -7,9 +8,10 @@ import { loadOpenAICostAnomalies, openAICostAnomalyDate } from './openai-cost-an
 import { loadOpenRouterCostAnomalies, openRouterCostAnomalyDate } from './openrouter-cost-anomalies.ts';
 import { loadVercelCostAnomalies, vercelCostAnomalyDate } from './vercel-cost-anomalies.ts';
 
-export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github', 'openai', 'vercel'] as const;
+export const costAnomalyProviders = ['oci', 'anthropic', 'cloudflare', 'openrouter', 'moonshot', 'github', 'openai', 'vercel', 'aimlapi'] as const;
 
 const datedReaders = [
+  { provider: 'aimlapi', parseDate: aimlapiCostAnomalyDate, load: loadAimlapiCostAnomalies },
   { provider: 'cloudflare', parseDate: cloudflareCostAnomalyDate, load: loadCloudflareCostAnomalies },
   { provider: 'openrouter', parseDate: openRouterCostAnomalyDate, load: loadOpenRouterCostAnomalies },
   { provider: 'moonshot', parseDate: moonshotCostAnomalyDate, load: loadMoonshotCostAnomalies },

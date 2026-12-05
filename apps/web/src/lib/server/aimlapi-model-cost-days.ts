@@ -48,14 +48,16 @@ export async function aimlapiModelCostDayWrites(db:D1Database,job:Job,page:Colle
   } else if (status!=='invalid' || source.status!=='unavailable' || source.error!=='invalid_response' || charges.length || mapped.length) return [];
 
   const args=[job.connectionId,job.generation,job.leaseToken,job.historyDate??null,job.observedAt] as const;
-  const floor="date(?5,'start of month','-1 month')";
-  const prune=(table:string,column:string)=>db.prepare(`DELETE FROM ${table} WHERE connection_id=?1 AND ${column}<${floor}
+  const monthFloor="date(?5,'start of month','-1 month')";
+  // Comparing yesterday with its 28 prior days can reach January 31 after a 28-day February.
+  const dayFloor=`min(${monthFloor},date(?5,'-29 days'))`;
+  const prune=(table:string,column:string,floor:string)=>db.prepare(`DELETE FROM ${table} WHERE connection_id=?1 AND ${column}<${floor}
     AND EXISTS (SELECT 1 FROM connections c WHERE ${lease})`).bind(...args);
   // A tied but different complete response cannot replace the cost record. Mark that day's proof unknown.
   const write=db.prepare(`INSERT INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
     SELECT c.id,c.generation,?6,?7,?8,CASE WHEN m.reported_cost=?9 THEN ?9 END
     FROM connections c LEFT JOIN cost_records m ON m.connection_id=c.id AND m.source_record_key=?10
-    WHERE ${lease} AND ?7>=${floor}
+    WHERE ${lease} AND ?7>=${dayFloor}
       AND ((?9 IS NULL AND (m.observed_at IS NULL OR m.observed_at<=?8)) OR
         (?9 IS NOT NULL AND m.observed_at=?8 AND m.metric_id='${aimlapiWalletCharge}' AND m.billing_account_key=?6
           AND m.mapping_version='aimlapi/2' AND m.source_type='provider_api' AND m.source_ref='${aimlapiWalletTransactionsSourceRef}'
@@ -71,5 +73,5 @@ export async function aimlapiModelCostDayWrites(db:D1Database,job:Job,page:Colle
     WHERE excluded.generation>aimlapi_model_cost_days.generation OR
       (excluded.generation=aimlapi_model_cost_days.generation AND excluded.observed_at>=aimlapi_model_cost_days.observed_at)`)
     .bind(...args,payer,postingDate,observedAt,amount,key,start,end);
-  return [prune('aimlapi_model_cost_days','posting_date'),prune('aimlapi_month_end_forecasts','forecast_date'),write];
+  return [prune('aimlapi_model_cost_days','posting_date',dayFloor),prune('aimlapi_month_end_forecasts','forecast_date',monthFloor),write];
 }

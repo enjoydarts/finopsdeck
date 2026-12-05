@@ -571,7 +571,7 @@
       "get": {
         "operationId": "getCostAnomalies",
         "summary": "Get daily cost anomalies",
-        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. Vercel reviews one closed Pacific day of saved native USD FOCUS BilledCost for one organization or directly billed team. Only receipts with confirmed nonnegative usage on every source row can enter the review. The report is unpaginated.",
+        "description": "Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. Vercel reviews one closed Pacific day of saved native USD FOCUS BilledCost for one organization or directly billed team. Vercel uses only receipts with confirmed nonnegative usage on every source row. AI/ML API reviews USD model charges posted on a completed UTC date for one verified payer and uses the eligible preceding 28 dates. Explicit zeros qualify. The report is unpaginated.",
         "parameters": [
           {
             "$ref": "#/components/parameters/CostAnomalyProvider"
@@ -1676,7 +1676,8 @@
             "moonshot",
             "github",
             "openai",
-            "vercel"
+            "vercel",
+            "aimlapi"
           ],
           "default": "oci"
         },
@@ -1689,7 +1690,7 @@
           "type": "string",
           "format": "uuid"
         },
-        "description": "Select one saved OCI, Cloudflare, OpenAI, OpenRouter, Moonshot, or Vercel connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
+        "description": "Select one saved AI/ML API, OCI, Cloudflare, OpenAI, OpenRouter, Moonshot, or Vercel connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter."
       },
       "CostAnomalyDate": {
         "name": "date",
@@ -1698,7 +1699,7 @@
           "type": "string",
           "format": "date"
         },
-        "description": "Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. Vercel accepts closed America/Los_Angeles billing dates and defaults to the previous Pacific date. OCI and Anthropic requests must omit date."
+        "description": "Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. Vercel accepts closed America/Los_Angeles billing dates and defaults to the previous Pacific date. AI/ML API defaults to the previous UTC date and accepts completed dates from the earlier of the previous UTC month start and 29 UTC dates before evaluation. OCI and Anthropic requests must omit date."
       },
       "CostChangeProvider": {
         "name": "provider",
@@ -4267,6 +4268,109 @@
         },
         "additionalProperties": false
       },
+      "AimlapiCostAnomalySeries": {
+        "type": "object",
+        "required": [
+          "receiptState",
+          "observedAt",
+          "assessment"
+        ],
+        "properties": {
+          "receiptState": {
+            "type": "string",
+            "enum": [
+              "comparable",
+              "unverified",
+              "missing"
+            ],
+            "description": "Comparable means verified posted model charges. Missing means no dated evidence for the selected payer. Unverified means the account or the dated evidence could not be confirmed."
+          },
+          "observedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When FinOpsDeck received the verified candidate model charge amount."
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/DailyCostAnomaly",
+            "properties": {
+              "currency": {
+                "const": "USD"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AimlapiCostAnomalyReport": {
+        "type": "object",
+        "required": [
+          "provider",
+          "date",
+          "sourceRef",
+          "state",
+          "connection",
+          "series"
+        ],
+        "properties": {
+          "provider": {
+            "const": "aimlapi"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceRef": {
+            "type": "string",
+            "format": "uri"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "no_connection",
+              "ambiguous_scope",
+              "assessed"
+            ]
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "label"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AimlapiCostAnomalySeries"
+            },
+            "maxItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "BusinessUnitCount": {
         "type": "object",
         "required": [
@@ -4507,6 +4611,9 @@
           },
           {
             "$ref": "#/components/schemas/VercelCostAnomalyReport"
+          },
+          {
+            "$ref": "#/components/schemas/AimlapiCostAnomalyReport"
           }
         ]
       },

@@ -78,6 +78,13 @@
   });
   let openrouterAnomalyHref = $derived(data.openrouterPanel ? '#openrouter-cost-anomaly-title' : '/costs?' +
     new URLSearchParams([['openrouterAnomaly','1'],...openrouterScopeParams]) + '#openrouter-cost-anomaly-title');
+  let aimlapiAnomalyScopeParams = $derived.by(() => {
+    const params = new URLSearchParams(costsQuery);
+    for (const field of ['aimlapiAnomaly','aimlapiAnomalyConnection','aimlapiAnomalyDate']) params.delete(field);
+    return [...params];
+  });
+  let aimlapiAnomalyHref = $derived(data.aimlapiPanel ? '#aimlapi-cost-anomaly-title' : '/costs?' +
+    new URLSearchParams([['aimlapiAnomaly','1'],...aimlapiAnomalyScopeParams]) + '#aimlapi-cost-anomaly-title');
   let moonshotScopeParams = $derived.by(() => {
     const params = new URLSearchParams(costsQuery);
     for (const field of ['moonshotAnomaly','moonshotConnection','moonshotDate']) params.delete(field);
@@ -136,6 +143,8 @@
       data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.cloudflareTitle')}</a>
     <a class="button button-secondary" href={openrouterAnomalyHref}
       data-openrouter-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.openRouterTitle')}</a>
+    <a class="button button-secondary" href={aimlapiAnomalyHref}
+      data-aimlapi-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.aimlapiTitle')}</a>
     <a class="button button-secondary" href={moonshotAnomalyHref}
       data-moonshot-anomaly-link data-sveltekit-preload-data="false">{t(data.locale, 'anomaly.moonshotTitle')}</a>
     <a class="button button-secondary" href={githubAnomalyHref}
@@ -163,6 +172,11 @@
     {@const {report,choices,selected,...scope} = data.openrouterPanel}
     <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
       openrouter={{...scope,scopeParams:openrouterScopeParams}} />
+  {/if}
+  {#if data.aimlapiPanel}
+    {@const {report,choices,selected,...scope} = data.aimlapiPanel}
+    <AccountCostAnomalies locale={data.locale} {report} {choices} {selected}
+      aimlapi={{...scope,scopeParams:aimlapiAnomalyScopeParams}} />
   {/if}
   {#if data.moonshotPanel}
     {@const {report,choices,selected,...scope} = data.moonshotPanel}

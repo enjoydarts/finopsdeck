@@ -8,6 +8,8 @@ Additional account reports cover [GPU compute and storage](providers/expansion-c
 
 ### Daily cost anomalies
 
+Open **Costs → AI/ML API daily model cost anomalies** to compare posted USD model charges for a selected account and a closed UTC date. Seven or more comparable dates within a 28-day lookback are required. An explicit zero qualifies. Missing or unverified receipts leave gaps. The report uses the original USD thresholds and shows the expected amount, actual amount, difference, comparison period and rationale. [AI/ML API anomaly evidence](audits/aimlapi.md#daily-model-usage-cost-anomalies)
+
 Open **Costs** without a date filter to see the previous UTC day's assessment. The first assessment uses a single Anthropic connection with complete USD usage-cost readings from the current [Cost Analytics API](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api). The source watermark must cover the end of the day and be consistent with the recorded observation time. When multiple saved Anthropic connections might overlap, the assessment is unavailable.
 
 A comparison uses at least seven comparable observations from the preceding 28 days. It takes the median as the expected cost and requires a rise that meets both the minimum amount and the minimum relative increase, and three median absolute deviations when that deviation is positive. A newly observed cost requires an explicitly zero baseline. Sustained increases use three consecutive observations and a baseline that precedes the run. Missing or negative readings cannot fill gaps. The display links to the reported daily costs and shows native amounts and the applied thresholds.

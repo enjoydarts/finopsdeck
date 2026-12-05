@@ -53,6 +53,7 @@ const dtoFiles = {
   'apps/web/src/lib/server/data.ts': ['Connection', 'Metric', 'Alert'],
   'apps/web/src/lib/server/business-unit-costs.ts': ['BusinessUnitCount', 'BusinessUnitCostSeries', 'BusinessUnitCostReport'],
   'apps/web/src/lib/server/cost-anomalies.ts': ['CostAnomalyReport'],
+  'apps/web/src/lib/server/aimlapi-cost-anomalies.ts': ['AimlapiCostAnomalyReport', 'AimlapiCostAnomalySeries'],
   'apps/web/src/lib/server/vercel-cost-anomalies.ts': ['VercelCostAnomalyReport', 'VercelCostAnomalySeries'],
   'apps/web/src/lib/server/openai-cost-anomalies.ts': ['OpenAICostAnomalyReport', 'OpenAICostAnomalySeries'],
   'apps/web/src/lib/server/cloudflare-cost-anomalies.ts': ['CloudflareCostAnomalyReport', 'CloudflareCostAnomalySeries',
@@ -509,9 +510,19 @@ const vercelCostAnomalyReport = refine(dtoSchemas.VercelCostAnomalyReport, {
   date, sourceRef: { ...text, format:'uri' },
   series: { ...dtoSchemas.VercelCostAnomalyReport.properties.series, maxItems:1 }
 });
+const aimlapiCostAnomalySeries = refine(dtoSchemas.AimlapiCostAnomalySeries, {
+  receiptState: { ...dtoSchemas.AimlapiCostAnomalySeries.properties.receiptState,
+    description: 'Comparable means verified posted model charges. Missing means no dated evidence for the selected payer. Unverified means the account or the dated evidence could not be confirmed.' },
+  observedAt: { ...nullable(utc), description: 'When FinOpsDeck received the verified candidate model charge amount.' },
+  assessment: { ...ref('DailyCostAnomaly'), properties: { currency: literal('USD') } }
+});
+const aimlapiCostAnomalyReport = refine(dtoSchemas.AimlapiCostAnomalyReport, {
+  date, sourceRef: { ...text, format: 'uri' },
+  series: { ...dtoSchemas.AimlapiCostAnomalyReport.properties.series, maxItems: 1 }
+});
 const costAnomalyReport = { oneOf: [ref('OciCostAnomalyReport'), ref('AnthropicCostAnomalyReport'),
   ref('CloudflareCostAnomalyReport'), ref('OpenRouterCostAnomalyReport'), ref('MoonshotCostAnomalyReport'),
-  ref('GitHubPersonalCostAnomalyReport'), ref('OpenAICostAnomalyReport'), ref('VercelCostAnomalyReport')] };
+  ref('GitHubPersonalCostAnomalyReport'), ref('OpenAICostAnomalyReport'), ref('VercelCostAnomalyReport'), ref('AimlapiCostAnomalyReport')] };
 const uuid = { ...text,format:'uuid' };
 const businessUnitCount=refine(dtoSchemas.BusinessUnitCount,{
   id:uuid,connectionId:uuid,projectId:nullable(uuid),revision:uuid,from:date,to:date,updatedAt:utc,
@@ -711,6 +722,8 @@ const schema = {
   OpenAICostAnomalyReport: openAICostAnomalyReport,
   VercelCostAnomalySeries: vercelCostAnomalySeries,
   VercelCostAnomalyReport: vercelCostAnomalyReport,
+  AimlapiCostAnomalySeries: aimlapiCostAnomalySeries,
+  AimlapiCostAnomalyReport: aimlapiCostAnomalyReport,
   BusinessUnitCount: businessUnitCount,
   BusinessUnitCostSeries: businessCostSeries,
   BusinessUnitCostReport: businessCostReport,
@@ -792,7 +805,7 @@ const document = {
         anyOf: [paged(observationKind('cost')), paged(ref('ProjectCost'))]
       }), [400]),
     '/api/v1/cost-anomalies': operation('getCostAnomalies', 'Get daily cost anomalies',
-      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. Vercel reviews one closed Pacific day of saved native USD FOCUS BilledCost for one organization or directly billed team. Only receipts with confirmed nonnegative usage on every source row can enter the review. The report is unpaginated.',
+      'Reads stored reported amounts for one provider account. OCI evaluates the latest UTC day that ended at least 48 hours ago. Anthropic evaluates the previous UTC day in USD. Cloudflare reviews one closed UTC day using saved daily metered BilledCost from the same billing cycle and account, separately for each original currency. Its zone results require reconciled billing zone and adjustment evidence. OpenRouter reviews a closed UTC day of saved USD credit usage and evaluates model versions and inference providers when their daily totals reconcile. Moonshot reviews saved organization daily total_fee in the original USD or CNY on the Asia/Shanghai billing calendar. GitHub reviews a closed UTC day of saved USD net metered charges for one verified personal account or an organization verified through a GitHub App. Product results require matching saved usage receipts from the selected connection. OpenAI reviews saved organization-reported costs by currency with a 24-hour wait after the UTC day ends. Vercel reviews one closed Pacific day of saved native USD FOCUS BilledCost for one organization or directly billed team. Vercel uses only receipts with confirmed nonnegative usage on every source row. AI/ML API reviews USD model charges posted on a completed UTC date for one verified payer and uses the eligible preceding 28 dates. Explicit zeros qualify. The report is unpaginated.',
       [parameter('CostAnomalyProvider'), parameter('CostAnomalyConnectionId'), parameter('CostAnomalyDate')],
       jsonResponse('Daily anomaly assessments and their evaluation time.',
         object({ data: ref('CostAnomalyReport'), meta: object({ asOf: utc }) })), [400]),
@@ -897,11 +910,11 @@ const document = {
       },
       CostAnomalyConnectionId: {
         name: 'connectionId', in: 'query', schema: { ...text, format: 'uuid' },
-        description: 'Select one saved OCI, Cloudflare, OpenAI, OpenRouter, Moonshot, or Vercel connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
+        description: 'Select one saved AI/ML API, OCI, Cloudflare, OpenAI, OpenRouter, Moonshot, or Vercel connection, or one GitHub connection with verified personal or GitHub App organization billing evidence. Omit to evaluate the sole eligible connection for that provider. Anthropic requests must omit this parameter.'
       },
       CostAnomalyDate: {
         name: 'date', in: 'query', schema: date,
-        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. Vercel accepts closed America/Los_Angeles billing dates and defaults to the previous Pacific date. OCI and Anthropic requests must omit date.'
+        description: 'Use YYYY-MM-DD. Cloudflare, OpenRouter, and both GitHub billing scopes accept closed UTC dates and default to the previous UTC day. OpenAI requires at least 24 hours after the UTC day ends and defaults to the latest such date. Moonshot accepts Shanghai billing dates from 07:00 Asia/Shanghai on the following day and defaults to the latest eligible date. Vercel accepts closed America/Los_Angeles billing dates and defaults to the previous Pacific date. AI/ML API defaults to the previous UTC date and accepts completed dates from the earlier of the previous UTC month start and 29 UTC dates before evaluation. OCI and Anthropic requests must omit date.'
       },
       CostChangeProvider: {
         name: 'provider', in: 'query', schema: { ...costChangeProvider, default: 'oci' },

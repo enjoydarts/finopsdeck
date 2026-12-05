@@ -9,6 +9,7 @@ import { addDisplayConversions } from '$lib/server/fx';
 import { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
 import { loadBalanceForecasts } from '$lib/server/balance-forecasts';
 import { loadCurrentCostAnomalies } from '$lib/server/cost-anomalies';
+import { aimlapiAnomalyEarliestDate, aimlapiCostAnomalyDate, loadAimlapiCostAnomalies } from '$lib/server/aimlapi-cost-anomalies';
 import { loadOciCostAnomalies } from '$lib/server/oci-cost-anomalies';
 import { cloudflareCostAnomalyDate, loadCloudflareCostAnomalies } from '$lib/server/cloudflare-cost-anomalies';
 import { githubPersonalCostAnomalyDate, loadGitHubCostAnomalies } from '$lib/server/github-personal-cost-anomalies';
@@ -21,9 +22,11 @@ import { connection, providerConnections } from '$lib/server/data';
 import { connectionLimit } from '$lib/server/connection-limit';
 import { loadConnectionCapabilities } from '$lib/server/capabilities';
 import { historyRange } from '$lib/server/history';
+import { countForecastDays, shiftForecastDate } from '$lib/server/forecast-sample-model';
 import { acknowledgeCostAnomaly, loadCostAnomalyIncidentPage, readIncidentCursor } from '$lib/server/cost-anomaly-incidents';
 import { readForm } from '$lib/server/forms';
 import { readForecastScope } from '$lib/server/forecast-scope';
+import { minimumBaselineDays } from '../../../../../../packages/pricing/src/anomalies.ts';
 
 async function loadCloudflarePanel(db: D1Database, params: URLSearchParams, now: Date) {
   const intent = params.getAll('cloudflareAnomaly');
@@ -84,6 +87,42 @@ async function loadOpenRouterPanel(db: D1Database, params: URLSearchParams, now:
     historyHref = '/connections/' + encodeURIComponent(account.id) + '#history-import-title';
   }
   return {report,date,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
+}
+
+async function loadAimlapiPanel(db: D1Database, params: URLSearchParams, now: Date,
+  canImportHistory: boolean, connections: () => ReturnType<typeof providerConnections>) {
+  const intent = params.getAll('aimlapiAnomaly');
+  if (!intent.includes('1')) return null;
+
+  const {selected,invalid: invalidConnection} = readForecastScope(params,'aimlapiAnomalyConnection');
+  const dateValues = params.getAll('aimlapiAnomalyDate');
+  const date = dateValues.length <= 1 ? aimlapiCostAnomalyDate(dateValues[0],now) : null;
+  const earliestDate = aimlapiAnomalyEarliestDate(now);
+  const latestDate = aimlapiCostAnomalyDate(undefined,now)!;
+  const invalid = intent.length !== 1 || invalidConnection ? 'scope' as const : date === null ? 'date' as const : null;
+  const [accounts,report] = await Promise.all([
+    connections(),
+    !invalid && date !== null ? loadAimlapiCostAnomalies(db,now,{connectionId:selected,date}) : null
+  ]);
+  const activeAccounts = accounts.filter(({status}) => status !== 'paused');
+  const choices = activeAccounts.map(({id,label}) => ({id,label}));
+  const account = activeAccounts.find(({id}) => id === report?.connection?.id);
+  let historyHref: string | null = null;
+  if (canImportHistory && account && report?.state === 'assessed' &&
+    report.series.some(({receiptState,assessment}) => {
+      if (receiptState !== 'comparable' && historyRange(report.date,report.date,'aimlapi',now.getTime())) return true;
+      if (assessment.reason !== 'insufficient_baseline') return false;
+      const lastBaselineDate = shiftForecastDate(assessment.baseline.end,-1);
+      const firstBaselineDate = assessment.baseline.start < earliestDate ? earliestDate : assessment.baseline.start;
+      const importable = historyRange(firstBaselineDate,lastBaselineDate,'aimlapi',now.getTime());
+      return importable !== null && countForecastDays(importable.first,importable.last) + 1 >= minimumBaselineDays;
+    })) {
+    const historicalUsage = (await loadConnectionCapabilities(db,account.id))?.historicalUsage;
+    if (historicalUsage === undefined || historicalUsage === 'unknown' || historicalUsage === 'supported') {
+      historyHref = '/connections/' + encodeURIComponent(account.id) + '#history-import-title';
+    }
+  }
+  return {report,date,earliestDate,latestDate,invalid,choices,selected:selected ?? report?.connection?.id,historyHref};
 }
 
 async function loadMoonshotPanel(db: D1Database, params: URLSearchParams, now: Date) {
@@ -202,8 +241,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const openrouterConnections = () => openrouterAccounts ??= providerConnections(DB,'openrouter');
   let vercelAccounts: ReturnType<typeof providerConnections> | undefined;
   const vercelConnections = () => vercelAccounts ??= providerConnections(DB,'vercel');
+  let aimlapiAccounts: ReturnType<typeof providerConnections> | undefined;
+  const aimlapiConnections = () => aimlapiAccounts ??= providerConnections(DB,'aimlapi');
+  const canImportHistory = hasWorkspacePermission(locals.member?.role,'admin');
   const [data, projectCosts, forecasts, anomalies, ociAnomalies, incidentList, balanceForecasts,
-    cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel, vercelPanel] = await Promise.all([
+    cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel, vercelPanel, aimlapiPanel] = await Promise.all([
     loadMeasurements(DB, locals.settings.timeZone, url.searchParams, 'costs', filterState),
     filterState.filters.project && !filterState.invalid
       ? loadDashboardProjectCosts(DB,filterState,url.searchParams,locals.settings.timeZone,now) : null,
@@ -228,7 +270,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     loadOpenRouterPanel(DB,url.searchParams,now,openrouterConnections),
     loadMoonshotPanel(DB,url.searchParams,now),
     loadGitHubPanel(DB,url.searchParams,now,githubComparisonConnections),
-    loadVercelPanel(DB,url.searchParams,now,hasWorkspacePermission(locals.member?.role,'admin'),vercelConnections)
+    loadVercelPanel(DB,url.searchParams,now,canImportHistory,vercelConnections),
+    loadAimlapiPanel(DB,url.searchParams,now,canImportHistory,aimlapiConnections)
   ]);
   const showAnomalyChoices = ociAnomalies && (ociConnection || ociAnomalies.state === 'ambiguous_scope');
   const showForecastChoices = forecasts && (forecastConnection || invalidForecastConnection || forecasts.ociCoverage.state === 'ambiguous_scope');
@@ -267,7 +310,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     showGitHubChoices ? githubComparisonConnections().then(({accounts}) => accounts) : [],
     showOpenRouterChoices ? openrouterConnections() : [],
     showVercelChoices ? vercelConnections() : [],
-    forecasts && showAimlapiChoices ? providerConnections(DB, 'aimlapi') : []
+    forecasts && showAimlapiChoices ? aimlapiConnections() : []
   ]);
   const ociChoices = ociAccounts.map(({id,label}) => ({id,label}));
   const openaiForecastChoices = openaiAccounts.length > 1 || openaiForecastScope.invalid ||
@@ -287,7 +330,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const aimlapiForecastChoices = aimlapiForecastAccounts.filter(({status}) => status !== 'paused').map(({id,label}) => ({id,label}));
   let aimlapiForecastHistoryHref: string | null = null;
   if (forecasts && !forecasts.truncated && !aimlapiForecastScope.invalid && aimlapiCoverage?.connection &&
-    hasWorkspacePermission(locals.member?.role, 'admin') &&
+    canImportHistory &&
     aimlapiCoverage.missingDates.some(date => historyRange(date,date,'aimlapi',now.getTime()))) {
     const { id } = aimlapiCoverage.connection;
     const account = aimlapiForecastAccounts.find(account => account.id === id) ?? await connection(DB,id);
@@ -331,7 +374,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     ociChoices: showAnomalyChoices ? ociChoices : [], ociConnection, incidents,
     incidentPage: showCurrent ? incidentPage : 1, incidentPreviousKey: showCurrent ? incidentList.previousKey : null,
     incidentNextKey: showCurrent ? incidentList.nextKey : null, balanceForecasts, cloudflarePanel, openrouterPanel, moonshotPanel, githubPanel,
-    vercelPanel };
+    vercelPanel, aimlapiPanel };
 };
 
 export const actions: Actions = {

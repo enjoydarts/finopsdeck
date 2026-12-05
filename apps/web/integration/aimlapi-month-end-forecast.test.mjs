@@ -12,14 +12,11 @@ import { encryptCredentials } from '../../../packages/core/src/security.ts';
 const built = fileURLToPath(new URL('../.svelte-kit/cloudflare/worker/wrangler.json', import.meta.url));
 const migrations = new URL('../../../packages/db/migrations/', import.meta.url);
 const connectionId = 'a1000000-0000-4000-8000-000000000001';
-const label = 'Synthetic monthly model cost';
 const apiKey = 'AIMLTEST-synthetic-wallet-key';
-const days = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04'];
-const now = '2026-03-04T12:00:00.000Z';
 const sensitive = /AIMLTEST|485371962|fixture-private@|private-inference|private-payment|private-refund/;
 const token = () => randomBytes(32).toString('base64url');
 
-function workerFixture(entrypoint) {
+function workerFixture(entrypoint, amounts, revisedDate) {
   return `
     import worker from ${JSON.stringify('./' + basename(entrypoint))};
     import { AsyncLocalStorage } from 'node:async_hooks';
@@ -31,19 +28,28 @@ function workerFixture(entrypoint) {
     };
     const clocked = name => async (event, env, ctx) => {
       const state = await env.DB.prepare('SELECT at_ms, mode FROM fixture_state').first();
+      let anomalyEvidenceQueries = 0;
       // Use the same controlled instant for D1's write-time day boundary as for the Worker.
       const DB = new Proxy(env.DB, {get(binding,key) {
-        if (key === 'prepare') return sql => binding.prepare(sql.includes('INSERT INTO aimlapi_month_end_forecasts')
-          ? sql.replaceAll("strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-            "strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT at_ms/1000.0 FROM fixture_state),'unixepoch')") : sql);
+        if (key === 'prepare') return sql => {
+          if (sql.includes('aimlapi_model_cost_days') && sql.includes('cost_anomaly_thresholds')) anomalyEvidenceQueries++;
+          return binding.prepare(sql.includes('INSERT INTO aimlapi_month_end_forecasts')
+            ? sql.replaceAll("strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+              "strftime('%Y-%m-%dT%H:%M:%fZ',(SELECT at_ms/1000.0 FROM fixture_state),'unixepoch')") : sql);
+        };
         const value = Reflect.get(binding,key,binding);
         return typeof value === 'function' ? value.bind(binding) : value;
       }});
-      return context.run({...state, db:env.DB}, () => worker[name](event,{...env,DB},ctx));
+      const result = await context.run({...state, db:env.DB}, () => worker[name](event,{...env,DB},ctx));
+      if (name !== 'fetch' || new URL(event.url).pathname !== '/costs') return result;
+      const response = new Response(result.body,result);
+      response.headers.set('x-fixture-aimlapi-review-queries',String(anomalyEvidenceQueries));
+      return response;
     };
     export default {...worker, fetch:clocked('fetch'), queue:clocked('queue'), scheduled:clocked('scheduled')};
 
-    const days = ${JSON.stringify(days)};
+    const amounts = ${JSON.stringify(amounts)};
+    const revisedDate = ${JSON.stringify(revisedDate)};
     const page = data => Response.json({data, pagination:{has_more:false, next_cursor:null}});
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init), url = new URL(request.url), q = url.searchParams;
@@ -58,7 +64,7 @@ function workerFixture(entrypoint) {
       }
       const usage = url.pathname === '/v2/usage/detail', start = q.get(usage ? 'start' : 'from'), end = q.get(usage ? 'end' : 'to');
       const date = start?.slice(0,10);
-      if (!days.includes(date) || start !== date+'T00:00:00.000Z' || end !== new Date(Date.parse(start)+86400000).toISOString()) {
+      if (!Object.hasOwn(amounts,date) || start !== date+'T00:00:00.000Z' || end !== new Date(Date.parse(start)+86400000).toISOString()) {
         throw Error('Unexpected wallet reporting window');
       }
       if (usage && q.size === 4 && q.get('tz') === 'UTC' && q.get('group_by') === 'day,model') {
@@ -67,12 +73,12 @@ function workerFixture(entrypoint) {
             tokens:{input:4,output:2,total:6},requests:{total:1,charged:1,succeeded:1,failed:0}}]});
       }
       if (url.pathname !== '/v2/billing/transactions' || q.get('limit') !== '100') throw Error('Unexpected wallet route');
-      const amount = date===days[1] && mode!=='normal' ? 2 : [1.25,0,1.75,4][days.indexOf(date)];
+      const amount = date===revisedDate && mode!=='normal' ? 2 : amounts[date];
       const debit = {created_at:date+'T12:00:00Z',direction:'CHARGE',type:'MODEL_USAGE',amount:{usd:amount,credits:amount*100},
         model:'fixture/chat',reference_id:'private-inference-'+date};
       if (q.size === 5 && q.get('direction') === 'CHARGE' && q.get('type') === 'MODEL_USAGE') return page(amount ? [debit] : []);
       if (q.size !== 3) throw Error('Unexpected ledger filters');
-      const modelCharges = !amount ? [] : mode==='mismatch' && date===days[1]
+      const modelCharges = !amount ? [] : mode==='mismatch' && date===revisedDate
         ? [{...debit,amount:{usd:1,credits:100}}] : [debit];
       return page([{...debit,created_at:date+'T16:00:00Z',direction:'TOPUP',type:'PAYMENT',amount:{usd:44,credits:4400},model:null,reference_id:'private-payment'},
         {...debit,created_at:date+'T14:00:00Z',direction:'TOPUP',type:'REFUND',amount:{usd:9,credits:900},model:null,reference_id:'private-refund'},...modelCharges]);
@@ -90,13 +96,19 @@ async function until(statement, accepted) {
   assert.fail('Collection did not finish: ' + JSON.stringify(row));
 }
 
-test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores the saved issue in Costs, Overview, REST and MCP', {timeout:70_000}, async () => {
+async function withAimlapiWorker({label,now,amounts,revisedDate},check) {
   const config = JSON.parse(await readFile(built, 'utf8'));
   const root = await mkdtemp(join(tmpdir(), 'finopsdeck-aimlapi-month-'));
   const bundle = join(root, 'worker'), configPath = join(root, 'wrangler.json');
   await cp(dirname(built), bundle, {recursive:true, filter:path => !basename(path).startsWith('.dev.vars')});
+  // The installed adapter uses the process binding unless the request supplies platform.env.
+  const adapterFile = join(bundle, 'index.js');
+  const adapter = await readFile(adapterFile, 'utf8');
+  const responseOptions = 'server.respond(req, {';
+  assert.equal(adapter.split(responseOptions).length,2);
+  await writeFile(adapterFile,adapter.replace(responseOptions,responseOptions + ' platform: { env },'));
   const fixture = join(bundle, 'upstream-fixture.mjs');
-  await writeFile(fixture, workerFixture(config.main));
+  await writeFile(fixture, workerFixture(config.main,amounts,revisedDate));
   config.main = fixture;
   config.assets.directory = resolve(dirname(built), config.assets.directory);
   await writeFile(configPath, JSON.stringify(config));
@@ -129,7 +141,7 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
       assert.equal(result.type, 'success', body);
       return JSON.parse(result.data);
     };
-    const values = await action('/settings?/createToken',{label:'Month-end integration',days:'7'});
+    const values = await action('/settings?/createToken',{label:'Stored cost integration',days:'7'});
     const bearer = {authorization:'Bearer '+values[values[0].token]};
     await DB.batch([
       DB.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES (?,'aimlapi',?,'connected',?,?)`)
@@ -155,6 +167,30 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
       const saved = await until(status,row=>row.last_collected_at===at && row.lease_token===null);
       assert.deepEqual([saved.status,saved.last_error],['connected',null]);
     };
+    const htmlFor = async (path,expectedReviewQueries) => {
+      const page = await request(path,{headers:{cookie,accept:'text/html'}});
+      assert.equal(page.status,200,path);
+      if (expectedReviewQueries !== undefined) {
+        assert.equal(page.headers.get('x-fixture-aimlapi-review-queries'),String(expectedReviewQueries),path);
+      }
+      const html = await page.text();
+      assert.doesNotMatch(html,sensitive);
+      return html;
+    };
+
+    await check({DB,request,action,bearer,countReads,setClock,importDay,collect,htmlFor,future});
+  } finally {
+    await server.close();
+    await rm(root,{recursive:true,force:true});
+  }
+}
+
+test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores the saved issue in Costs, Overview, REST and MCP', {timeout:70_000}, async () => {
+  const days = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04'];
+  const now = '2026-03-04T12:00:00.000Z';
+  const label = 'Synthetic monthly model cost';
+  const amounts = Object.fromEntries(days.map((date,index)=>[date,[1.25,0,1.75,4][index]]));
+  await withAimlapiWorker({label,now,amounts,revisedDate:days[1]},async ({DB,request,bearer,countReads,setClock,importDay,collect,htmlFor}) => {
     const forecast = async () => {
       const response = await request('/api/v1/forecast?'+new URLSearchParams({connectionId}),{headers:bearer});
       assert.equal(response.status,200);
@@ -171,14 +207,6 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
       return {rows:data.filter(row=>row.providerId==='aimlapi'),coverage:meta.aimlapiCoverage};
     };
     const money = amount => ({amount,currency:'USD'});
-    const htmlFor = async path => {
-      const page = await request(path,{headers:{cookie,accept:'text/html'}});
-      assert.equal(page.status,200,path);
-      const html = await page.text();
-      assert.doesNotMatch(html,sensitive);
-      return html;
-    };
-
     for (const date of days.slice(0,2)) await importDay(date);
     await collect(now);
     assert.equal(await countReads(),2*4+5);
@@ -232,8 +260,95 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
     const costs = await htmlFor('/costs?aimlapiForecastConnection='+connectionId);
     assert.match(costs,/data-aimlapi-forecast-missing-dates/);
     assert.equal(await countReads(),2*4+2*5+2*4);
-  } finally {
-    await server.close();
-    await rm(root,{recursive:true,force:true});
-  }
+  });
+});
+
+test('AI/ML API reports closed UTC model cost anomalies from one saved account in Costs, REST and MCP', {timeout:70_000}, async () => {
+  const now = '2026-03-01T12:00:00.000Z';
+  const date = '2026-02-28', label = 'Synthetic posted model costs';
+  const baseline = ['2026-01-31','2026-02-01','2026-02-02','2026-02-03','2026-02-04','2026-02-05','2026-02-06'];
+  const amounts = Object.fromEntries([...baseline.map(day=>[day,0]),[date,3.25]]);
+  await withAimlapiWorker({label,now,amounts,revisedDate:date},async ({DB,request,action,bearer,countReads,setClock,importDay,collect,htmlFor,future}) => {
+    const rest = (override={}) => request('/api/v1/cost-anomalies?'+new URLSearchParams({provider:'aimlapi',...override}),{headers:bearer});
+    const mcp = async arguments_ => {
+      const response = await request('/mcp',{method:'POST',headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_cost_anomalies',arguments:arguments_}})});
+      assert.equal(response.status,200);
+      return response.json();
+    };
+    const report = async override => {
+      const response = await rest(override);
+      assert.equal(response.status,200,'AI/ML API must be available on the saved-cost anomaly endpoint');
+      const {data,meta} = await response.json();
+      const rpc = await mcp({provider:'aimlapi',...override});
+      assert.deepEqual(rpc.result?.structuredContent,{data,asOf:meta.asOf});
+      assert.doesNotMatch(JSON.stringify([data,meta,rpc]),sensitive);
+      return data;
+    };
+    const costsPath = '/costs?'+new URLSearchParams({aimlapiAnomaly:'1',aimlapiAnomalyConnection:connectionId,aimlapiAnomalyDate:date});
+
+    for (const day of baseline.slice(0,6)) await importDay(day);
+    await collect(now);
+    const incomplete = await report();
+    assert.equal(incomplete.date,date);
+    assert.deepEqual(incomplete.connection,{id:connectionId,label});
+    assert.deepEqual(incomplete.series.map(({receiptState,assessment})=>[receiptState,assessment.reason,assessment.baseline.usableDays]),
+      [['comparable','insufficient_baseline',6]]);
+    assert.match(await htmlFor(costsPath,1),/data-aimlapi-anomaly-history/);
+    const early = await htmlFor(costsPath.replace(date,baseline[1]),1);
+    assert.match(early,/data-aimlapi-anomaly-reason="insufficient_baseline"/);
+    assert.doesNotMatch(early,/data-aimlapi-anomaly-history/);
+    await importDay(baseline[6]);
+    const recorded = await DB.prepare('SELECT posting_date,amount FROM aimlapi_model_cost_days WHERE connection_id=? ORDER BY posting_date')
+      .bind(connectionId).all();
+    assert.deepEqual(recorded.results,[...baseline.map(day=>({posting_date:day,amount:'0'})),{posting_date:date,amount:'3.25'}]);
+    assert.equal(await countReads(),7*4+5);
+    const opened = await report({connectionId,date});
+    assert.equal(opened.provider,'aimlapi');
+    assert.equal(opened.state,'assessed');
+    assert.equal(opened.sourceRef,'https://docs.aimlapi.com/api-references/service-endpoints/account-balance#get-account-transactions');
+    assert.equal(opened.series.length,1);
+    const [{observedAt,receiptState,assessment}] = opened.series;
+    assert.deepEqual([observedAt,receiptState,assessment.kind,assessment.reason,assessment.currency],
+      [now,'comparable','new_spend','zero_baseline','USD']);
+    assert.deepEqual([assessment.observed,assessment.expected,assessment.delta,assessment.mad],['3.25','0','3.25','0']);
+    assert.deepEqual(assessment.baseline,{start:baseline[0],end:date,usableDays:7});
+    assert.deepEqual(assessment.evidence,[{date,amount:'3.25'}]);
+    const main = await htmlFor('/costs',0);
+    assert.match(main,/data-aimlapi-anomaly-link/);
+    assert.doesNotMatch(main,/data-aimlapi-anomaly-reason=/);
+    const html = await htmlFor(costsPath,1);
+    assert.match(html,/id="aimlapi-cost-anomaly-title"/);
+    assert.match(html,/data-aimlapi-anomaly-state="assessed"/);
+    assert.match(html,/data-aimlapi-anomaly-receipt="comparable"/);
+    assert.match(html,/data-aimlapi-anomaly-reason="zero_baseline"/);
+    assert.match(html,/data-aimlapi-anomaly-currency="USD"/);
+    assert.match(html,/data-aimlapi-anomaly-observed="3.25"/);
+    assert.match(html,/data-aimlapi-anomaly-expected="0"/);
+    assert.match(html,/data-aimlapi-anomaly-delta="3.25"/);
+    assert.match(html,/data-aimlapi-anomaly-source/);
+    assert.equal(await countReads(),7*4+5);
+    for (const day of ['2026-03-01','2026-02-30','2026-01-30']) {
+      assert.equal((await rest({connectionId,date:day})).status,400,day);
+      assert.equal((await mcp({provider:'aimlapi',connectionId,date:day})).result?.isError,true,day);
+    }
+    await action('/alerts/rules?/saveAnomalyThreshold',{currency:'USD',revision:'',absoluteIncrease:'4',relativeIncrease:'50'});
+    const normal = await report({connectionId,date});
+    assert.deepEqual(normal.series[0].assessment.thresholds,{minimumAbsoluteIncrease:'4',minimumRelativeIncreaseBps:5000});
+    assert.equal(normal.series[0].assessment.kind,'normal');
+
+    const otherId = 'a1000000-0000-4000-8000-000000000002';
+    await DB.prepare("INSERT INTO connections(id,provider_id,label,status,created_at,due_at) VALUES (?,'aimlapi',?,'connected',?,?)")
+      .bind(otherId,'Another synthetic account',now,future).run();
+    assert.equal((await report()).state,'ambiguous_scope');
+    assert.deepEqual((await report({connectionId:otherId,date})).series.map(series=>[series.receiptState,series.assessment.observed]),
+      [['unverified',null]]);
+    await setClock('2026-03-01T13:00:00.000Z','mismatch');
+    await importDay(date,'invalid_response');
+    const disputed = await report({connectionId,date});
+    assert.deepEqual(disputed.series.map(series=>[series.receiptState,series.observedAt,series.assessment.observed,series.assessment.reason]),
+      [['unverified',null,null,'missing_candidate']]);
+    assert.match(await htmlFor(costsPath),/data-aimlapi-anomaly-receipt="unverified"/);
+    assert.equal(await countReads(),8*4+5);
+  });
 });

@@ -75,7 +75,7 @@ test('a newer invalid or tied contradictory receipt masks the day until a later 
   assert.deepEqual([f.read()[0]?.amount,f.read()[0]?.observed_at],[null,later]);
 });
 
-test('history must still be pending for its authenticated date and only two UTC calendar months survive',async()=>{
+test('history must still be pending for its authenticated date and December retains November proofs',async()=>{
   using f=fixture();
   const october='2026-10-01',september='2026-09-30';
   f.sql.prepare("INSERT INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c',?,?,'pending')").run(october,october);
@@ -93,3 +93,33 @@ test('history must still be pending for its authenticated date and only two UTC 
   assert.deepEqual(f.read().map(row=>row.posting_date),['2026-11-30']);
   assert.equal(f.sql.prepare('SELECT * FROM aimlapi_month_end_forecasts').get(),undefined);
 });
+
+for (const [year,lastFebruaryDay,oldest] of [
+  ['2025','2025-02-28','2025-01-31'],
+  ['2024','2024-02-29','2024-02-01']
+] as const) {
+  test(`March 1 retains model-cost proof from ${oldest} and issued forecasts from February 1`,async()=>{
+    using f=fixture();
+    const beforeMidnight=lastFebruaryDay+'T23:59:59.999Z',completion=year+'-03-01T00:00:00.001Z';
+    const prior=new Date(Date.parse(oldest+'T00:00:00Z')-86_400_000).toISOString().slice(0,10);
+    const importDay=async (date:string,amount:string,at:string,completedAt:string)=>{
+      f.sql.prepare("INSERT OR REPLACE INTO connection_backfills(connection_id,next_date,end_date,status) VALUES ('c',?,?,'pending')").run(date,date);
+      await f.write(page(amount,at,date),{...job,historyDate:date,observedAt:completedAt});
+    };
+    await importDay(prior,'7',beforeMidnight,beforeMidnight);
+    await importDay(oldest,'1',beforeMidnight,beforeMidnight);
+    const payer=await accountKey('aimlapi',id);
+    for (const date of [year+'-01-31',year+'-02-24']) {
+      f.sql.prepare('INSERT INTO aimlapi_month_end_forecasts VALUES (?,?,?,?,?,?,?,?)')
+        .run('c',1,payer,date,date+'T09:00:00.000Z',Number(date.slice(-2))-1,'1','31');
+    }
+    await f.write(page('2',completion,lastFebruaryDay),{...job,observedAt:completion});
+    assert.deepEqual(f.read().map(r=>r.posting_date),[oldest,lastFebruaryDay]);
+    assert.deepEqual(f.sql.prepare('SELECT forecast_date FROM aimlapi_month_end_forecasts').all().map(r=>r.forecast_date),[year+'-02-24']);
+    // A backfill can receive its ledger before midnight and commit after the UTC month changes.
+    await importDay(prior,'7',beforeMidnight,completion);
+    await importDay(oldest,'3',completion,completion);
+    assert.deepEqual(f.read().map(r=>[r.posting_date,r.amount]),[[oldest,'3'],[lastFebruaryDay,'2']]);
+    assert.equal(f.sql.prepare('SELECT reported_cost FROM cost_records WHERE reported_date=?').get(prior)?.reported_cost,'7');
+  });
+}

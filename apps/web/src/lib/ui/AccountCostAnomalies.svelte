@@ -2,6 +2,7 @@
   import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale, type PlainMessageKey } from '$lib/i18n';
   import { formatAlertValue, formatAnomalyThresholds } from '$lib/alert-values';
   import { metricName } from '$lib/ui/measurements';
+  import type { AimlapiCostAnomalyReport } from '$lib/server/aimlapi-cost-anomalies';
   import type { CloudflareCostAnomalyReport } from '$lib/server/cloudflare-cost-anomalies';
   import type { GitHubPersonalCostAnomalyReport } from '$lib/server/github-personal-cost-anomalies';
   import type { MoonshotCostAnomalyReport } from '$lib/server/moonshot-cost-anomalies';
@@ -16,7 +17,7 @@
   type CloudflareZones = CloudflareCostAnomalyReport['series'][number]['zones'];
   type GitHubProducts = NonNullable<GitHubPersonalCostAnomalyReport['series'][number]['details']['products']>;
   type ReceiptIssue = Exclude<
-    CloudflareCostAnomalyReport['series'][number]['receiptState'] |
+    AimlapiCostAnomalyReport['series'][number]['receiptState'] | CloudflareCostAnomalyReport['series'][number]['receiptState'] |
     GitHubPersonalCostAnomalyReport['series'][number]['receiptState'] |
     MoonshotCostAnomalyReport['series'][number]['receiptState'] |
     OpenRouterCostAnomalyReport['series'][number]['receiptState'] |
@@ -29,11 +30,11 @@
     historyHref: string | null;
   };
 
-  let {locale,timeZone = 'UTC',report,choices,selected,cloudflare,openrouter,moonshot,github,vercel}: {
+  let {locale,timeZone = 'UTC',report,choices,selected,cloudflare,openrouter,moonshot,github,vercel,aimlapi}: {
     locale: Locale;
     timeZone?: string;
     report: OciReport | CloudflareCostAnomalyReport | OpenRouterCostAnomalyReport | MoonshotCostAnomalyReport |
-      GitHubPersonalCostAnomalyReport | VercelCostAnomalyReport | null;
+      GitHubPersonalCostAnomalyReport | VercelCostAnomalyReport | AimlapiCostAnomalyReport | null;
     choices: readonly {id:string;label:string}[];
     selected?: string;
     cloudflare?: ManualScope;
@@ -41,11 +42,13 @@
     moonshot?: ManualScope;
     github?: Omit<ManualScope,'historyHref'>;
     vercel?: ManualScope;
+    aimlapi?: ManualScope & {earliestDate:string};
   } = $props();
 
-  let manualScope = $derived(vercel ?? github ?? moonshot ?? openrouter ?? cloudflare);
-  let scopeName = $derived(vercel ? 'vercel' : github ? 'github' : moonshot ? 'moonshot' : openrouter ? 'openrouter' : 'cloudflare');
-  let dateKey: PlainMessageKey = $derived(vercel ? 'anomaly.vercelDate'
+  let manualScope = $derived(aimlapi ?? vercel ?? github ?? moonshot ?? openrouter ?? cloudflare);
+  let scopeName = $derived(aimlapi ? 'aimlapi' : vercel ? 'vercel' : github ? 'github' : moonshot ? 'moonshot'
+    : openrouter ? 'openrouter' : 'cloudflare');
+  let dateKey: PlainMessageKey = $derived(aimlapi ? 'anomaly.aimlapiDate' : vercel ? 'anomaly.vercelDate'
     : github ? 'anomaly.githubDate' : moonshot ? 'anomaly.moonshotDate' : 'anomaly.cloudflareDate');
   let reportedAmountKey: PlainMessageKey = $derived(github ? 'anomaly.githubReportedAmount' : moonshot ? 'anomaly.moonshotReportedUsage'
     : openrouter ? 'costChanges.openRouterReportedSpend' : 'anomaly.observed');
@@ -84,6 +87,10 @@
     'costChanges.openRouterModels': 'costChanges.openRouterModel'
   } as const;
   const receiptKeys: Record<typeof scopeName,Partial<Record<ReceiptIssue,PlainMessageKey>>> = {
+    aimlapi: {
+      missing: 'anomaly.aimlapiMissing',
+      unverified: 'anomaly.aimlapiUnverified'
+    },
     cloudflare: {
       adjustment: 'anomaly.cloudflareAdjustment',
       missing: 'anomaly.cloudflareMissing',
@@ -133,9 +140,11 @@
     const query = new URLSearchParams({
       connection:report.connection.id,from:report.provider === 'vercel' ? result.date : result.baseline.start,to:result.date
     });
-    if (report.provider === 'vercel') query.set('section','billing');
+    if (report.provider === 'vercel' || report.provider === 'aimlapi') query.set('section','billing');
     if (resource && resource.length <= 512) query.set('resource',resource);
-    if (report.provider === 'cloudflare' || report.provider === 'openrouter') query.set('currency',result.currency);
+    if (report.provider === 'cloudflare' || report.provider === 'openrouter' || report.provider === 'aimlapi') {
+      query.set('currency',result.currency);
+    }
     return '/dashboards/' + report.provider + '?' + query;
   }
 
@@ -238,15 +247,16 @@
 {/snippet}
 
 <section class="panel" aria-labelledby={titleId} data-cloudflare-anomaly-state={cloudflare ? panelState : undefined}
+  data-aimlapi-anomaly-state={aimlapi ? panelState : undefined}
   data-openrouter-cost-anomaly={openrouter ? panelState : undefined}
   data-moonshot-cost-anomaly={moonshot ? panelState : undefined}
   data-github-cost-anomaly={github ? panelState : undefined}
   data-vercel-anomaly-state={vercel ? panelState : undefined}>
   <header class="panel-heading">
     <div>
-      <h2 id={titleId}>{t(locale,vercel ? 'anomaly.vercelTitle' : github ? 'anomaly.githubTitle' : moonshot ? 'anomaly.moonshotTitle'
+      <h2 id={titleId}>{t(locale,aimlapi ? 'anomaly.aimlapiTitle' : vercel ? 'anomaly.vercelTitle' : github ? 'anomaly.githubTitle' : moonshot ? 'anomaly.moonshotTitle'
         : openrouter ? 'anomaly.openRouterTitle' : cloudflare ? 'anomaly.cloudflareTitle' : 'anomaly.ociTitle')}</h2>
-      <p>{t(locale,vercel ? 'anomaly.vercelDescription'
+      <p>{t(locale,aimlapi ? 'anomaly.aimlapiDescription' : vercel ? 'anomaly.vercelDescription'
         : github ? 'anomaly.githubDescription' : moonshot ? 'anomaly.moonshotDescription' : openrouter ? 'anomaly.openRouterDescription'
         : cloudflare ? 'anomaly.cloudflareDescription' : 'anomaly.ociDescription')}</p>
     </div>
@@ -263,7 +273,7 @@
       {#if choices.length}
         <label class="field">
           <span>{t(locale,'common.connection')}</span>
-          <select name={scopeName + 'Connection'} value={selectedChoice} required>
+          <select name={aimlapi ? 'aimlapiAnomalyConnection' : scopeName + 'Connection'} value={selectedChoice} required>
             <option value="" disabled>{t(locale,'common.connection')}</option>
             {#each choices as connection (connection.id)}
               <option value={connection.id}>{connection.label} · {connection.id.slice(0,8)}</option>
@@ -275,11 +285,19 @@
       {/if}
       <label class="field">
         <span>{t(locale,dateKey)}</span>
-        <input type="date" name={scopeName + 'Date'} value={manualScope.date ?? ''} max={manualScope.latestDate} required />
+        <input type="date" name={aimlapi ? 'aimlapiAnomalyDate' : scopeName + 'Date'} value={manualScope.date ?? ''}
+          min={aimlapi?.earliestDate} max={manualScope.latestDate} required />
       </label>
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
-    {#if vercel}
+    {#if aimlapi}
+      <p class="panel-note">
+        {t(locale,'anomaly.aimlapiEvidenceHelp')}
+        {#if report?.provider === 'aimlapi' && report.connection}
+          <a href={report.sourceRef}>{t(locale,'common.docs')}</a>
+        {/if}
+      </p>
+    {:else if vercel}
       <p class="panel-note">
         {t(locale,'anomaly.vercelEvidenceHelp')}
         {#if report?.provider === 'vercel' && report.connection}
@@ -323,7 +341,21 @@
       <button class="button button-secondary" type="submit">{t(locale,'common.apply')}</button>
     </form>
   {/if}
-  {#if vercel}
+  {#if aimlapi}
+    {#if aimlapi.invalid}
+      <p class="panel-empty" role="alert">{t(locale,aimlapi.invalid === 'scope'
+        ? 'anomaly.aimlapiChooseConnection' : 'anomaly.aimlapiInvalidDate')}</p>
+    {:else if report?.state === 'no_connection' || report?.state === 'ambiguous_scope'}
+      <p class="panel-empty" role="status">
+        {t(locale,choices.length ? 'anomaly.aimlapiChooseConnection' : 'anomaly.aimlapiNoConnection')}
+      </p>
+    {/if}
+    {#if aimlapi.historyHref}
+      <p class="panel-note">{t(locale,'anomaly.aimlapiHistoryHint')}
+        <a href={aimlapi.historyHref} data-aimlapi-anomaly-history>{t(locale,'history.title')}</a>
+      </p>
+    {/if}
+  {:else if vercel}
     {#if vercel.invalid}
       <p class="panel-empty" role="alert">{t(locale,vercel.invalid === 'scope'
         ? 'anomaly.vercelChooseConnection' : 'anomaly.vercelInvalidDate')}</p>
@@ -430,6 +462,9 @@
       {@const id = report.provider + '-anomaly-' + currency}
       {@const receiptState = 'receiptState' in series ? series.receiptState : undefined}
       <section class="currency" aria-labelledby={id} data-cloudflare-anomaly-currency={cloudflare ? currency : undefined}
+        data-aimlapi-anomaly-currency={aimlapi ? currency : undefined}
+        data-aimlapi-anomaly-receipt={aimlapi ? receiptState : undefined}
+        data-aimlapi-anomaly-reason={aimlapi ? assessment.reason : undefined}
         data-cloudflare-anomaly-receipt={cloudflare ? receiptState : undefined}
         data-openrouter-anomaly-currency={openrouter ? currency : undefined}
         data-openrouter-anomaly-receipt={openrouter ? receiptState : undefined}
@@ -447,7 +482,10 @@
         data-vercel-anomaly-reason={vercel ? assessment.reason : undefined}>
         <h3 id={id}>{currency}</h3>
         <div class="summary">
-          {#if vercel}
+          {#if aimlapi}
+            <bdi>{report.connection.label}</bdi>
+            <a href={source(assessment)} data-aimlapi-anomaly-source>{t(locale,'anomaly.aimlapiDashboard')}</a>
+          {:else if vercel}
             <bdi>{report.connection.label}</bdi>
             <a href={source(assessment)} data-vercel-anomaly-source>{t(locale,'anomaly.vercelDashboard')}</a>
           {:else if moonshot || github}
@@ -479,7 +517,7 @@
             </dl>
           {/if}
         {/if}
-        {#if (openrouter || moonshot || github || vercel) && 'observedAt' in series && series.observedAt}
+        {#if (openrouter || moonshot || github || vercel || aimlapi) && 'observedAt' in series && series.observedAt}
           {@const observationTimeZone = github ? timeZone : reportingTimeZone}
           <p>{t(locale,'metric.observed')} ·
             <time datetime={series.observedAt}>{formatDateTime(locale,observationTimeZone,series.observedAt)}</time> ·
@@ -490,15 +528,29 @@
         <p>{formatAnomalyThresholds(locale,currency,assessment.thresholds.minimumAbsoluteIncrease,
           assessment.thresholds.minimumRelativeIncreaseBps)}</p>
         <dl class="totals">
-          <div><dt>{t(locale,'anomaly.expected')}</dt><dd>{amount(assessment.expected,currency)}</dd></div>
+          <div>
+            <dt>{t(locale,'anomaly.expected')}</dt>
+            <dd data-aimlapi-anomaly-expected={aimlapi ? assessment.expected ?? undefined : undefined}>
+              {amount(assessment.expected,currency)}
+            </dd>
+          </div>
           {#if 'reportedAmount' in series}
             <div><dt>{metricName(locale,{providerId:'vercel',metricId:'vercel.daily_billed_cost'})}</dt>
               <dd>{amount(series.reportedAmount,currency)}</dd></div>
           {:else}
-            <div><dt>{t(locale,reportedAmountKey)}</dt>
-              <dd>{amount(assessment.observed,currency)}</dd></div>
+            <div><dt>{aimlapi ? metricName(locale,{providerId:'aimlapi',metricId:'aimlapi.daily_reported_model_cost'})
+              : t(locale,reportedAmountKey)}</dt>
+              <dd data-aimlapi-anomaly-observed={aimlapi ? assessment.observed ?? undefined : undefined}>
+                {amount(assessment.observed,currency)}
+              </dd>
+            </div>
           {/if}
-          <div><dt>{t(locale,'metric.delta')}</dt><dd>{amount(assessment.delta,currency)}</dd></div>
+          <div>
+            <dt>{t(locale,'metric.delta')}</dt>
+            <dd data-aimlapi-anomaly-delta={aimlapi ? assessment.delta ?? undefined : undefined}>
+              {amount(assessment.delta,currency)}
+            </dd>
+          </div>
         </dl>
         {@render evidence(assessment)}
         {#if 'readings' in series && series.readings.length}
@@ -564,5 +616,6 @@
   .totals dd { margin:0; font-variant-numeric:tabular-nums; }
   .evidence { display:flex; flex-wrap:wrap; gap:.35rem .75rem; list-style:none; padding:0; color:var(--text-muted); }
   .table-scroll { margin-inline:-1rem; }
+  [data-aimlapi-anomaly-currency] { overflow-wrap:anywhere; }
   [data-cloudflare-anomaly-zone] th,[data-openrouter-anomaly-finding] th,[data-github-anomaly-product] th { overflow-wrap:anywhere; }
 </style>

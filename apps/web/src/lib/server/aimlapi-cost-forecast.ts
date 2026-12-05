@@ -14,6 +14,7 @@ export interface AimlapiForecastCoverage extends ReportedForecastCoverage {
 type EvidenceRow={
   accounts:number; id:string|null; label:string|null; generation:number|null; payer:string|null;
   date:string|null; amount:string|null; observedAt:string|null; walletObservedAt:string|null; debitAt:string|null;
+  candidateUnverified?:number; minimumAbsoluteIncrease?:string|null; minimumRelativeIncreaseBps?:number|null;
 };
 type Sample=ForecastSample<'aimlapi'>;
 const currency='USD';
@@ -89,15 +90,32 @@ function evidenceCtes(selected:boolean,capture:boolean,conflictsThrough:string) 
     )`;
 }
 
-async function readEvidence(db:D1Database,id:string|undefined,start:string,end:string,cutoff:string,asOf:string,capture=false) {
-  const {results}=await db.prepare(`${evidenceCtes(id!==undefined,capture,'?5')}
-    SELECT scope.n AS accounts,c.id,c.label,c.generation,w.payer,w.walletObservedAt,w.debitAt,d.date,e.amount,e.observedAt
+async function readEvidence(db:D1Database,id:string|undefined,start:string,end:string,cutoff:string,asOf:string,
+  purpose:'forecast'|'capture'|'anomaly'='forecast') {
+  const anomaly=purpose==='anomaly';
+  // Only the anomaly candidate needs its missing/unverified distinction. A receipt and
+  // a ledger row are independent witnesses even when their amount or timestamp differs.
+  const candidateFields=anomaly ? `,t.minimum_absolute_increase AS minimumAbsoluteIncrease,
+    t.minimum_relative_increase_bps AS minimumRelativeIncreaseBps,
+    CASE WHEN d.date=date(?3,'-1 day') THEN (w.payer IS NULL
+      OR EXISTS (SELECT 1 FROM aimlapi_model_cost_days own WHERE own.connection_id=c.id AND own.billing_account_key=w.payer
+        AND own.posting_date=d.date AND own.observed_at<=?4)
+      OR EXISTS (SELECT 1 FROM cost_records own WHERE own.connection_id=c.id AND own.source_record_key=json_array('${aimlapiWalletCharge}',w.payer,d.date)
+        AND own.observed_at<=?4))
+    END AS candidateUnverified` : '';
+  const {results}=await db.prepare(`${evidenceCtes(id!==undefined,purpose==='capture','?5')}
+    SELECT scope.n AS accounts,c.id,c.label,c.generation,w.payer,w.walletObservedAt,w.debitAt,d.date,e.amount,e.observedAt${candidateFields}
     FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
-      LEFT JOIN days d ON c.id IS NOT NULL LEFT JOIN evidence e ON e.date=d.date ORDER BY d.date`)
+      LEFT JOIN days d ON c.id IS NOT NULL LEFT JOIN evidence e ON e.date=d.date
+      ${anomaly ? "LEFT JOIN cost_anomaly_thresholds t ON t.currency='USD' AND c.id IS NOT NULL" : ''} ORDER BY d.date`)
     .bind(id??null,start,end,cutoff,asOf).all<EvidenceRow>();
   const days=results.flatMap(r=>r.date!==null && r.observedAt!==null && nonnegative(r.amount)
     ? [{date:r.date,observedAt:r.observedAt,amount:r.amount,currency}] : []);
-  return {scope:results[0]!,days,missingDates:results.flatMap(r=>r.date!==null && !nonnegative(r.amount) ? [r.date] : [])};
+  return {scope:results[0]!,days,candidateUnverified:results.at(-1)?.candidateUnverified===1,missingDates:results.flatMap(r=>r.date!==null && !nonnegative(r.amount) ? [r.date] : [])};
+}
+
+export function loadAimlapiAnomalyEvidence(db:D1Database,id:string|undefined,start:string,end:string,asOf:string) {
+  return readEvidence(db,id,start,end,asOf,asOf,'anomaly');
 }
 
 async function savedSamples(db:D1Database,id:string,generation:number,payer:string,start:string,end:string,asOf:string) {
@@ -154,7 +172,7 @@ export async function captureAimlapiForecast(db:D1Database,job:{connectionId:str
   if (job.historyDate!==undefined || !canonicalInstant(at) || !canonicalInstant(asOf) || at>asOf || asOf.slice(0,10)!==date || Number(date.slice(-2))<=3) return;
   if (await db.prepare('SELECT 1 FROM aimlapi_month_end_forecasts WHERE connection_id=? AND forecast_date=?').bind(job.connectionId,date).first()) return;
   const month=utcCalendarMonth(date),start=month.periodStart.slice(0,10),end=month.periodEnd.slice(0,10);
-  const {scope,days,missingDates}=await readEvidence(db,job.connectionId,start,date,at,asOf,true);
+  const {scope,days,missingDates}=await readEvidence(db,job.connectionId,start,date,at,asOf,'capture');
   if (scope.generation!==job.generation || !scope.payer || missingDates.length || days.at(-1)?.observedAt!==scope.debitAt) return;
   const amounts=calculateForecastAmounts(start,end,date,currency,days);
   if (!amounts) return;
