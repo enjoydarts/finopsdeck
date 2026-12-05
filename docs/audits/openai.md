@@ -18,6 +18,7 @@ At 13:03 UTC an authenticated snapshot requested 31 complete UTC days. The ledge
 | Project, line-item, API-source and completion-window cost breakdown | Experimental | An administrator can compare reconciled charges across adjacent UTC windows in any of these dimensions. Worker fixtures cover documented groupings, missing detail and unreconciled days. Authorized organization-level confirmation remains open. |
 | Current and saved organization totals | Experimental | The manual report compares the current Costs API total with the eligible daily total saved for the selected connection, UTC day and original currency. Worker fixtures cover missing totals, explicit zero, later omissions and exact differences. |
 | Line-item quantity and average cost changes | Experimental | For the matched line items shown in the cost comparison, the manual report separates changes in the reported quantity and average reported cost per unit. Unit and Worker fixtures cover eligible quantities, signed rounding residuals and unavailable detail. |
+| Saved cost breakdown reports | Experimental | An administrator can preserve the matched daily portions of a manual report and reopen the capture from the selected connection. The saved report preserves the original currency, exact amounts, and both observation times. |
 | Saved organization cost comparison | Experimental | Uses two complete UTC windows of ungrouped, saved daily costs for one connection and each original currency. Fixture evidence covers revisions, empty days, exact amounts and connection isolation. |
 | Daily reported cost review | Experimental | Compares the chosen saved UTC charge day with the preceding 28 days, separately for each original currency. Eligible amounts were collected at least 24 hours after the charge day ended. |
 | Monthly budget progress and alerts | Experimental | One saved organization connection and original currency, using the same daily cost revisions and absences as cost comparison. |
@@ -58,6 +59,14 @@ The manual read is limited to three pages per source and 512 grouped rows. One r
 #### Current and saved organization totals
 
 The manual report also captures the eligible stored daily totals for the selected connection before sending the requests to OpenAI. The table pairs UTC dates and original currencies, shows when the saved amount was observed, and subtracts the saved amount from the current ungrouped API amount. A later completed report that omitted the date, or conflicting saved receipts for a date, withholds the corresponding saved amount. Matching totals establish amount agreement for that connection and day. The receipts can have different publication times, and the comparison provides no invoice finality or group-level ledger. This adds one bounded D1 read to the existing manual request, with no new API requests, writes to the cost ledger, or scheduled work.
+
+#### Saved reports
+
+Use **Fetch and save archive** to keep the eligible parts of a manual report. For each UTC date and original currency, the grouped response must match the fresh ungrouped total. That total must also match the eligible daily amount that FinOpsDeck read from storage before contacting OpenAI. A reported zero qualifies. Other days and currencies remain absent from the saved report. The report keeps the original capture time and the observation time of each saved daily amount.
+
+Select a saved report on the same connection to view its original values and rerun the one-, seven-, or 14-day comparison from the capture. Later ledger updates can change the current cost records independently. Saved reports are historical evidence with their own source dates. Current cost totals, forecasts, anomalies and FOCUS exports continue to use their existing financial sources. The connection's current generation controls access to its saved reports.
+
+Each connection retains up to two 128 KiB reports per grouping across the four supported groupings. The explicit save uses the existing two bounded provider reads, one D1 write batch, and a final connection guard read. Listing and reopening reports use indexed D1 reads. This feature adds no scheduled or automatic provider work. [OpenAI Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs) · [D1 limits](https://developers.cloudflare.com/d1/platform/limits/)
 
 #### Changes by group
 

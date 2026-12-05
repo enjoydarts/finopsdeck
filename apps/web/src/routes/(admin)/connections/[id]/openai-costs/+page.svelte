@@ -8,10 +8,18 @@
   let { data, form }: PageProps = $props();
 
   const locale = $derived(data.locale);
-  const report = $derived(form?.report);
-  const comparison = $derived(form?.comparison);
-  const savedReconciliation = $derived(form?.savedReconciliation);
+  const archive = $derived(form?.report ? null : data.archive);
+  const report = $derived(form?.report ?? archive?.report);
+  const comparison = $derived(form?.comparison ?? archive?.comparison);
+  const savedReconciliation = $derived(form?.savedReconciliation ?? archive?.savedReconciliation);
+  const archiveState = $derived(form?.archiveState);
   const comparisonDays = [1, 7, 14] as const;
+  const archiveStateLabels = {
+    saved: 'openaiCost.archiveSaved',
+    no_match: 'openaiCost.archiveNoMatch',
+    too_large: 'openaiCost.archiveTooLarge',
+    unavailable: 'openaiCost.archiveUnavailable'
+  } as const;
   const groupingLabels = {
     project_id: 'openaiCost.project',
     line_item: 'openaiCost.lineItem',
@@ -90,6 +98,10 @@
     const message = lookup(errorLabels, code);
     return message ? t(locale, message) : collectionError(locale, code);
   }
+
+  function archiveHref(id: string, days = 1): string {
+    return '?' + new URLSearchParams({ archive: id, comparisonDays: String(days) });
+  }
 </script>
 
 <svelte:head>
@@ -134,6 +146,11 @@
       </select>
     </label>
     <button type="submit" class="button button-primary" disabled={!data.available}>{t(locale, 'openaiCost.fetch')}</button>
+    <button type="submit" name="saveArchive" value="yes" class="button button-secondary"
+      disabled={!data.available || data.archiveListUnavailable}
+      aria-describedby="openai-archive-retention">
+      {t(locale, 'openaiCost.fetchAndArchive')}
+    </button>
   </form>
   {#if form?.error}
     <p class="cost-error" role="alert" data-openai-cost-state="error">{errorMessage(form.error)}
@@ -143,6 +160,16 @@
     </p>
   {:else if !data.available}
     <p role="status" data-openai-cost-state="unavailable">{t(locale, 'openaiCost.unavailable')}</p>
+  {/if}
+  {#if archiveState}
+    <p role="status" data-openai-archive-state={archiveState.state}>
+      {t(locale, archiveStateLabels[archiveState.state])}
+      {#if archiveState.state === 'saved'}
+        <a href={archiveHref(archiveState.archiveId, form?.input?.comparisonDays) + '#openai-cost-result'}>
+          {t(locale, 'openaiCost.archiveOpen')}
+        </a>
+      {/if}
+    </p>
   {/if}
   <p>{t(locale, 'openaiCost.revisions')}
     <a href="https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs" target="_blank" rel="noreferrer">
@@ -160,17 +187,63 @@
   <span>UTC</span>
 {/snippet}
 
+<section class="panel archive-panel" aria-labelledby="openai-archives"
+  data-openai-archive-list={data.archiveListUnavailable ? 'unavailable' : 'ready'}>
+  <header class="panel-heading">
+    <div>
+      <h2 id="openai-archives">{t(locale, 'openaiCost.archiveHistory')}</h2>
+      <p>{t(locale, 'openaiCost.archiveNoRequest')}</p>
+      <p id="openai-archive-retention">{t(locale, 'openaiCost.archiveRetention')}</p>
+    </div>
+  </header>
+  {#if data.archiveListUnavailable}
+    <p class="panel-empty" role="status">{t(locale, 'common.unavailable')}</p>
+  {:else if data.archives.length}
+    <ul class="archive-list">
+      {#each data.archives as summary (summary.id)}
+        <li>
+          <a class="archive-entry" href={archiveHref(summary.id, archive?.comparisonDays) + '#openai-cost-result'}
+            aria-current={archive?.summary.id === summary.id ? 'page' : undefined}>
+            <span class="archive-entry-title">
+              {@render comparisonDates(summary)}
+              <span aria-hidden="true"> · </span>
+              {t(locale, groupingLabels[summary.grouping])}
+            </span>
+            <span class="archive-entry-details">
+              <span>{t(locale, 'openaiCost.archiveCaptured')} <time datetime={summary.readAt}>{formatDateTime(locale, 'UTC', summary.readAt)}</time></span>
+              <span>{t(locale, 'openaiCost.archiveMatchedPairs')} <b>{formatNumber(locale, summary.matchedCount)}</b></span>
+            </span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="panel-empty">{t(locale, 'openaiCost.archiveEmpty')}</p>
+  {/if}
+</section>
+
 {#if report}
-  <section class="cost-report" aria-labelledby="openai-cost-result" data-openai-cost-report={report.breakdownError ? 'partial' : 'ready'}>
+  <section class="cost-report" aria-labelledby="openai-cost-result" data-openai-archive-view={archive?.summary.id}
+    data-openai-cost-report={report.breakdownError ? 'partial' : 'ready'}>
     <div class="panel form-panel report-summary">
       <h2 id="openai-cost-result">{t(locale, 'openaiCost.dailyCosts')}</h2>
+      {#if archive}
+        <span class="tag tag-neutral">{t(locale, 'openaiCost.archiveBadge')}</span>
+      {/if}
       <p>
         <time datetime={report.from}>{formatCalendarDate(locale, report.from)}</time>
         <span aria-hidden="true"> – </span>
         <time datetime={report.to}>{formatCalendarDate(locale, report.to)}</time> <span>UTC</span>
         · {t(locale, groupingLabels[report.grouping])}
-        · {t(locale, 'openaiCost.retrieved', { when: formatDateTime(locale, 'UTC', report.readAt) })}
+        · {#if archive}
+          {t(locale, 'openaiCost.archiveCaptured')} <time datetime={archive.summary.readAt}>{formatDateTime(locale, 'UTC', archive.summary.readAt)}</time>
+        {:else}
+          {t(locale, 'openaiCost.retrieved', { when: formatDateTime(locale, 'UTC', report.readAt) })}
+        {/if}
       </p>
+      {#if archive}
+        <p>{t(locale, 'openaiCost.archiveExact')}</p>
+      {/if}
       <p>{t(locale, 'openaiCost.method')}</p>
       {#if report.breakdownError}
         <p class="cost-error" role="status" data-openai-cost-state="partial">
@@ -197,7 +270,7 @@
             formatValue={(value) => money(value,currency)}
             formatAxisValue={(value) => formatNumber(locale,value,{maximumSignificantDigits:3})} />
         {/each}
-      {:else if report.grouping === 'completion_window'}
+      {:else if report.grouping === 'completion_window' && !archive}
         <p>{t(locale, 'openaiCost.completionWindowHelp')}</p>
       {/if}
     </div>
@@ -208,6 +281,16 @@
         <header class="panel-heading">
           <h2 id="openai-cost-comparison">{t(locale, 'costChanges.title')}</h2>
         </header>
+        {#if archive}
+          <nav class="archive-periods" aria-labelledby="openai-archive-periods">
+            <span id="openai-archive-periods">{t(locale, 'openaiCost.comparisonDays')}</span>
+            {#each comparisonDays as days (days)}
+              <a class={['button', archive.comparisonDays === days ? 'button-primary' : 'button-secondary']}
+                aria-current={archive.comparisonDays === days ? 'true' : undefined}
+                href={archiveHref(archive.summary.id, days) + '#openai-cost-comparison'}>{formatNumber(locale, days)}</a>
+            {/each}
+          </nav>
+        {/if}
         {#if comparison.previous && comparison.current}
           <dl class="data-facts">
             <div>
@@ -221,7 +304,7 @@
           </dl>
         {/if}
         {#if comparison.state === 'insufficient_range'}
-          <p class="panel-empty">{t(locale, 'openaiCost.comparisonRangeTooShort')}</p>
+          <p class="panel-empty">{t(locale, archive ? 'openaiCost.archiveRangeTooShort' : 'openaiCost.comparisonRangeTooShort')}</p>
         {:else if comparison.state === 'too_many'}
           <p class="panel-empty">{t(locale, 'costChanges.tooMany')}</p>
         {:else if !comparison.series.length}
@@ -247,7 +330,7 @@
               {/if}
             </dl>
             {#if series.detailState === 'incomplete_totals'}
-              <p class="panel-note">{t(locale, 'costChanges.coverage')}</p>
+              <p class="panel-note">{t(locale, archive ? 'openaiCost.archiveCoverage' : 'costChanges.coverage')}</p>
             {:else if series.detailState === 'unreconciled'}
               <p class="panel-note">{t(locale, 'openaiCost.comparisonUnreconciled')}</p>
             {:else}
@@ -353,7 +436,7 @@
         <header class="panel-heading">
           <div>
             <h2 id="openai-saved-comparison">{t(locale, 'openaiCost.savedComparison')}</h2>
-            <p id="openai-saved-method">{t(locale, 'openaiCost.savedMethod')}</p>
+            <p id="openai-saved-method">{t(locale, archive ? 'openaiCost.archiveComparisonMethod' : 'openaiCost.savedMethod')}</p>
           </div>
         </header>
         {#if savedReconciliation.state === 'unavailable'}
@@ -368,7 +451,7 @@
                 <tr>
                   <th scope="col">{t(locale, 'openaiCost.costDate')}</th>
                   <th scope="col">{t(locale, 'common.currency')}</th>
-                  <th scope="col" class="numeric-value">{t(locale, 'openaiCost.liveTotal')}</th>
+                  <th scope="col" class="numeric-value">{t(locale, archive ? 'openaiCost.archiveTotal' : 'openaiCost.liveTotal')}</th>
                   <th scope="col" class="numeric-value">{t(locale, 'openaiCost.savedTotal')}</th>
                   <th scope="col">{t(locale, 'openaiCost.savedObserved')}</th>
                   <th scope="col" class="numeric-value">{t(locale, 'openaiCost.difference')}</th>
@@ -390,7 +473,7 @@
                       {/if}
                     </td>
                     <td class="numeric-value">{change(row.difference, row.currency)}</td>
-                    <td>{t(locale, savedStatusLabels[row.status])}</td>
+                    <td>{t(locale, archive && row.status === 'missing-live' ? 'openaiCost.archiveMissingTotal' : savedStatusLabels[row.status])}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -407,7 +490,7 @@
           <h3 id={dayHeading}><time datetime={day}>{formatCalendarDate(locale, day)}</time> UTC</h3>
         </header>
         {#if !currencies.length}
-          <p class="panel-empty" data-openai-cost-state="no-data">{t(locale, 'history.noData')}</p>
+          <p class="panel-empty" data-openai-cost-state="no-data">{t(locale, archive ? 'openaiCost.archiveMissingDay' : 'history.noData')}</p>
         {/if}
         {#each currencies as { currency, total, groupedTotal, difference, status, groups } (currency)}
           {@const currencyHeading = dayHeading + '-' + currency}
@@ -473,6 +556,24 @@
   .cost-form > .field { min-inline-size: min(100%, 9rem); }
   .cost-error { color: var(--danger); }
   .cost-retry { display: block; }
+  .archive-panel { margin-block-end: .8rem; }
+  .archive-list { margin: 0; padding-inline-start: 0; list-style: none; }
+  .archive-list > li + li { border-block-start: 1px solid var(--border); }
+  .archive-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    min-block-size: 44px;
+    padding: .65rem 1rem;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .archive-entry:hover, .archive-entry[aria-current] { background: var(--surface-muted); }
+  .archive-entry-title { color: var(--accent); font-weight: 600; text-decoration: underline; }
+  .archive-entry-details { display: flex; flex-wrap: wrap; gap: .25rem 1rem; color: var(--text-muted); font-size: .85rem; }
+  .archive-periods { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .75rem 1rem; }
   .cost-report { display: grid; gap: .8rem; min-inline-size: 0; }
   .cost-report > *, .report-currency { min-inline-size: 0; }
   .report-summary p { margin-block-start: .4rem; }

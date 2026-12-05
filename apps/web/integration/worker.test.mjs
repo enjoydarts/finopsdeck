@@ -670,8 +670,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const openaiReadParams = {from:openaiCostDay,to:openaiCostDay,grouping:'project_id'};
     const openaiAction = openaiCostsPath+'?/read';
     const actionHeaders = {accept:'application/json','x-sveltekit-action':'true'};
+    const anonymousSave = await request(openaiAction,{
+      authenticated:false,data:{...openaiReadParams,saveArchive:'yes'}
+    });
+    assert.equal(anonymousSave.status,303);
+    assert.deepEqual(upstreamOpenAiRequests(anonymousSave),[]);
     const crossOriginOpenAi = await request(openaiAction,{
-      data:openaiReadParams,headers:{origin:'https://other.example'}
+      data:{...openaiReadParams,saveArchive:'yes'},headers:{origin:'https://other.example'}
     });
     assert.equal(crossOriginOpenAi.status,403);
     assert.deepEqual(upstreamOpenAiRequests(crossOriginOpenAi),[]);
@@ -801,12 +806,13 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
       DB.prepare('INSERT INTO openai_daily_cost_absences (connection_id,charge_day,observed_at) VALUES (?,?,?)')
         .bind(openaiCostConnection,previousDay,observedAt)
     ]);
-    const savedWindowRead = async headers => {
+    const savedWindowRead = async (headers, overrides = {}) => {
       await DB.prepare('UPDATE login_attempts SET window_start = window_start - 60 WHERE key = ?')
         .bind('admin:openai-cost-breakdown').run();
-      const response = await request(openaiAction,{data:{...comparisonInput,grouping:'completion_window'},headers});
+      const data = {...comparisonInput,grouping:'completion_window',...overrides};
+      const response = await request(openaiAction,{data,headers});
       assert.equal(response.status,200);
-      assert.deepEqual(upstreamOpenAiRequests(response),expectedOpenAiRequests(comparisonInput.from,openaiCostDay,'completion_window'));
+      assert.deepEqual(upstreamOpenAiRequests(response),expectedOpenAiRequests(data.from,data.to,data.grouping));
       assert.match(response.headers.get('cache-control'),/no-store/);
       return response;
     };
@@ -835,6 +841,106 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     for (const status of ['matched','different','missing-saved','missing-live']) {
       assert.ok(savedWindowMarkup.includes('data-openai-saved-state="'+status+'"'));
     }
+
+    const saveRequested = {saveArchive:'yes'};
+    const noMatch = await savedWindowRead(undefined,{...saveRequested,grouping:'line_item'});
+    const noMatchMarkup = await noMatch.text();
+    assert.match(noMatchMarkup,/data-openai-cost-report="ready"/);
+    assert.match(noMatchMarkup,/data-openai-archive-state="no_match"/);
+
+    const updateCurrentOpenAiCost = amount => DB.prepare(`UPDATE cost_records SET reported_cost=?
+      WHERE connection_id=? AND source_record_key=?`)
+      .bind(amount,openaiCostConnection,'manual-report:'+analyticsDates[7]+':USD');
+    await DB.batch([
+      DB.prepare('DELETE FROM cost_records WHERE connection_id=? AND source_record_key=?')
+        .bind(openaiCostConnection,'manual-report:'+analyticsDates[6]+':CHF'),
+      savedOpenAiCost(analyticsDates[6],'USD','2.000000000000000001'),
+      updateCurrentOpenAiCost('3.500000000000000003')
+    ]);
+    const readOpenAiLedger = () => DB.prepare('SELECT * FROM cost_records WHERE connection_id=? ORDER BY source_record_key')
+      .bind(openaiCostConnection).all();
+    const {results:ledgerBeforeArchive} = await readOpenAiLedger();
+    const liveWindow = await savedWindowRead();
+    assert.doesNotMatch(await liveWindow.text(),/data-openai-archive-state=/);
+    const emptyArchiveList = await request(openaiCostsPath);
+    assert.deepEqual(upstreamOpenAiRequests(emptyArchiveList),[]);
+    assert.doesNotMatch(await emptyArchiveList.text(),/href="[^"]*\?archive=/);
+
+    const archiveRead = await savedWindowRead(actionHeaders,saveRequested);
+    const archiveAction = await archiveRead.json();
+    assert.equal(archiveAction.type,'success');
+    const {archiveState} = parseActionData(archiveAction.data);
+    assert.equal(archiveState.state,'saved');
+    const {archiveId} = archiveState;
+    assert.match(archiveId,/^[0-9a-f-]{36}$/);
+    assert.deepEqual((await readOpenAiLedger()).results,ledgerBeforeArchive);
+
+    const archiveList = await request(openaiCostsPath);
+    assert.equal(archiveList.status,200);
+    assert.deepEqual(upstreamOpenAiRequests(archiveList),[]);
+    assert.match(archiveList.headers.get('cache-control'),/no-store/);
+    const archiveListMarkup = await archiveList.text();
+    assert.match(archiveListMarkup,/data-openai-archive-list="ready"/);
+    assert.match(archiveListMarkup,new RegExp('href="[^"]*\\?archive='+archiveId+'[&#"]'));
+    assert.doesNotMatch(archiveListMarkup,/data-openai-archive-view=/);
+
+    await updateCurrentOpenAiCost('123.456789').run();
+    const selectedArchive = '?archive='+archiveId+'&comparisonDays=1';
+    const archivedReport = await request(openaiCostsPath+selectedArchive);
+    assert.equal(archivedReport.status,200);
+    assert.deepEqual(upstreamOpenAiRequests(archivedReport),[]);
+    assert.match(archivedReport.headers.get('cache-control'),/no-store/);
+    const archivedMarkup = await archivedReport.text();
+    assert.match(archivedMarkup,new RegExp('data-openai-archive-view="'+archiveId+'"'));
+    assert.match(archivedMarkup,/data-openai-cost-comparison-currency="USD" data-openai-cost-comparison-detail="matched"/);
+    for (const amount of ['2.000000000000000001','3.500000000000000003','1.500000000000000002','2.250000000000000003']) {
+      assert.ok(archivedMarkup.includes(formatAlertValue('ja',amount,'USD','money')));
+    }
+    assert.match(archivedMarkup,new RegExp('id="openai-cost-'+comparisonInput.from+'-EUR"'));
+    assert.ok(archivedMarkup.includes(formatAlertValue('ja','0','EUR','money')));
+    assert.doesNotMatch(archivedMarkup,new RegExp('id="openai-cost-(?:'+previousDay+'|'+openaiCostDay+')-EUR"'));
+    assert.doesNotMatch(archivedMarkup,/id="openai-cost-\d{4}-\d{2}-\d{2}-(?:JPY|CHF)"|123\.456789/);
+    const archivedEvidence = [...archivedMarkup.matchAll(/data-openai-saved-state="matched"[^>]*>[\s\S]*?<\/tr>/g)];
+    assert.equal(archivedEvidence.length,3);
+    assert.ok(archivedEvidence.every(([row])=>row.includes('datetime="'+observedAt+'"')));
+    assert.ok(!archivedMarkup.includes(openaiFixtureKey) && !archivedMarkup.includes(openaiCostEncrypted));
+
+    const anonymousArchive = await request(openaiCostsPath+selectedArchive,{authenticated:false});
+    assert.equal(anonymousArchive.status,303);
+    assert.deepEqual(upstreamOpenAiRequests(anonymousArchive),[]);
+    assert.doesNotMatch(await anonymousArchive.text(),/data-openai-archive-view|3\.500000000000000003/);
+    const secondOpenAiConnection = 'e9000000-0000-4000-8000-000000000019';
+    await DB.prepare(`INSERT INTO connections (id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'openai','Another OpenAI integration fixture','connected',?,?)`)
+      .bind(secondOpenAiConnection,fxDate,Date.now()+60*60_000).run();
+    const secondOpenAiPath = '/connections/'+secondOpenAiConnection+'/openai-costs';
+    assert.equal((await request(secondOpenAiPath)).status,200);
+    for (const path of [openaiCostsPath+'?archive=00000000-0000-4000-8000-000000000000',secondOpenAiPath+selectedArchive]) {
+      const missingArchive = await request(path);
+      assert.equal(missingArchive.status,404);
+      assert.deepEqual(upstreamOpenAiRequests(missingArchive),[]);
+    }
+    await DB.prepare('DELETE FROM connections WHERE id=?').bind(secondOpenAiConnection).run();
+
+    await DB.prepare('ALTER TABLE openai_cost_breakdown_archives RENAME TO unavailable_openai_cost_archives').run();
+    try {
+      const unavailableArchiveList = await request(openaiCostsPath);
+      assert.equal(unavailableArchiveList.status,200);
+      assert.deepEqual(upstreamOpenAiRequests(unavailableArchiveList),[]);
+      assert.match(await unavailableArchiveList.text(),/data-openai-archive-list="unavailable"/);
+
+      const unavailableArchive = await request(openaiCostsPath+selectedArchive);
+      assert.equal(unavailableArchive.status,503);
+      assert.deepEqual(upstreamOpenAiRequests(unavailableArchive),[]);
+      assert.doesNotMatch(await unavailableArchive.text(),/data-openai-archive-view=|data-openai-cost-report=/);
+
+      const liveDuringArchiveOutage = await (await savedWindowRead(undefined,saveRequested)).text();
+      assert.match(liveDuringArchiveOutage,/data-openai-cost-report="ready"/);
+      assert.match(liveDuringArchiveOutage,/data-openai-archive-state="unavailable"/);
+    } finally {
+      await DB.prepare('ALTER TABLE unavailable_openai_cost_archives RENAME TO openai_cost_breakdown_archives').run();
+    }
+
     await DB.batch([
       DB.prepare("DELETE FROM cost_records WHERE connection_id=? AND source_record_key LIKE 'manual-report:%'").bind(openaiCostConnection),
       DB.prepare('DELETE FROM openai_daily_cost_absences WHERE connection_id=?').bind(openaiCostConnection)

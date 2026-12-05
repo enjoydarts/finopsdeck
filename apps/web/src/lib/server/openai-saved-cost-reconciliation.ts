@@ -12,7 +12,7 @@ type ReconciliationRow = {
   status: 'matched' | 'different' | 'missing-saved' | 'missing-live';
 };
 
-type SavedCostReconciliation =
+export type SavedCostReconciliation =
   | { state: 'ready'; rows: ReconciliationRow[] }
   | { state: 'unavailable' };
 

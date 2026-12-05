@@ -5,6 +5,7 @@ import {
 } from '../../../../../packages/providers/openai/cost-breakdown.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
 import { reserveReportRead, saveReportDeadline, validReportDeadline } from './manual-report-quota.ts';
+import { saveOpenAiCostArchive } from './openai-cost-archive.ts';
 import { loadOpenAiSavedCosts, reconcileOpenAiSavedCosts } from './openai-saved-cost-reconciliation.ts';
 
 export { isOpenAiCostGrouping, openAiCostBreakdownMaxDays, openAiCostBreakdownRange } from '../../../../../packages/providers/openai/cost-breakdown.ts';
@@ -12,7 +13,8 @@ export { isOpenAiCostGrouping, openAiCostBreakdownMaxDays, openAiCostBreakdownRa
 const openai = findProvider('openai')!;
 const throttleKey = 'admin:openai-cost-breakdown';
 type ReadError = ProviderErrorCode | 'unavailable' | 'credentialsChanged';
-type ReadResult = {report: OpenAiCostBreakdown; savedReconciliation: Awaited<ReturnType<typeof reconcileOpenAiSavedCosts>>}
+type ReadResult = {report: OpenAiCostBreakdown; savedReconciliation: ReturnType<typeof reconcileOpenAiSavedCosts>;
+  archiveState?: Awaited<ReturnType<typeof saveOpenAiCostArchive>>}
   | {error: ReadError; status: number; retryAt: number | null};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null) {
@@ -31,7 +33,7 @@ export async function openAiCostConnection(db: D1Database, id: string) {
 }
 
 export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCostRange, grouping: OpenAiCostGrouping,
-  options: {now: Date; signal?: AbortSignal; fetcher?: typeof fetch}): Promise<ReadResult> {
+  options: {now: Date; signal?: AbortSignal; fetcher?: typeof fetch; saveArchive?: boolean}): Promise<ReadResult> {
   const {DB} = env;
   const deadlinePrefix = throttleKey + ':' + id + ':';
   const loadConnection = () => DB.prepare(`
@@ -102,6 +104,14 @@ export async function runOpenAiCostReport(env: Env, id: string, range: OpenAiCos
   if (!locallyThrottled && error && (error.code === 'rate_limited' || error.code === 'upstream_error') &&
       error.retryAt !== null && error.retryAt > options.now.getTime()) {
     await saveReportDeadline(DB,deadlinePrefix + current.generation,error.retryAt);
+  }
+  if ('report' in result && options.saveArchive && !options.signal?.aborted) {
+    const archiveState = await saveOpenAiCostArchive(DB,id,current,result.report,result.savedReconciliation).catch(()=>{
+      console.warn('OpenAI cost archive unavailable');
+      return {state:'unavailable'} as const;
+    });
+    if (!unchanged(await loadConnection())) return failure('credentialsChanged',409);
+    return {...result,archiveState};
   }
   return result;
 }
