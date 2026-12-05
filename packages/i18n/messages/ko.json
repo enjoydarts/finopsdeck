@@ -2184,7 +2184,7 @@
   "businessCost.users": "사용자",
   "businessCost.items": "항목",
   "businessCost.save": "수량 저장",
-  "businessCost.noConnection": "사용 가능한 Anthropic, OCI, OpenAI 또는 OpenRouter 계정을 연결하세요.",
+  "businessCost.noConnection": "사용 가능한 AI/ML API, Anthropic, OCI, OpenAI 또는 OpenRouter 계정을 연결하세요.",
   "businessCost.allocated": "프로젝트 비용에는 각 청구일 종료 시점에 유효한 배분을 적용합니다.",
   "businessCost.zero": "저장한 수량이 0입니다. 단위당 비용을 계산하려면 양의 수량이 필요합니다.",
   "businessCost.reported": "보고 비용",

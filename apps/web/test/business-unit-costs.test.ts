@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
-import { ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletCharge, ociCostAnalysisRef, openaiOrganizationCostRef } from '../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletTransactionsSourceRef } from '../src/lib/server/aimlapi-wallet-receipts.ts';
 import { createBusinessUnitCount, loadBusinessUnitCost, removeBusinessUnitCount, updateBusinessUnitCount } from '../src/lib/server/business-unit-costs.ts';
 
 const connectionId = '69000000-0000-4000-8000-000000000001';
@@ -90,6 +91,63 @@ test('project unit costs follow the allocation at each UTC charge cutoff and obs
     .run(connectionId,to,'2026-12-03T00:00:00.000Z');
   const missing=await loadBusinessUnitCost(db,id,now);
   assert.deepEqual(missing?.series.map(({total,perUnit,missingCostDays})=>[total,perUnit,missingCostDays]),[[null,null,1]]);
+});
+
+test('AI/ML API uses one wallet for manual units and distinguishes duplicate allocation from disputed cost',async()=>{
+  using sql=new DatabaseSync(':memory:');
+  const {db}=fixture(sql);
+  const payer='a'.repeat(64);
+  const currentWallet=(id:string)=>{
+    sql.prepare(`UPDATE connections SET provider_id='aimlapi',status='connected',last_collected_at=?,last_attempt_at=?,
+      collection_sources='[{"id":"aimlapi-wallet","status":"available"}]' WHERE id=?`).run(observedAt,Date.parse(observedAt),id);
+    sql.prepare(`INSERT INTO aimlapi_wallet_forecast_receipts(connection_id,generation,billing_account_key,observed_at,collected_at,posting_date)
+      VALUES (?,0,?,?,?,'2026-12-01')`).run(id,payer,observedAt,observedAt);
+    sql.prepare(`INSERT INTO metric_current(connection_id,resource_id,metric_id,kind,unit,currency,value,source,quality,coverage,completeness,observed_at)
+      VALUES (?,'account','aimlapi.wallet_balance','balance','money','USD','10','api','actual','account','complete',?)`).run(id,observedAt);
+  };
+  const modelCost=(id:string,date:string,amount:string)=>{
+    const end=new Date(Date.parse(date)+86_400_000).toISOString();
+    sql.prepare(`INSERT OR REPLACE INTO aimlapi_model_cost_days(connection_id,generation,billing_account_key,posting_date,observed_at,amount)
+      VALUES (?,0,?,?,?,?)`).run(id,payer,date,observedAt,amount);
+    sql.prepare(`INSERT OR REPLACE INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,billing_currency,
+      billing_account_key,reported_date,charge_period_start,charge_period_end,reported_cost,metric_id,grain,scope,completeness,observed_at)
+      VALUES (?,?,'aimlapi/2','provider_api',?,'USD',?,?,?,?,?,?,'daily','account','complete',?)`)
+      .run(id,JSON.stringify([aimlapiWalletCharge,payer,date]),aimlapiWalletTransactionsSourceRef,
+        payer,date,date+'T00:00:00.000Z',end,amount,aimlapiWalletCharge,observedAt);
+  };
+  currentWallet(connectionId);
+  const input={connectionId,projectId:null,from,to,unit:'articles' as const,quantity:'2'};
+  const accountCount=await createBusinessUnitCount(db,input,now);
+  const projectCount=await createBusinessUnitCount(db,{...input,projectId},now);
+  assert.ok(accountCount && projectCount,'AI/ML API is eligible for manual business counts');
+  modelCost(connectionId,from,'1.000000000000000008');
+  modelCost(connectionId,to,'2');
+  const rule=sql.prepare(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+    VALUES (?,?,'Articles',?,?,?)`);
+  rule.run(connectionId,projectId,2500,'2026-11-01T00:00:00.000Z','2026-11-27T00:00:00.000Z');
+  rule.run(connectionId,projectId,5000,'2026-11-27T00:00:00.000Z',null);
+  const read=async (id:string)=>{
+    const report=await loadBusinessUnitCost(db,id,now);
+    assert.equal(report?.sourceRef,aimlapiWalletTransactionsSourceRef);
+    assert.equal(report.state,'ready');
+    const [series]=report.series;
+    assert.ok(series);
+    const {currency,total,perUnit,missingCostDays,missingAllocationDays}=series;
+    return [currency,total,perUnit,missingCostDays,missingAllocationDays];
+  };
+  const walletResult=['USD','3.000000000000000008','1.500000000000000004',0,0];
+  assert.deepEqual(await read(accountCount),walletResult);
+  assert.deepEqual(await read(projectCount),['USD','1.250000000000000002','0.625000000000000001',0,0]);
+
+  currentWallet(otherId);
+  modelCost(otherId,to,'2');
+  assert.deepEqual(await read(accountCount),walletResult);
+  assert.deepEqual(await read(projectCount),['USD',null,null,0,1]);
+
+  modelCost(otherId,to,'3');
+  assert.deepEqual(await read(projectCount),['USD',null,null,1,0]);
+  sql.prepare('UPDATE connections SET generation=generation+1 WHERE id=?').run(connectionId);
+  assert.deepEqual(await read(accountCount),['USD',null,null,2,0]);
 });
 
 test('an exact zero is shown while a nonzero rate below the calculation precision is withheld',async()=>{

@@ -2184,7 +2184,7 @@
   "businessCost.users": "Utenti",
   "businessCost.items": "Elementi",
   "businessCost.save": "Salva quantità",
-  "businessCost.noConnection": "Collega un account Anthropic, OCI, OpenAI o OpenRouter idoneo.",
+  "businessCost.noConnection": "Collega un account AI/ML API, Anthropic, OCI, OpenAI o OpenRouter idoneo.",
   "businessCost.allocated": "I costi del progetto usano l’allocazione in vigore alla fine di ogni giorno di addebito.",
   "businessCost.zero": "La quantità salvata è zero. Il costo unitario richiede una quantità positiva.",
   "businessCost.reported": "Costo dichiarato",

@@ -447,6 +447,45 @@ test('AI/ML API compares saved closed UTC model charges and retains account tota
   });
 });
 
+test('AI/ML API posted model cost divides by the saved manual quantity in Costs, REST and MCP', {timeout:70_000}, async () => {
+  const now = '2026-03-02T20:30:00.000Z';
+  const from = '2026-02-28', to = '2026-03-01';
+  const amounts = {[from]:1.75,[to]:0};
+  const route = '/costs/business-unit-costs';
+  await withAimlapiWorker({label:'Synthetic business unit wallet',now,amounts},
+    async ({request,postMember,bearer,countReads,importDay,collect,htmlFor}) => {
+      await importDay(from);
+      await collect(now);
+      const providerReads = await countReads();
+      const created = await postMember(route+'?/create',{connectionId,projectId:'',from,to,unit:'requests',quantity:'7'});
+      assert.equal(created.status,303,'AI/ML API is eligible to save a manual business count');
+      const location = created.headers.get('location');
+      assert.ok(location);
+      const countId = new URL(location,'https://fixture.invalid').searchParams.get('countId');
+      assert.ok(countId);
+      const rest = () => request('/api/v1/business-unit-costs?'+new URLSearchParams({countId}),{headers:bearer});
+      const direct = await rest();
+      assert.equal(direct.status,200);
+      const {data,meta} = await direct.json();
+      assert.deepEqual([data.state,data.count.provider,data.count.quantity,data.days],['ready','aimlapi','7',2]);
+      assert.deepEqual(data.series.map(({currency,total,perUnit,missingCostDays,readings}) => [currency,total,perUnit,missingCostDays,
+        readings.map(({date,amount})=>[date,amount])]),[['USD','1.75','0.25',0,[[from,'1.75'],[to,'0']]]]);
+      const rpc = await request('/mcp',{method:'POST',headers:{...bearer,'content-type':'application/json',accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'get_business_unit_costs',arguments:{countId}}})});
+      assert.equal(rpc.status,200);
+      const message = await rpc.json();
+      assert.deepEqual(message.result?.structuredContent,{data,asOf:meta.asOf});
+      assert.doesNotMatch(JSON.stringify([data,message]),sensitive);
+      assert.match(await htmlFor(location),/data-business-cost-currency="USD"[^>]*data-unit-rate="0\.25"/);
+
+      const zero = await postMember(route+'?/update',{id:countId,revision:data.count.revision,quantity:'0'});
+      assert.equal(zero.status,303);
+      const updated = await (await rest()).json();
+      assert.deepEqual([updated.data.count.quantity,updated.data.series[0].total,updated.data.series[0].perUnit],['0','1.75',null]);
+      assert.equal(await countReads(),providerReads);
+    });
+});
+
 test('AI/ML API reports closed UTC model cost anomalies from one saved account in Costs, REST and MCP', {timeout:70_000}, async () => {
   const now = '2026-03-01T12:00:00.000Z';
   const date = '2026-02-28', label = 'Synthetic posted model costs';

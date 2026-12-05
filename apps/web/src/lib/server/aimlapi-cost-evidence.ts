@@ -4,6 +4,7 @@ import { modelId } from '../../../../../packages/providers/aimlapi/data.ts';
 import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { aimlapiChargeLedger, aimlapiEvidenceCtes } from './aimlapi-cost-forecast.ts';
 import type { DailyCostEvidenceReport, DailyCostReading } from './daily-cost-evidence.ts';
+import { projectRulesAt, uniqueAimlapiProjectCharge } from './project-history.ts';
 
 type ModelCoverage='complete'|'unavailable'|'too_many';
 export type AimlapiCostEvidence = DailyCostEvidenceReport & {modelCoverage?:ModelCoverage};
@@ -68,18 +69,33 @@ const modelResult=`,CASE WHEN count(e.charges) OVER ()<>json_array_length(?2) TH
 interface EvidenceRow {
   accounts:number; id:string|null; label:string|null; payer:string|null;
   date:string|null; amount:string|null; observedAt:string|null; chargeEnd:string|null;
-  charges?:string|null;
+  charges?:string|null; rules?:string;
 }
 
-async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
-  connectionId?:string,includeModels=false):Promise<AimlapiCostEvidence> {
+async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,{
+  connectionId,includeModels=false,projectId
+}: {connectionId?:string;includeModels?:boolean;projectId?:string}={}):Promise<AimlapiCostEvidence> {
   const ctes=aimlapiEvidenceCtes(connectionId!==undefined,false,'?3',{dateList:'?2',asOf:'?3',modelCharges:includeModels ? verifiedModelCharges('?3') : undefined});
-  const {results}=await db.prepare(`WITH ${ctes}
+  const cutoff="strftime('%Y-%m-%dT%H:%M:%fZ',d.chargeEnd,'-0.001 seconds')";
+  // Scan the selected connection's history once, then evaluate only rules that intersect the verified date window.
+  const projectCtes=projectId===undefined ? '' : `,project_window AS (
+    SELECT min(${cutoff}) AS firstCutoff,max(${cutoff}) AS lastCutoff FROM evidence e JOIN days d ON d.date=e.date
+  ), selected_project_rules AS MATERIALIZED (
+    SELECT h.connection_id,h.project_id,h.project_name,h.weight_bps,h.effective_from,h.effective_until
+    FROM project_window p CROSS JOIN project_allocation_history h
+    WHERE h.connection_id=?1 AND h.project_id=?4 AND h.effective_from<=p.lastCutoff
+      AND (h.effective_until IS NULL OR h.effective_until>p.firstCutoff)
+  )`;
+  const rules=projectId===undefined ? '' : `,CASE WHEN e.date IS NOT NULL AND ${uniqueAimlapiProjectCharge(
+    'c.id',"d.date||'T00:00:00.000Z'",'d.chargeEnd',`json_array('${aimlapiWalletCharge}',w.payer,d.date)`
+  )} THEN ${projectRulesAt('c.id',cutoff,2,'?4','selected_project_rules')}
+    ELSE '[]' END AS rules`;
+  const {results}=await db.prepare(`WITH ${ctes}${projectCtes}
     SELECT scope.n AS accounts,c.id,c.label,w.payer,e.date,e.observedAt,e.amount,d.chargeEnd
-      ${includeModels ? modelResult : ''}
+      ${includeModels ? modelResult : ''}${rules}
     FROM scope LEFT JOIN accounts c ON scope.n=1 LEFT JOIN wallet w ON w.id=c.id
     LEFT JOIN evidence e ON 1 LEFT JOIN days d ON d.date=e.date
-    ORDER BY e.date`).bind(connectionId??null,JSON.stringify(dates),asOf).all<EvidenceRow>();
+    ORDER BY e.date`).bind(connectionId??null,JSON.stringify(dates),asOf,...(projectId===undefined ? [] : [projectId])).all<EvidenceRow>();
   const scope=results[0]!;
   if (scope.accounts!==1 || scope.id===null || scope.label===null) {
     return {state:scope.accounts>1 ? 'ambiguous_scope' : 'no_connection',connection:null,rows:[],currencies:[],
@@ -88,10 +104,11 @@ async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
   let modelCoverage:ModelCoverage|undefined=includeModels ? (scope.charges==='too_many' ? 'too_many' : 'complete') : undefined;
   const rows:DailyCostReading[]=[];
   const resources:NonNullable<DailyCostReading['resources']>[]=[];
-  for (const {date,chargeEnd,observedAt,amount,charges} of results) {
+  for (const {date,chargeEnd,observedAt,amount,charges,rules} of results) {
     if (!date || !chargeEnd || !observedAt || !validAimlapiAmount(amount)) continue;
+    const projects:DailyCostReading['projects']=rules===undefined ? [] : JSON.parse(rules);
     rows.push({date,currency:'USD',amount,observedAt,chargeEnd,chargeStart:date+'T00:00:00.000Z',
-      sourceRecordKey:JSON.stringify([aimlapiWalletCharge,scope.payer,date]),projects:[]});
+      sourceRecordKey:JSON.stringify([aimlapiWalletCharge,scope.payer,date]),projects});
     if (modelCoverage==='complete') {
       const parts=charges ? modelResources(charges,amount) : undefined;
       if (parts) resources.push(parts);
@@ -106,11 +123,12 @@ async function readAimlapiCostEvidence(db:D1Database,dates:string[],asOf:string,
 }
 
 export async function loadAimlapiCostEvidence(db:D1Database,windows:CostChangeWindows,asOf:string,connectionId?:string,includeModels=false) {
-  return readAimlapiCostEvidence(db,evidenceDates([windows.previous,windows.current]),asOf,connectionId,includeModels);
+  return readAimlapiCostEvidence(db,evidenceDates([windows.previous,windows.current]),asOf,{connectionId,includeModels});
 }
 
-export async function loadAimlapiPostedCostEvidence(db:D1Database,start:string,end:string,asOf:string) {
-  return readAimlapiCostEvidence(db,evidenceDates([{start,end}]),asOf);
+export async function loadAimlapiPostedCostEvidence(db:D1Database,start:string,end:string,asOf:string,
+  scope?:{connectionId:string;projectId?:string}) {
+  return readAimlapiCostEvidence(db,evidenceDates([{start,end}]),asOf,scope);
 }
 
 type AnomalyEvidenceRow = Pick<EvidenceRow,'accounts'|'id'|'label'|'date'|'amount'|'observedAt'|'charges'> & {

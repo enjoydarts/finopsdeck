@@ -2184,7 +2184,7 @@
   "businessCost.users": "Usuarios",
   "businessCost.items": "Elementos",
   "businessCost.save": "Guardar recuento",
-  "businessCost.noConnection": "Conecta una cuenta apta de Anthropic, OCI, OpenAI u OpenRouter.",
+  "businessCost.noConnection": "Conecta una cuenta apta de AI/ML API, Anthropic, OCI, OpenAI u OpenRouter.",
   "businessCost.allocated": "Los costes del proyecto usan la asignación vigente al cierre de cada día de cargo.",
   "businessCost.zero": "El recuento guardado es cero. El coste unitario requiere un recuento positivo.",
   "businessCost.reported": "Coste declarado",

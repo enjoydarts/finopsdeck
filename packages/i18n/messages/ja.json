@@ -2184,7 +2184,7 @@
   "businessCost.users": "利用者",
   "businessCost.items": "件",
   "businessCost.save": "件数を保存",
-  "businessCost.noConnection": "対応する Anthropic、OCI、OpenAI、OpenRouter のアカウントを接続してください。",
+  "businessCost.noConnection": "対応する AI/ML API、Anthropic、OCI、OpenAI、OpenRouter のアカウントを接続してください。",
   "businessCost.allocated": "プロジェクト費用には、各請求日の終了時点で有効な配賦を適用します。",
   "businessCost.zero": "保存済み件数はゼロです。1件あたりの費用には正の件数が必要です。",
   "businessCost.reported": "報告費用",

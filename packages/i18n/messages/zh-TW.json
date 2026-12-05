@@ -2184,7 +2184,7 @@
   "businessCost.users": "使用者",
   "businessCost.items": "項目",
   "businessCost.save": "儲存數量",
-  "businessCost.noConnection": "請連線至符合條件的 Anthropic、OCI、OpenAI 或 OpenRouter 帳戶。",
+  "businessCost.noConnection": "請連線至符合條件的 AI/ML API、Anthropic、OCI、OpenAI 或 OpenRouter 帳戶。",
   "businessCost.allocated": "專案成本採用每個計費日結束時生效的分攤規則。",
   "businessCost.zero": "已儲存的數量為零。計算單位成本需要正數。",
   "businessCost.reported": "回報成本",

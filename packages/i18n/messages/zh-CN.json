@@ -2184,7 +2184,7 @@
   "businessCost.users": "用户",
   "businessCost.items": "项目件数",
   "businessCost.save": "保存数量",
-  "businessCost.noConnection": "请连接符合条件的 Anthropic、OCI、OpenAI 或 OpenRouter 账户。",
+  "businessCost.noConnection": "请连接符合条件的 AI/ML API、Anthropic、OCI、OpenAI 或 OpenRouter 账户。",
   "businessCost.allocated": "项目成本使用每个计费日结束时生效的分配规则。",
   "businessCost.zero": "已保存的数量为零。计算单位成本需要正数。",
   "businessCost.reported": "报告成本",

@@ -2184,7 +2184,7 @@
   "businessCost.users": "Nutzer",
   "businessCost.items": "Elemente",
   "businessCost.save": "Anzahl speichern",
-  "businessCost.noConnection": "Verbinden Sie ein geeignetes Anthropic-, OCI-, OpenAI- oder OpenRouter-Konto.",
+  "businessCost.noConnection": "Verbinden Sie ein geeignetes AI/ML API-, Anthropic-, OCI-, OpenAI- oder OpenRouter-Konto.",
   "businessCost.allocated": "Projektkosten verwenden die zum Ende des jeweiligen Kostentags gültige Zuordnung.",
   "businessCost.zero": "Die gespeicherte Anzahl ist null. Kosten pro Einheit benötigen eine positive Anzahl.",
   "businessCost.reported": "Gemeldete Kosten",

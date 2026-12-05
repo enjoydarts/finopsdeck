@@ -38,9 +38,10 @@ const cutoff = `CASE WHEN period_end <= observed_at THEN strftime('%Y-%m-%dT%H:%
   ELSE observed_at END`;
 
 // Expressions are internal SQL column references or bound parameters.
-export function projectRulesAt(connection: string, cutoff: string, limit?: number, project?: string) {
+export function projectRulesAt(connection: string, cutoff: string, limit?: number, project?: string,
+  history: 'project_allocation_history' | 'selected_project_rules' = 'project_allocation_history') {
   return `(SELECT json_group_array(json_object('projectId', project_id, 'projectName', project_name, 'weightBps', weight_bps))
-    FROM (SELECT project_id, project_name, weight_bps FROM project_allocation_history h
+    FROM (SELECT project_id, project_name, weight_bps FROM ${history} h
       WHERE h.connection_id = ${connection} ${project ? 'AND h.project_id = ' + project : ''} AND h.effective_from <= ${cutoff}
         AND (h.effective_until IS NULL OR h.effective_until > ${cutoff})
       ORDER BY project_name, project_id ${limit === undefined ? '' : 'LIMIT ' + limit}))`;

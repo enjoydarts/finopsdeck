@@ -2184,7 +2184,7 @@
   "businessCost.users": "Utilisateurs",
   "businessCost.items": "Éléments",
   "businessCost.save": "Enregistrer la quantité",
-  "businessCost.noConnection": "Connectez un compte éligible Anthropic, OCI, OpenAI ou OpenRouter.",
+  "businessCost.noConnection": "Connectez un compte éligible AI/ML API, Anthropic, OCI, OpenAI ou OpenRouter.",
   "businessCost.allocated": "Les coûts du projet appliquent la répartition en vigueur à la clôture de chaque jour de facturation.",
   "businessCost.zero": "La quantité enregistrée est nulle. Le coût unitaire exige une quantité positive.",
   "businessCost.reported": "Coût déclaré",

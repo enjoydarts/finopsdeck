@@ -2,17 +2,20 @@ import { z } from 'zod';
 import { addDecimal, divideDecimal, shareBps } from '../../../../../packages/pricing/src/decimal.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
 import { anthropicAnalyticsCostRef } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { loadAimlapiPostedCostEvidence } from './aimlapi-cost-evidence.ts';
+import { aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
 import { loadDailyCostEvidence } from './daily-cost-evidence.ts';
 import { historyDate } from './history.ts';
 import { openRouterActivitySourceRef } from './openrouter-activity-evidence.ts';
 
 export const businessUnitKinds = ['articles','users','requests','items'] as const;
 const sources = {
+  aimlapi: { sourceRef:aimlapiWalletTransactionsSourceRef, maturityDays:0 },
   anthropic: { sourceRef:anthropicAnalyticsCostRef, maturityDays:0 },
   oci: utcDailyReportedCostSources.oci,
   openai: utcDailyReportedCostSources.openai,
   openrouter: { sourceRef:openRouterActivitySourceRef, maturityDays:0 }
-} as const;
+} as const satisfies Record<BusinessUnitCount['provider'],{sourceRef:string;maturityDays:number}>;
 export const businessCostProviders = Object.keys(sources) as (keyof typeof sources)[];
 const supportedProviders = JSON.stringify(businessCostProviders);
 const dayMilliseconds = 86_400_000;
@@ -27,7 +30,7 @@ export interface BusinessUnitCount {
   id: string;
   connectionId: string;
   connectionLabel: string;
-  provider: 'anthropic' | 'oci' | 'openai' | 'openrouter';
+  provider: 'aimlapi' | 'anthropic' | 'oci' | 'openai' | 'openrouter';
   projectId: string | null;
   projectLabel: string | null;
   from: string;
@@ -106,10 +109,12 @@ export async function loadBusinessUnitCost(db: D1Database, id: string, now: Date
   const range=count && period(count.from,count.to,now);
   const source=count && sources[count.provider];
   if (!count || !range || !source) return null;
-  const evidence=await loadDailyCostEvidence(db,{
-    provider:count.provider,connectionId:count.connectionId,projectId:count.projectId ?? undefined,
-    start:count.from,end:range.end,observedThrough:now.toISOString()
-  });
+  const observedThrough=now.toISOString();
+  const projectId=count.projectId ?? undefined;
+  const evidence=count.provider==='aimlapi'
+    ? await loadAimlapiPostedCostEvidence(db,count.from,range.end,observedThrough,{connectionId:count.connectionId,projectId})
+    : await loadDailyCostEvidence(db,{provider:count.provider,connectionId:count.connectionId,projectId,
+      start:count.from,end:range.end,observedThrough});
   const base={count,days:range.days,sourceRef:source.sourceRef};
   if (evidence.state==='too_many' || evidence.currencies.length>16) return {...base,state:'too_many',series:[]};
   if (evidence.state!=='ready' || !evidence.currencies.length) return {...base,state:'unavailable',series:[]};

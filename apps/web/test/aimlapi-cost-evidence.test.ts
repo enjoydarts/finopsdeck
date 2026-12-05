@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import type { CostChangeWindows } from '../../../packages/pricing/src/cost-changes.ts';
-import { loadAimlapiCostEvidence } from '../src/lib/server/aimlapi-cost-evidence.ts';
+import { loadAimlapiCostEvidence, loadAimlapiPostedCostEvidence } from '../src/lib/server/aimlapi-cost-evidence.ts';
 
 const payer='a'.repeat(64), other='b'.repeat(64);
 const now='2024-09-01T06:00:00.000Z';
@@ -44,8 +44,12 @@ function fixture() {
       VALUES (?,?,'aimlapi/2','provider_api',?,'USD',?,?,?,?,?,?,'daily','account','complete',?)`)
       .run(id,JSON.stringify([metric,key,date]),ref,key,date,midnight(date),midnight(offset(date,1)),amount,metric,at);
   }
+  function rule(projectId:string,projectName:string,weightBps:number,from:string,until:string|null=null,id='one') {
+    sql.prepare(`INSERT INTO project_allocation_history(connection_id,project_id,project_name,weight_bps,effective_from,effective_until)
+      VALUES (?,?,?,?,?,?)`).run(id,projectId,projectName,weightBps,from,until);
+  }
   const read=(windows=split,models=true,id?:string)=>loadAimlapiCostEvidence(db,windows,now,id,models);
-  return {sql,db,wallet,day,read,replies,[Symbol.dispose]:()=>sql.close()};
+  return {sql,db,wallet,day,rule,read,replies,[Symbol.dispose]:()=>sql.close()};
 }
 
 test('two separate UTC windows select exact confirmed amounts and named model residual inputs',async()=>{
@@ -164,4 +168,102 @@ test('two complete 31-day months accept 1,024 model tuples and cap both tuple co
     assert.ok(r.rows.every(day=>!('resources' in day)));
     assert.ok(!f.replies.at(-1)!.includes('model/model'));
   }
+});
+
+test('posted cost selects one connection across a UTC month boundary and keeps saved zero charges',async()=>{
+  using f=fixture();
+  f.wallet();f.wallet('peer',other);
+  f.day('2024-03-30','99',detail);
+  f.day('2024-03-31','0','[]');
+  f.day('2024-04-01','12',detail);
+  f.day('2024-04-02','99',detail);
+  f.day('2024-04-01','90',null,now,'peer',other);
+  const report=await loadAimlapiPostedCostEvidence(f.db,'2024-03-31','2024-04-02',now,{connectionId:'one'});
+  assert.equal(report.state,'ready');
+  assert.deepEqual(report.connection,{id:'one',label:'one'});
+  assert.deepEqual(report.currencies,['USD']);
+  assert.deepEqual(report.rows.map(r=>[r.date,r.amount,r.projects]),[['2024-03-31','0',[]],['2024-04-01','12',[]]]);
+  assert.equal(f.replies.length,1);
+  assert.doesNotMatch(f.replies[0]!,/model\/vendor/);
+  assert.equal((await loadAimlapiPostedCostEvidence(f.db,'2024-03-31','2024-04-02',now)).state,'ambiguous_scope');
+  assert.equal((await loadAimlapiPostedCostEvidence(f.db,'2024-03-31','2024-04-02',now,{connectionId:'missing'})).state,'no_connection');
+  f.sql.exec("UPDATE connections SET status='paused' WHERE id='one'");
+  assert.equal((await loadAimlapiPostedCostEvidence(f.db,'2024-03-31','2024-04-02',now,{connectionId:'one'})).state,'no_connection');
+});
+
+test('posted project rules use the last UTC millisecond of each charge day and bound overlapping rules',async()=>{
+  using f=fixture();f.wallet();
+  const start='2024-03-31', end='2024-04-03';
+  for (const date of [start,'2024-04-01','2024-04-02']) f.day(date,'12',detail,now);
+  f.rule('chosen','Expired title',1000,midnight(start),'2024-03-31T23:59:59.999Z');
+  f.rule('chosen','Previous title',2500,'2024-03-31T23:59:59.999Z',midnight('2024-04-01'));
+  f.rule('chosen','Current title',3750,midnight('2024-04-01'),midnight('2024-04-02'));
+  f.rule('chosen','Future title',1000,midnight(end));
+  f.rule('unrelated','Unrelated title',5000,midnight(start));
+  const read=()=>loadAimlapiPostedCostEvidence(f.db,start,end,now,{connectionId:'one',projectId:'chosen'});
+  const report=await read();
+  assert.deepEqual(report.rows.map(r=>r.projects),[
+    [{projectId:'chosen',projectName:'Previous title',weightBps:2500}],
+    [{projectId:'chosen',projectName:'Current title',weightBps:3750}], []
+  ]);
+  assert.equal(f.replies.length,1);
+  assert.doesNotMatch(f.replies[0]!,/Unrelated title|Expired title|Future title|model\/vendor/);
+  for (const label of ['Overlap one','Overlap two']) {
+    f.rule('chosen',label,1000,midnight('2024-04-01'),midnight('2024-04-02'));
+  }
+  const overlap=await read();
+  assert.deepEqual(overlap.rows.map(r=>[r.amount,r.projects.length]),[['12',1],['12',2],['12',0]]);
+});
+
+test('posted project duplicate detection requires the exact charge key while account proof follows peer conflicts',async()=>{
+  using f=fixture();f.wallet();f.wallet('peer');
+  const date='2024-04-01', end='2024-04-02';
+  f.rule('chosen','Selected project',2500,midnight(date));
+  f.day(date,'12',null,midnight(end));
+  f.day(date,'4',null,now,'one',other);
+  f.day(date,'5',null,now,'peer',other);
+  const read=()=>loadAimlapiPostedCostEvidence(f.db,date,end,now,{connectionId:'one',projectId:'chosen'});
+  assert.deepEqual((await read()).rows.map(r=>[r.amount,r.projects.length]),[['12',1]]);
+  f.day(date,'12',null,now,'peer');
+  assert.deepEqual((await read()).rows.map(r=>[r.amount,r.projects.length]),[['12',0]]);
+  f.day(date,'13',null,now,'peer');
+  assert.deepEqual((await read()).rows,[]);
+  f.day(date,null,null,now,'peer');
+  assert.deepEqual((await read()).rows,[]);
+  f.wallet('peer',payer,1);
+  assert.deepEqual((await read()).rows.map(r=>[r.amount,r.projects.length]),[['12',0]]);
+  f.sql.exec("DELETE FROM aimlapi_model_cost_days WHERE connection_id='peer'");
+  assert.deepEqual((await read()).rows,[]);
+  f.wallet('peer',other,1);
+  assert.deepEqual((await read()).rows.map(r=>[r.amount,r.projects.length]),[['12',0]]);
+});
+
+test('posted cost withholds missing or revoked selected receipts even with a complete peer day',async()=>{
+  using f=fixture();f.wallet();f.wallet('peer');
+  const date='2024-04-01', end='2024-04-02';
+  f.day(date,'12',null);
+  f.day(date,'12',null,now,'peer');
+  const read=()=>loadAimlapiPostedCostEvidence(f.db,date,end,now,{connectionId:'one'});
+  assert.deepEqual((await read()).rows.map(r=>r.amount),['12']);
+  for (const mutation of [
+    "DELETE FROM aimlapi_model_cost_days WHERE connection_id='one'",
+    "UPDATE aimlapi_model_cost_days SET amount=NULL WHERE connection_id='one'",
+    "UPDATE aimlapi_model_cost_days SET generation=1 WHERE connection_id='one'",
+    "UPDATE cost_records SET reported_cost='13' WHERE connection_id='one'",
+    "DELETE FROM cost_records WHERE connection_id='one'"
+  ]) {
+    f.sql.exec('SAVEPOINT altered');f.sql.exec(mutation);
+    assert.deepEqual((await read()).rows,[],mutation);
+    f.sql.exec('ROLLBACK TO altered; RELEASE altered');
+  }
+  f.wallet('one',other);
+  assert.deepEqual((await read()).rows,[]);
+});
+
+test('unscoped posted cost retains the 62-day evidence limit for scheduled reports',async()=>{
+  using f=fixture();f.wallet();
+  for (let n=0;n<62;n++) f.day(offset('2024-07-01',n),'0',null);
+  assert.equal((await loadAimlapiPostedCostEvidence(f.db,'2024-07-01','2024-09-01',now)).rows.length,62);
+  assert.equal(f.replies.length,1);
+  await assert.rejects(loadAimlapiPostedCostEvidence(f.db,'2024-07-01','2024-09-02',now),RangeError);
 });

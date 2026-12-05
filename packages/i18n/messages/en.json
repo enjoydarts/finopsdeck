@@ -2184,7 +2184,7 @@
   "businessCost.users": "Users",
   "businessCost.items": "Items",
   "businessCost.save": "Save count",
-  "businessCost.noConnection": "Connect an eligible Anthropic, OCI, OpenAI, or OpenRouter account.",
+  "businessCost.noConnection": "Connect an eligible AI/ML API, Anthropic, OCI, OpenAI, or OpenRouter account.",
   "businessCost.allocated": "Project costs use the allocation effective at the end of each charge day.",
   "businessCost.zero": "The saved count is zero. A per-unit cost needs a positive count.",
   "businessCost.reported": "Reported cost",

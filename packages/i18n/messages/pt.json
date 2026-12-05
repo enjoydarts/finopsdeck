@@ -2184,7 +2184,7 @@
   "businessCost.users": "Usuários",
   "businessCost.items": "Itens",
   "businessCost.save": "Salvar quantidade",
-  "businessCost.noConnection": "Conecte uma conta elegível da Anthropic, OCI, OpenAI ou OpenRouter.",
+  "businessCost.noConnection": "Conecte uma conta elegível da AI/ML API, Anthropic, OCI, OpenAI ou OpenRouter.",
   "businessCost.allocated": "Os custos do projeto usam a alocação vigente no fim de cada dia de cobrança.",
   "businessCost.zero": "A quantidade salva é zero. O custo unitário requer uma quantidade positiva.",
   "businessCost.reported": "Custo informado",
