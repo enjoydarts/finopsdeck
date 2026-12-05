@@ -6,6 +6,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness, unstable_splitSqlQuery } from 'wrangler';
+import { moonshotReportingDay } from '../../../packages/plugin-sdk/src/ai-account-reads.ts';
+import { openRouterForecastScopeKey } from '../src/lib/server/openrouter-forecast-samples.ts';
 
 const now = '2026-12-05T22:00:00.000Z';
 const metricId = 'openrouter.daily_inference_cost';
@@ -147,7 +149,7 @@ test('OpenRouter month-end forecasts use the same saved credit evidence in brows
       metricId, sourceRef, method, resourceId:'account', coverage:'account', currency:'USD',
       reason:'projected', quality:'forecast', observedDays:4, observedThrough:'2026-12-05',
       lastObservedAt:'2026-12-05T01:00:00.000Z', forecast:usd('69.75'),
-      scenarioRange:{low:usd('9'),high:usd('130.5')}, backtest:{scoredDays:1,meanAbsoluteError:usd('0')}, fixedCosts:null
+      scenarioRange:{low:usd('9'),high:usd('130.5')}, backtest:null, fixedCosts:null
     }]);
     await assertMcpParity(ready);
     for (const path of ['/','/costs']) {
@@ -211,9 +213,81 @@ test('OpenRouter month-end forecasts use the same saved credit evidence in brows
     assert.match(adjustmentHtml, /data-openrouter-forecast-adjustment-dates="2026-12-03"/);
     assertForecastRow(adjustmentHtml,primary.id,'adjustments_present',null);
     assert.deepEqual(await rest(secondary.id), selected);
+    await DB.prepare('DELETE FROM connections WHERE id=?').bind(secondary.id).run();
+    await assertPreviousMonthEvidence(DB,rest,browser,assertMcpParity);
     assert.equal(await (await request('/__fixture/upstream-requests')).json(), 0);
   } finally {
     await server.close();
     await rm(root, { recursive:true, force:true });
   }
 });
+
+async function assertPreviousMonthEvidence(db,rest,browser,assertMcpParity) {
+  const moonshotId='c7080000-0000-4000-8000-000000000004';
+  const moonshotPayer='b'.repeat(64);
+  const openRouterPayer=await openRouterForecastScopeKey(primary.id,0);
+  const moonshotRef='https://platform.kimi.com/docs/admin-api/billing-daily-bills';
+  const moonshotMetric='moonshot.daily_billed_fee';
+  const issuedAt='2026-11-24T12:00:00.000Z';
+  const sample=db.prepare(`INSERT INTO issued_forecast_samples(connection_id,forecast_date,currency,source,billing_account_key,
+    captured_at,observed_days,daily_amount,month_end_amount) VALUES (?,'2026-11-24',?,?,?, ?,23,'2','60')`);
+  const entry=db.prepare(`INSERT INTO cost_records(connection_id,source_record_key,mapping_version,source_type,source_ref,
+    billing_account_key,billing_currency,charge_period_start,charge_period_end,reported_date,reported_cost,metric_id,
+    grain,scope,completeness,observed_at) VALUES (?,?,?,'provider_api',?,?,?,?,?,?,?,?,'daily','account','complete',?)`);
+  const activity=db.prepare(`INSERT INTO openrouter_activity_receipts(connection_id,charge_date,observed_at,credit_amount)
+    VALUES (?,?,?,?)`);
+  await db.batch([
+    db.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
+      VALUES (?,'moonshot','Synthetic Kimi account','connected','2026-11-01T00:00:00.000Z',0)`).bind(moonshotId),
+    sample.bind(primary.id,'USD','openrouter',openRouterPayer,issuedAt),
+    sample.bind(moonshotId,'CNY','moonshot',moonshotPayer,issuedAt),
+    ...Array.from({length:30},(_,index)=>{
+      const date='2026-11-'+String(index+1).padStart(2,'0');
+      const start=date+'T00:00:00.000Z';
+      const end=new Date(Date.parse(start)+86_400_000).toISOString();
+      const k=moonshotReportingDay(date);
+      const credits=index===29 ? '0.875000000000000001' : '2';
+      const fee=index===29 ? '0.12501' : '2';
+      return [
+        entry.bind(primary.id,JSON.stringify([metricId,'account','USD',start,end]),'openrouter/2',sourceRef,null,
+          'USD',start,end,null,credits,metricId,end),
+        activity.bind(primary.id,date,end,credits),
+        entry.bind(moonshotId,JSON.stringify([moonshotMetric,moonshotPayer,date]),'moonshot/1',moonshotRef,moonshotPayer,
+          'CNY',k.periodStart,k.periodEnd,date,fee,moonshotMetric,k.readyAt)
+      ];
+    }).flat()
+  ]);
+  const scopes=[
+    {id:primary.id,provider:'openrouter',payer:openRouterPayer,zone:'UTC',currency:'USD',
+      actual:'58.875000000000000001',error:'1.124999999999999999'},
+    {id:moonshotId,provider:'moonshot',payer:moonshotPayer,zone:'Asia/Shanghai',currency:'CNY',
+      actual:'58.12501',error:'1.87499'}
+  ];
+  const overview=await browser('/');
+  for (const {id,provider,payer,zone,currency,actual,error} of scopes) {
+    const report=await rest(id);
+    const coverage=report.meta[provider+'Coverage'];
+    assert.deepEqual(coverage.lastMonthBacktests,[{
+      reportingPeriod:{timeZone:zone,periodStart:'2026-11-01',periodEnd:'2026-12-01'},
+      forecastDate:'2026-11-24',issuedAt,remainingDays:7,
+      forecast:{currency,amount:'60'},actual:{currency,amount:actual},absoluteError:{currency,amount:error}
+    }]);
+    assert.ok(!JSON.stringify(report).includes(payer));
+    if (provider==='moonshot') assert.deepEqual(report.data,[],'a closed-month comparison survives no new eligible rows');
+    await assertMcpParity(report,id);
+    const costs=await browser('/costs?'+provider+'ForecastConnection='+id);
+    for (const page of [overview,costs]) {
+      const block=page.match(new RegExp('<dl[^>]*data-forecast-backtest-provider="'+provider+'"[^>]*>[\\s\\S]*?</dl>'))?.[0] ?? '';
+      assert.ok(block.includes('data-forecast-backtest-actual="'+actual+'"'));
+      assert.ok(block.includes('data-forecast-backtest-time-zone="'+zone+'"'));
+    }
+  }
+  const deletedDay='2026-11-30';
+  await db.batch([
+    db.prepare('DELETE FROM openrouter_activity_receipts WHERE connection_id=? AND charge_date=?').bind(primary.id,deletedDay),
+    db.prepare('DELETE FROM cost_records WHERE connection_id=? AND reported_date=?').bind(moonshotId,deletedDay)
+  ]);
+  assert.equal((await rest(primary.id)).meta.openrouterCoverage.lastMonthBacktests,undefined);
+  assert.equal((await rest(moonshotId)).meta.moonshotCoverage.lastMonthBacktests,undefined);
+  assert.equal(await db.prepare('SELECT count(*) AS count FROM issued_forecast_samples').first('count'),2);
+}

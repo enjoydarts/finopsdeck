@@ -170,7 +170,7 @@ const forecastRowFields = {
   observedDays: { ...integers(0, 31), description: 'Distinct comparable reporting days with a recorded reading.' },
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI and Vercel compare predictions saved before the target day closed with the latest verified signed amount for the same billing scope.' },
+    description: 'Mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope.' },
   reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
     description: 'OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
@@ -199,7 +199,7 @@ const utcMonthEndBacktest = object({
   issuedAt: { ...utc, description: 'UTC time when the eligible prediction was saved.' },
   remainingDays: literal(7),
   forecast: { ...ref('Money'), description: 'Saved month-end estimate in the source currency.' },
-  actual: { ...ref('Money'), description: 'Verified closed-month total for the same payer and source currency.' },
+  actual: { ...ref('Money'), description: 'Verified closed-month total for the same reporting scope and source currency.' },
   absoluteError: { ...ref('Money'), description: 'Absolute difference between the saved estimate and verified total.' }
 });
 const utcBacktestField = (maxItems) => ({
@@ -225,25 +225,38 @@ const delayedForecastCoverage = maturity => {
   const schema=reportedForecastCoverage(maturity);
   return object({...schema.properties,lastMonthBacktests:utcBacktestField(256)},schema.required);
 };
-const openrouterForecastCoverage = object({
+const openrouterForecastFields = {
   ...reportedForecastCoverage('The expected range includes every completed UTC date from the first of the month through yesterday.').properties,
   unavailableCurrencies: { ...array(literal('USD')), maxItems: 1 },
   missingDates: { ...array(date), maxItems: 30,
     description: 'Expected UTC dates without a verified matching Activity amount, in ascending order.' },
   adjustmentDates: { ...array(date), maxItems: 30,
     description: 'Expected UTC dates with a verified negative Activity amount, in ascending order. Any such date withholds the forecast.' }
-});
+};
+const openrouterForecastCoverage = object({
+  ...openrouterForecastFields,lastMonthBacktests:utcBacktestField(1)
+},Object.keys(openrouterForecastFields));
 const moonshotForecastPeriod = object({
   timeZone: literal('Asia/Shanghai'),
   periodStart:{...date,description:'Inclusive start of the Shanghai calendar month.'},
   periodEnd:{...date,description:'Exclusive end of the Shanghai calendar month.'}
 });
-const moonshotForecastCoverage = object({
+const moonshotMonthEndBacktest = object({
+  ...utcMonthEndBacktest.properties,
+  reportingPeriod:ref('MoonshotForecastPeriod'),
+  forecastDate:{...date,description:'Shanghai reporting date with seven dates remaining in the selected month.'}
+});
+const moonshotForecastFields = {
   ...dtoSchemas.ReportedForecastCoverage.properties,
   expectedThrough:{...nullable(date),description:'End-exclusive date of the expected Shanghai reporting days. Each bill is ready at 07:00 the following day.'},
   unavailableCurrencies:{...array(currency),maxItems:1},
   reportingPeriod:ref('MoonshotForecastPeriod')
-});
+};
+const moonshotForecastCoverage = object({
+  ...moonshotForecastFields,
+  lastMonthBacktests:{...array(ref('MoonshotMonthEndBacktest')),maxItems:1,
+    description:'Prior Shanghai month comparison at the seven-date horizon for one verified regional payer and source currency.'}
+},Object.keys(moonshotForecastFields));
 const vercelForecastPeriod = object({
   timeZone: literal('America/Los_Angeles'),
   periodStart: { ...date, description: 'Inclusive start of the Pacific calendar month.' },
@@ -686,6 +699,7 @@ const schema = {
   UtcMonthEndBacktest: utcMonthEndBacktest,
   MoonshotForecastPeriod: moonshotForecastPeriod,
   MoonshotForecastCoverage: moonshotForecastCoverage,
+  MoonshotMonthEndBacktest: moonshotMonthEndBacktest,
   VercelForecastPeriod: vercelForecastPeriod,
   VercelMonthEndBacktest: vercelMonthEndBacktest,
   VercelForecastCoverage: vercelForecastCoverage,

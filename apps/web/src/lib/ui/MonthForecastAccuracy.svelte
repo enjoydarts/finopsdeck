@@ -2,29 +2,34 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { formatCalendarDate, t, type Locale } from '$lib/i18n';
   import { providerText } from '$lib/providers';
-  import type { UtcMonthEndBacktest } from '$lib/server/utc-forecast-samples';
+  import type { MonthEndForecastBacktest } from '$lib/server/forecast-sample-model';
+
+  type Backtest = MonthEndForecastBacktest<'UTC' | 'Asia/Shanghai'>;
 
   let { locale, provider, backtests = [] }: {
     locale: Locale;
-    provider: 'cloudflare' | 'github' | 'oci' | 'openai';
-    backtests?: UtcMonthEndBacktest[];
+    provider: 'cloudflare' | 'github' | 'moonshot' | 'oci' | 'openai' | 'openrouter';
+    backtests?: readonly Backtest[];
   } = $props();
 
   const actualLabels = {
     cloudflare: 'forecast.utcMonthAccuracyCloudflareActual',
     github: 'forecast.utcMonthAccuracyGithubActual',
+    moonshot: 'metric.actual',
     oci: 'metric.actual',
-    openai: 'metric.actual'
+    openai: 'metric.actual',
+    openrouter: 'costChanges.openRouterReportedSpend'
   } as const;
   const headingId = $props.id();
   const dayMilliseconds = 86_400_000;
   let firstBacktest = $derived(backtests[0]);
-  const amount = (value: UtcMonthEndBacktest['forecast']) =>
+  const amount = (value: Backtest['forecast']) =>
     formatAlertValue(locale, value.amount, value.currency, 'money');
 </script>
 
 {#if firstBacktest}
   {@const { reportingPeriod, forecastDate } = firstBacktest}
+  {@const utc = reportingPeriod.timeZone === 'UTC'}
   {@const start = reportingPeriod.periodStart.slice(0, 10)}
   {@const end = new Date(Date.parse(reportingPeriod.periodEnd) - dayMilliseconds).toISOString().slice(0, 10)}
   <section class="accuracy" aria-labelledby={headingId}>
@@ -40,19 +45,24 @@
       <time datetime={forecastDate}>{formatCalendarDate(locale, forecastDate)}</time>
     </p>
     {#each backtests as backtest (backtest.forecast.currency)}
-      <dl class="amounts" data-utc-month-backtest="ready" data-utc-month-backtest-provider={provider}
-        data-utc-month-backtest-currency={backtest.forecast.currency}>
+      <dl class="amounts" data-forecast-backtest="ready" data-forecast-backtest-provider={provider}
+        data-forecast-backtest-currency={backtest.forecast.currency} data-forecast-backtest-time-zone={reportingPeriod.timeZone}
+        data-utc-month-backtest={utc ? 'ready' : undefined} data-utc-month-backtest-provider={utc ? provider : undefined}
+        data-utc-month-backtest-currency={utc ? backtest.forecast.currency : undefined}>
         <div>
           <dt>{t(locale, 'metric.forecast')}</dt>
-          <dd data-utc-month-backtest-forecast={backtest.forecast.amount}>{amount(backtest.forecast)}</dd>
+          <dd data-forecast-backtest-forecast={backtest.forecast.amount}
+            data-utc-month-backtest-forecast={utc ? backtest.forecast.amount : undefined}>{amount(backtest.forecast)}</dd>
         </div>
         <div>
           <dt>{t(locale, actualLabels[provider])}</dt>
-          <dd data-utc-month-backtest-actual={backtest.actual.amount}>{amount(backtest.actual)}</dd>
+          <dd data-forecast-backtest-actual={backtest.actual.amount}
+            data-utc-month-backtest-actual={utc ? backtest.actual.amount : undefined}>{amount(backtest.actual)}</dd>
         </div>
         <div>
           <dt>{t(locale, 'forecast.utcMonthAccuracyError')}</dt>
-          <dd data-utc-month-backtest-absolute-error={backtest.absoluteError.amount}>{amount(backtest.absoluteError)}</dd>
+          <dd data-forecast-backtest-absolute-error={backtest.absoluteError.amount}
+            data-utc-month-backtest-absolute-error={utc ? backtest.absoluteError.amount : undefined}>{amount(backtest.absoluteError)}</dd>
         </div>
       </dl>
     {/each}

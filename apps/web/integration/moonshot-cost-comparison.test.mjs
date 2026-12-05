@@ -508,7 +508,7 @@ test('Moonshot Admin API imports support Shanghai-day comparisons, anomaly asses
     await importDay('2026-03-04');
     const recordedFourth = moonshotRows(await forecast(connectionId));
     assert.deepEqual(recordedFourth.map(({forecast,backtest})=>[forecast,backtest]),
-      [[{amount:'77.5',currency:'CNY'}, {scoredDays:1,meanAbsoluteError:{amount:'2',currency:'CNY'}}]]);
+      [[{amount:'77.5',currency:'CNY'}, null]],'history advances the projection without issuing a historical prediction');
 
     const reviseFourth = async amount => {
       await DB.prepare('UPDATE fixture_state SET at_ms=at_ms+60000,fourth_amount=?').bind(amount).run();

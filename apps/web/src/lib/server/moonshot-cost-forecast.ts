@@ -2,10 +2,13 @@ import { moonshotDailyPeriod } from '../../../../../packages/plugin-sdk/src/ai-a
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
 import { forecastCost } from '../../../../../packages/pricing/src/index.ts';
 import { moonshotDailyCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { loadIssuedForecastSamples, scoreIssuedDailyForecasts, scoreIssuedMonthEndForecast,
+  type IssuedMonthEndBacktest } from './issued-forecast-samples.ts';
 import type { Projection, ReportedForecastCoverage } from './forecasts.ts';
 import { loadMoonshotCostEvidence } from './moonshot-cost-evidence.ts';
 
 export interface MoonshotForecastCoverage extends ReportedForecastCoverage {
+  lastMonthBacktests?:IssuedMonthEndBacktest[];
   reportingPeriod: {timeZone:'Asia/Shanghai';periodStart:string;periodEnd:string};
 }
 
@@ -29,10 +32,25 @@ export async function loadMoonshotCostForecast(db:D1Database, now:Date, connecti
   const latestReady = moonshotDailyPeriod(asOf);
   const readyThrough = shanghaiDate(Date.parse(latestReady.periodEnd));
   const end = readyThrough > periodStart ? readyThrough : periodStart;
-  const evidence = await loadMoonshotCostEvidence(db,{start:periodStart,end,observedThrough:asOf,connectionId});
+  const evidence = await loadMoonshotCostEvidence(db,{forecastIdentity:true,start:periodStart,end,observedThrough:asOf,connectionId});
   coverage.connection = evidence.connection;
   coverage.expectedThrough = evidence.connection && end > periodStart ? end : null;
   if (evidence.state !== 'ready') return {coverage:{...coverage,state:evidence.state},rows:[]};
+  const issued = await loadIssuedForecastSamples(db,evidence.connection.id,'moonshot',now);
+  if (issued.previous.length && readyThrough>=periodStart && evidence.billingAccountKey!==null) {
+    const previousMonth=utcCalendarMonth(issued.previous[0]!.date);
+    const prior=await loadMoonshotCostEvidence(db,{forecastIdentity:true,start:previousMonth.periodStart.slice(0,10),end:periodStart,
+      observedThrough:asOf,connectionId:evidence.connection.id})
+      .catch(()=>{console.warn('moonshot_forecast_prior_evidence_unavailable');return null;});
+    if (prior?.state==='ready' && (!evidence.billingAccountKey || prior.billingAccountKey===evidence.billingAccountKey)) {
+      const scores=issued.previous.flatMap(sample=>{
+        if (evidence.currencies.length && !evidence.currencies.includes(sample.currency)) return [];
+        const score=scoreIssuedMonthEndForecast(sample,'moonshot',prior.billingAccountKey,prior.rows);
+        return score ? [score] : [];
+      });
+      if (scores.length) coverage.lastMonthBacktests=scores;
+    }
+  }
   if (coverage.expectedThrough === null) return {coverage:{...coverage,state:'waiting_for_period'},rows:[]};
 
   // The evidence query resolves one organization and currency, in native billing date order.
@@ -42,13 +60,8 @@ export async function loadMoonshotCostForecast(db:D1Database, now:Date, connecti
   const currency = last.currency;
   const days = samples.map(({date,amount})=>({date,variable:{amount,currency}}));
   const model = forecastCost({periodStart,periodEnd,observedThrough:end,days,fixed:{amount:'0',currency}});
-  let backtest = model.backtest;
-  let lastObservedAt = '';
-  for (const [index,sample] of samples.entries()) {
-    // A late re-read of a training day removes the as-of proof for that prediction.
-    if (index >= 3 && lastObservedAt >= sample.chargeEnd) backtest = null;
-    if (sample.observedAt > lastObservedAt) lastObservedAt = sample.observedAt;
-  }
+  const backtest=scoreIssuedDailyForecasts(issued.daily,'moonshot',evidence.billingAccountKey,currency,samples);
+  const lastObservedAt=samples.reduce((latest,row)=>row.observedAt>latest ? row.observedAt : latest,'');
   const row:Projection = {...model,backtest,connectionId:evidence.connection.id,connectionLabel:evidence.connection.label,
     providerId:'moonshot',resourceId:'account',coverage:'account',metricId:moonshotDailyCharge,currency,
     sourceRef:currency === 'CNY' ? 'https://platform.kimi.com/docs/admin-api/billing-daily-bills'

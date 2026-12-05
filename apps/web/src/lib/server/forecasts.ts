@@ -175,9 +175,9 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
     loadMoonshotCostForecast(db,now,connectionId ?? options.moonshotConnectionId),
     loadGitHubCostForecast(db,now,periodStart,periodEnd,connectionId ?? options.githubConnectionId),
     loadOpenRouterCostForecast(db,now,periodStart,periodEnd,connectionId ?? options.openrouterConnectionId)
-      .catch(()=>{
+      .catch(():Awaited<ReturnType<typeof loadOpenRouterCostForecast>>=>{
         console.warn('OpenRouter month-end forecast evidence unavailable');
-        return {coverage:{state:'unavailable' as const,connection:null,expectedThrough:null,
+        return {coverage:{state:'unavailable',connection:null,expectedThrough:null,
           unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},rows:[]};
       }),
     loadVercelCostForecast(db,now,connectionId ?? options.vercelConnectionId)

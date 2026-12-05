@@ -3,7 +3,7 @@
   import { formatAlertValue } from '$lib/alert-values';
   import { providerText } from '$lib/providers';
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
-  import UtcMonthForecastAccuracy from './UtcMonthForecastAccuracy.svelte';
+  import MonthForecastAccuracy from './MonthForecastAccuracy.svelte';
   import VercelForecastCoverage from './VercelForecastCoverage.svelte';
 
   type ScopePicker = {
@@ -191,7 +191,7 @@
     </p>
   {/if}
   {#if !invalidSelection}
-    <UtcMonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
+    <MonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
   {/if}
   {@render scopePicker('openaiForecastConnection', 'forecast.openaiConnection', openaiScope)}
   {#if openaiScope.invalid}
@@ -224,7 +224,7 @@
     <p class="panel-note" role="status">{t(locale, openaiStates.no_connection)}</p>
   {/if}
   {#if !openaiScope.invalid}
-    <UtcMonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
+    <MonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
   {/if}
   {@render scopePicker('cloudflareForecastConnection', 'forecast.cloudflareConnection', cloudflareScope)}
   {#if cloudflareScope.invalid}
@@ -267,7 +267,7 @@
     <p class="panel-note" role="status">{t(locale, 'forecast.cloudflareConnectionMissing')}</p>
   {/if}
   {#if !cloudflareScope.invalid}
-    <UtcMonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
+    <MonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
   {/if}
   {@render scopePicker('moonshotForecastConnection', 'forecast.moonshotConnection', moonshotScope)}
   {#if moonshotScope.invalid}
@@ -306,6 +306,10 @@
   {:else if !report.truncated && moonshotScope.selected}
     <p class="panel-note" role="status">{t(locale, 'forecast.moonshotConnectionMissing')}</p>
   {/if}
+  {#if !moonshotScope.invalid && moonshotCoverage.state !== 'no_connection' && moonshotCoverage.connection &&
+    (!moonshotScope.selected || moonshotScope.selected === moonshotCoverage.connection.id)}
+    <MonthForecastAccuracy {locale} provider="moonshot" backtests={moonshotCoverage.lastMonthBacktests} />
+  {/if}
   {#if githubCoverage.state !== 'no_connection' || githubScope.selected || githubScope.invalid}
     <div id="github-forecast-scope">
       {@render scopePicker('githubForecastConnection', 'forecast.githubConnection', githubScope)}
@@ -329,7 +333,7 @@
         {/if}
       {/if}
       {#if !githubScope.invalid}
-        <UtcMonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
+        <MonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
       {/if}
     </div>
   {/if}
@@ -368,6 +372,10 @@
             <a href={openrouterScope.historyHref}>{t(locale, 'history.title')} · {openrouterCoverage.connection.label}</a>
           </p>
         {/if}
+      {/if}
+      {#if !openrouterScope.invalid && openrouterCoverage.state !== 'no_connection' && openrouterCoverage.connection &&
+        (!openrouterScope.selected || openrouterScope.selected === openrouterCoverage.connection.id)}
+        <MonthForecastAccuracy {locale} provider="openrouter" backtests={openrouterCoverage.lastMonthBacktests} />
       {/if}
     </div>
   {/if}

@@ -61,7 +61,18 @@ function workerFixture(entrypoint) {
       constructor(...args) { super(...(args.length ? args : [now])); }
       static now() { return now; }
     };
+    const databasesWithClock = new WeakSet();
+    function useFixtureClock(db) {
+      if (databasesWithClock.has(db)) return;
+      const prepare = db.prepare.bind(db);
+      db.prepare = sql => prepare(sql.includes('INSERT INTO issued_forecast_samples') ? sql.replaceAll(
+        "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
+      ) : sql);
+      databasesWithClock.add(db);
+    }
     const clocked = handler => async (event,env,ctx) => {
+      useFixtureClock(env.DB);
       now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
       const result = await bindings.run(env.DB,()=>worker[handler](event,env,ctx));
       if (handler === 'queue') {
@@ -305,7 +316,15 @@ test('OpenRouter routine Activity opens a dated cost incident for the selected c
     };
     const firstHealthy = await collectAndAssess('2026-03-04');
     assert.deepEqual([firstHealthy.healthy_days,firstHealthy.resolved_day],[1,null]);
+    const openRouterSample = () => DB.prepare(`SELECT forecast_date AS date,source,currency,captured_at AS issuedAt,
+      observed_days AS days,daily_amount AS daily,month_end_amount AS forecast
+      FROM issued_forecast_samples WHERE connection_id=?`).bind(selected.id).first();
+    const issued = await openRouterSample();
+    assert.deepEqual(issued,{date:'2026-03-04',source:'openrouter',currency:'USD',issuedAt:'2026-03-04T12:00:00.000Z',
+      days:3,daily:'8.375',forecast:'259.62500000000000001'});
+
     await routine('2026-03-04T12:10:00.000Z');
+    assert.deepEqual(await openRouterSample(),issued,'a fresh normal receipt preserves the first issued amount');
     assert.deepEqual(await progress(),[{connection_id:selected.id,pending_day:null,last_assessed_day:'2026-03-03'}]);
     await runCron('2026-03-04T12:15:00.000Z');
     assert.equal((await incidents())[0].healthy_days,1,'another snapshot cannot count the same UTC day twice');

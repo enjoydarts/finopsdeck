@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
+import type { CollectionPage } from '../../../packages/plugin-sdk/src/index.ts';
+import { mapCostRecords } from '../../../packages/providers/src/cost-mapping.ts';
+import { costRecordWrites } from '../src/lib/server/cost-records.ts';
+import { openRouterActivityWrites } from '../src/lib/server/openrouter-activity-evidence.ts';
 import { loadOpenRouterCostForecast } from '../src/lib/server/openrouter-cost-forecast.ts';
+import { captureOpenRouterForecast } from '../src/lib/server/openrouter-forecast-samples.ts';
 
 const activity = 'https://openrouter.ai/docs/api/api-reference/analytics/get-user-activity-grouped-by-endpoint';
 const metric = 'openrouter.daily_inference_cost';
@@ -15,10 +20,22 @@ function fixture() {
     sql.exec(readFileSync(new URL(name,migrations),'utf8'));
   }
   let queries = 0;
-  const db = {prepare:(query:string) => ({bind:(...args:SQLInputValue[]) => ({all:() => {
-    queries++;
-    return {results:sql.prepare(query).all(...args)};
-  }})})} as unknown as D1Database;
+  function prepare(query:string,args:SQLInputValue[] = []) {
+    return {
+      bind:(...values:SQLInputValue[])=>prepare(query,values),
+      first:async()=>sql.prepare(query).get(...args) ?? null,
+      all:async()=>{
+        queries++;
+        return {results:sql.prepare(query).all(...args)};
+      },
+      run:async()=>sql.prepare(query).run(...args)
+    };
+  }
+  let beforeCapture: (()=>void)|undefined;
+  const db = {prepare,batch:async (writes:D1PreparedStatement[])=>{
+    beforeCapture?.();
+    for (const write of writes) await write.run();
+  }} as unknown as D1Database;
   function connect(id:string,provider='openrouter') {
     sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at)
       VALUES (?,?,?,'paused','2024-01-01',0)`).run(id,provider,id);
@@ -40,7 +57,28 @@ function fixture() {
     const end = new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString().slice(0,10);
     return loadOpenRouterCostForecast(db,now,start,end,id);
   }
-  return {sql,connect,receipt,read,get queries(){return queries;},[Symbol.dispose]:()=>sql.close()};
+  async function collect(date:string,amount:string|null,at:string,
+    {history=false,clock=()=>at,connectionId='one'}:{history?:boolean;clock?:()=>string;connectionId?:string} = {}) {
+    const leaseToken='test-lease';
+    sql.prepare("UPDATE connections SET status='connected',lease_token=? WHERE id=?").run(leaseToken,connectionId);
+    const {generation}=sql.prepare('SELECT generation FROM connections WHERE id=?').get(connectionId)!;
+    const job={connectionId,leaseToken,generation:Number(generation),observedAt:at,historyDate:history ? date : undefined};
+    if (history) sql.prepare(`INSERT OR REPLACE INTO connection_backfills(connection_id,next_date,end_date,status)
+      VALUES (?,?,?,'pending')`).run(connectionId,date,date);
+    const periodStart=date+'T00:00:00.000Z';
+    const periodEnd=new Date(Date.parse(periodStart)+86_400_000).toISOString();
+    const page:CollectionPage={openRouterActivityDate:date,
+      sources:[{id:'credits',status:'available'},{id:'activity',status:amount===null ? 'no_data' : 'available'}],
+      observations:amount===null ? [] : [{kind:'cost',metricId:metric,resourceId:'account',currency:'USD',unit:'money',
+        value:amount,source:'api',quality:'actual',completeness:'complete',coverage:'account',observedAt:at,periodStart,periodEnd}]
+    };
+    const records=await mapCostRecords('openrouter',connectionId,page.observations);
+    for (const statement of [...costRecordWrites(db,job,records),...openRouterActivityWrites(db,job,page,records)]) await statement.run();
+    if (!history) sql.prepare('UPDATE connections SET last_collected_at=?,lease_token=NULL WHERE id=?').run(at,connectionId);
+    await captureOpenRouterForecast(db,job,page,records,clock);
+  }
+  return {sql,connect,receipt,read,collect,beforeCapture(fn:()=>void){beforeCapture=fn;},
+    get queries(){return queries;},[Symbol.dispose]:()=>sql.close()};
 }
 
 test('OpenRouter forecasts exact USD Activity credits through the last closed UTC date in a leap month',async () => {
@@ -61,7 +99,6 @@ test('OpenRouter forecasts exact USD Activity credits through the last closed UT
   const before = f.sql.prepare('SELECT total_changes() AS count').get();
   const report = await f.read('2024-02-04T00:00:00.000Z');
   assert.deepEqual(f.sql.prepare('SELECT total_changes() AS count').get(),before);
-  assert.equal(f.queries,3);
   assert.deepEqual(report.coverage,{state:'ready',connection:{id:'one',label:'one'},expectedThrough:'2024-02-04',
     unavailableCurrencies:[],missingDates:[],adjustmentDates:[]});
   assert.deepEqual(report.rows,[{providerId:'openrouter',connectionId:'one',connectionLabel:'one',resourceId:'account',coverage:'account',
@@ -156,16 +193,100 @@ test('missing and incompatible receipt, ledger, and withdrawal evidence leave th
   assert.deepEqual((await f.read(asOf)).coverage,none.coverage);
 });
 
-test('a late retained training receipt suppresses the backtest even if its credits stayed the same',async () => {
+test('Activity revisions do not create a score for a forecast OpenRouter never issued',async () => {
   using f = fixture();
   f.connect('one');
-  for (const day of ['01','02','03','04','05']) f.receipt('2024-02-'+day,'2');
-  const at = '2024-02-06T18:00:00.000Z';
-  assert.deepEqual((await f.read(at)).rows[0]?.backtest,{scoredDays:2,meanAbsoluteError:money('0')});
-  f.receipt('2024-02-01','2','one','2024-02-05T00:00:00.000Z');
-  const late = (await f.read(at)).rows[0]!;
-  assert.equal(late.backtest,null);
-  assert.deepEqual(late.forecast,money('58'));
-  f.receipt('2024-02-02','3','one',at);
-  assert.equal((await f.read(at)).rows[0]?.lastObservedAt,at);
+  for (const day of ['01','02','03']) f.receipt('2024-03-'+day,'2');
+  assert.deepEqual((await f.read('2024-03-04T06:00:00.000Z')).rows[0]?.forecast,money('62'));
+
+  f.receipt('2024-03-01','20','one','2024-03-04T18:00:00.000Z');
+  f.receipt('2024-03-04','2','one','2024-03-05T06:00:00.000Z');
+  const row = (await f.read('2024-03-05T06:00:00.000Z')).rows[0]!;
+  assert.deepEqual(row.forecast,money('201.5'));
+  assert.equal(row.backtest,null);
+});
+
+test('saved daily accuracy keeps the first issued prediction and updates with actual revisions',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('2024-03-01','2');
+  f.receipt('2024-03-02','2');
+  await f.collect('2024-03-03','2','2024-03-04T06:00:00.000Z');
+  await f.collect('2024-03-01','20','2024-03-04T18:00:00.000Z',{history:true});
+  await f.collect('2024-03-03','2','2024-03-04T19:00:00.000Z');
+  await f.collect('2024-03-04','2','2024-03-05T06:00:00.000Z');
+  assert.deepEqual((await f.read('2024-03-05T06:00:00.000Z')).rows[0]?.backtest,
+    {scoredDays:1,meanAbsoluteError:money('0')});
+
+  await f.collect('2024-03-04','8','2024-03-05T10:00:00.000Z',{history:true});
+  assert.deepEqual((await f.read('2024-03-05T11:00:00.000Z')).rows[0]?.backtest,
+    {scoredDays:1,meanAbsoluteError:money('6')});
+  await f.collect('2024-03-04',null,'2024-03-05T12:00:00.000Z',{history:true});
+  assert.equal((await f.read('2024-03-05T13:00:00.000Z')).rows[0]?.backtest,null);
+  await f.collect('2024-03-04','0','2024-03-05T14:00:00.000Z',{history:true});
+  assert.deepEqual((await f.read('2024-03-05T15:00:00.000Z')).rows[0]?.backtest,
+    {scoredDays:1,meanAbsoluteError:money('2')});
+});
+
+test('March accuracy uses all 31 closed UTC outcomes and requires the original seven-day checkpoint',async () => {
+  using f = fixture();
+  f.connect('one');
+  for (let day=1;day<=23;day++) f.receipt('2024-03-'+String(day).padStart(2,'0'),'2');
+  await f.collect('2024-03-24','2','2024-03-25T07:00:00.000Z');
+  for (let day=25;day<=30;day++) f.receipt('2024-03-'+day,'2');
+  const april='2024-04-01T08:00:00.000Z';
+  assert.equal((await f.read(april)).coverage.lastMonthBacktests,undefined);
+  await f.collect('2024-03-31','4','2024-04-01T07:00:00.000Z');
+  const report = await f.read(april);
+  assert.equal(report.coverage.state,'waiting_for_period');
+  assert.deepEqual(report.coverage.lastMonthBacktests,[{
+    reportingPeriod:{timeZone:'UTC',periodStart:'2024-03-01',periodEnd:'2024-04-01'},
+    forecastDate:'2024-03-25',issuedAt:'2024-03-25T07:00:00.000Z',remainingDays:7,
+    forecast:money('62'),actual:money('64'),absoluteError:money('2')
+  }]);
+  f.connect('two');
+  assert.equal((await f.read(april)).coverage.state,'ambiguous_scope');
+  assert.equal((await f.read(april,'two')).coverage.lastMonthBacktests,undefined);
+  await f.collect('2024-03-31',null,'2024-04-01T07:30:00.000Z',{history:true});
+  assert.equal((await f.read(april,'one')).coverage.lastMonthBacktests,undefined);
+  await f.collect('2024-03-31','4','2024-04-01T07:45:00.000Z',{history:true});
+  assert.deepEqual((await f.read(april,'one')).coverage.lastMonthBacktests,report.coverage.lastMonthBacktests);
+  f.sql.exec("UPDATE connections SET generation=generation+1 WHERE id='one'");
+  assert.equal((await f.read(april,'one')).coverage.lastMonthBacktests,undefined);
+});
+
+test('forecast issuance rejects history, midnight rollover and concurrent changes to its training evidence',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('2024-03-01','2');
+  f.receipt('2024-03-02','0');
+  await f.collect('2024-03-03','2','2024-03-04T06:00:00.000Z',{history:true});
+  const count = () => f.sql.prepare('SELECT count(*) AS count FROM issued_forecast_samples').get()!.count;
+  assert.equal(count(),0);
+  const rollover = ['2024-03-04T23:59:59.999Z','2024-03-05T00:00:00.000Z'];
+  await f.collect('2024-03-03','2','2024-03-04T23:59:59.000Z',{clock:()=>rollover.shift()!});
+  assert.equal(count(),0);
+  assert.equal(rollover.length,0);
+
+  f.beforeCapture(()=>f.receipt('2024-03-01','2','one','2024-03-05T06:00:00.001Z'));
+  await f.collect('2024-03-04','1','2024-03-05T06:00:00.000Z');
+  assert.equal(count(),0);
+  f.beforeCapture(()=>{});
+  await f.collect('2024-03-04','1','2024-03-05T07:00:00.000Z');
+  assert.equal(count(),1);
+});
+
+test('a complete nonnegative series is required to issue an OpenRouter forecast',async () => {
+  using f = fixture();
+  f.connect('one');
+  f.receipt('2024-02-01','0');
+  await f.collect('2024-02-03','2','2024-02-04T06:00:00.000Z');
+  const sample = () => f.sql.prepare('SELECT daily_amount,month_end_amount FROM issued_forecast_samples').get();
+  assert.equal(sample(),undefined);
+  f.receipt('2024-02-02','-1','one','2024-02-04T06:30:00.000Z');
+  await f.collect('2024-02-03','2','2024-02-04T07:00:00.000Z');
+  assert.equal(sample(),undefined);
+  f.receipt('2024-02-02','0','one','2024-02-04T07:30:00.000Z');
+  await f.collect('2024-02-03','2','2024-02-04T08:00:00.000Z');
+  assert.deepEqual({...sample()},{daily_amount:'0.666666666666666667',month_end_amount:'19.333333333333333333'});
 });

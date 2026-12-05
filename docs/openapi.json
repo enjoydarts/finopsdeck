@@ -5857,7 +5857,7 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI and Vercel compare predictions saved before the target day closed with the latest verified signed amount for the same billing scope."
+            "description": "Mean absolute error of one-day forecasts. Cloudflare, GitHub, OCI, OpenAI, OpenRouter, Moonshot and Vercel compare predictions saved before the target reporting day closed with the latest comparable amount for the same reporting scope."
           },
           "observedThrough": {
             "type": "string",
@@ -6031,7 +6031,7 @@
           },
           "actual": {
             "$ref": "#/components/schemas/Money",
-            "description": "Verified closed-month total for the same payer and source currency."
+            "description": "Verified closed-month total for the same reporting scope and source currency."
           },
           "absoluteError": {
             "$ref": "#/components/schemas/Money",
@@ -6131,6 +6131,57 @@
           },
           "reportingPeriod": {
             "$ref": "#/components/schemas/MoonshotForecastPeriod"
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MoonshotMonthEndBacktest"
+            },
+            "maxItems": 1,
+            "description": "Prior Shanghai month comparison at the seven-date horizon for one verified regional payer and source currency."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MoonshotMonthEndBacktest": {
+        "type": "object",
+        "required": [
+          "reportingPeriod",
+          "forecastDate",
+          "issuedAt",
+          "remainingDays",
+          "forecast",
+          "actual",
+          "absoluteError"
+        ],
+        "properties": {
+          "reportingPeriod": {
+            "$ref": "#/components/schemas/MoonshotForecastPeriod"
+          },
+          "forecastDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Shanghai reporting date with seven dates remaining in the selected month."
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time when the eligible prediction was saved."
+          },
+          "remainingDays": {
+            "const": 7
+          },
+          "forecast": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Saved month-end estimate in the source currency."
+          },
+          "actual": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Verified closed-month total for the same reporting scope and source currency."
+          },
+          "absoluteError": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Absolute difference between the saved estimate and verified total."
           }
         },
         "additionalProperties": false
@@ -6536,6 +6587,14 @@
             },
             "maxItems": 30,
             "description": "Expected UTC dates with a verified negative Activity amount, in ascending order. Any such date withholds the forecast."
+          },
+          "lastMonthBacktests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UtcMonthEndBacktest"
+            },
+            "maxItems": 1,
+            "description": "Prior closed UTC month comparisons for original currencies with complete verified evidence at the seven-date horizon."
           }
         },
         "additionalProperties": false

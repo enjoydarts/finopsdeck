@@ -1,78 +1,41 @@
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
-import { forecastRatio } from '../../../../../packages/pricing/src/decimal.ts';
-import { addDecimal, forecastCost, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcDailyReportedCostSources } from '../../../../../packages/providers/src/forecast-sources.ts';
+
+import { calculateForecastAmounts, forecastCheckpointDays, scoreForecastDays, scoreForecastMonth, shiftForecastDate,
+  storedAmount, type ForecastDay, type ForecastSample, type MonthEndForecastBacktest } from './forecast-sample-model.ts';
 
 export type UtcForecastSource='cloudflare_metered'|'github_personal_metered'|'github_organization_metered'|
   'openai_organization_cost'|'oci_cost_analysis';
 
-export interface UtcForecastSample {
-  date:string;
-  currency:string;
-  source:UtcForecastSource;
-  billingAccountKey:string;
-  capturedAt:string;
-  observedDays:number;
-  dailyAmount:string;
-  monthEndAmount:string;
+export interface UtcForecastSample extends ForecastSample<UtcForecastSource> {
   trainingObservedAt?:string|null;
 }
 
 export type UtcForecastSampleInput=Omit<UtcForecastSample,'capturedAt'>;
+export type UtcMonthEndBacktest=MonthEndForecastBacktest<'UTC'>;
 
-export interface UtcMonthEndBacktest {
-  reportingPeriod:{timeZone:'UTC';periodStart:string;periodEnd:string};
-  forecastDate:string;
-  issuedAt:string;
-  remainingDays:7;
-  forecast:Money;
-  actual:Money;
-  absoluteError:Money;
-}
-
-type BilledDay={date:string;amount:string;currency:string};
 type CaptureJob={providerId:'cloudflare'|'github'|'openai'|'oci';connectionId:string;generation:number};
 type CaptureGuard={ctes?:string;current:string;args:readonly (string|number|null)[]};
 const dayMs=86_400_000;
-const horizon=7;
 const dayAfter=(date:string)=>new Date(Date.parse(date)+dayMs).toISOString();
-const shift=(date:string,days:number)=>new Date(Date.parse(date)+days*dayMs).toISOString().slice(0,10);
-const dayCount=(start:string,end:string)=>(Date.parse(end)-Date.parse(start))/dayMs;
 const dateLabel=(date:string)=>date.slice(0,10);
 const currencyCode=/^[A-Z]{3}$/;
 const payerHash=/^[a-f0-9]{64}$/;
-const finiteDecimal=/^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 const maturityBySource:Record<UtcForecastSource,number>={
   cloudflare_metered:0,github_personal_metered:0,github_organization_metered:0,
   openai_organization_cost:utcDailyReportedCostSources.openai.maturityDays,
   oci_cost_analysis:utcDailyReportedCostSources.oci.maturityDays
 };
-// Verified inputs use at most 228 characters. Up to 31 days add two whole digits,
-// and a terminating division by at most 30 can add up to four fractional digits.
-const forecastPartLimit=228+4;
-function storedAmount(amount:string) {
-  if (amount.length>512 || amount==='-0' || !finiteDecimal.test(amount)) return false;
-  const [whole='',fraction='']=(amount.startsWith('-') ? amount.slice(1) : amount).split('.');
-  return whole.length<=forecastPartLimit && fraction.length<=forecastPartLimit;
-}
-
 export function makeUtcForecastSample(now:Date,source:UtcForecastSource,billingAccountKey:string,currency:string,
-  days:readonly BilledDay[]):UtcForecastSampleInput|null {
+  days:readonly ForecastDay[]):UtcForecastSampleInput|null {
   const date=dateLabel(now.toISOString());
   const month=utcCalendarMonth(date);
   const periodStart=dateLabel(month.periodStart);
   const periodEnd=dateLabel(month.periodEnd);
-  const matureThrough=shift(date,-maturityBySource[source]);
-  if (dayCount(periodStart,matureThrough)<3 || !payerHash.test(billingAccountKey) || !currencyCode.test(currency) ||
-    days.some(day=>!storedAmount(day.amount))) return null;
-  const projection=forecastCost({periodStart,periodEnd,observedThrough:matureThrough,
-    days:days.map(day=>({date:day.date,variable:{amount:day.amount,currency:day.currency}})),fixed:{amount:'0',currency}});
-  if (!projection.forecast) return null;
-  const total=days.reduce((sum,day)=>addDecimal(sum,day.amount),'0');
-  const dailyAmount=forecastRatio(total,1,projection.observedDays);
-  const monthEndAmount=projection.forecast.amount;
-  if (!storedAmount(dailyAmount) || !storedAmount(monthEndAmount)) return null;
-  return {date,currency,source,billingAccountKey,observedDays:projection.observedDays,dailyAmount,monthEndAmount};
+  if (!payerHash.test(billingAccountKey) || !currencyCode.test(currency)) return null;
+  const matureThrough=shiftForecastDate(date,-maturityBySource[source]);
+  const amounts=calculateForecastAmounts(periodStart,periodEnd,matureThrough,currency,days);
+  return amounts ? {date,currency,source,billingAccountKey,...amounts} : null;
 }
 
 // Each provider supplies its own ledger predicate. It observes the same transaction as the insert.
@@ -113,7 +76,7 @@ export async function loadUtcForecastSamples(db:D1Database,connectionId:string,n
   const asOf=now.toISOString();
   const today=dateLabel(asOf);
   const start=dateLabel(utcCalendarMonth(today).periodStart);
-  const checkpoint=shift(start,-horizon);
+  const checkpoint=shiftForecastDate(start,-forecastCheckpointDays);
   // The supported civil currency space is well below 256 codes per reporting date.
   const rowLimit=32*256;
   const columns=`forecast_date AS date,currency,source,billing_account_key AS billingAccountKey,
@@ -140,44 +103,12 @@ export async function loadUtcForecastSamples(db:D1Database,connectionId:string,n
   return {daily,previous};
 }
 
-function difference(actual:string,predicted:string) {
-  const delta=subtractDecimal(actual,predicted);
-  return delta.startsWith('-') ? delta.slice(1) : delta;
-}
-
 export function scoreUtcDailyForecasts(samples:readonly UtcForecastSample[],source:UtcForecastSource,
-  payer:string|null|undefined,currency:string,days:readonly BilledDay[]) {
-  const actual=new Map(days.filter(day=>day.currency===currency).map(day=>[day.date,day.amount]));
-  let count=0;
-  let total='0';
-  for (const sample of samples) {
-    if (sample.source!==source || sample.billingAccountKey!==payer || sample.currency!==currency) continue;
-    const amount=actual.get(sample.date);
-    if (amount===undefined) continue;
-    total=addDecimal(total,difference(amount,sample.dailyAmount));
-    count++;
-  }
-  return count ? {scoredDays:count,meanAbsoluteError:{amount:forecastRatio(total,1,count),currency}} : null;
+  payer:string|null|undefined,currency:string,days:readonly ForecastDay[]) {
+  return scoreForecastDays(samples,source,payer,currency,days);
 }
 
 export function scoreUtcMonthEndForecast(sample:UtcForecastSample,source:UtcForecastSource,payer:string|null|undefined,
-  days:readonly BilledDay[]):UtcMonthEndBacktest|null {
-  if (sample.source!==source || sample.billingAccountKey!==payer) return null;
-  const month=utcCalendarMonth(sample.date);
-  const periodStart=dateLabel(month.periodStart);
-  const periodEnd=dateLabel(month.periodEnd);
-  const {currency}=sample;
-  if (dayCount(sample.date,periodEnd)!==horizon) return null;
-  const relevant=days.filter(day=>day.currency===currency);
-  const count=dayCount(periodStart,periodEnd);
-  if (relevant.length!==count) return null;
-  const dates=new Set(relevant.map(day=>day.date));
-  for (let offset=0;offset<count;offset++) {
-    if (!dates.has(shift(periodStart,offset))) return null;
-  }
-  const asMoney=(amount:string):Money=>({amount,currency});
-  const actual=relevant.reduce((total,day)=>addDecimal(total,day.amount),'0');
-  return {reportingPeriod:{timeZone:'UTC',periodStart,periodEnd},forecastDate:sample.date,issuedAt:sample.capturedAt,
-    remainingDays:horizon,forecast:asMoney(sample.monthEndAmount),actual:asMoney(actual),
-    absoluteError:asMoney(difference(actual,sample.monthEndAmount))};
+  days:readonly ForecastDay[]):UtcMonthEndBacktest|null {
+  return scoreForecastMonth(sample,source,payer,'UTC',days);
 }

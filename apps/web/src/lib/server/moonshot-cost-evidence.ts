@@ -9,6 +9,8 @@ interface Receipt {
   connections:number; active:number; id:string|null; label:string|null; total:number;
   payer:string|null; currency:string|null; amount:string|null; date:string|null;
   sourceRecordKey:string; chargeStart:string; chargeEnd:string; observedAt:string;
+  currentPayer?:string|null; currentCurrency?:string|null;
+  walletPayer?:string|null; walletCurrency?:string|null; walletObserved?:string|null;
 }
 
 interface CandidateEvidence {
@@ -17,8 +19,8 @@ interface CandidateEvidence {
 }
 
 export async function loadMoonshotCostEvidence(db:D1Database,options:{
-  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; candidateDate?:string;
-}):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence}> {
+  start:string; end:string; observedThrough:string; exclude?:{start:string;end:string}; connectionId?:string; candidateDate?:string; forecastIdentity?:boolean;
+}):Promise<DailyCostEvidenceReport & {candidate?:CandidateEvidence;billingAccountKey?:string|null}> {
   const {start,end,observedThrough,exclude,connectionId,candidateDate} = options;
   // Seek each requested Shanghai date range separately. Bound the input before
   // validating receipts or probing other credentials for a contrary revision.
@@ -43,8 +45,12 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
       FROM stats CROSS JOIN inputs i CROSS JOIN cost_records m ON m.rowid=i.receipt
       WHERE stats.total<=${reportLimit} AND ${verifiedMoonshotBill('m')}
     )
-    SELECT inventory.connections,a.id,a.label,stats.total,r.* FROM inventory CROSS JOIN stats
+    SELECT inventory.connections,a.id,a.label,stats.total,r.*
+      ${options.forecastIdentity ? ',w.billing_account_key AS walletPayer,w.currency AS walletCurrency,w.observed_at AS walletObserved,p.billing_account_key AS currentPayer,p.currency AS currentCurrency' : ''}
+    FROM inventory CROSS JOIN stats
       LEFT JOIN accounts a ON inventory.connections<=${connectionLimit} LEFT JOIN receipts r ON r.connectionId=a.id
+      ${options.forecastIdentity ? `LEFT JOIN moonshot_forecast_payers p ON p.connection_id=a.id AND p.observed_at<=?5
+        LEFT JOIN moonshot_wallet_receipts w ON w.connection_id=a.id AND w.observed_at<=?5 AND p.connection_id IS NULL` : ''}
     ORDER BY a.id,r.date`).bind(start,end,exclude?.start ?? end,exclude?.end ?? end,observedThrough,
       ...(connectionId===undefined?[]:[connectionId])).all<Receipt>();
 
@@ -71,7 +77,18 @@ export async function loadMoonshotCostEvidence(db:D1Database,options:{
     if (currencies.size>1 || payers.size>1) return empty('ambiguous_scope',connection);
     if (active && amount!==null) rows.push({date:date!,amount,currency:currency!,sourceRecordKey,chargeStart,chargeEnd,observedAt,projects:[]});
   }
-  const report = {state:'ready' as const,connection,rows,currencies:[...currencies]};
+  // On a payer switch a successful organization wallet may precede the first bill
+  // for the new payer. Pause/resume rotates the collection lease generation while
+  // preserving the connection's evidence, including a wallet that vetoes old bills.
+  const wallet=bills[0];
+  const walletConflict=wallet?.walletObserved && (wallet.walletPayer!==wallet.payer || wallet.walletCurrency!==wallet.currency) &&
+    bills.every(bill=>bill.observedAt<=wallet.walletObserved!);
+  const current=options.forecastIdentity ? results.find(row=>row.id===connection.id) : undefined;
+  const payerConflict=current?.currentPayer && wallet &&
+    (current.currentPayer!==wallet.payer || current.currentCurrency!==wallet.currency);
+  const billingAccountKey=payerConflict || walletConflict ? null : current?.currentPayer ?? wallet?.payer ?? undefined;
+  const report = {state:'ready' as const,connection,rows,currencies:[...currencies],
+    ...(options.forecastIdentity ? {billingAccountKey} : {})};
   if (candidateDate === undefined) return report;
   const bill = bills.find(row=>row.date===candidateDate);
   const receiptState = !bill ? 'missing' : bill.amount === null ? 'withdrawn' : bill.active ? 'comparable' : 'conflicting';

@@ -23,6 +23,8 @@ import { moonshotBillingWrites } from './moonshot-wallet-receipts.ts';
 import { openaiCostAbsenceWrites, stampOpenAICostReceipt } from './openai-cost-coverage.ts';
 import { captureOpenAIForecast } from './openai-forecast-samples.ts';
 import { captureOciForecast } from './oci-forecast-samples.ts';
+import { captureMoonshotForecast } from './moonshot-forecast-samples.ts';
+import { captureOpenRouterForecast } from './openrouter-forecast-samples.ts';
 import { loadOpenAICostIncidentAssessment, openAICostAnomalyPendingWrites } from './openai-cost-anomaly-tracking.ts';
 import { openRouterActivityWrites } from './openrouter-activity-evidence.ts';
 import { runOpenRouterCatalogMonitor } from './openrouter-catalog-prices.ts';
@@ -1018,13 +1020,19 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       sources,retry.notBefore,abandonOpenAICursor ? 0 : retry.count,...lease)
   );
   const committed = await DB.batch(writes);
-  if (committed.at(-1)?.meta.changes && (target.providerId==='openai' || target.providerId==='oci')) {
+  if (committed.at(-1)?.meta.changes) {
     const captureClock=snapshotClock===collectionClock ? undefined : snapshotClock;
     if (target.providerId==='openai' && page.completedDailyCostWindow) {
       await captureOpenAIForecast(DB,job,page,records,captureClock).catch(()=>console.warn('openai_forecast_capture_failed'));
     }
     if (target.providerId==='oci' && records.length) {
       await captureOciForecast(DB,job,records,captureClock).catch(()=>console.warn('oci_forecast_capture_failed'));
+    }
+    if (target.providerId==='openrouter' && !target.cursor && !page.nextCursor && page.openRouterActivityDate) {
+      await captureOpenRouterForecast(DB,job,page,records,captureClock).catch(()=>console.warn('openrouter_forecast_capture_failed'));
+    }
+    if (target.providerId==='moonshot' && !target.cursor && !page.nextCursor && records.length) {
+      await captureMoonshotForecast(DB,job,page,records,captureClock).catch(()=>console.warn('moonshot_forecast_capture_failed'));
     }
   }
   if (target.providerId === 'github' && !target.cursor && !page.nextCursor && page.completedDailyCostWindow?.accountReceipt &&

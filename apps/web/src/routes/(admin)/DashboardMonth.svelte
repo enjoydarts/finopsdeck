@@ -2,7 +2,7 @@
   import { formatCalendarDate, formatDateTime, formatNumber, t, type Locale } from '$lib/i18n';
   import { metricName, providerName } from '$lib/ui/measurements';
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
-  import UtcMonthForecastAccuracy from '$lib/ui/UtcMonthForecastAccuracy.svelte';
+  import MonthForecastAccuracy from '$lib/ui/MonthForecastAccuracy.svelte';
   import VercelForecastCoverage from '$lib/ui/VercelForecastCoverage.svelte';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
@@ -465,7 +465,7 @@
             <time datetime={expectedDay}>{formatCalendarDate(locale, expectedDay)}</time>
           </p>
         {/if}
-        <UtcMonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
+        <MonthForecastAccuracy {locale} provider="oci" backtests={ociCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && openaiCoverage.state !== 'no_connection'}
           {#if openaiCoverage.state !== 'ready'}
             <p class="secondary" role="status">{t(locale, openaiForecastStates[openaiCoverage.state])}</p>
@@ -491,7 +491,7 @@
             </p>
           {/if}
         {/if}
-        <UtcMonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
+        <MonthForecastAccuracy {locale} provider="openai" backtests={openaiCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && cloudflareCoverage.state !== 'no_connection'}
           {#if cloudflareCoverage.state !== 'ready' && cloudflareCoverage.state !== 'waiting_for_period' &&
             (cloudflareCoverage.state !== 'unavailable' || (!cloudflareUnavailable.length && !cloudflareCoverage.misalignedCurrencies.length))}
@@ -526,7 +526,7 @@
             </p>
           {/if}
         {/if}
-        <UtcMonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
+        <MonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && moonshotCoverage.state !== 'no_connection'}
           <p class="secondary">
             {providerName(locale, 'moonshot')} · {@render reportingPeriod(moonshotCoverage.reportingPeriod)}
@@ -558,6 +558,9 @@
             </p>
           {/if}
         {/if}
+        {#if moonshotCoverage.state !== 'no_connection' && moonshotCoverage.connection}
+          <MonthForecastAccuracy {locale} provider="moonshot" backtests={moonshotCoverage.lastMonthBacktests} />
+        {/if}
         {#if !forecast.truncated && githubCoverage.state !== 'no_connection'}
           {#if githubCoverage.state !== 'ready'}
             <p class="secondary" role="status" data-github-unavailable-currencies={githubCoverage.unavailableCurrencies.join(',') || undefined}>
@@ -581,7 +584,7 @@
             {/if}
           {/if}
         {/if}
-        <UtcMonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
+        <MonthForecastAccuracy {locale} provider="github" backtests={githubCoverage.lastMonthBacktests} />
         {#if !forecast.truncated && openrouterCoverage.state !== 'no_connection'}
           {#if openrouterCoverage.state !== 'ready' &&
             (openrouterCoverage.state !== 'unavailable' ||
@@ -616,6 +619,9 @@
               </p>
             {/if}
           {/if}
+        {/if}
+        {#if openrouterCoverage.state !== 'no_connection' && openrouterCoverage.connection}
+          <MonthForecastAccuracy {locale} provider="openrouter" backtests={openrouterCoverage.lastMonthBacktests} />
         {/if}
         {#if !forecast.truncated && (vercelCoverage.state !== 'no_connection' || vercelScope.selected || vercelScope.invalid)}
           <VercelForecastCoverage {locale} coverage={vercelCoverage} selected={vercelScope.selected} invalid={vercelScope.invalid}

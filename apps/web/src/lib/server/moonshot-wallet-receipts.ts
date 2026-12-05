@@ -45,6 +45,17 @@ export async function moonshotBillingWrites(db: D1Database, job: CollectionJob, 
   const sourceRecordKey = JSON.stringify([moonshotDailyCharge,billingAccountKey,reportedDate]);
   const writes: D1PreparedStatement[] = [];
   if (job.historyDate === undefined) {
+    // The organization response identifies the payer even when both financial sources fail.
+    // last_collected_at also fences a delayed switch after a newer unchanged identity.
+    writes.push(db.prepare(`INSERT INTO moonshot_forecast_payers(connection_id,billing_account_key,currency,observed_at)
+      SELECT c.id,?4,?5,?6 FROM connections c
+      WHERE c.id=?1 AND c.generation=?2 AND c.lease_token=?3 AND c.provider_id='moonshot' AND c.status<>'paused'
+        AND (c.last_collected_at IS NULL OR c.last_collected_at<=?6)
+      ON CONFLICT(connection_id) DO UPDATE SET billing_account_key=excluded.billing_account_key,
+        currency=excluded.currency,observed_at=excluded.observed_at
+      WHERE excluded.observed_at>moonshot_forecast_payers.observed_at AND
+        (excluded.billing_account_key<>moonshot_forecast_payers.billing_account_key OR excluded.currency<>moonshot_forecast_payers.currency)`)
+      .bind(job.connectionId,job.generation,job.leaseToken,billingAccountKey,currency,observedAt));
     writes.push(revokeMismatchedMoonshotPending(db,job,billingAccountKey,currency,observedAt));
   }
   const balanceRows = page.observations.filter(point => point.metricId === 'moonshot.admin_available_balance');

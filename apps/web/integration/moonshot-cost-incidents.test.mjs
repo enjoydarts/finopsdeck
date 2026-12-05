@@ -35,7 +35,18 @@ function workerFixture(entrypoint) {
       constructor(...args) { super(...(args.length ? args : [Date.now()])); }
       static now() { return context.getStore()?.now ?? ActualDate.now(); }
     };
+    const databasesWithClock = new WeakSet();
+    function useFixtureClock(db) {
+      if (databasesWithClock.has(db)) return;
+      const prepare = db.prepare.bind(db);
+      db.prepare = sql => prepare(sql.includes('INSERT INTO issued_forecast_samples') ? sql.replaceAll(
+        "strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        "(SELECT strftime('%Y-%m-%dT%H:%M:%fZ',at_ms/1000.0,'unixepoch') FROM fixture_clock)"
+      ) : sql);
+      databasesWithClock.add(db);
+    }
     const clocked = name => async (event,env,ctx) => {
+      useFixtureClock(env.DB);
       const now = await env.DB.prepare('SELECT at_ms FROM fixture_clock').first('at_ms');
       return context.run({db:env.DB,now}, async () => {
         const result = await worker[name](event,env,ctx);
@@ -309,11 +320,19 @@ test('Moonshot Cron opens one native bill incident per payer day and recovers fr
       assert.deepEqual([current.healthy_days,current.resolved_day],wanted,day);
     };
     await recover('2026-03-03',[1,null]);
+    const moonshotSample = () => DB.prepare(`SELECT forecast_date AS date,source,currency,captured_at AS issuedAt,
+      observed_days AS days,daily_amount AS daily,month_end_amount AS forecast
+      FROM issued_forecast_samples WHERE connection_id=?`).bind(peer.id).first();
+    const issued = await moonshotSample();
+    assert.deepEqual(issued,{date:'2026-03-04',source:'moonshot',currency:'USD',issuedAt:'2026-03-03T23:00:00.000Z',
+      days:3,daily:'30023997516.21998',forecast:'930743923002.81938'});
+
     await runCron('2026-03-03T23:10:00.000Z');
     assert.equal((await incidents())[0].healthy_days,1);
     await collect('2026-03-04T23:00:00.000Z',peer.id);
     await runCron('2026-03-04T23:05:00.000Z');
     assert.equal((await bill(peer.id,'2026-03-04')).amount,null);
+    assert.deepEqual(await moonshotSample(),issued,'the following missing bill leaves the issued estimate unchanged');
     assert.equal((await incidents())[0].resolved_day,null,'an empty report cannot complete recovery');
     await recover('2026-03-05',[1,null]);
     await setBill.bind('global','2026-03-05',null).run();
