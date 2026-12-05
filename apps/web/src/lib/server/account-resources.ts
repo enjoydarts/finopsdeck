@@ -11,7 +11,7 @@ import {
   collectDataForSeoAccount, collectDataForSeoResource, dataForSeoPrefix, listDataForSeoResources,
   collectTelnyxAccountReports, collectTelnyxResourcePage, listTelnyxResources, telnyxBatchSize, telnyxCollectionPrefixes,
   telnyxInventoryPrefixes, telnyxHistoryPrefixes,
-  neonPageSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
+  neonPageSize, neonSnapshotBatchSize, postmarkPageSize, qdrantPageSize, sentryPageSize, supabasePageSize, tursoPageSize
 } from '../../../../../packages/providers/src/index.ts';
 import type { CollectionPage, CollectionResource, Manifest, ResourceMetricRefresh } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
@@ -19,6 +19,7 @@ import { ProviderError } from '../../../../../packages/plugin-sdk/src/types.ts';
 interface AccountResourceCollection {
   prefix: string;
   batchSize: number;
+  historyBatchSize?: number;
   historyResources?: boolean;
   inventoryPrefixes?: readonly string[];
   collectionPrefixes?: readonly string[];
@@ -28,7 +29,7 @@ interface AccountResourceCollection {
     Promise<{resources: CollectionResource[]; observations?:CollectionPage['observations']} &
       Pick<CollectionPage, 'nextCursor'|'sources'|'error'|'retryAt'|'refreshResourceMetrics'|'completedResourcePrefixes'>>;
   collect(manifest: Manifest, credentials: Record<string,string>, ids: readonly string[], observedAt: string,
-    options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string}): Promise<CollectionPage>;
+    options: {date?: string; names?: ReadonlyMap<string,string>; receivedAt?: () => string; scanStartedAt?: string}): Promise<CollectionPage>;
   account?(manifest: Manifest, credentials: Record<string,string>, observedAt: string, options: {date?:string;receivedAt?:()=>string}): Promise<CollectionPage>;
 }
 
@@ -70,7 +71,7 @@ export const accountResourceCollections: ReadonlyMap<string,AccountResourceColle
     inventoryPrefixes:telnyxInventoryPrefixes,collectionPrefixes:telnyxCollectionPrefixes,historyPrefixes:telnyxHistoryPrefixes,
     list:(manifest,credentials,observedAt,cursor,receivedAt)=>listTelnyxResources(manifest,credentials,observedAt,undefined,cursor,receivedAt),
     collect:collectTelnyxResourcePage,account:collectTelnyxAccountReports}],
-  ['neon',{prefix:'project/',batchSize:neonPageSize,
+  ['neon',{prefix:'project/',batchSize:neonSnapshotBatchSize,historyBatchSize:neonPageSize,
     list:(manifest,credentials,observedAt,cursor) => listNeonResources(manifest,credentials,observedAt,undefined,cursor),
     collect:collectNeonResourcePage}],
   ['postmark',{prefix:'server/',batchSize:postmarkPageSize,supports:values => Object.hasOwn(values,'accountToken'),
@@ -93,16 +94,18 @@ export const inventoryCursorPrefix = 'inventory:';
 
 export async function accountResourceBatch(db: D1Database, connectionId: string, settings: AccountResourceCollection, after: string | null, history = false) {
   const prefixes = (history ? settings.historyPrefixes : undefined) ?? settings.collectionPrefixes ?? [settings.prefix];
+  const limit = (history ? settings.historyBatchSize : undefined) ?? settings.batchSize;
   const {results} = await db.prepare(`SELECT resource_id AS id, name FROM collection_resources
     WHERE connection_id = ? AND resource_id > ? AND EXISTS (
       SELECT 1 FROM json_each(?) p WHERE substr(resource_id,1,length(p.value)) = p.value)
-    ORDER BY resource_id LIMIT ?`).bind(connectionId,after ?? '',JSON.stringify(prefixes),settings.batchSize + 1).all<CollectionResource>();
-  const entries = results.slice(0,settings.batchSize).map(({id}) => id);
-  return {entries, names:new Map(results.map(({id,name}) => [id,name])), after:results.length > settings.batchSize ? entries.at(-1)! : null};
+    ORDER BY resource_id LIMIT ?`).bind(connectionId,after ?? '',JSON.stringify(prefixes),limit + 1).all<CollectionResource>();
+  const entries = results.slice(0,limit).map(({id}) => id);
+  return {entries, names:new Map(results.map(({id,name}) => [id,name])), after:results.length > limit ? entries.at(-1)! : null};
 }
 
 export async function collectAccountSnapshot(db: D1Database, connectionId: string, settings: AccountResourceCollection, manifest: Manifest,
-  credentials: Record<string,string>, observedAt: string, cursor: string | null, receivedAt?: () => string): Promise<CollectionPage> {
+  credentials: Record<string,string>, observedAt: string, cursor: string | null, receivedAt?: () => string,
+  scanStartedAt?: string): Promise<CollectionPage> {
   if (!cursor || cursor.startsWith(inventoryCursorPrefix)) {
     const [list, account] = await Promise.allSettled([
       settings.list(manifest,credentials,observedAt,cursor?.slice(inventoryCursorPrefix.length),receivedAt),
@@ -138,7 +141,7 @@ export async function collectAccountSnapshot(db: D1Database, connectionId: strin
   }
   const batch = await accountResourceBatch(db,connectionId,settings,cursor === settings.prefix ? null : cursor);
   if (!batch.entries.length) return {observations:[]};
-  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt});
+  const page = await settings.collect(manifest,credentials,batch.entries,observedAt,{names:batch.names,receivedAt,scanStartedAt});
   return {...page,nextCursor:batch.after ?? undefined};
 }
 

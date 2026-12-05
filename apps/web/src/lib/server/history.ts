@@ -56,10 +56,12 @@ export interface BackfillState {
   status: 'pending' | 'completed' | 'failed' | 'canceled';
   error: string | null;
   afterResource: string | null;
+  neonDayCoverage?: 'covered' | 'empty' | null;
 }
 
-export function getBackfill(db: D1Database, connectionId: string): Promise<BackfillState | null> {
+export function getBackfill(db: D1Database, connectionId: string, includeNeonCoverage = false): Promise<BackfillState | null> {
   return db.prepare(`SELECT next_date AS nextDate, end_date AS endDate, status, last_error AS error, after_resource AS afterResource
+    ${includeNeonCoverage ? ', neon_day_coverage AS neonDayCoverage' : ''}
     FROM connection_backfills WHERE connection_id = ?`).bind(connectionId).first<BackfillState>();
 }
 

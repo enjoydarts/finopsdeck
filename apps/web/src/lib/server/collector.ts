@@ -463,7 +463,8 @@ async function reconcileCollectedVercelBudget(db:D1Database,job:CollectionJob,ta
 
 async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: string }, target: CollectionTarget, receiptClock: () => string) {
   const { DB } = env;
-  const history = await getBackfill(DB, job.connectionId);
+  const neon = target.providerId === 'neon';
+  const history = await getBackfill(DB, job.connectionId,neon);
   if (!history || history.status !== 'pending' || history.nextDate !== job.historyDate) {
     await releaseLease(DB, job.connectionId, job.leaseToken);
     return;
@@ -473,6 +474,10 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   let error: string | null = null;
   let retryAt: number | undefined;
   let afterResource: string | null = null;
+  // Resume pre-upgrade Neon backfills from the start of the unfinished date to establish coverage.
+  const historyCursor = neon && !history.neonDayCoverage ? null : history.afterResource;
+  let neonDayCoverage = historyCursor ? history.neonDayCoverage ?? null : null;
+  let neonCoverageMismatch = false;
   let planRestricted = false;
   let receivedAt = job.observedAt;
   let requestedAt = job.observedAt;
@@ -502,7 +507,7 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
         })) : null;
       if (target.inventoryAt === null && !accountReports) throw new ProviderError(target.lastError === 'unauthorized' ? 'unauthorized' : 'upstream_error');
       if (target.inventoryAt !== null && resourceCollection.historyResources !== false) {
-        const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,history.afterResource,true);
+        const batch = await accountResourceBatch(DB,job.connectionId,resourceCollection,historyCursor,true);
         if (batch.entries.length) page = await resourceCollection.collect(manifest,values,batch.entries,job.observedAt,{date:job.historyDate,names:batch.names});
         afterResource = batch.after;
         if (afterResource) status = 'pending';
@@ -535,9 +540,17 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
     planRestricted = target.providerId !== 'dataforseo' && (page.sources?.some(source => source.restriction === 'plan_required') ?? false) &&
       (!['dnsimple','tavily'].includes(target.providerId) || !page.sources!.some(source => source.status !== 'unavailable'));
     error = planRestricted ? 'plan_required' : page.error ?? null;
+    if (neon && error === null) {
+      const consumption = page.sources?.find(source=>source.id==='consumption')?.status;
+      const coverage = consumption === 'available' ? 'covered' : consumption === 'no_data' ? 'empty' : null;
+      if (coverage && neonDayCoverage && coverage !== neonDayCoverage) {
+        neonCoverageMismatch = true;
+        error = 'upstream_error';
+      } else if (coverage) neonDayCoverage = coverage;
+    }
     const invalidAimlapiDay = target.providerId==='aimlapi' && page.aimlapiModelCostDay?.status==='invalid' &&
       page.sources?.every(source=>source.status==='unavailable');
-    if (planRestricted || invalidAimlapiDay ||
+    if (planRestricted || invalidAimlapiDay || neon && error ||
       target.providerId === 'openai' && (error === 'billing_limit' || error === 'unauthorized')) status = 'failed';
     retryAt = page.retryAt;
   } catch (cause) {
@@ -554,12 +567,12 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
   }
   const openai = target.providerId === 'openai';
   const previousAttempts = openai && afterResource && afterResource !== history.afterResource ? 0 : target.retryCount;
-  const retry = retryDelay(previousAttempts,error,retryAt);
+  const retry = neonCoverageMismatch ? {notBefore:0,count:0} : retryDelay(previousAttempts,error,retryAt);
   const retrying = retry.count > 0 && retry.count <= 3;
-  const recoveredCloudflare = target.providerId === 'cloudflare' && target.retryCount > 0 && error === null;
+  const recoveredDailySource = (target.providerId === 'cloudflare' || neon) && target.retryCount > 0 && error === null;
   if (retrying) {
     status = 'pending';
-    if (!openai) afterResource = history.afterResource;
+    if (!openai) afterResource = historyCursor;
     else afterResource ??= history.afterResource;
   } else if (retry.count > 0) status = 'failed';
   const lease = [job.connectionId,job.generation,job.leaseToken] as const;
@@ -605,11 +618,12 @@ async function runHistoryDay(env: Env, job: CollectionJob & { historyDate: strin
           WHEN ? = 1 AND last_error IN ('rate_limited','upstream_error','timeout') THEN NULL
           WHEN ? = 1 AND ? IS NULL AND last_error IN ('rate_limited','upstream_error') THEN NULL
           ELSE COALESCE(?,last_error) END,
-        after_resource = ?
+        after_resource = ?${neon ? ', neon_day_coverage = ?' : ''}
       WHERE connection_id = ? AND next_date = ? AND status = 'pending'
         AND EXISTS (SELECT 1 FROM connections WHERE id = ? AND generation = ? AND lease_token = ?)
     `).bind(retrying || status === 'failed' || afterResource ? job.historyDate : next,status,
-      recoveredCloudflare ? 1 : 0,openai && history.afterResource ? 1 : 0,error,error,afterResource,job.connectionId,job.historyDate,...lease),
+      recoveredDailySource ? 1 : 0,openai && history.afterResource ? 1 : 0,error,error,afterResource,
+      ...(neon ? [status==='pending' && afterResource ? neonDayCoverage : null] : []),job.connectionId,job.historyDate,...lease),
     DB.prepare(`UPDATE connections SET lease_token = NULL, lease_until = NULL, retry_not_before = ?, retry_count = ?
       WHERE id = ? AND generation = ? AND lease_token = ?`).bind(retry.notBefore,retrying ? retry.count : 0,...lease)
   ]);
@@ -717,7 +731,7 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
       ? await adapter.collect(env, job.connectionId, target.encrypted, values, job.observedAt, undefined,
         target.providerId === 'github' ? snapshotClock : receivedAt,target.cursor??undefined)
       : resourceCollection ? await collectAccountSnapshot(DB,job.connectionId,resourceCollection,findProvider(target.providerId)!,values,
-        target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt)
+        target.providerId === 'dataforseo' ? scanStartedAt : job.observedAt,target.cursor,receivedAt,scanStartedAt)
       : await syncProviderPage(target.providerId,values,{kind:'snapshot',observedAt:job.observedAt,cursor:target.cursor ?? undefined,
         ...(target.providerId === 'cloudflare' && {sourceRetryAt:cloudflareR2SourceRetries(target.sources,now)}),
         receivedAt:['github','vercel','cloudflare'].includes(target.providerId) ? snapshotClock : receivedAt});
@@ -752,7 +766,8 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
     const retry = retryDelay(target.retryCount,code,cause instanceof ProviderError ? cause.retryAt : undefined);
     const retryingContinuation=['getblock','scraperapi'].includes(target.providerId)&&Boolean(target.cursor)&&retry.count>0&&retry.count<=3;
     const inventoryError = resourceCollection && (!target.cursor || target.cursor.startsWith(inventoryCursorPrefix)) && code === 'unauthorized';
-    const sources = mergeCollectionSources(target.cursor ? target.sources : null,sourceEvidence);
+    const sources = mergeCollectionSources(target.cursor ? target.sources : null,sourceEvidence,
+      target.providerId === 'neon' ? 'consumption' : undefined);
     const capabilities = discoverConnectionCapabilities(target.providerId,{observations:[],sources:sourceEvidence});
     await DB.batch([
       ...(inventoryError || sourceEvidence?.length
@@ -785,13 +800,16 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   const normalizeUnlimited = ['turso','mailersend','moonshot','nanogpt','resend'].includes(target.providerId);
   const points = observations.filter(point=>point.quotaLimitKind!=='unlimited' ||
     (!normalizeUnlimited && !/^upstash\.(?:vector|search)_resource_/.test(point.metricId)));
-  const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources);
+  const completeSource = target.providerId === 'neon' ? 'consumption' : undefined;
+  const sources = mergeCollectionSources(target.cursor ? target.sources : null,page.sources,completeSource);
   const openai = target.providerId === 'openai';
   const resumedError = openai && target.cursor && sources
     ? (JSON.parse(sources) as CollectionSource[]).find(source =>
       source.status === 'unavailable' && source.error && source.id !== '/v1/organization/spend_limit')?.error
     : target.cursor ? target.lastError : null;
-  const error = page.error ?? resumedError ?? null;
+  const partitionError = completeSource && sources
+    ? (JSON.parse(sources) as CollectionSource[]).find(source=>source.id===completeSource)?.error : undefined;
+  const error = page.error ?? resumedError ?? partitionError ?? null;
   const previousAttempts = openai && page.nextCursor && page.nextCursor !== target.cursor ? 0 : target.retryCount;
   const retry = retryDelay(previousAttempts,page.error ?? (page.sources?.some(source => source.error === 'rate_limited' && source.retryAt === undefined)
     ? 'rate_limited' : null),page.retryAt);

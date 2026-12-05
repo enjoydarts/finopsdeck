@@ -60,6 +60,7 @@ const sourceLabels: Readonly<Record<string, Readonly<Record<string, SourceLabel>
     'r2-storage':'connections.cloudflareR2StorageSource', 'r2-bandwidth':'connections.cloudflareR2BandwidthSource',
     [cloudflareWorkersAllowanceSource]: 'providers.capabilityQuota' },
   openrouter: { credits: 'providers.capabilityBalance', activity: 'history.analytics' },
+  neon: { consumption: 'history.analytics' },
   posthog: { current_spend: 'history.billing', native_usage: 'history.analytics' },
   github: { [githubPersonalSummarySource]:'history.billing', [githubPersonalCreditsSource]:'history.analytics',
     usage_summary:'history.billing', ai_credit_usage:'history.analytics' },

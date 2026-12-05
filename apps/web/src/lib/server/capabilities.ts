@@ -2,6 +2,7 @@ import { capabilityKeys, type CapabilityReport, type CollectionSource } from '..
 import { verifiedCloudflareWorkersPaidQuotaWindow } from './cloudflare-allowance-evidence.ts';
 
 export type ConnectionCapabilityReport = CapabilityReport;
+const incompletePartitionError: NonNullable<CollectionSource['error']> = 'upstream_error';
 
 export async function loadConnectionCapabilities(db: D1Database, connectionId: string): Promise<ConnectionCapabilityReport | null> {
   const row = await db.prepare(`SELECT p.report, CASE
@@ -31,10 +32,17 @@ export function capabilityWrite(db: D1Database, job: {connectionId:string;genera
     ...(job.historyDate ? [job.historyDate] : []));
 }
 
-export function mergeCollectionSources(previous: string | null, current?: readonly CollectionSource[]) {
+export function mergeCollectionSources(previous: string | null, current?: readonly CollectionSource[], completeSourceId?: string) {
   if (!current) return null;
   const collected = previous ? JSON.parse(previous) as CollectionSource[] : [];
   const byId = new Map(collected.map(source => [source.id, source]));
-  for (const source of current) byId.set(source.id,source);
+  for (const source of current) {
+    const prior = source.id === completeSourceId ? byId.get(source.id) : undefined;
+    if (!source.error && prior?.error) continue;
+    // A source requiring complete coverage cannot combine an empty partition with a covered one.
+    if (!source.error && prior && source.status !== prior.status) {
+      byId.set(source.id,{id:source.id,status:'unavailable',error:incompletePartitionError});
+    } else byId.set(source.id,source);
+  }
   return JSON.stringify([...byId.values()]);
 }

@@ -9,14 +9,27 @@ function single(value: unknown) {
 }
 
 const neonMetrics = new Map<string,string>(neonConsumptionFields.map(([field,id]) => [field,id]))
-export function neonProjectConsumption(project: Record<string,unknown>, ctx: ReadContext, allowEmpty = false): RawMetric[] {
+
+export function neonAiGatewayDegraded(flags: unknown) {
+  if (flags === undefined) return false
+  if (!Array.isArray(flags) || flags.some(flag=>flag !== 'ai_gateway')) throw new ProviderError('invalid_response')
+  return flags.length > 0
+}
+
+function neonDayBoundary(value: unknown) {
+  const normalized = instant(value)
+  if (typeof value === 'string' && /\.\d{3}\d*[1-9]/.test(value)) throw new ProviderError('invalid_response')
+  return normalized
+}
+
+export function neonProjectConsumption(project: Record<string,unknown>, ctx: ReadContext, allowEmpty = false): RawMetric[] | null {
   if (typeof project.project_id !== 'string' || 'project/' + project.project_id !== ctx.resourceId) throw new ProviderError('invalid_response')
-  if (allowEmpty && Array.isArray(project.periods) && !project.periods.length) return []
+  if (allowEmpty && Array.isArray(project.periods) && !project.periods.length) return null
   const period = single(project.periods)
-  if (allowEmpty && Array.isArray(period.consumption) && !period.consumption.length) return []
+  if (allowEmpty && Array.isArray(period.consumption) && !period.consumption.length) return null
   const bucket = single(period.consumption)
   const window = previousUtcDay(ctx.asOf)
-  if (instant(bucket.timeframe_start) !== window.periodStart || instant(bucket.timeframe_end) !== window.periodEnd ||
+  if (neonDayBoundary(bucket.timeframe_start) !== window.periodStart || neonDayBoundary(bucket.timeframe_end) !== window.periodEnd ||
     !Array.isArray(bucket.metrics)) throw new ProviderError('invalid_response')
   const values = new Map<string,unknown>()
   for (const entry of bucket.metrics) {
@@ -31,7 +44,8 @@ export function neonProjectConsumption(project: Record<string,unknown>, ctx: Rea
 }
 
 function neon(report: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
-  return neonProjectConsumption(single(report.projects),ctx)
+  if (neonAiGatewayDegraded(report.degraded_sources)) throw new ProviderError('upstream_error')
+  return neonProjectConsumption(single(report.projects),ctx) ?? []
 }
 
 export const waveAdapters: [string,Adapter][] = [

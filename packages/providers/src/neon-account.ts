@@ -1,11 +1,12 @@
 import {createProviderHttp,instant,object,ProviderError,validateCredentials,type CollectionPage,type CollectionResource,
-  type CollectionSource,type Manifest,type ProviderObservation} from '../../plugin-sdk/src/index.ts'
+  type CollectionSource,type Manifest,type ProviderObservation,type ResourceMetricRefresh} from '../../plugin-sdk/src/index.ts'
 import {observations} from './collectors.ts'
 import {neonConsumptionFields} from './platform-metrics.ts'
-import {neonProject} from './platform-supplemental.ts'
-import {neonProjectConsumption} from './usage-adapters.ts'
+import {neonDeprecatedStorageMetrics,neonProject} from './platform-supplemental.ts'
+import {neonAiGatewayDegraded,neonProjectConsumption} from './usage-adapters.ts'
 
 export const neonPageSize = 4
+export const neonSnapshotBatchSize = 3
 const neonHistoryDays = 60
 const dayMilliseconds = 86_400_000
 const projectIdPattern = /^[a-z0-9-]{1,60}$/
@@ -67,34 +68,69 @@ export async function listNeonResources(manifest: Manifest, credentials: Record<
   return {resources,nextCursor:next}
 }
 
-// https://neon.com/docs/reference/api/consumption/get-consumption-history-per-project-v2 (checked 2026-11-30)
+type NeonRead = {points:ProviderObservation[];subscription?:unknown;failure?:ProviderError;refresh?:ResourceMetricRefresh;coveredDay?:boolean}
+
+// https://neon.com/docs/reference/api/consumption/get-consumption-history-per-project-v2 (checked 2026-12-06)
 async function readConsumption(manifest: Manifest, credentials: Record<string,string>, resourceIds: readonly string[],
-  asOf: string, observedAt: string, fetcher: typeof fetch): Promise<ProviderObservation[]> {
+  asOf: string, observedAt: string, fetcher: typeof fetch, maxPages: number): Promise<NeonRead> {
   const params = new URLSearchParams({
     granularity:'daily',org_id:credentials.organizationId!,project_ids:resourceIds.map(id => id.slice(8)).join(','),
     metrics:neonConsumptionFields.map(([field]) => field).join(',')
   })
-  const payload = object(await createProviderHttp(manifest,{
-    auth:'bearer',path:consumptionPath + '?' + params,window:'previous_utc_day_from_to'
-  },credentials,fetcher,undefined,asOf).get())
-  if (!Array.isArray(payload.projects) || payload.projects.length > resourceIds.length) throw new ProviderError('invalid_response')
-  const expected = new Set(resourceIds)
+  const remaining = new Set(resourceIds)
+  const cursors = new Set<string>()
   const points: ProviderObservation[] = []
-  for (const raw of payload.projects) {
-    const row = object(raw)
-    if (typeof row.project_id !== 'string') throw new ProviderError('invalid_response')
-    const resourceId = 'project/' + row.project_id
-    if (!expected.delete(resourceId)) throw new ProviderError('invalid_response')
-    const ctx = {manifest,resourceId,asOf}
-    const values = neonProjectConsumption(row,ctx,true)
-    if (values.length) points.push(...observations(ctx,values).map(point => ({...point,observedAt})))
+  let exactDays = 0
+  let degraded = false
+  let continued = false
+  for (let index = 0; index < maxPages; index++) {
+    try {
+      const payload = object(await createProviderHttp(manifest,{
+        auth:'bearer',path:consumptionPath + '?' + params,window:'previous_utc_day_from_to'
+      },credentials,fetcher,undefined,asOf).get())
+      if (!Array.isArray(payload.projects) || payload.projects.length > remaining.size) throw new ProviderError('invalid_response')
+      const aiUnavailable = neonAiGatewayDegraded(payload.degraded_sources)
+      const ids = new Set<string>()
+      const decoded = payload.projects.map(raw=>{
+        const row = object(raw)
+        if (typeof row.project_id !== 'string') throw new ProviderError('invalid_response')
+        const resourceId = 'project/' + row.project_id
+        if (!remaining.has(resourceId) || ids.has(resourceId)) throw new ProviderError('invalid_response')
+        ids.add(resourceId)
+        const ctx = {manifest,resourceId,asOf}
+        const values = neonProjectConsumption(row,ctx,true)
+        const measured = values?.filter(([key])=>!aiUnavailable || !key.startsWith('ai_gateway_')) ?? []
+        const points = measured.length ? observations(ctx,measured).map(point=>({...point,observedAt})) : []
+        return {resourceId,exactDay:values!==null,points}
+      })
+      const cursor = decoded.length === remaining.size || payload.pagination == null ? undefined : object(payload.pagination).cursor
+      if (cursor != null && cursor !== '' && (typeof cursor !== 'string' || !cursorPattern.test(cursor) || cursors.has(cursor))) {
+        throw new ProviderError('invalid_response')
+      }
+      for (const row of decoded) {
+        remaining.delete(row.resourceId)
+        if (row.exactDay) exactDays++
+        points.push(...row.points)
+      }
+      degraded ||= aiUnavailable
+      if (typeof cursor !== 'string' || !cursor) break
+      cursors.add(cursor)
+      params.set('cursor',cursor)
+      continued = true
+      if (index + 1 === maxPages) return {points,failure:new ProviderError('upstream_error')}
+    } catch (cause) {
+      // An initial 403 can be a plan restriction; a continuation has already proven access to the source.
+      if (!continued || !(cause instanceof ProviderError)) throw cause
+      return {points,failure:cause}
+    }
   }
-  return points
+  const short = remaining.size > 0 && remaining.size < resourceIds.length || exactDays > 0 && exactDays < resourceIds.length
+  return degraded || short ? {points,failure:new ProviderError('upstream_error')} : {points,coveredDay:exactDays===resourceIds.length}
 }
 
 // https://neon.com/docs/reference/api/projects/get-project (checked 2026-11-30)
 async function readProject(manifest: Manifest, credentials: Record<string,string>, resourceId: string,
-  asOf: string, fetcher: typeof fetch) {
+  asOf: string, fetcher: typeof fetch): Promise<NeonRead> {
   const endpoint = {auth:'bearer',path:projectPath + '/' + resourceId.slice(8)} as const
   const payload = object(await createProviderHttp(manifest,endpoint,credentials,fetcher,undefined,asOf).get())
   const project = object(payload.project)
@@ -104,7 +140,7 @@ async function readProject(manifest: Manifest, credentials: Record<string,string
   const owner = project.owner
   const subscription = project.org_id === credentials.organizationId && owner && typeof owner === 'object' && 'subscription_type' in owner
     ? owner.subscription_type : undefined
-  return {points:values.length ? observations(ctx,values) : [],subscription}
+  return {points:values.length ? observations(ctx,values) : [],subscription,refresh:{resourceId,metricIds:neonDeprecatedStorageMetrics}}
 }
 
 // GET /organizations/{org_id} returns the organization's display plan (e.g. free, launch, scale).
@@ -116,14 +152,15 @@ async function isFreeOrganization(manifest: Manifest, credentials: Record<string
 
 /** Read the authorized organization projects in the supplied partition. Daily history uses just the bulk endpoint. */
 export async function collectNeonResourcePage(manifest: Manifest, credentials: Record<string,string>, resourceIds: readonly string[],
-  observedAt: string, options: {date?:string; fetcher?:typeof fetch} = {}): Promise<CollectionPage> {
+  observedAt: string, options: {date?:string; scanStartedAt?:string; fetcher?:typeof fetch} = {}): Promise<CollectionPage> {
   const account = neonAccountCredentials(manifest,credentials)
   const now = instant(observedAt,true)
   if (resourceIds.length > neonPageSize || new Set(resourceIds).size !== resourceIds.length ||
     resourceIds.some(id => !id.startsWith('project/') || !projectIdPattern.test(id.slice(8)))) throw new ProviderError('invalid_response')
   if (!resourceIds.length) return {observations:[]}
-  const {date,fetcher = fetch} = options
-  let asOf = now
+  const {date,scanStartedAt,fetcher = fetch} = options
+  let asOf = scanStartedAt === undefined ? now : instant(scanStartedAt,true)
+  if (asOf > now) throw new ProviderError('invalid_timestamp')
   if (date !== undefined) {
     const start = instant(date + 'T00:00:00Z',true)
     asOf = new Date(Date.parse(start) + dayMilliseconds).toISOString()
@@ -131,20 +168,29 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
     if (date < neonHistoryFloor(Date.parse(now))) return {observations:[]}
   }
 
-  // Four project-detail reads and one bulk consumption read fit the runtime's simultaneous connection limits.
+  // The normal snapshot batch fits three details and up to three Consumption V2 reads.
+  const maxPages = date === undefined ? Math.min(resourceIds.length,2*neonSnapshotBatchSize-resourceIds.length) : resourceIds.length
   const [consumption,...projects] = await Promise.allSettled([
-    readConsumption(manifest,account,resourceIds,asOf,now,fetcher).then(points => ({points,subscription:undefined})),
+    readConsumption(manifest,account,resourceIds,asOf,now,fetcher,maxPages),
     ...(date === undefined ? resourceIds.map(id => readProject(manifest,account,id,now,fetcher)) : [])
   ])
   const results = [consumption,...projects]
   const points: ProviderObservation[] = []
   const sources: CollectionSource[] = []
+  const refreshResourceMetrics: ResourceMetricRefresh[] = []
   let retryAt = 0
   for (const [i,result] of results.entries()) {
     const id = i === 0 ? 'consumption' : resourceIds[i - 1]!
     if (result.status === 'fulfilled') {
       points.push(...result.value.points)
-      sources.push({id,status:result.value.points.length ? 'available' : 'no_data'})
+      if (result.value.refresh) refreshResourceMetrics.push(result.value.refresh)
+      const failure = result.value.failure
+      if (failure) {
+        if (failure.retryAt) retryAt = Math.max(retryAt,failure.retryAt)
+        sources.push({id,status:'unavailable',error:failure.code})
+      } else {
+        sources.push({id,status:result.value.points.length || result.value.coveredDay ? 'available' : 'no_data'})
+      }
     } else {
       if (i === 0 && result.reason instanceof ProviderError && result.reason.httpStatus === 403) {
         const plans = new Set(projects.flatMap(project => project.status === 'fulfilled' && typeof project.value.subscription === 'string' &&
@@ -167,13 +213,14 @@ export async function collectNeonResourcePage(manifest: Manifest, credentials: R
     }
   }
   const error = sources.find(source => source.error)?.error
-  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {})}
+  return {observations:points,sources,...(error ? {error} : {}),...(retryAt ? {retryAt} : {}),
+    ...(refreshResourceMetrics.length ? {refreshResourceMetrics} : {})}
 }
 
 export async function collectNeonAccountPage(manifest: Manifest, credentials: Record<string,string>, observedAt: string,
   fetcher: typeof fetch, cursor?: string, date?: string): Promise<CollectionPage> {
-  // This SDK entry point includes inventory in the same six-request budget as the reads and possible plan lookup.
-  const limit = date === undefined ? neonPageSize - 1 : neonPageSize
+  // Combined SDK calls also spend one request on discovery. Two snapshot projects fit both reads per project.
+  const limit = date === undefined ? neonSnapshotBatchSize - 1 : neonPageSize
   const inventory = await listNeonResources(manifest,credentials,observedAt,fetcher,cursor,limit)
   const page = await collectNeonResourcePage(manifest,credentials,inventory.resources.map(({id}) => id),observedAt,{date,fetcher})
   return {...page,...inventory,sources:[{id:'inventory',status:inventory.resources.length ? 'available' : 'no_data'},...(page.sources ?? [])]}

@@ -79,7 +79,6 @@ test('Neon Free project usage survives a history permission denial', async () =>
       consumption_period_end:'2026-12-01T00:00:00Z',settings:{quota:{active_time_seconds:0,compute_time_seconds:360000}}}})
     : new Response(null,{status:403}))
   assert.deepEqual(points.map(row=>[row.metricId,row.value,row.periodEnd]),[
-    ['neon.current_synthetic_storage_bytes','2048',undefined],
     ['neon.branch_storage_limit_bytes','1073741824',undefined],
     ['neon.billing_period_data_transfer_bytes','0','2026-12-01T00:00:00.000Z'],
     ['neon.billing_period_compute_unit_seconds','90','2026-12-01T00:00:00.000Z'],

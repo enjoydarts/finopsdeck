@@ -25,6 +25,11 @@ function optionalFields(
   return fields.flatMap(([field,id]): RawMetric[] => row[field] == null ? [] : [[id,row[field],details]])
 }
 
+const neonDeprecatedStorageKeys = new Set(['current_synthetic_storage_bytes','billing_period_storage_byte_hours'])
+export const neonDeprecatedStorageMetrics = [...neonDeprecatedStorageKeys].map(key=>'neon.' + key)
+const neonSnapshotGauges = neonProjectGaugeFields.filter(([,key])=>!neonDeprecatedStorageKeys.has(key))
+const neonSnapshotUsage = neonProjectUsageFields.filter(([,key])=>!neonDeprecatedStorageKeys.has(key))
+
 export function neonProject(row: Record<string,unknown>, ctx: ReadContext): RawMetric[] {
   const project = object(row.project)
   if (typeof project.id !== 'string' || 'project/' + project.id !== ctx.resourceId) throw new ProviderError('invalid_response')
@@ -34,7 +39,8 @@ export function neonProject(row: Record<string,unknown>, ctx: ReadContext): RawM
     const periodEnd = instant(project.consumption_period_end)
     if (periodStart <= ctx.asOf && ctx.asOf < periodEnd) period = {periodStart,periodEnd,resetAt:periodEnd}
   }
-  const metrics = [...optionalFields(project,neonProjectGaugeFields),...optionalFields(project,neonProjectUsageFields,period)]
+  // The current project schema returns zero for the retired storage fields regardless of usage.
+  const metrics = [...optionalFields(project,neonSnapshotGauges),...optionalFields(project,neonSnapshotUsage,period)]
   const quota = project.settings == null ? undefined : object(project.settings).quota
   if (quota != null) {
     for (const [key,value] of optionalFields(object(quota),neonProjectQuotaFields)) {

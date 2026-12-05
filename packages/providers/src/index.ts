@@ -16,8 +16,8 @@ import { isCostObservation } from './observations.ts'
 import { organizationBilling } from './organization-billing.ts'
 import { expansionAdapters } from '../expansion/adapters.ts'
 import { collectReports, type CollectionReport } from './collection-reports.ts'
-import {collectNeonAccountPage,neonAccountCredentials,neonHistoryFloor,neonResourceManifest} from './neon-account.ts'
-export {collectNeonResourcePage,listNeonResources,neonPageSize} from './neon-account.ts'
+import {collectNeonAccountPage,collectNeonResourcePage,neonAccountCredentials,neonHistoryFloor} from './neon-account.ts'
+export {collectNeonResourcePage,listNeonResources,neonPageSize,neonSnapshotBatchSize} from './neon-account.ts'
 import {collectQdrantAccountPage,collectQdrantAccountReports,qdrantResourceManifest} from './qdrant-account.ts'
 export {listQdrantResources,collectQdrantResourcePage,collectQdrantAccountReports,qdrantPageSize} from './qdrant-account.ts'
 import {collectSupabaseAccountPage,supabaseResourceManifest} from './supabase-account.ts'
@@ -334,12 +334,16 @@ export async function collectProviderPage(id: string, credentials: Record<string
   if (id==='brevo') return collectBrevoPage(plugin.manifest,credentials,now,fetcher,undefined,receivedAt,undefined,cursor)
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
   if (id === 'cloudflare') return collectCloudflarePage(plugin,credentials,now,cursor,fetcher,receivedAt,sourceRetryAt)
-  if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+  if (id === 'neon') {
+    if (!Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectNeonResourcePage(plugin.manifest,credentials,['project/' + credentials.projectId],now,{fetcher})
+  }
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountPage(plugin.manifest,credentials,now,fetcher,cursor)
   if (id === 'supabase' && !Object.hasOwn(credentials,'projectId')) return collectSupabaseAccountPage(plugin.manifest,credentials,now,fetcher,cursor,receivedAt)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(plugin.manifest,credentials,now,fetcher,cursor,undefined,receivedAt)
-  const manifest = id === 'neon' ? neonResourceManifest(plugin.manifest) : id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
+  const manifest = id === 'upstash' ? upstashResourceManifest(plugin.manifest) :
     id === 'supabase' ? supabaseResourceManifest(plugin.manifest) : id === 'qdrant' ? qdrantResourceManifest(plugin.manifest) :
     id === 'turso' ? tursoResourceManifest(plugin.manifest) : plugin.manifest
   const adapter = providerAdapter(id)
@@ -515,7 +519,11 @@ export async function collectProviderHistory(
     return collectBrevoPage(declared,credentials,now,fetcher,date,receivedAt)
   }
   if (usesProjectInventory(id,credentials)) return collectProjectInventoryPage(id,declared,credentials,now,fetcher,cursor,date,receivedAt)
-  if (id === 'neon' && !Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
+  if (id === 'neon') {
+    if (!Object.hasOwn(credentials,'projectId')) return collectNeonAccountPage(declared,credentials,now,fetcher,cursor,date)
+    if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
+    return collectNeonResourcePage(declared,credentials,['project/' + credentials.projectId],now,{date,fetcher})
+  }
   if (id === 'upstash' && !Object.hasOwn(credentials,'databaseId')) return collectUpstashAccountPage(declared,credentials,now,fetcher,cursor,date)
   if (id === 'turso' && !Object.hasOwn(credentials,'databaseId')) return collectTursoInventoryPage(declared,credentials,now,fetcher,cursor,date)
   if (cursor !== undefined) throw new ProviderError('unsupported_cursor')
@@ -543,7 +551,7 @@ export async function collectProviderHistory(
     return billing.collect(declared,credentials,now,fetcher,date,receivedAt)
   }
   if (id === 'qdrant' && !Object.hasOwn(credentials,'clusterId')) return collectQdrantAccountReports(declared,credentials,now,{date,fetcher})
-  const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) : id === 'neon' ? neonResourceManifest(declared) :
+  const manifest = id === 'qdrant' ? qdrantResourceManifest(declared) :
     id === 'upstash' ? upstashResourceManifest(declared) :
     id === 'turso' ? tursoResourceManifest(declared) : declared
   const isMonthEnd = end.slice(8,10) === '01'
@@ -641,7 +649,7 @@ export async function collectProvider(id: string, credentials: Record<string,str
       return [...page.observations,...next.observations]
     }
     if (id === 'vercel' && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt,undefined,page.sources)
-    if (['aws','bulksms','circleci','civo','cloudconvert','convertapi','hanzo','mailgun','nanogpt'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
+    if (['aws','bulksms','circleci','civo','cloudconvert','convertapi','hanzo','mailgun','nanogpt','neon'].includes(id) && !page.observations.length && page.error) throw new ProviderError(page.error,page.retryAt)
     return page.observations
   }
 

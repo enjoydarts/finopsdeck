@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFileSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
-import {collectProviderPage,findProvider,syncProviderPage} from '../src/index.ts'
+import {collectProviderHistory,collectProviderPage,findProvider,syncProviderPage} from '../src/index.ts'
 import {collectNeonResourcePage,listNeonResources} from '../src/neon-account.ts'
 
 const asOf = '2026-11-30T16:00:00.000Z'
@@ -43,7 +43,7 @@ test('Neon discovers each organization project across bounded inventory pages an
       assert.equal(url.searchParams.get('to'),'2026-11-30T00:00:00.000Z')
       return response({projects:[...ids].reverse().map(id => usage(id,'2026-11-29',id === 'first-project' ? 0 : 7))})
     }
-    return response({project:{...project(url.pathname.split('/').at(-1)!),synthetic_storage_size:17}})
+    return response({project:{...project(url.pathname.split('/').at(-1)!),history_retention_seconds:17}})
   }
   // The application's sync entry point upgrades saved single-project connections to the full organization.
   const first = await syncProviderPage('neon',{...credentials,projectId:'legacy-project'}, {kind:'snapshot',observedAt:asOf},fetcher)
@@ -63,11 +63,11 @@ test('eligible Neon usage fields remain scoped when Free-plan consumption endpoi
   const page = await collectProviderPage('neon',credentials,asOf,undefined,async input => {
     const path = new URL(String(input)).pathname
     if (path === '/api/v2/projects') return response({projects:[project('one')]})
-    if (path === '/api/v2/projects/one') return response({project:{...project('one'),synthetic_storage_size:0}})
+    if (path === '/api/v2/projects/one') return response({project:{...project('one'),history_retention_seconds:0}})
     return new Response(null,{status:403})
   })
   assert.deepEqual(page.observations.map(point => [point.resourceId,point.metricId,point.value]),[
-    ['project/one','neon.current_synthetic_storage_bytes','0']
+    ['project/one','neon.history_retention_seconds','0']
   ])
   assert.deepEqual(page.sources?.find(source => source.id === 'consumption'),{id:'consumption',status:'unavailable',error:'unauthorized'})
 })
@@ -137,7 +137,7 @@ test('Neon retains successful gauges and the latest retry deadline from rate-lim
   const page = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
     fetcher:async input => {
       const path = new URL(String(input)).pathname
-      if (path.endsWith('/two')) return response({project:{...project('two'),synthetic_storage_size:7}})
+      if (path.endsWith('/two')) return response({project:{...project('two'),history_retention_seconds:7}})
       return new Response(null,{status:429,headers:{'Retry-After':path.endsWith('/one') ? later : 'Sat, 01 Dec 2029 08:00:00 GMT'}})
     }
   })
@@ -169,7 +169,7 @@ test('a paid-history 403 is expected only with matching Free plan evidence', asy
     const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{fetcher:async input => {
       const path = new URL(String(input)).pathname
       paths.push(path)
-      if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:subscription},synthetic_storage_size:0}})
+      if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:subscription},history_retention_seconds:0}})
       return new Response(null,{status})
     }})
     assert.equal(paths.length,2)
@@ -205,7 +205,7 @@ test('Neon checks organization plan once after an ambiguous history 403 and veri
 test('a confirmed Free organization leaves independent project failures visible', async () => {
   const page = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{fetcher:async input => {
     const path = new URL(String(input)).pathname
-    if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:'free_v3'},synthetic_storage_size:12}})
+    if (path.endsWith('/one')) return response({project:{...project('one'),owner:{subscription_type:'free_v3'},history_retention_seconds:12}})
     if (path.endsWith('/two')) return new Response(null,{status:503})
     return new Response(null,{status:403})
   }})
@@ -224,9 +224,186 @@ test('Neon snapshot including inventory and plan confirmation stays within its r
     }
     if (url.pathname.endsWith('/organizations/' + credentials.organizationId)) return response({id:credentials.organizationId,plan:'free'})
     if (url.pathname.includes('/consumption_history/')) return new Response(null,{status:403})
-    return response({project:{...project(url.pathname.split('/').at(-1)!),synthetic_storage_size:1}})
+    return response({project:{...project(url.pathname.split('/').at(-1)!),history_retention_seconds:1}})
   })
   assert.ok(requests <= manifest().jobs[0]!.maxRequests)
   assert.ok(page.observations.length > 0)
   assert.equal(page.error,undefined)
+})
+
+test('Neon follows Consumption V2 cursors without changing the project, metric, or UTC date filters', async () => {
+  const urls: URL[] = []
+  const ids = ['project/one','project/two','project/three','project/four']
+  const cursor = 'next+/?&part=1'
+  const result = await collectNeonResourcePage(manifest(),credentials,ids,asOf,{
+    date:'2026-11-20',fetcher:async input => {
+      const url = new URL(String(input))
+      urls.push(url)
+      const select = url.searchParams.get('cursor')
+      assert.equal(select,urls.length===1 ? null : cursor)
+      return select === null
+        ? response({projects:[usage('two','2026-11-20',0),usage('one','2026-11-20',1)],pagination:{cursor}})
+        : response({projects:[usage('three','2026-11-20',2),usage('four','2026-11-20',3)],pagination:{cursor:'after-last'}})
+    }
+  })
+  assert.equal(result.error,undefined)
+  assert.deepEqual(result.sources,[{id:'consumption',status:'available'}])
+  assert.deepEqual(result.observations.map(row=>[row.resourceId,row.value]),[
+    ['project/two','0'],['project/one','1'],['project/three','2'],['project/four','3']
+  ])
+  assert.equal(urls.length,2)
+  for (const url of urls) {
+    assert.equal(url.origin,'https://console.neon.tech')
+    assert.equal(url.searchParams.get('org_id'),credentials.organizationId)
+    assert.equal(url.searchParams.get('project_ids'),'one,two,three,four')
+    assert.equal(url.searchParams.get('granularity'),'daily')
+    assert.equal(url.searchParams.get('from'),'2026-11-20T00:00:00.000Z')
+    assert.equal(url.searchParams.get('to'),'2026-11-21T00:00:00.000Z')
+    assert.equal(url.searchParams.get('metrics'),urls[0]!.searchParams.get('metrics'))
+    assert.equal(url.searchParams.get('metrics')?.split(',').length,20)
+  }
+})
+
+test('Neon keeps previously verified project readings on short, invalid, or rate-limited continuation', async () => {
+  const retryAt = 'Sat, 01 Dec 2029 08:01:30 GMT'
+  for (const [expected, continuation] of [
+    ['upstream_error',()=>response({projects:[]})],
+    ['unauthorized',()=>new Response(null,{status:403})],
+    ['rate_limited',()=>new Response(null,{status:429,headers:{'Retry-After':retryAt}})],
+    ['invalid_response',()=>response({projects:[usage('one','2026-11-20',99)]})],
+    ['invalid_response',()=>response({projects:[usage('two','2026-11-20',99)],pagination:{cursor:'next'}})]
+  ] as const) {
+    let reads = 0
+    const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two','project/three'],asOf,{
+      date:'2026-11-20',fetcher:async () => ++reads===1
+        ? response({projects:[usage('one','2026-11-20',0)],pagination:{cursor:'next'}}) : continuation()
+    })
+    assert.equal(reads,2)
+    assert.equal(result.error,expected)
+    assert.equal(result.retryAt,expected==='rate_limited' ? Date.parse(retryAt) : undefined)
+    assert.deepEqual(result.observations.map(row=>[row.resourceId,row.value]),[['project/one','0']])
+    assert.deepEqual(result.sources,[{id:'consumption',status:'unavailable',error:expected}])
+  }
+})
+
+test('Neon marks missing projects and missing day buckets separately from valid empty metrics', async () => {
+  const nonempty = usage('one','2026-11-20',0)
+  const empty = usage('two','2026-11-20',0)
+  empty.periods[0]!.consumption[0]!.metrics = []
+  for (const [projects,status,error] of [
+    [[nonempty,empty],'available',undefined],
+    [[nonempty,{project_id:'two',periods:[]}],'unavailable','upstream_error'],
+    [[nonempty],'unavailable','upstream_error'],
+    [[],'no_data',undefined]
+  ] as const) {
+    const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+      date:'2026-11-20',fetcher:async () => response({projects})
+    })
+    assert.equal(result.error,error)
+    assert.equal(result.sources?.[0]?.status,status)
+    assert.deepEqual(result.observations.map(row=>[row.resourceId,row.value]),projects.length ? [['project/one','0']] : [])
+  }
+})
+
+test('Neon reports a degraded AI Gateway source while keeping independent project metrics', async () => {
+  const row = usage('one','2026-11-20',17)
+  row.periods[0]!.consumption[0]!.metrics.push({metric_name:'ai_gateway_input_tokens',value:0})
+  const page = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{
+    date:'2026-11-20',fetcher:async () => response({projects:[row],degraded_sources:['ai_gateway']})
+  })
+  assert.equal(page.error,'upstream_error')
+  assert.deepEqual(page.sources,[{id:'consumption',status:'unavailable',error:'upstream_error'}])
+  assert.deepEqual(page.observations.map(row=>[row.metricId,row.value]),[['neon.compute_unit_seconds','17']])
+})
+
+test('a Neon snapshot with short consumption pages does not exceed the six-read job budget', async () => {
+  let reads = 0
+  let page = 0
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two','project/three','project/four'],asOf,{
+    fetcher:async input => {
+      reads++
+      const path = new URL(String(input)).pathname
+      if (path.includes('/consumption_history/')) {
+        page++
+        return response({projects:[usage(page===1 ? 'one' : 'two','2026-11-29',page)],pagination:{cursor:'continue-'+page}})
+      }
+      return response({project:{...project(path.split('/').at(-1)!),history_retention_seconds:1}})
+    }
+  })
+  assert.equal(reads,6)
+  assert.equal(result.error,'upstream_error')
+  assert.equal(result.observations.length,6)
+})
+
+test('Neon history rejects a sub-millisecond mismatch in the UTC day bounds', async () => {
+  const row = usage('one','2026-11-20',12)
+  row.periods[0]!.consumption[0]!.timeframe_end = '2026-11-21T00:00:00.000001Z'
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one'],asOf,{
+    date:'2026-11-20',fetcher:async () => response({projects:[row]})
+  })
+  assert.equal(result.error,'invalid_response')
+  assert.deepEqual(result.observations,[])
+})
+
+test('deprecated Neon storage placeholders do not replace measured usage or a real zero', async () => {
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+    fetcher:async input => {
+      const path = new URL(String(input)).pathname
+      if (path.includes('/consumption_history/')) return response({projects:[]})
+      if (path.endsWith('/two')) return new Response(null,{status:503})
+      return response({project:{...project('one'),synthetic_storage_size:0,data_storage_bytes_hour:0,history_retention_seconds:0,
+        consumption_period_start:'2026-11-01T00:00:00Z',consumption_period_end:'2026-12-01T00:00:00Z'}})
+    }
+  })
+  assert.deepEqual(result.observations.map(row=>[row.metricId,row.value]),[['neon.history_retention_seconds','0']])
+  assert.deepEqual(result.refreshResourceMetrics,[{resourceId:'project/one',metricIds:[
+    'neon.current_synthetic_storage_bytes','neon.billing_period_storage_byte_hours'
+  ]}])
+  assert.equal(result.error,'upstream_error')
+})
+
+test('Neon snapshot continuations use the scan day and retain the actual later observation time', async () => {
+  const receivedAt = '2026-11-30T00:01:00.000Z'
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one'],receivedAt,{
+    scanStartedAt:'2026-11-29T23:59:00.000Z',fetcher:async input => {
+      const url = new URL(String(input))
+      if (!url.pathname.includes('/consumption_history/')) {
+        return response({project:{...project('one'),consumption_period_start:'2026-11-30T00:00:00Z',
+          consumption_period_end:'2026-12-30T00:00:00Z',compute_time_seconds:2}})
+      }
+      assert.equal(url.searchParams.get('from'),'2026-11-28T00:00:00.000Z')
+      assert.equal(url.searchParams.get('to'),'2026-11-29T00:00:00.000Z')
+      return response({projects:[usage('one','2026-11-28',7)]})
+    }
+  })
+  assert.deepEqual(result.observations.map(row=>[row.metricId,row.periodStart,row.observedAt]),[
+    ['neon.compute_unit_seconds','2026-11-28T00:00:00.000Z',receivedAt],
+    ['neon.billing_period_compute_unit_seconds','2026-11-30T00:00:00.000Z',receivedAt]
+  ])
+})
+
+test('when Neon returns every exact day bucket, omitted metric values do not make another partition incomplete', async () => {
+  const rows = ['one','two'].map(id => usage(id,'2026-11-20',0))
+  for (const row of rows) row.periods[0]!.consumption[0]!.metrics = []
+  const result = await collectNeonResourcePage(manifest(),credentials,['project/one','project/two'],asOf,{
+    date:'2026-11-20',fetcher:async () => response({projects:rows})
+  })
+  assert.deepEqual(result.observations,[])
+  assert.deepEqual(result.sources,[{id:'consumption',status:'available'}])
+})
+
+test('a legacy project-scoped Neon SDK call uses the same degraded-source validation', async () => {
+  const scoped = {...credentials,projectId:'one'}
+  const fetcher: typeof fetch = async input => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/one')) return response({project:{...project('one'),history_retention_seconds:0}})
+    const row = usage('one',url.searchParams.get('from')!.slice(0,10),17)
+    row.periods[0]!.consumption[0]!.metrics.push({metric_name:'ai_gateway_input_tokens',value:0})
+    return response({projects:[row],degraded_sources:['ai_gateway']})
+  }
+  const snapshot = await collectProviderPage('neon',scoped,asOf,undefined,fetcher)
+  const history = await collectProviderHistory('neon',scoped,'2026-11-20',asOf,fetcher)
+  assert.deepEqual(snapshot.observations.map(row=>row.metricId),['neon.compute_unit_seconds','neon.history_retention_seconds'])
+  assert.deepEqual(history.observations.map(row=>row.metricId),['neon.compute_unit_seconds'])
+  for (const result of [snapshot,history]) assert.equal(result.error,'upstream_error')
 })
