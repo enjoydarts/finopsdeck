@@ -7142,6 +7142,9 @@
             "minimum": 1,
             "maximum": 3
           },
+          "backtest": {
+            "$ref": "#/components/schemas/CloudflareNativeCycleBacktest"
+          },
           "rows": {
             "type": "array",
             "items": {
@@ -7221,6 +7224,91 @@
               },
               "additionalProperties": false
             }
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloudflareNativeCycleBacktest": {
+        "type": "object",
+        "required": [
+          "periodStart",
+          "periodEnd",
+          "issuedAt",
+          "requiresClosingReview",
+          "rows"
+        ],
+        "properties": {
+          "periodStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requiresClosingReview": {
+            "type": "boolean"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "forecast",
+                "actual",
+                "absoluteError",
+                "actualAsOf"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "ISO currency code in which the amount was reported."
+                },
+                "forecast": {
+                  "$ref": "#/components/schemas/Money"
+                },
+                "actual": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "absoluteError": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "actualAsOf": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Latest included observation time for the actual in this currency."
+                }
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 16
           }
         },
         "additionalProperties": false

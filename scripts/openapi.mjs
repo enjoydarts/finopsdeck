@@ -219,10 +219,15 @@ const cloudflareForecastCoverage = object({
   subscriptionScopeUnavailableCurrencies:{ ...array(currency),
     description: 'Original currencies with unconfirmed subscription coverage or a changing subscription set in the reporting month.' }
 },Object.keys(cloudflareForecastFields));
+const cloudflareNativeCycleBacktest = object({
+  periodStart:utc,periodEnd:utc,issuedAt:utc,requiresClosingReview:binary,
+  rows:{...array(object({currency,forecast:ref('Money'),actual:nullable(ref('Money')),absoluteError:nullable(ref('Money')),
+    actualAsOf:{...nullable(utc),description:'Latest included observation time for the actual in this currency.'}})),maxItems:16}
+});
 const cloudflareNativeCycleForecast = object({
   state:choices('not_covered','no_subscription','unconfirmed_period','different_periods','ready','waiting_for_history'),
   connection:object({id:text,label:text}),checkedAt:utc,periodStart:utc,periodEnd:utc,expectedThrough:utc,
-  subscriptionCount:integers(1,3),
+  subscriptionCount:integers(1,3),backtest:ref('CloudflareNativeCycleBacktest'),
   rows:array(object({
     currency,observedDays:integers(0,35),observed:nullable(ref('Money')),forecast:nullable(ref('Money')),
     scenarioRange:nullable(object({low:ref('Money'),high:ref('Money')})),
@@ -788,6 +793,7 @@ const schema = {
   AimlapiForecastCoverage: aimlapiForecastCoverage,
   CloudflareForecastCoverage: cloudflareForecastCoverage,
   CloudflareNativeCycleForecast: cloudflareNativeCycleForecast,
+  CloudflareNativeCycleBacktest: cloudflareNativeCycleBacktest,
   GitHubForecastCoverage:githubForecastCoverage,
   FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,

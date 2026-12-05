@@ -175,10 +175,12 @@ function billableRows(value: unknown) {
   return payload.result.map(object)
 }
 
-export function cloudflareOpeningBilledAmounts(value: unknown, accountId: string, periodStart: string, through: string,
-  subscriptionIds: readonly string[]): {currency:string;amount:string;adjustment?:true}[] {
-  const first = preciseInstant(periodStart)!
-  const last = preciseInstant(through)!
+export function cloudflareFragmentBilledAmounts(value: unknown, accountId: string,
+  window: {periodStart:string;chargeStart:string;chargeEnd:string}, subscriptionIds: readonly string[]
+): {currency:string;amount:string;adjustment?:true}[] {
+  const billingAnchor = preciseInstant(window.periodStart)!
+  const first = preciseInstant(window.chargeStart)!
+  const last = preciseInstant(window.chargeEnd)!
   const ids = new Set(subscriptionIds)
   const impliedId = subscriptionIds.length === 1 ? subscriptionIds[0] : undefined
   const represented = new Set<string>()
@@ -200,10 +202,10 @@ export function cloudflareOpeningBilledAmounts(value: unknown, accountId: string
       if (cause instanceof ProviderError) return []
       throw cause
     }
-    if (start === first && end === last && anchor === first && row.ChargeClass == null && identifiesMeteredAccount(row,accountId)) {
+    if (start === first && end === last && anchor === billingAnchor && row.ChargeClass == null && identifiesMeteredAccount(row,accountId)) {
       try {
-        // An implicit and explicit spelling of the same charge cannot create two opening costs.
-        const parsed = charge({...row,SubscriptionId:id},accountId,through)
+        // An implicit and explicit spelling of the same charge cannot create two charges.
+        const parsed = charge({...row,SubscriptionId:id},accountId,window.chargeEnd)
         if (parsed?.identifiedBilledUsage) {
           represented.add(id)
           charges.push(parsed)

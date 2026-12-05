@@ -48,6 +48,7 @@ import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, verc
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { captureCloudflareForecast } from './cloudflare-forecast-samples.ts';
+import { captureCloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { captureGitHubForecast } from './github-forecast-samples.ts';
 import { reconcileVercelBudget, vercelCollectionBudgetJoin } from './vercel-budget-alerts.ts';
 import { captureVercelForecastSample } from './vercel-forecast-samples.ts';
@@ -643,6 +644,10 @@ async function collectCloudflareDailyBilling(db: D1Database, completed: Collecti
     if (!page.error && receipt && committed.at(-1)?.meta.changes) {
       await captureCloudflareForecast(db,{connectionId,generation},receipt,receiptClock===collectionClock ? undefined : receiptClock)
         .catch(()=>console.warn('cloudflare_forecast_capture_failed'));
+      if (receipt.subscriptionScope && receipt.charges) {
+        await captureCloudflareNativeCycleForecast(db,{connectionId,generation},new Date(receiptClock()))
+          .catch(()=>console.warn('cloudflare_native_forecast_capture_failed'));
+      }
     }
   } catch {
     // Billing-only errors leave the already committed connection status and schedule intact.

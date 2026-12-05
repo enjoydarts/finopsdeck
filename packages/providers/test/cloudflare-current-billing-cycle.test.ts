@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {readCloudflareCurrentBillingCycle} from '../cloudflare/current-billing-cycle.ts'
+import {readCloudflareClosedBillingFragment, readCloudflareCurrentBillingCycle} from '../cloudflare/current-billing-cycle.ts'
 import {findProvider} from '../src/catalog.ts'
 
 const manifest = findProvider('cloudflare')!
@@ -33,9 +33,9 @@ const routeInfo = '/billable-usage/info'
 const routeUsage = '/billable-usage?from=2026-11-15&to=2026-11-16'
 const routeTerm = (id:string) => '/subscriptions/' + id
 
-function fixture(routes:Readonly<Record<string,Response>>,asOf=now) {
+function transport(routes:Readonly<Record<string,Response>>) {
   const calls:string[] = []
-  const result = readCloudflareCurrentBillingCycle(manifest,credentials,asOf,async(input,init)=>{
+  const fetcher: typeof fetch = async(input,init)=>{
     const url = String(input)
     assert.ok(url.startsWith(accountUrl + '/'),url)
     const path = url.slice(accountUrl.length)
@@ -47,8 +47,13 @@ function fixture(routes:Readonly<Record<string,Response>>,asOf=now) {
     assert.equal(new Headers(init?.headers).get('authorization'),'Bearer fixture-token')
     assert.ok(init?.signal instanceof AbortSignal)
     return routes[path] ?? assert.fail('Unexpected Cloudflare request ' + path)
-  })
-  return {calls,result}
+  }
+  return {calls,fetcher}
+}
+
+function fixture(routes:Readonly<Record<string,Response>>,asOf=now) {
+  const {calls,fetcher} = transport(routes)
+  return {calls,result:readCloudflareCurrentBillingCycle(manifest,credentials,asOf,fetcher)}
 }
 
 test('verifies three aligned account subscription terms and sums only exact opening charges by original currency',async()=>{
@@ -173,4 +178,126 @@ test('native cycle reads preserve permission errors and Retry-After without fall
   await assert.rejects(denied.result,{code:'unauthorized'})
   const absent = fixture({[routeInfo]:info(),[routeTerm(a)]:new Response(null,{status:404})})
   assert.deepEqual(await absent.result,{state:'unconfirmed_period'})
+})
+
+const closeDay = '2026-12-15T00:00:00.000Z'
+const settled = new Date('2026-12-16T00:00:00Z')
+const routeClose = '/billable-usage?from=2026-11-15&to=2026-12-16'
+const archivedTerm = {periodStart:start,periodEnd:end}
+const closingCharge = (id:string | undefined,amount:string,fields:Record<string,unknown>={}) =>
+  charge(id,amount,{ChargePeriodStart:closeDay,ChargePeriodEnd:end,...fields})
+
+function closeFixture(routes:Readonly<Record<string,Response>>,options:{
+  term?:typeof archivedTerm; asOf?:Date; matches?:(ids:readonly string[])=>boolean
+}={}) {
+  const {calls,fetcher} = transport(routes)
+  const matched:string[][] = []
+  const result = readCloudflareClosedBillingFragment(manifest,credentials,options.term ?? archivedTerm,
+    options.asOf ?? settled,async ids=>{
+      assert.deepEqual(calls,[routeInfo])
+      matched.push([...ids])
+      return options.matches?.(ids) ?? true
+    },fetcher)
+  return {calls,matched,result}
+}
+
+test('closing read proves the archived term scope before fetching its exact signed and zero charges',async()=>{
+  const {calls,matched,result}=closeFixture({
+    [routeInfo]:info([lifetime('ended',anchor,start),lifetime(c),lifetime(b,start,end),lifetime(a),lifetime('renewed',end)]),
+    [routeClose]:usage([
+      closingCharge(a,'0',{BillingCurrency:'GBP'}),
+      closingCharge(b,'10.000000000000000001',{ChargePeriodEnd:'2026-12-15T17:00:00.125000000+09:00'}),
+      closingCharge(c,'-3.5'),
+      closingCharge('other','100',{ChargePeriodStart:'2026-12-14T00:00:00Z',ChargePeriodEnd:closeDay}),
+      closingCharge('renewed','20',{ChargePeriodStart:end,ChargePeriodEnd:settled.toISOString(),BillingPeriodStart:end})
+    ])
+  })
+  assert.deepEqual(await result,[{currency:'GBP',amount:'0'},{currency:'USD',amount:'6.500000000000000001',adjustment:true}])
+  assert.deepEqual(matched,[[a,c,b]])
+  assert.deepEqual(calls,[routeInfo,routeClose])
+})
+
+test('closing read makes no requests for an open UTC day, a midnight close or an unusable stored term',async()=>{
+  for (const options of [
+    {asOf:new Date(settled.getTime()-1)}, {term:{periodStart:start,periodEnd:closeDay}},
+    {term:{periodStart:start,periodEnd:'2026-12-15T08:00:00.125000001Z'}},
+    {term:{periodStart:end,periodEnd:start}}, {term:{periodStart:'2026-12-15T02:00:00Z',periodEnd:end}},
+    {term:{periodStart:anchor,periodEnd:end}}
+  ]) {
+    const {result,calls,matched}=closeFixture({},options)
+    assert.deepEqual(await result,[])
+    assert.deepEqual(calls,[])
+    assert.deepEqual(matched,[])
+  }
+})
+
+test('closing read withholds usage for changed, uncovered, partial or oversized historical scope',async()=>{
+  for (const subscriptions of [
+    [],[lifetime(a),lifetime(b),lifetime(c),lifetime('fourth')],
+    [lifetime(a),lifetime(b,'2026-11-15T08:00:00.125000001Z',end)],
+    [lifetime(a),lifetime(b,start,'2026-12-15T08:00:00.124999999Z')]
+  ]) {
+    const {calls,result,matched}=closeFixture({[routeInfo]:info(subscriptions)})
+    assert.deepEqual(await result,[])
+    assert.deepEqual(calls,[routeInfo])
+    assert.deepEqual(matched,[])
+  }
+  const uncovered=closeFixture({[routeInfo]:info([lifetime(a)],false)})
+  assert.deepEqual(await uncovered.result,[])
+  assert.deepEqual(uncovered.matched,[])
+  const changed=closeFixture({[routeInfo]:info()},{matches:()=>false})
+  assert.deepEqual(await changed.result,[])
+  assert.deepEqual(changed.matched,[[a]])
+  assert.deepEqual(changed.calls,[routeInfo])
+})
+
+test('closing evidence requires actual BilledCost, exact term anchor, source and unambiguous charge coverage',async()=>{
+  const usd=closingCharge(a,'1'), eur=closingCharge(b,'0',{BillingCurrency:'EUR'})
+  const pair = (rows:object[])=>closeFixture({[routeInfo]:info([lifetime(a),lifetime(b)]),[routeClose]:usage(rows)}).result
+  for (const rows of [
+    [],[usd],[usd,{...eur,SubscriptionId:undefined}],[usd,{...eur,SubscriptionId:'other'}],
+    [usd,{...eur,BillingCurrency:null}],[usd,{...eur,BilledCost:undefined,ContractedCost:'0'}],
+    [usd,{...eur,BillingPeriodStart:closeDay}],[usd,{...eur,BillingAccountId:undefined}],
+    [usd,{...eur,ChargeCategory:'Purchase'}],[usd,{...eur,ChargePeriodEnd:'2026-12-15T08:00:00.125000001Z'}]
+  ]) assert.deepEqual(await pair(rows),[],JSON.stringify(rows))
+  for (const blocker of [
+    {...usd,CumulatedContractedCost:'100'}, {...usd,ChargeClass:'Correction'}, {...usd,ChargePeriodEnd:'invalid'},
+    {...usd,ChargePeriodStart:'2026-12-14T23:59:59.999999999Z'}
+  ]) assert.deepEqual(await pair([usd,eur,blocker]),[{currency:'EUR',amount:'0'}],JSON.stringify(blocker))
+  const single = (rows:object[])=>closeFixture({[routeInfo]:info(),[routeClose]:usage(rows)}).result
+  assert.deepEqual(await single([closingCharge(undefined,'0')]),[{currency:'USD',amount:'0'}])
+  assert.deepEqual(await single([closingCharge(undefined,'0'),closingCharge(a,'0.00')]),[])
+})
+
+test('closing reads propagate guarded transport failures',async()=>{
+  const denied=closeFixture({[routeInfo]:new Response(null,{status:403})})
+  await assert.rejects(denied.result,{code:'unauthorized'})
+  const retryAt = new Date(Date.now()+120_000).toUTCString()
+  const limited=closeFixture({[routeInfo]:info(),[routeClose]:new Response(null,{status:429,headers:{'Retry-After':retryAt}})})
+  await assert.rejects(limited.result,{code:'rate_limited',retryAt:Date.parse(retryAt)})
+  assert.deepEqual(limited.calls,[routeInfo,routeClose])
+})
+
+test('a February close queries the January anchor and includes only the prior term’s final fragment',async()=>{
+  const periodStart='2026-01-31T18:00:00.000Z',periodEnd='2026-02-28T18:00:00.000Z'
+  const dayStart='2026-02-28T00:00:00.000Z',nextDay='2026-03-01T00:00:00.000Z'
+  const route='/billable-usage?from=2026-01-31&to=2026-03-01'
+  const {calls,result}=closeFixture({
+    [routeInfo]:info([{...lifetime(a,periodStart),billing_cycle_anchor_timestamp:periodStart}]),
+    [route]:usage([
+      charge(a,'1',{BillingPeriodStart:periodStart,ChargePeriodStart:periodStart,ChargePeriodEnd:'2026-02-01T00:00:00Z'}),
+      charge(a,'2',{BillingPeriodStart:periodStart,ChargePeriodStart:dayStart,ChargePeriodEnd:periodEnd}),
+      charge(a,'3',{BillingPeriodStart:periodEnd,ChargePeriodStart:periodEnd,ChargePeriodEnd:nextDay})
+    ])
+  },{term:{periodStart,periodEnd},asOf:new Date(nextDay)})
+  assert.deepEqual(await result,[{currency:'USD',amount:'2'}])
+  assert.deepEqual(calls,[routeInfo,route])
+})
+
+test('a term query exceeding the guarded response limit cannot publish a partial closing amount',async()=>{
+  const {result,calls}=closeFixture({[routeInfo]:info(),[routeClose]:usage([
+    closingCharge(a,'1'),closingCharge(a,'2',{ChargeDescription:'x'.repeat(256*1024)})
+  ])})
+  await assert.rejects(result,{code:'response_too_large'})
+  assert.deepEqual(calls,[routeInfo,routeClose])
 })

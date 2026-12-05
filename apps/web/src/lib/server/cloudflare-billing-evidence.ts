@@ -1,7 +1,7 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { cloudflareBillingSources, readCloudflareBillingEvidence } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
-import { readCloudflareCurrentBillingCycle } from '../../../../../packages/providers/cloudflare/current-billing-cycle.ts';
+import { readCloudflareClosedBillingFragment, readCloudflareCurrentBillingCycle } from '../../../../../packages/providers/cloudflare/current-billing-cycle.ts';
 import { readCloudflareR2BillingReview, type CloudflareR2BillingReview } from '../../../../../packages/providers/cloudflare/r2-billing-review.ts';
 import { isCloudflareRegistrarCursor, readCloudflareRegistrar, type CloudflareRegistrarRegistration } from '../../../../../packages/providers/cloudflare/registrar.ts';
 import {
@@ -9,7 +9,11 @@ import {
   type CloudflareZone, type CloudflareZoneSubscription
 } from '../../../../../packages/providers/cloudflare/zone-subscriptions.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
-import { loadCloudflareNativeCycleForecast, saveCloudflareNativeCycle, type CloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
+import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { loadCloudflareClosingReview, saveCloudflareClosingReview } from './cloudflare-native-cycle-backtest.ts';
+import { billingSubscriptionScope } from './cloudflare-cost-evidence.ts';
+import { captureCloudflareNativeCycleForecast, loadCloudflareNativeCycleForecast, saveCloudflareNativeCycle,
+  type CloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { findWorkspaceSession } from './auth.ts';
 import {
   openCloudflareZoneReview, sealCloudflareZoneComparison, sealCloudflareZonePage, type CloudflareZoneRequest
@@ -20,18 +24,19 @@ const cloudflare = findProvider('cloudflare')!;
 const quotaKey = 'admin:cloudflare-billing-evidence';
 const readsPerMinute = 6;
 const registrarPageLifetime = 30 * 60_000;
-export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones','r2','cycle'] as const;
+export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones','r2','cycle','cycleOutcome'] as const;
 type AccountReportSource = typeof cloudflareAccountReportSources[number];
 const activeBillingConnection = "c.id = ? AND c.provider_id = 'cloudflare' AND c.status <> 'paused'";
 type Grant = {generation: number; encrypted: string; retry_not_before: number; manualRetrySeconds: number | null};
-type ReadError = ProviderErrorCode | 'connectionNotFound' | 'credentialsChanged' | 'forbidden';
+type ReadError = ProviderErrorCode | 'connectionNotFound' | 'credentialsChanged' | 'forbidden' | 'cloudflareBilling.invalidRequest';
 type Failure = {error: ReadError; status: number; retryAt: number | null};
 type RegistrarReport = {source:'registrar';page:number;hasNext:boolean;nextPageToken:string|null;rows:CloudflareRegistrarRegistration[]};
 type ZoneReport = {source:'zones';page:number;hasNext:boolean;rows:CloudflareZone[];zoneToken:string|null}
   | {source:'zoneSubscription';page:number;zone:CloudflareZone;subscription:CloudflareZoneSubscription|null;comparisonToken:string|null}
   | {source:'zoneComparison';page:number;zoneName:string;subscriptionId:string;subscription:CloudflareZoneSubscription|null};
 type R2Report = {source:'r2';page:1;review:CloudflareR2BillingReview};
-type CycleReport = {source:'cycle';page:1;cycle:CloudflareNativeCycleForecast};
+type CycleReport = {source:'cycle';page:1;cycle:CloudflareNativeCycleForecast}
+  | {source:'cycleOutcome';page:1;cycle:CloudflareNativeCycleForecast};
 type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport | R2Report | CycleReport;
 type RegistrarPageScope = {connectionId:string;generation:number;memberId:string};
 
@@ -138,6 +143,8 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
 
   let result: {report: Report; observedAt: string} | Failure | null = null;
   let reportedCycle: Awaited<ReturnType<typeof readCloudflareCurrentBillingCycle>> | undefined;
+  let closing: {term:NonNullable<Awaited<ReturnType<typeof loadCloudflareClosingReview>>>;
+    amounts:Awaited<ReturnType<typeof readCloudflareClosedBillingFragment>>} | undefined;
   try {
     if (source === 'registrar') {
       const {rows,nextCursor} = await readCloudflareRegistrar(cloudflare,credentials,registrarCursor,guardedFetch);
@@ -167,6 +174,14 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
       result = {report,observedAt:new Date().toISOString()};
     } else if (source === 'cycle') {
       reportedCycle = await readCloudflareCurrentBillingCycle(cloudflare,credentials,now,guardedFetch);
+    } else if (source === 'cycleOutcome') {
+      const term = await loadCloudflareClosingReview(DB,id,now,current);
+      if (!term || !credentials.accountId || await accountKey('cloudflare',credentials.accountId.toLowerCase()) !== term.payerKey) {
+        return failure('cloudflareBilling.invalidRequest',400);
+      }
+      const amounts = await readCloudflareClosedBillingFragment(cloudflare,credentials,term,now,
+        async ids=>await billingSubscriptionScope(ids)===term.subscriptionScope,guardedFetch);
+      closing = {term,amounts};
     } else if (source === 'r2') {
       const review = await readCloudflareR2BillingReview(cloudflare,credentials,now,guardedFetch);
       result = {report:{source,page:1,review},observedAt:new Date().toISOString()};
@@ -190,14 +205,20 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
     await saveReportDeadline(DB, deadlinePrefix + current.generation, result.retryAt);
   }
   if (signal.aborted) return failure('timeout', 504);
-  if (reportedCycle) {
+  if (reportedCycle || closing) {
     const received = new Date();
-    await saveCloudflareNativeCycle(DB,id,current,credentials.accountId!,reportedCycle,received.toISOString());
+    if (reportedCycle) {
+      await saveCloudflareNativeCycle(DB,id,current,credentials.accountId!,reportedCycle,received.toISOString());
+      await captureCloudflareNativeCycleForecast(DB,{connectionId:id,generation:current.generation},received,current)
+        .catch(()=>console.warn('cloudflare_native_forecast_capture_failed'));
+    } else if (closing) {
+      await saveCloudflareClosingReview(DB,id,current,closing.term,closing.amounts,received.toISOString());
+    }
     const cycle = await loadCloudflareNativeCycleForecast(DB,received,id,current);
     const afterCache = await checkGrant();
     if (afterCache) return afterCache;
     if (!cycle) return failure('credentialsChanged',409);
-    return {report:{source:'cycle',page:1,cycle},observedAt:cycle.checkedAt};
+    return {report:{source:closing ? 'cycleOutcome' : 'cycle',page:1,cycle},observedAt:closing ? received.toISOString() : cycle.checkedAt};
   }
   return result ?? failure('invalid_response',502);
 }

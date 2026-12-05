@@ -65,11 +65,12 @@ export const actions: Actions = {
     const page = pageNumber(form.get('page'));
     const cursor = form.get('cursor');
     const continuingRegistrar = source === 'registrar' && page > 1;
+    const singleReview = source === 'r2' || source === 'cycle' || source === 'cycleOutcome';
     if (!source || !Number.isSafeInteger(page) || page < 1 || [...form].length !== (continuingRegistrar ? 3 : 2) ||
         (continuingRegistrar ? !isRegistrarPageToken(cursor) : cursor !== null) ||
         (source === 'zones' && page > cloudflareZonePageLimit) ||
-        ((source === 'r2' || source === 'cycle') && page !== 1) ||
-        (source !== 'registrar' && source !== 'zones' && source !== 'r2' && source !== 'cycle' &&
+        (singleReview && page !== 1) ||
+        (source !== 'registrar' && source !== 'zones' && !singleReview &&
           (page > cloudflareBillingPageLimit || (!cloudflareBillingSourceHasPages(source) && page !== 1))) ||
         form.getAll('source').length !== 1 || form.getAll('page').length !== 1) {
       return fail(400, {error: 'cloudflareBilling.invalidRequest' as const});

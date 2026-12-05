@@ -137,6 +137,65 @@
       })}</a>
     </p>
   {/if}
+  {#if cycle.backtest}
+    {@const backtest = cycle.backtest}
+    {@const backtestId = id + '-backtest'}
+    <section class="backtest" aria-labelledby={backtestId} data-cloudflare-native-cycle-backtest>
+      <header class="panel-heading">
+        {#if standalone}
+          <h3 id={backtestId}>{t(locale, 'cloudflareNativeCycle.backtestTitle')}</h3>
+        {:else}
+          <h4 id={backtestId}>{t(locale, 'cloudflareNativeCycle.backtestTitle')}</h4>
+        {/if}
+      </header>
+      <dl class="overview-facts">
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.periodStart')}</dt>
+          <dd><time datetime={backtest.periodStart}>{timestamp(backtest.periodStart)}</time></dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareBilling.periodEnd')}</dt>
+          <dd><time datetime={backtest.periodEnd}>{timestamp(backtest.periodEnd)}</time></dd>
+        </div>
+        <div>
+          <dt>{t(locale, 'cloudflareNativeCycle.backtestIssuedAt')}</dt>
+          <dd><time datetime={backtest.issuedAt}>{timestamp(backtest.issuedAt)}</time></dd>
+        </div>
+      </dl>
+      {#if backtest.requiresClosingReview && backtest.rows.some(row => row.actual === null)}
+        <p class="panel-note">{t(locale, 'cloudflareNativeCycle.backtestClosingReview')}</p>
+      {/if}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard scrolling for an overflowing data table) -->
+      <div class="table-scroll" role="region" aria-labelledby={backtestId} tabindex="0">
+        <table>
+          <thead><tr>
+            <th scope="col">{t(locale, 'common.currency')}</th>
+            <th scope="col" class="amount">{t(locale, 'metric.forecast')}</th>
+            <th scope="col" class="amount">{t(locale, 'forecast.utcMonthAccuracyCloudflareActual')}</th>
+            <th scope="col" class="amount">{t(locale, 'forecast.utcMonthAccuracyError')}</th>
+          </tr></thead>
+          <tbody>
+            {#each backtest.rows as row (row.currency)}
+              <tr data-cloudflare-native-cycle-backtest-currency={row.currency}>
+                <th scope="row"><bdi>{row.currency}</bdi></th>
+                <td class="amount"><bdi>{amount(row.forecast)}</bdi></td>
+                <td class="amount">
+                  <bdi>{row.actual ? amount(row.actual) : t(locale, 'common.unavailable')}</bdi>
+                  {#if row.actualAsOf}
+                    <span class="table-secondary actual-observation">
+                      <span class="sr-only">{t(locale, 'metric.observed')} </span>
+                      <time datetime={row.actualAsOf}>{timestamp(row.actualAsOf)}</time>
+                    </span>
+                  {/if}
+                </td>
+                <td class="amount"><bdi>{row.absoluteError ? amount(row.absoluteError) : t(locale, 'common.unavailable')}</bdi></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
 </section>
 
 <style>
@@ -146,6 +205,28 @@
 
   .history-link {
     margin-block-start: 0.75rem;
+  }
+
+  .backtest {
+    border-block-start: 1px solid var(--border);
+  }
+
+  .backtest .panel-heading h4 {
+    margin: 0;
+    font-size: 0.94rem;
+    font-weight: 650;
+  }
+
+  .backtest thead th {
+    white-space: normal;
+  }
+
+  .backtest tbody th {
+    min-inline-size: 0;
+  }
+
+  .actual-observation time {
+    white-space: normal;
   }
 
   .amount {

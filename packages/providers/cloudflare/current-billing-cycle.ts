@@ -1,14 +1,14 @@
 import {createProviderHttp, instant, ProviderError, type Manifest} from '../../plugin-sdk/src/index.ts'
 import {cloudflareCredentials} from './adapter.ts'
-import {cloudflareBillingDateRange, cloudflareOpeningBilledAmounts} from './billing.ts'
-import {cloudflareUsageInfo, cloudflareUsageInfoEndpoint, currentBillingTerm} from './usage-subscriptions.ts'
+import {cloudflareBillingDateRange, cloudflareFragmentBilledAmounts} from './billing.ts'
+import {billingTimestamp, cloudflareUsageInfo, cloudflareUsageInfoEndpoint, currentBillingTerm, preciseInstant} from './usage-subscriptions.ts'
 
 const day = 86_400_000
 const maximumSubscriptions = 3
 
 interface Opening {
   through: string
-  amounts: ReturnType<typeof cloudflareOpeningBilledAmounts>
+  amounts: ReturnType<typeof cloudflareFragmentBilledAmounts>
 }
 
 export type CloudflareCurrentBillingCycle = {
@@ -21,15 +21,19 @@ export type CloudflareCurrentBillingCycle = {
   opening: Opening | null
 }
 
-export async function readCloudflareCurrentBillingCycle(manifest: Manifest, credentials: Record<string,string>, now: Date,
-  fetcher: typeof fetch = fetch): Promise<CloudflareCurrentBillingCycle> {
+function checkCycleInput(manifest: Manifest, now: Date) {
   if (manifest.id !== 'cloudflare' || manifest.allowedOrigins.length !== 1 ||
       manifest.allowedOrigins[0] !== cloudflareUsageInfoEndpoint.origin ||
       !['accountId','apiKey'].every(id=>manifest.fields.some(field=>field.id===id && field.required))) {
     throw new ProviderError('invalid_manifest')
   }
   if (!Number.isFinite(now.getTime())) throw new ProviderError('invalid_timestamp')
-  const asOf = instant(now.toISOString(),true)
+  return instant(now.toISOString(),true)
+}
+
+export async function readCloudflareCurrentBillingCycle(manifest: Manifest, credentials: Record<string,string>, now: Date,
+  fetcher: typeof fetch = fetch): Promise<CloudflareCurrentBillingCycle> {
+  const asOf = checkCycleInput(manifest,now)
   const account = cloudflareCredentials(credentials)
   const http = createProviderHttp(manifest,cloudflareUsageInfoEndpoint,account,fetcher)
   const info = cloudflareUsageInfo(await http.get())
@@ -58,8 +62,40 @@ export async function readCloudflareCurrentBillingCycle(manifest: Manifest, cred
   if (!periodStart.endsWith('T00:00:00.000Z') && through <= asOf) {
     const range = cloudflareBillingDateRange(startDate,through.slice(0,10))
     const usage = await createProviderHttp(manifest,range,account,fetcher).get()
-    const amounts = cloudflareOpeningBilledAmounts(usage,account.accountId!,periodStart,through,subscriptionIds)
+    const amounts = cloudflareFragmentBilledAmounts(usage,account.accountId!,
+      {periodStart,chargeStart:periodStart,chargeEnd:through},subscriptionIds)
     if (amounts.length) opening = {through,amounts}
   }
   return {state:'ready',periodStart,periodEnd,subscriptionIds,opening}
+}
+
+export async function readCloudflareClosedBillingFragment(manifest: Manifest, credentials: Record<string,string>,
+  term: {periodStart:string;periodEnd:string}, now: Date, matchesSubscriptionScope: (ids:readonly string[])=>Promise<boolean>,
+  fetcher: typeof fetch = fetch): Promise<ReturnType<typeof cloudflareFragmentBilledAmounts>> {
+  const asOf = checkCycleInput(manifest,now)
+  const periodStart = billingTimestamp(term.periodStart)
+  const periodEnd = billingTimestamp(term.periodEnd)
+  if (!periodStart || !periodEnd) return []
+  const closeDate = periodEnd.slice(0,10)
+  const chargeStart = closeDate + 'T00:00:00.000Z'
+  if (periodStart > chargeStart || periodEnd === chargeStart || Date.parse(periodEnd)-Date.parse(periodStart) > 35*day) return []
+  const nextDay = new Date(Date.parse(chargeStart)+day).toISOString()
+  if (asOf < nextDay) return []
+
+  const account = cloudflareCredentials(credentials)
+  const http = createProviderHttp(manifest,cloudflareUsageInfoEndpoint,account,fetcher)
+  const info = cloudflareUsageInfo(await http.get(),preciseInstant)
+  if (!info.covered) return []
+  const first = preciseInstant(periodStart)!
+  const last = preciseInstant(periodEnd)!
+  const subscriptions = info.subscriptions.filter(row=>row.start < last && (!row.end || row.end > first))
+  if (!subscriptions.length || subscriptions.length > maximumSubscriptions ||
+      subscriptions.some(row=>row.start > first || (row.end && row.end < last))) return []
+  const ids = subscriptions.map(row=>row.id).sort()
+  if (!await matchesSubscriptionScope(ids)) return []
+
+  // V1 requires the archived billing anchor day in the date-only query, including across short months.
+  const range = cloudflareBillingDateRange(periodStart.slice(0,10),nextDay.slice(0,10))
+  const usage = await createProviderHttp(manifest,range,account,fetcher).get()
+  return cloudflareFragmentBilledAmounts(usage,account.accountId!,{periodStart,chargeStart,chargeEnd:periodEnd},ids)
 }

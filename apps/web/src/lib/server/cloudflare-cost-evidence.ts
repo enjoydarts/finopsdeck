@@ -319,9 +319,11 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
   includeServices?:boolean; includeResources?:boolean; includeIndependentProducts?:boolean;
   rejectConflictingPeers?:boolean; requireAdjustmentProvenance?:boolean; allowOversizedGaps?:boolean;
   ordinaryZoneResourcesOnly?:boolean; expectedBillingAnchor?:string; requireSubscriptionScope?:boolean;
+  includeReceiptProof?:boolean;
 }) {
   const {start,end,exclude,observedThrough,connectionId,includeServices = false,includeResources = false,includeIndependentProducts = false,
-    rejectConflictingPeers = false,requireAdjustmentProvenance = false,allowOversizedGaps = false,ordinaryZoneResourcesOnly = false,expectedBillingAnchor,requireSubscriptionScope = false} = options;
+    rejectConflictingPeers = false,requireAdjustmentProvenance = false,allowOversizedGaps = false,ordinaryZoneResourcesOnly = false,
+    expectedBillingAnchor,requireSubscriptionScope = false,includeReceiptProof = false} = options;
   // Zone diagnosis needs matching account adjustment evidence, even if peer zone amounts agree.
   const zoneAccountPeers = includeResources && ordinaryZoneResourcesOnly && !rejectConflictingPeers;
   const accountConflicts = rejectConflictingPeers || zoneAccountPeers ? conflictingCurrencies('charges') : "'[]'";
@@ -402,6 +404,9 @@ export async function loadCloudflareCostEvidence(db: D1Database, options: {
     }
   }
   rows.sort((a,b) => a.date.localeCompare(b.date) || a.currency.localeCompare(b.currency));
+  const receiptProof = includeReceiptProof ? results.flatMap(({date,observedAt,charges})=>date && charges!==null
+    ? [[date,observedAt,charges] as [string,string,string]] : []) : undefined;
   return {state:'ready' as const,connection,billingAccountKey:accounts.values().next().value ?? null,rows,products,
-    currencies:[...currencies].sort(),misalignedCurrencies:[...misaligned].sort(),subscriptionScopeUnavailableCurrencies:[...scopeUnavailable].sort(),latestDate};
+    currencies:[...currencies].sort(),misalignedCurrencies:[...misaligned].sort(),subscriptionScopeUnavailableCurrencies:[...scopeUnavailable].sort(),
+    latestDate,receiptProof};
 }

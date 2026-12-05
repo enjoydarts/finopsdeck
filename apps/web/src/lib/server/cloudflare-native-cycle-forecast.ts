@@ -2,10 +2,12 @@ import type { Money } from '../../../../../packages/pricing/src/index.ts';
 import { addDecimal,forecastRatio,subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 import type {readCloudflareCurrentBillingCycle} from '../../../../../packages/providers/cloudflare/current-billing-cycle.ts';
+import { loadCloudflareNativeCycleBacktest,saveCloudflareOpeningRevision,writeCloudflareNativeCycleIssue,
+  type CloudflareNativeCycleBacktest,type CycleGrant }
+  from './cloudflare-native-cycle-backtest.ts';
 import { billingSubscriptionScope,loadCloudflareCostEvidence,type CloudflareCostReading } from './cloudflare-cost-evidence.ts';
 import { cloudflareDailyBillingDate } from './cloudflare-daily-billing.ts';
 
-type CycleGrant={generation:number;encrypted:string};
 type ProviderCycle=Awaited<ReturnType<typeof readCloudflareCurrentBillingCycle>>;
 type UnconfirmedState=Exclude<ProviderCycle['state'],'ready'>;
 type CheckedCycle={
@@ -32,6 +34,7 @@ export interface CloudflareNativeCycleForecast {
   expectedThrough?:string;
   subscriptionCount?:number;
   rows:CycleRow[];
+  backtest?:CloudflareNativeCycleBacktest;
 }
 
 type CycleHistory={
@@ -127,34 +130,69 @@ export async function saveCloudflareNativeCycle(db:D1Database,connectionId:strin
       OR (excluded.checked_at=cloudflare_native_cycle.checked_at AND
         (excluded.evidence IS NOT cloudflare_native_cycle.evidence OR excluded.payer_key IS NOT cloudflare_native_cycle.payer_key))`)
     .bind(checkedAt,payerKey,evidence,connectionId,grant.generation,grant.encrypted).run();
+  if (write.meta.changes>0 && saved.state==='ready' && saved.opening) {
+    await saveCloudflareOpeningRevision(db,connectionId,grant,{periodStart:saved.periodStart,periodEnd:saved.periodEnd,
+      subscriptionScope:saved.subscriptionScope,payerKey},checkedAt,evidence);
+  }
   return write.meta.changes>0;
 }
 
-export async function loadCloudflareNativeCycleForecast(db:D1Database,now:Date,connectionId:string,
-  grant?:CycleGrant):Promise<CloudflareNativeCycleForecast|null> {
-  const row=await db.prepare(`SELECT c.id,c.label,n.checked_at AS checkedAt,n.payer_key AS payerKey,n.evidence
+async function readCloudflareNativeCycle(db:D1Database,now:Date,connectionId:string,grant?:CycleGrant,captureGeneration?:number) {
+  const row=await db.prepare(`SELECT c.id,c.label,c.generation,n.checked_at AS checkedAt,n.payer_key AS payerKey,n.evidence
     FROM connections c JOIN credentials k ON k.connection_id=c.id
     JOIN cloudflare_native_cycle n ON n.connection_id=c.id AND n.generation=c.generation
     WHERE c.id=? AND c.provider_id='cloudflare' AND c.status<>'paused' AND n.checked_at<=?
-      ${grant ? 'AND c.generation=? AND k.encrypted=?' : ''}`)
-    .bind(connectionId,now.toISOString(),...(grant ? [grant.generation,grant.encrypted] : [])).first<{id:string;label:string;checkedAt:string;payerKey:string;evidence:string}>();
+      ${grant ? 'AND c.generation=? AND k.encrypted=?' : ''}
+      ${captureGeneration===undefined ? '' : `AND c.generation=? AND (n.evidence ->> 'state')='ready'
+        AND NOT EXISTS (SELECT 1 FROM cloudflare_native_cycle_issues issue WHERE issue.connection_id=c.id
+          AND issue.generation=c.generation AND issue.period_end=(n.evidence ->> 'periodEnd'))`}`)
+    .bind(connectionId,now.toISOString(),...(grant ? [grant.generation,grant.encrypted] : []),
+      ...(captureGeneration===undefined ? [] : [captureGeneration]))
+    .first<{id:string;label:string;generation:number;checkedAt:string;payerKey:string;evidence:string}>();
   if (!row) return null;
   const connection={id:row.id,label:row.label};
-  const {checkedAt,payerKey}=row;
+  const {checkedAt,payerKey,generation}=row;
   const cache=JSON.parse(row.evidence) as SavedCycle;
-  if (cache.state!=='ready') return {state:cache.state,connection,checkedAt,rows:[]};
-  if (now.toISOString()>=cache.periodEnd) return {state:'unconfirmed_period',connection,checkedAt,rows:[]};
+  if (cache.state!=='ready' || now.toISOString()>=cache.periodEnd) {
+    const state=cache.state==='ready' ? 'unconfirmed_period' : cache.state;
+    return {generation,projection:{state,connection,checkedAt,rows:[]} satisfies CloudflareNativeCycleForecast};
+  }
 
   const today=dayStart(now.toISOString());
   const due=cloudflareDailyBillingDate(now.getTime())===null ? fromTime(Date.parse(today)-day) : today;
   const fullStart=firstFullDay(cache.periodStart);
   const projectionTerm={...cache,connection,checkedAt,payerKey};
-  if (fullStart>=today) return projectCloudflareNativeCycle(projectionTerm,
-    today>=cache.periodStart ? today : cache.periodStart,emptyHistory);
+  if (fullStart>=today) return {generation,projection:projectCloudflareNativeCycle(projectionTerm,
+    today>=cache.periodStart ? today : cache.periodStart,emptyHistory)};
   const evidence=await loadCloudflareCostEvidence(db,{
     start:fullStart.slice(0,10),end:today.slice(0,10),observedThrough:now.toISOString(),connectionId,
-    rejectConflictingPeers:true,requireAdjustmentProvenance:true,expectedBillingAnchor:cache.periodStart,requireSubscriptionScope:true
+    rejectConflictingPeers:true,requireAdjustmentProvenance:true,expectedBillingAnchor:cache.periodStart,requireSubscriptionScope:true,
+    includeReceiptProof:captureGeneration!==undefined
   });
   const through=evidence.latestDate && evidence.latestDate>=due.slice(0,10) ? today : due;
-  return projectCloudflareNativeCycle(projectionTerm,through,evidence.state==='ready' ? evidence : emptyHistory);
+  const projection=projectCloudflareNativeCycle(projectionTerm,through,evidence.state==='ready' ? evidence : emptyHistory);
+  if (projection.state!=='ready' || evidence.state!=='ready' || !evidence.receiptProof) return {generation,projection};
+  const receipts=evidence.receiptProof.filter(([date])=>date<through.slice(0,10)).sort(([a],[b])=>a.localeCompare(b));
+  const openings=new Map(cache.opening?.amounts.map(row=>[row.currency,row.amount]));
+  const rows=projection.rows.flatMap(({currency,forecast})=>{
+    const opening=fullStart===cache.periodStart ? '0' : openings.get(currency);
+    return forecast && opening!==undefined ? [{currency,forecast,opening}] : [];
+  });
+  return {generation,projection,issue:{periodStart:cache.periodStart,periodEnd:cache.periodEnd,issuedAt:now.toISOString(),payerKey,
+    subscriptionScope:cache.subscriptionScope,checkedAt,evidence:row.evidence,receipts,rows,
+    absentDate:through<today ? through.slice(0,10) : null}};
+}
+
+export async function captureCloudflareNativeCycleForecast(db:D1Database,job:{connectionId:string;generation:number},
+  now:Date,grant?:CycleGrant) {
+  const current=await readCloudflareNativeCycle(db,now,job.connectionId,grant,job.generation);
+  if (current?.issue) await writeCloudflareNativeCycleIssue(db,job,current.issue,grant);
+}
+
+export async function loadCloudflareNativeCycleForecast(db:D1Database,now:Date,connectionId:string,
+  grant?:CycleGrant):Promise<CloudflareNativeCycleForecast|null> {
+  const current=await readCloudflareNativeCycle(db,now,connectionId,grant);
+  if (!current) return null;
+  const backtest=await loadCloudflareNativeCycleBacktest(db,connectionId,now,current.generation,grant);
+  return {...current.projection,...(backtest && {backtest})};
 }
