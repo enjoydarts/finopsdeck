@@ -20,6 +20,8 @@ export const messageParamNames = {
   "awsFocus.s3Charge": ["bytes","cost","requests"],
   "awsFocus.s3Permissions": ["current","data","metadata","version"],
   "awsFocus.s3Requirements": ["region"],
+  "awsNativeExport.selectBatch": ["execution","month"],
+  "awsNativeExport.selectHelp": ["count"],
   "awsReconcile.unassigned": ["count"],
   "azureFocus.comparisonOther": ["count"],
   "azureFocus.limits": ["columns","manifest","parts","rows","size"],

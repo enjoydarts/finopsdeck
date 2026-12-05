@@ -5,6 +5,7 @@
   let { data, form }: PageProps = $props();
   const importsPath = '/costs/imports';
   const awsPath = importsPath + '/aws';
+  const costUsagePath = awsPath + '/cost-usage';
   const batchHeading = 'aws-focus-batch';
   const previewHeading = 'aws-focus-preview';
   const historyHeading = 'aws-focus-history';
@@ -81,6 +82,10 @@
     return '?/' + action + (query.size ? '&' + query : '') + (section ? '#' + section : '');
   }
 
+  function costUsageHref(batch: string) {
+    return costUsagePath + '?' + new URLSearchParams({ anchor: batch });
+  }
+
   function formatCost(value: string) {
     const fraction = value.split('.')[1];
     // Intl supports at most 100 fraction digits. Retain the exact decimal beyond that bound.
@@ -97,7 +102,10 @@
     <h1>{t(locale, 'awsFocus.title')}</h1>
     <p class="page-description">{t(locale, 'awsFocus.description')}</p>
   </div>
-  <a class="button button-secondary" href={importsPath}>{t(locale, 'invoiceImport.title')}</a>
+  <div class="header-actions">
+    <a class="button button-secondary" href={costUsagePath}>{t(locale, 'awsNativeExport.title')}</a>
+    <a class="button button-secondary" href={importsPath}>{t(locale, 'invoiceImport.title')}</a>
+  </div>
 </header>
 
 {#if form && form.state !== 'ready' && form.state !== 'invalid' && form.state !== 's3Quote' && form.state !== 's3Error'}
@@ -279,6 +287,7 @@
           <th scope="col">{t(locale, 'awsFocus.executionId')}</th>
           <th scope="col">{t(locale, 'azureFocus.rows')}</th>
           <th scope="col">{t(locale, 'common.status')}</th>
+          <th scope="col">{t(locale, 'common.actions')}</th>
         </tr></thead>
         <tbody>
           {#each data.history.items as batch (batch.id)}
@@ -291,9 +300,16 @@
               </th>
               <td class="resource-cell"><bdi>{batch.exportArn}</bdi></td>
               <td>{@render billingMonth(batch.billingMonth)}</td>
-              <td class="resource-cell"><bdi>{batch.executionId}</bdi></td>
+              <td id={'aws-focus-execution-' + batch.id} class="resource-cell"><bdi>{batch.executionId}</bdi></td>
               <td>{formatNumber(locale, batch.rowCount)}</td>
               <td>{t(locale, batch.undoneAt ? 'invoiceImport.undone' : 'contracts.archived')}</td>
+              <td>
+                {#if !batch.undoneAt}
+                  <a href={costUsageHref(batch.id)} aria-describedby={'aws-focus-execution-' + batch.id}>
+                    {t(locale, 'common.export')}
+                  </a>
+                {/if}
+              </td>
             </tr>
           {/each}
         </tbody>
@@ -338,6 +354,7 @@
     {:else}
       <div class="action-row panel-actions">
         <a class="button button-secondary" href={comparePath}>{t(locale, 'awsReconcile.chooseInvoice')}</a>
+        <a class="button button-secondary" href={costUsageHref(batch.id)}>{t(locale, 'awsNativeExport.title')}</a>
       </div>
       {@render detailRows(detail, batchHeading)}
       {#if detail.totalPages > 1}
@@ -502,6 +519,13 @@
 {/snippet}
 
 <style>
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-start: 0.28rem;
+  }
+
   .upload-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));

@@ -190,12 +190,14 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
         async fetch(request,env,ctx) {
           const url = new URL(request.url);
           const awsReconciliation = url.pathname.startsWith('/costs/imports/aws/') && url.pathname.endsWith('/reconcile');
-          if (awsReconciliation || url.pathname === '/costs/imports/focus/export' ||
+          const awsCostUsage = url.pathname === '/costs/imports/aws/cost-usage' || url.pathname === '/costs/imports/aws/cost-usage/export';
+          if (awsReconciliation || awsCostUsage || url.pathname === '/costs/imports/focus/export' ||
             (url.pathname === '/costs/imports/focus' && url.searchParams.has('/prepareExport'))) {
             const before = upstreamRequestCount;
             const upstream = await worker.fetch(request,env,ctx);
             const response = new Response(upstream.body,upstream);
-            const header = awsReconciliation ? 'x-fixture-aws-reconciliation-upstream-requests' : 'x-fixture-focus-export-upstream-requests';
+            const header = awsReconciliation ? 'x-fixture-aws-reconciliation-upstream-requests'
+              : awsCostUsage ? 'x-fixture-aws-cost-usage-upstream-requests' : 'x-fixture-focus-export-upstream-requests';
             response.headers.set(header,String(upstreamRequestCount-before));
             return response;
           }
@@ -424,6 +426,8 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     assert.match(await viewerCosts.text(),/<html lang="es"(?:\s|>)/);
     assert.equal((await asMember(viewerToken,'/api/v1/health')).status,200);
     assert.equal((await asMember(viewerToken,'/costs/imports/aws/example/export')).status,403);
+    assert.equal((await asMember(viewerToken,'/costs/imports/aws/cost-usage')).status,200);
+    assert.equal((await asMember(viewerToken,'/costs/imports/aws/cost-usage/export')).status,403);
     assert.equal((await asMember(viewerToken,'/projects?/create',{name:'Restricted team fixture'})).status,403);
     assert.equal((await asMember(adminToken,'/projects?/create',{name:'Restricted team fixture'})).status,200);
     assert.equal((await asMember(adminToken,'/settings?/createToken',{label:'Forbidden token',days:'30'})).status,403);
@@ -2024,6 +2028,75 @@ test('Cloudflare Worker setup, ten locales, Queue collection, REST export and MC
     const awsReplay = await request(awsImportPath+'?/confirm',{data:{preview:awsToken}});
     assert.equal(awsReplay.status,303);
     assert.equal(awsReplay.headers.get('location'),awsConfirmation.headers.get('location'));
+
+    const awsCostUsage = awsImportPath+'/cost-usage';
+    const costUsageCsvPath = awsCostUsage+'/export';
+    async function saveAwsCostUsage(month,nextMonth,executionId,lines,exportArn = JSON.parse(awsManifest.slice(1)).exportArn) {
+      const period = {BillingPeriodStart:month+'-01T00:00:00Z',BillingPeriodEnd:nextMonth+'-01T00:00:00Z',
+        ChargePeriodStart:month+'-01T00:00:00Z',ChargePeriodEnd:month+'-02T00:00:00Z'};
+      const rows = lines.map(fields => ({...awsLine,...period,BillingAccountName:'Synthetic payer',
+        ChargeDescription:'個別の合成明細',PricingQuantity:'2e+2',PricingUnit:'Hours',ProviderName:'AWS',PublisherName:'AWS',
+        ServiceCategory:'Compute',...fields}));
+      const name = 'billing-00001.csv.gz';
+      const manifest = JSON.stringify({exportArn,executionId,columns:Object.keys(rows[0]).map(name=>({name,
+        type:name.endsWith('Cost') || name === 'PricingQuantity' ? 'double' : name.includes('Period') ? 'timestamp_milliseconds' : 'string'})),
+        dataFiles:[`s3://billing-fixture/prefix/billing/data/BILLING_PERIOD=${month}/${name}`],additionalInfo:{rowCount:rows.length}});
+      const upload = new FormData();
+      upload.append('manifest',new File([manifest],'billing-Manifest.json'));
+      upload.append('files',new File([gzipSync(focusCsv(...rows))],name));
+      upload.append('complete','yes');
+      const preview = await request(awsImportPath+'?/preview',{body:upload,headers:{accept:'text/html'}});
+      assert.equal(preview.status,200);
+      const token = (await preview.text()).match(/name="preview"[^>]*value="([A-Za-z0-9_.-]+)"/)?.[1];
+      assert.ok(token);
+      const confirmed = await request(awsImportPath+'?/confirm',{data:{preview:token}});
+      assert.equal(confirmed.status,303);
+      return new URL(confirmed.headers.get('location'),base).searchParams.get('batch');
+    }
+    const carriedAmount = '9007199254740993.000000000000000001';
+    const augustId = await saveAwsCostUsage('2026-08','2026-09','focus-august',[
+      {BilledCost:carriedAmount},{BilledCost:carriedAmount}
+    ]);
+    const septemberId = await saveAwsCostUsage('2026-09','2026-10','focus-september',[
+      {BilledCost:'0',EffectiveCost:'0',ContractedCost:'0',ListCost:'0',BillingCurrency:'JPY',ChargeCategory:'Tax',PricingQuantity:'',PricingUnit:''},
+      {BilledCost:'-1.125',ChargeCategory:'Credit',ChargeClass:'Correction',
+        ChargePeriodStart:'2026-08-01T00:00:00Z',ChargePeriodEnd:'2026-08-02T00:00:00Z'}
+    ]);
+    const paramsForUsage = (...ids) => '?' + new URLSearchParams(ids.map(id=>['batch',id]));
+    const selectedUsage = paramsForUsage(septemberId,augustId);
+    const selectedUsagePreview = awsCostUsage+selectedUsage;
+    assert.equal((await request(selectedUsagePreview,{authenticated:false})).status,303);
+    assert.equal((await request(costUsageCsvPath+selectedUsage,{authenticated:false})).status,303);
+    for (const [params,status] of [['',400],[paramsForUsage(augustId,augustId),400],[paramsForUsage(awsId),409],
+      [paramsForUsage(awsId,augustId,septemberId,awsId),413]]) {
+      assert.equal((await request(costUsageCsvPath+params)).status,status);
+    }
+    assert.match(await (await request(awsDetailPath)).text(),/\/costs\/imports\/aws\/cost-usage\?anchor=/);
+    assert.doesNotMatch(await (await request(awsCostUsage+'?anchor='+augustId)).text(),/data-aws-cost-usage-export-download/);
+    const usagePreview = await request(selectedUsagePreview);
+    assert.equal(usagePreview.status,200);
+    assert.match(usagePreview.headers.get('cache-control'),/no-store/);
+    assert.equal(usagePreview.headers.get('x-fixture-aws-cost-usage-upstream-requests'),'0');
+    const usageHtml = await usagePreview.text();
+    assert.match(usageHtml,/data-aws-cost-usage-export-state="ready"/);
+    assert.match(usageHtml,/data-aws-cost-usage-export-download/);
+    assert.doesNotMatch(usageHtml,/個別の合成明細/);
+    const exportedUsage = await request(costUsageCsvPath+selectedUsage);
+    assert.equal(exportedUsage.status,200);
+    assert.match(exportedUsage.headers.get('content-disposition'),/finopsdeck-aws-focus-1\.2-cost-and-usage\.csv/);
+    assert.match(exportedUsage.headers.get('cache-control'),/no-store/);
+    assert.equal(exportedUsage.headers.get('x-content-type-options'),'nosniff');
+    assert.equal(exportedUsage.headers.get('x-fixture-aws-cost-usage-upstream-requests'),'0');
+    const usageCsv = await exportedUsage.text();
+    assert.equal(usageCsv.split('BilledCost').length,2);
+    assert.equal(usageCsv.split(carriedAmount).length,3);
+    assert.ok(usageCsv.indexOf('2026-08-01T00:00:00Z') < usageCsv.indexOf('2026-09-01T00:00:00Z'));
+    for (const cell of ['個別の合成明細','2E2','JPY','-1.125','Correction']) assert.ok(usageCsv.includes(cell));
+    assert.equal(await (await request(costUsageCsvPath+paramsForUsage(augustId,septemberId))).text(),usageCsv);
+    assert.equal((await request(awsImportPath+'?/undo',{data:{batchId:augustId}})).status,303);
+    assert.equal((await request(costUsageCsvPath+selectedUsage)).status,409);
+    assert.match(await (await request(selectedUsagePreview)).text(),/data-aws-cost-usage-export-state="invalid"/);
+    assert.equal((await request(awsImportPath+'?/undo',{data:{batchId:septemberId}})).status,303);
 
     const awsInvoiceDetail = {
       ...earlierFocusSample,BillingAccountId:awsLine.BillingAccountId,InvoiceIssuerName:awsLine.InvoiceIssuerName,

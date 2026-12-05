@@ -9,6 +9,7 @@ import {
   loadAwsFocusImport, loadAwsFocusSource, undoAwsFocusImport
 } from '../src/lib/server/aws-focus-imports.ts';
 import {loadAwsInvoiceReconciliation} from '../src/lib/server/aws-invoice-reconciliation.ts';
+import {listAwsFocusCostUsageCandidates,loadAwsFocusCostUsageArchive} from '../src/lib/server/aws-focus-cost-usage-export.ts';
 import {confirmFocusInvoiceImport,createFocusInvoicePreview,undoFocusInvoiceImport} from '../src/lib/server/focus-invoice-imports.ts';
 
 const origin = 'https://admin.example';
@@ -26,7 +27,7 @@ const row = {
 function exportRun(executionId = 'run-1', groups = [['Amazon EC2']], exportArn = arn, month = '2026-11', fields:Record<string,string> = {}) {
   const sourceRow = {...row,...fields};
   const columns = Object.keys(sourceRow).map(name => ({
-    name,type:name.endsWith('Cost') ? 'double' : /(?:Start|End)$/.test(name) ? 'timestamp_milliseconds' : 'string'
+    name,type:name.endsWith('Cost') || name === 'PricingQuantity' ? 'double' : /(?:Start|End)$/.test(name) ? 'timestamp_milliseconds' : 'string'
   }));
   const parts = groups.map((group,index) => {
     const name = 'demo-' + String(index+1).padStart(5,'0') + '.csv.gz';
@@ -50,6 +51,7 @@ function fixture() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0071_aws_focus_imports.sql',import.meta.url),'utf8'));
   sql.exec(readFileSync(new URL('../../../packages/db/migrations/0063_focus_invoice_detail.sql',import.meta.url),'utf8'));
+  sql.exec(readFileSync(new URL('../../../packages/db/migrations/0132_aws_focus_export_history.sql',import.meta.url),'utf8'));
   function prepare(query:string, args:SQLInputValue[] = []) {
     const statement = sql.prepare(query);
     return {
@@ -75,6 +77,79 @@ function fixture() {
   }
   return {db,key,sql,tryPreview,preview,confirm,save,[Symbol.dispose]:() => sql.close()};
 }
+
+const costUsageFields = {BillingAccountName:'Synthetic payer',ChargeDescription:'Reported charge',InvoiceIssuerName:'Synthetic issuer',
+  PricingQuantity:'2.1',PricingUnit:'Hours',ProviderName:'AWS',PublisherName:'AWS',ServiceCategory:'Compute'};
+
+test('exports exact active AWS originals independently of stored summaries and rejects changed archive evidence', async () => {
+  using f = fixture();
+  const november = await f.save(exportRun('november',undefined,arn,'2026-11',costUsageFields));
+  const octoberSource = exportRun('october',[['Amazon EC2','Amazon EC2']],arn,'2026-10',
+    {...costUsageFields,BilledCost:'9007199254740993.000000000000000001',EffectiveCost:'0',PricingQuantity:'2e+1'});
+  const october = await f.save(octoberSource);
+  f.sql.prepare("UPDATE aws_focus_batches SET report='{}' WHERE id=?").run(october);
+  const before = f.sql.prepare('SELECT total_changes() AS n').get()?.n;
+  const result = await loadAwsFocusCostUsageArchive(f.db,[november,october]);
+  if (result.state !== 'ready') assert.fail(JSON.stringify(result));
+  assert.deepEqual(result.months.map(({billingMonth,rowCount}) => [billingMonth,rowCount]),[['2026-10',2],['2026-11',1]]);
+  assert.equal(result.months[0]?.totals[0]?.billed,'18014398509481986.000000000000000002');
+  assert.equal(result.months[0]?.totals[0]?.effective,'0');
+  assert.match(result.csv,/2E1/);
+  assert.equal(f.sql.prepare('SELECT total_changes() AS n').get()?.n,before);
+
+  const stored = f.sql.prepare('SELECT source_manifest AS manifest, source_parts AS parts FROM aws_focus_batches WHERE id=?').get(october)!;
+  f.sql.prepare('UPDATE aws_focus_batches SET source_manifest=source_manifest||? WHERE id=?').run('\n',october);
+  assert.deepEqual(await loadAwsFocusCostUsageArchive(f.db,[october]),{state:'invalid',reason:'archive',billingMonth:'2026-10'});
+  f.sql.prepare('UPDATE aws_focus_batches SET source_manifest=?, source_parts=? WHERE id=?')
+    .run(stored.manifest!,'[]',october);
+  assert.deepEqual(await loadAwsFocusCostUsageArchive(f.db,[october]),{state:'invalid',reason:'archive',billingMonth:'2026-10'});
+  f.sql.prepare('UPDATE aws_focus_batches SET source_parts=?, row_count=1 WHERE id=?').run(stored.parts!,october);
+  assert.deepEqual(await loadAwsFocusCostUsageArchive(f.db,[october]),{state:'invalid',reason:'archive',billingMonth:'2026-10'});
+  assert.equal(await undoAwsFocusImport(f.db,october,now),true);
+  assert.deepEqual(await loadAwsFocusCostUsageArchive(f.db,[october,november]),{state:'invalid',reason:'unavailable'});
+});
+
+test('pages AWS CSV candidates by anchor scope and month range without source fields', async () => {
+  using f = fixture();
+  const ids = [];
+  for (let index = 0; index < 43; index++) {
+    ids.push(await f.save(exportRun(`synthetic-${index}`,undefined,arn,'2026-10',costUsageFields)));
+  }
+  const anchor = ids[0]!;
+  await f.save(exportRun('later',undefined,arn,'2026-11',costUsageFields));
+  const otherArn = arn.replace('12345678-','87654321-');
+  await f.save(exportRun('other-scope',undefined,otherArn,'2026-10',costUsageFields));
+  assert.equal(await undoAwsFocusImport(f.db,ids[1]!,now),true);
+  const first = await listAwsFocusCostUsageCandidates(f.db,{anchor,from:'2026-10',to:'2026-10'});
+  assert.equal(first.anchor,anchor);
+  assert.equal(first.candidates.length,20);
+  assert.ok(first.next);
+  assert.equal(first.previous,null);
+  const second = await listAwsFocusCostUsageCandidates(f.db,{anchor,from:'2026-10',to:'2026-10',before:first.next});
+  assert.equal(second.candidates.length,20);
+  assert.equal(second.previous,'');
+  assert.ok(second.next);
+  const third = await listAwsFocusCostUsageCandidates(f.db,{anchor,from:'2026-10',to:'2026-10',before:second.next});
+  assert.equal(third.candidates.length,2);
+  assert.equal(third.previous,first.next);
+  assert.equal(third.next,null);
+  const candidates = [...first.candidates,...second.candidates,...third.candidates];
+  assert.deepEqual(candidates.map(candidate => candidate.id).sort(),ids.filter(id=>id !== ids[1]).sort());
+  assert.deepEqual(Object.keys(candidates[0]!).sort(),['billingMonth','createdAt','executionId','exportArn','id','rowCount']);
+  assert.equal(first.anchorCandidate?.id,anchor);
+
+  // A keyset cursor still identifies its place after undo. Previous must end before the current page.
+  const range = {anchor:first.candidates[0]!.id,from:'2026-10',to:'2026-10'};
+  assert.equal(await undoAwsFocusImport(f.db,second.next,now),true);
+  const current = await listAwsFocusCostUsageCandidates(f.db,{...range,before:second.next});
+  assert.ok(current.previous);
+  const previous = await listAwsFocusCostUsageCandidates(f.db,{...range,before:current.previous});
+  const currentIds = current.candidates.map(candidate=>candidate.id);
+  assert.equal(previous.candidates.some(candidate=>currentIds.includes(candidate.id)),false);
+  assert.ok(previous.next);
+  const roundTrip = await listAwsFocusCostUsageCandidates(f.db,{...range,before:previous.next});
+  assert.deepEqual(roundTrip.candidates,current.candidates);
+});
 
 test('reconciles active invoices using the archived AWS originals for legacy data and performing no writes', async () => {
   using f = fixture();

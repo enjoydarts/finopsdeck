@@ -2,6 +2,7 @@ import { decimal, JsonNumber, parseLosslessJson } from '../../../../../packages/
 import { formatDecimal, parseDecimal, type Decimal } from '../../../../../packages/pricing/src/decimal.ts';
 
 export const awsFocusLimits = {manifestBytes:16384, bytes:262144, compressedBytes:294912, parts:12, rows:1000, columns:80, groups:64} as const;
+export const awsFocusCostUsageExportLimits = {batches:3, rows:3*awsFocusLimits.rows, bytes:3*awsFocusLimits.bytes} as const;
 export interface AwsFocusSource {manifest:string; parts:{name:string; text:string}[]}
 export interface AwsFocusS3Selection {
   bucket:string; key:string; directory:string; exportName:string; billingMonth:string; run:string;
@@ -24,12 +25,23 @@ export interface AwsFocusDataset {
   scope:{exportArn:string; billingMonth:string}; executionId:string; dataVersion:'1.2';
   rows:AwsFocusRow[]; totals:AwsFocusTotal[]; parts:{name:string; csvSafe:boolean}[];
 }
+export interface AwsFocusCostUsageExportMonth {
+  billingMonth:string; executionId:string; rowCount:number; totals:AwsFocusTotal[];
+}
+type CostUsageExportInvalid = {
+  state:'invalid'; reason:'selection' | 'scope' | 'duplicate_month' | 'columns' | 'value' | 'unsafe_csv' | 'limit';
+  billingMonth?:string; issue?:AwsFocusIssue;
+};
+export type AwsFocusCostUsageExportResult = {
+  state:'ready'; exportArn:string; csv:string; months:AwsFocusCostUsageExportMonth[]; rowCount:number; bytes:number;
+} | CostUsageExportInvalid;
 type Result = {state:'ready'; dataset:AwsFocusDataset} | {state:'invalid'; issues:AwsFocusIssue[]};
 type Position = Omit<AwsFocusIssue,'code'>;
 class FormatError extends Error {
   readonly issue:AwsFocusIssue;
   constructor(issue:AwsFocusIssue) { super(issue.code); this.issue = issue; }
 }
+class UnsafeCsvError extends FormatError {}
 function reject(code:AwsFocusIssue['code'], position:Position = {}):never {
   throw new FormatError({code,...position});
 }
@@ -39,6 +51,9 @@ const timeNames = ['BillingPeriodStart','BillingPeriodEnd','ChargePeriodStart','
 const versionColumns = ['BillingAccountType','CapacityReservationStatus','x_ServiceCode'];
 const required = [...costNames,...timeNames,'BillingAccountId','BillingCurrency','SubAccountId','InvoiceId',
   'ChargeCategory','ChargeClass','ServiceName','ResourceId'];
+// The other 13 FOCUS 1.2 mandatory Cost and Usage columns are already required at import.
+const costUsageRequired = ['BillingAccountName','ChargeDescription','InvoiceIssuerName','PricingQuantity','PricingUnit',
+  'ProviderName','PublisherName','ServiceCategory'];
 // Types from the AWS FOCUS_1_2_AWS dictionary. Exports may project a subset of native columns.
 const numeric = new Set([...costNames,'CommitmentDiscountQuantity','ConsumedQuantity','ContractedUnitPrice',
   'ListUnitPrice','PricingCurrencyContractedUnitPrice','PricingCurrencyEffectiveCost','PricingCurrencyListUnitPrice','PricingQuantity']);
@@ -56,8 +71,12 @@ const nativeTypes = new Map<string,string>([
 ]);
 const currencies = new Set(Intl.supportedValuesOf('currency'));
 const categories = new Set(['Usage','Purchase','Tax','Credit','Adjustment']);
+const serviceCategories = new Set(['AI and Machine Learning','Analytics','Business Applications','Compute','Databases',
+  'Developer Tools','Multicloud','Identity','Integration','Internet of Things','Management and Governance','Media',
+  'Migration','Mobile','Networking','Security','Storage','Web','Other']);
 // A spreadsheet may use any of these separators. The prefix stops at the next separator.
 const formula = /(?:^|[;,\t\r\n])(?:(?![\t\r\n])[\s\p{Cc}\p{Cf}"'])*[=+@\-＝＋＠－]/u;
+const unsupportedCsvControl = /(?![\t\r\n])\p{Cc}/u;
 const encoder = new TextEncoder();
 const account = /^[0-9]{12}(?![\s\S])/;
 // Data Exports IAM resource identifiers are <export-name>-<UUID>.
@@ -236,9 +255,10 @@ function* records(text:string,file:string) {
     line++;
   }
 }
+const numericValue = /^-?\d+(?:\.\d+)?(?:[eE]([+-]?\d+))?(?![\s\S])/;
 function amount(value:string, position:Position) {
   if (value.length > 128) reject('limit',position);
-  const parts = /^-?\d+(?:\.\d+)?(?:[eE]([+-]?\d+))?(?![\s\S])/.exec(value);
+  const parts = numericValue.exec(value);
   if (!parts) reject('value',position);
   if (Math.abs(Number(parts[1] ?? '0')) > 100) reject('limit',position);
   return decimal(value.replace(/^(-?)0+(?=\d)/,'$1'));
@@ -338,10 +358,13 @@ function billingTotals(rows:AwsFocusRow[]):AwsFocusTotal[] {
       effective:sumCost(group,'effective',amounts),contracted:sumCost(group,'contracted',amounts),list:sumCost(group,'list',amounts)};
   });
 }
-function readExport(source:AwsFocusSource):AwsFocusDataset {
+function readSourceManifest(source:AwsFocusSource) {
   if (!source || typeof source.manifest !== 'string' || !Array.isArray(source.parts)) reject('manifest');
   if (source.parts.length > awsFocusLimits.parts) reject('limit');
-  const manifest = readManifest(source.manifest);
+  return readManifest(source.manifest);
+}
+function readExport(source:AwsFocusSource, manifest = readSourceManifest(source),
+  visitRawRow?:(fields:Readonly<Record<string,string>>,file:string,row:number)=>void):AwsFocusDataset {
   if (source.parts.length !== manifest.files.length) reject('parts');
   const uploads = new Map<string,string>();
   let size = 0;
@@ -368,6 +391,7 @@ function readExport(source:AwsFocusSource):AwsFocusDataset {
       if (rows.length >= awsFocusLimits.rows) reject('limit',{file,row});
       if (cells.length !== manifest.columns.length) reject('value',{file,row});
       for (let i = 0; i < cells.length; i++) fields[manifest.columns[i]!] = cells[i]!;
+      visitRawRow?.(fields,file,row);
       const result = normalizeRow(fields,manifest.columns,file,row,bounds,times,amounts);
       if (!result.csvSafe) csvSafe = false;
       rows.push(result.normalized);
@@ -381,6 +405,99 @@ export function parseAwsFocusExport(source:AwsFocusSource):Result {
   try { return {state:'ready',dataset:readExport(source)}; }
   catch (error) {
     if (error instanceof FormatError) return {state:'invalid',issues:[error.issue]};
+    throw error;
+  }
+}
+
+function csvCell(value:string):string {
+  return /[",\t\r\n]/.test(value) ? '"' + value.replaceAll('"','""') + '"' : value;
+}
+function costUsageRow(fields:Readonly<Record<string,string>>, columns:string[], file:string, row:number):string[] {
+  const cells = columns.map(column=>{
+    const value = fields[column]!;
+    const isNumeric = numeric.has(column);
+    if (unsupportedCsvControl.test(value) || (formula.test(value) && !(isNumeric && numericValue.test(value)))) {
+      throw new UnsafeCsvError({code:'value',file,row,column});
+    }
+    // Preserve the mantissa. FOCUS uses uppercase E and omits the sign of a nonnegative exponent.
+    return isNumeric ? value.replace(/[eE]-0+(?![\s\S])/,'E0').replace(/[eE]\+?/,'E') : value;
+  });
+  // AWS supports account display names, so the FOCUS rule for BillingAccountName applies.
+  for (const column of ['BillingAccountName','InvoiceIssuerName','ProviderName','PublisherName']) {
+    if (!fields[column]!.trim()) reject('value',{file,row,column});
+  }
+  if (!serviceCategories.has(fields.ServiceCategory!)) reject('value',{file,row,column:'ServiceCategory'});
+  const hasQuantity = fields.PricingQuantity !== '';
+  const category = fields.ChargeCategory;
+  if ((category === 'Tax' && hasQuantity) ||
+    ((category === 'Usage' || category === 'Purchase') && fields.ChargeClass !== 'Correction' && !hasQuantity)) {
+    reject('value',{file,row,column:'PricingQuantity'});
+  }
+  const unit = fields.PricingUnit!;
+  if (hasQuantity ? !unit.trim() : unit !== '') reject('value',{file,row,column:'PricingUnit'});
+  return cells;
+}
+function costUsageErrorReason(error:FormatError):CostUsageExportInvalid['reason'] {
+  if (error instanceof UnsafeCsvError) return 'unsafe_csv';
+  switch (error.issue.code) {
+    case 'scope': return 'scope';
+    case 'header':
+    case 'version': return 'columns';
+    case 'limit': return 'limit';
+    default: return 'value';
+  }
+}
+
+export function buildAwsFocusCostUsageExport(sources:readonly AwsFocusSource[]):AwsFocusCostUsageExportResult {
+  if (!sources.length) return {state:'invalid',reason:'selection'};
+  if (sources.length > awsFocusCostUsageExportLimits.batches) return {state:'invalid',reason:'limit'};
+  let billingMonth:string | undefined;
+  try {
+    const deliveries = sources.map(source=>({source,manifest:readSourceManifest(source)}))
+      .sort((a,b)=>a.manifest.scope.billingMonth.localeCompare(b.manifest.scope.billingMonth));
+    const first = deliveries[0]!.manifest;
+    const {exportArn} = first.scope;
+    const {columns} = first;
+    const selectedMonths = new Set<string>();
+    let rowCount = 0;
+    for (const {manifest} of deliveries) {
+      billingMonth = manifest.scope.billingMonth;
+      if (manifest.scope.exportArn !== exportArn) return {state:'invalid',reason:'scope',billingMonth};
+      if (selectedMonths.has(billingMonth)) return {state:'invalid',reason:'duplicate_month',billingMonth};
+      selectedMonths.add(billingMonth);
+      const names = new Set(manifest.columns);
+      for (const column of costUsageRequired) if (!names.has(column)) reject('header',{column});
+      if (names.size !== columns.length || columns.some(column=>!names.has(column))) {
+        return {state:'invalid',reason:'columns',billingMonth};
+      }
+      rowCount += manifest.rowCount;
+      if (rowCount > awsFocusCostUsageExportLimits.rows) return {state:'invalid',reason:'limit',billingMonth};
+    }
+
+    const lines:string[] = [];
+    let size = 0;
+    function append(cells:string[]) {
+      const line = cells.map(csvCell).join(',') + '\r\n';
+      size += bytes(line,awsFocusCostUsageExportLimits.bytes-size);
+      lines.push(line);
+    }
+    append(columns);
+    const months:AwsFocusCostUsageExportMonth[] = [];
+    let payer:string | undefined;
+    for (const {source,manifest} of deliveries) {
+      billingMonth = manifest.scope.billingMonth;
+      const dataset = readExport(source,manifest,(fields,file,row)=>append(costUsageRow(fields,columns,file,row)));
+      for (const {billingAccountId} of dataset.totals) {
+        payer ??= billingAccountId;
+        if (billingAccountId !== payer) return {state:'invalid',reason:'scope',billingMonth};
+      }
+      months.push({billingMonth,executionId:dataset.executionId,rowCount:dataset.rows.length,totals:dataset.totals});
+    }
+    return {state:'ready',exportArn,csv:lines.join(''),months,rowCount,bytes:size};
+  } catch (error) {
+    if (error instanceof FormatError) return {
+      state:'invalid',reason:costUsageErrorReason(error),...(billingMonth ? {billingMonth} : {}),issue:error.issue
+    };
     throw error;
   }
 }
