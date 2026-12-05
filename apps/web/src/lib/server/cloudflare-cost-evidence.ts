@@ -64,7 +64,12 @@ export async function prepareCloudflareBillingReceipt(job: Pick<ReceiptJob,'conn
       ? {adjustment,productOnly,amount:point.costEvidence?.billedCost,zones:point.costEvidence?.cloudflareZoneBilledCost} : null);
   }
   const accounts = new Set(evidence.map(record => record.billingAccountKey));
-  const emptyAccount = billing.status === 'no_data' && !reportedCharges.length && !accounts.size &&
+  const report = page.cloudflareBillingOmissions;
+  const reportAccount = accountId?.toLowerCase() === report?.billingAccountId ? report?.billingAccountId : undefined;
+  const omitted = (reportAccount ? report?.charges ?? [] : []).flatMap(({currency,metricId,billingPeriodStart,chargePeriodStart}):Charge[] =>
+    chargePeriodStart === start && isCloudflareBudgetMetric(metricId) && /^[A-Z]{3}$/.test(currency)
+      ? [[currency,metricId,null,billingPeriodStart,null]] : []);
+  const emptyAccount = (billing.status === 'no_data' || omitted.length > 0) && !reportedCharges.length && !accounts.size &&
     accountId && /^[a-f0-9]{32}$/i.test(accountId);
   // A successful request to the account-specific path can replace that payer's prior day even when it has no charges.
   const account = emptyAccount ? await accountKey('cloudflare',accountId.toLowerCase())
@@ -80,12 +85,13 @@ export async function prepareCloudflareBillingReceipt(job: Pick<ReceiptJob,'conn
     if (productOnly && record.billedCost !== null) line.push(record.billedCost);
     return line;
   }) : [];
+  charges.push(...omitted);
   const encoder = new TextEncoder();
   let encoded = JSON.stringify(charges);
   // Drop optional product amounts first, then adjustment provenance, to keep prior financial evidence.
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,5)));
   if (encoder.encode(encoded).byteLength > receiptBytesLimit) encoded = JSON.stringify(charges.map(row => row.slice(0,4)));
-  const zoneCharges = account && charges.length === evidence.length && encoder.encode(encoded).byteLength <= receiptBytesLimit
+  const zoneCharges = account && charges.length === evidence.length + omitted.length && encoder.encode(encoded).byteLength <= receiptBytesLimit
     ? encodeCloudflareZoneCharges(charges.map(([currency,metric,amount]) => {
       const proof = proofs.get(JSON.stringify([currency,metric]));
       return {currency,amount,sourceAmount:proof?.amount,zones:proof?.zones};

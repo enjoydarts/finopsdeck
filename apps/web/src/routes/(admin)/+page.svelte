@@ -295,6 +295,9 @@
               {#each cycle.totals as total (total.currency)}
                 <li><strong>{formatMoney(locale,total.currency,total.amount)}</strong> <small>{total.currency}</small></li>
               {/each}
+              {#each cycle.unavailableCurrencies ?? [] as currency (currency)}
+                <li data-unavailable-billing-currency={currency}><strong>{t(locale,'common.unknown')}</strong> <small>{currency}</small></li>
+              {/each}
             </ul>
           </li>
         {/each}

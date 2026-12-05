@@ -5,7 +5,7 @@ import {
 import { observations, type ReadContext } from '../src/collectors.ts'
 import {cloudflareAccountMetricIds, cloudflareAnalytics, cloudflareAnalyticsEndpoint} from './finops.ts'
 import {
-  cloudflareBillableUsage, cloudflareBillingEndpoint, cloudflareHistoricalBillableUsage, cloudflareHistoricalBillingEndpoint
+  cloudflareBillableUsage, cloudflareBillingEndpoint, cloudflareBillingMetricKeys, cloudflareHistoricalBillableUsage, cloudflareHistoricalBillingEndpoint
 } from './billing.ts'
 import {cloudflareWorkersAllowanceSource, readCloudflareWorkersSubscription} from './workers-subscription.ts'
 import {cloudflareR2Bandwidth, cloudflareR2BandwidthEndpoint} from './r2-bandwidth.ts'
@@ -195,6 +195,7 @@ export async function collectCloudflareHistorical(
   return {
     observations:[...(analyticsPage?.observations ?? []),...billingPoints,...bandwidthPoints],
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
+    ...(billingPage?.cloudflareBillingOmissions && {cloudflareBillingOmissions:billingPage.cloudflareBillingOmissions}),
     sources,retryAt:retryAtFor(analytics,billing,bandwidth),...(error === undefined ? {} : {error})
   }
 }
@@ -276,8 +277,17 @@ export async function collectCloudflarePage(
   const dailyUsage = billing.status === 'fulfilled' ? billing.value.dailyUsage : []
   const cloudflareDailyMeterBlock = billing.status === 'fulfilled' ? billing.value.cloudflareDailyMeterBlock : undefined
   const refreshedCycleMeters = billing.status === 'fulfilled' ? billing.value.refreshedCycleMeterIds : []
+  const billingOmissions = billing.status === 'fulfilled' ? billing.value.cloudflareBillingOmissions : undefined
   const refreshResourceMetrics: NonNullable<CollectionPage['refreshResourceMetrics']>[number][] = []
   if (refreshedCycleMeters.length) refreshResourceMetrics.push({resourceId:'account/billing-period',descendants:true,metricIds:refreshedCycleMeters})
+  const ambiguousAnchors = new Set((billingOmissions?.charges ?? []).filter(row=>!row.chargePeriodStart).map(row=>row.billingPeriodStart))
+  if (ambiguousAnchors.size) {
+    const metricIds = cloudflareBillingMetricKeys.filter(metric=>metric.endsWith('_billed_usage_cost')).map(metric=>manifest.id+'.'+metric)
+    refreshResourceMetrics.push({resourceId:'account',metricIds})
+    for (const anchor of ambiguousAnchors) if (anchor) {
+      refreshResourceMetrics.push({resourceId:'account/billing-period/' + anchor,metricIds})
+    }
+  }
   if (cloudflareWorkersAllowanceCheckedAt) refreshResourceMetrics.push({resourceId:'account',descendants:true,metricIds:refreshedLimits})
   return {
     ...inventoryPage,
@@ -292,6 +302,7 @@ export async function collectCloudflarePage(
     ...(dailyUsage.length && {historicalObservations:dailyUsage}),
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),
     costObservations:billing.status === 'fulfilled' ? billing.value.daily : [],
+    ...(billingOmissions && {cloudflareBillingOmissions:billingOmissions}),
     retryAt:Math.max(retryAtFor(inventory,analytics,billing) ?? 0,allowanceRetryAt) || undefined,
     refreshMetricIds:cloudflareAccountMetricIds,
     ...(cloudflareWorkersAllowanceForecast && {cloudflareWorkersAllowanceForecast}),

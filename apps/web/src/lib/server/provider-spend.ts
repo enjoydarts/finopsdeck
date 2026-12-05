@@ -106,7 +106,9 @@ export async function loadProviderSpend(db: D1Database, providerId: string, conn
   ]);
   spend.billingCycles = currency ? billingCycles.flatMap(cycle => {
     const totals = cycle.totals.filter(total => total.currency === currency);
-    return totals.length ? [{...cycle,totals,products:cycle.products.filter(product=>product.currency === currency)}] : [];
+    const unavailableCurrencies = cycle.unavailableCurrencies?.filter(value=>value === currency);
+    return totals.length || unavailableCurrencies?.length ? [{...cycle,totals,
+      ...(unavailableCurrencies && {unavailableCurrencies}),products:cycle.products.filter(product=>product.currency === currency)}] : [];
   }) : billingCycles;
   if (points.results.length > 5000) return {...spend,partial:true};
   // Account revisions can replace the entire set of currencies. Apply the selected

@@ -9,6 +9,7 @@ import { providerResourceKey } from './provider-resource.ts';
 import { activeGitHubPersonalLedgerDay, githubPersonalAbsenceVersion } from './github-cost-coverage.ts';
 import { activeGitHubOrganizationLedgerDay, githubOrganizationAbsenceVersion } from './github-organization-cost-coverage.ts';
 import { uncontradictedMoonshotBill } from './moonshot-bill-coverage.ts';
+import { accountKey } from '../../../../../packages/providers/src/cost-mapping.ts';
 
 const fields = {
   source_record_key:'sourceRecordKey',source_revision:'sourceRevision',mapping_version:'mappingVersion',
@@ -23,6 +24,34 @@ const fields = {
 const fieldEntries = Object.entries(fields);
 const columns = fieldEntries.map(([field]) => field);
 const select = fieldEntries.map(([field, key]) => `m.${field} AS ${key}`).join(', ');
+const ambiguousCloudflareCycle = 'cloudflare/ambiguous_cycle';
+const ambiguousCloudflareDay = 'cloudflare/ambiguous_daily';
+
+export async function cloudflareOmissionRecords(connectionId: string, observedAt: string, page: CollectionPage): Promise<CostRecord[]> {
+  const omissions = page.cloudflareBillingOmissions;
+  if (!omissions || !/^[a-f0-9]{32}$/.test(omissions.billingAccountId)) return [];
+  const billingAccountKey = await accountKey('cloudflare',omissions.billingAccountId);
+  const records = new Map<string,CostRecord>();
+  for (const {currency,billingPeriodStart,chargePeriodStart} of omissions.charges) {
+    if ((billingPeriodStart && billingPeriodStart > observedAt) || !/^[A-Z]{3}$/.test(currency)) continue;
+    const daily = chargePeriodStart !== undefined;
+    const date = chargePeriodStart?.slice(0,10);
+    const chargePeriodEnd = daily ? new Date(Date.parse(chargePeriodStart) + 86_400_000).toISOString() : null;
+    if (chargePeriodEnd && chargePeriodEnd > observedAt) continue;
+    const mappingVersion = daily ? ambiguousCloudflareDay : ambiguousCloudflareCycle;
+    const sourceRecordKey = JSON.stringify([mappingVersion,currency,daily ? chargePeriodStart : billingPeriodStart,observedAt]);
+    records.set(sourceRecordKey,{
+      connectionId,sourceRecordKey,sourceRevision:null,mappingVersion,focusInputVersion:null,sourceType:'provider_api',
+      sourceRef:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/',
+      billingAccountKey,billingCurrency:currency,billingPeriodStart,billingPeriodEnd:null,chargePeriodStart:chargePeriodStart ?? null,chargePeriodEnd,
+      ...(date && {reportedDate:date}),
+      billedCost:null,effectiveCost:null,listCost:null,contractedCost:null,reportedCost:null,estimatedCost:null,manualCost:null,
+      serviceName:null,resourceId:null,metricId:daily ? 'cloudflare.daily_billed_usage_cost' : 'cloudflare.current_period_billed_usage_cost',
+      grain:daily ? 'daily' : 'billing_cycle',scope:'account',completeness:'partial',observedAt
+    });
+  }
+  return [...records.values()];
+}
 
 const datedCloudflareLedger = `${cloudflareDailyMetric} AND m.grain='daily' AND m.scope='account' AND m.source_type='provider_api'`;
 export const cloudflareReceiptJoin = `LEFT JOIN cloudflare_daily_billing_receipts cfReceipt
@@ -35,9 +64,20 @@ function receiptCharge(currency:string,amount:string) {
     AND (line.value ->> '$[2]' IS NULL OR line.value ->> '$[2]' = ${amount}) END)`;
 }
 
-export const activeCloudflareLedger = `(cfReceipt.connection_id IS NULL OR (
-  m.observed_at=cfReceipt.observed_at AND m.billing_account_key=cfReceipt.billing_account_key
-  AND m.completeness IN ('complete','partial') AND ${receiptCharge('m.billing_currency','m.billed_cost')}))`;
+function cloudflareLedgerAt(asOf?: string) {
+  const latestPeer = `NOT EXISTS (SELECT 1 FROM cloudflare_daily_billing_receipts peer
+    WHERE peer.billing_account_key=m.billing_account_key AND peer.charge_date=substr(m.charge_period_start,1,10)
+      AND peer.observed_at>m.observed_at ${asOf ? `AND peer.observed_at<=${asOf}` : ''})`;
+  const notOmitted = `NOT EXISTS (SELECT 1 FROM cost_records omission WHERE omission.billing_account_key=m.billing_account_key
+    AND omission.reported_date=substr(m.charge_period_start,1,10) AND omission.billing_currency=m.billing_currency
+    AND omission.mapping_version='${ambiguousCloudflareDay}' AND omission.observed_at>=m.observed_at
+    ${asOf ? `AND omission.observed_at<=${asOf}` : ''})`;
+  return `(NOT (${datedCloudflareLedger}) OR (${latestPeer} AND ((cfReceipt.connection_id IS NULL AND ${notOmitted}) OR (
+    m.observed_at=cfReceipt.observed_at AND m.billing_account_key=cfReceipt.billing_account_key
+    AND m.completeness IN ('complete','partial') AND ${receiptCharge('m.billing_currency','m.billed_cost')}))))`;
+}
+
+export const activeCloudflareLedger = cloudflareLedgerAt();
 
 export const activeCloudflareDailyObservation = `(NOT (${cloudflareDailyMetric} AND m.coverage='account' AND m.kind='cost'
   AND m.source='api' AND m.quality='actual') OR NOT EXISTS (
@@ -171,7 +211,8 @@ export function costRecordWrites(db: D1Database, job: { connectionId:string; gen
     const allowCharge = cloudflare ? `AND (NOT (${inputCharge}) OR NOT EXISTS (
       SELECT 1 FROM cloudflare_daily_billing_receipts receipt WHERE receipt.connection_id=c.id
         AND receipt.charge_date=substr(${input('charge_period_start')},1,10)
-        AND (${input('completeness')}='unknown' OR receipt.observed_at>=${input('observed_at')})))` : '';
+        AND (${input('completeness')}='unknown' OR ${input('mapping_version')}='${ambiguousCloudflareDay}'
+          OR receipt.observed_at>=${input('observed_at')})))` : '';
     statements.push(db.prepare(`INSERT INTO cost_records (connection_id, ${columns.join(', ')})
       SELECT c.id, ${columns.map((_,index) => `r.value ->> '$[${index}]'`).join(', ')}
       FROM connections c CROSS JOIN json_each(?) r
@@ -227,6 +268,13 @@ export async function loadConnectionCostRecords(db: D1Database, connectionId: st
   const scoped = options.resourceId !== undefined;
   const response = await db.prepare(`SELECT m.connection_id AS connectionId, ${select} FROM cost_records m ${cloudflareReceiptJoin}
     WHERE ${activeCloudflareLedger} AND m.connection_id = ? AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
+      AND m.mapping_version NOT IN ('${ambiguousCloudflareCycle}','${ambiguousCloudflareDay}')
+      AND (m.grain <> 'billing_cycle' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost' OR NOT EXISTS (
+        SELECT 1 FROM cost_records omission WHERE omission.connection_id=m.connection_id
+          AND omission.mapping_version='${ambiguousCloudflareCycle}' AND omission.billing_currency=m.billing_currency
+          AND omission.billing_period_start IS m.billing_period_start
+          AND omission.observed_at>m.observed_at AND omission.billing_account_key=m.billing_account_key
+      ))
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',
       'apify/legacy_cycle_snapshot','dnsimple/legacy_issue_day','heroku/legacy_invoice','novita/legacy_payable',
       'aircloud/legacy_daily','atlas_cloud/legacy_daily','brightdata/legacy_daily','fal/superseded',
@@ -256,6 +304,7 @@ export interface BillingCycleSpend {
   periodEnd: string | null;
   latest: string;
   totals: Totals;
+  unavailableCurrencies?: string[];
   products: {metricId:string;currency:string;amount:string}[];
   partial: boolean;
 }
@@ -423,10 +472,16 @@ export async function loadBillingCycleCosts(db: D1Database, asOf: string,
         CASE WHEN m.billing_account_key IS NULL THEN m.connection_id END ORDER BY m.billing_period_start DESC) AS cycleRank
     FROM cost_records m JOIN connections c ON c.id = m.connection_id
     WHERE m.grain = 'billing_cycle' AND m.scope = 'account' AND m.billing_period_start <= ? AND m.observed_at <= ?
-      AND (m.billed_cost IS NOT NULL OR m.reported_cost IS NOT NULL) AND c.provider_id <> 'fixture'
+      AND (m.billed_cost IS NOT NULL OR m.reported_cost IS NOT NULL OR m.mapping_version = '${ambiguousCloudflareCycle}')
+      AND (m.mapping_version <> '${ambiguousCloudflareCycle}' OR NOT EXISTS (
+        SELECT 1 FROM cost_records revision WHERE revision.mapping_version='${ambiguousCloudflareCycle}'
+          AND revision.connection_id=m.connection_id AND revision.billing_period_start=m.billing_period_start
+          AND revision.billing_currency=m.billing_currency AND revision.observed_at>m.observed_at AND revision.observed_at<=?
+      ))
+      AND c.provider_id <> 'fixture'
       ${scope ? 'AND c.provider_id = ? AND m.connection_id IN (SELECT value FROM json_each(?))' : ''}
   ) SELECT * FROM ranked WHERE cycleRank = 1 LIMIT 5001`)
-    .bind(asOf,asOf,...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : [])).all<MonthlyRow>();
+    .bind(asOf,asOf,asOf,...(scope ? [scope.providerId,JSON.stringify(scope.connectionIds)] : [])).all<MonthlyRow>();
   if (result.results.length > 5000) return [];
 
   const cycles: BillingCycleSpend[] = [];
@@ -437,18 +492,21 @@ export async function loadBillingCycleCosts(db: D1Database, asOf: string,
     const latest = account.toSorted((a,b) => b.observedAt.localeCompare(a.observedAt) || latestFirst(a,b))[0]!;
     if (latest.billingPeriodEnd && latest.billingPeriodEnd <= asOf) continue;
     const snapshot = account.filter(row => row.connectionId === latest.connectionId && row.observedAt === latest.observedAt);
+    const omittedCurrencies = new Set(account.filter(row=>row.observedAt===latest.observedAt &&
+      row.mappingVersion===ambiguousCloudflareCycle).map(row=>row.billingCurrency));
     const selected = [...Map.groupBy(snapshot,row => row.billingCurrency).values()].flatMap(currency => {
       const aggregate = currency.find(row => row.metricId === 'cloudflare.current_period_billed_usage_cost' && row.billedCost !== null);
       return aggregate ? [aggregate] : currency;
     });
-    const billed = sumCurrency(selected);
+    const billed = sumCurrency(selected.filter(row=>!omittedCurrencies.has(row.billingCurrency)));
     const totals = billed.length || latest.providerId !== 'railway' ? billed : sumCurrency(selected,'reportedCost');
-    if (!totals.length) continue;
+    if (!totals.length && !omittedCurrencies.size) continue;
     const products = selected.filter(row => row.billedCost !== null && row.metricId !== 'cloudflare.current_period_billed_usage_cost')
       .sort((a,b) => a.metricId.localeCompare(b.metricId) || a.billingCurrency.localeCompare(b.billingCurrency))
       .map(row => ({metricId:row.metricId,currency:row.billingCurrency,amount:row.billedCost!}));
     cycles.push({providerId:latest.providerId,connectionId:latest.connectionId,periodStart:latest.billingPeriodStart!,
       periodEnd:latest.billingPeriodEnd,latest:latest.observedAt,totals,products,
+      ...(omittedCurrencies.size && {unavailableCurrencies:[...omittedCurrencies].sort()}),
       partial:selected.some(row => row.billedCost === null || row.completeness === 'partial')});
   }
   return cycles.sort((a,b) => a.providerId.localeCompare(b.providerId) || b.periodStart.localeCompare(a.periodStart) ||
@@ -506,7 +564,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
       AND m.reported_date BETWEEN ? AND ? AND m.charge_period_end <= ? AND m.observed_at <= ?
       AND ${uncontradictedMoonshotBill('m','?')} ${commonScope}` : '';
   return db.prepare(`${githubScopes} ${projection(cloudflare)}
-    WHERE ${cloudflare ? activeCloudflareLedger+' AND' : ''} ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
+    WHERE ${cloudflare ? cloudflareLedgerAt('?')+' AND' : ''} ${amount} IS NOT NULL AND c.provider_id <> 'fixture'
       AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
       AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','openrouter/1','openrouter/scope_pending',
         'aircloud/legacy_daily','apify/legacy_cycle_snapshot','atlas_cloud/legacy_daily','brightdata/legacy_daily','dnsimple/legacy_issue_day',
@@ -514,7 +572,7 @@ function monthlyCostStatement(db: D1Database, periodStart: string, asOf: string,
       (((m.grain = 'daily' OR m.metric_id = '${falInvoiceCharge}') AND m.charge_period_start >= ? AND m.charge_period_end <= ?)
       OR (m.grain = 'month_to_date' AND m.billing_period_start = ?))
       ${reportedWindow} ${vercel ? 'AND '+activeVercelTeamLedgerDay('?') : ''} ${commonScope} ${dated} LIMIT 5001`)
-    .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),...(cloudflare ? [asOf] : []),
+    .bind(...(github && scope ? [JSON.stringify(scope.connectionIds)] : []),...(github ? [asOf] : []),...(cloudflare ? [asOf,asOf,asOf] : []),
       asOf,periodStart,asOf,periodStart,...(reported ? [periodStart,asOf,asOf,...(github ? [asOf] : []),asOf] : []),
       ...(vercel ? [asOf] : []),...scopeArgs,
       ...(reported ? [periodStart.slice(0,10),asOf.slice(0,10),asOf,...scopeArgs,

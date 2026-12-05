@@ -39,6 +39,7 @@ export const cloudflareBillingMetricKeys = [
 ]
 
 interface Charge {
+  lineKey: string
   family: Family | undefined
   currency: string
   accountIdentified: boolean
@@ -77,6 +78,29 @@ function matchesBillingScope(row: Record<string,unknown>, accountId: string) {
       row.BillingAccountId.toLowerCase() === accountId.toLowerCase())
 }
 
+const chargeDimensions = ['ServiceProviderName','HostProviderName','InvoiceIssuerName','SubscriptionId','ServiceFamilyName',
+  'ServiceName','ZoneId','ZoneName','ChargeCategory','ChargeClass','ChargeDescription','ConsumedUnit','PricingUnit'] as const
+
+function numericKey(value: unknown) {
+  if (value == null) return null
+  try {
+    return decimal(value)
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause
+    return value
+  }
+}
+
+function repeatedChargeKeys(charges: readonly Charge[]) {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const {lineKey} of charges) {
+    if (seen.has(lineKey)) repeated.add(lineKey)
+    else seen.add(lineKey)
+  }
+  return repeated
+}
+
 function charge(row: Record<string,unknown>, accountId: string, asOf: string): Charge | undefined {
   // The launch response did not include these two fields. A present identity/category must match.
   if (!matchesBillingScope(row,accountId)) throw new ProviderError('invalid_response')
@@ -111,9 +135,19 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   if (billed === undefined && contracted === undefined) throw new ProviderError('invalid_response')
   const accountIdentified = identifiesMeteredAccount(row,accountId)
   const identified = accountIdentified && !/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart))
+  const billingCurrency = currency(row.BillingCurrency)
+  // V1 supplies no stable charge-line ID. Cumulative fields and display-only account metadata cannot identify a line.
+  const zoneId = typeof row.ZoneId === 'string' && /^[a-f0-9]{32}$/i.test(row.ZoneId) ? row.ZoneId.toLowerCase() : undefined
+  const lineKey = JSON.stringify([billingCurrency,
+    precisePeriodStart ?? preciseInstant(row.BillingPeriodStart) ?? row.BillingPeriodStart,
+    preciseChargeStart ?? preciseInstant(row.ChargePeriodStart) ?? row.ChargePeriodStart,
+    preciseChargeEnd ?? preciseInstant(row.ChargePeriodEnd) ?? row.ChargePeriodEnd,
+    ...chargeDimensions.map(key => zoneId && key === 'ZoneName' ? null : key === 'ZoneId' && zoneId ? zoneId : row[key]),
+    numericKey(row.ConsumedQuantity),numericKey(row.PricingQuantity),billed,contracted,effective,list])
   return {
+    lineKey,
     family:billableFamily(row,reading),
-    currency:currency(row.BillingCurrency), accountIdentified, identifiedBilledUsage:identified && billed !== undefined,
+    currency:billingCurrency, accountIdentified, identifiedBilledUsage:identified && billed !== undefined,
     adjustment:row.ChargeClass != null || billed?.startsWith('-') === true,
     allowanceEligible:identified && row.ChargeClass == null && row.ZoneId == null && row.ZoneName == null &&
       (reading?.meter.product !== 'r2' || row.ServiceFamilyName === undefined || namedFamily(row.ServiceFamilyName) === 'r2') &&
@@ -268,19 +302,26 @@ export function cloudflareHistoricalBillableUsage(value: unknown, accountId: str
   const cloudflareDailyMeterBlock = dailyMeterBlock(window.periodStart,usage.blockedMetricIds)
   const error = malformed && !charges.length ? 'invalid_response' : undefined
   if (error && !cloudflareDailyMeterBlock) throw new ProviderError(error)
+  const costs = dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies)
   return {
-    observations:[...dailyBillingPoints(charges,accountId,ctx,window,uncertainCurrencies),...usage.observations],
+    observations:[...costs.observations,...usage.observations],
+    ...(costs.omissions.length && {cloudflareBillingOmissions:{billingAccountId:accountId.toLowerCase(),charges:costs.omissions}}),
     ...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock}),...(error && {error})
   }
 }
 
+type BillingOmission = NonNullable<CollectionPage['cloudflareBillingOmissions']>['charges'][number]
+
 function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadContext,
   window: ReturnType<typeof previousUtcDay>, uncertainCurrencies?: ReadonlyMap<string | undefined,ReadonlySet<Family | undefined>>) {
-  if (!charges.length) return []
+  const repeated = repeatedChargeKeys(charges)
+  const duplicateFamilies = Map.groupBy(charges.filter(row=>repeated.has(row.lineKey)),row=>row.currency)
   const exactWindow = (code:string,family?:Family) => {
     if (!uncertainCurrencies || uncertainCurrencies.has(undefined)) return false
     const uncertain = uncertainCurrencies.get(code)
-    return !uncertain || family !== undefined && !uncertain.has(undefined) && !uncertain.has(family)
+    const duplicates = duplicateFamilies.get(code)
+    return (!uncertain || family !== undefined && !uncertain.has(undefined) && !uncertain.has(family)) &&
+      (!duplicates || family !== undefined && !duplicates.some(row=>row.family === undefined || row.family === family))
   }
   const sharedAnchor = (rows:Charge[]) => {
     const anchor = rows[0]!.periodStart
@@ -298,9 +339,17 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
     ...charge, metric:partition ? 'daily_' + costMetric(charge.family ?? 'other') : 'daily_billed_usage_cost'
   }))
   const groups = Map.groupBy(rated,row => JSON.stringify([row.metric,row.currency]))
-  return [...groups.values()].flatMap(group => {
+  const omissions: BillingOmission[] = []
+  const observationsForDay = [...groups.values()].flatMap(group => {
     const {metric,currency:curr,family} = group[0]!
     const evidence = costEvidence(group,accountId)
+    if (group.some(row=>repeated.has(row.lineKey))) {
+      omissions.push({metricId:ctx.manifest.id + '.' + metric,currency:curr,
+        billingPeriodStart:evidence.billingPeriodStart ?? null,chargePeriodStart:window.periodStart})
+      return []
+    }
+    // A routine snapshot cannot certify a dated subtotal for a currency with ambiguous lines.
+    if (!uncertainCurrencies && duplicateFamilies.has(curr)) return []
     // A product with no shared amount axis has no sum. Its currency is already partial.
     if (evidence.billedCost === undefined && evidence.contractedCost === undefined) return []
     const completeness: ProviderObservation['completeness'] = uncertainCurrencies === undefined ? 'unknown'
@@ -315,6 +364,7 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
         ...(zoneDetail && {cloudflareZoneBilledCost:zoneDetail})}
     }))
   })
+  return {observations:observationsForDay,omissions}
 }
 
 export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext) {
@@ -349,13 +399,22 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     ...charge, metric:partition ? costMetric(charge.family ?? 'other') : totalMetric
   }))
   const groups = Map.groupBy(rated, row => JSON.stringify([row.metric,row.currency,row.periodStart]))
+  const repeated = repeatedChargeKeys(charges)
+  const cycleKey = (row:Charge) => JSON.stringify([row.currency,row.periodStart])
+  const ambiguousCycles = new Set(charges.filter(row=>repeated.has(row.lineKey)).map(cycleKey))
+  const omissions: BillingOmission[] = []
   const costPoints = [...groups.values()].flatMap(group => {
     const {metric,currency:curr,periodStart} = group[0]!
+    if (group.some(row=>repeated.has(row.lineKey))) {
+      omissions.push({metricId:ctx.manifest.id + '.' + metric,currency:curr,billingPeriodStart:periodStart ?? null})
+      return []
+    }
     const evidence = costEvidence(group,accountId)
     const amount = chargeAmount(evidence)
     const resourceId = needsPeriodResource && periodStart ? 'account/billing-period/' + periodStart : ctx.resourceId
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
-    return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence}))
+    return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence,
+      completeness:ambiguousCycles.has(cycleKey(group[0]!)) ? 'partial' as const : 'unknown' as const}))
   })
   const readings = [...billingReadings(charges),...futureR2Readings]
   const meters = cloudflareBillingMeterTotals(readings,ctx.asOf)
@@ -365,9 +424,12 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   row => row.chargeStart!)
   const daily = [...byDay.keys()].sort().flatMap(periodStart => {
     const rows = byDay.get(periodStart)!
-    return dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!})
+    const result = dailyBillingPoints(rows,accountId,ctx,{periodStart,periodEnd:rows[0]!.chargeEnd!})
+    omissions.push(...result.omissions)
+    return result.observations
   })
-  const snapshot = [...costPoints,...meterPoints].map(point => ({...point,coverage:'account' as const,completeness:'unknown' as const}))
+  const snapshot = [...costPoints,...meterPoints.map(point=>({...point,completeness:'unknown' as const}))]
+    .map(point => ({...point,coverage:'account' as const}))
   const workersAllowance = cloudflareWorkersBillingAllowance(readings,accountId,ctx,snapshot)
   const usage = cloudflareDailyDbMeters(readings,ctx)
   const cloudflareDailyMeterBlock = dailyMeterBlock(previousUtcDay(ctx.asOf).periodStart,usage.blockedMetricIds)
@@ -375,5 +437,6 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     row.accountIdentified && (isCloudflareDbMeter(row.meter) || row.meter.product === 'r2'))
     .map(row => ctx.manifest.id + '.' + row.meter.meteredKey))]
   return {observations:snapshot,daily,dailyUsage:usage.observations,refreshedCycleMeterIds,
+    ...(omissions.length && {cloudflareBillingOmissions:{billingAccountId:accountId.toLowerCase(),charges:omissions}}),
     ...(workersAllowance && {workersAllowance}),...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock})}
 }

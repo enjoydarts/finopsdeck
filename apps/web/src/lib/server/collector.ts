@@ -56,7 +56,7 @@ import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-a
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
 import { loadCloudflareCostIncidentAssessment } from './cloudflare-cost-anomalies.ts';
 import { claimCloudflareDailyBilling, cloudflareDailyBillingDate, finishCloudflareDailyBilling, type CloudflareDailyBillingRun } from './cloudflare-daily-billing.ts';
-import { costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
+import { cloudflareOmissionRecords, costRecordWrites, retireFalInvoiceCharges } from './cost-records.ts';
 import {
   applyCostAnomalyAssessment, costAnomalyPendingQuery, costAnomalyPendingWrite, discardCostAnomalyPending, discardOciCostAnomalyPending,
   recoverAimlapiModelIncidents,
@@ -811,6 +811,9 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   if (archiveReceipt) writes.push(...cloudflareDailyMeterBlockWrites(DB,job,page,archiveReceipt));
   const costPoints = [...points,...historicalObservations,...(page.costObservations ?? [])];
   const records = await mapCostRecords(target.providerId,job.connectionId,costPoints);
+  if (target.providerId === 'cloudflare' && page.cloudflareBillingOmissions) {
+    records.push(...await cloudflareOmissionRecords(job.connectionId,job.observedAt,page));
+  }
   const organizationBudget = target.providerId === 'github' ? await githubOrganizationBudgetScope(page) : null;
   if (target.providerId === 'novita' && page.withdrawnCosts?.length) {
     records.push(...await mapNovitaWithdrawals(job.connectionId,page.withdrawnCosts));
@@ -823,10 +826,13 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   const refreshJob = ['serpex','firecrawl','searchapi','serpapi','scraperapi','scrapingant','scrapingbee','compute_network','getblock','tavily','bannerbear','bitly','pdfshift','saucelabs','aimlapi','algolia','bulksms','cloudconvert','convertapi','deepseek','dynadot','mailtrap','namesilo','segment','sendgrid','sentry','sumologic'].includes(target.providerId) ? {...job,observedAt:scanStartedAt} : job;
   const scopedRefreshJob = target.providerId === 'cloudflare' && page.cloudflareWorkersAllowanceCheckedAt
     ? {...job,observedAt:page.cloudflareWorkersAllowanceCheckedAt} : refreshJob;
+  const cloudflareCycleRefresh = (scope:NonNullable<CollectionPage['refreshResourceMetrics']>[number]) =>
+    scope.resourceId === 'account/billing-period' || scope.resourceId.startsWith('account/billing-period/') ||
+    scope.metricIds.some(id=>id.endsWith('_billed_usage_cost'));
   const scopedRefreshes = target.providerId === 'cloudflare'
-    ? page.refreshResourceMetrics?.filter(scope => scope.resourceId !== 'account/billing-period') : page.refreshResourceMetrics;
+    ? page.refreshResourceMetrics?.filter(scope => !cloudflareCycleRefresh(scope)) : page.refreshResourceMetrics;
   if (target.providerId === 'cloudflare') writes.push(...scopedMetricRefreshWrites(DB,job,
-    page.refreshResourceMetrics?.filter(scope => scope.resourceId === 'account/billing-period')));
+    page.refreshResourceMetrics?.filter(cloudflareCycleRefresh)));
   if (['bitly','hostinger','mailgun','resend','sumologic','tavily'].includes(target.providerId)) {
     const quotaRefreshJob=['bitly','tavily'].includes(target.providerId)?refreshJob:job;
     writes.push(...retireScopedQuotaWindows(DB,quotaRefreshJob,page.refreshResourceMetrics));

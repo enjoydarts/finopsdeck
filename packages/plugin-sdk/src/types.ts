@@ -176,6 +176,16 @@ export interface CollectionPage {
   }
   /** Additional cost evidence projected from the same source without adding live metric snapshots. */
   readonly costObservations?: readonly ProviderObservation[]
+  /** Cloudflare charge scopes whose monetary amount could not be established. */
+  readonly cloudflareBillingOmissions?: {
+    readonly billingAccountId: string
+    readonly charges: readonly {
+      readonly metricId: string
+      readonly currency: string
+      readonly billingPeriodStart: string | null
+      readonly chargePeriodStart?: string
+    }[]
+  }
   /** UTC dates covered by a completed daily cost report, inclusive start and exclusive end (YYYY-MM-DD). */
   readonly completedDailyCostWindow?: {
     readonly start: string

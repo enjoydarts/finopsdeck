@@ -95,6 +95,21 @@ test('only the guarded historical write accepts validated daily BilledCost; curr
   ]);
 });
 
+test('Cloudflare retains unknown charge scopes for a successful report containing only repeated charges',async()=>{
+  using f = fixture();
+  f.connect();
+  f.beginBackfill();
+  const id = 'a'.repeat(32);
+  await f.write({...page('no_data'),cloudflareBillingOmissions:{billingAccountId:id,charges:[
+    {metricId:metric('r2'),currency:'USD',billingPeriodStart:start,chargePeriodStart:start}
+  ]}},[],secondReceipt,job,[],id);
+  const saved = f.sql.prepare('SELECT billing_account_key AS payer,charges FROM cloudflare_daily_billing_receipts').get();
+  assert.deepEqual({...saved},{payer:await accountKey('cloudflare',id),charges:JSON.stringify([
+    ['USD',metric('r2'),null,start,null]
+  ])});
+  assert.deepEqual((await f.read()).rows,[]);
+});
+
 test('a successful empty historical response replaces a day with a gap, and failed reads and stale retries preserve the last receipt', async () => {
   using f = fixture();
   f.connect();

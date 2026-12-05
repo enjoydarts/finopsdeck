@@ -56,6 +56,9 @@
           {#each cycle.totals as total (total.currency)}
             <li><span class="table-secondary">{total.currency}</span><strong>{formatMoney(locale,total.currency,total.amount)}</strong></li>
           {/each}
+          {#each cycle.unavailableCurrencies ?? [] as currency (currency)}
+            <li data-unavailable-billing-currency={currency}><span class="table-secondary">{currency}</span><strong>{t(locale,'common.unknown')}</strong></li>
+          {/each}
         </ul>
         {#if cycle.partial}
           <p class="table-secondary">{t(locale,'providerDashboard.partialSpend')}</p>

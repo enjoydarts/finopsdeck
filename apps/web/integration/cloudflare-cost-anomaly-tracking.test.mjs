@@ -206,6 +206,10 @@ function workerFixture(entrypoint) {
             ChargePeriodStart:${JSON.stringify(cycleStart)},ChargePeriodEnd:'2026-11-19T00:00:00.000Z'};
           rows.push(meter,{...meter,ServiceName:'R2 Standard Class B Operations',ConsumedQuantity:0});
           if (r2Mode === 'ambiguous') rows.push({...meter,ConsumedUnit:'GB-month'});
+          if (r2Mode === 'cost-duplicate') {
+            rows[1].BilledCost = 1.125;
+            rows.push({...rows[1]});
+          }
         }
         return Response.json({success:true,errors:[],result:rows});
       }
@@ -214,6 +218,11 @@ function workerFixture(entrypoint) {
       const date = new RealDate(start).toISOString().slice(0,10);
       const zoneHistory = accountId === ${JSON.stringify(other.accountId)} ? zoneHistoryCharges[date] : trackedZoneCharges[date];
       let charges = zoneHistory ?? dailyCharges[date];
+      if (accountId === ${JSON.stringify(selected.accountId)} && date === '2026-12-19') {
+        const mode = await fixtureBindings.getStore().prepare('SELECT mode FROM fixture_r2_billing').first('mode');
+        charges = [['R2','1.125','2026-12-01T00:00:00.000Z'],['Workers','0','2026-12-01T00:00:00.000Z']];
+        if (mode === 'cost-duplicate') charges.push(charges[0]);
+      }
       if (accountId === ${JSON.stringify(budgetOnly.accountId)} && date === ${JSON.stringify(budgetDay)}) {
         const fixtureAmount = await fixtureBindings.getStore().prepare('SELECT amount FROM fixture_budget_billed_cost').first('amount');
         charges = fixtureAmount === null ? [] : [
@@ -919,6 +928,44 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       assert.deepEqual(await current(classB),{value:'0',...period});
       assert.equal(await DB.prepare('SELECT value FROM observations WHERE connection_id=? AND metric_id=?')
         .bind(selected.id,classA).first('value'),'38');
+    });
+
+    await t.test('Cloudflare duplicate billed lines withdraw cycle totals and dated charges until a clean revision',async () => {
+      await DB.prepare("UPDATE fixture_r2_billing SET mode = 'cost-duplicate'").run();
+      const at = '2026-12-17T20:00:00.000Z';
+      await normalSnapshot(at);
+      const marker = await DB.prepare(`SELECT billed_cost AS amount,observed_at AS observedAt FROM cost_records
+        WHERE connection_id=? AND mapping_version='cloudflare/ambiguous_cycle' AND metric_id='cloudflare.current_period_billed_usage_cost'`)
+        .bind(selected.id).first();
+      assert.deepEqual(marker,{amount:null,observedAt:at});
+      assert.equal(await DB.prepare("SELECT value FROM metric_current WHERE connection_id=? AND metric_id='cloudflare.r2_billed_usage_cost'")
+        .bind(selected.id).first('value'),null);
+      const summary = await browser('/dashboards');
+      assert.equal(summary.status,200);
+      const html = await summary.text();
+      const missingAmount = html.match(/<li[^>]*data-unavailable-billing-currency="USD"[^>]*>[\s\S]*?<\/li>/)?.[0];
+      assert.ok(missingAmount,JSON.stringify({shownCycles:[...html.matchAll(/data-billing-cycle-start="([^"]+)"/g)].map(match=>match[1]),
+        containsUnknown:html.includes('Unknown')}));
+      assert.match(missingAmount,/Unknown/);
+
+      const day = '2026-12-19';
+      const collect = async (mode,when) => {
+        await DB.batch([DB.prepare('UPDATE fixture_r2_billing SET mode=?').bind(mode),
+          DB.prepare('UPDATE fixture_clock SET at_ms=?').bind(Date.parse(when)),
+          DB.prepare('UPDATE connections SET due_at=? WHERE id=?').bind(fixtureEnd,selected.id)]);
+        await importHistoryDay(selected.id,day);
+        const receipt = await readReceipt(selected.id,day);
+        assert.equal(receipt.observedAt,when);
+        return JSON.parse(receipt.charges);
+      };
+      const clean = await collect('confirmed','2026-12-20T10:00:00.000Z');
+      assert.ok(clean.some(([code,id,value])=>code==='USD' && id==='cloudflare.daily_r2_billed_usage_cost' && value==='1.125'));
+      const withheld = await collect('cost-duplicate','2026-12-20T11:00:00.000Z');
+      assert.deepEqual(withheld,[
+        ['USD','cloudflare.daily_workers_billed_usage_cost',null,'2026-12-01T00:00:00.000Z',false,'0'],
+        ['USD','cloudflare.daily_r2_billed_usage_cost',null,'2026-12-01T00:00:00.000Z',null]
+      ]);
+      assert.deepEqual(await collect('confirmed','2026-12-20T12:00:00.000Z'),clean);
     });
   } finally {
     await server.close();

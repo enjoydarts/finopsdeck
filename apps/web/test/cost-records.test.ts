@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { mapCostRecords, mapNovitaWithdrawals } from '../../../packages/providers/src/cost-mapping.ts';
+import { accountKey, mapCostRecords, mapNovitaWithdrawals } from '../../../packages/providers/src/cost-mapping.ts';
 import type { ProviderObservation } from '../../../packages/plugin-sdk/src/index.ts';
 import { loadProviderSpend } from '../src/lib/server/provider-spend.ts';
-import { costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, retireFalInvoiceCharges, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
+import { cloudflareOmissionRecords, costRecordWrites, loadConnectionCostRecords, loadMonthlyCosts, retireFalInvoiceCharges, selectMonthlyCostRows, summarizeCostRows } from '../src/lib/server/cost-records.ts';
 import { queryMetrics } from '../src/lib/server/data.ts';
 import { loadDashboardSeries } from '../src/lib/server/provider-dashboard.ts';
 
@@ -1581,6 +1581,63 @@ test('current billing cycle uses one account snapshot and is kept separate from 
     assert.ok(!JSON.stringify(spend).includes('same-account'));
   }
   assert.deepEqual((await loadProviderSpend(db,'cloudflare',['primary'],{now,resourceId:'r2/bucket'})).billingCycles,[]);
+});
+
+test('Cloudflare omissions replace provisional amounts across payer aliases and preserve authoritative dated evidence',async()=>{
+  using sql = new DatabaseSync(':memory:');
+  for (const name of ['0001_initial','0014_collection_history','0015_cost_records','0037_reported_cost_dates',
+    '0070_cloudflare_daily_billing_receipts','0081_cloudflare_billing_receipt_peers','0083_openrouter_activity_receipts',
+    '0134_cloudflare_billing_ambiguity_lookup']) {
+    sql.exec(readFileSync(new URL('../../../packages/db/migrations/' + name + '.sql',import.meta.url),'utf8'));
+  }
+  const db = monthlyCostTestDatabase(sql);
+  const ids = ['primary','alias'];
+  const account = 'a'.repeat(32);
+  const payer = await accountKey('cloudflare',account);
+  const first = '2026-11-24T01:00:00.000Z';
+  const second = '2026-11-24T02:00:00.000Z';
+  const third = '2026-11-24T03:00:00.000Z';
+  const cycle = '2026-11-01T00:00:00.000Z';
+  const daily = 'cloudflare.daily_r2_billed_usage_cost';
+  const cycleMetric = 'cloudflare.r2_billed_usage_cost';
+  const point = (metricId:string, value:string, at:string, currency='USD', snapshot=false):ProviderObservation => ({
+    ...cloud,metricId,value,observedAt:at,currency,resourceId:snapshot ? 'account/billing-period/' + cycle : 'account',
+    periodStart:snapshot ? cycle : start,periodEnd:snapshot ? undefined : end,
+    costEvidence:{billingAccountId:account,billingPeriodStart:cycle,billedCost:value}
+  });
+  for (const id of ids) sql.prepare(`INSERT INTO connections(id,provider_id,label,status,created_at,due_at,generation,lease_token)
+    VALUES (?,'cloudflare',?,'connected',?,0,1,'fixture')`).run(id,id,cycle);
+  async function write(id: string, points: ProviderObservation[], omissionAt?: string) {
+    const records = await mapCostRecords('cloudflare',id,points);
+    if (omissionAt) records.push(...await cloudflareOmissionRecords(id,omissionAt,{observations:[],cloudflareBillingOmissions:{
+      billingAccountId:account,charges:[
+        {metricId:cycleMetric,currency:'USD',billingPeriodStart:cycle},
+        {metricId:daily,currency:'USD',billingPeriodStart:cycle,chargePeriodStart:start}
+      ]}}));
+    for (const statement of costRecordWrites(db,{connectionId:id,generation:1,leaseToken:'fixture'},records)) await statement.run();
+  }
+  await write('primary',[point(daily,'10',first),point('cloudflare.current_period_billed_usage_cost','30',first,'USD',true)]);
+  await write('alias',[point('cloudflare.workers_billed_usage_cost','0',second,'EUR',true),
+    point('cloudflare.workers_billed_usage_cost','0',second,'USD',true)],second);
+  const omitted = await loadProviderSpend(db,'cloudflare',ids,{now:new Date(second)});
+  assert.deepEqual(omitted.totals,[]);
+  assert.deepEqual(omitted.billingCycles[0]?.totals,[{currency:'EUR',amount:'0'}]);
+  assert.deepEqual(omitted.billingCycles[0]?.unavailableCurrencies,['USD']);
+  assert.ok((await loadConnectionCostRecords(db,'alias')).some(row=>row.billingCurrency==='USD' && row.billedCost==='0'));
+  assert.equal((await loadProviderSpend(db,'cloudflare',ids,{currency:'USD',now:new Date(second)})).billingCycles.length,1);
+  assert.deepEqual((await loadProviderSpend(db,'cloudflare',ids,{now:new Date(first)})).totals,[{currency:'USD',amount:'10'}]);
+  await write('alias',[],third);
+  const replay = await loadProviderSpend(db,'cloudflare',ids,{now:new Date(second)});
+  assert.deepEqual(replay.totals,[]);
+  assert.deepEqual(replay.billingCycles[0]?.unavailableCurrencies,['USD']);
+  const receipt = sql.prepare(`INSERT INTO cloudflare_daily_billing_receipts(connection_id,charge_date,observed_at,billing_account_key,charges)
+    VALUES (?,?,?,?,?)`);
+  sql.prepare("UPDATE cost_records SET completeness='complete' WHERE connection_id='primary' AND grain='daily'").run();
+  receipt.run('primary',start.slice(0,10),first,payer,JSON.stringify([['USD',daily,'10',cycle,false]]));
+  assert.deepEqual((await loadProviderSpend(db,'cloudflare',ids,{now:new Date(second)})).totals,[{currency:'USD',amount:'10'}]);
+  receipt.run('alias',start.slice(0,10),third,payer,JSON.stringify([['USD',daily,null,cycle,null]]));
+  assert.deepEqual((await loadProviderSpend(db,'cloudflare',ids,{now:new Date(third)})).totals,[]);
+  assert.deepEqual((await loadProviderSpend(db,'cloudflare',ids,{now:new Date(second)})).totals,[{currency:'USD',amount:'10'}]);
 });
 
 test('Apify, Venice and DNSimple preserve usage, funding details and issue dates on the appropriate axes', async () => {

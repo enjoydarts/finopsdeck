@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import {parseLosslessJson} from '../../plugin-sdk/src/index.ts'
 import {collectProviderPage,findProvider} from '../src/index.ts'
 import {collectCloudflareHistorical,collectCloudflareHistoricalBilling,collectCloudflareHistoricalBillingPage} from '../cloudflare/adapter.ts'
-import {cloudflareBillableUsage} from '../cloudflare/billing.ts'
+import {cloudflareBillableUsage,cloudflareHistoricalBillableUsage} from '../cloudflare/billing.ts'
 import {mapCostRecords} from '../src/cost-mapping.ts'
 import {mapProviderQuotaWindows} from '../src/quota-mapping.ts'
 
@@ -19,6 +19,61 @@ const billingRow = {
   ChargePeriodStart:periodStart, ChargePeriodEnd:periodEnd, BilledCost:0.1, CumulatedContractedCost:42
 }
 const billing = (result: object[]) => Response.json({success:true, errors:[], result})
+
+test('Cloudflare withholds indistinguishable billed lines in both dated and current reports', () => {
+  const duplicated = {...billingRow,ServiceFamilyName:'R2',ServiceName:'R2 Standard Class A Operations',
+    SubscriptionId:'fixture-r2',ConsumedUnit:'Operations',ConsumedQuantity:15,BilledCost:1.125,ListCost:2};
+  const independentProduct = {...billingRow,ServiceName:'Workers',BilledCost:0};
+  const independentCurrency = {...independentProduct,BillingCurrency:'EUR',BilledCost:2.5};
+  const repeated = {...duplicated,ChargePeriodStart:'2026-11-29T09:00:00+09:00',
+    ChargePeriodEnd:'2026-11-30T00:00:00.000Z',CumulatedContractedCost:90};
+  const value = parseLosslessJson(JSON.stringify({success:true,errors:[],result:[duplicated,repeated,independentProduct,independentCurrency]}));
+  const ctx = {manifest:findProvider('cloudflare')!,asOf,resourceId:'account'};
+  const historical = cloudflareHistoricalBillableUsage(value,accountId,ctx);
+  assert.deepEqual(historical.observations.filter(row=>row.kind==='cost').map(row=>[
+    row.metricId,row.currency,row.value,row.completeness,row.costEvidence?.productBilledCostComplete
+  ]),[
+    ['cloudflare.daily_workers_billed_usage_cost','USD','0','partial',true],
+    ['cloudflare.daily_workers_billed_usage_cost','EUR','2.5','complete',undefined]
+  ]);
+  assert.deepEqual(historical.cloudflareBillingOmissions,{billingAccountId:accountId,charges:[{
+    metricId:'cloudflare.daily_r2_billed_usage_cost',currency:'USD',billingPeriodStart:billingStart,chargePeriodStart:periodStart
+  }]});
+  const current = cloudflareBillableUsage(value,accountId,ctx);
+  assert.deepEqual(current.observations.filter(row=>row.kind==='cost').map(row=>[
+    row.metricId,row.currency,row.value,row.completeness
+  ]),[
+    ['cloudflare.workers_billed_usage_cost','USD','0','partial'],
+    ['cloudflare.workers_billed_usage_cost','EUR','2.5','unknown']
+  ]);
+  assert.ok(!current.daily.some(row=>row.currency==='USD'));
+  assert.deepEqual(current.cloudflareBillingOmissions,{billingAccountId:accountId,charges:[{
+    metricId:'cloudflare.r2_billed_usage_cost',currency:'USD',billingPeriodStart:billingStart
+  },{metricId:'cloudflare.daily_r2_billed_usage_cost',currency:'USD',billingPeriodStart:billingStart,chargePeriodStart:periodStart}]});
+});
+
+test('Cloudflare preserves genuinely separate billed lines for the same service and period', () => {
+  const row = {...billingRow,ServiceFamilyName:'Workers',ServiceName:'Workers Standard',SubscriptionId:'fixture-workers',BilledCost:1.125};
+  const result = [{...row,ZoneId:'b'.repeat(32)}, {...row,ZoneId:'c'.repeat(32)}, {...row,SubscriptionId:'other-workers'},
+    {...row,SubscriptionId:'other-workers',BilledCost:-1.125,ChargeClass:'Correction'}];
+  const value = parseLosslessJson(JSON.stringify({success:true,errors:[],result}));
+  const page = cloudflareHistoricalBillableUsage(value,accountId,{manifest:findProvider('cloudflare')!,asOf,resourceId:'account'});
+  assert.equal(page.cloudflareBillingOmissions,undefined);
+  assert.deepEqual(page.observations.filter(point=>point.kind==='cost').map(point=>[
+    point.value,point.completeness,point.costEvidence?.adjustment
+  ]),[['2.25','complete',true]]);
+});
+
+test('Cloudflare passes ambiguous aggregate scopes through manual history and refreshes both aggregate resources', async () => {
+  const fetcher: typeof fetch = async input => String(input).includes('/billable-usage') ? billing([billingRow,billingRow]) : denied();
+  const manual = await collectCloudflareHistorical(findProvider('cloudflare')!,credentials,periodEnd,fetcher);
+  assert.deepEqual(manual.cloudflareBillingOmissions,{billingAccountId:accountId,charges:[{
+    metricId:'cloudflare.daily_billed_usage_cost',currency:'USD',billingPeriodStart:billingStart,chargePeriodStart:periodStart
+  }]});
+  const current = await collectProviderPage('cloudflare',credentials,asOf,undefined,fetcher);
+  for (const resourceId of ['account','account/billing-period/' + billingStart]) assert.ok(current.refreshResourceMetrics?.some(row=>
+    row.resourceId===resourceId && row.metricIds.includes('cloudflare.current_period_billed_usage_cost')));
+});
 const data = (extra = {}) => ({viewer:{accounts:[{
   accountTag:accountId,
   workers:[{sum:{requests:400,cpuTimeUs:2012,errors:0,subrequests:510}, avg:{sampleInterval:2}}],
@@ -351,7 +406,7 @@ test('Cloudflare keeps complete billed totals if optional zone evidence exceeds 
   const workers = {...billingRow,ServiceName:'Workers',BilledCost:'1',ZoneId:'b'.repeat(32)}
   const r2 = {...billingRow,ServiceName:'R2',BilledCost:'1'}
   const maximumLengthName = '𠀀'.repeat(253)
-  const rowOverflow = Array.from({length:513},()=>workers)
+  const rowOverflow = Array.from({length:513},(_,index)=>({...workers,ChargeDescription:'Distinct metered line ' + index}))
   const byteOverflow = Array.from({length:24},(_,index)=>({
     ...r2,ZoneId:index.toString(16).padStart(32,'0'),ZoneName:'界'.repeat(253)
   }))
@@ -547,7 +602,7 @@ test('Cloudflare withholds ambiguous R2 quantities and scopes their snapshot ret
       String(input).endsWith('/billable-usage') ? billing([...rows,otherMeter]) : denied());
     assert.ok(!page.observations.some(point=>point.metricId===r2MeterId),JSON.stringify(rows));
     assert.ok(page.observations.some(point=>point.metricId==='cloudflare.r2_standard_metered_class_b' && point.value==='0'));
-    assert.ok(page.observations.some(point=>point.metricId==='cloudflare.r2_billed_usage_cost'));
+    assert.equal(page.observations.some(point=>point.metricId==='cloudflare.r2_billed_usage_cost'),rows[0]!==rows[1]);
     const refresh = page.refreshResourceMetrics?.find(scope=>scope.resourceId==='account/billing-period');
     assert.equal(refresh?.metricIds.includes(r2MeterId) ?? false,rows.some(row=>row.BillingAccountId===accountId));
   }
@@ -738,8 +793,8 @@ test('Cloudflare refreshes only account billing-period meters explicitly represe
   const read = (result: object[]) => collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
     String(input).endsWith('/billable-usage') ? billing(result) : denied())
   const page = await read([d1Read,d1Read,kvRead,{...kvRead,ServiceName:'KV Writes',BillingAccountId:null}])
-  assert.deepEqual(page.refreshResourceMetrics,[{resourceId:'account/billing-period',descendants:true,
-    metricIds:['cloudflare.d1_metered_rows_read','cloudflare.kv_metered_keys_read']}])
+  assert.deepEqual(page.refreshResourceMetrics?.find(scope=>scope.resourceId==='account/billing-period'),
+    {resourceId:'account/billing-period',descendants:true,metricIds:['cloudflare.d1_metered_rows_read','cloudflare.kv_metered_keys_read']})
   assert.ok(!page.observations.some(point => point.metricId === 'cloudflare.d1_metered_rows_read'))
   assert.ok(page.observations.some(point => point.metricId === 'cloudflare.kv_metered_keys_read'))
   assert.equal((await read([])).refreshResourceMetrics,undefined)
