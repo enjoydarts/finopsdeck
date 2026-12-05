@@ -156,6 +156,8 @@ async function withAimlapiWorker({label,now,amounts={},revisedDate,chargesByDay=
       body:new URLSearchParams({setupToken,password:token(),locale:'en',timeZone:'Asia/Tokyo',displayCurrency:'USD'})});
     assert.equal(setup.status, 303);
     const cookie = setup.headers.getSetCookie().map(line => line.split(';',1)[0]).join('; ');
+    const postMember = (path,fields) => request(path,{method:'POST',headers:{origin:base,cookie,accept:'text/html'},
+      body:new URLSearchParams(fields)});
     const action = async (path, fields) => {
       const response = await request(path, {method:'POST', headers:{origin:base,cookie,accept:'application/json','x-sveltekit-action':'true'},body:new URLSearchParams(fields)});
       const body = await response.text();
@@ -210,7 +212,7 @@ async function withAimlapiWorker({label,now,amounts={},revisedDate,chargesByDay=
       return html;
     };
 
-    await check({DB,request,action,bearer,countReads,setClock,importDay,collect,runCron,addPeer,htmlFor,future});
+    await check({DB,request,action,postMember,bearer,countReads,setClock,importDay,collect,runCron,addPeer,htmlFor,future});
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});
@@ -222,7 +224,7 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
   const now = '2026-03-04T12:00:00.000Z';
   const label = 'Synthetic monthly model cost';
   const amounts = Object.fromEntries(days.map((date,index)=>[date,[1.25,0,1.75,4][index]]));
-  await withAimlapiWorker({label,now,amounts,revisedDate:days[1]},async ({DB,request,bearer,countReads,setClock,importDay,collect,htmlFor}) => {
+  await withAimlapiWorker({label,now,amounts,revisedDate:days[1]},async ({DB,request,postMember,bearer,countReads,setClock,importDay,collect,htmlFor}) => {
     const forecast = async () => {
       const response = await request('/api/v1/forecast?'+new URLSearchParams({connectionId}),{headers:bearer});
       assert.equal(response.status,200);
@@ -257,6 +259,20 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
     assert.deepEqual(row.scenarioRange,{low:money('3'),high:money('52')});
     assert.equal(row.backtest,null);
     assert.equal(row.fixedCosts,null);
+    const contractFields = {name:'Synthetic scheduled fee',amount:'10.125',currency:'USD',cadence:'monthly',
+      startsOn:'2026-03-01',endsOn:'',firstRenewalOn:'2026-03-10',taxTreatment:'included',taxAmount:'',url:'',projectId:'',connectionId};
+    for (const fields of [contractFields,{...contractFields,name:'Separate euro fee',currency:'EUR'},
+      {...contractFields,name:'Standalone fee',connectionId:''}]) {
+      const created = await postMember('/costs/contracts?/create',fields);
+      assert.equal(created.status,303);
+      assert.match(created.headers.get('location'),/^\/costs\/contracts\//);
+    }
+    const withContract = await forecast();
+    assert.deepEqual(withContract.rows[0].forecast,money('31'));
+    assert.deepEqual(withContract.rows[0].fixedCosts,{
+      billed:money('0'),scheduled:money('10.125'),unresolved:0,monthEndTotal:money('41.125'),
+      scenarioRange:{low:money('13.125'),high:money('62.125')}
+    });
     const sample = DB.prepare(`SELECT captured_at,observed_days,daily_amount,month_end_amount
       FROM aimlapi_month_end_forecasts WHERE connection_id=? AND forecast_date='2026-03-04'`).bind(connectionId);
     const issued = await until(sample,()=>true);
@@ -273,8 +289,15 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
       const tag = html.match(/<[^>]*data-forecast-provider="aimlapi"[^>]*>/g) ?? [];
       assert.equal(tag.length,1,path);
       assert.match(tag[0],/data-forecast-amount="31"/);
+      assert.match(html,path === '/' ? /data-forecast-combined="41\.125"/ : /USD\s+41\.125/);
     }
     assert.equal(await countReads(),2*4+5);
+
+    const annual = await postMember('/costs/contracts?/create',{
+      ...contractFields,name:'Synthetic annual renewal',cadence:'yearly',amount:'2.875',firstRenewalOn:'2026-03-06'
+    });
+    assert.equal(annual.status,303);
+    assert.deepEqual((await forecast()).rows[0].fixedCosts?.monthEndTotal,money('44'));
 
     await collect('2026-03-05T12:00:00.000Z');
     const scored = await forecast();
@@ -286,13 +309,29 @@ test('AI/ML API Queue evidence forecasts UTC month-end model charges and scores 
     const revised = await forecast();
     assert.deepEqual(revised.rows[0].forecast,money('69.75'));
     assert.deepEqual(revised.rows[0].backtest,scored.rows[0].backtest);
+    assert.deepEqual(revised.rows[0].fixedCosts?.monthEndTotal,money('82.75'));
     assert.deepEqual(await sample.first(),issued);
+
+    const unknownTax = await postMember('/costs/contracts?/create',{
+      ...contractFields,name:'Renewal awaiting tax evidence',taxTreatment:'unknown'
+    });
+    assert.equal(unknownTax.status,303);
+    const unresolved = (await forecast()).rows[0];
+    assert.deepEqual(unresolved.forecast,money('69.75'));
+    assert.equal(unresolved.fixedCosts?.unresolved,1);
+    assert.equal(unresolved.fixedCosts?.monthEndTotal,null);
+    const archived = await postMember(unknownTax.headers.get('location')+'?/archive',{revision:'1'});
+    assert.equal(archived.status,200);
+
     await setClock('2026-03-05T14:00:00.000Z','mismatch');
     await importDay(days[1],'invalid_response');
     assert.deepEqual(await posted.first(),{amount:null,model_charges:null});
     const disputed = await forecast();
     assert.deepEqual(disputed.coverage.missingDates,[days[1]]);
     assert.equal(disputed.rows[0].forecast,null);
+    assert.deepEqual(disputed.rows[0].fixedCosts,{
+      billed:money('0'),scheduled:money('13'),unresolved:0,monthEndTotal:null,scenarioRange:null
+    });
     const costs = await htmlFor('/costs?aimlapiForecastConnection='+connectionId);
     assert.match(costs,/data-aimlapi-forecast-missing-dates/);
     assert.equal(await countReads(),2*4+2*5+2*4);

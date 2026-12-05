@@ -1,6 +1,8 @@
 import { contractAmounts, contractRenewals } from '../../../../../packages/pricing/src/contract-schedule.ts';
 import { addDecimal, subtractDecimal, type Money } from '../../../../../packages/pricing/src/index.ts';
 import { utcCalendarMonth } from '../../../../../packages/plugin-sdk/src/time.ts';
+import { aimlapiWalletCharge } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletTransactionsSourceRef } from './aimlapi-wallet-receipts.ts';
 import { listActiveContracts, loadPeriodContractLinks, type ContractLink, type FixedContract } from './contracts.ts';
 import { loadCurrentForecasts, type ForecastOptions, type UtcReportedForecastCoverage } from './forecasts.ts';
 import type { CloudflareForecastCoverage } from './cloudflare-cost-forecast.ts';
@@ -71,7 +73,10 @@ const dashboardLimit = 6;
 const key = (id: string, date: string) => id + '/' + date;
 const money = (currency: string, amount = '0'): Money => ({ currency, amount });
 const supportsFixedCosts = (row:CurrentForecastRow) =>
-  row.method === 'utc_daily_usage_run_rate' || row.method === 'utc_daily_metered_cost_run_rate';
+  row.method === 'utc_daily_usage_run_rate' || row.method === 'utc_daily_metered_cost_run_rate' ||
+  // The wallet forecast includes only posted model usage, so a separately recorded fee can be added.
+  (row.providerId === 'aimlapi' && row.method === 'utc_daily_reported_cost_run_rate' && row.currency === 'USD' &&
+    row.metricId === aimlapiWalletCharge && row.sourceRef === aimlapiWalletTransactionsSourceRef);
 
 function totalsFor(currency: string, rows: Occurrence[]): Total {
   let billed = '0';

@@ -18,6 +18,8 @@ Set an end date after the last matched renewal and create a successor to change 
 
 The costs forecast can combine variable usage with scheduled and matched fees in the same connection and currency. The summary counts a matched fee once. Unresolved fees withhold the combined amount. The standalone contract report includes manual contracts and shows original-currency subtotals. The records describe scheduled payments and matched bills. The application uses the provider ledger to establish billed amounts. [Data contract](decisions/0004-provider-data-contracts.md) · [REST and MCP](api.md#rest)
 
+For AI/ML API, the eligible usage forecast covers posted model debits in USD for a verified wallet. Contracts enter its combined estimate when they are assigned to that connection and due in the same UTC month. The model debit itself is excluded from the eligible charges for matching a fixed fee. [AI/ML API month-end forecast](audits/aimlapi.md#month-end-model-usage-forecast)
+
 ## Renewal reminders
 
 Enable reminders on the contracts page and configure Slack or Discord under **Alerts → Notification channels**. The scheduler considers today through the next seven UTC calendar days. It queues one reminder per renewal for the destinations enabled at that point. A valid invoice match, an obsolete renewal date or disabling reminders cancels affected pending deliveries. The notice uses the current quoted amount, renewal date and a link to the contract page. [Notification delivery](operations.md)

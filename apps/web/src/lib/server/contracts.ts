@@ -1,5 +1,5 @@
 import { digestToken } from '../../../../../packages/core/src/security.ts';
-import { invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
+import { aimlapiWalletCharge, invoiceDocumentMetrics } from '../../../../../packages/providers/src/cost-mapping.ts';
 import { currency as checkedCurrency } from '../../../../../packages/plugin-sdk/src/validation.ts';
 import { addDecimal, subtractDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import {
@@ -151,6 +151,7 @@ const validBilledRecord = `m.billed_cost IS NOT NULL AND m.source_type IN ('prov
   AND m.grain <> 'month_to_date' AND length(m.billed_cost) BETWEEN 1 AND 512
   AND m.billed_cost NOT GLOB '*[^0-9.]*' AND m.billed_cost NOT GLOB '.*' AND m.billed_cost NOT GLOB '*.'
   AND m.billed_cost NOT LIKE '%.%.%' AND ${activeNovitaInvoice('m')}
+  AND m.metric_id IS NOT '${aimlapiWalletCharge}'
   AND (m.metric_id <> 'vercel.daily_billed_cost' OR m.mapping_version = 'vercel/2')
   AND (m.mapping_version <> 'cloudflare/1' OR m.metric_id NOT GLOB 'cloudflare.*_billed_usage_cost')
   AND m.mapping_version NOT IN ('upstash/1','upstash/unclassified','leaseweb/cancelled_invoice',

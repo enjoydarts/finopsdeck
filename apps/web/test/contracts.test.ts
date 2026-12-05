@@ -126,6 +126,31 @@ test('metered Cloudflare charges cannot satisfy a fixed-fee renewal', async () =
   } finally {sqlite.close();}
 });
 
+test('AI/ML API model debits cannot pay a fixed-fee renewal even if stored on the billed axis', async () => {
+  const {sqlite,db} = fixture();
+  try {
+    const {saveContract,listEligibleCharges,linkContractCharge,loadContractLinkForRenewal,paidContractLinkExists} =
+      await import('../src/lib/server/contracts.ts');
+    const date = '2026-02-15';
+    sqlite.exec("UPDATE connections SET provider_id='aimlapi' WHERE id='c'");
+    charges(sqlite);
+    const contract = await saveContract(db,input);
+    assert.equal(contract.status,'saved');
+    const candidate = (await listEligibleCharges(db,contract.id,date)).find(row=>row.sourceRecordKey==='actual')!;
+    assert.equal(await linkContractCharge(db,contract.id,1,date,candidate.sourceRecordKey,candidate.evidence),true);
+    sqlite.exec(`UPDATE cost_records SET metric_id='aimlapi.daily_reported_model_cost',mapping_version='aimlapi/2'
+      WHERE source_record_key IN ('actual','reported-day') AND connection_id='c';
+      UPDATE contract_charge_links SET snapshot=replace(replace(snapshot,'service.fee',
+        'aimlapi.daily_reported_model_cost'),'service/1','aimlapi/2') WHERE source_record_key='actual'`);
+    assert.equal((await loadContractLinkForRenewal(db,contract.id,date))?.status,'changed');
+    assert.equal(sqlite.prepare(`SELECT ${paidContractLinkExists('?1','?2')} AS paid`).get(contract.id,date)?.paid,0);
+
+    const another = await saveContract(db,{...input,name:'Independent saved fee'});
+    assert.equal(another.status,'saved');
+    assert.deepEqual((await listEligibleCharges(db,another.id,date)).map(row=>row.sourceRecordKey),['billed-period']);
+  } finally {sqlite.close();}
+});
+
 test('only exact, complete billed charges with applicable date evidence can pay one renewal of one contract', async () => {
   const {sqlite,db} = fixture();
   try {
