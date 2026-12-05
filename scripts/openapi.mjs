@@ -170,7 +170,7 @@ const forecastRowFields = {
   observedDays: { ...integers(0, 31), description: 'Distinct comparable reporting days with a recorded reading.' },
   scenarioRange: { ...forecast.properties.scenarioRange, description: 'Monthly totals at the observed minimum and maximum daily cost rates for the remaining days.' },
   backtest: { ...nullable(object({ scoredDays: integers(1, 28), meanAbsoluteError: ref('Money') })),
-    description: 'Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions. Vercel returns null.' },
+    description: 'Retrospective mean absolute error of one-day forecasts. For Vercel, compares predictions saved before the day closed with the latest verified signed daily BilledCost for the same payer.' },
   reason: { ...choices(...forecast.properties.reason.enum, 'stale_history', 'adjustments_present'),
     description: 'OpenRouter and Vercel return adjustments_present with a null forecast when an eligible reporting day has a negative total.' },
   observedThrough: { ...date, description: 'End-exclusive reporting date of the last eligible observed day. Earlier days can still have gaps.' },
@@ -222,6 +222,15 @@ const vercelForecastPeriod = object({
   periodStart: { ...date, description: 'Inclusive start of the Pacific calendar month.' },
   periodEnd: { ...date, description: 'Exclusive end of the Pacific calendar month.' }
 });
+const vercelMonthEndBacktest = object({
+  reportingPeriod: ref('VercelForecastPeriod'),
+  forecastDate: { ...date, description: 'Pacific reporting date on which the prediction was saved.' },
+  issuedAt: { ...utc, description: 'UTC time when the prediction was saved.' },
+  remainingDays: literal(7),
+  forecast: { ...ref('Money'), description: 'Saved USD month-end BilledCost estimate.' },
+  actual: { ...ref('Money'), description: 'Verified USD sum of the closed month, including signed adjustments.' },
+  absoluteError: { ...ref('Money'), description: 'Absolute difference between the saved estimate and the verified total in USD.' }
+});
 const vercelForecastCoverage = object({
   ...dtoSchemas.ReportedForecastCoverage.properties,
   expectedThrough: { ...nullable(date),
@@ -231,7 +240,9 @@ const vercelForecastCoverage = object({
   missingDates: { ...array(date), maxItems: 30,
     description: 'Expected Pacific dates without verified FOCUS BilledCost, in ascending order.' },
   adjustmentDates: { ...array(date), maxItems: 30,
-    description: 'Expected Pacific dates with a verified negative daily FOCUS BilledCost total, in ascending order. Any such date withholds the forecast.' }
+    description: 'Expected Pacific dates with a verified negative daily FOCUS BilledCost total, in ascending order. Any such date withholds the forecast.' },
+  lastMonthBacktest: { ...nullable(ref('VercelMonthEndBacktest')),
+    description: 'Previous closed Pacific month error at the seven-reporting-day horizon. Null when a saved forecast and complete verified actuals are unavailable for the same payer.' }
 });
 const fixedCostReport = object({
   periodStart:date, periodEnd:date, truncated:binary,
@@ -648,6 +659,7 @@ const schema = {
   MoonshotForecastPeriod: moonshotForecastPeriod,
   MoonshotForecastCoverage: moonshotForecastCoverage,
   VercelForecastPeriod: vercelForecastPeriod,
+  VercelMonthEndBacktest: vercelMonthEndBacktest,
   VercelForecastCoverage: vercelForecastCoverage,
   OciForecastCoverage: reportedForecastCoverage('A day matures 48 hours after it ends.'),
   OpenAIForecastCoverage: reportedForecastCoverage('A day matures 24 hours after it ends.'),

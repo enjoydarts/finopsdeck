@@ -105,7 +105,7 @@ test('shows original-currency manual renewals even when the month has no eligibl
     openrouterCoverage: {state:'no_connection',connection:null,expectedThrough:null,
       unavailableCurrencies:[],missingDates:[],adjustmentDates:[]},
     vercelCoverage: {state:'no_connection',connection:null,expectedThrough:null,
-      unavailableCurrencies:[],missingDates:[],adjustmentDates:[],
+      unavailableCurrencies:[],missingDates:[],adjustmentDates:[],lastMonthBacktest:null,
       reportingPeriod:{timeZone:'America/Los_Angeles',periodStart:'2028-02-01',periodEnd:'2028-03-01'}},
     cloudflareCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],misalignedCurrencies:[]},
     moonshotCoverage: {state:'no_connection',connection:null,expectedThrough:null,unavailableCurrencies:[],

@@ -184,8 +184,13 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
       WHERE metric_id=?`).bind(metric).first();
     const select = id => act('/alerts/rules?/saveVercelAnomaly',{vercelConnection:id});
     const deliveries = () => DB.prepare('SELECT message FROM fixture_deliveries ORDER BY rowid').all();
+    const samples = () => DB.prepare(`SELECT forecast_date AS date,observed_days AS training,daily_amount AS daily,
+      month_end_amount AS month,captured_at AS issuedAt FROM vercel_forecast_samples
+      WHERE connection_id=? ORDER BY forecast_date`).bind(primary.id).all();
 
     await collect(startAt);
+    const firstForecast={date:'2026-03-08',training:7,daily:'1',month:'31',issuedAt:startAt};
+    assert.deepEqual((await samples()).results,[firstForecast]);
     assert.equal(await progress(primary.id),null,'initial collection leaves monitoring disabled');
     assert.match(await page('/alerts/rules'),/name="vercelConnection"/);
     await act('/alerts/channels?/save',{kind:'slack',revision:'',endpoint:slack,enabled:'on'});
@@ -250,6 +255,10 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
       .bind(primary.id);
     for (let attempt=0;attempt<80 && !await historyJob.first();attempt++) await delay(100);
     assert.ok(await historyJob.first(),'backfill collected the missing native day');
+    const archived=(await samples()).results;
+    assert.deepEqual(archived.map(({date})=>date),['2026-03-08','2026-03-09'],
+      'incomplete training and history replays do not invent historical forecasts');
+    assert.deepEqual(archived[0],firstForecast);
     const budgetEvent=await budget();
     assert.deepEqual([budgetEvent?.amount,budgetEvent?.start,budgetEvent?.end,budgetEvent?.resolved],[
       '72.125000000000000001','2026-03-01T08:00:00.000Z','2026-04-01T07:00:00.000Z',null
@@ -271,6 +280,7 @@ test('Vercel monitors Pacific usage anomalies and budgets using their respective
     assert.ok(recovered.includes('data-budget-difference="7.874999999999999999"'));
     assert.ok(!recovered.includes('data-attention-id="budget:'+budgetEvent.id+'"'));
     assert.equal((await deliveries()).results.length,2);
+    assert.deepEqual((await samples()).results,archived,'negative training does not create a prediction');
   } finally {
     await server.close();
     await rm(root,{recursive:true,force:true});

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatAlertValue } from '$lib/alert-values';
   import { formatCalendarDate, t, type Locale } from '$lib/i18n';
   import { providerText } from '$lib/providers';
   import type { loadCurrentForecasts } from '$lib/server/forecasts';
@@ -22,6 +23,7 @@
   const lastIncludedDay = (end: string) => new Date(Date.parse(end) - 86_400_000).toISOString().slice(0, 10);
   let noteClass = $derived(overview ? 'secondary' : 'panel-note');
   let period = $derived(coverage.reportingPeriod);
+  let backtest = $derived(coverage.lastMonthBacktest);
   let expectedDay = $derived(coverage.expectedThrough ? lastIncludedDay(coverage.expectedThrough) : null);
   let dateList = $derived(new Intl.ListFormat(locale));
   const formatDates = (dates: string[]) => dateList.format(dates.map(date => formatCalendarDate(locale, date)));
@@ -72,6 +74,41 @@
     </p>
   {/if}
 {/if}
+{#if !invalid && backtest}
+  {@const history = backtest.reportingPeriod}
+  {@const end = lastIncludedDay(history.periodEnd)}
+  <section class="backtest" aria-labelledby="vercel-month-backtest-title" data-vercel-month-backtest="ready">
+    <p class="backtest-title" id="vercel-month-backtest-title">{t(locale, 'forecast.vercelMonthBacktest')}</p>
+    <p class="secondary">
+      <time datetime={history.periodStart}>{formatCalendarDate(locale, history.periodStart)}</time>
+      – <time datetime={end}>{formatCalendarDate(locale, end)}</time> · {history.timeZone}
+    </p>
+    <p class="secondary">
+      {t(locale, 'forecast.vercelMonthBacktestCutoff')} ·
+      <time datetime={backtest.forecastDate}>{formatCalendarDate(locale, backtest.forecastDate)}</time>
+    </p>
+    <dl class="backtest-amounts">
+      <div>
+        <dt>{t(locale, 'metric.forecast')}</dt>
+        <dd data-vercel-month-backtest-forecast={backtest.forecast.amount}>
+          {formatAlertValue(locale, backtest.forecast.amount, backtest.forecast.currency, 'money')}
+        </dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'forecast.vercelMonthBacktestActual')}</dt>
+        <dd data-vercel-month-backtest-actual={backtest.actual.amount}>
+          {formatAlertValue(locale, backtest.actual.amount, backtest.actual.currency, 'money')}
+        </dd>
+      </div>
+      <div>
+        <dt>{t(locale, 'forecast.vercelMonthBacktestError')}</dt>
+        <dd data-vercel-month-backtest-absolute-error={backtest.absoluteError.amount}>
+          {formatAlertValue(locale, backtest.absoluteError.amount, backtest.absoluteError.currency, 'money')}
+        </dd>
+      </div>
+    </dl>
+  </section>
+{/if}
 {#if overview && (coverage.state !== 'ready' || !hasRow)}
   {@const connectionId = selected ?? coverage.connection?.id}
   {@const query = connectionId ? '?vercelForecastConnection=' + encodeURIComponent(connectionId) : ''}
@@ -83,5 +120,25 @@
 {/if}
 
 <style>
+  .backtest {
+    display: grid;
+    gap: .3rem;
+    margin-block: .65rem;
+    padding: .65rem .75rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: .85rem;
+    overflow-wrap: anywhere;
+  }
+  .backtest p { margin: 0; }
+  .backtest-title { font-weight: 650; }
+  .backtest-amounts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+    gap: .4rem .75rem;
+    margin: .25rem 0 0;
+  }
+  .backtest-amounts dt { color: var(--text-muted); font-size: .78rem; }
+  .backtest-amounts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
   .secondary { color: var(--text-muted); font-size: .8125rem; font-weight: 400; }
 </style>

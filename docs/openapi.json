@@ -5857,7 +5857,7 @@
                 "type": "null"
               }
             ],
-            "description": "Retrospective mean absolute error of one-day cost forecasts on the latest eligible revisions. Vercel returns null."
+            "description": "Retrospective mean absolute error of one-day forecasts. For Vercel, compares predictions saved before the day closed with the latest verified signed daily BilledCost for the same payer."
           },
           "observedThrough": {
             "type": "string",
@@ -6097,6 +6097,49 @@
         },
         "additionalProperties": false
       },
+      "VercelMonthEndBacktest": {
+        "type": "object",
+        "required": [
+          "reportingPeriod",
+          "forecastDate",
+          "issuedAt",
+          "remainingDays",
+          "forecast",
+          "actual",
+          "absoluteError"
+        ],
+        "properties": {
+          "reportingPeriod": {
+            "$ref": "#/components/schemas/VercelForecastPeriod"
+          },
+          "forecastDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Pacific reporting date on which the prediction was saved."
+          },
+          "issuedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time when the prediction was saved."
+          },
+          "remainingDays": {
+            "const": 7
+          },
+          "forecast": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Saved USD month-end BilledCost estimate."
+          },
+          "actual": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Verified USD sum of the closed month, including signed adjustments."
+          },
+          "absoluteError": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Absolute difference between the saved estimate and the verified total in USD."
+          }
+        },
+        "additionalProperties": false
+      },
       "VercelForecastCoverage": {
         "type": "object",
         "required": [
@@ -6106,7 +6149,8 @@
           "unavailableCurrencies",
           "reportingPeriod",
           "missingDates",
-          "adjustmentDates"
+          "adjustmentDates",
+          "lastMonthBacktest"
         ],
         "properties": {
           "state": {
@@ -6182,6 +6226,17 @@
             },
             "maxItems": 30,
             "description": "Expected Pacific dates with a verified negative daily FOCUS BilledCost total, in ascending order. Any such date withholds the forecast."
+          },
+          "lastMonthBacktest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VercelMonthEndBacktest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Previous closed Pacific month error at the seven-reporting-day horizon. Null when a saved forecast and complete verified actuals are unavailable for the same payer."
           }
         },
         "additionalProperties": false

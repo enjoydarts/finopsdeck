@@ -9,6 +9,7 @@ export interface VercelBudgetScope {
   connectionId:string; label:string; paused:boolean;
   periodStart:string; periodEnd:string; through:string; latestReceiptAt:string|null;
   available:boolean; proof:string;
+  forecastTraining?:{billingAccountKey:string;observedDays:number;lastSourceRecordKey:string;lastObservedAt:string};
   assessment:{amount:string; observedAt:string; lastDay:{periodStart:string;periodEnd:string;amount:string}}|null;
 }
 
@@ -103,6 +104,10 @@ Promise<Map<string,VercelBudgetScope>> {
     const observedAt=evidence.rows.reduce((latest,row)=>latest>row.observedAt ? latest : row.observedAt,last.observedAt);
     scope.latestReceiptAt=observedAt;
     if (evidence.rows.length===days.length) {
+      if (!bulk && evidence.billingAccountKey && evidence.rows.every(row=>!row.amount.startsWith('-'))) {
+        scope.forecastTraining={billingAccountKey:evidence.billingAccountKey,observedDays:days.length,
+          lastSourceRecordKey:last.sourceRecordKey,lastObservedAt:last.observedAt};
+      }
       scope.assessment={amount:evidence.rows.reduce((sum,row)=>addDecimal(sum,row.amount),'0'),observedAt,
         lastDay:{periodStart:last.chargeStart,periodEnd:last.chargeEnd,amount:last.amount}};
     }

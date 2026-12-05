@@ -38,6 +38,7 @@ import { discardVercelCostAnomalyPending, loadVercelCostIncidentAssessment, verc
 import { activeVercelTeamObservation, vercelBillingDayMarkerWrites, vercelDailyChargeProvenanceWrites } from './vercel-billing-coverage.ts';
 import { prepareCloudflareBillingReceipt, preparedCloudflareBillingReceiptWrites } from './cloudflare-cost-evidence.ts';
 import { reconcileVercelBudget, vercelCollectionBudgetJoin } from './vercel-budget-alerts.ts';
+import { captureVercelForecastSample } from './vercel-forecast-samples.ts';
 import { cloudflareBudgetAlertWrites } from './cloudflare-budget-alerts.ts';
 import { cloudflareWorkersAllowanceForecastWrites } from './cloudflare-workers-allowance-forecast.ts';
 import { cloudflareCostAnomalyPendingWrites } from './cloudflare-cost-anomaly-tracking.ts';
@@ -1010,6 +1011,10 @@ export async function runCollection(env: Env, input: unknown, snapshotClock = co
   );
   const committed = await DB.batch(writes);
   if (target.providerId === 'vercel' && committed.at(-1)?.meta.changes) {
+    if (!target.cursor && !page.nextCursor && !error && records.length===1 && records[0]) {
+      await captureVercelForecastSample(DB,job,records[0],snapshotClock===collectionClock ? undefined : snapshotClock)
+        .catch(()=>console.warn('vercel_forecast_capture_failed'));
+    }
     await reconcileCollectedVercelBudget(DB,job,target,page,snapshotClock);
   }
   if (dailyBillingCredentials && committed.at(-1)?.meta.changes && !retry.notBefore) {

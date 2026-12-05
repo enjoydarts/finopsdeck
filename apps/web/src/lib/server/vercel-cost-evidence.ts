@@ -6,7 +6,7 @@ import { resolveVercelBillingScope } from '../../../../../packages/providers/ver
 import { dailyCostReportLimit, type DailyCostEvidenceReport, type DailyCostReading } from './daily-cost-evidence.ts';
 import { activeVercelTeamLedgerDay, vercelBilledMetric, vercelBillingDayMarker, vercelChargeDocs, vercelTeamScopeChangeVersion } from './vercel-billing-coverage.ts';
 
-export type VercelEvidence = DailyCostEvidenceReport & {chargeKinds?:Map<string,VercelChargeKind>};
+export type VercelEvidence = DailyCostEvidenceReport & {chargeKinds?:Map<string,VercelChargeKind>;billingAccountKey?:string};
 
 export interface VercelEvidenceReceipt {
   own:number; version:string; date:string|null; chargeStart:string; chargeEnd:string; observedAt:string;
@@ -151,7 +151,7 @@ export async function loadVercelCostEvidence(db:D1Database,windows:EvidenceWindo
 }
 
 export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceipt[],connection:{id:string;label:string},
-  includeChargeKind:boolean):Promise<VercelEvidence & {billingAccountKey?:string}> {
+  includeChargeKind:boolean):Promise<VercelEvidence> {
   const hashes=new Map<string,string>();
   const payers=new Set<string>();
   const rows:DailyCostReading[]=[];
@@ -188,5 +188,5 @@ export async function resolveVercelEvidenceReceipts(results:VercelEvidenceReceip
   }
   if (payers.size>1) return {state:'ambiguous_scope',connection,rows:[],currencies:[]};
   const [payer]=payers;
-  return {state:'ready',connection,rows,currencies:['USD'],...(chargeKinds && {chargeKinds,billingAccountKey:payer && hashes.get(payer)})};
+  return {state:'ready',connection,rows,currencies:['USD'],...(chargeKinds && {chargeKinds}),...(payer && {billingAccountKey:hashes.get(payer)})};
 }

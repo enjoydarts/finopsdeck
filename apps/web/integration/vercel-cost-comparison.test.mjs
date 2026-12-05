@@ -140,13 +140,13 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
         .bind(connection.id,JSON.stringify([metricId,connection.scope,'USD',start,end]),mapping,sourceRef,hash,
           date,start,end,cost,metricId,new Date(Date.parse(end) + 3_600_000).toISOString());
     const march = Array.from({length:8}, (_,i) => pacificDay('2026-03-0' + (i + 1)));
-    const february = Array.from({length:8}, (_,i) => pacificDay('2026-02-0' + (i + 1)));
+    const february = Array.from({length:28}, (_,i) => pacificDay('2026-02-' + String(i+1).padStart(2,'0')));
     assert.equal(march[7].periodStart, '2026-03-08T08:00:00.000Z');
     assert.equal(march[7].periodEnd, '2026-03-09T07:00:00.000Z');
     await DB.batch([
       addConnection(team),
       ...march.map((day,i) => dayRow(team,teamHash,day,['1','1','1','1','1','1','0','2'][i])),
-      ...february.map(day => dayRow(team,teamHash,day,'2')),
+      ...february.map(day => dayRow(team,teamHash,day,day.date==='2026-02-28' ? '-1.000000000000000019' : '2')),
       dayRow(team,teamHash,{date:'2026-03-08',periodStart:'2026-03-08T00:00:00.000Z',periodEnd:'2026-03-09T00:00:00.000Z'},'1000','vercel/legacy_utc_day'),
       DB.prepare(`INSERT INTO fx_rates VALUES
         ('USD','EUR','2026-03-08','0.8','Synthetic stored rate'),
@@ -206,7 +206,7 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     const reportingPeriod = {timeZone:'America/Los_Angeles',periodStart:'2026-03-01',periodEnd:'2026-04-01'};
     const projected = await forecast();
     assert.deepEqual(projected.coverage, {state:'ready',connection:{id:team.id,label:team.label},
-      expectedThrough:'2026-03-09',unavailableCurrencies:[],reportingPeriod,missingDates:[],adjustmentDates:[]});
+      expectedThrough:'2026-03-09',unavailableCurrencies:[],reportingPeriod,missingDates:[],adjustmentDates:[],lastMonthBacktest:null});
     assert.equal(projected.rows.length,1);
     const [projection] = projected.rows;
     assert.deepEqual({method:projection.method,reason:projection.reason,observedDays:projection.observedDays,
@@ -222,6 +222,30 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
       assert.ok(row.includes('data-forecast-amount="31"'));
     }
 
+    const saveForecast = DB.prepare(`INSERT INTO vercel_forecast_samples
+      (connection_id,forecast_date,period_start,billing_account_key,captured_at,observed_days,daily_amount,month_end_amount,model_version)
+      VALUES (?,?,?,?,?,?,?,?,1)`);
+    await DB.batch([
+      saveForecast.bind(team.id,'2026-02-22','2026-02-01',teamHash,'2026-02-22T11:00:00.000Z',21,'2','56'),
+      saveForecast.bind(team.id,'2026-03-08','2026-03-01',teamHash,'2026-03-08T11:00:00.000Z',7,'1.125000000000000001','34.875000000000000031')
+    ]);
+    const scored = await forecast(team.id);
+    assert.deepEqual(scored.rows[0].backtest,{scoredDays:1,meanAbsoluteError:{amount:'0.874999999999999999',currency:'USD'}});
+    assert.deepEqual(scored.coverage.lastMonthBacktest,{
+      reportingPeriod:{timeZone:'America/Los_Angeles',periodStart:'2026-02-01',periodEnd:'2026-03-01'},
+      forecastDate:'2026-02-22',issuedAt:'2026-02-22T11:00:00.000Z',remainingDays:7,
+      forecast:{amount:'56',currency:'USD'},actual:{amount:'52.999999999999999981',currency:'USD'},
+      absoluteError:{amount:'3.000000000000000019',currency:'USD'}
+    });
+    assert.ok(!JSON.stringify(scored).includes(teamHash));
+    for (const path of ['/costs','/']) {
+      const accuracyPage = await html(path);
+      assert.match(accuracyPage,/data-vercel-month-backtest="ready"/);
+      assert.ok(accuracyPage.includes('data-vercel-month-backtest-forecast="56"'));
+      assert.ok(accuracyPage.includes('data-vercel-month-backtest-actual="52.999999999999999981"'));
+      assert.ok(accuracyPage.includes('data-vercel-month-backtest-absolute-error="3.000000000000000019"'));
+    }
+
     const {periodStart:start,periodEnd:end} = march[7];
     await DB.prepare(`UPDATE cost_records SET billed_cost=? WHERE connection_id=? AND source_record_key=?`)
       .bind(signed,team.id,JSON.stringify([metricId,team.scope,'USD',start,end])).run();
@@ -234,6 +258,7 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     const adjusted = await forecast(team.id);
     assert.deepEqual(adjusted.coverage.adjustmentDates,['2026-03-08']);
     assert.deepEqual(adjusted.rows.map(({reason,forecast}) => [reason,forecast]),[['adjustments_present',null]]);
+    assert.deepEqual(adjusted.rows[0].backtest,{scoredDays:1,meanAbsoluteError:{amount:'2.37500000000000002',currency:'USD'}});
 
     assert.equal((await request(api(dayArgs))).status, 401);
     const report = await compare(dayArgs);
@@ -311,6 +336,7 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.deepEqual(missing.coverage.missingDates,['2026-03-08']);
     assert.deepEqual(missing.coverage.adjustmentDates,[]);
     assert.deepEqual(missing.rows.map(({reason,forecast}) => [reason,forecast]),[['incomplete_history',null]]);
+    assert.equal(missing.rows[0].backtest,null,'a withdrawn actual cannot be scored as zero');
 
     await DB.prepare(`UPDATE cost_records SET billed_cost='0', observed_at='2026-03-09T10:00:00.000Z'
       WHERE connection_id=? AND source_record_key=?`).bind(team.id, JSON.stringify([metricId,team.scope,'USD',start,end])).run();
@@ -321,6 +347,9 @@ test('Vercel billed cost comparisons, forecasts and anomalies use closed Pacific
     assert.deepEqual(restoredForecast.coverage.missingDates,[]);
     assert.equal(restoredForecast.rows[0].observedDays,8);
     assert.equal(restoredForecast.rows[0].reason,'projected');
+    assert.deepEqual(restoredForecast.rows[0].backtest,{scoredDays:1,meanAbsoluteError:{amount:'1.125000000000000001',currency:'USD'}});
+    assert.equal(await DB.prepare('SELECT COUNT(*) AS n FROM vercel_forecast_samples').first('n'),2,
+      'browser, REST and MCP reads do not store or change forecast samples');
     assert.equal(await (await request('/__fixture/upstream-requests')).json(), 0);
   } finally {
     await server.close();

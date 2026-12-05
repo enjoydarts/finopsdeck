@@ -154,6 +154,8 @@ OpenRouter estimates current-month USD credit consumption for one saved connecti
 
 Vercel's Experimental forecast estimates the current Pacific month's native USD FOCUS 1.3 `BilledCost` for one verified organization or directly billed team. Choose a Vercel forecast connection on **Costs** when multiple scopes are available. The estimate needs at least three days and a verified amount for every closed Pacific date since the first of the month. Recorded zeros qualify. A missing date or negative daily billed total withholds the estimate. Use **Import history** on the selected connection to refresh missing dates. Separate CLI gross usage imports and fixed-cost schedules stay outside the model. Publication timing can vary, and subscriptions, taxes and other charges absent from the daily feed can change the final invoice. Live validation is pending. [Vercel forecast evidence](audits/vercel.md#pacific-month-end-billed-cost-forecast)
 
+Costs displays one-day error for predictions captured during regular collection. The Vercel coverage panel can also compare the previous month's saved estimate with seven reporting dates remaining against the complete, signed billed total. Both comparisons use USD and show results only when actuals and the saved forecast establish the same payer. [Vercel forecast accuracy](audits/vercel.md#forecast-accuracy)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |
