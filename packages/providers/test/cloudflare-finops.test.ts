@@ -499,11 +499,13 @@ test('Cloudflare keeps metered Workers consumption when the reported subscriptio
 
 test('Cloudflare keeps R2 Standard storage in byte-months without a verified plan', async () => {
   const storage = {
-    ...billingRow, ServiceFamilyName:'R2', ServiceName:'R2 Standard Storage', ConsumedUnit:'GB-months'
+    ...billingRow, BillingPeriodStart:'2026-11-28T00:00:00Z', ServiceFamilyName:'R2',
+    ServiceName:'R2 Standard Storage', ConsumedUnit:'GB-months'
   }
   const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
     String(input).endsWith('/billable-usage') ? billing([
-      {...storage,ConsumedQuantity:0.125,SubscriptionId:'test-subscription-1'},
+      {...storage,ChargePeriodStart:storage.BillingPeriodStart,ChargePeriodEnd:periodStart,
+        ConsumedQuantity:0.125,SubscriptionId:'test-subscription-1'},
       {...storage,ConsumedQuantity:0.0000000005,SubscriptionId:'test-subscription-1'},
       {...storage,ServiceName:'R2 Infrequent Access Storage',ConsumedQuantity:400}
     ]) : denied())
@@ -511,6 +513,92 @@ test('Cloudflare keeps R2 Standard storage in byte-months without a verified pla
     row.metricId,row.value,row.unit,row.kind
   ]),[['cloudflare.r2_standard_metered_storage','125000000.5','byte_months','period_total']])
 })
+
+const r2BillingMeter = {
+  ...billingRow, BillingPeriodStart:periodStart, ServiceFamilyName:'R2',
+  ServiceName:'R2 Standard Class A Operations', ConsumedUnit:'Operations', SubscriptionId:'fixture-r2-subscription'
+};
+const r2MeterId = 'cloudflare.r2_standard_metered_class_a';
+
+test('Cloudflare withholds ambiguous R2 quantities and scopes their snapshot retirement to the meter', async () => {
+  const first = {...r2BillingMeter,ConsumedQuantity:100};
+  const later = {...first,ChargePeriodStart:periodEnd,ChargePeriodEnd:'2026-12-01T00:00:00Z',ConsumedQuantity:25};
+  const otherMeter = {...first,ServiceName:'R2 Standard Class B Operations',ConsumedQuantity:0};
+  const cases = [
+    [first,first],
+    [first,{...first,ConsumedUnit:'GB-months',ConsumedQuantity:25}],
+    [first,{...later,ChargePeriodStart:'2026-11-29T23:00:00Z'}],
+    [first,{...later,SubscriptionId:'other-r2-subscription'}],
+    [first,{...later,BillingCurrency:'CAD'}],
+    [first,{...first,BillingPeriodStart:'2026-11-01T00:00:00.000Z',ChargePeriodStart:'2026-11-01T00:00:00.000Z',
+      ChargePeriodEnd:'2026-11-02T00:00:00.000Z',SubscriptionId:'earlier-r2-subscription'}],
+    [first,{...later,ServiceFamilyName:'Workers'}],
+    [first,{...later,ZoneId:'b'.repeat(32)}],
+    [first,{...later,ChargePeriodStart:'2026-11-30T00:00:00.000001Z'}],
+    [{...first,ChargePeriodStart:'2026-11-31T00:00:00Z'}],
+    [{...first,ChargePeriodStart:first.ChargePeriodEnd}],
+    [{...first,BillingPeriodStart:billingStart}],
+    [{...first,SubscriptionId:undefined}],
+    [{...first,ConsumedQuantity:'100'}],
+    [{...first,BillingAccountId:undefined}]
+  ];
+  for (const rows of cases) {
+    const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+      String(input).endsWith('/billable-usage') ? billing([...rows,otherMeter]) : denied());
+    assert.ok(!page.observations.some(point=>point.metricId===r2MeterId),JSON.stringify(rows));
+    assert.ok(page.observations.some(point=>point.metricId==='cloudflare.r2_standard_metered_class_b' && point.value==='0'));
+    assert.ok(page.observations.some(point=>point.metricId==='cloudflare.r2_billed_usage_cost'));
+    const refresh = page.refreshResourceMetrics?.find(scope=>scope.resourceId==='account/billing-period');
+    assert.equal(refresh?.metricIds.includes(r2MeterId) ?? false,rows.some(row=>row.BillingAccountId===accountId));
+  }
+});
+
+test('Cloudflare R2 meters retain their exact closed usage cutoff without extending it to an open charge', async () => {
+  const first = {...r2BillingMeter,ConsumedQuantity:0};
+  const pending = {...first,ChargePeriodStart:periodEnd,ChargePeriodEnd:'2026-12-01T00:00:00Z',ConsumedQuantity:9};
+  const page = await collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing([pending,first]) : denied());
+  assert.deepEqual(page.observations.filter(point=>point.metricId===r2MeterId).map(row=>[
+    row.value,row.periodStart,row.periodEnd,row.resetAt,row.completeness
+  ]),[['0',periodStart,periodEnd,undefined,'unknown']]);
+  const failed = await collectProviderPage('cloudflare',credentials,asOf,undefined,async () => denied());
+  assert.ok(!failed.refreshResourceMetrics?.some(scope=>scope.metricIds.includes(r2MeterId)));
+});
+
+test('Cloudflare R2 withdraws an identified meter with only a future charge in the current cycle', async () => {
+  const upcoming = '2026-12-01T00:00:00.000Z';
+  const source = {...r2BillingMeter,ChargePeriodStart:upcoming,ChargePeriodEnd:'2026-12-02T00:00:00.000Z',ConsumedQuantity:20};
+  const collect = (row: typeof source) => collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing([row]) : denied());
+  const currentCycle = await collect(source);
+  assert.deepEqual(currentCycle.observations,[]);
+  assert.deepEqual(currentCycle.refreshResourceMetrics,[{ resourceId:'account/billing-period',descendants:true,metricIds:[r2MeterId] }]);
+  const futureCycle = await collect({...source,BillingPeriodStart:upcoming});
+  assert.deepEqual(futureCycle.observations,[]);
+  assert.equal(futureCycle.refreshResourceMetrics,undefined);
+  const nextNanosecond = '2026-11-30T10:00:00.000000001Z';
+  const currentBoundary = await collect({...source,ChargePeriodStart:nextNanosecond});
+  assert.deepEqual(currentBoundary.observations,[]);
+  assert.deepEqual(currentBoundary.refreshResourceMetrics,currentCycle.refreshResourceMetrics);
+  const futureBoundary = await collect({...source,BillingPeriodStart:nextNanosecond,ChargePeriodStart:nextNanosecond});
+  assert.deepEqual(futureBoundary.observations,[]);
+  assert.equal(futureBoundary.refreshResourceMetrics,undefined);
+
+  const closed = {...r2BillingMeter,ConsumedQuantity:10};
+  const mixed = (pending: typeof source) => collectProviderPage('cloudflare',credentials,asOf,undefined,async input =>
+    String(input).endsWith('/billable-usage') ? billing([closed,pending]) : denied());
+  for (const pending of [
+    {...source,SubscriptionId:'other-r2-subscription'},
+    {...source,BillingCurrency:'EUR'},
+    {...source,BillingPeriodStart:periodEnd}
+  ]) {
+    const ambiguous = await mixed(pending);
+    assert.ok(!ambiguous.observations.some(point=>point.metricId===r2MeterId));
+    assert.deepEqual(ambiguous.refreshResourceMetrics,currentCycle.refreshResourceMetrics);
+  }
+  const sameScope = await mixed(source);
+  assert.equal(sameScope.observations.find(point=>point.metricId===r2MeterId)?.value,'10');
+});
 
 const workersSubscription = {
   id:'worker-subscription-fixture',periodStart:'2026-11-28T00:00:00.000Z',periodEnd:'2026-12-28T00:00:00.000Z'

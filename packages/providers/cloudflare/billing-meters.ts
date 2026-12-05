@@ -1,4 +1,4 @@
-import {cloudflareWorkersAllowanceForecastMetricIds, combineDecimals, decimal, previousUtcDay, ProviderError,
+import {cloudflareWorkersAllowanceForecastMetricIds, combineDecimals, decimal, JsonNumber, previousUtcDay, ProviderError,
   type CloudflareWorkersAllowanceForecastEvidence, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {isCloudflareSubscriptionId, type CloudflareWorkersSubscription} from './workers-subscription.ts'
@@ -66,8 +66,9 @@ export function cloudflareBillingMeter(row: Record<string,unknown>): Reading | u
   if (typeof row.ServiceName !== 'string') return
   const service = row.ServiceName.trim().toLowerCase()
   const unit = typeof row.ConsumedUnit === 'string' ? row.ConsumedUnit.trim().toLowerCase() : ''
-  // Keep an exact D1/KV name with a malformed or incompatible unit as a blocker for that meter.
-  const meter = meters.find(m => m.serviceNames.includes(service) && (isCloudflareDbMeter(m) || m.units.includes(unit)))
+  // Keep named D1, KV and R2 charges with incompatible units as evidence of an incomplete meter.
+  const meter = meters.find(m => m.serviceNames.includes(service) &&
+    (isCloudflareDbMeter(m) || m.product === 'r2' || m.units.includes(unit)))
   if (!meter) return
   return {
     meter,raw:row.ConsumedQuantity,compatibleUnit:meter.units.includes(unit),
@@ -123,15 +124,43 @@ function dbCycleRows(rows: readonly DatedBillingReading[], group: readonly Dated
   return !rows.some(row => row.periodStart !== anchor && ordered.some(charge => couldOverlap(row,charge.chargeStart,charge.chargeEnd)))
 }
 
+function r2ClosedPrefix(rows: readonly DatedBillingReading[], group: readonly DatedBillingReading[], start: string, asOf: string) {
+  const {subscription,currency} = group[0]!
+  if (!isCloudflareSubscriptionId(subscription) || rows.some(row => row.periodStart !== undefined && row.periodStart !== start)) return
+  const ordered = group.filter((row): row is ClosedBillingReading => row.allowanceEligible && row.compatibleUnit &&
+    row.subscription === subscription && row.currency === currency && row.chargeStart !== undefined &&
+    row.chargeEnd !== undefined && row.chargeStart < row.chargeEnd).sort(compareChargeStarts)
+  if (ordered.length !== group.length) return
+  let through = start
+  const closed: ClosedBillingReading[] = []
+  const preciseAsOf = asOf.slice(0,-1) + '000000Z'
+  for (const row of ordered) {
+    if (row.preciseChargeStart && row.preciseChargeStart > preciseAsOf) break
+    if (row.chargeStart !== through) return
+    if (row.chargeEnd > asOf) {
+      if (row !== ordered.at(-1)) return
+      break
+    }
+    closed.push(row)
+    through = row.chargeEnd
+  }
+  if (!closed.length || closed.some(row => !(row.raw instanceof JsonNumber)) ||
+      rows.some(row => row.periodStart !== start && couldOverlap(row,start,through))) return
+  return {rows:closed,through}
+}
+
 export function cloudflareBillingMeterTotals(readings: readonly DatedBillingReading[], asOf: string): RawMetric[] {
   const byMeter = Map.groupBy(readings,row => row.meter)
   const groups = Map.groupBy(readings,row => JSON.stringify([row.meter.meteredKey,row.periodStart]))
   return [...groups.values()].flatMap(group => {
     const {meter,periodStart} = group[0]!
     if (!periodStart || (isCloudflareDbMeter(meter) && !dbCycleRows(byMeter.get(meter)!,group,periodStart,asOf))) return []
-    const quantity = meteredTotal(group)
+    const r2 = meter.product === 'r2' ? r2ClosedPrefix(byMeter.get(meter)!,group,periodStart,asOf) : undefined
+    if (meter.product === 'r2' && !r2) return []
+    const quantity = meteredTotal(r2?.rows ?? group)
     if (quantity === undefined) return []
-    return [[meter.meteredKey,quantity,{periodStart,resourceId:'account/billing-period/' + periodStart}]] satisfies RawMetric[]
+    return [[meter.meteredKey,quantity,{periodStart,resourceId:'account/billing-period/' + periodStart,
+      ...(r2 && {periodEnd:r2.through})}]] satisfies RawMetric[]
   })
 }
 

@@ -275,9 +275,9 @@ export async function collectCloudflarePage(
   }
   const dailyUsage = billing.status === 'fulfilled' ? billing.value.dailyUsage : []
   const cloudflareDailyMeterBlock = billing.status === 'fulfilled' ? billing.value.cloudflareDailyMeterBlock : undefined
-  const refreshedDbMeters = billing.status === 'fulfilled' ? billing.value.refreshedDbMeterIds : []
+  const refreshedCycleMeters = billing.status === 'fulfilled' ? billing.value.refreshedCycleMeterIds : []
   const refreshResourceMetrics: NonNullable<CollectionPage['refreshResourceMetrics']>[number][] = []
-  if (refreshedDbMeters.length) refreshResourceMetrics.push({resourceId:'account/billing-period',descendants:true,metricIds:refreshedDbMeters})
+  if (refreshedCycleMeters.length) refreshResourceMetrics.push({resourceId:'account/billing-period',descendants:true,metricIds:refreshedCycleMeters})
   if (cloudflareWorkersAllowanceCheckedAt) refreshResourceMetrics.push({resourceId:'account',descendants:true,metricIds:refreshedLimits})
   return {
     ...inventoryPage,

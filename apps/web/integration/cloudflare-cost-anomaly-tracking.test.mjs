@@ -195,10 +195,19 @@ function workerFixture(entrypoint) {
       const to = url.searchParams.get('to');
       if (!url.search) {
         await recordRequest(accountId,'snapshot-billing');
-        return Response.json({success:true,errors:[],result:[{
+        const rows = [{
           BillingAccountId:accountId,BillingCurrency:'USD',BillingPeriodStart:${JSON.stringify(cycleStart)},
           ChargeCategory:'Usage',ServiceName:'Workers',BilledCost:'3.25'
-        }]});
+        }];
+        const r2Mode = await fixtureBindings.getStore().prepare('SELECT mode FROM fixture_r2_billing').first('mode');
+        if (r2Mode && accountId === ${JSON.stringify(selected.accountId)}) {
+          const meter = {...rows[0],ServiceFamilyName:'R2',ServiceName:'R2 Standard Class A Operations',
+            SubscriptionId:'fixture-r2-subscription',ConsumedUnit:'requests',ConsumedQuantity:38,BilledCost:0,
+            ChargePeriodStart:${JSON.stringify(cycleStart)},ChargePeriodEnd:'2026-11-19T00:00:00.000Z'};
+          rows.push(meter,{...meter,ServiceName:'R2 Standard Class B Operations',ConsumedQuantity:0});
+          if (r2Mode === 'ambiguous') rows.push({...meter,ConsumedUnit:'GB-month'});
+        }
+        return Response.json({success:true,errors:[],result:rows});
       }
       const end = RealDate.parse(to + 'T00:00:00.000Z');
       const start = end - dayMs;
@@ -264,7 +273,8 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       DB.prepare('CREATE TABLE fixture_requests (account_id TEXT NOT NULL,kind TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_deliveries (message TEXT NOT NULL)'),
       DB.prepare('CREATE TABLE fixture_finished_jobs (connection_id TEXT NOT NULL,observed_at TEXT NOT NULL,history_date TEXT)'),
-      DB.prepare('CREATE TABLE fixture_budget_billed_cost (amount TEXT)')
+      DB.prepare('CREATE TABLE fixture_budget_billed_cost (amount TEXT)'),
+      DB.prepare('CREATE TABLE fixture_r2_billing (mode TEXT NOT NULL)')
     ]);
     await DB.prepare('INSERT INTO fixture_clock VALUES (?)').bind(Date.parse(fixtureNow)).run();
     const request = (path,options) => server.fetch(new URL(path,base).href,{redirect:'manual',...options});
@@ -890,6 +900,25 @@ test('Cloudflare history, automatic billing and Cron track incidents for the sel
       assert.equal(await pendingBudgetDelivery(),0);
       assert.equal(await DB.prepare('SELECT count(*) AS count FROM fixture_requests WHERE account_id=? AND kind=?')
         .bind(budgetOnly.accountId,'dated-billing').first('count'),4);
+    });
+
+    await t.test('R2 snapshot keeps confirmed zero and raw history after an ambiguous meter revision',async () => {
+      const classA = 'cloudflare.r2_standard_metered_class_a';
+      const classB = 'cloudflare.r2_standard_metered_class_b';
+      const current = metric => DB.prepare(`SELECT value,period_start AS start,period_end AS end
+        FROM metric_current WHERE connection_id=? AND metric_id=?`).bind(selected.id,metric).first();
+      await action('/alerts/rules?/saveCloudflareAnomaly',{cloudflareConnection:selected.id});
+      await DB.prepare('INSERT INTO fixture_r2_billing VALUES (\'confirmed\')').run();
+      await normalSnapshot('2026-12-17T18:00:00.000Z');
+      const period = {start:cycleStart,end:'2026-11-19T00:00:00.000Z'};
+      assert.deepEqual(await current(classA),{value:'38',...period});
+      assert.deepEqual(await current(classB),{value:'0',...period});
+      await DB.prepare("UPDATE fixture_r2_billing SET mode = 'ambiguous'").run();
+      await normalSnapshot('2026-12-17T19:00:00.000Z');
+      assert.equal(await current(classA),null);
+      assert.deepEqual(await current(classB),{value:'0',...period});
+      assert.equal(await DB.prepare('SELECT value FROM observations WHERE connection_id=? AND metric_id=?')
+        .bind(selected.id,classA).first('value'),'38');
     });
   } finally {
     await server.close();

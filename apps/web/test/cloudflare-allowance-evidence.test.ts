@@ -44,12 +44,12 @@ function fixture() {
     batch(statements: { all(): unknown }[]) { return statements.map(statement => statement.all()); }
   };
   function point(table: 'observations' | 'metric_current', connection: string, metric: string, value: string,
-    { kind = 'limit', unit = 'ms', at = observedAt, periodStart = start, periodEnd = null }: {
-      kind?: string; unit?: string; at?: string; periodStart?: string; periodEnd?: string | null;
+    { kind = 'limit', unit = 'ms', at = observedAt, periodStart = start, periodEnd = null, resetAt = periodEnd }: {
+      kind?: string; unit?: string; at?: string; periodStart?: string; periodEnd?: string | null; resetAt?: string | null;
     } = {}) {
     sql.prepare(`INSERT INTO ${table}(connection_id,resource_id,metric_id,kind,value,unit,source,quality,coverage,completeness,
       observed_at,period_start,period_end,reset_at) VALUES (?,?,?,?,?,?,'api','actual','account','complete',?,?,?,?)`)
-      .run(connection, 'account/billing-period/' + periodStart, metric, kind, value, unit, at, periodStart, periodEnd, periodEnd);
+      .run(connection, 'account/billing-period/' + periodStart, metric, kind, value, unit, at, periodStart, periodEnd, resetAt);
   }
   function quota(connection: string, metric: string, unit: string, source: string, limit: string,
     period: { at: string; start: string; end: string | null }, origin = 'provider') {
@@ -77,6 +77,7 @@ test('Cloudflare metric reads retain metering and verified limits while raw expo
   for (const table of ['metric_current', 'observations'] as const) {
     for (const id of legacyLimits) point(table, 'legacy', id, '100');
     point(table, 'legacy', r2Meter, '5', { kind: 'period_total', unit: 'requests' });
+    point(table, 'verified', r2Meter, '0', { kind: 'period_total', unit: 'requests', periodEnd: '2026-11-15T00:00:00.000Z', resetAt: null });
     point(table, 'verified', workerLimit, '30000000', active);
     point(table, 'verified', workerLimit, '30000000', expired);
   }
@@ -85,11 +86,12 @@ test('Cloudflare metric reads retain metering and verified limits while raw expo
     const readings = await queryMetrics(db, { history, limit: 100 });
     assert.deepEqual(readings.filter(row => row.kind === 'limit').map(row => row.periodEnd),
       history ? [active.periodEnd, expired.periodEnd] : [active.periodEnd]);
-    assert.deepEqual(readings.filter(row => row.kind === 'period_total').map(row => row.metricId), [r2Meter]);
+    assert.deepEqual(readings.filter(row => row.kind === 'period_total').map(row => [row.metricId, row.value]), [[r2Meter,'0']]);
     assert.deepEqual(await queryMetrics(db, { history, connectionId: 'legacy', kinds: ['limit'], limit: 100 }), []);
   }
   const raw = await queryMetrics(db, { history: true, connectionId: 'legacy', includeSupersededEvidence: true, limit: 100 });
   assert.deepEqual(raw.filter(row => row.kind === 'limit').map(row => row.metricId).sort(), legacyLimits.sort());
+  assert.deepEqual(raw.filter(row => row.kind === 'period_total').map(row => [row.metricId, row.value]), [[r2Meter,'5']]);
 });
 
 test('Cloudflare chart discovery and samples skip legacy allowances on the same series', async () => {

@@ -82,17 +82,23 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
   if (!matchesBillingScope(row,accountId)) throw new ProviderError('invalid_response')
 
   const reading = cloudflareBillingMeter(row)
-  const dbMeter = reading !== undefined && isCloudflareDbMeter(reading.meter)
-  const preciseChargeStart = dbMeter ? preciseInstant(row.ChargePeriodStart) : undefined
-  const preciseChargeEnd = dbMeter ? preciseInstant(row.ChargePeriodEnd) : undefined
-  // An invalid D1/KV timestamp still leaves the charge's financial amount and other meters available.
-  const periodStart = dbMeter ? millisecondInstant(preciseInstant(row.BillingPeriodStart)) : optionalInstant(row.BillingPeriodStart)
-  const chargeStart = dbMeter ? millisecondInstant(preciseChargeStart) : optionalInstant(row.ChargePeriodStart)
-  const chargeEnd = dbMeter ? millisecondInstant(preciseChargeEnd) : optionalInstant(row.ChargePeriodEnd)
-  const first = dbMeter ? preciseChargeStart : chargeStart
-  const last = dbMeter ? preciseChargeEnd : chargeEnd
+  const r2Meter = reading?.meter.product === 'r2'
+  const isolatedMeterTime = reading !== undefined && (isCloudflareDbMeter(reading.meter) || r2Meter)
+  const precisePeriodStart = isolatedMeterTime ? preciseInstant(row.BillingPeriodStart) : undefined
+  const preciseChargeStart = isolatedMeterTime ? preciseInstant(row.ChargePeriodStart) : undefined
+  const preciseChargeEnd = isolatedMeterTime ? preciseInstant(row.ChargePeriodEnd) : undefined
+  // An invalid D1, KV or R2 meter timestamp leaves independent financial and sibling evidence available.
+  const periodStart = isolatedMeterTime ? millisecondInstant(precisePeriodStart) : optionalInstant(row.BillingPeriodStart)
+  const chargeStart = isolatedMeterTime ? millisecondInstant(preciseChargeStart) : optionalInstant(row.ChargePeriodStart)
+  const chargeEnd = isolatedMeterTime ? millisecondInstant(preciseChargeEnd) : optionalInstant(row.ChargePeriodEnd)
+  const first = isolatedMeterTime ? preciseChargeStart : chargeStart
+  const last = isolatedMeterTime ? preciseChargeEnd : chargeEnd
   const inverted = first !== undefined && last !== undefined && first >= last
-  if ((!dbMeter && inverted) || (periodStart && periodStart > asOf)) {
+  if (r2Meter) {
+    const preciseAsOf = asOf.slice(0,-1) + '000000Z'
+    if ((precisePeriodStart && precisePeriodStart > preciseAsOf) || (!inverted && first && first > preciseAsOf)) return undefined
+  }
+  if ((!isolatedMeterTime && inverted) || (periodStart && periodStart > asOf)) {
     throw new ProviderError('invalid_response')
   }
   if (!inverted && chargeStart && chargeStart > asOf) return undefined
@@ -110,6 +116,7 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
     currency:currency(row.BillingCurrency), accountIdentified, identifiedBilledUsage:identified && billed !== undefined,
     adjustment:row.ChargeClass != null || billed?.startsWith('-') === true,
     allowanceEligible:identified && row.ChargeClass == null && row.ZoneId == null && row.ZoneName == null &&
+      (reading?.meter.product !== 'r2' || row.ServiceFamilyName === undefined || namedFamily(row.ServiceFamilyName) === 'r2') &&
       ![billed,contracted,effective,list].some(amount => amount?.startsWith('-')),
     billed, contracted, effective, list, periodStart, reading,
     // Keep cycle charges whose original bounds cannot be stored losslessly out of the daily chart.
@@ -311,8 +318,28 @@ function dailyBillingPoints(charges: Charge[], accountId: string, ctx: ReadConte
 }
 
 export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: ReadContext) {
-  const charges = billableRows(value).flatMap(row => charge(row,accountId,ctx.asOf) ?? [])
-  if (!charges.length) return {observations:[],daily:[],dailyUsage:[],refreshedDbMeterIds:[]}
+  const futureR2Readings: DatedBillingReading[] = []
+  const charges = billableRows(value).flatMap(row => {
+    const parsed = charge(row,accountId,ctx.asOf)
+    if (parsed) return [parsed]
+    const reading = cloudflareBillingMeter(row)
+    const start = preciseInstant(row.BillingPeriodStart)
+    // A future charge in a started cycle supplies meter scope only. Its cost stays outside the snapshot.
+    if (reading?.meter.product === 'r2' && start && start <= ctx.asOf.slice(0,-1) + '000000Z' &&
+        identifiesMeteredAccount(row,accountId)) {
+      const preciseChargeStart = preciseInstant(row.ChargePeriodStart)
+      const preciseChargeEnd = preciseInstant(row.ChargePeriodEnd)
+      futureR2Readings.push({
+        ...reading, periodStart:millisecondInstant(start), chargeStart:millisecondInstant(preciseChargeStart),
+        chargeEnd:millisecondInstant(preciseChargeEnd), preciseChargeStart, preciseChargeEnd, accountIdentified:true,
+        allowanceEligible:!/[1-9]/.test(submillisecondDigits(row.BillingPeriodStart)) &&
+          row.ChargeClass == null && row.ZoneId == null && row.ZoneName == null &&
+          (row.ServiceFamilyName === undefined || namedFamily(row.ServiceFamilyName) === 'r2'),
+        currency:typeof row.BillingCurrency === 'string' ? row.BillingCurrency.toUpperCase() : ''
+      })
+    }
+    return []
+  })
 
   // Publish a disjoint partition when product classification is available. The total is a fallback
   // for responses that don't carry any recognized product labels, never a second copy of spending.
@@ -330,7 +357,7 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
     const metrics: RawMetric[] = [[metric,amount,{currency:curr,periodStart}]]
     return observations({...ctx,resourceId},metrics).map(point => ({...point,costEvidence:evidence}))
   })
-  const readings = billingReadings(charges)
+  const readings = [...billingReadings(charges),...futureR2Readings]
   const meters = cloudflareBillingMeterTotals(readings,ctx.asOf)
   const meterPoints = meters.length ? observations(ctx,meters) : []
   const byDay = Map.groupBy(charges.filter(({chargeStart,chargeEnd}) => chargeStart?.endsWith('T00:00:00.000Z') &&
@@ -344,8 +371,9 @@ export function cloudflareBillableUsage(value: unknown, accountId: string, ctx: 
   const workersAllowance = cloudflareWorkersBillingAllowance(readings,accountId,ctx,snapshot)
   const usage = cloudflareDailyDbMeters(readings,ctx)
   const cloudflareDailyMeterBlock = dailyMeterBlock(previousUtcDay(ctx.asOf).periodStart,usage.blockedMetricIds)
-  const refreshedDbMeterIds = [...new Set(readings.filter(row => row.accountIdentified && isCloudflareDbMeter(row.meter))
+  const refreshedCycleMeterIds = [...new Set(readings.filter(row =>
+    row.accountIdentified && (isCloudflareDbMeter(row.meter) || row.meter.product === 'r2'))
     .map(row => ctx.manifest.id + '.' + row.meter.meteredKey))]
-  return {observations:snapshot,daily,dailyUsage:usage.observations,refreshedDbMeterIds,
+  return {observations:snapshot,daily,dailyUsage:usage.observations,refreshedCycleMeterIds,
     ...(workersAllowance && {workersAllowance}),...(cloudflareDailyMeterBlock && {cloudflareDailyMeterBlock})}
 }

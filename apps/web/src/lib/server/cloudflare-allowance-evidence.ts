@@ -4,6 +4,10 @@ const paidMeters = cloudflareWorkersPaidMeters.map(meter => ({
   ...meter, limitId: 'cloudflare.' + meter.includedKey, meterId: 'cloudflare.' + meter.meteredKey
 }));
 
+const r2MeterIds = [
+  'cloudflare.r2_standard_metered_class_a', 'cloudflare.r2_standard_metered_class_b', 'cloudflare.r2_standard_metered_storage'
+];
+
 // Hide earlier inferred allowances while preserving explicit raw exports.
 const allowanceLimitIds = [
   ...paidMeters.map(meter => meter.limitId),
@@ -11,21 +15,25 @@ const allowanceLimitIds = [
 ].map(id => `'${id}'`).join(',');
 const allowanceMeterIds = [
   ...paidMeters.map(meter => meter.meterId),
-  'cloudflare.r2_standard_metered_class_a', 'cloudflare.r2_standard_metered_class_b', 'cloudflare.r2_standard_metered_storage'
+  ...r2MeterIds
 ].map(id => `'${id}'`).join(',');
 
 function cloudflareAllowanceMetric(currentOnly: boolean) {
   const now = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
   const metrics = paidMeters.map(({ product, limitId, unit, allowance }) => `(
     m.metric_id = '${limitId}' AND m.unit = '${unit}'${product === 'workers' ? '' : ` AND m.value = '${allowance}'`})`).join(' OR ');
-  return `(m.metric_id NOT IN (${allowanceLimitIds}) OR (
+  return `((m.metric_id NOT IN (${r2MeterIds.map(id => `'${id}'`).join(',')}) OR (
+    m.kind = 'period_total' AND m.source = 'api' AND m.quality = 'actual' AND m.coverage = 'account'
+    AND m.period_start < m.period_end AND m.period_end <= m.observed_at
+    AND m.resource_id = 'account/billing-period/' || m.period_start AND m.reset_at IS NULL
+  )) AND (m.metric_id NOT IN (${allowanceLimitIds}) OR (
     (${metrics})
     AND m.kind = 'limit' AND m.source = 'api' AND m.quality = 'actual' AND m.coverage = 'account'
     AND m.completeness = 'complete' AND m.currency = ''
     AND m.resource_id = 'account/billing-period/' || m.period_start
     AND m.period_start <= m.observed_at AND m.observed_at < m.period_end AND m.reset_at = m.period_end
     ${currentOnly ? `AND m.observed_at <= ${now} AND ${now} < m.period_end` : ''}
-  ))`;
+  )))`;
 }
 
 export const visibleCloudflareAllowanceMetric = cloudflareAllowanceMetric(false);
