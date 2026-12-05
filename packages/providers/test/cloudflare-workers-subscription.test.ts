@@ -184,20 +184,25 @@ test('Cloudflare checks one unambiguous D1 or KV subscription and refreshes only
     ?.find(scope => scope.resourceId === 'account')?.metricIds
   assert.deepEqual(limits(await collect([d1],'D1FIXTURE')),[[d1Limit,receipt]])
   assert.deepEqual(limits(await collect([kv],id)),[[kvLimit,receipt]])
-  assert.deepEqual(limits(await collect([d1,kv])),[])
-  assert.deepEqual(limits(await collect([d1,base,kv],id)),[[workerLimit,receipt],[kvLimit,receipt]])
+  const ambiguous=await collect([d1,kv])
+  assert.deepEqual(limits(ambiguous),[])
+  assert.equal(ambiguous.cloudflareWorkersAllowanceForecast,undefined)
+  const matched=await collect([d1,base,kv],id)
+  assert.deepEqual(limits(matched),[[workerLimit,receipt],[kvLimit,receipt]])
+  assert.deepEqual(matched.cloudflareWorkersAllowanceForecast?.map(entry=>entry.metricId),
+    [requests,'cloudflare.kv_metered_keys_read'])
   assert.deepEqual(limits(await collect([kv,kvWrite,base],id)),[[workerLimit,receipt]])
   assert.deepEqual(refreshed(await collect([d1,base,kv],id,'Cancelled')),[workerLimit,workerCpuLimit,kvLimit])
   assert.deepEqual(refreshed(await collect([kv,kvWrite,d1],'D1FIXTURE','Cancelled')),[d1Limit])
   assert.equal(refreshed(await collect([d1],'D1FIXTURE','Denied')),undefined)
 })
 
-function allowanceSnapshot(rows:readonly object[],observedAt=now,receivedAt?:()=>string) {
+function allowanceSnapshot(rows:readonly object[],observedAt=now,receivedAt?:()=>string,resultInfo?:object|null) {
   return syncProviderPage('cloudflare',credentials,{kind:'snapshot',observedAt,receivedAt},async input=>{
     const path=new URL(String(input)).pathname
     if(path.endsWith('/d1/database')) return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}})
     if(path.endsWith('/graphql')) return Response.json({data:{viewer:{accounts:[{accountTag:credentials.accountId}]}}})
-    if(path.endsWith('/billable-usage')) return response(rows)
+    if(path.endsWith('/billable-usage')) return Response.json({success:true,errors:[],result:rows,result_info:resultInfo})
     assert.equal(path,'/client/v4/accounts/'+credentials.accountId+'/subscriptions/'+id)
     return response(subscription)
   })
@@ -262,5 +267,56 @@ test('Cloudflare withholds public USD prices for mixed-currency Workers meter ro
     metricId:requests,history:[[midnight(4),'525'],[midnight(2),'125']],usdPrices:false
   },{
     metricId:cpuMs,history:[[midnight(4),'20']],usdPrices:true
+  }])
+})
+
+test('verified D1 and KV operation histories retain exact cumulative usage and per-meter currency evidence',async()=>{
+  const initial=chargePeriod(renewalStart,midnight(2),0)
+  const latest=chargePeriod(midnight(2),midnight(4),0)
+  const operations=[
+    ['d1_rows_read','rows','d1_metered_rows_read',Number.MAX_SAFE_INTEGER,2,'9007199254740993'],
+    ['d1_rows_written','rows','d1_metered_rows_written',7,0,'7'],
+    ['worker_kv_reads','keys','kv_metered_keys_read',5,3,'8'],
+    ['worker_kv_writes','keys','kv_metered_keys_written',0,0,'0'],
+    ['worker_kv_deletes','keys','kv_metered_keys_deleted',1,2,'3'],
+    ['worker_kv_lists','requests','kv_metered_list_requests',2,3,'5']
+  ] as const
+  const rows=operations.flatMap(([ServiceName,ConsumedUnit,,first,second])=>[
+    {...latest,ServiceName,ConsumedUnit,ConsumedQuantity:second},
+    {...initial,ServiceName,ConsumedUnit,ConsumedQuantity:first,BillingCurrency:ServiceName==='worker_kv_reads'?'EUR':'USD'}
+  ])
+  const storage=['d1_storage','worker_kv_storage'].map(ServiceName=>({
+    ...chargePeriod(renewalStart,midnight(4),1.25),ServiceName,ConsumedUnit:'GB-month'
+  }))
+  const page=await allowanceSnapshot([...rows,...storage])
+  assert.deepEqual(new Set(page.cloudflareWorkersAllowanceForecast),new Set(operations.map(([name,,key,first,,used])=>({
+    metricId:'cloudflare.'+key,history:[[midnight(4),used],[midnight(2),String(first)]],usdPrices:name!=='worker_kv_reads'
+  }))))
+})
+
+test('a fractional count, coverage gap or conflicting D1 charge withholds its history while verified KV usage survives',async()=>{
+  const d1={...chargePeriod(renewalStart,midnight(2),7),ServiceName:'d1_rows_written',ConsumedUnit:'rows'}
+  const later={...d1,ChargePeriodStart:midnight(2),ChargePeriodEnd:midnight(4)}
+  const kv={...chargePeriod(renewalStart,midnight(4),0),ServiceName:'worker_kv_reads',ConsumedUnit:'keys'}
+  const expected=[{metricId:'cloudflare.kv_metered_keys_read',history:[[midnight(4),'0']],usdPrices:true}]
+  for(const invalid of [
+    {...later,ConsumedQuantity:1.5},{...later,ConsumedUnit:'requests'},{...later,ChargePeriodStart:midnight(3)},
+    {...later,ChargePeriodStart:renewalStart},{...later,ZoneId:'other-zone'},{...later,ChargeClass:'Correction'}
+  ]) {
+    const page=await allowanceSnapshot([d1,invalid,kv])
+    assert.deepEqual(page.cloudflareWorkersAllowanceForecast,expected)
+  }
+})
+
+test('a paginated billing envelope cannot verify a D1 allowance from an apparently complete first page',async()=>{
+  const rows=[{...chargePeriod(renewalStart,midnight(4),7),ServiceName:'d1_rows_read',ConsumedUnit:'rows'}]
+  const page=await allowanceSnapshot(rows,now,undefined,{page:1,total_pages:2})
+  assert.deepEqual(page.sources?.find(source=>source.id==='billing'),{id:'billing',status:'unavailable',error:'invalid_response'})
+  assert.equal(page.cloudflareWorkersAllowanceForecast,undefined)
+  assert.equal(page.cloudflareWorkersAllowanceCheckedAt,undefined)
+  assert.ok(!page.observations.some(point=>point.metricId==='cloudflare.d1_included_rows_read'))
+  const unpaginated=await allowanceSnapshot(rows,now,undefined,null)
+  assert.deepEqual(unpaginated.cloudflareWorkersAllowanceForecast,[{
+    metricId:'cloudflare.d1_metered_rows_read',history:[[midnight(4),'7']],usdPrices:true
   }])
 })

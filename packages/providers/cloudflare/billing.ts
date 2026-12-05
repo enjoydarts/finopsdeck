@@ -122,7 +122,8 @@ function charge(row: Record<string,unknown>, accountId: string, asOf: string): C
 
 function billableRows(value: unknown) {
   const payload = object(value)
-  if (payload.success !== true || !Array.isArray(payload.errors) || payload.errors.length || !Array.isArray(payload.result)) {
+  if (payload.success !== true || payload.result_info != null ||
+      !Array.isArray(payload.errors) || payload.errors.length || !Array.isArray(payload.result)) {
     throw new ProviderError('invalid_response')
   }
   return payload.result.map(object)

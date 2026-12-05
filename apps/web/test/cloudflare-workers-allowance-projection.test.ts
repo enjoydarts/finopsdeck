@@ -117,3 +117,27 @@ test('Workers forecasts distinguish exact reset, observed zero, already used all
   assert.equal(atLimit.projectedLimitAt,null);
   assert.equal(atLimit.projectedOverageCost?.amount,'1.2');
 });
+
+test('D1 and KV operations use their native units and exact published rates per operation',()=>{
+  const cases = [
+    ['cloudflare.d1_metered_rows_read','rows','25000000000','0.000000001','d1'],
+    ['cloudflare.d1_metered_rows_written','rows','50000000','0.000001','d1'],
+    ['cloudflare.kv_metered_keys_read','count','10000000','0.0000005','kv'],
+    ['cloudflare.kv_metered_keys_written','count','1000000','0.000005','kv'],
+    ['cloudflare.kv_metered_keys_deleted','count','1000000','0.000005','kv'],
+    ['cloudflare.kv_metered_list_requests','requests','1000000','0.000005','kv']
+  ] as const;
+  for (const [metricId,unit,limit,price,product] of cases) {
+    const amount=BigInt(limit)-2n;
+    const usage={...account,metricId,unit,limit,used:String(amount),history:JSON.stringify(
+      [12,11,10,9].map((day,index)=>[at(day),String(amount-BigInt(index))])
+    )};
+    const report=projectCloudflareWorkersAllowance(usage,now);
+    assert.equal(report.dailyUsage,'1');
+    assert.equal(report.projectedLimitAt,at(14));
+    assert.deepEqual(report.projectedOverageCost,{
+      amount:price,currency:'USD',unitPrice:price,priceSource:`https://developers.cloudflare.com/${product}/platform/pricing/`
+    },metricId);
+    assert.equal(projectCloudflareWorkersAllowance({...usage,usdPrices:0},now).projectedOverageCost,null);
+  }
+});

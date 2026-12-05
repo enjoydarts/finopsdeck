@@ -1,4 +1,4 @@
-import {combineDecimals, decimal, previousUtcDay, ProviderError,
+import {cloudflareWorkersAllowanceForecastMetricIds, combineDecimals, decimal, previousUtcDay, ProviderError,
   type CloudflareWorkersAllowanceForecastEvidence, type ProviderObservation} from '../../plugin-sdk/src/index.ts'
 import {observations, type RawMetric, type ReadContext} from '../src/collectors.ts'
 import {isCloudflareSubscriptionId, type CloudflareWorkersSubscription} from './workers-subscription.ts'
@@ -261,8 +261,8 @@ export function cloudflareWorkersBillingAllowance(readings: readonly DatedBillin
       const confirmed = snapshot.map(point => {
         const rows = point.periodStart === periodStart ? usable.get(point.metricId) : undefined
         if (!rows) return point
-        const {metricId} = point
-        if (metricId === 'cloudflare.workers_standard_metered_requests' || metricId === 'cloudflare.workers_standard_metered_cpu_ms') {
+        const metricId = cloudflareWorkersAllowanceForecastMetricIds.find(id => id === point.metricId)
+        if (metricId) {
           const history = workersAllowanceHistory(rows,periodStart,elapsedEnd,point.value)
           if (history) forecast.push({metricId,history,usdPrices:rows.every(row => row.currency === 'USD')})
         }

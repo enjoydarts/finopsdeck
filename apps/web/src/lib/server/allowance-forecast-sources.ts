@@ -17,13 +17,28 @@ export const allowanceForecastRules = [
 ] as const;
 
 export const cloudflareWorkersAllowancePricingUrl = 'https://developers.cloudflare.com/workers/platform/pricing/';
-const cloudflareWorkers = {providerId:'cloudflare',scope:'account',scopePattern:account,
+const cloudflarePaid = {providerId:'cloudflare',scope:'account',scopePattern:account,
   sourceRef:'https://developers.cloudflare.com/api/resources/billing/subresources/usage/methods/get_account_usage_v1/'} as const;
+const workersPricing={...cloudflarePaid,priceSource:cloudflareWorkersAllowancePricingUrl} as const;
+const d1Pricing={...cloudflarePaid,priceSource:'https://developers.cloudflare.com/d1/platform/pricing/'} as const;
+const kvPricing={...cloudflarePaid,priceSource:'https://developers.cloudflare.com/kv/platform/pricing/'} as const;
 export const cloudflareWorkersAllowanceForecastRules = [
-  {...cloudflareWorkers,metricId:'cloudflare.workers_standard_metered_requests',unit:'requests',
-    source:'cloudflare.workers-paid.requests',centsPerMillion:30},
-  {...cloudflareWorkers,metricId:'cloudflare.workers_standard_metered_cpu_ms',unit:'ms',
-    source:'cloudflare.workers-paid.cpu_ms',centsPerMillion:2}
+  {...workersPricing,metricId:'cloudflare.workers_standard_metered_requests',unit:'requests',
+    source:'cloudflare.workers-paid.requests',usdPerMillion:'0.30'},
+  {...workersPricing,metricId:'cloudflare.workers_standard_metered_cpu_ms',unit:'ms',
+    source:'cloudflare.workers-paid.cpu_ms',usdPerMillion:'0.02'},
+  {...d1Pricing,metricId:'cloudflare.d1_metered_rows_read',unit:'rows',
+    source:'cloudflare.workers-paid.d1.rows_read',usdPerMillion:'0.001'},
+  {...d1Pricing,metricId:'cloudflare.d1_metered_rows_written',unit:'rows',
+    source:'cloudflare.workers-paid.d1.rows_written',usdPerMillion:'1'},
+  {...kvPricing,metricId:'cloudflare.kv_metered_keys_read',unit:'count',
+    source:'cloudflare.workers-paid.kv.keys_read',usdPerMillion:'0.50'},
+  {...kvPricing,metricId:'cloudflare.kv_metered_keys_written',unit:'count',
+    source:'cloudflare.workers-paid.kv.keys_written',usdPerMillion:'5'},
+  {...kvPricing,metricId:'cloudflare.kv_metered_keys_deleted',unit:'count',
+    source:'cloudflare.workers-paid.kv.keys_deleted',usdPerMillion:'5'},
+  {...kvPricing,metricId:'cloudflare.kv_metered_list_requests',unit:'requests',
+    source:'cloudflare.workers-paid.kv.list_requests',usdPerMillion:'5'}
 ] as const;
 
 export function allowanceForecastRuleForMetric(metricId:string) {

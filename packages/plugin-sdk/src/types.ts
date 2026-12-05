@@ -124,8 +124,15 @@ export interface ResourceMetricRefresh {
   readonly metricIds: readonly string[]
   readonly descendants?: true
 }
+export const cloudflareWorkersAllowanceForecastMetricIds = [
+  'cloudflare.workers_standard_metered_requests','cloudflare.workers_standard_metered_cpu_ms',
+  'cloudflare.d1_metered_rows_read','cloudflare.d1_metered_rows_written',
+  'cloudflare.kv_metered_keys_read','cloudflare.kv_metered_keys_written',
+  'cloudflare.kv_metered_keys_deleted','cloudflare.kv_metered_list_requests'
+] as const
+
 export interface CloudflareWorkersAllowanceForecastEvidence {
-  readonly metricId: 'cloudflare.workers_standard_metered_requests' | 'cloudflare.workers_standard_metered_cpu_ms'
+  readonly metricId: typeof cloudflareWorkersAllowanceForecastMetricIds[number]
   /** Up to eight verified UTC midnight checkpoints, newest first, cumulative from the billing anchor. */
   readonly history: readonly (readonly [through: string, used: string])[]
   /** All matched rows for this meter reported USD under the verified self-serve Workers Paid subscription. */

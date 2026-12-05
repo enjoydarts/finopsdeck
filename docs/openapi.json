@@ -1240,7 +1240,7 @@
       "get": {
         "operationId": "getAllowanceForecasts",
         "summary": "Get allowance forecasts",
-        "description": "Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Cloudflare Workers Standard requests and CPU milliseconds in a verified account billing cycle. Cloudflare usage coverage and projected overage at published USD rates are returned when supported.",
+        "description": "Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Workers Standard requests and CPU milliseconds, D1 rows, and KV operations in a verified Cloudflare Workers Paid cycle. Closed usage coverage and separate published-rate USD overage estimates are returned when supported.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ForecastConnectionId"
@@ -7015,7 +7015,13 @@
               "resend.monthly_emails",
               "hostinger.reach_emails_used",
               "cloudflare.workers_standard_metered_requests",
-              "cloudflare.workers_standard_metered_cpu_ms"
+              "cloudflare.workers_standard_metered_cpu_ms",
+              "cloudflare.d1_metered_rows_read",
+              "cloudflare.d1_metered_rows_written",
+              "cloudflare.kv_metered_keys_read",
+              "cloudflare.kv_metered_keys_written",
+              "cloudflare.kv_metered_keys_deleted",
+              "cloudflare.kv_metered_list_requests"
             ]
           },
           "sourceRef": {
@@ -7103,7 +7109,8 @@
               "bytes",
               "emails",
               "requests",
-              "ms"
+              "ms",
+              "count"
             ]
           },
           "method": {
@@ -7229,8 +7236,12 @@
                     "description": "Published USD rate for one native unit."
                   },
                   "priceSource": {
-                    "const": "https://developers.cloudflare.com/workers/platform/pricing/",
                     "type": "string",
+                    "enum": [
+                      "https://developers.cloudflare.com/workers/platform/pricing/",
+                      "https://developers.cloudflare.com/d1/platform/pricing/",
+                      "https://developers.cloudflare.com/kv/platform/pricing/"
+                    ],
                     "format": "uri"
                   }
                 },
@@ -7240,7 +7251,7 @@
                 "type": "null"
               }
             ],
-            "description": "Cloudflare Workers Standard cycle overage at published USD rates when supported."
+            "description": "Workers Standard, D1 and KV operation overages for the Cloudflare Workers Paid cycle at supported published USD rates."
           },
           "usageThrough": {
             "type": "string",

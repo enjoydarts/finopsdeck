@@ -7,8 +7,7 @@ import { sessionCookie } from '../apps/web/src/lib/server/auth.ts';
 import { getCollectionDiagnostics } from '../apps/web/src/lib/server/collection-operations.ts';
 import { costAnomalyProviders } from '../apps/web/src/lib/server/cost-anomaly-providers.ts';
 import { costChangeProviders } from '../apps/web/src/lib/server/cost-changes.ts';
-import { allowanceForecastReasons, cloudflareWorkersAllowanceForecastRules,
-  cloudflareWorkersAllowancePricingUrl } from '../apps/web/src/lib/server/allowance-forecasts.ts';
+import { allowanceForecastReasons, cloudflareWorkersAllowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecasts.ts';
 import { allowanceForecastRules } from '../apps/web/src/lib/server/allowance-forecast-sources.ts';
 import { balanceForecastReasons } from '../apps/web/src/lib/server/balance-forecasts.ts';
 import { fixedCostStates } from '../apps/web/src/lib/server/fixed-cost-forecast.ts';
@@ -321,8 +320,8 @@ const allowanceForecastFields = {
   projectedOverageCost:{...nullable(object({
     amount:decimal, currency:literal('USD'),
     unitPrice:{...decimal,description:'Published USD rate for one native unit.'},
-    priceSource:{...literal(cloudflareWorkersAllowancePricingUrl),type:'string',format:'uri'}
-  })),description:'Cloudflare Workers Standard cycle overage at published USD rates when supported.'}
+    priceSource:{...choices(...new Set(cloudflareWorkersAllowanceForecastRules.map(rule=>rule.priceSource))),format:'uri'}
+  })),description:'Workers Standard, D1 and KV operation overages for the Cloudflare Workers Paid cycle at supported published USD rates.'}
 };
 const allowanceForecastRow = object({
   ...allowanceForecastFields,
@@ -817,7 +816,7 @@ const document = {
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
       [],jsonResponse('Scheduled and matched fixed costs.',object({data:ref('FixedCostReport'),meta:object({asOf:utc})})),[400]),
     '/api/v1/allowance-forecasts': resourceForecast('getAllowanceForecasts','Get allowance forecasts',
-      'Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Cloudflare Workers Standard requests and CPU milliseconds in a verified account billing cycle. Cloudflare usage coverage and projected overage at published USD rates are returned when supported.', 'AllowanceForecastRow'),
+      'Forecasts Turso, Resend, and Hostinger Reach included allowances from consecutive observations in the current UTC calendar month. A finite provider limit and exact month-end reset are required. An explicit same-generation zero limit is at_limit with a null projected date. Also forecasts Workers Standard requests and CPU milliseconds, D1 rows, and KV operations in a verified Cloudflare Workers Paid cycle. Closed usage coverage and separate published-rate USD overage estimates are returned when supported.', 'AllowanceForecastRow'),
     '/api/v1/balance-forecasts': resourceForecast('getBalanceForecasts','Get wallet depletion forecasts',
       'Forecasts depletion from saved balances and seven consecutive usage debit days. MatMul Cloud uses UTC posting days in USD. Moonshot uses verified organization balances and ready Asia/Shanghai daily bills for the same regional payer and currency (USD or CNY). OpenRouter uses a fresh account Credits snapshot and reconciled credit usage from the same connection for the seven latest completed UTC days in USD. Forecasts assume no new funding. The OpenRouter scenario also assumes no refunds, expirations, or other credit changes.', 'BalanceForecastRow'),
     '/api/v1/alerts': list('listAlerts', 'List alert events',

@@ -33,10 +33,12 @@ const history = [
 ] as const;
 const evidence: CloudflareWorkersAllowanceForecastEvidence = {metricId:requests,history,usdPrices:true};
 
-function fixture() {
+const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
+
+function fixture(beforeMigration?: string) {
   const sqlite = new DatabaseSync(':memory:');
-  const migrations = new URL('../../../packages/db/migrations/',import.meta.url);
   for (const name of readdirSync(migrations).filter(name=>name.endsWith('.sql')).sort()) {
+    if (name === beforeMigration) break;
     sqlite.exec(readFileSync(new URL(name,migrations),'utf8'));
   }
   const addConnection = (id: string, provider = 'cloudflare') =>
@@ -79,6 +81,31 @@ function fixture() {
   const close = {[Symbol.dispose]:()=>sqlite.close()};
   return {sqlite,db,collect,read,addConnection,close};
 }
+
+test('migration 0126 preserves a stored Workers history and the previous Worker’s indexed quota lookup',async()=>{
+  const migration = '0126_cloudflare_d1_kv_allowance_forecasts.sql';
+  const f = fixture(migration);
+  using _close = f.close;
+  f.collect([quota()],undefined);
+  f.sqlite.prepare(`INSERT INTO cloudflare_workers_allowance_forecasts
+    (connection_id,metric_key,generation,window_start,window_end,observed_at,usage_through,used,quota_limit,history,usd_prices)
+    VALUES (?,?,0,?,?,?,?,?,?,?,1)`).run(job.connectionId,requests,windowStart,resetAt,observed(),
+      history[0][0],history[0][1],'10000000000000000',JSON.stringify(history));
+  const saved = f.sqlite.prepare('SELECT * FROM cloudflare_workers_allowance_forecasts').get();
+  f.sqlite.exec(readFileSync(new URL(migration,migrations),'utf8'));
+  assert.deepEqual(f.sqlite.prepare('SELECT * FROM cloudflare_workers_allowance_forecasts').get(),saved);
+  const legacyLookup = `SELECT q.used FROM quota_windows q INDEXED BY cloudflare_workers_forecast_quota_latest
+    WHERE q.connection_id=? AND q.metric_key=? AND q.unit='requests'
+      AND q.scope='account' AND q.scope_id='account' AND q.kind='included' AND q.currency=''
+      AND q.window_type='billing' AND q.window_cadence='month' AND q.origin='provider'
+      AND q.metric_key IN ('cloudflare.workers_standard_metered_cpu_ms','cloudflare.workers_standard_metered_requests')
+    ORDER BY q.observed_at DESC,q.window_id DESC LIMIT 1`;
+  const args = [job.connectionId,requests];
+  assert.equal(f.sqlite.prepare(legacyLookup).get(...args)?.used,history[0][1]);
+  const plan = f.sqlite.prepare('EXPLAIN QUERY PLAN ' + legacyLookup).all(...args);
+  assert.ok(plan.some(row=>String(row.detail).includes('SEARCH q USING INDEX cloudflare_workers_forecast_quota_latest')));
+  assert.deepEqual((await f.read()).map(row=>[row.metricId,JSON.parse(row.history),row.usdPrices]),[[requests,history,1]]);
+});
 
 test('matches current Workers allowances and preserves two bounded histories with exact numbers and explicit zero',async()=>{
   const f = fixture();
@@ -123,6 +150,28 @@ test('keeps existing native usage visible and rejects unrelated or malformed for
     assert.deepEqual(f.collect([quota({observedAt:observed('10:10')})],[snapshot]),[]);
   }
   assert.deepEqual(f.collect([quota({observedAt:observed('10:20'),sourceRef:'cloudflare.analytics'})],[evidence]),[]);
+  assert.deepEqual(await f.read(),[]);
+});
+
+test('D1 histories require the published allowance, integral rows and the current source and reset',async()=>{
+  const f = fixture();
+  using _close = f.close;
+  const metricId = 'cloudflare.d1_metered_rows_read';
+  const d1Quota = quota({metricKey:metricId,unit:'rows',sourceRef:'cloudflare.workers-paid.d1.rows_read',limit:'25000000000'});
+  const receipt = {...evidence,metricId,usdPrices:false} as const;
+  assert.deepEqual(f.collect([d1Quota],[receipt]),[1]);
+  assert.deepEqual((await f.read()).map(row=>[row.metricId,row.unit,JSON.parse(row.history),row.usdPrices]),[
+    [metricId,'rows',history,0]
+  ]);
+  assert.deepEqual(f.collect([d1Quota],[{...receipt,history:[history[0],[midnight('2028-02-10'),'1.5']]}]),[]);
+  const newer = {...d1Quota,observedAt:observed('10:10'),windowEnd:'2028-03-09T07:00:00.000Z',
+    resetAt:'2028-03-09T07:00:00.000Z'};
+  f.collect([newer],undefined);
+  assert.deepEqual(f.collect([d1Quota],[receipt]),[0]);
+  assert.deepEqual((await f.read()).map(row=>[row.resetAt,row.history,row.usdPrices]),[[newer.resetAt,'[]',0]]);
+  f.collect([{...newer,observedAt:observed('10:20'),limit:'25000000001'}],[receipt]);
+  assert.deepEqual(await f.read(),[]);
+  f.collect([{...newer,observedAt:observed('10:30'),sourceRef:'cloudflare.analytics'}],[receipt]);
   assert.deepEqual(await f.read(),[]);
 });
 
@@ -230,6 +279,7 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
     ChargePeriodStart:dates[index],ChargePeriodEnd,ServiceName:'Workers Standard requests',ConsumedUnit:'requests',
     ConsumedQuantity:1_000_000,SubscriptionId:subscription,BilledCost:0,ContractedCost:0
   }));
+  const kvCharges = charges.map(row=>({...row,ServiceName:'worker_kv_lists',ConsumedQuantity:0}));
   let state = 'Paid';
   const accountPath = '/client/v4/accounts/' + account;
   const subscriptionPath = accountPath + '/subscriptions/' + subscription;
@@ -257,7 +307,7 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
       return Response.json({success:true,errors:[],result:[],result_info:{page:1,per_page:100,total_count:0}});
     }
     if (url.pathname === accountPath + '/r2/metrics') return Response.json({success:true,errors:[],messages:[],result:{}});
-    if (url.pathname === accountPath + '/billable-usage') return Response.json({success:true,errors:[],result:charges});
+    if (url.pathname === accountPath + '/billable-usage') return Response.json({success:true,errors:[],result:[...charges,...kvCharges]});
     assert.equal(url.pathname,subscriptionPath);
     return Response.json({success:true,errors:[],result:{id:subscription,state,frequency:'monthly',
       rate_plan:{id:'WORKERS_PAID',scope:'account',is_contract:false,externally_managed:false},
@@ -271,8 +321,12 @@ test('the Cloudflare Queue batch uses the subscription receipt crossing UTC midn
   }
   const firstEnqueuedAt = observed('23:55');
   await snapshot('first',firstEnqueuedAt);
-  assert.deepEqual((await f.read({now:checkedAt})).map(row=>[row.used,row.limit,row.observedAt,JSON.parse(row.history)]),[
-    ['4000000','10000000',checkedAt,[
+  assert.deepEqual((await f.read({now:checkedAt})).map(row=>[row.metricId,row.used,row.limit,row.observedAt,JSON.parse(row.history)]),[
+    ['cloudflare.kv_metered_list_requests','0','1000000',checkedAt,[
+      [midnight('2028-02-12'),'0'],[midnight('2028-02-11'),'0'],
+      [midnight('2028-02-10'),'0'],[midnight('2028-02-09'),'0']
+    ]],
+    ['cloudflare.workers_standard_metered_requests','4000000','10000000',checkedAt,[
       [midnight('2028-02-12'),'4000000'],[midnight('2028-02-11'),'3000000'],
       [midnight('2028-02-10'),'2000000'],[midnight('2028-02-09'),'1000000']
     ]]

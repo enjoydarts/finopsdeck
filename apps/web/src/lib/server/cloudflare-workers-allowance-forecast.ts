@@ -2,14 +2,12 @@ import type { QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.t
 import { previousUtcDay } from '../../../../../packages/plugin-sdk/src/time.ts';
 import type { CloudflareWorkersAllowanceForecastEvidence } from '../../../../../packages/plugin-sdk/src/types.ts';
 import { combineDecimals, instant } from '../../../../../packages/plugin-sdk/src/validation.ts';
-import { verifiedCloudflareWorkersQuotaWindow } from './cloudflare-allowance-evidence.ts';
+import { cloudflareWorkersAllowanceForecastRules as meters } from './allowance-forecast-sources.ts';
+import { verifiedCloudflareWorkersPaidQuotaWindow } from './cloudflare-allowance-evidence.ts';
 import { cloudflareBillingSourceRef } from './cloudflare-cost-evidence.ts';
 
-const meters = [
-  {metricId:'cloudflare.workers_standard_metered_cpu_ms',unit:'ms',source:'cloudflare.workers-paid.cpu_ms'},
-  {metricId:'cloudflare.workers_standard_metered_requests',unit:'requests',source:'cloudflare.workers-paid.requests'}
-] as const;
-const metricKeys = meters.map(({metricId})=>`'${metricId}'`).join(',');
+// SQLite matches the ordered IN-list in the partial index predicate from migration 0126.
+const metricKeys = meters.map(({metricId})=>`'${metricId}'`).sort().join(',');
 const latestQuota = (connection: string, metric: string, unit: string, through = '') => `(
   SELECT q.rowid FROM quota_windows q INDEXED BY cloudflare_workers_forecast_quota_latest
   WHERE q.connection_id=${connection} AND q.metric_key=${metric} AND q.unit=${unit}
@@ -18,7 +16,7 @@ const latestQuota = (connection: string, metric: string, unit: string, through =
     AND q.metric_key IN (${metricKeys}) ${through}
   ORDER BY q.observed_at DESC,q.window_id DESC LIMIT 1)`;
 
-const verifiedCurrentQuota = `${verifiedCloudflareWorkersQuotaWindow('q')}
+const verifiedCurrentQuota = `${verifiedCloudflareWorkersPaidQuotaWindow('q')}
   AND q.coverage='complete' AND q.timezone IS NULL AND q.window_id='start:' || q.window_start`;
 const utcMidnight = (timestamp: string) => timestamp.slice(0,10) + 'T00:00:00.000Z';
 const canonInteger = /^(?:0|[1-9]\d*)$/;
@@ -61,8 +59,9 @@ function boundedHistory(quotas: readonly QuotaWindow[], connectionId: string, me
     q.quality==='actual' && q.coverage==='complete');
   const [quota] = matching;
   const {history,usdPrices} = evidence;
+  const integer = meter.unit !== 'ms';
   if (matching.length !== 1 || !quota?.windowStart || !quota.windowEnd || quota.resetAt !== quota.windowEnd ||
-    !validQuantity(quota.used,meter.unit==='requests') || !validQuantity(quota.limit,meter.unit==='requests') ||
+    !validQuantity(quota.used,integer) || !validQuantity(quota.limit,integer) ||
     !Array.isArray(history) || history.length < 1 || history.length > 8 || typeof usdPrices !== 'boolean') return null;
   const head = history[0];
   if (!Array.isArray(head)) return null;
@@ -79,7 +78,7 @@ function boundedHistory(quotas: readonly QuotaWindow[], connectionId: string, me
     const [through,used] = sample;
     const parsedThrough = typeof through === 'string' ? Date.parse(through) : NaN;
     if (!Number.isFinite(parsedThrough) || through !== new Date(parsedThrough).toISOString() ||
-      through !== utcMidnight(through) || through < quota.windowStart || !validQuantity(used,meter.unit==='requests') ||
+      through !== utcMidnight(through) || through < quota.windowStart || !validQuantity(used,integer) ||
       (through === quota.windowStart && used !== '0') ||
       (laterThrough !== null && through >= laterThrough) ||
       combineDecimals(laterUsed,used,'subtract').startsWith('-')) return null;

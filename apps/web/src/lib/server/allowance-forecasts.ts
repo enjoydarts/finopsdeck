@@ -1,8 +1,8 @@
 import type { QuotaWindow } from '../../../../../packages/plugin-sdk/src/quota.ts';
 import { utcCalendarMonth, type ProviderObservation } from '../../../../../packages/plugin-sdk/src/index.ts';
-import { addDecimal, divideDecimal, forecastRatio } from '../../../../../packages/pricing/src/decimal.ts';
+import { addDecimal, divideDecimal, forecastRatio, parseDecimal } from '../../../../../packages/pricing/src/decimal.ts';
 import { allowanceForecastMetricKeysSql, allowanceForecastRuleForMetric, allowanceForecastRules, allowanceInteger as integer,
-  cloudflareWorkersAllowanceForecastRules, cloudflareWorkersAllowancePricingUrl,
+  cloudflareWorkersAllowanceForecastRules,
   currentAllowanceWindow, hasNewerAllowanceWindow, tursoAllowanceQuotaSource } from './allowance-forecast-sources.ts';
 import { scopedAllowanceSampleWrites } from './scoped-allowance-samples.ts';
 import { loadCloudflareWorkersAllowanceForecastEvidence,
@@ -178,7 +178,7 @@ export type AllowanceForecastRow = Allowance & {
   scenarioRange: { earliestAt: string | null; latestAt: string | null } | null;
   backtest: { scoredDays: number; meanAbsoluteError: string } | null;
   projectedOverageCost: {
-    amount:string; currency:'USD'; unitPrice:string; priceSource:typeof cloudflareWorkersAllowancePricingUrl;
+    amount:string; currency:'USD'; unitPrice:string; priceSource:CloudflareForecastRule['priceSource'];
   } | null;
 };
 
@@ -284,7 +284,7 @@ export function projectCloudflareWorkersAllowance(
     head[0] === new Date(endOfUsage).toISOString() && row.windowStart <= head[0] && head[0] < row.resetAt
     ? head[0] : undefined;
   const verifiedPrice = usdPrices === 1
-    ? cloudflareWorkersAllowanceForecastRules.find(rule=>rule.metricId === row.metricId && rule.unit === row.unit)?.centsPerMillion
+    ? cloudflareWorkersAllowanceForecastRules.find(rule=>rule.metricId === row.metricId && rule.unit === row.unit)
     : undefined;
   return projectAllowance({...row,...(usageThrough && {usageThrough})}, now, connectionStatus,
     usageThrough ?? row.observedAt, usageThrough ? prior : null, verifiedPrice);
@@ -314,7 +314,7 @@ function workersRatio(coefficient: bigint, precision: number, denominator: numbe
 }
 
 function projectAllowance(row:Allowance, now:number, connectionStatus:string, through:string,
-  history:readonly CumulativeSample[] | null, centsPerMillion?:number):AllowanceForecastRow {
+  history:readonly CumulativeSample[] | null, price?:Pick<CloudflareForecastRule,'priceSource'|'usdPerMillion'>):AllowanceForecastRow {
   const projection: AllowanceForecastRow = {
     ...row, method: 'daily_cumulative_usage_rate',
     reason: 'insufficient_history', observedDays: 0, sampleStart: null, dailyUsage: null,
@@ -393,13 +393,15 @@ function projectAllowance(row:Allowance, now:number, connectionStatus:string, th
   if (remaining > 0n) {
     projection.reason = used === 0n ? 'no_usage' : projection.projectedLimitAt ? 'projected' : 'below_limit';
   }
-  if (centsPerMillion !== undefined) {
+  if (price) {
     const excess = used * horizon - remaining * elapsed;
+    const {coefficient,scale}=parseDecimal(price.usdPerMillion);
+    const unitPriceScale=scale+6;
     projection.projectedOverageCost = {
-      amount: excess > 0n ? workersRatio(excess * BigInt(centsPerMillion),precision+8,Number(elapsed)) : '0',
+      amount: excess > 0n ? workersRatio(excess * coefficient,precision+unitPriceScale,Number(elapsed)) : '0',
       currency: 'USD',
-      unitPrice: divideDecimal(String(centsPerMillion),'100000000'),
-      priceSource: cloudflareWorkersAllowancePricingUrl
+      unitPrice:divideDecimal(price.usdPerMillion,'1000000'),
+      priceSource:price.priceSource
     };
   }
   return projection;

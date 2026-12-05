@@ -164,6 +164,8 @@ Vercel's Experimental forecast estimates the current Pacific month's native USD 
 
 Costs displays one-day error for predictions captured during regular collection. The Vercel coverage panel can also compare the previous month's saved estimate with seven reporting dates remaining against the complete, signed billed total. Both comparisons use USD and show results only when actuals and the saved forecast establish the same payer. [Vercel forecast accuracy](audits/vercel.md#forecast-accuracy)
 
+For Cloudflare Workers Paid, Usage and Overview show operation allowance estimates for D1 rows and KV key reads, writes, deletes and list requests. The subscription renewal date limits the estimate. Verified USD metering supports separate published-rate overage estimates per meter, including fractional cents. [D1 and KV billing and forecasts](audits/cloudflare.md#d1-and-kv-billing-meters-and-operation-allowances)
+
 ### Provider reports
 
 | Provider | Collected scope | Eligible credentials and historical reach |
