@@ -1173,6 +1173,9 @@
                         },
                         "aimlapiCoverage": {
                           "$ref": "#/components/schemas/AimlapiForecastCoverage"
+                        },
+                        "cloudflareBillingCycle": {
+                          "$ref": "#/components/schemas/CloudflareNativeCycleForecast"
                         }
                       },
                       "additionalProperties": false
@@ -7078,6 +7081,146 @@
               "description": "ISO currency code in which the amount was reported."
             },
             "description": "Original currencies with unconfirmed subscription coverage or a changing subscription set in the reporting month."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CloudflareNativeCycleForecast": {
+        "type": "object",
+        "required": [
+          "state",
+          "connection",
+          "checkedAt",
+          "rows"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_covered",
+              "no_subscription",
+              "unconfirmed_period",
+              "different_periods",
+              "ready",
+              "waiting_for_history"
+            ]
+          },
+          "connection": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodStart": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "periodEnd": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expectedThrough": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subscriptionCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "currency",
+                "observedDays",
+                "observed",
+                "forecast",
+                "scenarioRange",
+                "reason"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$",
+                  "description": "ISO currency code in which the amount was reported."
+                },
+                "observedDays": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 35
+                },
+                "observed": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "forecast": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scenarioRange": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "low",
+                        "high"
+                      ],
+                      "properties": {
+                        "low": {
+                          "$ref": "#/components/schemas/Money"
+                        },
+                        "high": {
+                          "$ref": "#/components/schemas/Money"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "projected",
+                    "insufficient_days",
+                    "incomplete_history",
+                    "adjustments_present",
+                    "subscription_unconfirmed"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
           }
         },
         "additionalProperties": false

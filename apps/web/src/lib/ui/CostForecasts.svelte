@@ -5,6 +5,7 @@
   import type { loadMonthlyForecastWithContracts } from '$lib/server/fixed-cost-forecast';
   import AimlapiForecastCoverage from './AimlapiForecastCoverage.svelte';
   import MonthForecastAccuracy from './MonthForecastAccuracy.svelte';
+  import CloudflareNativeCycleForecast from './CloudflareNativeCycleForecast.svelte';
   import VercelForecastCoverage from './VercelForecastCoverage.svelte';
 
   type ScopePicker = {
@@ -331,6 +332,11 @@
   {#if !cloudflareScope.invalid}
     <MonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
   {/if}
+  {#if report.cloudflareBillingCycle}
+    <div class="native-cycle-report">
+      <CloudflareNativeCycleForecast {locale} cycle={report.cloudflareBillingCycle} id="cloudflare-native-cycle-costs-title" />
+    </div>
+  {/if}
   {@render scopePicker('moonshotForecastConnection', 'forecast.moonshotConnection', moonshotScope)}
   {#if moonshotScope.invalid}
     <p class="panel-note" role="status">{t(locale, 'forecast.moonshotInvalidSelection')}</p>
@@ -567,6 +573,10 @@
 </section>
 
 <style>
+  .native-cycle-report {
+    margin: 0.75rem 1rem;
+  }
+
   #github-forecast-scope, #openrouter-forecast-scope, #vercel-forecast-scope { scroll-margin-block-start: 72px; }
   .scope-picker { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem 1rem; padding: .8rem 1rem; }
   .scope-picker label { max-inline-size: 100%; }

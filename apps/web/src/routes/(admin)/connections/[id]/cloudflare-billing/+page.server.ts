@@ -3,6 +3,7 @@ import { t } from '$lib/i18n';
 import { sessionCookie } from '$lib/server/auth';
 import { cloudflareAccountReportSources, cloudflareBillingConnection, isRegistrarPageToken, runCloudflareBillingReport } from '$lib/server/cloudflare-billing-evidence';
 import { isCloudflareZoneId, isCloudflareZoneToken, type CloudflareZoneOperation, type CloudflareZoneRequest } from '$lib/server/cloudflare-zone-review';
+import { loadCloudflareNativeCycleForecast } from '$lib/server/cloudflare-native-cycle-forecast';
 import { readForm } from '$lib/server/forms';
 import {
   cloudflareBillingPageLimit, cloudflareBillingSourceHasPages
@@ -13,7 +14,7 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({locals, params}) => {
   const connection = await cloudflareBillingConnection(locals.env.DB, params.id);
   if (!connection) error(404, t(locals.locale, 'error.connectionNotFound'));
-  return {connection};
+  return {connection,cycle:await loadCloudflareNativeCycleForecast(locals.env.DB,new Date(),connection.id)};
 };
 
 function pageNumber(value:FormDataEntryValue|null) {
@@ -67,8 +68,8 @@ export const actions: Actions = {
     if (!source || !Number.isSafeInteger(page) || page < 1 || [...form].length !== (continuingRegistrar ? 3 : 2) ||
         (continuingRegistrar ? !isRegistrarPageToken(cursor) : cursor !== null) ||
         (source === 'zones' && page > cloudflareZonePageLimit) ||
-        (source === 'r2' && page !== 1) ||
-        (source !== 'registrar' && source !== 'zones' && source !== 'r2' &&
+        ((source === 'r2' || source === 'cycle') && page !== 1) ||
+        (source !== 'registrar' && source !== 'zones' && source !== 'r2' && source !== 'cycle' &&
           (page > cloudflareBillingPageLimit || (!cloudflareBillingSourceHasPages(source) && page !== 1))) ||
         form.getAll('source').length !== 1 || form.getAll('page').length !== 1) {
       return fail(400, {error: 'cloudflareBilling.invalidRequest' as const});

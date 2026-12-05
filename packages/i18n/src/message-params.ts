@@ -39,6 +39,7 @@ export const messageParamNames = {
   "cloudflareBilling.retryAfter": ["when"],
   "cloudflareBilling.zoneDetailsFor": ["zone"],
   "cloudflareFixedInvoice.included": ["amount"],
+  "cloudflareNativeCycle.importHistory": ["from","to"],
   "connectionGuide.assign": ["value"],
   "connectionGuide.choose": ["value"],
   "connectionGuide.copy": ["field","value"],

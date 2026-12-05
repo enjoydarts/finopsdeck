@@ -1,6 +1,7 @@
 import { decryptCredentials, encryptCredentials } from '../../../../../packages/core/src/security.ts';
 import { ProviderError, type ProviderErrorCode } from '../../../../../packages/plugin-sdk/src/index.ts';
 import { cloudflareBillingSources, readCloudflareBillingEvidence } from '../../../../../packages/providers/cloudflare/billing-evidence.ts';
+import { readCloudflareCurrentBillingCycle } from '../../../../../packages/providers/cloudflare/current-billing-cycle.ts';
 import { readCloudflareR2BillingReview, type CloudflareR2BillingReview } from '../../../../../packages/providers/cloudflare/r2-billing-review.ts';
 import { isCloudflareRegistrarCursor, readCloudflareRegistrar, type CloudflareRegistrarRegistration } from '../../../../../packages/providers/cloudflare/registrar.ts';
 import {
@@ -8,6 +9,7 @@ import {
   type CloudflareZone, type CloudflareZoneSubscription
 } from '../../../../../packages/providers/cloudflare/zone-subscriptions.ts';
 import { findProvider } from '../../../../../packages/providers/src/public.ts';
+import { loadCloudflareNativeCycleForecast, saveCloudflareNativeCycle, type CloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { findWorkspaceSession } from './auth.ts';
 import {
   openCloudflareZoneReview, sealCloudflareZoneComparison, sealCloudflareZonePage, type CloudflareZoneRequest
@@ -18,7 +20,7 @@ const cloudflare = findProvider('cloudflare')!;
 const quotaKey = 'admin:cloudflare-billing-evidence';
 const readsPerMinute = 6;
 const registrarPageLifetime = 30 * 60_000;
-export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones','r2'] as const;
+export const cloudflareAccountReportSources = [...cloudflareBillingSources,'registrar','zones','r2','cycle'] as const;
 type AccountReportSource = typeof cloudflareAccountReportSources[number];
 const activeBillingConnection = "c.id = ? AND c.provider_id = 'cloudflare' AND c.status <> 'paused'";
 type Grant = {generation: number; encrypted: string; retry_not_before: number; manualRetrySeconds: number | null};
@@ -29,7 +31,8 @@ type ZoneReport = {source:'zones';page:number;hasNext:boolean;rows:CloudflareZon
   | {source:'zoneSubscription';page:number;zone:CloudflareZone;subscription:CloudflareZoneSubscription|null;comparisonToken:string|null}
   | {source:'zoneComparison';page:number;zoneName:string;subscriptionId:string;subscription:CloudflareZoneSubscription|null};
 type R2Report = {source:'r2';page:1;review:CloudflareR2BillingReview};
-type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport | R2Report;
+type CycleReport = {source:'cycle';page:1;cycle:CloudflareNativeCycleForecast};
+type Report = Awaited<ReturnType<typeof readCloudflareBillingEvidence>> | RegistrarReport | ZoneReport | R2Report | CycleReport;
 type RegistrarPageScope = {connectionId:string;generation:number;memberId:string};
 
 function failure(error: ReadError, status: number, retryAt: number | null = null): Failure {
@@ -133,7 +136,8 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
     return fetch(input, {...init, signal: combined});
   };
 
-  let result: {report: Report; observedAt: string} | Failure;
+  let result: {report: Report; observedAt: string} | Failure | null = null;
+  let reportedCycle: Awaited<ReturnType<typeof readCloudflareCurrentBillingCycle>> | undefined;
   try {
     if (source === 'registrar') {
       const {rows,nextCursor} = await readCloudflareRegistrar(cloudflare,credentials,registrarCursor,guardedFetch);
@@ -161,6 +165,8 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
         report = {source,page,hasNext,rows,zoneToken};
       }
       result = {report,observedAt:new Date().toISOString()};
+    } else if (source === 'cycle') {
+      reportedCycle = await readCloudflareCurrentBillingCycle(cloudflare,credentials,now,guardedFetch);
     } else if (source === 'r2') {
       const review = await readCloudflareR2BillingReview(cloudflare,credentials,now,guardedFetch);
       result = {report:{source,page:1,review},observedAt:new Date().toISOString()};
@@ -179,10 +185,19 @@ export async function runCloudflareBillingReport(env: Env, id: string, source: A
   // Recheck after the provider request so pauses, revocations and key changes discard stale evidence.
   const stale = blocked ?? await checkGrant();
   if (stale) return stale;
-  if ('error' in result && (result.error === 'rate_limited' || result.error === 'upstream_error') &&
+  if (result && 'error' in result && (result.error === 'rate_limited' || result.error === 'upstream_error') &&
       result.retryAt !== null && result.retryAt > Date.now()) {
     await saveReportDeadline(DB, deadlinePrefix + current.generation, result.retryAt);
   }
   if (signal.aborted) return failure('timeout', 504);
-  return result;
+  if (reportedCycle) {
+    const received = new Date();
+    await saveCloudflareNativeCycle(DB,id,current,credentials.accountId!,reportedCycle,received.toISOString());
+    const cycle = await loadCloudflareNativeCycleForecast(DB,received,id,current);
+    const afterCache = await checkGrant();
+    if (afterCache) return afterCache;
+    if (!cycle) return failure('credentialsChanged',409);
+    return {report:{source:'cycle',page:1,cycle},observedAt:cycle.checkedAt};
+  }
+  return result ?? failure('invalid_response',502);
 }

@@ -37,7 +37,7 @@ export interface PreparedCloudflareBillingReceipt {
 
 type ReceiptJob = {connectionId:string; generation:number; leaseToken:string; historyDate:string};
 
-async function billingSubscriptionScope(ids:readonly string[] | undefined) {
+export async function billingSubscriptionScope(ids:readonly string[] | undefined) {
   if (!ids?.length || ids.length>64 || ids.length!==new Set(ids).size || !ids.every(isCloudflareSubscriptionId)) return null;
   const encoded = new TextEncoder().encode(JSON.stringify(['cloudflare',...ids.toSorted()]));
   const digest = await crypto.subtle.digest('SHA-256',encoded);

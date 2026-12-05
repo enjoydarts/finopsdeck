@@ -1,12 +1,12 @@
 import {
-  combineDecimals, createProviderHttp, decimal, fetchCloudflareZoneBilling, instant, JsonNumber,
+  combineDecimals, createProviderHttp, decimal, instant, JsonNumber,
   object, ProviderError, type Manifest
 } from '../../plugin-sdk/src/index.ts'
 import {cloudflareCredentials} from './adapter.ts'
 import {cloudflareR2StandardMeters} from './billing-meters.ts'
 import {cloudflareBillingEndpoint} from './billing.ts'
 import {
-  billingResult as result, billingTimestamp as timestamp, cloudflareUsageInfo, cloudflareUsageInfoEndpoint,
+  billingResult as result, billingTimestamp as timestamp, cloudflareUsageInfo, cloudflareUsageInfoEndpoint, currentBillingTerm,
   type UsageSubscription
 } from './usage-subscriptions.ts'
 
@@ -117,25 +117,6 @@ function reviewMeter(id: MeterId, rows: readonly MeterCharge[], periodStart: str
   // A later open window cannot increase the displayed usage or overlap verified usage.
   if (firstOpen && firstOpen < through) return emptyMeter(id)
   return {id,used:used.replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1'),through}
-}
-
-async function currentBillingTerm(manifest: Manifest, credentials: Record<string,string>, subscription: UsageSubscription,
-  now: string, fetcher: typeof fetch) {
-  const {payload,status} = await fetchCloudflareZoneBilling(manifest,credentials,
-    {kind:'account-subscription',subscriptionId:subscription.id},fetcher)
-  if (status === 404) return null
-  const row = object(result(payload,false))
-  if (row.id !== subscription.id || row.frequency !== 'monthly') return null
-  if (row.state !== undefined && row.state !== 'Paid' && row.state !== 'Provisioned') return null
-  if (row.rate_plan != null) {
-    const {scope} = object(row.rate_plan)
-    if (scope !== undefined && scope !== 'account') return null
-  }
-  const start = timestamp(row.current_period_start)
-  const end = timestamp(row.current_period_end)
-  if (!start || !end || start < subscription.start || now < start || now >= end ||
-      (subscription.end && end > subscription.end)) return null
-  return {start,end}
 }
 
 export async function readCloudflareR2BillingReview(manifest: Manifest, credentials: Record<string,string>, now: Date,

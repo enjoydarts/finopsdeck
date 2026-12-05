@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatCalendarDate, formatDateTime, formatMoney, formatNumber, t, type PlainMessageKey } from '$lib/i18n';
+  import CloudflareNativeCycleForecast from '$lib/ui/CloudflareNativeCycleForecast.svelte';
   import { collectionError, lookup } from '$lib/ui/measurements';
   import type { CloudflareR2BillingReview } from '../../../../../../../../packages/providers/cloudflare/r2-billing-review.ts';
   import { cloudflareR2PublicAllowances } from '../../../../../../../../packages/providers/cloudflare/r2-public-allowances.ts';
@@ -8,6 +9,7 @@
 
   let { data, form }: PageProps = $props();
 
+  const billableUsageReference = 'https://developers.cloudflare.com/billing/manage/billable-usage/';
   const sources = {
     unpaid: {
       label: 'cloudflareBilling.unpaid',
@@ -31,7 +33,11 @@
     },
     r2: {
       label: 'cloudflareBilling.r2',
-      reference: 'https://developers.cloudflare.com/billing/manage/billable-usage/'
+      reference: billableUsageReference
+    },
+    cycle: {
+      label: 'cloudflareNativeCycle.title',
+      reference: billableUsageReference
     },
     registrar: {
       label: 'cloudflareBilling.registrar',
@@ -103,8 +109,10 @@
   const retryPage = $derived(form?.error && form.source === selectedSource ? form.page ?? 1 : 1);
   const retryCursor = $derived(selectedSource === 'registrar' && retryPage > 1 && form && 'cursor' in form
     ? form.cursor : undefined);
-  const selectedPage = $derived(selectedSource === 'r2' || (selectedSource === 'registrar' && !retryCursor) ? 1 : retryPage);
+  const selectedPage = $derived(selectedSource === 'r2' || selectedSource === 'cycle' ||
+    (selectedSource === 'registrar' && !retryCursor) ? 1 : retryPage);
   const report = $derived(form?.report);
+  const cycle = $derived(report?.source === 'cycle' ? report.cycle : data.cycle);
   const zoneFailure = $derived(form?.error && form.source === 'zones' && 'zoneOperation' in form ? form : null);
   const r2DateTime = $derived(new Intl.DateTimeFormat(locale, { timeZone, dateStyle: 'medium', timeStyle: 'medium' }));
 
@@ -183,23 +191,30 @@
 </header>
 
 <section class="panel form-panel" aria-label={t(locale, 'cloudflareBilling.request')}>
-  <form class="filter-bar billing-form" method="POST" action="?/read">
+  <form class="filter-bar billing-form" method="POST" action="?/read"
+    aria-describedby={selectedSource === 'cycle' ? 'cloudflare-native-cycle-read-help' : undefined}>
     <label class="field">
       <span>{t(locale, 'cloudflareBilling.source')}</span>
       <select name="source" bind:value={selectedSource}>
         {#each Object.entries(sources) as [source, definition] (source)}
-          <option value={source}>{t(locale, definition.label)}</option>
+          <option value={source} data-cloudflare-native-cycle-source={source === 'cycle' ? '' : undefined}>
+            {t(locale, definition.label)}
+          </option>
         {/each}
       </select>
     </label>
     <input type="hidden" name="page" value={selectedPage} />
     {#if retryCursor}<input type="hidden" name="cursor" value={retryCursor} />{/if}
-    <button type="submit" class="button button-primary">{t(locale, 'cloudflareBilling.request')}</button>
+    <button type="submit" class="button button-primary" data-cloudflare-native-cycle-submit={selectedSource === 'cycle' ? '' : undefined}>
+      {t(locale, 'cloudflareBilling.request')}
+    </button>
   </form>
   {#if selectedSource === 'registrar'}
     <p class="billing-source-hint">{t(locale, 'connectionPreview.cloudflareRegistrar')}</p>
   {:else if selectedSource === 'zones'}
     <p class="billing-source-hint">{t(locale, 'cloudflareBilling.zonePermissionNote')}</p>
+  {:else if selectedSource === 'cycle'}
+    <p class="billing-source-hint" id="cloudflare-native-cycle-read-help">{t(locale, 'cloudflareNativeCycle.readHelp')}</p>
   {/if}
   {#if form?.error}
     <p class="request-error" role="alert">
@@ -409,7 +424,11 @@
   {@render r2Review(report?.source === 'r2' ? report.review : undefined)}
 {/if}
 
-{#if report && report.source !== 'r2'}
+{#if cycle}
+  <CloudflareNativeCycleForecast {locale} {cycle} id="cloudflare-native-cycle-billing-title" standalone canImportHistory />
+{/if}
+
+{#if report && report.source !== 'r2' && report.source !== 'cycle'}
   {@const definition = report.source === 'zoneSubscription' || report.source === 'zoneComparison' ? sources.zones : sources[report.source]}
   {@const reportLabel = report.source === 'zoneSubscription' ? 'cloudflareBilling.zoneSubscription'
     : report.source === 'zoneComparison' ? 'cloudflareBilling.zoneComparison' : definition.label}

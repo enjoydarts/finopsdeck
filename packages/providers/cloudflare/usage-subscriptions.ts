@@ -1,4 +1,4 @@
-import {instant, object, previousUtcDay, ProviderError} from '../../plugin-sdk/src/index.ts'
+import {fetchCloudflareZoneBilling, instant, object, previousUtcDay, ProviderError, type Manifest} from '../../plugin-sdk/src/index.ts'
 import {isCloudflareSubscriptionId} from './workers-subscription.ts'
 
 export const cloudflareUsageInfoEndpoint = {
@@ -60,6 +60,26 @@ export function cloudflareUsageInfo(value: unknown, timestamp: (value:unknown) =
   const rows = subscriptions.map(row=>usageSubscription(row,timestamp))
   if (new Set(rows.map(row=>row.id)).size !== rows.length) throw new ProviderError('invalid_response')
   return {covered,subscriptions:rows}
+}
+
+export async function currentBillingTerm(manifest: Manifest, credentials: Record<string,string>, subscription: UsageSubscription,
+  now: string, fetcher: typeof fetch, requireActivePayGo = false) {
+  const {payload,status} = await fetchCloudflareZoneBilling(manifest,credentials,
+    {kind:'account-subscription',subscriptionId:subscription.id},fetcher)
+  if (status === 404) return null
+  const row = object(billingResult(payload,false))
+  if (row.id !== subscription.id || row.frequency !== 'monthly') return null
+  if ((requireActivePayGo || row.state !== undefined) && row.state !== 'Paid' && row.state !== 'Provisioned') return null
+  if (row.rate_plan != null) {
+    const {scope,is_contract,externally_managed} = object(row.rate_plan)
+    if ((scope !== undefined && scope !== 'account') ||
+        (requireActivePayGo && [is_contract,externally_managed].some(flag=>flag !== undefined && flag !== false))) return null
+  }
+  const start = billingTimestamp(row.current_period_start)
+  const end = billingTimestamp(row.current_period_end)
+  if (!start || !end || start < subscription.start || now < start || now >= end ||
+      (subscription.end && end > subscription.end)) return null
+  return {start,end}
 }
 
 export interface HistoricalSubscriptionScope {

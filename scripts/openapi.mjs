@@ -155,7 +155,7 @@ const metadata = {
   asOf: { ...utc, description: 'Server response time in UTC.' },
   nextCursor: nullable({ type: 'string', pattern: '^\\d+$', description: 'Decimal offset for the next page.' })
 };
-const paged = (item, meta = metadata) => object({ data: array(item), meta: object(meta) });
+const paged = (item, meta = metadata, required) => object({ data: array(item), meta: object(meta,required) });
 const observationKind = (...kinds) => ({ allOf: [ref('Metric'), { properties: { kind: choices(...kinds) } }] });
 const costPoint = object({
   ...metric.properties,
@@ -219,6 +219,16 @@ const cloudflareForecastCoverage = object({
   subscriptionScopeUnavailableCurrencies:{ ...array(currency),
     description: 'Original currencies with unconfirmed subscription coverage or a changing subscription set in the reporting month.' }
 },Object.keys(cloudflareForecastFields));
+const cloudflareNativeCycleForecast = object({
+  state:choices('not_covered','no_subscription','unconfirmed_period','different_periods','ready','waiting_for_history'),
+  connection:object({id:text,label:text}),checkedAt:utc,periodStart:utc,periodEnd:utc,expectedThrough:utc,
+  subscriptionCount:integers(1,3),
+  rows:array(object({
+    currency,observedDays:integers(0,35),observed:nullable(ref('Money')),forecast:nullable(ref('Money')),
+    scenarioRange:nullable(object({low:ref('Money'),high:ref('Money')})),
+    reason:choices('projected','insufficient_days','incomplete_history','adjustments_present','subscription_unconfirmed')
+  }))
+},['state','connection','checkedAt','rows']);
 const githubForecastFields = {
   ...reportedForecastCoverage('The expected range includes every completed UTC date, through yesterday.').properties,
   unavailableCurrencies:{...array(literal('USD')),maxItems:1}
@@ -777,6 +787,7 @@ const schema = {
   OpenRouterForecastCoverage: openrouterForecastCoverage,
   AimlapiForecastCoverage: aimlapiForecastCoverage,
   CloudflareForecastCoverage: cloudflareForecastCoverage,
+  CloudflareNativeCycleForecast: cloudflareNativeCycleForecast,
   GitHubForecastCoverage:githubForecastCoverage,
   FixedCostReport: fixedCostReport,
   AllowanceForecastRow: allowanceForecastRow,
@@ -874,8 +885,10 @@ const document = {
         openaiCoverage: ref('OpenAIForecastCoverage'), cloudflareCoverage: ref('CloudflareForecastCoverage'),
         moonshotCoverage: ref('MoonshotForecastCoverage'), githubCoverage:ref('GitHubForecastCoverage'),
         openrouterCoverage: ref('OpenRouterForecastCoverage'), vercelCoverage: ref('VercelForecastCoverage'),
-        aimlapiCoverage: ref('AimlapiForecastCoverage')
-      })), [400]),
+        aimlapiCoverage: ref('AimlapiForecastCoverage'),cloudflareBillingCycle:ref('CloudflareNativeCycleForecast')
+      },[...Object.keys(metadata),'periodStart','periodEnd','truncated','anthropicCoverage','ociCoverage',
+        'openaiCoverage','cloudflareCoverage','moonshotCoverage','githubCoverage','openrouterCoverage',
+        'vercelCoverage','aimlapiCoverage'])), [400]),
     '/api/v1/fixed-costs': operation('getFixedCosts','Get recurring payments in the current month',
       'Returns manual contract renewal occurrences, scheduled payments, verified billed matches and unresolved items by original currency for the UTC calendar month. Excludes contract URLs and credentials.',
       [],jsonResponse('Scheduled and matched fixed costs.',object({data:ref('FixedCostReport'),meta:object({asOf:utc})})),[400]),

@@ -80,6 +80,7 @@ function forecastDb(db:DatabaseSync,beforeWrite?:()=>void,beforeRead?:(params:re
     return { bind(...params: (string | number | null)[]) {
       return {
         all: async () => {beforeRead?.(params);return {results: db.prepare(sql).all(...params)};},
+        first: async () => db.prepare(sql).get(...params) ?? null,
         run:()=>db.prepare(sql).run(...params)
       };
     } };

@@ -4,6 +4,7 @@
   import MetricTimeSeries from '$lib/ui/MetricTimeSeries.svelte';
   import AimlapiForecastCoverage from '$lib/ui/AimlapiForecastCoverage.svelte';
   import MonthForecastAccuracy from '$lib/ui/MonthForecastAccuracy.svelte';
+  import CloudflareNativeCycleForecast from '$lib/ui/CloudflareNativeCycleForecast.svelte';
   import VercelForecastCoverage from '$lib/ui/VercelForecastCoverage.svelte';
   import type { DashboardCostComparisonReport } from '$lib/server/cost-changes';
   import type { DashboardForecastReport } from '$lib/server/fixed-cost-forecast';
@@ -592,6 +593,9 @@
           {/if}
         {/if}
         <MonthForecastAccuracy {locale} provider="cloudflare" backtests={cloudflareCoverage.lastMonthBacktests} />
+        {#if forecast.cloudflareBillingCycle}
+          <CloudflareNativeCycleForecast {locale} cycle={forecast.cloudflareBillingCycle} id="cloudflare-native-cycle-overview-title" />
+        {/if}
         {#if !forecast.truncated && moonshotCoverage.state !== 'no_connection'}
           <p class="secondary">
             {providerName(locale, 'moonshot')} · {@render reportingPeriod(moonshotCoverage.reportingPeriod)}

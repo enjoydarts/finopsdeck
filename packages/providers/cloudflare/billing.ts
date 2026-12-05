@@ -15,13 +15,17 @@ export const cloudflareBillingEndpoint: Endpoint = {
   path:'/client/v4/accounts/{accountId}/billable-usage'
 }
 
+export function cloudflareBillingDateRange(from: string, to: string): Endpoint {
+  const params = new URLSearchParams({from,to})
+  return {...cloudflareBillingEndpoint,path:cloudflareBillingEndpoint.path + '?' + params}
+}
+
 export function cloudflareHistoricalBillingEndpoint(asOf: string): Endpoint {
   const {periodStart,periodEnd} = previousUtcDay(asOf)
   // V1 returns data only if the query includes the renewal anchor. This covers the preceding
   // monthly anchor even in a 31-day month; the decoder still requires exact charge-day bounds.
   const from = new Date(Date.parse(periodStart) - 31 * 86_400_000).toISOString().slice(0,10)
-  const params = new URLSearchParams({from,to:periodEnd.slice(0,10)})
-  return {...cloudflareBillingEndpoint,path:cloudflareBillingEndpoint.path + '?' + params}
+  return cloudflareBillingDateRange(from,periodEnd.slice(0,10))
 }
 
 type Family = 'workers' | 'd1' | 'r2' | 'kv' | 'workers_ai' | 'vectorize' | 'stream' | 'images'
@@ -169,6 +173,54 @@ function billableRows(value: unknown) {
     throw new ProviderError('invalid_response')
   }
   return payload.result.map(object)
+}
+
+export function cloudflareOpeningBilledAmounts(value: unknown, accountId: string, periodStart: string, through: string,
+  subscriptionIds: readonly string[]): {currency:string;amount:string;adjustment?:true}[] {
+  const first = preciseInstant(periodStart)!
+  const last = preciseInstant(through)!
+  const ids = new Set(subscriptionIds)
+  const impliedId = subscriptionIds.length === 1 ? subscriptionIds[0] : undefined
+  const represented = new Set<string>()
+  const blockedCurrencies = new Set<string>()
+  const charges: Charge[] = []
+  for (const row of billableRows(value)) {
+    const start = preciseInstant(row.ChargePeriodStart)
+    const end = preciseInstant(row.ChargePeriodEnd)
+    const inverted = start !== undefined && end !== undefined && start >= end
+    if (!inverted && ((start && start >= last) || (end && end <= first))) continue
+    const anchor = preciseInstant(row.BillingPeriodStart)
+    if (!start && !end && anchor && anchor >= last) continue
+    const id = row.SubscriptionId === undefined ? impliedId : row.SubscriptionId
+    if (typeof id !== 'string' || !ids.has(id)) return []
+    let code: string
+    try {
+      code = currency(row.BillingCurrency)
+    } catch (cause) {
+      if (cause instanceof ProviderError) return []
+      throw cause
+    }
+    if (start === first && end === last && anchor === first && row.ChargeClass == null && identifiesMeteredAccount(row,accountId)) {
+      try {
+        // An implicit and explicit spelling of the same charge cannot create two opening costs.
+        const parsed = charge({...row,SubscriptionId:id},accountId,through)
+        if (parsed?.identifiedBilledUsage) {
+          represented.add(id)
+          charges.push(parsed)
+          continue
+        }
+      } catch (cause) {
+        if (!(cause instanceof ProviderError)) throw cause
+      }
+    }
+    blockedCurrencies.add(code)
+  }
+  if (represented.size !== ids.size) return []
+  const repeated = repeatedChargeKeys(charges)
+  return [...Map.groupBy(charges,row=>row.currency)].sort(([a],[b])=>a.localeCompare(b)).flatMap(([currency,rows]) =>
+    blockedCurrencies.has(currency) || rows.some(row=>repeated.has(row.lineKey)) ? [] :
+      [{currency,amount:rows.reduce((total,row)=>combineDecimals(total,row.billed!,'add'),'0'),
+        ...(rows.some(row=>row.adjustment) && {adjustment:true as const})}])
 }
 
 function optionalInstant(value: unknown) {

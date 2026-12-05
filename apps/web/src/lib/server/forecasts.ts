@@ -3,6 +3,7 @@ import { utcDailyReportedCostSources, utcDailyVariableCostSources } from '../../
 import { loadDailyCostEvidence, type DailyCostReading } from './daily-cost-evidence.ts';
 import { loadAimlapiCostForecast, type AimlapiForecastCoverage } from './aimlapi-cost-forecast.ts';
 import { loadCloudflareCostForecast } from './cloudflare-cost-forecast.ts';
+import { loadCloudflareNativeCycleForecast } from './cloudflare-native-cycle-forecast.ts';
 import { loadGitHubCostForecast } from './github-cost-forecast.ts';
 import { loadMoonshotCostForecast, type MoonshotForecastCoverage } from './moonshot-cost-forecast.ts';
 import { loadOpenRouterCostForecast } from './openrouter-cost-forecast.ts';
@@ -243,8 +244,11 @@ export async function loadCurrentForecasts(db: D1Database, options: ForecastOpti
         return {coverage:{state:'unavailable',connection:null,expectedThrough:null,unavailableCurrencies:[],missingDates:[]},rows:[]};
       }))
   ]);
+  const cloudflareBillingCycle = cloudflare.coverage.connection
+    ? await loadCloudflareNativeCycleForecast(db,now,cloudflare.coverage.connection.id) : null;
   const report = {periodStart,periodEnd,rows:[] as Projection[],truncated:false,
     anthropicCoverage:anthropic.coverage,ociCoverage:oci.coverage,openaiCoverage:openai.coverage,cloudflareCoverage:cloudflare.coverage,
+    ...(cloudflareBillingCycle && {cloudflareBillingCycle}),
     moonshotCoverage:moonshot.coverage,githubCoverage:github.coverage,openrouterCoverage:openrouter.coverage,
     vercelCoverage:vercel.coverage,aimlapiCoverage:aimlapi.coverage};
   const usageRows = result.results.filter(row => row.aimlapiScope === 0);

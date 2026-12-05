@@ -63,6 +63,7 @@ export interface DashboardForecastReport {
   openaiCoverage: UtcReportedForecastCoverage;
   githubCoverage: UtcReportedForecastCoverage;
   cloudflareCoverage: CloudflareForecastCoverage;
+  cloudflareBillingCycle?: Awaited<ReturnType<typeof loadCurrentForecasts>>['cloudflareBillingCycle'];
   moonshotCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['moonshotCoverage'];
   openrouterCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['openrouterCoverage'];
   vercelCoverage: Awaited<ReturnType<typeof loadCurrentForecasts>>['vercelCoverage'];
@@ -208,6 +209,7 @@ export async function loadDashboardForecast(db: D1Database,
     periodStart: variable.periodStart, periodEnd: variable.periodEnd, rows,
     anthropicCoverage:variable.anthropicCoverage,ociCoverage:variable.ociCoverage,
     openaiCoverage: variable.openaiCoverage,cloudflareCoverage: variable.cloudflareCoverage,
+    ...(variable.cloudflareBillingCycle && {cloudflareBillingCycle:variable.cloudflareBillingCycle}),
     moonshotCoverage: variable.moonshotCoverage,githubCoverage: variable.githubCoverage,
     openrouterCoverage: variable.openrouterCoverage,vercelCoverage: variable.vercelCoverage,aimlapiCoverage: variable.aimlapiCoverage,
     truncated: variable.truncated, more: variable.rows.length > dashboardLimit,
